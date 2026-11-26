@@ -859,9 +859,9 @@ function AdminOverviewContent() {
       />
       {error ? <BackofficeDiagnosticNotice message={`${t('admin.overview_stale_notice', {}, 'Refresh failed. Showing the previous snapshot.')} ${error}`} retryLabel={t('common.retry')} onRetry={() => void loadOverview()} /> : null}
       <BackofficeSectionPanel className="space-y-4" data-ui="admin-overview-attention">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div>
-            <h2 className="text-xl font-semibold text-gray-950 dark:text-white">
+            <h2 className="font-semibold text-slate-950 dark:text-white text-[length:var(--admin-font-section)]">
               {t('admin.home_actions_title', {}, 'Todo and exceptions')}
             </h2>
           </div>
@@ -881,7 +881,7 @@ function AdminOverviewContent() {
               <div
                 key={`${item.scope}-${item.title}`}
                 data-ui="admin-overview-action"
-                className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/45 md:flex-row md:items-center md:justify-between"
+                className="flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-white/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/45 md:flex-row md:items-center md:gap-x-4"
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <span
@@ -897,8 +897,8 @@ function AdminOverviewContent() {
                     <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{item.reason}</p>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center justify-between gap-3 md:justify-end">
-                  <span className="text-lg font-semibold tabular-nums text-slate-950 dark:text-white">{item.value}</span>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="font-semibold tabular-nums text-slate-950 dark:text-white text-[length:var(--admin-font-body)]">{item.value}</span>
                   <Link href={item.href} className="btn btn-secondary btn-sm whitespace-nowrap">
                     {item.scope.startsWith('commercial.') ? t('admin.home_open_service_status', {}, 'Open service status') : t('admin.home_action_open', {}, 'Handle')} →
                   </Link>

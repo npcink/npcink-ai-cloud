@@ -291,41 +291,39 @@ export function BackofficePageHeader({
   ) : undefined;
 
   return (
-    <section
+    <div
       data-ui="backoffice-page-header"
       data-density="default"
-      className="glass-panel overflow-hidden rounded-[1.6rem]"
+      className="space-y-2"
     >
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
-              {title}
-            </h1>
-            {description && descriptionDisplay !== 'visible' ? <BackofficeInfoHint detail={description} /> : null}
-          </div>
-          {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
+            {title}
+          </h1>
+          {description && descriptionDisplay !== 'visible' ? <BackofficeInfoHint detail={description} /> : null}
         </div>
-        {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p> : null}
-        {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
-        {summaryItems.length || summaryAside ? (
-          <div className="flex flex-col gap-2 border-t border-slate-200/70 pt-2.5 dark:border-slate-800/70 xl:flex-row xl:items-center xl:justify-between">
-            {summaryItems.length ? (
-              <BackofficeSummaryStrip
-                items={summaryItems}
-                density="compact"
-                className={summaryAside ? 'min-w-0 flex-1' : undefined}
-              />
-            ) : null}
-            {summaryAside ? (
-              <div className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400 xl:max-w-2xl xl:text-right">
-                {summaryAside}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-    </section>
+      {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p> : null}
+      {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
+      {summaryItems.length || summaryAside ? (
+        <div className="flex flex-col gap-2 pt-1 xl:flex-row xl:items-center xl:justify-between">
+          {summaryItems.length ? (
+            <BackofficeSummaryStrip
+              items={summaryItems}
+              density="compact"
+              className={summaryAside ? 'min-w-0 flex-1' : undefined}
+            />
+          ) : null}
+          {summaryAside ? (
+            <div className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400 xl:max-w-2xl xl:text-right">
+              {summaryAside}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
 

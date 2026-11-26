@@ -261,8 +261,8 @@ per-route exception:
   Other diagnostic routes adopt only the applicable density primitives; they
   do not inherit the historical nested-card or four-tab composition.
 
-Queue, detail, and configuration routes keep the default header card
-and quiet-surface rules. The tier also carries its own material tokens
+Queue, detail, and configuration routes keep default-density typography
+on the shared flat header, plus the quiet-surface rules. The tier also carries its own material tokens
 (operator reference: the dash.cloudflare.com admin), emitted through
 the `admin-tier-compact` scope: a neutral tight-tracked system sans,
 white cards shaped by a 1px ring instead of hard borders with 8px
@@ -349,9 +349,35 @@ visible text.
 Customer-queue pages (accounts, subscriptions, coverage, tickets) default
 to `BackofficePageHeader density="compact"`. When `descriptionDisplay` is
 omitted, the compact header places the description in the title hint rather
-than inline beside the title. Default-density pages such as overview keep
-the existing header card; removing that card is out of this typography and
-icon batch.
+than inline beside the title.
+
+### 2.3 Layout Hierarchy (operator-authorized 2026-11-26)
+
+Whitespace and alignment come first. Do not wrap ordinary page identity
+in another card.
+
+- `BackofficePageHeader` at default density is a flat header, not a
+  `glass-panel` or other independent large card. Typography is unchanged
+  from §2.1: default titles stay 20–22px, compact titles stay 20px.
+- Overview todo/action rows must not stretch counts across the row with
+  `justify-between` or an equivalent. Keep the count and the follow-up
+  action tight to the title group (a mid-dot line or packed trailing
+  cluster).
+- Coverage status pills: zero-count, inactive secondary states are not
+  shown as high-contrast resident pills. Put them behind a “more statuses”
+  disclosure, and force the disclosure open when one of those values is
+  selected. Valued categories, Needs action, and All remain discoverable.
+- Diagnostic `runtime-diagnostic-metrics` is a compact factual row, not a
+  large-numeral metric wall. Do not change telemetry meaning, query
+  parameters, or the URL window. `AdminObservationWindow` remains the
+  current-window control; destination-tab adjustment hints may stay on
+  those tabs only.
+- Freshness belongs in the page header `freshness` slot (or the existing
+  compact freshness treatment), not as a competing summary pill.
+
+The Phase 1 commercial freeze note is out of this batch: executable
+navigation contracts retired the shell `noteKey` after commercial
+development resumed, and re-hanging it would conflict with that gate.
 
 ## 3. Page Models
 
@@ -644,8 +670,8 @@ Every non-authentication Admin route uses `BackofficePageHeader` for its
 ready-state top-level page header; diagnostic-model routes may pass
 `density="compact"` to render the shared header as the §1.1 toolbar. Customer
 queue pages listed in [Admin UI Spec §2.3](admin-ui-spec.md) also default to
-that compact header; overview and configuration pages keep the default-density
-header card. `BackofficeConfigurationHeader` remains the
+that compact header; overview and configuration pages keep default-density
+typography on the same flat header, without an independent glass card. `BackofficeConfigurationHeader` remains the
 configuration-page compatibility alias and delegates to the same primitive.
 Keep the header order stable:
 one page title with an information hint, no more than one primary action plus

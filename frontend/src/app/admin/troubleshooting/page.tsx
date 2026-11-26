@@ -314,16 +314,30 @@ export default function AdminTroubleshootingPage() {
             {data.totals.providerEvidencePendingRuns ? <p className="text-xs text-slate-500">{t('admin.troubleshooting.pending_evidence_note', { count: String(data.totals.providerEvidencePendingRuns) })}</p> : null}
             {since ? <p role="status" className="text-xs text-slate-500">{t('admin.troubleshooting.review_scope_note')}</p> : null}
           </div>
-          <div data-ui="runtime-diagnostic-summary" className="min-w-0 text-xs">
-            <dl data-ui="runtime-diagnostic-metrics" className="grid grid-cols-[minmax(4rem,0.65fr)_repeat(2,minmax(0,1fr))] items-start gap-x-4 gap-y-2">
-              <div className="space-y-1"><dt className="text-slate-500 dark:text-slate-400">{t('admin.troubleshooting.runs')}</dt><dd><Link href={usageStatisticsHref} className="text-base font-semibold text-slate-900 dark:text-white">{formatNumber(data.totals.runs)}</Link></dd></div>
+          <div data-ui="runtime-diagnostic-summary" className="min-w-0">
+            <dl
+              data-ui="runtime-diagnostic-metrics"
+              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]"
+            >
+              <div className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                <dt className="text-slate-500 dark:text-slate-400">{t('admin.troubleshooting.runs')}</dt>
+                <dd>
+                  <Link href={usageStatisticsHref} className="font-semibold tabular-nums text-slate-900 hover:underline dark:text-white">{formatNumber(data.totals.runs)}</Link>
+                </dd>
+              </div>
               {[
                 { key: 'provider_coverage', label: t('admin.troubleshooting.provider_coverage'), value: data.totals.providerCallRunCoverageRate, required: data.totals.providerEvidenceRequiredRuns },
                 { key: 'metering_coverage', label: t('admin.troubleshooting.metering_coverage'), value: data.totals.meteredRunCoverageRate, required: data.totals.aiEvidenceRequiredRuns },
-              ].map((metric) => <div key={metric.key} data-ui="runtime-data-integrity" className="min-w-0 space-y-1">
-                <dt className="inline-flex items-center text-slate-500 dark:text-slate-400">{metric.label}<AdminHelpTip label={metric.label}>{t('admin.troubleshooting.integrity_note')}</AdminHelpTip></dt>
-                <dd className="space-y-0.5"><Link href={usageStatisticsHref} className={`font-semibold hover:underline ${metric.value < 1 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-900 dark:text-white'}`}>{metric.required == null || metric.required === 0 ? '\u2014' : formatRate(metric.value)}</Link><span className="block text-xs text-slate-500">{metric.required == null ? t('admin.troubleshooting.denominator_unknown') : t('admin.troubleshooting.required_runs', { count: formatNumber(metric.required) })}</span></dd>
-              </div>)}
+              ].map((metric) => (
+                <div key={metric.key} data-ui="runtime-data-integrity" className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                  <dt className="inline-flex items-center text-slate-500 dark:text-slate-400">{metric.label}<AdminHelpTip label={metric.label}>{t('admin.troubleshooting.integrity_note')}</AdminHelpTip></dt>
+                  <dd className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                    <Link href={usageStatisticsHref} className={`font-semibold tabular-nums hover:underline ${metric.value < 1 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-900 dark:text-white'}`}>{metric.required == null || metric.required === 0 ? '—' : formatRate(metric.value)}</Link>
+                    <span className="text-slate-500">{metric.required == null ? t('admin.troubleshooting.denominator_unknown') : t('admin.troubleshooting.required_runs', { count: formatNumber(metric.required) })}</span>
+                  </dd>
+                </div>
+              ))}
             </dl>
           </div>
         </section>
