@@ -64,12 +64,16 @@ The verified offline b8 rollback bundle SHA-256 is
 `641bf54c7c2a052464f8f9dde42f951bca3c986afe725770f60eae8ea60cc898`.
 These are dated identities, not a guarantee of future artifact availability.
 
-Before the next authorized deployment, resolve the existing baseline
-[smoke failure](https://github.com/npcink/npcink-ai-cloud/actions/runs/39154517793)
-(ready health expected 200, received 403), verify actual host image mappings
-and protected-configuration recovery, and refresh exact-SHA preflight and scan
-validity. The 17 existing Redis/Nginx scan exceptions expire on 2026-10-25 UTC;
-policy passed with zero unallowlisted blocking findings, not zero vulnerabilities.
+In the [2026-10-18 formal release smoke](https://github.com/npcink/npcink-ai-cloud/actions/runs/39154517793),
+the public `/health/ready` probe without an internal token passed by being
+rejected. Public HTTP 401 or 403 is expected. The separate readiness check
+with the internal token failed: it expected HTTP 200 and received HTTP 403.
+Do not count the latter as a passing boundary check. Before the next authorized
+deployment, verify the private readiness origin and its authorization, actual
+host image mappings, and protected-configuration recovery, and refresh
+exact-SHA preflight and scan evidence. The historical scan passed with 17
+Redis/Nginx exceptions that expired on 2026-10-25 UTC and zero unallowlisted
+blocking findings, not zero vulnerabilities.
 Reassess the installed baseline and rollback compatibility if the next release
 includes other changes. This document update does not promote new source,
 deploy a server, repair the earlier source relay or distribute plugins.
