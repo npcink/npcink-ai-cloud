@@ -386,7 +386,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
         <div key={group.groupKey} className={cn('space-y-1.5', collapsed && 'space-y-1')}>
           {group.headerless ? null : (
             <div className={cn(variant === 'desktop' ? 'px-2' : '', collapsed && 'sr-only')}>
-              <p className="text-[0.66rem] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+              <p className="font-medium normal-case tracking-normal text-slate-500 dark:text-slate-400 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]">
                 {t(group.groupKey, {}, group.fallback)}
               </p>
               {variant === 'desktop' ? (

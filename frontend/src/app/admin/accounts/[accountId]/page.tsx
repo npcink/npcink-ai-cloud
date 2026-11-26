@@ -74,6 +74,7 @@ import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
 import { translateStatusLabel } from '@/lib/status-display';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import {
   ADMIN_QUEUE_PATHNAMES,
   ADMIN_RETURN_TO_PARAM,
@@ -2498,7 +2499,7 @@ function AccountDetailContent() {
                 <ul className="mt-1 list-disc space-y-1 pl-5">
                   {quotaAttentionItems.map((item) => <li key={item}>{item}</li>)}
                 </ul>
-                {quotaAttentionUnresolved ? <button type="button" className="btn btn-secondary btn-sm mt-2" disabled={creditEvidenceQuery.quotaQuery.isFetching} onClick={() => void creditEvidenceQuery.quotaQuery.refetch()}>{t('common.refresh')}</button> : null}
+                {quotaAttentionUnresolved ? <AdminRefreshButton className="mt-2" label={t('common.refresh')} loading={creditEvidenceQuery.quotaQuery.isFetching} disabled={creditEvidenceQuery.quotaQuery.isFetching} onClick={() => void creditEvidenceQuery.quotaQuery.refetch()} /> : null}
               </div>
             ) : null}
             <div

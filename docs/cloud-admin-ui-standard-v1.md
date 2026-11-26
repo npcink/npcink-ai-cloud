@@ -311,6 +311,48 @@ Geometry values must come from the shared `--admin-*` tokens in
 `frontend/src/app/globals.css`. Do not repeat equivalent width literals in
 route files.
 
+### 2.1 Typography Scale (operator-authorized 2026-11-26)
+
+Typography values come from the shared `--admin-font-*` tokens in
+`frontend/src/app/globals.css`. Do not set page titles to `32px`,
+`md:text-[2rem]`, or an equivalent `text-2xl` enlargement.
+
+- Queue and diagnostic compact page titles use `--admin-font-title-compact`
+  (`20px`, semibold).
+- Overview and configuration (default-density) page titles use
+  `--admin-font-title` (`20–22px`, semibold; the token is `22px`).
+- Section titles use `--admin-font-section` (`16px`, semibold).
+- Body copy, primary table text, buttons, and form labels use
+  `--admin-font-body` (`14px`).
+- Helper copy, table headers, badges, freshness, and sidebar group names use
+  `--admin-font-meta` with `--admin-font-meta-leading` (`12px` / `leading-5`).
+
+`.admin-shell .glass-panel h1` must resolve through `--admin-font-title`.
+`BackofficeStatusBadge` and `BackofficeTag` share the meta size; do not
+restore uppercase tracking micro-type on those primitives.
+
+### 2.2 Icon System And Refresh Actions (operator-authorized 2026-11-26)
+
+Admin icons go through the shared `AdminIcon` primitive: 24-pixel grid,
+outline, `strokeWidth` 1.75–2, default sizes 16 or 20px, and `currentColor`.
+Do not copy the Portal icon kit into Admin. Close and overflow affordances
+use `AdminIcon` (`close`, `more`), not typographic `×`, `X`, or `⋯`.
+
+Toolbar Refresh is an icon button (`AdminRefreshButton`,
+`data-ui="admin-refresh-action"`) with a tooltip and an accessible name
+(the existing “刷新” / `Refresh` label, or the surface’s existing refresh
+copy). Primary actions stay labeled in text. Do not turn “清除筛选” /
+Clear filters into an icon button; it remains a text link (§2.2 of the
+Quiet queue contract). Support Apply / Inspect and audit Apply filters stay
+visible text.
+
+Customer-queue pages (accounts, subscriptions, coverage, tickets) default
+to `BackofficePageHeader density="compact"`. When `descriptionDisplay` is
+omitted, the compact header places the description in the title hint rather
+than inline beside the title. Default-density pages such as overview keep
+the existing header card; removing that card is out of this typography and
+icon batch.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in
@@ -590,7 +632,8 @@ Prefer these shared surfaces:
 - `AdminSettingsWorkbench`;
 - `AdminSettingsDisclosure`;
 - `AdminEmptyState`;
-- `BackofficeStatusBadge`;
+- `BackofficeStatusBadge` and `BackofficeTag`;
+- `AdminIcon` and `AdminRefreshButton`;
 - the global Toast and latest-operation receipt surfaces.
 
 Page files compose route data and behavior. They must not duplicate modal
@@ -599,7 +642,10 @@ shared geometry, or dashed empty-state framing.
 
 Every non-authentication Admin route uses `BackofficePageHeader` for its
 ready-state top-level page header; diagnostic-model routes may pass
-`density="compact"` to render the shared header as the §1.1 toolbar. `BackofficeConfigurationHeader` remains the
+`density="compact"` to render the shared header as the §1.1 toolbar. Customer
+queue pages listed in [Admin UI Spec §2.3](admin-ui-spec.md) also default to
+that compact header; overview and configuration pages keep the default-density
+header card. `BackofficeConfigurationHeader` remains the
 configuration-page compatibility alias and delegates to the same primitive.
 Keep the header order stable:
 one page title with an information hint, no more than one primary action plus

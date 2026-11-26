@@ -30,6 +30,7 @@ import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
 
 import { ObservationTrend } from '@/features/admin/observability/ObservationTrend';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const mediaObservabilityClient = createApiClient({ idempotencyPrefix: 'media_observability' });
 
@@ -386,7 +387,7 @@ function AdminMediaObservabilityContent() {
           {},
           'Cross-site runtime metrics for Cloud image derivative jobs. This view tracks processing health, temporary artifact pressure, and compression value without exposing image payloads.'
         )}
-        secondaryAction={<button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData(true)} disabled={loading}>{t('common.refresh', {}, 'Refresh')}</button>}
+        secondaryAction={<AdminRefreshButton label={t('common.refresh', {}, 'Refresh')} loading={loading} disabled={loading} onClick={() => void loadData(true)} />}
       />
 
       {loading ? <p role="status" className="text-sm text-slate-500">{t('common.loading', {}, 'Loading…')}</p> : null}

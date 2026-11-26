@@ -26,6 +26,7 @@ import {
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
 import { AdminWorkspacePage } from '@/components/admin/AdminWorkspace';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const adminOverviewClient = createApiClient({ idempotencyPrefix: 'admin_overview' });
 
@@ -834,7 +835,7 @@ function AdminOverviewContent() {
     <AdminWorkspacePage>
       <BackofficePageHeader
         title={t('admin.home_title', {}, 'Platform state comes first')}
-        secondaryAction={<button type="button" className="btn btn-secondary" disabled={isLoading} onClick={() => void loadOverview()}>{t('common.refresh')}</button>}
+        secondaryAction={<AdminRefreshButton label={t('common.refresh')} disabled={isLoading} onClick={() => void loadOverview()} />}
         primaryAction={(
           <Link href={primaryActionHref} className="btn btn-primary">
             {primaryActionLabel}

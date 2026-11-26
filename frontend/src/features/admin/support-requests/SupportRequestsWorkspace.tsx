@@ -47,6 +47,7 @@ import {
   supportRequestKeys,
   useSupportRequestsDirectory,
 } from './queries';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import type {
   SupportRequest,
   SupportRequestAttention,
@@ -240,12 +241,17 @@ export function SupportRequestsWorkspace() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={t('admin.support_requests_title', {}, 'Tickets')}
         description={t('admin.support_requests_workspace_desc', {}, 'Prioritize unanswered customer issues, inspect one ticket, then continue the full conversation in its detail view.')}
         secondaryAction={(
-          <button type="button" className="btn btn-secondary" onClick={() => void directoryQuery.refetch()} disabled={isRefreshing}>
-            {isRefreshing ? t('common.loading', {}, 'Loading...') : t('admin.support_requests_refresh_action', {}, 'Refresh tickets')}
-          </button>
+          <AdminRefreshButton
+            label={t('admin.support_requests_refresh_action', {}, 'Refresh tickets')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
+            disabled={isRefreshing}
+            onClick={() => void directoryQuery.refetch()}
+          />
         )}
         summaryItems={[
           { label: t('admin.support_requests_waiting_for_operator', {}, 'Waiting for support'), value: formatInteger(waitingForOperatorCount), toneClassName: waitingForOperatorCount ? 'text-amber-600 dark:text-amber-300' : undefined },

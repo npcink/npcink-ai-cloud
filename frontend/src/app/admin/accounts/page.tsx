@@ -39,6 +39,7 @@ import {
   buildAdminQueueReturnTo,
 } from '@/lib/admin-return-context';
 import { formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type IdentityRelationshipState = 'healthy' | 'missing' | 'conflict' | 'access_disabled';
 type AccountSort = 'display_name' | 'created_at';
@@ -396,6 +397,7 @@ function AccountsContent() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={`${t('admin.accounts.list_title', {}, 'Customers')}${hasLoaded ? ` · ${formatInteger(total)}` : ''}`}
         description={t(
           'admin.accounts.directory_boundary',
@@ -417,14 +419,13 @@ function AccountsContent() {
           </button>
         )}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadAccounts(true)}
+          <AdminRefreshButton
+            label={t('common.refresh', {}, 'Refresh')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
             disabled={isRefreshing}
-          >
-            {isRefreshing ? t('common.loading', {}, 'Loading...') : t('common.refresh', {}, 'Refresh')}
-          </button>
+            onClick={() => void loadAccounts(true)}
+          />
         )}
       />
 

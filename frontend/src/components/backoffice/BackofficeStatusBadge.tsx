@@ -51,7 +51,7 @@ export function BackofficeStatusBadge({
     <span
       data-ui="backoffice-status-badge"
       className={cn(
-        'inline-flex rounded-full px-2.5 py-1 text-xs font-semibold uppercase tracking-[0.14em]',
+        'inline-flex rounded-full px-2.5 py-1 font-medium normal-case tracking-normal text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]',
         getBackofficeStatusBadgeClassName(status),
         className
       )}

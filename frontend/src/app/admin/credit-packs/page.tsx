@@ -23,6 +23,7 @@ import { useCreditPackEditor } from '@/features/admin/credit-packs/use-credit-pa
 import { MANAGED_TIERS, type CreditPackItem } from '@/features/admin/credit-packs/catalog-projection';
 import { ADMIN_CURRENCY } from '@/lib/currency';
 import { cn, formatDate, formatNumber } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type PackStatusFilter = 'all' | 'active' | 'inactive';
 
@@ -159,9 +160,13 @@ export default function AdminCreditPacksPage() {
           'Review the customer purchase catalog first. Edit one pack only when price, credits, validity, visibility, or package fit must change.'
         )}
         secondaryAction={(
-          <button type="button" className="btn btn-secondary" onClick={() => void loadCatalog(true)} disabled={isRefreshing || isSaving || Boolean(draft) || blocked}>
-            {isRefreshing ? t('common.loading', {}, 'Loading...') : t('common.refresh', {}, 'Refresh')}
-          </button>
+          <AdminRefreshButton
+            label={t('common.refresh', {}, 'Refresh')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
+            disabled={isRefreshing || isSaving || Boolean(draft) || blocked}
+            onClick={() => void loadCatalog(true)}
+          />
         )}
         summaryItems={[
           { label: t('admin.credit_packs_active_count', {}, 'Active packs'), value: `${activeCount}/${items.length}` },

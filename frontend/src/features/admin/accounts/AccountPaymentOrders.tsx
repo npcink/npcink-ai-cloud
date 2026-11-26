@@ -12,6 +12,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { ApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const refundSchema = z.object({
   refund_id: z.string().min(1), status: z.string().min(1),
@@ -115,7 +116,7 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
         resultLabel={query.data
           ? t('admin.payments.count', { count: String(query.data.pagination.total) })
           : t('admin.payments.unavailable')}
-        headerActions={<button type="button" className="btn btn-secondary" disabled={saving || query.isFetching} onClick={() => void query.refetch()}>{t('common.refresh')}</button>}
+        headerActions={<AdminRefreshButton label={t('common.refresh')} disabled={saving || query.isFetching} loading={query.isFetching} onClick={() => void query.refetch()} />}
         footer={query.data && query.data.pagination.total > PAGE_SIZE ? (
           <div className="flex items-center justify-end gap-2 border-t border-slate-200 p-3 dark:border-slate-800">
             <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching || offset === 0} onClick={() => setOffset(value => Math.max(0, value - PAGE_SIZE))}>{t('common.previous')}</button>
@@ -183,7 +184,7 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
         onClose={close} onSubmit={() => void submit()}
         footerActions={<div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-secondary" disabled={saving} onClick={close}>{t('common.close')}</button>
-          {submitted || selectedRefund ? <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching} onClick={() => void query.refetch()}>{t('common.refresh')}</button>
+          {submitted || selectedRefund ? <AdminRefreshButton label={t('common.refresh')} disabled={saving || query.isFetching} loading={query.isFetching} onClick={() => void query.refetch()} />
             : <button type="submit" className="btn btn-danger" disabled={saving || !reason.trim() || query.isError || Boolean(orderResult?.refund_blocker)}>{saving ? t('common.loading') : t('admin.payments.confirm')}</button>}
         </div>}
       >

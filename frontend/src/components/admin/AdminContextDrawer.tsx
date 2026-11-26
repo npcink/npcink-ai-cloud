@@ -3,6 +3,7 @@
 import { createPortal } from 'react-dom';
 import { useCallback, type ReactNode, type RefObject } from 'react';
 import { useDialogFocusManagement } from '@/hooks/useDialogFocusManagement';
+import { AdminIcon } from '@/components/admin/AdminIcon';
 
 type AdminContextDrawerProps = {
   open: boolean;
@@ -71,7 +72,7 @@ export function AdminContextDrawer({
             aria-label={closeLabel}
             onClick={closeWithFocusReturn}
           >
-            <span aria-hidden="true">X</span>
+            <AdminIcon name="close" size={20} />
           </button>
         </header>
 

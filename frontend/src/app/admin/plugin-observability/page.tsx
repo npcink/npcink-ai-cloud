@@ -29,6 +29,7 @@ import { AnalyticsBarChart, AnalyticsLineChart } from '@/components/ui/EChartsWr
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const pluginObservabilityClient = createApiClient({ idempotencyPrefix: 'plugin_observability' });
 
@@ -702,7 +703,7 @@ function AdminPluginObservabilityContent() {
       <BackofficePageHeader density="compact" descriptionDisplay="hint" title={t('admin.plugin_observability_title')} description={t('admin.plugin_obs_intro')}
         toolbarControls={<AdminObservationWindow />}
         freshness={data?.generatedAt ? `${t('common.updated_at')}: ${formatDate(data.generatedAt)}` : undefined}
-        secondaryAction={<div className="flex gap-2"><button className="btn btn-secondary btn-sm" onClick={() => setMoreOpen(true)}>{t('admin.plugin_obs_more')}{data ? ` · ${data.attentionWorkflow.needsAttention}` : ''}</button><button className="btn btn-secondary btn-sm" onClick={() => void loadData(true)} disabled={loading}>{t('common.refresh')}</button></div>}
+        secondaryAction={<div className="flex gap-2"><button className="btn btn-secondary btn-sm" onClick={() => setMoreOpen(true)}>{t('admin.plugin_obs_more')}{data ? ` · ${data.attentionWorkflow.needsAttention}` : ''}</button><AdminRefreshButton label={t('common.refresh')} loading={loading} disabled={loading} onClick={() => void loadData(true)} /></div>}
         summaryItems={data ? [
           { label: t('admin.plugin_obs_reporting_sites'), value: formatInteger(data.totals.activeSiteCount) },
           { label: t('admin.plugin_obs_error_records'), value: formatInteger(data.totals.errorTotal) },

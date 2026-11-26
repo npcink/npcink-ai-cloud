@@ -1,7 +1,8 @@
 # Admin Quiet 队列契约索引
 
 Status: current contract index; #1292（壳层 workspace tab + 账号 Quiet）已合入；
-2026-10-30 操作者授权统一 Quiet 队列布局规矩（§2.2），后续 UI 按建议顺序实现。
+2026-10-30 操作者授权统一 Quiet 队列布局规矩（§2.2）；
+2026-11-26 操作者授权第一批字号尺度、共享图标与队列页默认 compact 页眉（§2.3）。
 
 2026-10-30 对账基线：`92a736d236bb94c53c7bbbbfedbbad2d2c439a2a`（含 #1292 `57bf8827`）。
 本文补齐旧 #1215 的文档入口，记录已合入的路由契约与旧提案处置；
@@ -61,7 +62,7 @@ URL 筛选、offset、focus、返回上下文及请求失败后的展示范围�
 3. **筛选工具条 Quiet 默认（客户队列）**：状态/视图胶囊即时生效；搜索约 250ms debounce + Enter；在胶囊与 debounce 已覆盖时，大蓝「搜索」/Apply 降为 sr-only 或不渲染；**清除筛选统一为文字链**（账号），不采用图标钮与 secondary 按钮混用。
 4. **分页展示统一**：共享 `ListPagination` 与覆盖自建底栏须同一策略——单页仍显示「起止 / 共 N」（Quiet「单页也显示范围」），或覆盖改回共享组件并让共享组件满足该展示。URL `limit` 仅 Coverage 保留 `1..500`；其它客户队列固定 10、忽略 URL `limit`。
 5. **商业 freeze note**：见 §2.1；实现须挂到壳层商业 Tab 组。
-6. **密度**：客户队列表壳头可采用 compact，与观测/诊断 compact 面在同 workspace 内视觉连贯；账号 Quiet 为队列参考。配置长页（`ai-resources` / `service-settings` / `runtime-profiles` 等）仍属 configuration 模型，不在本轮 Quiet 队列主战场。
+6. **密度**：客户队列（账号、订阅、覆盖、工单）页眉默认 `BackofficePageHeader density="compact"`，与观测/诊断 compact 面在同 workspace 内视觉连贯；账号 Quiet 仍为队列参考。配置长页（`ai-resources` / `service-settings` / `runtime-profiles` 等）仍属 configuration 模型，不因本条改成 compact。细则见 §2.3。
 
 ### MUST NOT
 
@@ -73,9 +74,45 @@ URL 筛选、offset、focus、返回上下文及请求失败后的展示范围�
 
 1. 以账号为样板收 **subscriptions**（摘要、工具条、清除筛选）。
 2. 收 **coverage**（工具条已较克制；重点统一分页与清除筛选）。
-3. 队列表框标题去重；可选队列页 compact `PageHeader`。
+3. 队列表框标题去重；队列页 compact `PageHeader` 已由 2026-11-26 授权并在 §2.3 落地，不再作为可选项。
 4. 壳层商业 Tab 补 freeze note（改动小、IA 缺口）。
 5. 观测站点筛可学账号 debounce；Overview 多面板仪表盘收敛放后（P2）。
+
+
+## 2.3 图标、字号与队列 compact 页眉（2026-11-26 操作者授权）
+
+本条只收第一批共享尺度与原语，不提前做第二/三批布局收敛（去掉概览等默认密度页的独立页眉大卡、todo 数字拉伸、零值 coverage 胶囊、商业 tab freeze note、新鲜度进页眉、诊断指标墙、配置/详情页深改、logo 与线性图标对齐）。
+
+### 字号尺度
+
+尺度写入 `frontend/src/app/globals.css` 的 `--admin-font-*` token，禁止在页标题上使用 `32px` / `md:text-[2rem]` / 等价 `text-2xl` 放大：
+
+| 角色 | Token | 尺度 |
+| --- | --- | --- |
+| 队列/诊断 compact 页标题 | `--admin-font-title-compact` | 20px / semibold |
+| 概览/配置等默认页标题 | `--admin-font-title` | 20–22px / semibold（实现取 22px） |
+| 区块标题 | `--admin-font-section` | 16px / semibold |
+| 正文、表格主文、按钮、表单标签 | `--admin-font-body` | 14px |
+| 辅助、表头、徽章、新鲜度、侧栏分组名 | `--admin-font-meta` / `--admin-font-meta-leading` | 12px / leading-5 |
+
+`.admin-shell .glass-panel h1` 必须使用 `--admin-font-title`，不得再写死大于该尺度的字号。
+
+### 图标与刷新
+
+Admin 使用共享 `AdminIcon`：24 格点、outline、`strokeWidth` 1.75–2，默认 16/20px，`currentColor`。不要把 Portal 图标套件拷进 Admin。关闭与溢出（close / more）走同一套图标，不用「×」「X」「⋯」字符充当图标。
+
+工具条「刷新」改为图标钮（`AdminRefreshButton`，`data-ui="admin-refresh-action"`），必须同时提供 tooltip 与可访问名称（`aria-label` / `title`，名称仍为「刷新」/ `Refresh` 或该面既有 refresh 文案）。主操作、Support「应用」/「检查」、审计「应用筛选」保持可见文字。
+
+### 队列页页眉
+
+账号、订阅、覆盖、工单队列默认 `density="compact"`。compact 页眉在未显式设置 `descriptionDisplay="visible"` 时，把说明收进标题帮助（hint），不要把长说明铺在标题右侧。默认密度页（概览等）仍保留现有页眉卡片，不在本批去掉。
+
+### MUST NOT
+
+- 「清除筛选」保持文字链（§2.2），不得改为图标钮。
+- Support 「应用」和审计 「应用筛选」保持可见的显式 Apply。
+- Support 「检查」/Inspect 保持可见（不是仅图标、不是仅 hover）。
+- 不改 Support view-pill 契约。
 
 ## 3. 旧提案与后续实现
 

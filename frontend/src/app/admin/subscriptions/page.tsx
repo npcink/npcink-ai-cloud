@@ -32,6 +32,7 @@ import {
 } from '@/lib/admin-return-context';
 import { useAdminQueueKeyboard } from '@/features/admin/useAdminQueueKeyboard';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 interface Subscription {
   subscription_id: string;
@@ -475,6 +476,7 @@ function SubscriptionsContent() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={`${t('admin.coverage_workspace_subscriptions_title', {}, 'Subscription operations')}${hasLoaded ? ` · ${formatInteger(total)}` : ''}`}
         description={t(
           'admin.subscriptions.workspace_desc',
@@ -482,16 +484,13 @@ function SubscriptionsContent() {
           'Review the current filtered subscription register by service risk, then open one bounded detail surface for evidence and follow-up.'
         )}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadSubscriptions(true)}
+          <AdminRefreshButton
+            label={t('admin.subscriptions.refresh_action', {}, 'Refresh subscriptions')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
             disabled={isRefreshing}
-          >
-            {isRefreshing
-              ? t('common.loading', {}, 'Loading...')
-              : t('admin.subscriptions.refresh_action', {}, 'Refresh subscriptions')}
-          </button>
+            onClick={() => void loadSubscriptions(true)}
+          />
         )}
         summaryItems={[
           {

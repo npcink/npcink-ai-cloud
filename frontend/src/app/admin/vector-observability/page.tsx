@@ -26,6 +26,7 @@ import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
 
 import { ObservationTrend } from '@/features/admin/observability/ObservationTrend';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const vectorObservabilityClient = createApiClient({ idempotencyPrefix: 'vector_observability' });
 
@@ -368,7 +369,7 @@ function AdminVectorObservabilityContent() {
         toolbarControls={<AdminObservationWindow />}
         freshness={data?.generatedAt ? `${t('common.updated_at')}: ${formatDate(data.generatedAt)}` : undefined}
         title={t('admin.vector_obs.title', {}, 'Vector Observability')}
-        secondaryAction={<button type="button" className="btn btn-secondary btn-sm" onClick={() => void loadData(true)} disabled={loading}>{t('common.refresh', {}, 'Refresh')}</button>}
+        secondaryAction={<AdminRefreshButton label={t('common.refresh', {}, 'Refresh')} loading={loading} disabled={loading} onClick={() => void loadData(true)} />}
       />
 
       {loading ? <p role="status" className="text-sm text-slate-500">{t('common.loading', {}, 'Loading…')}</p> : null}

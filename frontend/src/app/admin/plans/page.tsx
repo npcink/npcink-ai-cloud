@@ -30,6 +30,7 @@ import { requirePlanCatalog, type PlanConfirmation } from '@/features/admin/plan
 import { ADMIN_CURRENCY } from '@/lib/currency';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type PlanVersionRecord = {
   plan_version_id: string;
@@ -493,7 +494,13 @@ function PlansContent() {
           'Read the active Free, Plus, Pro, and Agency package posture first. Open detail only when price, limits, or release state needs maintenance.'
         )}
         secondaryAction={(
-          <button type="button" className="btn btn-secondary" disabled={isRefreshing} onClick={() => void loadPlans(true)}>{isRefreshing ? t('common.loading', {}, 'Loading...') : t('admin.plans.refresh_action', {}, 'Refresh catalog')}</button>
+          <AdminRefreshButton
+            label={t('admin.plans.refresh_action', {}, 'Refresh catalog')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
+            disabled={isRefreshing}
+            onClick={() => void loadPlans(true)}
+          />
         )}
         summaryItems={[
           { label: t('admin.managed_packages', {}, 'Managed packages'), value: formatInteger(tierTemplates.length) },

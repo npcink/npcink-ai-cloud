@@ -16,6 +16,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const agentFeedbackClient = createApiClient({ idempotencyPrefix: 'agent_feedback' });
 
@@ -446,7 +447,7 @@ function AgentFeedbackQualityDashboard() {
           {},
           'Read-only quality signals from local operator feedback. Cloud summarizes feedback for evaluation; WordPress approval, preflight, and final writes stay local.'
         )}
-        secondaryAction={<button type="button" onClick={() => void loadData()} disabled={loading} className="btn btn-secondary btn-sm">{t('common.refresh', {}, 'Refresh')}</button>}
+        secondaryAction={<AdminRefreshButton label={t('common.refresh', {}, 'Refresh')} disabled={loading} onClick={() => void loadData()} />}
         summaryItems={data ? [
           { label: t('admin.agent_feedback.events', {}, 'Events'), value: formatNumber(data.eventsTotal), detail: metricWindowDetail(t, data) },
           { label: t('admin.agent_feedback.accepted_rate', {}, 'Accepted'), value: formatPercent(data.rates.acceptedRate, data.qualityEventsTotal), detail: `${formatNumber((data.qualityOutcomes.accepted || 0) + (data.qualityOutcomes.edited_before_accept || 0))} / ${formatNumber(data.qualityEventsTotal)}` },

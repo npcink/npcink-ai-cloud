@@ -49,6 +49,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const runtimeTelemetryClient = createApiClient({ idempotencyPrefix: 'runtime_telemetry' });
 
@@ -279,9 +280,13 @@ export default function AdminTroubleshootingPage() {
         toolbarControls={<AdminObservationWindow defaultHours={336} />}
         secondaryAction={<div className="flex items-center gap-3">
           <Link className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300" href={usageStatisticsHref}>{t('admin.troubleshooting.back_to_usage', {}, 'Usage statistics')}</Link>
-          <button className="btn btn-secondary btn-sm h-[var(--admin-compact-control-height)] min-h-0 py-1" disabled={refreshInProgress} onClick={() => { setRefreshSignal((current) => current + 1); }}>
-            {refreshInProgress ? t('admin.troubleshooting.refreshing', {}, 'Refreshing...') : t('admin.troubleshooting.refresh', {}, 'Refresh')}
-          </button>
+          <AdminRefreshButton
+            label={t('admin.troubleshooting.refresh', {}, 'Refresh')}
+            loadingLabel={t('admin.troubleshooting.refreshing', {}, 'Refreshing...')}
+            loading={refreshInProgress}
+            disabled={refreshInProgress}
+            onClick={() => { setRefreshSignal((current) => current + 1); }}
+          />
         </div>}
       />
 

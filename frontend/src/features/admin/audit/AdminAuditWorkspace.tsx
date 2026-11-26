@@ -20,6 +20,7 @@ import { localDateTimeValue, serializeDateTimeFilter } from './datetime-filters'
 import { resolveAuditLoadedRange, resolveAuditPaginationRecovery } from './pagination';
 import { useAdminAuditWorkspace } from './queries';
 import type { AdminAuditEvent } from './types';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const PAGE_SIZE = 10;
 const FILTER_KEYS = [
@@ -196,16 +197,13 @@ export function AdminAuditWorkspace() {
           },
         ]}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
+          <AdminRefreshButton
+            label={t('common.refresh', {}, 'Refresh')}
+            loadingLabel={t('common.refreshing', {}, 'Refreshing...')}
+            loading={query.isFetching}
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
-          >
-            {query.isFetching
-              ? t('common.refreshing', {}, 'Refreshing...')
-              : t('common.refresh', {}, 'Refresh')}
-          </button>
+          />
         )}
         scope={t(
           'admin.audit_workspace.boundary',

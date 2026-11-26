@@ -20,6 +20,7 @@ import {
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { translateStatusLabel } from '@/lib/status-display';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type QueueSeverity = 'error' | 'warning' | 'ok' | 'inactive';
 type QueueView = 'needs_action' | 'all' | QueueSeverity;
@@ -399,6 +400,7 @@ function AdminCoverageContent() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={t('admin.coverage_surface_title', {}, 'Service status')}
         description={t(
           'admin.coverage_surface_desc',
@@ -406,16 +408,13 @@ function AdminCoverageContent() {
           'Find affected customers, understand the blocker, and open the exact action that resolves it.'
         )}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadCoverage(true)}
+          <AdminRefreshButton
+            label={t('admin.coverage.refresh_action', {}, 'Refresh')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
             disabled={isRefreshing}
-          >
-            {isRefreshing
-              ? t('common.loading', {}, 'Loading...')
-              : t('admin.coverage.refresh_action', {}, 'Refresh')}
-          </button>
+            onClick={() => void loadCoverage(true)}
+          />
         )}
         summaryItems={[
           { label: t('admin.coverage.summary_total', {}, 'Total'), value: formatInteger(visibleSummary.total) },
