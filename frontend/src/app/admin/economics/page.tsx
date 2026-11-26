@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BackofficePageHeader, BackofficePageStack } from '@/components/backoffice/BackofficeScaffold';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
@@ -75,7 +76,7 @@ export default function AdminEconomicsPage() {
   return <BackofficePageStack spacing="compact" data-ui="economics-workspace">
     <BackofficePageHeader title={t('admin.economics.title')} description={t('admin.economics.scope')}
       toolbarControls={<label className="flex items-center gap-2 whitespace-nowrap text-sm">{t('admin.economics.month')}<input aria-label={t('admin.economics.month')} type="month" value={month} className="input input-sm" onChange={event => { if (validMonth(event.target.value)) router.replace(`/admin/economics?month=${event.target.value}`); }} /></label>}
-      secondaryAction={<button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(value => value + 1)}>{t('admin.economics.refresh')}</button>}
+      secondaryAction={<AdminRefreshButton label={t('admin.economics.refresh')} onClick={() => setRefresh(value => value + 1)} />}
       summaryItems={[
         { label: t('admin.economics.revenue'), value: revenue ? money(margin.revenueCny) : '—' },
         { label: t('admin.economics.local_cost'), value: hasEnteredCosts ? money(margin.costCny) : '—' },

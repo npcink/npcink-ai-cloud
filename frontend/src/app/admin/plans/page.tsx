@@ -582,25 +582,30 @@ function PlansContent() {
                           {attentionReason ? <p className="mt-1 line-clamp-2 leading-4 text-slate-600 dark:text-slate-300">{attentionReason}</p> : null}
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold text-slate-950 dark:text-white">
-                          {planId ? (
-                            <Link
-                              href={`${subscriptionsHref}&status_group=active`}
-                              aria-label={`${t('admin.plans.active_subscriptions_action', { count: formatInteger(item?.subscription_counts?.active || 0) })} · ${packageAlias}`}
-                              className="ml-auto flex w-fit items-center gap-1 rounded px-1 py-0.5 text-blue-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
-                            >
-                              {formatInteger(item?.subscription_counts?.active || 0)}<span aria-hidden="true">›</span>
-                            </Link>
-                          ) : <p>{formatInteger(item?.subscription_counts?.active || 0)}</p>}
-                          {planId ? (
-                            <Link
-                              href={subscriptionsHref}
-                              aria-label={`${t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })} · ${packageAlias}`}
-                              className="inline-flex cursor-pointer items-center justify-end gap-1 whitespace-nowrap rounded px-1 py-0.5 text-xs font-medium text-blue-700 underline-offset-4 hover:bg-blue-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:text-blue-300 dark:hover:bg-blue-950/30"
-                            >
-                              {t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })}
-                              <span aria-hidden="true">›</span>
-                            </Link>
-                          ) : null}
+                          <div className="flex flex-wrap items-baseline justify-end gap-x-1.5 gap-y-0.5" data-ui="plan-active-subscriptions-cell">
+                            {planId ? (
+                              <Link
+                                href={`${subscriptionsHref}&status_group=active`}
+                                aria-label={`${t('admin.plans.active_subscriptions_action', { count: formatInteger(item?.subscription_counts?.active || 0) })} · ${packageAlias}`}
+                                className="whitespace-nowrap rounded px-1 py-0.5 text-blue-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+                              >
+                                {formatInteger(item?.subscription_counts?.active || 0)}
+                              </Link>
+                            ) : <p className="whitespace-nowrap">{formatInteger(item?.subscription_counts?.active || 0)}</p>}
+                            {planId ? (
+                              <>
+                                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                                <Link
+                                  href={subscriptionsHref}
+                                  aria-label={`${t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })} · ${packageAlias}`}
+                                  className="inline-flex cursor-pointer items-center justify-end gap-1 whitespace-nowrap rounded px-1 py-0.5 text-xs font-medium text-blue-700 underline-offset-4 hover:bg-blue-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:text-blue-300 dark:hover:bg-blue-950/30"
+                                >
+                                  {t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })}
+                                  <span aria-hidden="true">›</span>
+                                </Link>
+                              </>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold text-slate-950 dark:text-white">
                           {formatInteger(latestMetadataValue(latestVersion, sourceTier.monthly_included_points, 'monthly_included_points'))}

@@ -174,10 +174,10 @@ export function CustomerAccessPanel({
       <BackofficeSectionPanel className="space-y-5">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
+            <p className="admin-section-kicker text-slate-500 dark:text-slate-400">
               {t('admin.account_detail.access_eyebrow', {}, 'Customer access')}
             </p>
-            <h2 className="mt-2 text-xl font-semibold text-slate-950 dark:text-white">
+            <h2 className="admin-section-title mt-2 text-slate-950 dark:text-white">
               {t('admin.account_detail.access_title', {}, 'Login identity and access')}
             </h2>
             <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">

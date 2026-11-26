@@ -330,6 +330,10 @@ Typography values come from the shared `--admin-font-*` tokens in
 `.admin-shell .glass-panel h1` must resolve through `--admin-font-title`.
 `BackofficeStatusBadge` and `BackofficeTag` share the meta size; do not
 restore uppercase tracking micro-type on those primitives.
+Section kickers, definition labels, and `BackofficeLayer` eyebrows also
+use `--admin-font-meta` without uppercase wide tracking. In-page section
+titles use `--admin-font-section` (`16px`); they must not compete with the
+page title by using `text-xl` or equivalent hero typography.
 
 ### 2.2 Icon System And Refresh Actions (operator-authorized 2026-11-26)
 
@@ -378,6 +382,39 @@ in another card.
 The Phase 1 commercial freeze note is out of this batch: executable
 navigation contracts retired the shell `noteKey` after commercial
 development resumed, and re-hanging it would conflict with that gate.
+
+### 2.4 Section Titles, Compact Metrics, And Brand Weight (operator-authorized 2026-11-26)
+
+This batch sits on top of §2.1–§2.3. Do not roll back typography tokens,
+flat headers, refresh icon buttons, or the layout-hierarchy density work.
+Do not change “清除筛选”, Support Apply / Inspect / view-pill, or the
+retired `admin.commercial_freeze_hint` contract. Do not sweep unreviewed
+site-detail or observability-only layouts, or the login `text-3xl` title,
+in this batch. Shared primitives may quietly tighten pages that already
+use them.
+
+- Account-detail tabs and the overview “platform usage and extended
+  evidence” disclosure use section titles at `--admin-font-section` and
+  kickers or definition labels at `--admin-font-meta`, without uppercase
+  wide tracking. Keep alerts and actions; do not introduce a second hero
+  title inside the page.
+- `BackofficeMetricStrip` offers `density="compact"`: labels at the meta
+  size, values at `--admin-font-body` or `--admin-font-section`, never
+  `text-[1.45rem]` or `0.68rem` tracked uppercase labels. The overview
+  extended-evidence block must use this density. Question titles such as
+  platform health and commercial follow-up drop to `16px`. The portal
+  variant is unchanged. This batch does not have to migrate every call
+  site.
+- Sidebar and login wordmarks use `--admin-font-meta` and must not use
+  `0.24–0.3em` tracking or forced uppercase. `.brand-mark` is a quieter
+  tile (less shadow and fill contrast) in the same weight family as the
+  header’s linear icons. Do not redesign a colorful logo.
+- The unit-economics toolbar refresh is `AdminRefreshButton`
+  (`data-ui="admin-refresh-action"`) with tooltip and accessible name
+  from the existing `admin.economics.refresh` copy.
+- In the package directory, the active-subscription cell packs the count
+  and the “all subscriptions” link without a wrapped trailing comma. The
+  all-subscriptions action keeps its persistent link affordance (`›`).
 
 ## 3. Page Models
 

@@ -1642,7 +1642,7 @@ function AccountDetailContent() {
           <BackofficeStackCard className="overflow-hidden bg-white/80 p-0 dark:bg-slate-950/55">
             <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.current_coverage_title', undefined, 'Current coverage')}
                 </p>
                 <p className="mt-1 font-semibold text-gray-950 dark:text-white">{postureTitle}</p>
@@ -1681,7 +1681,7 @@ function AccountDetailContent() {
                 },
               ].map((item) => (
                 <div key={item.label} className="min-w-0 px-4 py-3">
-                  <dt className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400">
+                  <dt className="admin-meta-label text-gray-500 dark:text-gray-400">
                     {item.label}
                   </dt>
                   <dd className="mt-1 truncate font-medium text-gray-950 dark:text-white" title={item.value}>
@@ -1700,7 +1700,7 @@ function AccountDetailContent() {
             onRefreshAccount={() => void loadAccount('', true)}
           />
           <BackofficeStackCard>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {t('admin.account_detail.package_actions_eyebrow', undefined, 'Package actions')}
             </p>
             <h3 className="mt-3 text-lg font-semibold text-gray-950 dark:text-white">
@@ -1749,7 +1749,7 @@ function AccountDetailContent() {
             <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/30">
               <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
                 <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-700 dark:text-slate-300">
+                  <p className="admin-section-kicker text-slate-700 dark:text-slate-300">
                     {t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
                   </p>
                   <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
@@ -1777,7 +1777,7 @@ function AccountDetailContent() {
                   className={ACCOUNT_DETAIL_COMPARISON_TABLE_CLASS_NAME}
                   aria-label={t('admin.account_detail.package_comparison_label', undefined, 'Customer package comparison')}
                 >
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
+                  <thead className="bg-slate-50 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
                     <tr>
                       <th className="px-4 py-2.5">{t('common.package', {}, 'Package')}</th>
                       <th className="px-4 py-2.5">
@@ -2155,7 +2155,7 @@ function AccountDetailContent() {
               {watchItems.map((item) => (
                 <div key={item.label} className="flex items-start justify-between gap-4 border-b border-gray-200 pb-4 last:border-b-0 last:pb-0 dark:border-gray-800">
                   <div className="min-w-0">
-                    <p className="text-xs uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400">{item.label}</p>
+                    <p className="admin-meta-label text-gray-500 dark:text-gray-400">{item.label}</p>
                     <p className={cn('mt-1 text-sm font-semibold text-gray-950 dark:text-white', item.toneClassName)}>
                       {item.value}
                     </p>
@@ -2274,7 +2274,7 @@ function AccountDetailContent() {
               </div>
             ) : creditLedgerItems.length > 0 ? (
               <div className="overflow-hidden rounded-[1rem] border border-slate-200 dark:border-slate-800">
-                <div className="hidden grid-cols-[1.15fr_0.85fr_0.7fr_0.9fr] gap-3 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400 sm:grid">
+                <div className="hidden grid-cols-[1.15fr_0.85fr_0.7fr_0.9fr] gap-3 bg-slate-50 px-4 py-2 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400 sm:grid">
                   <span>{t('admin.account_detail.credit_ledger_source', undefined, 'Source')}</span>
                   <span>{t('admin.account_detail.credit_ledger_quantity', undefined, 'Quantity')}</span>
                   <span className="text-right">{t('admin.account_detail.credit_ledger_credits', undefined, 'Credits')}</span>
@@ -2366,7 +2366,7 @@ function AccountDetailContent() {
             >
               <div className="grid divide-y divide-slate-200 text-sm dark:divide-slate-800 sm:grid-cols-[1.35fr_1fr_0.8fr] sm:divide-x sm:divide-y-0">
                 <div className="px-4 py-3">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  <p className="admin-meta-label text-slate-500 dark:text-slate-400">
                     {t('admin.account_detail.ai_credits_label', undefined, 'AI credits')}
                   </p>
                   <p className={cn('mt-1 text-base font-semibold text-slate-950 dark:text-white', quotaToneClass(runBudgetSummary))}>
@@ -2374,7 +2374,7 @@ function AccountDetailContent() {
                   </p>
                 </div>
                 <div className="px-4 py-3">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  <p className="admin-meta-label text-slate-500 dark:text-slate-400">
                     {t('admin.account_detail.quota_remaining_label', undefined, 'Remaining')}
                   </p>
                   <p className="mt-1 text-base font-semibold text-slate-950 dark:text-white">
@@ -2382,7 +2382,7 @@ function AccountDetailContent() {
                   </p>
                 </div>
                 <div className="px-4 py-3">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  <p className="admin-meta-label text-slate-500 dark:text-slate-400">
                     {t('admin.account_detail.quota_usage_ratio_label', undefined, 'Usage')}
                   </p>
                   <p className={cn('mt-1 text-base font-semibold text-slate-950 dark:text-white', quotaToneClass(runBudgetSummary))}>
@@ -2556,7 +2556,7 @@ function AccountDetailContent() {
                 className={ACCOUNT_DETAIL_COMPARISON_TABLE_CLASS_NAME}
                 aria-label={t('admin.account_detail.resource_limits_table_label', undefined, 'Account resource limits')}
               >
-                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
+                <thead className="bg-slate-50 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
                   <tr>
                     <th className="px-4 py-2.5">
                       {t('admin.account_detail.resource_column', undefined, 'Resource')}
@@ -2618,7 +2618,7 @@ function AccountDetailContent() {
               <div data-ui="account-advanced-quota" className="rounded-xl border border-slate-200 bg-slate-50/55 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/35">
             {internalLimitRows.length > 0 ? (
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.internal_guardrails_title', undefined, 'Internal guardrails')}
                 </p>
                 <div className="mt-3 space-y-2 text-sm text-gray-700 dark:text-gray-300">
@@ -2634,7 +2634,7 @@ function AccountDetailContent() {
               </div>
             ) : null}
             <div className={cn('border-slate-200 dark:border-slate-800', internalLimitRows.length > 0 && 'mt-4 border-t pt-3')}>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                 {t('admin.account_detail.operator_recommendations_title', undefined, 'Recommendations')}
               </p>
               <ul className="mt-3 space-y-2 text-sm leading-6 text-gray-700 dark:text-gray-300">
@@ -2655,10 +2655,10 @@ function AccountDetailContent() {
       <div id="site-footprint" className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
         <BackofficeSectionPanel className="space-y-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {t('admin.site_coverage')}
             </p>
-            <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
               {t('admin.account_detail.site_footprint_title', undefined, 'Site footprint')}
             </h2>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2686,6 +2686,7 @@ function AccountDetailContent() {
           ) : (
             <div className="space-y-3">
               <BackofficeMetricStrip
+                density="compact"
                 columnsClassName="md:grid-cols-2 xl:grid-cols-2"
                 items={[
                   { label: t('admin.active_sites'), value: formatInteger(siteOptions.length) },
@@ -2728,7 +2729,7 @@ function AccountDetailContent() {
           />
           <BackofficeStackCard className="flex flex-col gap-4 bg-white/80 dark:bg-slate-950/55 lg:flex-row lg:items-center lg:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                 {t('admin.account_detail.access_status_title', undefined, 'Customer access status')}
               </p>
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -2802,10 +2803,10 @@ function AccountDetailContent() {
         <div id="account-audit" className="space-y-6">
           <BackofficeSectionPanel className="space-y-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                 {t('admin.account_detail.audit_eyebrow', undefined, 'Audit')}
               </p>
-              <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+              <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
                 {t('admin.account_detail.audit_title', undefined, 'Recent customer operations')}
               </h2>
               <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2826,10 +2827,10 @@ function AccountDetailContent() {
           <details className="group">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.advanced_checks_eyebrow', undefined, 'Advanced checks')}
                 </p>
-                <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+                <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
                   {t('admin.provider_health_title', undefined, 'Model health & plan utilization')}
                 </h2>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2903,7 +2904,7 @@ function AccountDetailContent() {
                   </div>
                   <div className="grid gap-3 sm:grid-cols-3 sm:text-right">
                     <div>
-                      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                      <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.run_failure_rate', undefined, 'Failure rate')}
                       </p>
                       <p className={cn(
@@ -2914,7 +2915,7 @@ function AccountDetailContent() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                      <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.cost_estimate', undefined, 'Cost estimate')}
                       </p>
                       <p className="mt-1 text-sm font-semibold text-gray-950 dark:text-white">
@@ -2922,7 +2923,7 @@ function AccountDetailContent() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                      <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.tokens_used', undefined, 'Tokens used')}
                       </p>
                       <p className="mt-1 text-sm font-semibold text-gray-950 dark:text-white">

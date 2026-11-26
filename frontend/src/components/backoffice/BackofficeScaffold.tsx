@@ -54,6 +54,7 @@ type BackofficeMetricStripProps = {
   items: BackofficeMetricItem[];
   columnsClassName?: string;
   variant?: 'default' | 'portal';
+  density?: 'standard' | 'compact';
 };
 
 type BackofficeSummaryStripProps = {
@@ -352,7 +353,7 @@ export function BackofficeLayer({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           {eyebrow ? (
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {eyebrow}
             </p>
           ) : null}
@@ -388,9 +389,10 @@ export function BackofficeSectionPanel({ children, className, variant = 'default
   );
 }
 
-export function BackofficeMetricStrip({ items, columnsClassName, variant = 'default' }: BackofficeMetricStripProps) {
+export function BackofficeMetricStrip({ items, columnsClassName, variant = 'default', density = 'standard' }: BackofficeMetricStripProps) {
+  const compact = variant !== 'portal' && density === 'compact';
   return (
-    <div className={cn('grid gap-3 md:grid-cols-2 xl:grid-cols-4', columnsClassName)}>
+    <div data-density={compact ? 'compact' : 'standard'} className={cn('grid gap-3 md:grid-cols-2 xl:grid-cols-4', columnsClassName)}>
       {items.map((item) => {
         const primitiveValue = typeof item.value === 'string' || typeof item.value === 'number'
           ? String(item.value)
@@ -405,7 +407,9 @@ export function BackofficeMetricStrip({ items, columnsClassName, variant = 'defa
             className={cn(
               variant === 'portal'
                 ? 'rounded-xl border border-slate-200/75 bg-white px-4 py-3 shadow-none dark:border-slate-800 dark:bg-slate-950'
-                : 'rounded-[1.1rem] border border-slate-200/80 bg-white/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/45'
+                : compact
+                  ? 'rounded-xl border border-slate-200/80 bg-white/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/45'
+                  : 'rounded-[1.1rem] border border-slate-200/80 bg-white/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/45'
             )}
           >
             <p
@@ -413,7 +417,9 @@ export function BackofficeMetricStrip({ items, columnsClassName, variant = 'defa
                 'flex items-center gap-1.5 text-gray-500 dark:text-gray-400',
                 variant === 'portal'
                   ? 'text-xs font-medium'
-                  : 'text-[0.68rem] font-semibold uppercase tracking-[0.18em]'
+                  : compact
+                    ? 'font-medium text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]'
+                    : 'text-[0.68rem] font-semibold uppercase tracking-[0.18em]'
               )}
             >
               <span>{item.label}</span>
@@ -423,7 +429,9 @@ export function BackofficeMetricStrip({ items, columnsClassName, variant = 'defa
             </p>
             <p className={cn(
               'mt-2 font-semibold text-gray-950 dark:text-white',
-              shouldCompact ? 'text-base leading-6' : 'text-[1.45rem] leading-8',
+              compact
+                ? 'text-[length:var(--admin-font-section)] leading-6'
+                : shouldCompact ? 'text-base leading-6' : 'text-[1.45rem] leading-8',
               item.toneClassName
             )}>
               {item.value}

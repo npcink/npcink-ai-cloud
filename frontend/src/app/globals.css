@@ -505,6 +505,22 @@ h4,
   font-size: var(--admin-font-body);
 }
 
+
+.admin-shell .admin-section-kicker,
+.admin-shell .admin-meta-label {
+  font-size: var(--admin-font-meta);
+  line-height: var(--admin-font-meta-leading);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.admin-shell .admin-section-title {
+  font-size: var(--admin-font-section);
+  font-weight: var(--admin-font-section-weight);
+  letter-spacing: 0;
+}
+
 .admin-shell .admin-icon-btn {
   display: inline-flex;
   width: 2rem;
@@ -621,33 +637,27 @@ h4,
 .brand-mark {
   position: relative;
   display: inline-flex;
-  height: 2.4rem;
-  width: 2.4rem;
+  height: 2rem;
+  width: 2rem;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  border-radius: 0.95rem;
-  background: linear-gradient(145deg, #eff6ff 0%, #dbeafe 45%, #bfdbfe 100%);
-  color: #0f172a;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.86),
-    0 8px 22px rgba(37, 99, 235, 0.18);
+  border-radius: 0.65rem;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: #f8fafc;
+  color: #334155;
+  box-shadow: none;
 }
 
 .brand-mark::before {
-  content: '';
-  position: absolute;
-  inset: 0.18rem;
-  border-radius: 0.78rem;
-  border: 1px solid rgba(255, 255, 255, 0.72);
+  content: none;
 }
 
 .dark .brand-mark {
-  background: linear-gradient(145deg, rgba(37, 99, 235, 0.42), rgba(14, 116, 144, 0.52));
-  color: #eff6ff;
-  box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    0 10px 24px rgba(2, 6, 23, 0.4);
+  border-color: rgba(255, 255, 255, 0.1);
+  background: rgba(15, 23, 42, 0.55);
+  color: #e2e8f0;
+  box-shadow: none;
 }
 
 /* Custom utility classes */
