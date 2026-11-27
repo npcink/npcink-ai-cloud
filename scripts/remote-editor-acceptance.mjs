@@ -216,17 +216,28 @@ export async function editorFlow(context, target, mode, { transport, screenshotD
     site_origin: target.site_url, evidence_kind: transport ? 'browser_dom_stub' : 'remote_wordpress_ui',
     stage: 'open_editor',
     ability_requests: 0, draft_save_requests: 0, billing_status: 'not_verified', timings_ms: {} };
+  let abilityRequest;
+  let abilityHttpFailed = false;
+  let signalAbilityFailure;
+  const abilityFailure = new Promise((resolveFailure) => { signalAbilityFailure = resolveFailure; });
   await context.route('**/*', async (route) => {
     const request = route.request();
+    const abilityRequestsBefore = boundary.abilityRequests;
     let body = null;
     if (request.method() === 'OPTIONS') body = request.postData();
     else try { body = request.postDataJSON(); } catch { /* Only parsed bodies can authorize writes. */ }
     if (!boundary.allow(request.url(), request.method(), body, request.headers(), request.resourceType())) return route.abort('blockedbyclient');
+    if (boundary.abilityRequests > abilityRequestsBefore) abilityRequest = request;
     return transport ? transport(route) : route.continue();
   });
   await context.routeWebSocket('**/*', (socket) => socket.close());
   const page = await context.newPage();
   page.on('response', (response) => {
+    if (response.request() === abilityRequest) {
+      evidence.ability_http_status = response.status();
+      abilityHttpFailed = !response.ok();
+      if (abilityHttpFailed) signalAbilityFailure();
+    }
     if (evidence.stage === 'open_editor' && response.request().isNavigationRequest()
       && response.frame() === page.mainFrame()) {
       evidence.document_status = response.status();
@@ -275,18 +286,24 @@ export async function editorFlow(context, target, mode, { transport, screenshotD
     }
     boundary.phase = 'generating';
     await rephrase.click();
-    const modal = await control([page.locator('.ai-content-resizing-modal'), frame.locator('.ai-content-resizing-modal')]);
     evidence.stage = 'review';
-    const panels = modal.locator('.ai-content-resizing-modal__panel');
-    assert(await panels.count() === 2, 'Expected Original/Suggested review panels');
-    const suggested = panels.nth(1).locator('.ai-content-resizing-modal__text:not(.ai-content-resizing-modal__loading)');
-    await suggested.waitFor({ state: 'visible', timeout: timeoutMs });
+    const review = await Promise.race([abilityFailure, (async () => {
+      const modal = await control([page.locator('.ai-content-resizing-modal'), frame.locator('.ai-content-resizing-modal')]);
+      const panels = modal.locator('.ai-content-resizing-modal__panel');
+      assert(await panels.count() === 2, 'Expected Original/Suggested review panels');
+      const suggested = panels.nth(1).locator('.ai-content-resizing-modal__text:not(.ai-content-resizing-modal__loading)');
+      await suggested.waitFor({ state: 'visible', timeout: timeoutMs });
+      return { modal, panels, suggested };
+    })()]);
+    if (!review || abilityHttpFailed) throw new Error('ability_http_error');
+    const { modal, panels, suggested } = review;
     let suggestion = '';
     const deadline = Date.now() + timeoutMs;
     do {
       suggestion = text(await suggested.innerText());
       if (!suggestion) await new Promise((done) => setTimeout(done, 100));
     } while (!suggestion && Date.now() < deadline);
+    if (abilityHttpFailed) throw new Error('ability_http_error');
     const original = text(await panels.first().locator('.ai-content-resizing-modal__text--original').innerText());
     assert(suggestion && suggestion !== original, 'Empty or unchanged rewrite');
     assert(boundary.abilityRequests === 1 && boundary.violations === 0, 'Unexpected generation attempt');
@@ -342,7 +359,9 @@ export async function editorFlow(context, target, mode, { transport, screenshotD
     evidence.real_provider_workflow = transport ? 'not_run' : 'one_wordpress_request_billing_unverified';
     return evidence;
   } catch (error) {
-    if (error.name === 'TimeoutError') {
+    if (abilityHttpFailed) {
+      evidence.failure_code = 'ability_http_error';
+    } else if (error.name === 'TimeoutError') {
       evidence.failure_code = evidence.stage === 'open_editor'
         ? `navigation_timeout_${evidence.document_status ? 'after' : 'before'}_response` : 'operation_timeout';
     } else if (error.code === 'ERR_ASSERTION') {

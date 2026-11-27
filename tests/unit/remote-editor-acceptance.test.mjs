@@ -206,7 +206,7 @@ if (process.env.NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT) {
     try {
       for (const scenario of ['preflight', 'preflight-avatar', 'preflight-slow-resource',
         'preflight-document-timeout', 'preflight-parser-timeout',
-        'execute', 'wrong-draft', 'no-ai-control', 'save-failure', 'repeat']) {
+        'execute', 'wrong-draft', 'no-ai-control', 'ability-http-failure', 'save-failure', 'repeat']) {
         await t.test(scenario, async () => {
           let abilities = 0, writes = 0;
           let releaseResource;
@@ -234,7 +234,11 @@ if (process.env.NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT) {
               return route.fulfill({ status: 204 }).catch(() => {});
             }
             if (path === '/wp-abilities/v1/abilities/ai/content-resizing/run') {
-              abilities += 1; return route.fulfill({ json: { output: 'One clear rewritten paragraph.', retry: scenario === 'repeat' } });
+              abilities += 1;
+              if (scenario === 'ability-http-failure') {
+                return route.fulfill({ status: 503, json: { message: 'Private fixture response body' } });
+              }
+              return route.fulfill({ json: { output: 'One clear rewritten paragraph.', retry: scenario === 'repeat' } });
             }
             assert.equal(path, '/wp/v2/posts/42', 'Unexpected fixture request');
             if (route.request().method() === 'POST') {
@@ -262,6 +266,18 @@ if (process.env.NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT) {
                 assert.equal(error.acceptanceEvidence.failure_code, 'required_editor_control_unavailable');
                 return /unavailable/.test(error.message);
               });
+            } else if (scenario === 'ability-http-failure') {
+              await assert.rejects(editorFlow(context, target, 'execute', { transport, timeoutMs: 2000 }), (error) => {
+                const receipt = error.acceptanceEvidence;
+                assert.equal(receipt.stage, 'review');
+                assert.equal(receipt.failure_code, 'ability_http_error');
+                assert.equal(receipt.ability_http_status, 503);
+                assert.equal(receipt.ability_requests, 1);
+                assert.equal(receipt.draft_save_requests, 0);
+                assert.equal(receipt.boundary_violations, 0);
+                assert(!JSON.stringify(receipt).includes('Private fixture response body'));
+                return true;
+              });
             } else if (['save-failure', 'repeat'].includes(scenario)) {
               await assert.rejects(editorFlow(context, target, 'execute', { transport, timeoutMs: 1200 }));
             } else {
@@ -272,6 +288,7 @@ if (process.env.NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT) {
               assert.equal(result.evidence_kind, 'browser_dom_stub');
               assert.equal(result.real_provider_workflow, 'not_run');
               assert.equal(result.ability_requests, abilities); assert.equal(result.draft_save_requests, writes);
+              assert.equal(result.ability_http_status, scenario === 'execute' ? 200 : undefined);
               if (scenario === 'preflight-avatar') {
                 assert.equal(result.optional_assets_blocked, 1); assert.equal(result.boundary_violations, 0);
               }
@@ -281,7 +298,7 @@ if (process.env.NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT) {
                 assert(result.timings_ms.paragraph_ready >= result.timings_ms.editor_store_ready);
               }
             }
-            assert.equal(abilities, ['execute', 'save-failure', 'repeat'].includes(scenario) ? 1 : 0);
+            assert.equal(abilities, ['execute', 'ability-http-failure', 'save-failure', 'repeat'].includes(scenario) ? 1 : 0);
             assert.equal(writes, ['execute', 'save-failure'].includes(scenario) ? 1 : 0);
             assert.equal(post.status, 'draft');
             assert.equal(JSON.parse(post.content.raw)[0].attributes.content, 'Sentinel before');
