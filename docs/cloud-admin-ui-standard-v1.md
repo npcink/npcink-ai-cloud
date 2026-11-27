@@ -437,6 +437,45 @@ change “清除筛选”, Support Apply / Inspect / view-pill, or the retired
 - On Runtime Profiles, the site media recognition cluster stays visible in
   the header. Do not hide it in a disclosure or move it into the table.
 
+
+### 2.6 In-Card Title/Aside Rows, Overview Meta Type, Access Refresh, And Diagnostic Section Titles (operator-authorized 2026-11-27)
+
+This batch sits on top of §2.1–§2.5. Do not roll back typography tokens,
+flat headers, refresh icon buttons, metric density, or unstretched
+page-header summary rows. Do not change “清除筛选”, Support Apply /
+Inspect / view-pill, or the retired `admin.commercial_freeze_hint`
+contract. Do not sweep the login `text-3xl` title, the subscription-detail
+“刷新本期账单统计” primary CTA, or the parked table-frame chrome,
+site-compliance directory tracking, plan 0.68rem badges, or audit mono IDs.
+
+- Overview first-screen “警示” severity pills and the “直达队列” kicker
+  use `--admin-font-meta` (12px) via `admin-meta-label` or equivalent,
+  without uppercase wide tracking. Do not change todo logic, packed
+  counts, or queue targets.
+- In-card title/aside rows must not use `justify-between` (or an
+  equivalent such as `flex-1` plus end alignment) to stretch a status
+  badge or trailing action across the full width. Title cluster and aside
+  belong in one left-aligned, compact wrapping group, landed through a
+  shared primitive. This applies to the overview extended-evidence
+  section headers (warning badge, “客户 →”, “服务状态 →”, “检查运行时来源 →”)
+  and to customer-access / commercial rows that currently flush “缺失”,
+  “暂停账户”, “打开套餐选项 / 打开 Agency 操作 / 打开订阅修复”, and the
+  coverage “活跃” badge to the far right. Do not change those actions’
+  visibility, labels, or meaning. Page-header title-row secondary actions
+  (for example “发送通知” and “返回客户列表”) may stay on the right.
+- “刷新访问证据” on customer access is `AdminRefreshButton`
+  (`data-ui="admin-refresh-action"`) with tooltip and accessible name
+  from the existing `admin.customer_ops.recheck_access` copy. Do not
+  change “返回服务状态复核” or “暂停账户”, and do not convert
+  “刷新本期账单统计” in this batch.
+- Plugin, media, and vector observability, plus Agent feedback, finish
+  the §2.4 / Spec §2.5 section typography: leftover eyebrow + `text-xl`
+  heroes and `0.16–0.18em` tracked labels (including disclosures) use
+  `admin-section-title`, `admin-section-kicker`, and `admin-meta-label`
+  (16px / 12px, no wide tracking). Do not change query logic, window
+  filters, or compact page titles.
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

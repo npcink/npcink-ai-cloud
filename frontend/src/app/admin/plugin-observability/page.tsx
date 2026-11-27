@@ -772,7 +772,7 @@ function AdminPluginObservabilityContent() {
             <BackofficeSectionPanel className="overflow-hidden p-0 md:p-0">
               <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800 md:px-6">
                 <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                  <div><p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">{t('admin.plugin_obs_attention_label', {}, 'Attention')}</p><h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">{t('admin.plugin_obs_attention_title', {}, 'Current watch items')}</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t('admin.plugin_obs_attention_count_detail', { open: formatInteger(data.attentionWorkflow.needsAttention), total: formatInteger(data.attentionWorkflow.total) }, '{{open}} open / {{total}} total')}</p></div>
+                  <div><p className="admin-section-kicker text-gray-500 dark:text-gray-400">{t('admin.plugin_obs_attention_label', {}, 'Attention')}</p><h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">{t('admin.plugin_obs_attention_title', {}, 'Current watch items')}</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t('admin.plugin_obs_attention_count_detail', { open: formatInteger(data.attentionWorkflow.needsAttention), total: formatInteger(data.attentionWorkflow.total) }, '{{open}} open / {{total}} total')}</p></div>
 
                 </div>
                 <div className="mt-4 flex flex-wrap gap-2">
@@ -793,7 +793,7 @@ function AdminPluginObservabilityContent() {
                   {!filteredAttention.length ? <BackofficeEmptyState className="m-5 md:m-6" title={t('admin.plugin_obs_attention_filtered_empty', {}, 'No watch items match the selected filters.')} description={t('admin.plugin_obs_attention_filtered_empty_desc', {}, 'Clear a workflow, severity, or code filter to return to the active watch queue.')} /> : null}
                 </div>
                 <div id="plugin-attention-inspector" className="border-t border-slate-200 p-5 dark:border-slate-800 ">
-                  {selectedAttention ? <div className="space-y-5"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_selected_watch_item', {}, 'Selected watch item')}</p><div className="mt-2 flex items-start justify-between gap-3"><h3 className="text-lg font-semibold text-slate-950 dark:text-white">{attentionCopy(t, selectedAttention, 'title')}</h3><BackofficeTag tone={attentionTone(selectedAttention.severity)}>{t(`admin.plugin_obs_severity_${selectedAttention.severity}`, {}, selectedAttention.severity)}</BackofficeTag></div><p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{attentionCopy(t, selectedAttention, 'detail')}</p></div>
+                  {selectedAttention ? <div className="space-y-5"><div><p className="admin-meta-label text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_selected_watch_item', {}, 'Selected watch item')}</p><div className="mt-2 flex items-start justify-between gap-3"><h3 className="admin-section-title text-slate-950 dark:text-white">{attentionCopy(t, selectedAttention, 'title')}</h3><BackofficeTag tone={attentionTone(selectedAttention.severity)}>{t(`admin.plugin_obs_severity_${selectedAttention.severity}`, {}, selectedAttention.severity)}</BackofficeTag></div><p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{attentionCopy(t, selectedAttention, 'detail')}</p></div>
                     <dl className="grid gap-3 text-sm"><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_suggested_step', {}, 'Suggested review step')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{attentionCopy(t, selectedAttention, 'action')}</dd></div>{selectedAttention.siteId ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.site', {}, 'Site')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedAttention.siteId} /></dd></div> : null}{selectedAttention.pluginSlug ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_plugins', {}, 'Plugin')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{selectedAttention.pluginSlug}</dd></div> : null}{selectedAttention.errorCode ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_error_codes', {}, 'Error code')}</dt><dd className="mt-1 break-all font-mono text-xs text-rose-700 dark:text-rose-300">{selectedAttention.errorCode}</dd></div> : null}</dl>
                     <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-1">{(['acknowledge', 'mute', 'resolve'] as AttentionStateAction[]).map((action) => <button key={action} type="button" className={action === 'resolve' ? 'btn btn-primary justify-center' : 'btn btn-secondary justify-center'} disabled={Boolean(attentionActionKey) || loading || Boolean(error)} onClick={() => void handleAttentionStateAction(selectedAttention, action)}>{attentionActionLabel(t, action)}</button>)}</div>
                     {selectedAttention.workflowStatus !== 'active' ? <button type="button" className="btn btn-ghost w-full justify-center" disabled={Boolean(attentionActionKey) || loading || Boolean(error)} onClick={() => void handleAttentionStateAction(selectedAttention, 'clear')}>{attentionActionLabel(t, 'clear')}</button> : null}
@@ -808,10 +808,10 @@ function AdminPluginObservabilityContent() {
           <div className="grid gap-5 ">
             <BackofficeSectionPanel className="space-y-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.plugin_obs_plugin_compare_label', {}, 'Plugin comparison')}
                 </p>
-                <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+                <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
                   {hasPluginErrors
                     ? t('admin.plugin_obs_plugin_error_title', {}, 'Error pressure')
                     : t('admin.plugin_obs_plugin_volume_title', {}, 'Event volume')}
@@ -827,10 +827,10 @@ function AdminPluginObservabilityContent() {
 
             <BackofficeSectionPanel className="space-y-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.plugin_obs_plugins', {}, 'Plugins')}
                 </p>
-                <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+                <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
                   {t('admin.plugin_obs_plugin_breakdown', {}, 'Plugin breakdown')}
                 </h2>
               </div>

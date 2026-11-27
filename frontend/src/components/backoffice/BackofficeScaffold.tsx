@@ -386,6 +386,32 @@ export function BackofficeLayer({
   );
 }
 
+type BackofficeSectionHeaderProps = {
+  children: React.ReactNode;
+  aside?: React.ReactNode;
+  className?: string;
+};
+
+export function BackofficeSectionHeader({
+  children,
+  aside,
+  className,
+}: BackofficeSectionHeaderProps) {
+  return (
+    <div
+      data-ui="backoffice-section-header"
+      className={cn('flex flex-wrap items-start gap-x-4 gap-y-2', className)}
+    >
+      <div className="min-w-0">{children}</div>
+      {aside ? (
+        <div data-ui="backoffice-section-header-aside" className="shrink-0">
+          {aside}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function BackofficeSectionPanel({ children, className, variant = 'default', ...rest }: BackofficeFrameProps) {
   return (
     <div

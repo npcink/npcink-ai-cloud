@@ -293,7 +293,7 @@ assert.doesNotMatch(
 );
 assert.match(
   source,
-  /activeDetailTab === 'access'[\s\S]*<CustomerAccessPanel[\s\S]*admin\.account_detail\.access_status_title[\s\S]*admin\.accounts\.suspend_account_action/,
+  /activeDetailTab === 'access'[\s\S]*<CustomerAccessPanel[\s\S]*(?:admin\.account_detail\.access_status_title[\s\S]*admin\.accounts\.suspend_account_action|admin\.accounts\.suspend_account_action[\s\S]*admin\.account_detail\.access_status_title)/,
   'the contextual account-status action belongs to Access, beside the access controls'
 );
 assert.match(

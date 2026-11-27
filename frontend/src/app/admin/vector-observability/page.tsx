@@ -516,7 +516,7 @@ function AdminVectorObservabilityContent() {
 
               <div className="overflow-x-auto">
                 <table className="min-w-full text-left text-sm">
-                  <thead className="text-xs uppercase text-slate-500 dark:text-slate-400">
+                  <thead className="admin-meta-label text-slate-500 dark:text-slate-400">
                     <tr>
                       <th className="px-3 py-2">{t('common.site', {}, 'Site')}</th>
                       <th className="px-3 py-2">{t('admin.vector_obs.coverage', {}, 'Coverage')}</th>

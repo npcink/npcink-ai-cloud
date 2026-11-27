@@ -22,6 +22,7 @@ import {
   BackofficeLayer,
   BackofficePageHeader,
   BackofficePrimaryPanel,
+  BackofficeSectionHeader,
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
@@ -886,7 +887,7 @@ function AdminOverviewContent() {
                 <div className="flex min-w-0 items-start gap-3">
                   <span
                     className={cn(
-                      'mt-0.5 shrink-0 rounded-full border px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-[0.16em]',
+                      'admin-meta-label mt-0.5 shrink-0 rounded-full border px-2 py-0.5',
                       operatorSeverityClasses(item.severity)
                     )}
                   >
@@ -913,7 +914,7 @@ function AdminOverviewContent() {
         )}
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-3 dark:border-slate-800/70" data-ui="admin-overview-destinations">
-          <span className="mr-1 text-xs font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+          <span className="admin-meta-label mr-1 text-gray-500 dark:text-gray-400">
             {t('admin.home_quick_destinations_label', {}, 'Go to queue')}
           </span>
           {quickLinks.map((item) => (
@@ -982,26 +983,27 @@ function AdminOverviewContent() {
         </summary>
         <div className="space-y-5 border-t border-slate-200/80 p-4 dark:border-slate-800">
       <BackofficeSectionPanel className="space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-              {t('admin.home_evidence_window_eyebrow', {}, 'Evidence window')}
-            </p>
-            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
-              {t('admin.home_evidence_window_title', {}, 'Runtime and usage snapshot')}
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-gray-600 dark:text-gray-400">
-              {t(
-                'admin.home_evidence_window_desc',
-                { days: String(overview.recentUsage.windowDays) },
-                `Current ${overview.recentUsage.windowDays}-day overview signals from existing runtime and metering evidence.`
-              )}
-            </p>
-          </div>
-          <span className={cn('rounded-full border px-2.5 py-1 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]', statusClasses)}>
-            {statusLabel}
-          </span>
-        </div>
+        <BackofficeSectionHeader
+          aside={(
+            <span className={cn('rounded-full border px-2.5 py-1 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]', statusClasses)}>
+              {statusLabel}
+            </span>
+          )}
+        >
+          <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+            {t('admin.home_evidence_window_eyebrow', {}, 'Evidence window')}
+          </p>
+          <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+            {t('admin.home_evidence_window_title', {}, 'Runtime and usage snapshot')}
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-gray-600 dark:text-gray-400">
+            {t(
+              'admin.home_evidence_window_desc',
+              { days: String(overview.recentUsage.windowDays) },
+              `Current ${overview.recentUsage.windowDays}-day overview signals from existing runtime and metering evidence.`
+            )}
+          </p>
+        </BackofficeSectionHeader>
         <span id="runtime-attention" />
         <BackofficeMetricStrip density="compact" items={evidenceWindowMetrics} columnsClassName="grid-cols-2 md:grid-cols-4" />
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
@@ -1017,19 +1019,20 @@ function AdminOverviewContent() {
       </BackofficeSectionPanel>
       <div className="grid gap-5 xl:grid-cols-2">
         <BackofficeSectionPanel className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-                {t('admin.home_section_platform', {}, 'Platform health')}
-              </p>
-              <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
-                {t('admin.home_section_platform_title', {}, 'Is the platform healthy enough to keep operating?')}
-              </h2>
-            </div>
-            <Link href="/admin/accounts" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
-              {t('common.accounts')} →
-            </Link>
-          </div>
+          <BackofficeSectionHeader
+            aside={(
+              <Link href="/admin/accounts" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
+                {t('common.accounts')} →
+              </Link>
+            )}
+          >
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+              {t('admin.home_section_platform', {}, 'Platform health')}
+            </p>
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+              {t('admin.home_section_platform_title', {}, 'Is the platform healthy enough to keep operating?')}
+            </h2>
+          </BackofficeSectionHeader>
           <div className="space-y-3">
             <BackofficeStackCard>
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1075,19 +1078,20 @@ function AdminOverviewContent() {
         </BackofficeSectionPanel>
 
         <BackofficeSectionPanel className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-                {t('admin.home_section_commercial', {}, 'Commercial attention')}
-              </p>
-              <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
-                {t('admin.home_section_commercial_title', {}, 'Which customers need service follow-up next?')}
-              </h2>
-            </div>
-            <Link href="/admin/coverage" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
-              {t('admin.workspace_tab_service_status', {}, 'Service status')} →
-            </Link>
-          </div>
+          <BackofficeSectionHeader
+            aside={(
+              <Link href="/admin/coverage" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
+                {t('admin.workspace_tab_service_status', {}, 'Service status')} →
+              </Link>
+            )}
+          >
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+              {t('admin.home_section_commercial', {}, 'Commercial attention')}
+            </p>
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+              {t('admin.home_section_commercial_title', {}, 'Which customers need service follow-up next?')}
+            </h2>
+          </BackofficeSectionHeader>
           <BackofficeMetricStrip density="compact" items={commercialPanelMetrics} columnsClassName="xl:grid-cols-1" />
           {commercialItemsWithHref.length > 0 ? (
             <div className="space-y-3">
@@ -1134,19 +1138,20 @@ function AdminOverviewContent() {
       </div>
 
       <BackofficeSectionPanel className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-              {t('admin.home_section_runtime', {}, 'Runtime attention')}
-            </p>
-            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
-              {t('admin.home_section_runtime_title', {}, 'Which runtime signals need follow-up?')}
-            </h2>
-          </div>
-          <Link href="/admin/troubleshooting" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
-            {t('admin.home_secondary_action_runtime', {}, 'Inspect runtime sources')} →
-          </Link>
-        </div>
+        <BackofficeSectionHeader
+          aside={(
+            <Link href="/admin/troubleshooting" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
+              {t('admin.home_secondary_action_runtime', {}, 'Inspect runtime sources')} →
+            </Link>
+          )}
+        >
+          <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+            {t('admin.home_section_runtime', {}, 'Runtime attention')}
+          </p>
+          <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+            {t('admin.home_section_runtime_title', {}, 'Which runtime signals need follow-up?')}
+          </h2>
+        </BackofficeSectionHeader>
         <BackofficeMetricStrip density="compact" items={runtimeTelemetryMetrics} columnsClassName="md:grid-cols-3" />
         {overview.runtimeTelemetry.alerts.length > 0 ? <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.home_diagnostic_scope_note')}</p> : null}
         {overview.runtimeTelemetry.alerts.length > 0 ? (

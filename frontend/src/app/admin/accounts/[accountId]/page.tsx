@@ -23,6 +23,7 @@ import {
   BackofficePageHeader,
   BackofficePageStack,
   BackofficePrimaryPanel,
+  BackofficeSectionHeader,
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
@@ -1640,18 +1641,21 @@ function AccountDetailContent() {
           <div id="coverage-actions">
           {activeDetailTab === 'commercial' ? (
           <BackofficeStackCard className="overflow-hidden bg-white/80 p-0 dark:bg-slate-950/55">
-            <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
-              <div>
+            <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <BackofficeSectionHeader
+                aside={(
+                  <BackofficeStatusBadge
+                    status={primarySubscription?.status || 'unknown'}
+                    label={translateStatusLabel(primarySubscription?.status || 'unknown', t)}
+                  />
+                )}
+              >
                 <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.current_coverage_title', undefined, 'Current coverage')}
                 </p>
                 <p className="mt-1 font-semibold text-gray-950 dark:text-white">{postureTitle}</p>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{nextStepDescription}</p>
-              </div>
-              <BackofficeStatusBadge
-                status={primarySubscription?.status || 'unknown'}
-                label={translateStatusLabel(primarySubscription?.status || 'unknown', t)}
-              />
+              </BackofficeSectionHeader>
             </div>
             <dl className="grid divide-y divide-slate-200 text-sm dark:divide-slate-800 sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-5">
               {[
@@ -1723,8 +1727,15 @@ function AccountDetailContent() {
             </p>
             {activeDetailTab === 'commercial' ? (
             <>
-            <div data-ui="account-package-collapsed" className="mt-5 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/45 sm:flex-row sm:items-center sm:justify-between">
-              <div>
+            <BackofficeSectionHeader
+              className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/45"
+              aside={(
+                <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('package')}>
+                  {t('admin.account_detail.open_package_options_action', undefined, 'Open package options')}
+                </button>
+              )}
+            >
+              <div data-ui="account-package-collapsed">
                 <p className="text-sm font-semibold text-slate-950 dark:text-white">
                   {t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
                 </p>
@@ -1732,10 +1743,7 @@ function AccountDetailContent() {
                   {primaryPackage.display_package_label} · {t('admin.account_detail.package_options_on_demand_desc', undefined, 'Compare package options only when a change is needed.')}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('package')}>
-                {t('admin.account_detail.open_package_options_action', undefined, 'Open package options')}
-              </button>
-            </div>
+            </BackofficeSectionHeader>
             <AdminInspectorDrawer
               open={activeDrawer === 'package'}
               title={t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
@@ -1842,7 +1850,14 @@ function AccountDetailContent() {
               </AdminDataTableFrame>
             </div>
             </AdminInspectorDrawer>
-            <div className="mt-5 flex flex-col gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+            <BackofficeSectionHeader
+              className="mt-5 border-t border-slate-200 pt-5 dark:border-slate-800"
+              aside={(
+                <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('agency')}>
+                  {t('admin.account_detail.open_agency_operations_action', undefined, 'Open Agency operations')}
+                </button>
+              )}
+            >
               <div>
                 <p className="text-sm font-semibold text-slate-950 dark:text-white">
                   {t('admin.account_detail.agency_commerce_label', undefined, 'Agency quote and trial')}
@@ -1851,10 +1866,7 @@ function AccountDetailContent() {
                   {t('admin.account_detail.agency_commerce_desc', undefined, 'Create a quote or approve the shared 14-day trial only when requested.')}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('agency')}>
-                {t('admin.account_detail.open_agency_operations_action', undefined, 'Open Agency operations')}
-              </button>
-            </div>
+            </BackofficeSectionHeader>
             <AdminInspectorDrawer
               open={activeDrawer === 'agency'}
               title={t('admin.account_detail.agency_commerce_label', undefined, 'Agency quote and trial')}
@@ -1948,7 +1960,14 @@ function AccountDetailContent() {
             ) : null}
             {activeDetailTab === 'commercial' ? (
             <>
-            <div className="mt-5 flex flex-col gap-3 border-t border-gray-200 pt-4 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
+            <BackofficeSectionHeader
+              className="mt-5 border-t border-gray-200 pt-4 dark:border-gray-800"
+              aside={(
+                <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('subscription-repair')}>
+                  {t('admin.account_detail.open_subscription_repair_action', undefined, 'Open subscription repair')}
+                </button>
+              )}
+            >
               <div>
                 <p className="text-sm font-medium text-gray-900 dark:text-white">
                   {t('admin.account_detail.package_actions_reveal', undefined, 'Repair subscription record')}
@@ -1957,10 +1976,7 @@ function AccountDetailContent() {
                   {t('admin.account_detail.package_controls_desc', undefined, 'Use only for subscription-level repair work.')}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('subscription-repair')}>
-                {t('admin.account_detail.open_subscription_repair_action', undefined, 'Open subscription repair')}
-              </button>
-            </div>
+            </BackofficeSectionHeader>
             <AdminInspectorDrawer
               open={activeDrawer === 'subscription-repair'}
               title={t('admin.account_detail.package_actions_reveal', undefined, 'Repair subscription record')}
@@ -2727,29 +2743,9 @@ function AccountDetailContent() {
             onReceipt={setAccessReceipt}
             onAccessChanged={() => loadAccount(selectedSiteId, true)}
           />
-          <BackofficeStackCard className="flex flex-col gap-4 bg-white/80 dark:bg-slate-950/55 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-                {t('admin.account_detail.access_status_title', undefined, 'Customer access status')}
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} />
-                <span className="text-sm text-slate-600 dark:text-slate-300">
-                  {account.status === 'suspended'
-                    ? t(
-                        'admin.account_detail.access_status_suspended_desc',
-                        undefined,
-                        'Portal access and site actions are currently blocked for this customer.'
-                      )
-                    : t(
-                        'admin.account_detail.access_status_active_desc',
-                        undefined,
-                        'Portal access follows this customer account membership.'
-                      )}
-                </span>
-              </div>
-            </div>
-            <button
+          <BackofficeStackCard className="bg-white/80 dark:bg-slate-950/55">
+            <BackofficeSectionHeader
+              aside={(<button
               type="button"
               onClick={() => {
                 setSuspendReason('');
@@ -2794,7 +2790,28 @@ function AccountDetailContent() {
                 : account.status === 'suspended'
                   ? t('admin.accounts.restore_account_action', {}, 'Restore account')
                   : t('admin.accounts.suspend_account_action', {}, 'Suspend account')}
-            </button>
+            </button>)}
+            >
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+                {t('admin.account_detail.access_status_title', undefined, 'Customer access status')}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} />
+                <span className="text-sm text-slate-600 dark:text-slate-300">
+                  {account.status === 'suspended'
+                    ? t(
+                        'admin.account_detail.access_status_suspended_desc',
+                        undefined,
+                        'Portal access and site actions are currently blocked for this customer.'
+                      )
+                    : t(
+                        'admin.account_detail.access_status_active_desc',
+                        undefined,
+                        'Portal access follows this customer account membership.'
+                      )}
+                </span>
+              </div>
+            </BackofficeSectionHeader>
           </BackofficeStackCard>
         </div>
       ) : null}
