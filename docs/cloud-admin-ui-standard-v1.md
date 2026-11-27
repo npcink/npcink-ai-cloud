@@ -507,6 +507,36 @@ the shared workflow-metadata 20px / plugin-drawer 18px titles).
   shared rhythm makes them redundant.
 
 
+### 2.8 Overview Default Page-Header Horizontal Composition (operator-authorized 2026-11-27)
+
+This batch sits on top of §2.7 and changes only the Overview default header’s
+horizontal composition. After the vertical-rhythm tightening, the remaining
+emptiness on a wide Overview header is a left clump (conclusion, readiness,
+helper, and counts) with a large empty mid band before the title-row actions
+on the far right. Do not roll back §2.7 vertical rhythm (`space-y-1`,
+description `leading-5`, no extra summary top padding). Do not change the
+shared default-density page header for other pages. Configuration and default
+titles stay 20–22px (`--admin-font-title`). Do not change “清除筛选”, Support
+Apply / Inspect / view-pill, or the retired `admin.commercial_freeze_hint`
+contract. Do not sweep parked items (login `text-3xl`, the subscription-detail
+billing refresh CTA, table-frame chrome, site-compliance directory tracking,
+plan 0.68rem badges, audit mono IDs, or the shared workflow-metadata 20px /
+plugin-drawer 18px titles).
+
+- The Overview conclusion (“平台仍在承载流量…” / `admin-overview-conclusion`)
+  stays on the left as a normal prose line.
+- The formal readiness check (“正式就绪检查” plus the 运营就绪 badge and time)
+  and the helper beneath it (“部分指标未返回…”) stay in the tighter
+  `data-ui="admin-overview-readiness"` group (`space-y-0.5`) and move together
+  to the right, on the same side as the title-row actions (refresh and
+  “检查运行时遥测”).
+- Packed counts (活跃站点 / 活跃订阅 / Provider 调用 / 运行任务) stay
+  left-aligned and wrapping. Do not stretch them with `justify-between`,
+  `flex-1`, or `xl:text-right`.
+- The title stays 22px. Title-row primary and secondary actions stay on the
+  right.
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

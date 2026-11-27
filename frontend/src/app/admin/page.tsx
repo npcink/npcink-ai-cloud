@@ -843,22 +843,26 @@ function AdminOverviewContent() {
           </Link>
         )}
         summaryItems={primaryMetrics.map((item) => ({ ...item, detail: undefined }))}
-        scope={<div className="space-y-1">
+        scope={(
           <p role="status" data-ui="admin-overview-conclusion" className="text-sm leading-5 text-slate-700 dark:text-slate-200">{platformConclusion}</p>
-          <div data-ui="admin-overview-readiness" className="space-y-0.5">
-            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
-              <span>{t('admin.hierarchy.readiness_scope')}</span>
-              <span className={cn('inline-flex rounded-full border px-2.5 py-1 font-semibold', readinessClasses)}>
-                {readinessLabel} · {overview.operationalReadiness.generatedAt
-                  ? formatDate(overview.operationalReadiness.generatedAt)
-                  : overview.generatedAt
-                    ? formatDate(overview.generatedAt)
-                    : t('common.unknown')}
-              </span>
+        )}
+        freshness={(
+          <div className="shrink-0 text-right">
+            <div data-ui="admin-overview-readiness" className="space-y-0.5">
+              <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
+                <span>{t('admin.hierarchy.readiness_scope')}</span>
+                <span className={cn('inline-flex rounded-full border px-2.5 py-1 font-semibold', readinessClasses)}>
+                  {readinessLabel} · {overview.operationalReadiness.generatedAt
+                    ? formatDate(overview.operationalReadiness.generatedAt)
+                    : overview.generatedAt
+                      ? formatDate(overview.generatedAt)
+                      : t('common.unknown')}
+                </span>
+              </div>
+              {Object.values(overview.totals).some((value) => value === null) || Object.values(overview.recentUsage).some((value) => value === null) ? <p role="status">{t('admin.overview_metrics_unknown', {}, 'Some metrics are unavailable; — means unknown.')}</p> : null}
             </div>
-            {Object.values(overview.totals).some((value) => value === null) || Object.values(overview.recentUsage).some((value) => value === null) ? <p role="status">{t('admin.overview_metrics_unknown', {}, 'Some metrics are unavailable; — means unknown.')}</p> : null}
           </div>
-        </div>}
+        )}
       />
       {error ? <BackofficeDiagnosticNotice message={`${t('admin.overview_stale_notice', {}, 'Refresh failed. Showing the previous snapshot.')} ${error}`} retryLabel={t('common.retry')} onRetry={() => void loadOverview()} /> : null}
       <BackofficeSectionPanel className="space-y-4" data-ui="admin-overview-attention">
