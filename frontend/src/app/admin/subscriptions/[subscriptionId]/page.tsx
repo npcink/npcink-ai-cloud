@@ -352,7 +352,7 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
         <section className="mt-2 grid items-start gap-4 min-[850px]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
           <div className="flex min-w-0 flex-col gap-3">
             <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+            <p className="admin-section-kicker text-slate-500 dark:text-slate-400">
               {t('admin.subscription_detail.current_follow_up', {}, 'Current conclusion')}
             </p>
             <h2 className="mt-1 text-base font-semibold text-slate-950 dark:text-white">{conclusionTitle}</h2>
@@ -461,7 +461,7 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
       <BackofficeSectionPanel className="h-full space-y-4 xl:col-span-2 2xl:col-span-1">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <h2 className="text-lg font-semibold text-slate-950 dark:text-white">
+                <h2 className="admin-section-title text-slate-950 dark:text-white">
                   {t('admin.subscription_detail.usage_title', {}, 'Budget and usage')}
                 </h2>
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
@@ -531,10 +531,10 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
         <BackofficeSectionPanel className="h-full space-y-4">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                 {t('admin.subscription_detail.related_evidence_eyebrow', {}, 'Related evidence')}
               </p>
-              <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+              <h2 className="admin-section-title mt-1 text-gray-950 dark:text-white">
                 {t('admin.subscription_detail.covered_sites_label', {}, 'Covered sites')}
               </h2>
             </div>

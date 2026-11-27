@@ -537,6 +537,32 @@ plugin-drawer 18px titles).
   right.
 
 
+### 2.9 Leftover In-Card Section Titles (operator-authorized 2026-11-27)
+
+This batch sits on top of §2.3 / §2.4 / §2.6 typography and in-card packing.
+A few in-card and form section titles were still 18–20px after earlier
+batches. Align those leftovers to `--admin-font-section` (16px / semibold)
+and leftover kickers to `admin-section-kicker` / `admin-meta-label` (12px,
+no wide tracking). Do not retarget the shared default or compact page
+header. Do not roll back §2.7 vertical rhythm or §2.8 Overview composition.
+Do not change “清除筛选”, Support Apply / Inspect / view-pill, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep parked items (login
+`text-3xl`, the subscription-detail billing refresh CTA, table-frame chrome,
+site-compliance directory tracking, plan 0.68rem badges, audit mono IDs,
+the shared workflow-metadata 20px / plugin-drawer 18px titles, or the media
+empty-state “暂无衍生处理历史” 18px title).
+
+- Subscription detail: “预算与用量” and “关联站点” use the 16px section
+  title. Kickers “当前结论” and “关联证据” use the 12px kicker with no wide
+  tracking. Leave “刷新本期账单统计” as the primary recovery CTA.
+- Site-compliance form section titles, including “运营主体与联系方式”, use
+  `admin-section-title` (16px / semibold). Do not change “设置目录”
+  tracking.
+- Customer commercial / default-landing titles “付费套餐已覆盖” and
+  “套餐与 Agency 操作” use the same 16px section title already used on the
+  Access tab.
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

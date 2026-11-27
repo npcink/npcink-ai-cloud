@@ -1594,7 +1594,7 @@ function AccountDetailContent() {
         {activeDetailTab === 'overview' ? (
           <>
             <BackofficeSectionPanel id="account-overview" data-ui="account-overview-posture" className="space-y-3">
-              <h2 className="text-lg font-semibold text-slate-950 dark:text-white">{postureTitle}</h2>
+              <h2 className="admin-section-title text-slate-950 dark:text-white">{postureTitle}</h2>
               <p className="text-sm text-slate-600 dark:text-slate-300">{postureDescription}</p>
               <dl className="grid gap-4 border-t border-slate-200 pt-3 text-sm dark:border-slate-800 md:grid-cols-3">
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.account_detail.access_status_title', {}, 'Customer access status')}</dt><dd className="mt-1"><BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} /></dd></div>
@@ -1653,7 +1653,7 @@ function AccountDetailContent() {
                 <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.current_coverage_title', undefined, 'Current coverage')}
                 </p>
-                <p className="mt-1 font-semibold text-gray-950 dark:text-white">{postureTitle}</p>
+                <p className="admin-section-title mt-1 text-gray-950 dark:text-white">{postureTitle}</p>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{nextStepDescription}</p>
               </BackofficeSectionHeader>
             </div>
@@ -1707,7 +1707,7 @@ function AccountDetailContent() {
             <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {t('admin.account_detail.package_actions_eyebrow', undefined, 'Package actions')}
             </p>
-            <h3 className="mt-3 text-lg font-semibold text-gray-950 dark:text-white">
+            <h3 className="admin-section-title mt-2 text-gray-950 dark:text-white">
               {activeDetailTab === 'commercial'
                 ? t('admin.account_detail.commercial_actions_title', undefined, 'Package and Agency operations')
                 : t('admin.account_detail.credit_actions_title', undefined, 'Top-up and credit adjustment')}
