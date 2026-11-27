@@ -416,6 +416,27 @@ use them.
   and the “all subscriptions” link without a wrapped trailing comma. The
   all-subscriptions action keeps its persistent link affordance (`›`).
 
+
+### 2.5 Unstretched Page-Header Summary Rows (operator-authorized 2026-11-27)
+
+This batch sits on top of §2.1–§2.4. The sparse default-density header is a
+layout stretch, not a typography change. Do not roll back typography tokens,
+flat headers, or earlier density work. Configuration pages keep default
+title size (20–22px); do not switch them to queue compact titles. Do not
+change “清除筛选”, Support Apply / Inspect / view-pill, or the retired
+`admin.commercial_freeze_hint` contract.
+
+- Default-density `BackofficePageHeader` summary rows must not use
+  `justify-between` (or an equivalent such as `flex-1` plus end alignment)
+  to stretch `summaryItems` and `summaryAside` across the full width.
+  Counts and the aside belong in one left-aligned, compact wrapping group.
+  Title-row secondary actions may stay on the right (for example Model
+  suppliers and Technical information).
+- Fix this in the shared header so similar pages inherit it.
+  `BackofficeConfigurationHeader` remains a passthrough alias.
+- On Runtime Profiles, the site media recognition cluster stays visible in
+  the header. Do not hide it in a disclosure or move it into the table.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

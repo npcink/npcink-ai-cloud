@@ -243,7 +243,6 @@ export function BackofficePrimaryPanel({
     </section>
   );
 }
-
 export function BackofficePageHeader({
   title,
   description,
@@ -277,9 +276,7 @@ export function BackofficePageHeader({
           ) : null}
         </div>
         {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
-        {summaryItems.length ? (
-          <BackofficeSummaryStrip items={summaryItems} density="compact" className="pt-1" />
-        ) : null}
+        <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} />
       </div>
     );
   }
@@ -308,22 +305,7 @@ export function BackofficePageHeader({
       </div>
       {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p> : null}
       {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
-      {summaryItems.length || summaryAside ? (
-        <div className="flex flex-col gap-2 pt-1 xl:flex-row xl:items-center xl:justify-between">
-          {summaryItems.length ? (
-            <BackofficeSummaryStrip
-              items={summaryItems}
-              density="compact"
-              className={summaryAside ? 'min-w-0 flex-1' : undefined}
-            />
-          ) : null}
-          {summaryAside ? (
-            <div className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400 xl:max-w-2xl xl:text-right">
-              {summaryAside}
-            </div>
-          ) : null}
-        </div>
-      ) : null}
+      <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} />
     </div>
   );
 }
@@ -333,6 +315,37 @@ function BackofficePageContext({ scope, freshness }: Pick<BackofficePageHeaderPr
     {scope ? <div data-ui="backoffice-page-scope" className="min-w-0 break-words">{scope}</div> : null}
     {freshness ? <div data-ui="backoffice-page-freshness">{freshness}</div> : null}
   </div>;
+}
+
+function BackofficePageHeaderSummary({
+  summaryItems = [],
+  summaryAside,
+}: Pick<BackofficePageHeaderProps, 'summaryItems' | 'summaryAside'>) {
+  if (!summaryItems.length && !summaryAside) {
+    return null;
+  }
+  return (
+    <div
+      data-ui="backoffice-page-header-summary"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1"
+    >
+      {summaryItems.length ? (
+        <BackofficeSummaryStrip
+          items={summaryItems}
+          density="compact"
+          className="min-w-0"
+        />
+      ) : null}
+      {summaryAside ? (
+        <div
+          data-ui="backoffice-page-header-summary-aside"
+          className="min-w-0 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400"
+        >
+          {summaryAside}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function BackofficeConfigurationHeader(props: BackofficeConfigurationHeaderProps) {

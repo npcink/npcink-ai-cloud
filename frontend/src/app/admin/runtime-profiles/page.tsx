@@ -1261,7 +1261,7 @@ export default function RuntimeProfilesPage() {
         ]}
         summaryAside={data ? (
           <div data-ui="media-recognition-policy" className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 xl:justify-end">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <div className="flex shrink-0 items-center gap-2">
                 <span className="font-semibold text-slate-800 dark:text-slate-200">{copy('media_recognition_title', 'Site media recognition')}</span>
                 <BackofficeStatusBadge label={mediaRecognitionStatusLabel} status={mediaRecognitionStatusTone} />
@@ -1274,7 +1274,7 @@ export default function RuntimeProfilesPage() {
                 <button type="button" className="btn btn-secondary btn-sm shrink-0" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => setMediaRecognitionExpanded(true)}>{copy('action_configure', 'Configure')}</button>
               </div>
             </div>
-            {mediaRecognitionDirty ? <p role="status" className="mt-2 text-xs text-amber-800 dark:text-amber-200 xl:text-right">{copy('media_recognition_draft_summary', 'Saved settings shown. Your unsaved draft is retained in Configure.')}</p> : null}
+            {mediaRecognitionDirty ? <p role="status" className="mt-2 text-xs text-amber-800 dark:text-amber-200">{copy('media_recognition_draft_summary', 'Saved settings shown. Your unsaved draft is retained in Configure.')}</p> : null}
             {!mediaRecognitionExpanded ? mediaRecognitionFeedback : null}
           </div>
         ) : null}
