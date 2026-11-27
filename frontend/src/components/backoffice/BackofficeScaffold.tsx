@@ -292,7 +292,7 @@ export function BackofficePageHeader({
     <div
       data-ui="backoffice-page-header"
       data-density="default"
-      className="space-y-2"
+      className="space-y-1"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
         <div className="flex min-w-0 items-center gap-2">
@@ -303,7 +303,7 @@ export function BackofficePageHeader({
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-      {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p> : null}
+      {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-5 text-slate-600 dark:text-slate-300">{description}</p> : null}
       {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
       <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} />
     </div>
@@ -327,7 +327,7 @@ function BackofficePageHeaderSummary({
   return (
     <div
       data-ui="backoffice-page-header-summary"
-      className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2"
     >
       {summaryItems.length ? (
         <BackofficeSummaryStrip

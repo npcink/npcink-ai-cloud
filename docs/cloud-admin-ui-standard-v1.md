@@ -476,6 +476,37 @@ site-compliance directory tracking, plan 0.68rem badges, or audit mono IDs.
   filters, or compact page titles.
 
 
+
+### 2.7 Compact Default Page-Header Vertical Rhythm (operator-authorized 2026-11-27)
+
+This batch sits on top of §2.1–§2.6. The remaining emptiness in default-density
+headers is vertical rhythm (padding and stacked gaps among title, description
+or scope, and summary), not typography size and not the left-right summary
+stretch already fixed in §2.5. Do not roll back earlier typography, packing,
+or refresh work. Configuration and default titles stay 20–22px
+(`--admin-font-title`); do not switch them to queue compact titles. Do not
+change “清除筛选”, Support Apply / Inspect / view-pill, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep parked items (login
+`text-3xl`, the subscription-detail billing refresh CTA, table-frame chrome,
+site-compliance directory tracking, plan 0.68rem badges, audit mono IDs, or
+the shared workflow-metadata 20px / plugin-drawer 18px titles).
+
+- Default-density `BackofficePageHeader` uses a tighter vertical stack:
+  tighter gaps among the title row, visible description or scope, and the
+  unstretched summary row, without extra top padding on the summary that
+  reopens a sparse band. Fix this in the shared header so all default-density
+  pages inherit it. Compact-density queue headers keep their 20px compact
+  titles and are not tightened further in this batch.
+- Title-row primary and secondary actions stay on the right (for example
+  “添加模型供应商”, “检查运行时遥测”, and refresh).
+- On Overview, the formal readiness line and the helper beneath it
+  (“部分指标未返回…”) belong in a tighter stacked group. Do not change their
+  meaning or visibility.
+- Page-level padding overrides that re-loosen the shared default (for
+  example forcing `py-3` onto header children) should be removed when the
+  shared rhythm makes them redundant.
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in
