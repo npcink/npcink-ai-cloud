@@ -70,9 +70,9 @@ $('#accept').onclick = () => {
 };
 $('.editor-post-save-draft').onclick = async () => {
   saving = true;
-  const response = await fetch('/wp-json/wp/v2/posts/' + post.id, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content: JSON.stringify(blocks.map(pure)), status: 'draft', title: post.title.raw }),
+  const response = await fetch('/wp-json/wp/v2/posts/' + post.id + '?_locale=user', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-HTTP-Method-Override': 'PUT' },
+    body: JSON.stringify({ id: post.id, content: JSON.stringify(blocks.map(pure)) }),
   });
   failed = !response.ok; saving = false;
   if (response.ok) { post = await response.json(); dirty = false; }

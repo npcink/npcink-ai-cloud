@@ -126,6 +126,34 @@ test('save cannot publish, change title, save another post, autosave or save twi
   assert.equal(p.saveRequests, 1);
 });
 
+test('save admits Gutenberg PUT override only for the exact reviewed draft update', () => {
+  const p = new RequestBoundary(target, 'execute');
+  p.phase = 'saving'; p.saveContent = 'reviewed'; p.saveTitle = 'unchanged';
+  assert.equal(p.allow(save + '?_locale=user', 'POST',
+    { id: 42, content: 'reviewed' }, { 'x-http-method-override': 'PUT' }), true);
+  assert.equal(p.saveRequests, 1); assert.equal(p.violations, 0);
+  assert.equal(p.allow(save, 'POST', { id: 42, content: 'reviewed' }, { 'x-http-method-override': 'PUT' }), false);
+
+  const cases = [
+    ['DELETE', { id: 42, content: 'reviewed' }, save + '?_locale=user'],
+    ['PUT', { id: 42, content: 'reviewed', status: 'publish' }, save + '?_locale=user'],
+    ['PUT', { id: 43, content: 'reviewed' }, save + '?_locale=user'],
+    ['PUT', { id: 42, content: 'reviewed' }, save + '?_locale=user&_locale=admin'],
+    ['PUT', { id: 42, content: 'reviewed' }, save + '?_method=DELETE'],
+    ['PUT', { id: 42, content: 'reviewed' }, ability],
+    ['PUT', { id: 42, content: 'unreviewed' }, save],
+  ];
+  for (const [override, body, url] of cases) {
+    const q = new RequestBoundary(target, 'execute');
+    q.phase = 'saving'; q.saveContent = 'reviewed'; q.saveTitle = 'unchanged';
+    assert.equal(q.allow(url, 'POST', body, { 'x-http-method-override': override }), false);
+    assert.equal(q.saveRequests, 0); assert.equal(q.violations, 1);
+  }
+  const q = new RequestBoundary(target, 'preflight');
+  q.phase = 'saving'; q.saveContent = 'reviewed';
+  assert.equal(q.allow(save, 'POST', { id: 42, content: 'reviewed' }, { 'x-http-method-override': 'PUT' }), false);
+});
+
 test('plain permalinks use the same ability boundary', () => {
   const url = target.site_url + '/?rest_route=' + encodeURIComponent('/wp-abilities/v1/abilities/ai/content-resizing/run');
   assert.equal(restPath(url), '/wp-abilities/v1/abilities/ai/content-resizing/run');
@@ -243,6 +271,7 @@ if (process.env.NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT) {
             assert.equal(path, '/wp/v2/posts/42', 'Unexpected fixture request');
             if (route.request().method() === 'POST') {
               writes += 1; const body = route.request().postDataJSON();
+              assert.equal(route.request().headers()['x-http-method-override'], 'PUT');
               if (scenario === 'save-failure') return route.fulfill({ status: 503, json: { code: 'fixture_failure' } });
               post = { ...post, content: { raw: body.content }, modified_gmt: 'fixture-after' };
             }

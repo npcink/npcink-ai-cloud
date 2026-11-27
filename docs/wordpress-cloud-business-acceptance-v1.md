@@ -158,7 +158,9 @@ Cloud 内部回退和附带调用，不能把它当作一次 Provider 计费或�
 自动保存、批量写入、发布、跨域网络及 WebSocket。浏览器使用独立上下文，不接管现有浏览器。
 管理 GET 写操作（删除、退出、admin-post/admin-ajax 等）也被拦截；保存载荷仅允许
 ID、正文、保持不变的标题/slug 与 draft 状态，出现额外字段即停止。
-同时拒绝 HTTP 方法覆盖与重复控制参数，避免只读请求被服务端解释为写操作。
+同时拒绝 HTTP 方法覆盖与重复控制参数，避免只读请求被服务端解释为写操作；唯一例外是
+WordPress 官方 `api-fetch` 为目标草稿保存发送的 `POST + X-HTTP-Method-Override: PUT`，
+且仍须满足同一目标、已审阅正文、draft 状态和单次保存条件。
 Gutenberg 读取 REST 路由结构时可以发同源 `OPTIONS`。仅在预检或执行模式放行无请求体的
 同源编辑器 REST 读预检（目标方法为 `GET` 或 `HEAD`），以及 `context=edit` 下的
 文章集合结构探测。执行类路由和写方法预检不因此放行，草稿保存仍须满足独立写入条件。
@@ -210,7 +212,7 @@ NPCINK_EDITOR_TEST_PLAYWRIGHT_ROOT=/absolute/path/to/frontend \
 
 - WordPress 后台的 Gravatar 头像虽已被阻断，仍被算作关键边界违规，导致安全预检误报。
   现在仅将 `secure.gravatar.com/avatar/<32 或 64 位十六进制指纹>` 的 GET 图片请求
-  归入 `optional_assets_blocked`；请求仍然中止。脚本、POST、未知跨域地址、方法覆盖
+  归入 `optional_assets_blocked`；请求仍然中止。脚本、POST、未知跨域地址、非授权方法覆盖
   等继续触发关键违规，没有新增跨域放行。
 - 导航原来等待完整 `load`，且沿用了普通控件的 15 秒上限；非关键资源未结束也会造成超时。
   现在按所选超时预算等待 `domcontentloaded`，再分别等待编辑器状态和目标段落可见，

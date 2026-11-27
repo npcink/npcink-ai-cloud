@@ -52,17 +52,39 @@ export class RequestBoundary {
     };
     const u = new URL(url);
     if (u.protocol !== 'https:' || u.username || u.password) return reject(true);
-    if (u.searchParams.has('_method') || u.searchParams.getAll('rest_route').length > 1
-      || Object.keys(headers).some((key) => key.toLowerCase() === 'x-http-method-override')) return reject(true);
+    if (u.searchParams.has('_method') || u.searchParams.getAll('rest_route').length > 1) return reject(true);
+    const overrides = Object.entries(headers).filter(([key]) => key.toLowerCase() === 'x-http-method-override');
     if (u.origin !== this.target.site_url) {
       // WordPress admin avatars are optional. Keep blocking them, but distinguish
       // that expected isolation from an attempted write or executable dependency.
-      const avatar = method === 'GET' && resourceType === 'image'
+      const avatar = overrides.length === 0 && method === 'GET' && resourceType === 'image'
         && u.origin === 'https://secure.gravatar.com' && /^\/avatar\/(?:[a-f0-9]{32}|[a-f0-9]{64})$/i.test(u.pathname);
       if (avatar) this.optionalAssetsBlocked += 1;
       return reject(!avatar);
     }
     const path = restPath(url);
+    const draftPath = `/wp/v2/posts/${this.target.post_id}`;
+    // Gutenberg's api-fetch sends a PUT update as POST + this header. It is
+    // only equivalent to an approved draft save, never to a read or ability.
+    const nativeUpdate = overrides.length === 1 && overrides[0][1] === 'PUT';
+    if (this.mode === 'execute' && this.phase === 'saving' && method === 'POST'
+      && path === draftPath && this.saveRequests === 0 && (overrides.length === 0 || nativeUpdate)
+      && (u.searchParams.has('rest_route') ? ['/', '/index.php'].includes(u.pathname)
+        && u.searchParams.get('rest_route') === draftPath
+        : u.pathname === `/wp-json${draftPath}`)
+      && u.searchParams.getAll('_locale').length <= 1
+      && [...u.searchParams].every(([key, value]) => key === 'rest_route' || (key === '_locale' && value === 'user'))
+      && body && typeof body === 'object' && !Array.isArray(body)
+      && Object.keys(body).every((key) => ['id', 'content', 'status', 'title', 'slug'].includes(key))
+      && (body.id === undefined || body.id === this.target.post_id)
+      && typeof body.content === 'string' && body.content === this.saveContent
+      && (body.status === undefined || body.status === 'draft')
+      && (body.title === undefined || body.title === this.saveTitle)
+      && (body.slug === undefined || body.slug === this.target.expected_slug)) {
+      this.saveRequests += 1;
+      return true;
+    }
+    if (overrides.length > 0) return reject(true);
     const isRest = u.pathname.startsWith('/wp-json/') || u.searchParams.has('rest_route');
     const isEditorRest = /^\/(?:wp\/v2|wp-block-editor\/v1|wp-abilities\/v1)(?:\/|$)/.test(path);
     const isAction = /\/(?:run|execute|generate|test|verify)(?:\/|$)/i.test(path);
@@ -107,16 +129,6 @@ export class RequestBoundary {
     }
     if (this.mode === 'login' && u.pathname === '/wp-login.php' && method === 'POST'
       && (!u.searchParams.has('action') || u.searchParams.get('action') === 'login')) return true;
-    if (this.mode === 'execute' && this.phase === 'saving' && method === 'POST'
-      && path === `/wp/v2/posts/${this.target.post_id}` && this.saveRequests === 0
-      && body && Object.keys(body).every((key) => ['id', 'content', 'status', 'title', 'slug'].includes(key))
-      && (body.id === undefined || body.id === this.target.post_id)
-      && body?.content === this.saveContent && (body.status === undefined || body.status === 'draft')
-      && (body.title === undefined || body.title === this.saveTitle)
-      && (body.slug === undefined || body.slug === this.target.expected_slug)) {
-      this.saveRequests += 1;
-      return true;
-    }
     return reject(/^\/wp\/v2\/posts(?:\/|$)/.test(path));
   }
 }
