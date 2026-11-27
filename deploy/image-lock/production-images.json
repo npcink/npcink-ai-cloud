@@ -163,7 +163,7 @@
     "max_exception_days": 30,
     "allowlist_file": "deploy/image-lock/cve-allowlist.json",
     "authoritative_not_affected_file": "deploy/image-lock/authoritative-not-affected.json",
-    "authoritative_not_affected_sha256": "51ab0fde0ae7bf38d1d5b473a78460f5c9a24b037d6705f473b8139c55beb91d",
+    "authoritative_not_affected_sha256": "ba0c233b9cc0d6d38e423e60baf8272e3ac8260f9f954b49b849708fc1d9edb5",
     "generated_artifacts_must_not_be_committed": true
   }
 }
