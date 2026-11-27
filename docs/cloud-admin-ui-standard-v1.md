@@ -563,6 +563,36 @@ empty-state “暂无衍生处理历史” 18px title).
   Access tab.
 
 
+
+### 2.10 Leftover Shared and Special Titles (operator-authorized 2026-11-27)
+
+This batch sits on top of leftover in-card section titles (§2.9 in this
+document; Chinese Spec §2.10). A small set of previously parked shared or
+special titles is now aligned to `--admin-font-section` (16px / semibold),
+and workflow kickers to `admin-section-kicker` / `admin-meta-label` (12px,
+no wide tracking and no uppercase unless an already-accepted token says
+otherwise). Do not retarget the shared default or compact page header.
+Do not roll back prior vertical-rhythm, overview-composition, or in-card
+title rules. Do not change “清除筛选”, Support Apply / Inspect / view-pill,
+or the retired `admin.commercial_freeze_hint` contract. Do not sweep other
+parked items (login `text-3xl`, the subscription-detail billing refresh
+CTA, table-frame chrome, site-compliance “设置目录” tracking, plan 0.68rem
+badges, audit mono IDs, vector KPI figure sizes, or `AdminContextDrawer`
+20px title / inspector-drawer eyebrow tracking).
+
+- Shared `CloudWorkflowMetadataPanel`: the title (for example “媒体衍生工件生成”)
+  uses `admin-section-title` (16px / semibold). Kickers such as “工作流元数据”,
+  “写入姿态”, “步骤”, and “停止条件” use the 12px kicker or meta-label token
+  with no wide tracking. Call sites, including the opened media-observability
+  disclosure, inherit the change.
+- Plugin drawer title “提醒与更多记录” comes from shared `AdminInspectorDrawer`
+  title chrome and uses the 16px section token. Do not restyle drawer body,
+  filters, section structure, or the drawer eyebrow.
+- Media empty-state title “暂无衍生处理历史” uses the 16px section title.
+  If the source is shared `BackofficeEmptyState`, fix it there without
+  changing empty-state meaning or visibility.
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

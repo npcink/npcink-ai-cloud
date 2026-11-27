@@ -100,7 +100,7 @@ export function AdminInspectorDrawer({
               </p>
             ) : null}
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-              <h2 id={titleId} className="text-lg font-semibold text-slate-950 dark:text-white">
+              <h2 id={titleId} className="admin-section-title text-slate-950 dark:text-white">
                 {title}
               </h2>
               {headerAccessory}

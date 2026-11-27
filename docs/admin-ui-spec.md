@@ -10,6 +10,7 @@ Status: current contract index; #1292（壳层 workspace tab + 账号 Quiet）�
 2026-11-27 操作者授权第六批：默认密度共享页头收紧纵向节奏（内边距与标题/说明/摘要间距），同类页面一起继承；标题仍保持 20–22px，标题行右侧动作不动（§2.8）。
 2026-11-27 操作者授权第七批：概览默认页头改为横向构图，结论仍在左侧，正式就绪检查与辅助说明移到右侧（与标题行动作同侧），打包计数仍左对齐不拉满（§2.9）。
 2026-11-27 操作者授权第八批：将订阅详情、网站合规表单与客户商业卡中残留的卡内/分区标题统一到 16px/semibold，残留 kicker 统一到 12px 且不加宽 tracking（§2.10）。
+2026-11-27 操作者授权第九批：将共享工作流元数据面板、插件抽屉标题与媒体空状态等残留标题统一到 16px/semibold，工作流 kicker 统一到 12px 且不加宽 tracking、不用宽距大写（§2.11）。
 
 2026-10-30 对账基线：`92a736d236bb94c53c7bbbbfedbbad2d2c439a2a`（含 #1292 `57bf8827`）。
 本文补齐旧 #1215 的文档入口，记录已合入的路由契约与旧提案处置；
@@ -210,6 +211,18 @@ Admin 使用共享 `AdminIcon`：24 格点、outline、`strokeWidth` 1.75–2，
 1. **订阅详情卡内标题与 kicker**：「预算与用量」「关联站点」使用 16px / semibold 分区标题；「当前结论」「关联证据」使用 12px kicker，不加宽 tracking。不改「刷新本期账单统计」作为主恢复 CTA 的样式或含义。
 2. **网站合规表单分区标题**：「运营主体与联系方式」等表单分区标题使用 `admin-section-title`（16px / semibold）。不改「设置目录」的 tracking。
 3. **客户商业卡标题**：默认落地与商业套餐页的「付费套餐已覆盖」，以及「套餐与 Agency 操作」，使用与访问页相同的 16px 分区标题。
+
+
+
+## 2.11 残留共享/特殊标题尺度（2026-11-27 操作者授权）
+
+本条在 §2.10 之后，补齐先前暂缓的共享/特殊标题。操作者授权将以下三处统一到 `--admin-font-section`（16px / semibold），工作流 kicker 使用 `admin-section-kicker` / `admin-meta-label`（12px，不加宽 tracking，不用宽距大写，除非已采纳的 token 另有规定）。不改共享默认/compact 页头。不重开其他已暂缓项。§2.8–§2.10 保持有效。不回退前八批；「清除筛选」、Support Apply / Inspect / view-pill 仍按 §2.2 / §2.3 MUST NOT。不重挂或删除 `admin.commercial_freeze_hint`。本批不改登录 `text-3xl`、订阅详情「刷新本期账单统计」、表框计数/积分包胶囊/覆盖分页、站点合规「设置目录」tracking、套餐 0.68rem 徽章、审计等宽 ID、向量观测 KPI 数字字号，以及 `AdminContextDrawer` 的 20px 标题或检查抽屉 eyebrow 的 tracking。
+
+### MUST
+
+1. **共享 `CloudWorkflowMetadataPanel`**：标题（如「媒体衍生工件生成」）使用 `admin-section-title`（16px / semibold）；kicker（如「工作流元数据」「写入姿态」「步骤」「停止条件」）使用 12px token，不加宽 tracking、不用宽距大写。此为共享组件，媒体观测已打开的披露区继承该尺度。
+2. **插件抽屉标题**：共享 `AdminInspectorDrawer` 标题（如「提醒与更多记录」）使用 16px 分区标题 token。不改抽屉正文、筛选、分区结构，也不改抽屉 eyebrow tracking。
+3. **媒体空状态标题**：「暂无衍生处理历史」使用 16px 分区标题。若源在共享 `BackofficeEmptyState`，在该原语上修改，且不改变空状态含义或可见性。
 
 
 ## 3. 旧提案与后续实现

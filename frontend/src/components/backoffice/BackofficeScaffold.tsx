@@ -604,7 +604,7 @@ export function BackofficeEmptyState({
   return (
     <BackofficeStackCard className={cn('py-8 text-center', className)}>
       <div className="mx-auto max-w-xl">
-        <h2 className="text-lg font-semibold text-slate-950 dark:text-white">{title}</h2>
+        <h2 className="admin-section-title text-slate-950 dark:text-white">{title}</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p>
         {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
         {diagnosticCode ? (

@@ -10,7 +10,6 @@ const siteSource = readFileSync(fromFrontendRoot('src/app/admin/site-compliance/
 const accountSource = readFileSync(fromFrontendRoot('src/app/admin/accounts/[accountId]/page.tsx'), 'utf8');
 const loginSource = readFileSync(fromFrontendRoot('src/app/admin/login/page.tsx'), 'utf8');
 const drawerSource = readFileSync(fromFrontendRoot('src/components/admin/AdminContextDrawer.tsx'), 'utf8');
-const metadataSource = readFileSync(fromFrontendRoot('src/components/backoffice/CloudWorkflowMetadataPanel.tsx'), 'utf8');
 
 assert.match(
   specSource,
@@ -137,10 +136,4 @@ assert.match(
   /className=\{`\$\{eyebrow \? 'mt-2' : ''\} truncate text-xl font-semibold/,
   'shared plugin drawer title chrome stays parked'
 );
-assert.match(
-  metadataSource,
-  /<h2 className="mt-2 text-xl font-semibold text-slate-950 dark:text-white">/,
-  'shared workflow metadata panel title stays parked at text-xl'
-);
-
 console.log('admin in-card section titles batch 8 contract passed');
