@@ -1,8 +1,8 @@
 import type { ReactNode } from 'react';
 
 type AdminDataTableFrameProps = {
-  title: string;
-  resultLabel: string;
+  title: ReactNode;
+  resultLabel?: string;
   dataUi: string;
   children: ReactNode;
   bodyClassName?: string;
@@ -36,7 +36,7 @@ export function AdminDataTableFrame({
       {headerVisibility === 'sr-only' ? (
         <div className="sr-only">
           <h2>{title}</h2>
-          <p>{resultLabel}</p>
+          {resultLabel ? <p>{resultLabel}</p> : null}
         </div>
       ) : (
         <div className={`flex border-b border-slate-200 dark:border-slate-800 ${
@@ -48,7 +48,9 @@ export function AdminDataTableFrame({
         }`}>
           <div className={density === 'compact' ? 'flex min-w-0 items-baseline gap-3' : undefined}>
             <h2 className="shrink-0 text-sm font-semibold text-slate-950 dark:text-white">{title}</h2>
-            <p className={`${density === 'compact' ? 'truncate' : 'mt-0.5'} text-xs text-slate-500 dark:text-slate-400`}>{resultLabel}</p>
+            {resultLabel ? (
+              <p className={`${density === 'compact' ? 'truncate' : 'mt-0.5'} text-xs text-slate-500 dark:text-slate-400`}>{resultLabel}</p>
+            ) : null}
           </div>
           {headerActions ? <div className="min-w-0">{headerActions}</div> : null}
         </div>

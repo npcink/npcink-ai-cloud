@@ -633,6 +633,48 @@ mono IDs, or vector KPI figure sizes).
   sr-only, not hover-only). Keep “提醒与更多记录” on the title-row right.
   Do not change filter behavior, URL ownership, or drawer/refresh contracts.
 
+### 2.12 Plugin Observability Filter Row and Copy Density (operator-authorized 2026-11-28)
+
+This batch sits on top of compact-header freshness packing (§2.11 in this
+document; Chinese Spec §2.12). It is page-local to plugin observability.
+Do not restyle media, vector, or coverage pages, and do not retarget the
+shared compact page header. Do not roll back prior typography, header
+composition, or in-card title rules. Do not change “清除筛选”, Support
+Apply / Inspect / view-pill, or the retired `admin.commercial_freeze_hint`
+contract. Keep “提醒与更多记录” on the title-row right. Do not sweep other
+parked items (login `text-3xl`, and the previously parked typography and
+chrome items).
+
+- Filter toolbar: one row, labels inline with controls and vertically
+  centered (`插件 [select]  站点 [input]  应用`). Use `inline-flex
+  items-center gap-2` (or equivalent) on each label. The row may still wrap
+  on narrow widths, but labels must not stack above the controls. Keep
+  “应用” / Apply a visible `btn btn-secondary btn-sm` text control (not
+  icon-only, not sr-only, not hover-only). Keep reset/clear when filters are
+  active. Do not change filter behavior, URL ownership, datalist, or
+  Enter-to-apply.
+- Zero-error copy once: when the header already shows “错误记录 0”, do not
+  also use a long disclaimer and a long problems empty state that both say
+  there are no errors. Keep one short empty-state line in the problems table
+  (for example “暂无上报错误”). The unique caveat — absence of reported
+  errors does not mean all features are verified — may remain once,
+  preferably as the short header meta line, without also restating “there
+  are no errors.” Keep the has-errors / no-records variants accurate. Do not
+  remove useful “当前线索” cell content in the site overview.
+- Tighten table chrome and recent reports: the problems subtitle “按站点、
+  插件、记录类型和原因归并；仅显示返回的错误分组。” must not remain
+  always-visible resultLabel chrome; shorten it substantially, move it to an
+  info hint on the section title, or show it only when there are grouped
+  results. Remove the site-overview subtitle “当前筛选范围内返回的站点”
+  or replace it with a short count (for example “1 个站点”). The
+  recent-reports resultLabel is a title-adjacent count only (for example
+  “5 / 50” or “最近 5 条（共 N）”), without an extra “最近 50 条以内” /
+  “Latest up to 50” cap clause. The two stacked notes (report-receipt timing
+  / timezone, and the unlinked-run caveat) become a single compact meta line
+  (or one line plus an info hint). After that section-level caveat exists,
+  do not repeat “未关联运行” on every row. A row may keep time / event /
+  plugin / site; do not hide linked-run actions when a run is linked.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in
