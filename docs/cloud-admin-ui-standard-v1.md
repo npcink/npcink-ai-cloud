@@ -789,6 +789,48 @@ add more always-visible copy.
   label and fallback fix. Prefer a shared helper rather than a drifting
   third map.
 
+### 2.16 Troubleshooting Period-Assessment Band and Inspector Layout (operator-authorized 2026-11-28)
+
+This section covers two visual leftovers on the runtime diagnostics
+(troubleshooting) page: a mid-gap period-assessment band, and a cramped
+left issue queue with a single-column inspector overview that leaves the
+right side empty on a wide frame. It does not retarget the shared page
+header, packed counts, or title-row actions. Do not roll back prior
+typography, header, in-card title, filter-row/copy, or observability
+label rules. Do not change “清除筛选” as a text link, Support Apply /
+Inspect / view-pill, audit “应用筛选”, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep parked items. Do not
+add more always-visible copy.
+
+- Period-assessment band: `data-ui="runtime-period-assessment"` must not
+  use `min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(24rem,0.85fr)]` or an
+  equivalent `1fr / 0.85fr` or `justify-between` split that leaves a mid
+  gap. Keep the conclusion and “从现在开始复核”
+  (`admin.troubleshooting.start_review`) on the left; place the packed
+  run-count and completeness metrics immediately adjacent. Do not
+  restretch packed metrics to fill the row. On a wide frame the metrics
+  share the conclusion’s starting row; they may wrap below on a narrow
+  frame.
+- History caveat as a hint: `admin.troubleshooting.history_not_recovery`
+  must not remain a solo always-visible full-width line. Move it into a
+  hint beside the conclusion; do not delete the meaning. When a review
+  window is active, the review-start status copy may stay visible.
+  “从现在开始复核” stays a visible text action, not icon-only.
+- Compact issue rows: in the left queue (about `20rem` wide), put the
+  title, count, and severity on one line, and keep capabilities as meta
+  on the next line. Vertical padding may be tightened. Do not stack
+  title, count, and capabilities as tall cards. Keep
+  `data-ui="runtime-diagnostic-issue"` and the existing count and
+  capability copy used by diagnostic contracts.
+- Two-column inspector overview: on a wide frame (about 1280px and up),
+  `data-ui="runtime-diagnostic-overview-grid"` places “按功能拆分”
+  (`data-ui="runtime-issue-evidence"`) to the right of
+  `AdminActionGuidance`, instead of stacking both in one column and
+  leaving a large empty right side. Do not stretch the breakdown table
+  or the guidance prose just to fill space. Keep the existing
+  `max-w-[100ch]` restraint on the impact copy. A narrow frame may keep
+  the stacked overview.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

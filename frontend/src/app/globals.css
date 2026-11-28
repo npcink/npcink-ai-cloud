@@ -221,7 +221,17 @@ h4,
 [data-ui="runtime-diagnostic-overview-grid"] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
+  justify-content: start;
+  align-items: start;
   gap: 1rem;
+}
+
+@media (min-width: 1280px) {
+  [data-ui="runtime-diagnostic-overview-grid"] {
+    grid-template-columns: minmax(0, 36rem) max-content;
+    column-gap: 2rem;
+    row-gap: 1rem;
+  }
 }
 
 @media (min-width: 1024px) {

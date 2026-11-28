@@ -298,15 +298,16 @@ export default function AdminTroubleshootingPage() {
         <button className="btn btn-secondary btn-sm mt-2" onClick={() => setRefreshSignal(value => value + 1)}>{t('common.retry')}</button>
       </div> : null}
       {data ? (
-        <section data-ui="runtime-period-assessment" className="grid items-start gap-x-8 gap-y-3 border-b border-slate-200 pb-3 dark:border-slate-800 min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(24rem,0.85fr)]">
+        <section data-ui="runtime-period-assessment" className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="min-w-0 space-y-1.5">
             <div data-ui="runtime-diagnostic-conclusion" className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-slate-500">{t('admin.hierarchy.period_conclusion')}</span>
               <BackofficeStatusBadge label={conclusionLabel} status={statusTone(conclusionStatus)} />
               {!issues.length ? <span className="text-xs text-slate-500">{conclusionSummary}</span> : null}
+              {!since ? <span data-ui="runtime-history-caveat-hint"><AdminHelpTip label={t('admin.troubleshooting.history_not_recovery')}>{t('admin.troubleshooting.history_not_recovery')}</AdminHelpTip></span> : null}
             </div>
             <div data-ui="runtime-recovery-review" className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs leading-5 text-slate-500">
-              <span>{since ? t('admin.troubleshooting.review_since', { time: formatDate(since) }) : t('admin.troubleshooting.history_not_recovery')}</span>
+              {since ? <span>{t('admin.troubleshooting.review_since', { time: formatDate(since) })}</span> : null}
               <button type="button" className="shrink-0 text-blue-700 underline dark:text-blue-300" disabled={!data || refreshInProgress || Boolean(error)} onClick={() => updateUrl({ since: data?.generatedAt || null })}>{t('admin.troubleshooting.start_review')}</button>
               {since ? <button type="button" className="text-blue-700 underline dark:text-blue-300" onClick={() => updateUrl({ since: null })}>{t('admin.troubleshooting.clear_review')}</button> : null}
             </div>
@@ -375,11 +376,14 @@ export default function AdminTroubleshootingPage() {
                     const selected = selectedIssue?.code === issue.code;
                     return <button key={issue.code} type="button" data-ui="runtime-diagnostic-issue"
                       aria-pressed={selected} aria-controls={selectedIssue ? 'runtime-diagnostic-inspector' : undefined}
-                      className={`block w-full cursor-pointer border-l-2 px-3 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/25' : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-900/60'}`}
+                      className={`block w-full cursor-pointer border-l-2 px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/25' : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-900/60'}`}
                       onClick={() => updateUrl({ focus: issue.code, panel: null, evidence: null })}>
-                      <span className="flex items-start gap-2"><span className="min-w-0 flex-1 text-sm font-semibold">{issueTitle(issue, t)}</span><BackofficeStatusBadge label={severityLabel(issue.severity, t)} status={statusTone(issue.severity)} /></span>
-                      <span className="mt-1 block text-sm font-semibold">{issueCount(issue, t)}</span>
-                      <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{scopeLabel(issue.capabilities, t)}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold" data-ui="runtime-diagnostic-issue-title">{issueTitle(issue, t)}</span>
+                        <span className="shrink-0 text-sm font-semibold tabular-nums" data-ui="runtime-diagnostic-issue-count">{issueCount(issue, t)}</span>
+                        <BackofficeStatusBadge label={severityLabel(issue.severity, t)} status={statusTone(issue.severity)} />
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400" data-ui="runtime-diagnostic-issue-meta">{scopeLabel(issue.capabilities, t)}</span>
                     </button>;
                   })}
                 </div> : <BackofficeEmptyState className="m-4"
@@ -412,7 +416,8 @@ export default function AdminTroubleshootingPage() {
               </div>
               <section id="diagnostic-panel-overview" role="tabpanel" aria-labelledby="diagnostic-tab-overview" hidden={activePanel !== 'overview'} className="p-3">
                 <div data-ui="runtime-diagnostic-overview-grid">
-              <AdminActionGuidance dataUi="runtime-investigation-actions" className="border-b border-slate-200 pb-3 dark:border-slate-800"
+              <div data-ui="runtime-investigation-cluster" className="min-w-0">
+              <AdminActionGuidance dataUi="runtime-investigation-actions" className="max-[1279px]:border-b max-[1279px]:border-slate-200 max-[1279px]:pb-3 max-[1279px]:dark:border-slate-800"
                 title={firstFailure ? `${t('admin.troubleshooting.latest_failure')}: ${t(`admin.troubleshooting.failure_reason_${failureReasonKey}`)}` : t('admin.troubleshooting.next_action')}
                 limitation={firstFailure ? t('admin.troubleshooting.sample_action_scope') : undefined}
                 nextStep={firstFailure ? providerFailureAction(firstFailure.reason, t) : selectedIssue.code === 'hosted_model.provider_errors' ? t('admin.troubleshooting.action_check_provider_health') : issueAction(selectedIssue, t)}
@@ -439,6 +444,7 @@ export default function AdminTroubleshootingPage() {
                 </>}
               />
               {selectedIssue.code === 'hosted_model.provider_errors' && !failures.length ? <p className="text-xs text-slate-500">{t('admin.troubleshooting.failures_unavailable')}</p> : null}
+              </div>
                 <section data-ui="runtime-inspector-summary" className="min-w-0 space-y-2">
                 <section data-ui="runtime-issue-evidence" className="space-y-2">
                   <h3 className="text-sm font-semibold">{t('admin.troubleshooting.open_evidence')}</h3>

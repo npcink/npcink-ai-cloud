@@ -88,8 +88,13 @@ assert.match(
 );
 assert.match(
   troubleshootingSource,
-  /data-ui="runtime-period-assessment"[\s\S]*min-\[1280px\]:grid-cols-/,
-  'wide diagnostic conclusion and metrics stay in the existing two-pane geometry'
+  /data-ui="runtime-period-assessment"[^>]*flex flex-wrap items-start/,
+  'wide diagnostic conclusion and metrics pack in a compact wrapping cluster (batch 15 supersedes the mid-gap two-pane split)'
+);
+assert.doesNotMatch(
+  troubleshootingSource,
+  /data-ui="runtime-period-assessment"[\s\S]*min-\[1280px\]:grid-cols-\[minmax\(0,1fr\)_minmax\(24rem,0\.85fr\)\]/,
+  'period assessment must not use the mid-gap 1fr / 0.85fr split'
 );
 assert.match(
   troubleshootingSource,

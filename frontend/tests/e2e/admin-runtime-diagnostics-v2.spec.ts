@@ -795,8 +795,13 @@ for (const width of [900, 1280, 1440, 1920]) {
     }
     const summary = (await inspector.locator('[data-ui="runtime-inspector-summary"]').boundingBox())!;
     const actions = (await inspector.locator('[data-ui="runtime-investigation-actions"]').boundingBox())!;
-    expect(actions.y + actions.height).toBeLessThanOrEqual(summary.y);
-    expect(Math.abs(actions.x - summary.x)).toBeLessThanOrEqual(1);
+    if (width >= 1280) {
+      expect(summary.x).toBeGreaterThan(actions.x + actions.width - 1);
+      expect(Math.abs(actions.y - summary.y)).toBeLessThanOrEqual(8);
+    } else {
+      expect(actions.y + actions.height).toBeLessThanOrEqual(summary.y);
+      expect(Math.abs(actions.x - summary.x)).toBeLessThanOrEqual(1);
+    }
     const investigate = inspector.locator('[data-ui="runtime-investigation-actions"] button').first();
     await expect(investigate).toBeInViewport();
     await expect(inspector.locator('.btn-primary')).toHaveCount(1);
