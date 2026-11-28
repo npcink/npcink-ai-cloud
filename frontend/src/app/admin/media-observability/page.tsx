@@ -14,6 +14,7 @@ import {
 } from '@/components/backoffice/BackofficeScaffold';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { normalizeObservationWindow } from '@/features/admin/observability/window';
+import { mediaErrorDisplay, mediaOperationDisplay } from '@/features/admin/observability/mediaObservabilityLabels';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminObservationWindow } from '@/components/admin/AdminObservationWindow';
 import { BackofficeFilterPill } from '@/components/backoffice/BackofficeFilterPill';
@@ -419,7 +420,7 @@ function AdminMediaObservabilityContent() {
           {data.deliveriesByOperation.length ? <div className="mt-2 overflow-x-auto">
             <table data-ui="media-delivery-comparison" className="w-auto text-left text-xs [&_th]:py-2 [&_th]:pr-6 [&_td]:py-2 [&_td]:pr-6 [&_th:not(:first-child)]:text-right [&_td]:text-right">
               <thead className="border-b border-slate-200 dark:border-slate-800"><tr><th scope="col">{c('操作', 'Operation')}</th><th scope="col">{c('已开始', 'Started')}</th><th scope="col">{c('流完成', 'Stream complete')}</th><th scope="col">{c('收件验证', 'Receipt verified')}</th></tr></thead>
-              <tbody>{data.deliveriesByOperation.map(item => <tr key={item.operation}><th scope="row" className="font-mono font-normal break-all">{item.operation}</th><td>{item.started}</td><td>{item.completed}</td><td>{item.acknowledged}</td></tr>)}</tbody>
+              <tbody>{data.deliveriesByOperation.map(item => { const operation = mediaOperationDisplay(item.operation, locale); return <tr key={item.operation}><th scope="row" className="font-normal text-left"><p className="font-medium" data-ui="media-delivery-operation-title">{operation.title}</p>{operation.kind ? <p className="mt-0.5 break-all font-mono text-[0.68rem] font-normal text-slate-500 dark:text-slate-400" data-ui="media-delivery-operation-kind">{operation.kind}</p> : null}</th><td>{item.started}</td><td>{item.completed}</td><td>{item.acknowledged}</td></tr>; })}</tbody>
               <tfoot className="border-t border-slate-200 font-semibold tabular-nums dark:border-slate-800"><tr><th scope="row">{c('所选范围合计', 'Scope total')}</th><td>{data.totals.deliveryStartedCount}</td><td>{data.totals.deliveryStreamCompletedCount}</td><td>{data.totals.deliveryAcknowledgedCount}</td></tr></tfoot>
             </table>
           </div> : <dl data-ui="media-delivery-totals" className="mt-2 flex flex-wrap gap-x-8 gap-y-2 text-sm">
@@ -535,18 +536,68 @@ function AdminMediaObservabilityContent() {
           {data.recentFailures.length ? <section className="admin-tier-card overflow-hidden p-0 md:p-0">
             <div className="border-b border-slate-200 px-5 py-4 dark:border-slate-800 md:px-6"><p className="admin-section-kicker text-gray-500 dark:text-gray-400">{t('admin.media_obs.recent_label', {}, 'Recent')}</p><h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">{t('admin.media_obs.failure_queue_title', {}, 'Recent failure queue')}</h2><p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{t('admin.media_obs.failure_queue_desc', {}, 'Select a failed media job to inspect its site, format, size, queue wait, and processing evidence.')}</p></div>
             <div className="grid xl:grid-cols-[minmax(0,1fr)_22rem]">
-              <div className="max-h-[36rem] divide-y divide-slate-200 overflow-y-auto dark:divide-slate-800">
-                {data.recentFailures.map((item) => { const selected = selectedFailure?.runId === item.runId; return <button key={item.runId} type="button" data-ui="media-failure-item" aria-pressed={selected} aria-controls="media-failure-inspector" className={`grid w-full cursor-pointer gap-3 px-5 py-3 text-left transition hover:bg-slate-50 dark:hover:bg-slate-900/45 md:grid-cols-[minmax(0,1fr)_8rem] md:items-center md:px-6 ${selected ? 'bg-blue-50/65 dark:bg-blue-950/20' : ''}`} onClick={() => updateUrl({ focus: item.runId })}><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-slate-950 dark:text-white">{item.errorCode}</span><BackofficeTag tone="warning">{item.targetFormat}</BackofficeTag></div><p className="mt-1 truncate text-sm text-slate-600 dark:text-slate-300">{item.siteId} · {formatBytes(item.sourceBytes)} · {item.finishedAt ? formatDate(item.finishedAt) : t('common.not_found')}</p></div><div className="text-sm font-medium text-slate-500 md:text-right dark:text-slate-400">{formatNumber(item.processingDurationMs)}ms</div></button>; })}
+              <div className="max-h-[36rem] overflow-x-auto overflow-y-auto">
+                <table className="w-full" data-ui="media-failure-table">
+                  <thead>
+                    <tr>
+                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('错误', 'Error')}</th>
+                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('格式', 'Format')}</th>
+                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('站点', 'Site')}</th>
+                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('大小', 'Size')}</th>
+                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('时间', 'Time')}</th>
+                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('操作', 'Action')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.recentFailures.map((item) => {
+                      const selected = selectedFailure?.runId === item.runId;
+                      const error = mediaErrorDisplay(item.errorCode, locale);
+                      return (
+                        <tr
+                          key={item.runId}
+                          data-ui="media-failure-item"
+                          role="button"
+                          tabIndex={0}
+                          aria-pressed={selected}
+                          aria-controls="media-failure-inspector"
+                          className={`cursor-pointer border-t border-slate-100 text-left transition hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900/45 ${selected ? 'bg-blue-50/65 dark:bg-blue-950/20' : ''}`}
+                          onClick={() => updateUrl({ focus: item.runId })}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              updateUrl({ focus: item.runId });
+                            }
+                          }}
+                        >
+                          <td className="px-4 py-3 text-sm">
+                            <p className="font-medium text-slate-950 dark:text-white" data-ui="media-failure-error-title">{error.title}</p>
+                            {error.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="media-failure-error-kind">{error.kind}</p> : null}
+                          </td>
+                          <td className="px-4 py-3 text-sm">{item.targetFormat || '—'}</td>
+                          <td className="px-4 py-3 text-sm"><BackofficeIdentifier value={item.siteId} /></td>
+                          <td className="px-4 py-3 text-sm">{formatBytes(item.sourceBytes)}</td>
+                          <td className="px-4 py-3 text-sm">{item.finishedAt ? formatDate(item.finishedAt) : t('common.not_found')}</td>
+                          <td className="px-4 py-3 text-sm">
+                            <Link className="text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(item.siteId)}&run_id=${encodeURIComponent(item.runId)}`} onClick={(event) => event.stopPropagation()}>{c('查看此运行', 'Inspect this run')}</Link>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
               <div id="media-failure-inspector" className="border-t border-slate-200 p-5 dark:border-slate-800 xl:border-l xl:border-t-0 xl:p-6">
-                {selectedFailure ? <div className="space-y-5"><div><p className="admin-meta-label text-slate-500 dark:text-slate-400">{t('admin.media_obs.selected_failure', {}, 'Selected failure')}</p><h3 className="mt-2 admin-section-title text-slate-950 dark:text-white">{selectedFailure.errorCode}</h3><Link className="text-sm text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(selectedFailure.siteId)}&run_id=${encodeURIComponent(selectedFailure.runId)}`}>{c('查看此运行', 'Inspect this run')}</Link><p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{selectedFailure.finishedAt ? formatDate(selectedFailure.finishedAt) : t('common.not_found')}</p></div><dl className="grid gap-3 text-sm"><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.run_id', {}, 'Run ID')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedFailure.runId} /></dd></div><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.site', {}, 'Site')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedFailure.siteId} /></dd></div><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.failure_format_size', {}, 'Format and source size')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{selectedFailure.targetFormat} · {formatBytes(selectedFailure.sourceBytes)}</dd></div><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.failure_timing', {}, 'Queue and processing time')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{formatNumber(selectedFailure.queueWaitMs)}ms · {formatNumber(selectedFailure.processingDurationMs)}ms</dd></div></dl><p className="rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-500 dark:bg-slate-900/45 dark:text-slate-400">{t('admin.media_obs.failure_boundary', {}, 'Failure evidence is metadata-only. Image payloads and temporary artifact contents are not exposed here.')}</p></div> : null}
+                {selectedFailure ? (() => {
+                  const selectedError = mediaErrorDisplay(selectedFailure.errorCode, locale);
+                  return <div className="space-y-5"><div><p className="admin-meta-label text-slate-500 dark:text-slate-400">{t('admin.media_obs.selected_failure', {}, 'Selected failure')}</p><h3 className="mt-2 admin-section-title text-slate-950 dark:text-white" data-ui="media-failure-inspector-title">{selectedError.title}</h3>{selectedError.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400">{selectedError.kind}</p> : null}<Link className="text-sm text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(selectedFailure.siteId)}&run_id=${encodeURIComponent(selectedFailure.runId)}`}>{c('查看此运行', 'Inspect this run')}</Link><p className="mt-2 text-sm text-slate-600 dark:text-slate-300">{selectedFailure.finishedAt ? formatDate(selectedFailure.finishedAt) : t('common.not_found')}</p></div><dl className="grid gap-3 text-sm"><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.run_id', {}, 'Run ID')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedFailure.runId} /></dd></div><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.site', {}, 'Site')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedFailure.siteId} /></dd></div><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.failure_format_size', {}, 'Format and source size')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{selectedFailure.targetFormat} · {formatBytes(selectedFailure.sourceBytes)}</dd></div><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.failure_timing', {}, 'Queue and processing time')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{formatNumber(selectedFailure.queueWaitMs)}ms · {formatNumber(selectedFailure.processingDurationMs)}ms</dd></div></dl><p className="rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-500 dark:bg-slate-900/45 dark:text-slate-400">{t('admin.media_obs.failure_boundary', {}, 'Failure evidence is metadata-only. Image payloads and temporary artifact contents are not exposed here.')}</p></div>;
+                })() : null}
               </div>
             </div>
           </section> : <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.media_obs.no_recent_failures', {}, 'No recent failures.')}</p>}
         </>
       )}
 
-      {data ? <BackofficeDisclosure summary={t('admin.media_obs.advanced_evidence', {}, 'Advanced workflow and error evidence')} contentClassName="space-y-5"><CloudWorkflowMetadataPanel metadata={data.workflowMetadata} /><div><h3 className="text-base font-semibold text-slate-950 dark:text-white">{t('admin.media_obs.errors_title', {}, 'Error codes')}</h3><div className="mt-3 grid gap-2 md:grid-cols-2">{data.errors.length ? data.errors.map((item) => <div key={`${item.errorCode}-${item.lastSeenAt}`} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800"><div className="min-w-0"><p className="truncate font-mono text-sm font-semibold text-slate-950 dark:text-white">{item.errorCode}</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{item.lastSeenAt ? formatDate(item.lastSeenAt) : t('common.not_found')}</p></div><BackofficeTag tone="warning">{formatNumber(item.count)}</BackofficeTag></div>) : <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.media_obs.no_errors', {}, 'No media processing failures in this window.')}</p>}</div></div></BackofficeDisclosure> : null}
+      {data ? <BackofficeDisclosure summary={t('admin.media_obs.advanced_evidence', {}, 'Advanced workflow and error evidence')} contentClassName="space-y-5"><CloudWorkflowMetadataPanel metadata={data.workflowMetadata} /><div><h3 className="text-base font-semibold text-slate-950 dark:text-white">{t('admin.media_obs.errors_title', {}, 'Error codes')}</h3><div className="mt-3 grid gap-2 md:grid-cols-2">{data.errors.length ? data.errors.map((item) => { const error = mediaErrorDisplay(item.errorCode, locale); return <div key={`${item.errorCode}-${item.lastSeenAt}`} className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 px-3 py-2 dark:border-slate-800" data-ui="media-error-rank-item"><div className="min-w-0"><p className="truncate font-medium text-slate-950 dark:text-white" data-ui="media-error-rank-title">{error.title}</p>{error.kind ? <p className="mt-1 break-all font-mono text-xs font-normal text-slate-500 dark:text-slate-400" data-ui="media-error-rank-kind">{error.kind}</p> : null}<p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{item.lastSeenAt ? formatDate(item.lastSeenAt) : t('common.not_found')}</p></div><BackofficeTag tone="warning">{formatNumber(item.count)}</BackofficeTag></div>; }) : <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.media_obs.no_errors', {}, 'No media processing failures in this window.')}</p>}</div></div></BackofficeDisclosure> : null}
     </BackofficePageStack>
   );
 }

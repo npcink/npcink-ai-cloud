@@ -742,6 +742,53 @@ Do not add more always-visible copy.
   meta, and the “上报时间说明” disclosure. Do not repeat “未关联运行” on
   every row.
 
+### 2.15 Observability Readable Operation and Error Names, and the Media Failure Compact Table (operator-authorized 2026-11-28)
+
+This section covers the same class of leftover as the plugin recent-reports
+batch: raw technical identifiers used as the primary visible title, and
+packed mid-dot failure rows. It does not retarget the shared page header,
+packed counts, or title-row actions. It does not treat site IDs shown via
+`BackofficeIdentifier` as this batch. Do not roll back prior typography,
+header, in-card title, plugin filter-row/copy, audit-filter, or recent-
+reports rules. Do not change “清除筛选” as a text link, Support Apply /
+Inspect / view-pill, audit “应用筛选”, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep parked items. Do not
+add more always-visible copy.
+
+- Media delivery operations: the primary 操作 text is a short
+  Chinese/English label, not the raw operation code (for example
+  `image.edit.v1` → “图片编辑” / Image edit, and `image.generate.v1` →
+  “图片生成” / Image generation). Show the raw operation code as secondary
+  mono/meta under the name. Unknown operations must not use the dotted
+  English key as the primary title; use a short fallback such as
+  “其他媒体操作” / Other media operation, and keep the raw code secondary.
+  The delivery table structure may stay.
+- Media recent failures: do not use `errorCode` as the semibold title or
+  pack `site · size · time` on one mid-dot line. Use a compact table whose
+  columns include 错误 / 格式 / 站点 / 大小 / 时间 / 操作 (the Result
+  column may be omitted when every row is a failure). The primary error
+  text is the human-readable label; the raw error code is secondary
+  mono/meta. The inspector title and the advanced “错误代码” ranking follow
+  the same rule and must not use mono `font-semibold` codes as titles.
+  Error labels must align with `app/domain/media_derivatives/errors.py`
+  and include Chinese UI wording; do not invent meanings that contradict
+  that catalog. Unknown errors use “其他媒体错误” / Other media error, with
+  the raw code kept secondary.
+- Vector error queue: the queue and inspector titles must not pack
+  “Index · raw error code” or use a dotted key as the primary title.
+  Show the readable name first and the raw code secondary. Keep kind,
+  count, and last seen as structured meta or compact columns, not jammed
+  into the title. A missing code still uses “未提供错误码” / No error code
+  provided. Unknown errors use “其他向量错误” / Other vector error.
+- Plugin problems error titles: the problems table and inspector title
+  must not use a raw or dotted `errorCode` as the primary title when the
+  code is unknown. Add human labels for common catalog codes used on this
+  surface, including `abilities.callback_timeout`. Unknown codes use a
+  short fallback such as “其他运行错误” / Other runtime error, with the raw
+  code kept secondary. The problems table already has columns; this is a
+  label and fallback fix. Prefer a shared helper rather than a drifting
+  third map.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

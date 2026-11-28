@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { PluginHistory } from '@/features/admin/observability/PluginHistory';
 import { pluginEventDisplay, pluginEventLabel } from '@/features/admin/observability/pluginEventLabels';
+import { pluginErrorDisplay, pluginErrorLabel } from '@/features/admin/observability/pluginErrorLabels';
 
 import { normalizeObservationWindow, type ObservationWindow } from '@/features/admin/observability/window';
 
@@ -415,7 +416,7 @@ function attentionParams(t: TranslationFn, item: AttentionItem, locale: string):
     plugin: pluginLabel(t, item.pluginSlug) || fallback,
     plugins: missingPluginsFromDetail(item.detail) || item.pluginSlug || fallback,
     eventKind: eventLabel(locale, item.eventKind) || fallback,
-    errorCode: errorLabel(t, item.errorCode) || fallback,
+    errorCode: errorLabel(locale, item.errorCode) || fallback,
   };
 }
 
@@ -459,9 +460,8 @@ function pluginLabel(t: TranslationFn, slug: string) {
 function eventLabel(locale: string, code: string) {
   return pluginEventLabel(code, locale);
 }
-function errorLabel(t: TranslationFn, code: string) {
-  const known: Record<string, string> = {"runtimecanceled": "admin.plugin_obs_error_map_0", "provider_timeout": "admin.plugin_obs_error_map_1", "timeout": "admin.plugin_obs_error_map_2"};
-  return known[code.toLowerCase()] ? t(known[code.toLowerCase()]) : code || t('admin.plugin_obs_error_other');
+function errorLabel(locale: string, code: string) {
+  return pluginErrorLabel(code, locale);
 }
 function healthReason(t: TranslationFn, code: string) {
   const known: Record<string, string> = {"plugin_observability.error_rate_high": "admin.plugin_obs_health_map_0", "plugin_observability.error_rate_elevated": "admin.plugin_obs_health_map_1", "plugin_observability.latency_high": "admin.plugin_obs_health_map_2", "plugin_observability.reporting_stale": "admin.plugin_obs_health_map_3", "plugin_observability.inactive": "admin.plugin_obs_health_map_4"};
@@ -727,7 +727,7 @@ function AdminPluginObservabilityContent() {
       {data ? <>
         <AdminDataTableFrame title={<span className="inline-flex items-center gap-1.5">{t('admin.plugin_obs_problems')}<BackofficeInfoHint detail={t('admin.plugin_obs_group_note')} /></span>} dataUi="plugin-problems" density="compact">
           {data.errors.length ? <table className="w-full"><thead><tr>{problemColumns.map(key => <th className={cellClass} key={key}>{t(`admin.plugin_obs_col_${key}`)}</th>)}</tr></thead><tbody>
-            {data.errors.map(item => <tr key={errorKey(item)} className="border-t border-slate-100 dark:border-slate-800"><td className={cellClass}><p className="break-all font-medium">{errorLabel(t, item.errorCode)}</p><p className="mt-1 break-all text-xs text-slate-500">{eventLabel(locale, item.eventKind)} · {pluginLabel(t, item.pluginSlug)}</p></td><td className={cellClass}>{siteName(item.siteId)}</td><td className={cellClass}>{item.count}</td><td className={cellClass}>{item.lastSeenAt ? formatDate(item.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setIssueKey(errorKey(item))}>{t('admin.plugin_obs_inspect')}</button></td></tr>)}
+            {data.errors.map(item => { const error = pluginErrorDisplay(item.errorCode, locale); return <tr key={errorKey(item)} className="border-t border-slate-100 dark:border-slate-800"><td className={cellClass}><p className="break-all font-medium" data-ui="plugin-problem-error-title">{error.title}</p>{error.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="plugin-problem-error-kind">{error.kind}</p> : null}<p className="mt-1 break-all text-xs text-slate-500">{eventLabel(locale, item.eventKind)} · {pluginLabel(t, item.pluginSlug)}</p></td><td className={cellClass}>{siteName(item.siteId)}</td><td className={cellClass}>{item.count}</td><td className={cellClass}>{item.lastSeenAt ? formatDate(item.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setIssueKey(errorKey(item))}>{t('admin.plugin_obs_inspect')}</button></td></tr>; })}
           </tbody></table> : null}
           {!data.errors.length ? <p className="p-4 text-sm text-slate-500">{data.totals.errorTotal > 0 ? t('admin.plugin_obs_missing_breakdown') : t('admin.plugin_obs_problems_empty')}</p> : null}
         </AdminDataTableFrame>
@@ -790,7 +790,7 @@ function AdminPluginObservabilityContent() {
         <BackofficeDisclosure summary={c('完整留存上报记录', 'All retained reports')} onToggle={event => setHistoryOpen(event.currentTarget.open)}>{historyOpen ? <PluginHistory key={`${windowHours}:${siteIdFilter}:${pluginFilter}`} hours={windowHours} site={siteIdFilter} plugin={pluginFilter === 'all' ? '' : pluginFilter} recordScope="all" /> : null}</BackofficeDisclosure>
         <details className="border-t border-slate-200 py-3 dark:border-slate-800"><summary className="cursor-pointer text-sm">{t('admin.plugin_obs_trend')}</summary><p className="my-3 text-xs text-slate-500">{t('admin.plugin_obs_count_note')} {t('admin.plugin_obs_receipt_time_note')} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>{data.timeline.length ? <AnalyticsLineChart data={timelineData} height={240} primarySeriesName={t('admin.plugin_obs_record_count')} secondarySeriesName={t('admin.plugin_obs_error_records')} /> : <p>{t('admin.plugin_obs_no_trend')}</p>}</details>
       </> : null}
-      <AdminInspectorDrawer open={Boolean(selectedIssue || siteDetails)} title={selectedIssue ? errorLabel(t, selectedIssue.errorCode) : siteName(inspectedSite)} titleId="plugin-problem-title" closeLabel={closeLabel} onClose={() => {setIssueKey(null);setInspectedSite(null);}}>
+      <AdminInspectorDrawer open={Boolean(selectedIssue || siteDetails)} title={selectedIssue ? errorLabel(locale, selectedIssue.errorCode) : siteName(inspectedSite)} titleId="plugin-problem-title" closeLabel={closeLabel} onClose={() => {setIssueKey(null);setInspectedSite(null);}}>
         <div className="space-y-5 text-sm">
           {selectedIssue ? <><p>{siteName(selectedIssue.siteId)} · {eventLabel(locale, selectedIssue.eventKind)} · {selectedIssue.count} {t('admin.plugin_obs_occurrences')}</p><h3 className="font-semibold">{t('admin.plugin_obs_known')}</h3><p>{t('admin.plugin_obs_unknown_cause')}</p><h3 className="font-semibold">{t('admin.plugin_obs_next')}</h3><ol className="list-decimal space-y-2 pl-5"><li>{t('admin.plugin_obs_step_records')}</li><li>{t('admin.plugin_obs_step_logs')}</li></ol><button className="btn btn-ghost btn-sm" onClick={() => void copyEvidence()}>{t('admin.plugin_obs_copy')}</button></> : null}
           {siteDetails ? <p>{t('admin.plugin_obs_site_summary', {records: String(siteDetails.eventsTotal), errors: String(siteDetails.errorTotal)})}</p> : null}
