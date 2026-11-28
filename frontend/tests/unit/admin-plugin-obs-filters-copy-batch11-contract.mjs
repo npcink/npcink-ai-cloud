@@ -190,8 +190,13 @@ assert.doesNotMatch(
 );
 assert.match(
   pluginSource,
-  /item\.run \? <div className="mt-2" data-ui="linked-run">/,
+  /data-ui="linked-run"/,
   'linked-run actions stay visible when a run is linked'
+);
+assert.match(
+  pluginSource,
+  /c\('查看此运行', 'Inspect this run'\)/,
+  'Inspect this run stays a visible labeled action'
 );
 assert.match(
   pluginSource,

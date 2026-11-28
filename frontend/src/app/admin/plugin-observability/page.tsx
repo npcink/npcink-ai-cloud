@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { PluginHistory } from '@/features/admin/observability/PluginHistory';
+import { pluginEventDisplay, pluginEventLabel } from '@/features/admin/observability/pluginEventLabels';
 
 import { normalizeObservationWindow, type ObservationWindow } from '@/features/admin/observability/window';
 
@@ -407,13 +408,13 @@ function missingPluginsFromDetail(detail: string): string {
   return detail.replace(/^Missing plugin telemetry:\s*/i, '').trim();
 }
 
-function attentionParams(t: TranslationFn, item: AttentionItem): Record<string, string> {
+function attentionParams(t: TranslationFn, item: AttentionItem, locale: string): Record<string, string> {
   const fallback = t('common.not_available');
   return {
     site: item.siteId || fallback,
     plugin: pluginLabel(t, item.pluginSlug) || fallback,
     plugins: missingPluginsFromDetail(item.detail) || item.pluginSlug || fallback,
-    eventKind: eventLabel(t, item.eventKind) || fallback,
+    eventKind: eventLabel(locale, item.eventKind) || fallback,
     errorCode: errorLabel(t, item.errorCode) || fallback,
   };
 }
@@ -421,9 +422,10 @@ function attentionParams(t: TranslationFn, item: AttentionItem): Record<string, 
 function attentionCopy(
   t: TranslationFn,
   item: AttentionItem,
-  field: 'title' | 'detail' | 'action'
+  field: 'title' | 'detail' | 'action',
+  locale: string
 ): string {
-  const params = attentionParams(t, item);
+  const params = attentionParams(t, item, locale);
   const suffix = attentionCodeSuffix(item.code);
   const defaultFallback =
     field === 'title'
@@ -454,9 +456,8 @@ function pluginLabel(t: TranslationFn, slug: string) {
   const option = PLUGIN_FILTER_OPTIONS.find(item => item.value === slug);
   return option ? t(option.labelKey) : t('admin.plugin_obs_other_plugin');
 }
-function eventLabel(t: TranslationFn, code: string) {
-  const known: Record<string, string> = {"addon.editor_assist.generation.presented": "admin.plugin_obs_event_map_0", "addon.editor_assist.generation.superseded": "admin.plugin_obs_event_map_7", "addon.editor_assist.outcome.observed": "admin.plugin_obs_event_map_1", "addon.editor_assist.outcome.expired": "admin.plugin_obs_event_map_2", "addon.media_recognition.completed": "admin.plugin_obs_event_map_3", "addon.media_recognition.failed": "admin.plugin_obs_event_map_4", "validation.technical_monitoring_only": "admin.plugin_obs_event_map_5", "runtime_request": "admin.plugin_obs_event_map_6"};
-  return known[code] ? t(known[code]) : code || t('admin.plugin_obs_event_other');
+function eventLabel(locale: string, code: string) {
+  return pluginEventLabel(code, locale);
 }
 function errorLabel(t: TranslationFn, code: string) {
   const known: Record<string, string> = {"runtimecanceled": "admin.plugin_obs_error_map_0", "provider_timeout": "admin.plugin_obs_error_map_1", "timeout": "admin.plugin_obs_error_map_2"};
@@ -726,7 +727,7 @@ function AdminPluginObservabilityContent() {
       {data ? <>
         <AdminDataTableFrame title={<span className="inline-flex items-center gap-1.5">{t('admin.plugin_obs_problems')}<BackofficeInfoHint detail={t('admin.plugin_obs_group_note')} /></span>} dataUi="plugin-problems" density="compact">
           {data.errors.length ? <table className="w-full"><thead><tr>{problemColumns.map(key => <th className={cellClass} key={key}>{t(`admin.plugin_obs_col_${key}`)}</th>)}</tr></thead><tbody>
-            {data.errors.map(item => <tr key={errorKey(item)} className="border-t border-slate-100 dark:border-slate-800"><td className={cellClass}><p className="break-all font-medium">{errorLabel(t, item.errorCode)}</p><p className="mt-1 break-all text-xs text-slate-500">{eventLabel(t, item.eventKind)} · {pluginLabel(t, item.pluginSlug)}</p></td><td className={cellClass}>{siteName(item.siteId)}</td><td className={cellClass}>{item.count}</td><td className={cellClass}>{item.lastSeenAt ? formatDate(item.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setIssueKey(errorKey(item))}>{t('admin.plugin_obs_inspect')}</button></td></tr>)}
+            {data.errors.map(item => <tr key={errorKey(item)} className="border-t border-slate-100 dark:border-slate-800"><td className={cellClass}><p className="break-all font-medium">{errorLabel(t, item.errorCode)}</p><p className="mt-1 break-all text-xs text-slate-500">{eventLabel(locale, item.eventKind)} · {pluginLabel(t, item.pluginSlug)}</p></td><td className={cellClass}>{siteName(item.siteId)}</td><td className={cellClass}>{item.count}</td><td className={cellClass}>{item.lastSeenAt ? formatDate(item.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setIssueKey(errorKey(item))}>{t('admin.plugin_obs_inspect')}</button></td></tr>)}
           </tbody></table> : null}
           {!data.errors.length ? <p className="p-4 text-sm text-slate-500">{data.totals.errorTotal > 0 ? t('admin.plugin_obs_missing_breakdown') : t('admin.plugin_obs_problems_empty')}</p> : null}
         </AdminDataTableFrame>
@@ -736,22 +737,51 @@ function AdminPluginObservabilityContent() {
         </AdminDataTableFrame>
         <AdminDataTableFrame title={c('近期上报', 'Recent reports')} resultLabel={`${Math.min(data.recentActivity.length, recentExpanded ? 50 : 5)} / ${data.recentActivity.length}`} dataUi="plugin-recent-activity" density="compact" headerActions={<select aria-label={c('近期事件类别', 'Recent event category')} className="input w-auto" value={activityCategory} onChange={e => updateUrl({ activity: e.target.value === 'all' ? null : e.target.value })}><option value="all">{c('全部事件', 'All events')}</option><option value="activity">{c('任务与反馈等事件', 'Activity and feedback')}</option><option value="status">{c('连接与状态上报', 'Connection and status')}</option></select>}>
           <p data-ui="plugin-recent-meta" className="px-3 pt-3 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{c('按收到上报的时间排列，非实际运行时间', 'Ordered by report receipt, not execution time')} · {c('时区', 'Timezone')} {Intl.DateTimeFormat().resolvedOptions().timeZone}{data.recentActivity.some(item => !item.run) ? <> · <span data-ui="plugin-unlinked-note">{c('未关联运行不代表调用失败，部分事件只是状态上报。', 'An unlinked run does not imply failure; some events only report state.')}</span></> : null}</p>
-          <div id="plugin-recent-records">
-          {data.recentActivity.slice(0, recentExpanded ? 50 : 5).map((item, index) => <div data-ui="plugin-recent-record" key={`${item.eventId}-${index}`} className="border-t border-slate-200 p-3 text-sm dark:border-slate-800">
-            <p>{activityStatus(item.status)} · {eventLabel(t, item.eventKind)} · {pluginLabel(t, item.pluginSlug)} · {siteName(item.siteId)}</p>
-            <p className="text-xs text-slate-500">{c('收到上报', 'Report received')}: {formatDate(item.receivedAt)}</p>
-            {item.run ? <div className="mt-2" data-ui="linked-run">
-              <p className="flex flex-wrap items-center gap-3"><span>{c('运行状态', 'Run status')}: {activityStatus(item.run.status)}</span><Link className="text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(item.siteId || '')}&run_id=${encodeURIComponent(item.run.runId)}`}>{c('查看此运行', 'Inspect this run')}</Link></p>
-              <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">{c('运行详情', 'Run details')}</summary>
-              <dl className="space-y-1 py-2">
-                <dt>{c('实际开始', 'Execution started')}</dt><dd>{formatDate(item.run.startedAt) || '—'}</dd>
-                <dt>{c('实际完成', 'Execution finished')}</dt><dd>{formatDate(item.run.finishedAt) || '—'}</dd>
-                <dt>{c('运行编号', 'Run ID')}</dt><dd className="break-all"><code>{item.run.runId}</code></dd>
-                {item.run.errorCode ? <><dt>{c('错误代码', 'Error code')}</dt><dd>{item.run.errorCode}</dd></> : null}
-              </dl></details></div> : null}
-          </div>)}
+          {data.recentActivity.length ? (
+          <div id="plugin-recent-records" className="overflow-x-auto">
+          <table className="w-full" data-ui="plugin-recent-table">
+            <thead>
+              <tr>
+                <th className={cellClass} scope="col">{c('结果', 'Result')}</th>
+                <th className={cellClass} scope="col">{c('事件', 'Event')}</th>
+                <th className={cellClass} scope="col">{c('插件', 'Plugin')}</th>
+                <th className={cellClass} scope="col">{c('站点', 'Site')}</th>
+                <th className={cellClass} scope="col">{c('收到上报', 'Report received')}</th>
+                <th className={cellClass} scope="col">{c('操作', 'Action')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.recentActivity.slice(0, recentExpanded ? 50 : 5).map((item, index) => {
+                const event = pluginEventDisplay(item.eventKind, locale);
+                return (
+              <tr data-ui="plugin-recent-record" key={`${item.eventId}-${index}`} className="border-t border-slate-100 dark:border-slate-800">
+                <td className={cellClass}>{activityStatus(item.status)}</td>
+                <td className={cellClass}>
+                  <p className="font-medium" data-ui="plugin-recent-event-title">{event.title}</p>
+                  {event.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="plugin-recent-event-kind">{event.kind}</p> : null}
+                </td>
+                <td className={cellClass}>{pluginLabel(t, item.pluginSlug)}</td>
+                <td className={cellClass}>{siteName(item.siteId)}</td>
+                <td className={cellClass}>{item.receivedAt ? formatDate(item.receivedAt) : '—'}</td>
+                <td className={cellClass}>
+                  {item.run ? <div data-ui="linked-run">
+                    <p className="flex flex-wrap items-center gap-3"><span>{c('运行状态', 'Run status')}: {activityStatus(item.run.status)}</span><Link className="text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(item.siteId || '')}&run_id=${encodeURIComponent(item.run.runId)}`}>{c('查看此运行', 'Inspect this run')}</Link></p>
+                    <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">{c('运行详情', 'Run details')}</summary>
+                    <dl className="space-y-1 py-2">
+                      <dt>{c('实际开始', 'Execution started')}</dt><dd>{formatDate(item.run.startedAt) || '—'}</dd>
+                      <dt>{c('实际完成', 'Execution finished')}</dt><dd>{formatDate(item.run.finishedAt) || '—'}</dd>
+                      <dt>{c('运行编号', 'Run ID')}</dt><dd className="break-all"><code>{item.run.runId}</code></dd>
+                      {item.run.errorCode ? <><dt>{c('错误代码', 'Error code')}</dt><dd>{item.run.errorCode}</dd></> : null}
+                    </dl></details>
+                  </div> : null}
+                </td>
+              </tr>
+                );
+              })}
+            </tbody>
+          </table>
           </div>
-          {!data.recentActivity.length ? <p className="p-3 text-sm">{c('所选范围暂无近期上报。', 'No recent reports in this scope.')}</p> : null}
+          ) : <p className="p-3 text-sm">{c('所选范围暂无近期上报。', 'No recent reports in this scope.')}</p>}
           <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 p-3 dark:border-slate-800">
             {data.recentActivity.length > 5 ? <button type="button" className="btn btn-ghost btn-sm" aria-expanded={recentExpanded} aria-controls="plugin-recent-records" onClick={() => setRecentExpanded(expanded => !expanded)}>{recentExpanded ? c('收起为最近 5 条', 'Show latest 5') : `${c('展开本次返回的全部记录', 'Show all returned reports')} (${data.recentActivity.length})`}</button> : null}
             <details><summary className="cursor-pointer text-xs text-slate-500 dark:text-slate-400">{c('上报时间说明', 'About report timing')}</summary><p className="mt-2 max-w-2xl text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_receipt_time_note')}</p></details>
@@ -762,7 +792,7 @@ function AdminPluginObservabilityContent() {
       </> : null}
       <AdminInspectorDrawer open={Boolean(selectedIssue || siteDetails)} title={selectedIssue ? errorLabel(t, selectedIssue.errorCode) : siteName(inspectedSite)} titleId="plugin-problem-title" closeLabel={closeLabel} onClose={() => {setIssueKey(null);setInspectedSite(null);}}>
         <div className="space-y-5 text-sm">
-          {selectedIssue ? <><p>{siteName(selectedIssue.siteId)} · {eventLabel(t, selectedIssue.eventKind)} · {selectedIssue.count} {t('admin.plugin_obs_occurrences')}</p><h3 className="font-semibold">{t('admin.plugin_obs_known')}</h3><p>{t('admin.plugin_obs_unknown_cause')}</p><h3 className="font-semibold">{t('admin.plugin_obs_next')}</h3><ol className="list-decimal space-y-2 pl-5"><li>{t('admin.plugin_obs_step_records')}</li><li>{t('admin.plugin_obs_step_logs')}</li></ol><button className="btn btn-ghost btn-sm" onClick={() => void copyEvidence()}>{t('admin.plugin_obs_copy')}</button></> : null}
+          {selectedIssue ? <><p>{siteName(selectedIssue.siteId)} · {eventLabel(locale, selectedIssue.eventKind)} · {selectedIssue.count} {t('admin.plugin_obs_occurrences')}</p><h3 className="font-semibold">{t('admin.plugin_obs_known')}</h3><p>{t('admin.plugin_obs_unknown_cause')}</p><h3 className="font-semibold">{t('admin.plugin_obs_next')}</h3><ol className="list-decimal space-y-2 pl-5"><li>{t('admin.plugin_obs_step_records')}</li><li>{t('admin.plugin_obs_step_logs')}</li></ol><button className="btn btn-ghost btn-sm" onClick={() => void copyEvidence()}>{t('admin.plugin_obs_copy')}</button></> : null}
           {siteDetails ? <p>{t('admin.plugin_obs_site_summary', {records: String(siteDetails.eventsTotal), errors: String(siteDetails.errorTotal)})}</p> : null}
           {selectedIssue ? <PluginHistory key={errorKey(selectedIssue)} hours={windowHours} site={selectedIssue.siteId || ''} recordScope="all" problem={{ plugin: selectedIssue.pluginSlug, event: selectedIssue.eventKind, error: selectedIssue.errorCode, unassignedSite: !selectedIssue.siteId }} /> : siteDetails ? <PluginHistory key={siteDetails.siteId} hours={windowHours} site={siteDetails.siteId} recordScope="all" /> : null}
           {selectedIssue ? <details><summary className="cursor-pointer">{t('admin.plugin_obs_raw')}</summary><dl className="space-y-2 break-all py-3"><dt>{t('admin.plugin_obs_error_id')}</dt><dd><code>{selectedIssue.errorCode}</code></dd><dt>{t('admin.plugin_obs_event_id')}</dt><dd><code>{selectedIssue.eventKind}</code></dd><dt>{t('admin.plugin_obs_plugin_id')}</dt><dd><code>{selectedIssue.pluginSlug}</code></dd><dt>{t('admin.plugin_obs_site_id')}</dt><dd><code>{selectedIssue.siteId || '—'}</code></dd></dl></details> : null}
@@ -789,15 +819,15 @@ function AdminPluginObservabilityContent() {
                   {filteredAttention.map((item) => {
                     const selected = selectedAttention?.attentionKey === item.attentionKey;
                     return <button key={item.attentionKey || `${item.code}-${item.siteId}`} type="button" data-ui="plugin-attention-item" aria-pressed={selected} aria-controls="plugin-attention-inspector" className={`grid w-full cursor-pointer gap-3 px-5 py-4 text-left transition hover:bg-slate-50 dark:hover:bg-slate-900/45  md:px-6 ${selected ? 'bg-blue-50/65 dark:bg-blue-950/20' : ''}`} onClick={() => updateUrl({ focus: item.attentionKey })}>
-                      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-slate-950 dark:text-white">{attentionCopy(t, item, 'title')}</span><BackofficeTag tone={attentionTone(item.severity)}>{t(`admin.plugin_obs_severity_${item.severity}`, {}, item.severity)}</BackofficeTag></div><p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{attentionCopy(t, item, 'detail')}</p><p className="mt-2 truncate text-xs text-slate-500 dark:text-slate-400">{[item.siteId, item.pluginSlug, item.errorCode].filter(Boolean).join(' · ')}</p></div>
+                      <div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><span className="font-semibold text-slate-950 dark:text-white">{attentionCopy(t, item, 'title', locale)}</span><BackofficeTag tone={attentionTone(item.severity)}>{t(`admin.plugin_obs_severity_${item.severity}`, {}, item.severity)}</BackofficeTag></div><p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{attentionCopy(t, item, 'detail', locale)}</p><p className="mt-2 truncate text-xs text-slate-500 dark:text-slate-400">{[item.siteId, item.pluginSlug, item.errorCode].filter(Boolean).join(' · ')}</p></div>
                       <div className="text-sm font-medium text-slate-500 md:text-right dark:text-slate-400">{t(`admin.plugin_obs_workflow_${item.workflowStatus}`, {}, item.workflowStatus)}</div>
                     </button>;
                   })}
                   {!filteredAttention.length ? <BackofficeEmptyState className="m-5 md:m-6" title={t('admin.plugin_obs_attention_filtered_empty', {}, 'No watch items match the selected filters.')} description={t('admin.plugin_obs_attention_filtered_empty_desc', {}, 'Clear a workflow, severity, or code filter to return to the active watch queue.')} /> : null}
                 </div>
                 <div id="plugin-attention-inspector" className="border-t border-slate-200 p-5 dark:border-slate-800 ">
-                  {selectedAttention ? <div className="space-y-5"><div><p className="admin-meta-label text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_selected_watch_item', {}, 'Selected watch item')}</p><div className="mt-2 flex items-start justify-between gap-3"><h3 className="admin-section-title text-slate-950 dark:text-white">{attentionCopy(t, selectedAttention, 'title')}</h3><BackofficeTag tone={attentionTone(selectedAttention.severity)}>{t(`admin.plugin_obs_severity_${selectedAttention.severity}`, {}, selectedAttention.severity)}</BackofficeTag></div><p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{attentionCopy(t, selectedAttention, 'detail')}</p></div>
-                    <dl className="grid gap-3 text-sm"><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_suggested_step', {}, 'Suggested review step')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{attentionCopy(t, selectedAttention, 'action')}</dd></div>{selectedAttention.siteId ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.site', {}, 'Site')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedAttention.siteId} /></dd></div> : null}{selectedAttention.pluginSlug ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_plugins', {}, 'Plugin')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{selectedAttention.pluginSlug}</dd></div> : null}{selectedAttention.errorCode ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_error_codes', {}, 'Error code')}</dt><dd className="mt-1 break-all font-mono text-xs text-rose-700 dark:text-rose-300">{selectedAttention.errorCode}</dd></div> : null}</dl>
+                  {selectedAttention ? <div className="space-y-5"><div><p className="admin-meta-label text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_selected_watch_item', {}, 'Selected watch item')}</p><div className="mt-2 flex items-start justify-between gap-3"><h3 className="admin-section-title text-slate-950 dark:text-white">{attentionCopy(t, selectedAttention, 'title', locale)}</h3><BackofficeTag tone={attentionTone(selectedAttention.severity)}>{t(`admin.plugin_obs_severity_${selectedAttention.severity}`, {}, selectedAttention.severity)}</BackofficeTag></div><p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{attentionCopy(t, selectedAttention, 'detail', locale)}</p></div>
+                    <dl className="grid gap-3 text-sm"><div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_suggested_step', {}, 'Suggested review step')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{attentionCopy(t, selectedAttention, 'action', locale)}</dd></div>{selectedAttention.siteId ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.site', {}, 'Site')}</dt><dd className="mt-1"><BackofficeIdentifier value={selectedAttention.siteId} /></dd></div> : null}{selectedAttention.pluginSlug ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_plugins', {}, 'Plugin')}</dt><dd className="mt-1 text-slate-800 dark:text-slate-100">{selectedAttention.pluginSlug}</dd></div> : null}{selectedAttention.errorCode ? <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_error_codes', {}, 'Error code')}</dt><dd className="mt-1 break-all font-mono text-xs text-rose-700 dark:text-rose-300">{selectedAttention.errorCode}</dd></div> : null}</dl>
                     <div className="grid gap-2 sm:grid-cols-3 xl:grid-cols-1">{(['acknowledge', 'mute', 'resolve'] as AttentionStateAction[]).map((action) => <button key={action} type="button" className={action === 'resolve' ? 'btn btn-primary justify-center' : 'btn btn-secondary justify-center'} disabled={Boolean(attentionActionKey) || loading || Boolean(error)} onClick={() => void handleAttentionStateAction(selectedAttention, action)}>{attentionActionLabel(t, action)}</button>)}</div>
                     {selectedAttention.workflowStatus !== 'active' ? <button type="button" className="btn btn-ghost w-full justify-center" disabled={Boolean(attentionActionKey) || loading || Boolean(error)} onClick={() => void handleAttentionStateAction(selectedAttention, 'clear')}>{attentionActionLabel(t, 'clear')}</button> : null}
                     <p className="rounded-xl bg-slate-50 p-3 text-xs leading-5 text-slate-500 dark:bg-slate-900/45 dark:text-slate-400">{t('admin.plugin_obs_attention_scope_notice', {}, 'Attention state is Cloud display state only. It does not mutate local plugin settings, approvals, ability definitions, routing, or WordPress content.')}</p>
@@ -857,7 +887,7 @@ function AdminPluginObservabilityContent() {
                         <details className="mt-2"><summary className="cursor-pointer text-sm">{t('admin.plugin_obs_raw')}</summary><code className="break-all text-xs">{plugin.pluginSlug}</code></details>
                         <div className="mt-2 space-y-2">
                           {plugin.eventKinds.map((ek) => (
-                            <details key={ek.eventKind}><summary className="cursor-pointer text-sm">{eventLabel(t, ek.eventKind)} · {ek.eventsTotal}</summary><code className="break-all text-xs">{ek.eventKind}</code></details>
+                            <details key={ek.eventKind}><summary className="cursor-pointer text-sm">{eventLabel(locale, ek.eventKind)} · {ek.eventsTotal}</summary><code className="break-all text-xs">{ek.eventKind}</code></details>
                           ))}
                         </div>
                       </div>

@@ -710,6 +710,38 @@ audit “更多筛选” secondary fields or other audit table/pagination chrome
   “媒体交付证据在上方单独显示。” may remain. Do not remove or relocate
   the header caveat into the empty state.
 
+### 2.14 Plugin Observability Recent Reports: Readable Event Names and Compact Table (operator-authorized 2026-11-28)
+
+This batch is page-local to plugin observability “近期上报” / Recent reports
+(Chinese Spec §2.15). To keep labels from drifting, use one shared helper
+for human-readable event names on this list and in `PluginHistory`. Do not
+retarget the shared page header, packed counts, or title-row actions. Keep
+the category filter, expand/collapse, receipt-time meta, and “上报时间说明”
+disclosure. Do not roll back prior typography, header, in-card title,
+plugin filter-row/copy, or audit-filter rules. Do not change “清除筛选” as
+a text link, Support Apply / Inspect / view-pill, audit “应用筛选”, or the
+retired `admin.commercial_freeze_hint` contract. Do not sweep parked items.
+Do not add more always-visible copy.
+
+- Readable event names first: the primary event text is the human-readable
+  label, not the raw event kind (for example `abilities.callback.completed`
+  → “能力回调完成” / Ability callback completed, and
+  `addon.monitoring.state_projected` → “插件状态同步” / Plugin state
+  sync). Show the raw event kind as secondary mono/meta under the name, not
+  as the title. Unknown kinds must not use the dotted English key as the
+  primary title; use a short fallback such as “其他运行记录” / Other
+  runtime record, and keep the raw code secondary. Known kinds must cover
+  the common catalog events already named in `PluginHistory` and
+  `docs/plugin-observability-event-catalog.md`.
+- Compact table, not a mid-dot packed line: replace `成功 · event · plugin
+  · site` plus a second-line timestamp with a compact table matching 站点
+  概况. Columns include 结果 / 事件 / 插件 / 站点 / 收到上报. Linked-run
+  status and “查看此运行” / Inspect this run stay a row action (or a
+  compact last column), not jammed into the title line. Keep “展开本次返回
+  的全部记录”, the category filter in the frame header, the existing timing
+  meta, and the “上报时间说明” disclosure. Do not repeat “未关联运行” on
+  every row.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

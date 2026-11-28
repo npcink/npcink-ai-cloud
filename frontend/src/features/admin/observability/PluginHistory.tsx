@@ -7,6 +7,7 @@ import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/utils';
+import { pluginEventLabel } from '@/features/admin/observability/pluginEventLabels';
 
 const client = createApiClient({ idempotencyPrefix: 'plugin_history' });
 type Item = { id?: number; event_id?: string; site_id: string; site_name?: string; site_url?: string; plugin_slug: string; event_kind: string; received_at: string; events?: number; failed?: number; status?: string; error_code?: string | null; run_id?: string | null };
@@ -41,21 +42,6 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
     }).catch(() => { if (!controller.signal.aborted) setFailed(true); }).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [hours, site, recordScope, plugin, problem, filters, retry, scopeKey]);
-  const names: Record<string, string> = {
-    'addon.monitoring.state_projected': c('插件状态同步', 'Plugin state sync'),
-    'addon.monitoring.health_reported': c('插件健康上报', 'Plugin health report'),
-    'validation.technical_monitoring_only': c('技术验证', 'Technical validation'),
-    'abilities.callback.completed': c('能力回调完成', 'Ability callback completed'),
-    'abilities.callback.failed': c('能力回调失败', 'Ability callback failed'),
-    'core.proposal.create': c('创建操作提案', 'Proposal created'),
-    'addon.editor_assist.generation.presented': c('编辑辅助结果已呈现', 'Editorial generation presented'),
-    'addon.editor_assist.generation.superseded': c('编辑辅助结果已被新结果替代', 'Editorial generation superseded'),
-    'addon.editor_assist.outcome.observed': c('编辑结果已观测', 'Editorial outcome observed'),
-    'addon.editor_assist.outcome.expired': c('编辑结果观测过期', 'Editorial observation expired'),
-    'addon.media_recognition.completed': c('媒体识别完成', 'Media recognition completed'),
-    'addon.media_recognition.failed': c('媒体识别失败', 'Media recognition failed'),
-    runtime_request: c('运行请求', 'Runtime request'),
-  };
   const siteLabel = (item: Pick<Item, 'site_id' | 'site_name' | 'site_url'>) => item.site_id
     ? siteIdentity(item.site_name, item.site_url, item.site_id, c('未命名站点', 'Unnamed site'))
     : c('未关联站点', 'Unassigned site');
@@ -79,12 +65,12 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
       <p className="w-full text-slate-500">{c('所选时段的已留存上报，每页 20 项；未上报或已清理的数据不在范围内。', 'Retained reports in this period, 20 per page; unreported or purged data is excluded.')} {result ? `${c('快照', 'Snapshot')}: ${formatDateTime(result.snapshot.at, locale)}` : ''}</p>
     </div>}>
     {problem ? <p className="break-all px-3 py-2 text-xs">{siteLabel(result?.items.find(item => item.site_id === site) || { site_id: site })} · {pluginLabel(problem.plugin)} · {problem.event} · {problem.error || c('未提供错误码', 'No error code provided')}</p> : null}
-    {filters.group ? <p className="px-3 py-2 text-sm">{names[filters.group.event_kind] || filters.group.event_kind} · {siteLabel(filters.group)}</p> : null}
+    {filters.group ? <p className="px-3 py-2 text-sm">{pluginEventLabel(filters.group.event_kind, locale)} · {siteLabel(filters.group)}</p> : null}
     {failed ? <p role="alert" className="px-3 py-4">{c('记录加载失败，请重试。', 'History could not be loaded.')} <button className="btn btn-secondary btn-sm" onClick={() => setRetry(value => value + 1)}>{c('重试', 'Retry')}</button></p> : loading ? <p role="status" className="px-3 py-4">{c('正在加载记录…', 'Loading records…')}</p> : <table className="w-full text-left text-sm"><thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900"><tr>{[c('时间', 'Time'), groups ? c('次数 / 失败', 'Events / failed') : c('状态', 'Status'), c('事件', 'Event'), c('来源 / 站点', 'Source / site'), c('查看', 'Inspect')].map(label => <th className="whitespace-nowrap px-3 py-2" key={label}>{label}</th>)}</tr></thead><tbody>
       {result?.items.map(item => <tr key={item.id ?? JSON.stringify([item.site_id, item.plugin_slug, item.event_kind])} className="border-t border-slate-200 dark:border-slate-800">
         <td className="px-3 py-2 text-xs">{formatDateTime(item.received_at, locale)}</td>
         <td className="px-3 py-2"><span className="whitespace-nowrap">{groups ? `${item.events} / ${item.failed}` : statusName(item.status)}</span>{item.error_code ? <p className="mt-1 break-all text-xs text-slate-600 dark:text-slate-300">{c('错误码', 'Error code')}: {item.error_code}</p> : null}</td>
-        <td className="px-3 py-2"><details><summary className="cursor-pointer">{names[item.event_kind] || `${c('其他事件', 'Other event')} · ${item.event_kind}`}</summary><dl className="select-text space-y-1 break-all text-xs text-slate-500">
+        <td className="px-3 py-2"><details><summary className="cursor-pointer">{pluginEventLabel(item.event_kind, locale)}</summary><dl className="select-text space-y-1 break-all text-xs text-slate-500">
           <div><dt>{c('事件代码', 'Event code')}</dt><dd>{item.event_kind}</dd></div>
           <div><dt>{c('插件标识', 'Plugin identifier')}</dt><dd>{item.plugin_slug || '—'}</dd></div>
           <div><dt>{c('站点编号', 'Site ID')}</dt><dd>{item.site_id || '—'}</dd></div>
