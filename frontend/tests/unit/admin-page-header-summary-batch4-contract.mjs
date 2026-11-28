@@ -59,7 +59,7 @@ const headerFn = scaffoldSource.match(
 )?.[0] ?? '';
 assert.match(
   headerFn,
-  /data-density="compact"[\s\S]*<BackofficePageHeaderSummary summaryItems=\{summaryItems\} summaryAside=\{summaryAside\} \/>/,
+  /data-density="compact"[\s\S]*<BackofficePageHeaderSummary summaryItems=\{summaryItems\} summaryAside=\{summaryAside\}/,
   'compact headers also render the shared unstretched summary row, including aside'
 );
 assert.match(

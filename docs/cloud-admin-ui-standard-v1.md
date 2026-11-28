@@ -592,6 +592,46 @@ badges, audit mono IDs, vector KPI figure sizes, or `AdminContextDrawer`
   If the source is shared `BackofficeEmptyState`, fix it there without
   changing empty-state meaning or visibility.
 
+### 2.11 Compact Header Freshness Without Scope (operator-authorized 2026-11-28)
+
+This batch sits on top of leftover shared and special titles (§2.10 in this
+document; Chinese Spec §2.11). It tightens compact page headers when
+`freshness` is set and `scope` is absent, and packs the plugin-observability
+header cluster. The empty right is not a missing widget: “提醒与更多记录”
+already belongs on the title-row right and must stay there. Do not invent a
+right-column control to fill the blank. Do not restyle default-density
+headers or the accepted overview composition (Chinese Spec §2.9 / §2.8 in
+this document: conclusion left, readiness right). When both `scope` and
+`freshness` exist, keep scope on the left and freshness on the right
+(`BackofficePageContext` / `justify-between` remains correct for
+usage-statistics and troubleshooting). Do not roll back prior typography,
+vertical-rhythm, overview-composition, or in-card title rules. Do not
+change “清除筛选”, Support Apply / Inspect / view-pill, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep other parked items
+(login `text-3xl`, the subscription-detail billing refresh CTA, table-frame
+chrome, site-compliance “设置目录” tracking, plan 0.68rem badges, audit
+mono IDs, or vector KPI figure sizes).
+
+- Shared compact `BackofficePageHeader`: when there is `freshness` but no
+  `scope`, do not render a solo full-width context row. If `summaryItems`
+  or `summaryAside` exist, place freshness on the packed metrics/summary
+  row, left-aligned with the counts, as compact meta. Do not `justify-between`
+  it to the far right to fill space. If there are no summary items, place
+  freshness as muted meta on or near the title row (next to the title or
+  immediately under it in the same tight stack), still left, not a solo
+  full-width band. This shared change covers compact pages that currently
+  have freshness and no scope, including at least plugin-observability,
+  coverage, media-observability, and vector-observability. Do not regress
+  pages that have both scope and freshness.
+- Plugin observability page-local packing: fold the plugin/site filters and
+  the disclaimer (“未发现上报的错误，不代表所有功能均已验证正常” and the
+  no-records / has-errors variants) into the header cluster so they are not
+  two extra `space-y-3` stack siblings. Filters sit immediately under the
+  metrics row; the disclaimer becomes tighter auxiliary/meta text under the
+  filters. All left-packed, wrapping naturally, no `justify-between` stretch.
+  Keep “应用” / Apply a visible `btn` text control (not icon-only, not
+  sr-only, not hover-only). Keep “提醒与更多记录” on the title-row right.
+  Do not change filter behavior, URL ownership, or drawer/refresh contracts.
 
 ## 3. Page Models
 

@@ -11,6 +11,7 @@ Status: current contract index; #1292（壳层 workspace tab + 账号 Quiet）�
 2026-11-27 操作者授权第七批：概览默认页头改为横向构图，结论仍在左侧，正式就绪检查与辅助说明移到右侧（与标题行动作同侧），打包计数仍左对齐不拉满（§2.9）。
 2026-11-27 操作者授权第八批：将订阅详情、网站合规表单与客户商业卡中残留的卡内/分区标题统一到 16px/semibold，残留 kicker 统一到 12px 且不加宽 tracking（§2.10）。
 2026-11-27 操作者授权第九批：将共享工作流元数据面板、插件抽屉标题与媒体空状态等残留标题统一到 16px/semibold，工作流 kicker 统一到 12px 且不加宽 tracking、不用宽距大写（§2.11）。
+2026-11-28 操作者授权第十批：紧凑页头在仅有 freshness、没有 scope 时，不再单独占一行拉满的上下文行；freshness 并入摘要行或标题簇；插件观测把筛选与声明收进页头簇（§2.12）。
 
 2026-10-30 对账基线：`92a736d236bb94c53c7bbbbfedbbad2d2c439a2a`（含 #1292 `57bf8827`）。
 本文补齐旧 #1215 的文档入口，记录已合入的路由契约与旧提案处置；
@@ -223,6 +224,16 @@ Admin 使用共享 `AdminIcon`：24 格点、outline、`strokeWidth` 1.75–2，
 1. **共享 `CloudWorkflowMetadataPanel`**：标题（如「媒体衍生工件生成」）使用 `admin-section-title`（16px / semibold）；kicker（如「工作流元数据」「写入姿态」「步骤」「停止条件」）使用 12px token，不加宽 tracking、不用宽距大写。此为共享组件，媒体观测已打开的披露区继承该尺度。
 2. **插件抽屉标题**：共享 `AdminInspectorDrawer` 标题（如「提醒与更多记录」）使用 16px 分区标题 token。不改抽屉正文、筛选、分区结构，也不改抽屉 eyebrow tracking。
 3. **媒体空状态标题**：「暂无衍生处理历史」使用 16px 分区标题。若源在共享 `BackofficeEmptyState`，在该原语上修改，且不改变空状态含义或可见性。
+
+
+## 2.12 紧凑页头 freshness 与插件观测页头簇（2026-11-28 操作者授权）
+
+本条在 §2.11 之后，收紧紧凑页头在「只有 freshness、没有 scope」时的横向空旷，以及插件观测页头区下方多出来的稀疏条带。问题不是缺一块右侧控件：「提醒与更多记录」已经在标题行右侧，应保持在那里。根因是共享 compact `BackofficePageHeader` 在只有 freshness 时仍走 `BackofficePageContext` 的 `justify-between` 整行，更新时间单独占满一行；插件观测又把插件/站点筛选和「未发现上报的错误…」等声明作为 `BackofficePageStack spacing="compact"`（`space-y-3`）的兄妹节点，形成四条左对齐的通栏。不发明右侧控件去填空。不改默认密度页头，也不改已接受的概览构图（§2.9：结论在左，就绪组在右）。当 scope 与 freshness 同时存在时，仍保持 scope 在左、freshness 在右（`BackofficePageContext` / `justify-between` 对使用统计、运行诊断仍然正确）。§2.8–§2.11 保持有效。不回退前九批；「清除筛选」、Support Apply / Inspect / view-pill 仍按 §2.2 / §2.3 MUST NOT。不重挂或删除 `admin.commercial_freeze_hint`。本批不改登录 `text-3xl`、订阅详情「刷新本期账单统计」、表框计数/积分包胶囊/覆盖分页、站点合规「设置目录」tracking、套餐 0.68rem 徽章、审计等宽 ID、向量观测 KPI 数字字号，以及已锁定的共享/特殊标题尺度。
+
+### MUST
+
+1. **紧凑页头 freshness 不单独通栏**：共享 compact `BackofficePageHeader` 在有 freshness、没有 scope 时，不得再渲染单独的通栏上下文行。若存在 `summaryItems` 或 `summaryAside`，freshness 作为紧凑 meta 放在打包的摘要/计数行上，与计数左对齐、自然折行，不得用 `justify-between` 拉到行尾填空。若没有摘要，freshness 作为 muted meta 放在标题行附近（紧挨标题或同一紧凑簇里紧贴标题下方），仍居左，不是一条单独通栏。同时有 scope 与 freshness 时，保持 scope 在左、freshness 在右。此共享改动惠及当前「freshness 而无 scope」的紧凑页（至少包括插件观测、覆盖、媒体观测、向量观测），不得回归同时拥有二者的页面。
+2. **插件观测页头簇**：插件/站点筛选和声明（「未发现上报的错误，不代表所有功能均已验证正常」及其无记录/有错误变体）收入页头簇，不再作为两条额外的 `space-y-3` 堆叠兄妹。筛选紧贴在指标行下方；声明成为筛选下方更紧的辅助/meta 文本。全部左打包、自然折行，不用 `justify-between` 拉满。「应用」保持可见按钮（`btn` 文本，不得做成仅图标、sr-only 或仅悬停可见）。「提醒与更多记录」保持在标题行右侧，不搬到页头主体的右侧空白里。不改筛选行为、URL 所有权，以及抽屉/刷新契约。
 
 
 ## 3. 旧提案与后续实现

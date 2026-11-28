@@ -75,6 +75,8 @@ type BackofficePageHeaderProps = Pick<
   /** Dynamic scope and freshness are always visible, in either density. */
   scope?: React.ReactNode;
   freshness?: React.ReactNode;
+  /** Optional cluster rendered under the header summary (filters, meta, etc.). */
+  children?: React.ReactNode;
 };
 
 type BackofficeConfigurationHeaderProps = BackofficePageHeaderProps & {
@@ -255,17 +257,38 @@ export function BackofficePageHeader({
   toolbarControls,
   scope,
   freshness,
+  children,
 }: BackofficePageHeaderProps & { density?: 'default' | 'compact' }) {
+  const hasSummary = summaryItems.length > 0 || Boolean(summaryAside);
+  const packFreshnessWithSummary = Boolean(freshness) && !scope && hasSummary;
+  const packFreshnessByTitle = Boolean(freshness) && !scope && !hasSummary;
+  const freshnessMeta = freshness ? (
+    <div
+      data-ui="backoffice-page-freshness"
+      className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400"
+    >
+      {freshness}
+    </div>
+  ) : null;
+  const headerCluster = children ? (
+    <div data-ui="backoffice-page-header-cluster" className="space-y-1">
+      {children}
+    </div>
+  ) : null;
+
   if (density === 'compact') {
     return (
       <div data-ui="backoffice-page-header" data-density="compact" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title-compact)]">{title}</h1>
-            {description ? descriptionDisplay === 'visible'
-              ? <span className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{description}</span>
-              : <BackofficeInfoHint detail={description} />
-              : null}
+          <div className={packFreshnessByTitle ? 'flex min-w-0 flex-col gap-0.5' : 'contents'}>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title-compact)]">{title}</h1>
+              {description ? descriptionDisplay === 'visible'
+                ? <span className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{description}</span>
+                : <BackofficeInfoHint detail={description} />
+                : null}
+            </div>
+            {packFreshnessByTitle ? freshnessMeta : null}
           </div>
           {primaryAction || secondaryAction || toolbarControls ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -275,8 +298,9 @@ export function BackofficePageHeader({
             </div>
           ) : null}
         </div>
-        {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
-        <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} />
+        {scope ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
+        <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} freshness={packFreshnessWithSummary ? freshness : undefined} />
+        {headerCluster}
       </div>
     );
   }
@@ -306,6 +330,7 @@ export function BackofficePageHeader({
       {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-5 text-slate-600 dark:text-slate-300">{description}</p> : null}
       {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
       <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} />
+      {headerCluster}
     </div>
   );
 }
@@ -320,8 +345,9 @@ function BackofficePageContext({ scope, freshness }: Pick<BackofficePageHeaderPr
 function BackofficePageHeaderSummary({
   summaryItems = [],
   summaryAside,
-}: Pick<BackofficePageHeaderProps, 'summaryItems' | 'summaryAside'>) {
-  if (!summaryItems.length && !summaryAside) {
+  freshness,
+}: Pick<BackofficePageHeaderProps, 'summaryItems' | 'summaryAside' | 'freshness'>) {
+  if (!summaryItems.length && !summaryAside && !freshness) {
     return null;
   }
   return (
@@ -329,6 +355,14 @@ function BackofficePageHeaderSummary({
       data-ui="backoffice-page-header-summary"
       className="flex flex-wrap items-center gap-x-4 gap-y-2"
     >
+      {freshness ? (
+        <div
+          data-ui="backoffice-page-freshness"
+          className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400"
+        >
+          {freshness}
+        </div>
+      ) : null}
       {summaryItems.length ? (
         <BackofficeSummaryStrip
           items={summaryItems}

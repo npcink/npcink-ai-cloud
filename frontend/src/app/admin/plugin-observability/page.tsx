@@ -709,17 +709,20 @@ function AdminPluginObservabilityContent() {
           { label: t('admin.plugin_obs_error_records'), value: formatInteger(data.totals.errorTotal) },
           { label: t('admin.plugin_obs_affected_sites'), value: formatInteger(data.sites.filter(site => site.errorTotal > 0).length) },
           { label: t('admin.plugin_obs_record_count'), value: formatInteger(data.totals.eventsTotal) },
-        ] : []} />
-      <div className="flex flex-wrap items-center gap-3">
+        ] : []}>
+        <div data-ui="plugin-obs-header-filters" className="flex flex-wrap items-center gap-3">
         <label className="text-sm">{t('admin.plugin_obs_plugin')}<select className="input ml-2 w-auto" aria-label={t('admin.plugin_obs_plugin')} value={pluginFilter} onChange={event => updateUrl({plugin: event.target.value as PluginFilter, focus: null})}>{PLUGIN_FILTER_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>)}{extraPlugins.map(slug => <option key={slug} value={slug}>{pluginLabel(t, slug)} · {slug}</option>)}</select></label>
         <label className="text-sm">{t('admin.plugin_obs_site')}<input list="plugin-sites" className="input ml-2 w-auto" aria-label={t('admin.plugin_obs_site_filter')} value={siteIdInput} onChange={event => setSiteIdInput(event.target.value)} onKeyDown={handleSiteIdKeyDown} placeholder={t('admin.plugin_obs_all_sites')} /><datalist id="plugin-sites">{data?.sites.map(site => <option key={site.siteId} value={site.siteId}>{site.siteName || site.siteId}</option>)}</datalist></label>
         <button className="btn btn-secondary btn-sm" onClick={handleSiteIdSubmit}>{t('common.apply')}</button>
         {siteIdFilter || pluginFilter !== 'all' ? <button className="btn btn-ghost btn-sm" onClick={() => {setSiteIdInput(''); updateUrl({site: null, plugin: null, focus: null});}}>{t('admin.plugin_obs_reset')}</button> : null}
-      </div>
+        </div>
+        {data ? (
+          <p data-ui="plugin-obs-header-disclaimer" className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{data.totals.eventsTotal === 0 ? t('admin.plugin_obs_no_records') : data.totals.errorTotal > 0 ? t('admin.plugin_obs_has_errors') : t('admin.plugin_obs_no_errors')}</p>
+        ) : null}
+      </BackofficePageHeader>
       {error ? <div role="alert" className="text-sm text-rose-700">{t('error.failed_load')}<details><summary className="cursor-pointer">{t('admin.plugin_obs_raw')}</summary>{error}</details>{data ? <p>{t('admin.plugin_obs_stale_notice')}</p> : null}</div> : null}
       {loading && !data ? <LoadingFallback /> : null}
       {data ? <>
-        <p className="text-sm text-slate-600">{data.totals.eventsTotal === 0 ? t('admin.plugin_obs_no_records') : data.totals.errorTotal > 0 ? t('admin.plugin_obs_has_errors') : t('admin.plugin_obs_no_errors')}</p>
         <AdminDataTableFrame title={t('admin.plugin_obs_problems')} resultLabel={t('admin.plugin_obs_group_note')} dataUi="plugin-problems" density="compact">
           {data.errors.length ? <table className="w-full"><thead><tr>{problemColumns.map(key => <th className={cellClass} key={key}>{t(`admin.plugin_obs_col_${key}`)}</th>)}</tr></thead><tbody>
             {data.errors.map(item => <tr key={errorKey(item)} className="border-t border-slate-100 dark:border-slate-800"><td className={cellClass}><p className="break-all font-medium">{errorLabel(t, item.errorCode)}</p><p className="mt-1 break-all text-xs text-slate-500">{eventLabel(t, item.eventKind)} · {pluginLabel(t, item.pluginSlug)}</p></td><td className={cellClass}>{siteName(item.siteId)}</td><td className={cellClass}>{item.count}</td><td className={cellClass}>{item.lastSeenAt ? formatDate(item.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setIssueKey(errorKey(item))}>{t('admin.plugin_obs_inspect')}</button></td></tr>)}
