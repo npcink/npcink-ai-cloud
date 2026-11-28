@@ -675,6 +675,41 @@ chrome items).
   do not repeat “未关联运行” on every row. A row may keep time / event /
   plugin / site; do not hide linked-run actions when a run is linked.
 
+### 2.13 Audit Filter Inline Labels and Media Empty-State Copy (operator-authorized 2026-11-28)
+
+This batch is page-local to two authorized leftovers (Chinese Spec §2.14).
+It sits on top of the plugin filter-row and copy-density rules (§2.12 in
+this document; Chinese Spec §2.13). Do not retarget the shared page header,
+do not lift accounts/subscriptions footer freshness, and do not restretch
+vector unused right width or packed counts. Do not move title-row actions
+into the header body. Do not roll back prior typography, header
+composition, in-card title, or plugin observability rules. Do not change
+“清除筛选” as a text link, Support Apply / Inspect / view-pill, or the
+retired `admin.commercial_freeze_hint` contract. Keep audit “应用筛选” /
+Apply filters a visible labeled control (not icon-only, not sr-only, not
+hover-only). Do not sweep parked items (login `text-3xl`, subscription
+detail period-billing refresh, audit mono IDs, media empty-state title
+scale, and other previously parked typography and chrome). Do not restyle
+audit “更多筛选” secondary fields or other audit table/pagination chrome.
+
+- Audit primary filters: on compact 审计证据, the four primary fields
+  (事件类型 / 结果 / 站点 ID / 客户 ID) keep labels inline with their
+  controls and vertically centered. Use `inline-flex items-center gap-2`
+  (or equivalent) on each of those labels. The row may still wrap on
+  narrow widths, but these four labels must not stack above the controls.
+  Keep “应用筛选” / Apply filters a visible labeled Apply control. Keep
+  “清除筛选” / Clear filters a text link (`<a>` / `Link`, not a
+  `<button>`). Do not change filter behavior, URL ownership, or the
+  more-filters disclosure rules.
+- Media empty-state copy once: the media observability header/filter
+  cluster already states that image derivatives are read-only history and
+  that new derivative and optimization jobs are paused. The empty-state
+  title may stay “暂无衍生处理历史” / “No derivative processing history”.
+  The empty-state body must not repeat “新衍生任务已暂停” or the English
+  equivalent “New derivative jobs are paused”. A short pointer such as
+  “媒体交付证据在上方单独显示。” may remain. Do not remove or relocate
+  the header caveat into the empty state.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

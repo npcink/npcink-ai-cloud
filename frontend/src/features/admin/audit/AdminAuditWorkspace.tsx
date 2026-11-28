@@ -288,14 +288,14 @@ export function AdminAuditWorkspace() {
         ) : undefined}
       >
         <form key={requestKey} data-ui="admin-audit-filter-workbench" className="border-b border-slate-200 p-3 dark:border-slate-800" onSubmit={applyFilters}>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+          <div data-ui="admin-audit-primary-filters" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.event_kind', {}, 'Event type')}
-                <input name="event_kind" defaultValue={searchParams.get('event_kind') || ''} className="input mt-1 w-full" />
+                <input name="event_kind" defaultValue={searchParams.get('event_kind') || ''} className="input min-w-0 w-44" />
               </label>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.outcome', {}, 'Outcome')}
-                <select name="outcome" defaultValue={searchParams.get('outcome') || ''} className="input mt-1 w-full">
+                <select name="outcome" defaultValue={searchParams.get('outcome') || ''} className="input min-w-0 w-36">
                   <option value="">{t('common.all', {}, 'All')}</option>
                   <option value="succeeded">{t('common.succeeded', {}, 'Succeeded')}</option>
                   <option value="success">{t('common.success', {}, 'Success')}</option>
@@ -306,13 +306,13 @@ export function AdminAuditWorkspace() {
                   <option value="blocked">{t('common.blocked', {}, 'Blocked')}</option>
                 </select>
               </label>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.site_id', {}, 'Site ID')}
-                <input name="site_id" defaultValue={searchParams.get('site_id') || ''} className="input mt-1 w-full" />
+                <input name="site_id" defaultValue={searchParams.get('site_id') || ''} className="input min-w-0 w-44" />
               </label>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.account_id', {}, 'Account ID')}
-                <input name="account_id" defaultValue={searchParams.get('account_id') || ''} className="input mt-1 w-full" />
+                <input name="account_id" defaultValue={searchParams.get('account_id') || ''} className="input min-w-0 w-44" />
               </label>
           </div>
           <details className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">

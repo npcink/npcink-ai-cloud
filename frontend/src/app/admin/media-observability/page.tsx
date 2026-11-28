@@ -439,7 +439,7 @@ function AdminMediaObservabilityContent() {
           description={t(
             'admin.media_obs.empty_desc',
             {},
-            'Media processing metrics will appear after sites send image derivative jobs to Cloud.'
+            'Media delivery evidence is shown separately above.'
           )}
         />
       ) : (
