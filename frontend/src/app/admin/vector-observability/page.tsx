@@ -15,6 +15,7 @@ import { getVectorFailureGuidance, getVectorGuidance } from '@/features/admin/ob
 import { vectorErrorDisplay } from '@/features/admin/observability/vectorErrorLabels';
 import { normalizeObservationWindow } from '@/features/admin/observability/window';
 import { AdminActionGuidance } from '@/components/admin/AdminActionGuidance';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminObservationWindow } from '@/components/admin/AdminObservationWindow';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
@@ -387,16 +388,30 @@ function AdminVectorObservabilityContent() {
           {t('common.apply', {}, 'Apply')}
         </button>
         {siteIdFilter ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSiteIdInput(''); updateUrl({ site: null, focus: null }); }}>{t('common.clear_filters', {}, 'Clear filters')}</button> : null}
-        {data ? <BackofficeStatusBadge status={data.health.status} label={`${c('所选时段信号', 'Selected-period signal')}: ${vectorStatusLabel(t, data.health.status)} · ${c('健康分', 'Health score')}: ${data.health.score}`} /> : null}
+        {data ? (
+          <span className="inline-flex items-center gap-1" data-ui="vector-signal-scope">
+            <BackofficeStatusBadge status={data.health.status} label={`${c('所选时段信号', 'Selected-period signal')}: ${vectorStatusLabel(t, data.health.status)} · ${c('健康分', 'Health score')}: ${data.health.score}`} />
+            <AdminHelpTip label={c('这是所选时段的历史汇总，未核实当前恢复状态。已索引量为最新留存快照，非时段新增。', 'Historical evidence for the selected period; current recovery is unverified. Indexed counts are latest retained snapshots, not period additions.')}>
+              {c('这是所选时段的历史汇总，未核实当前恢复状态。已索引量为最新留存快照，非时段新增。', 'Historical evidence for the selected period; current recovery is unverified. Indexed counts are latest retained snapshots, not period additions.')}
+            </AdminHelpTip>
+          </span>
+        ) : null}
       </div>
 
       {absentFocus ? <div data-ui="vector-focus-absent" role="status" className="border border-slate-200 p-3 text-sm dark:border-slate-800">
         {c('指定错误不在当前范围或返回的分组中；未选择其他错误。', 'The requested error is outside this scope or returned groups; no other error was selected.')} <code className="break-all">{focusedErrorCode}</code>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => updateUrl({ focus: null })}>{c('清除定位', 'Clear focus')}</button>
       </div> : null}
-      {data ? <p data-ui="vector-signal-scope" className="text-xs text-slate-500 dark:text-slate-400">{c('这是所选时段的历史汇总，未核实当前恢复状态。已索引量为最新留存快照，非时段新增。', 'Historical evidence for the selected period; current recovery is unverified. Indexed counts are latest retained snapshots, not period additions.')}</p> : null}
       {guidance && !error && !loading ? <AdminActionGuidance dataUi="vector-handling-guidance" headingLevel={2} className="border-l-2 border-amber-500 pl-3"
-        title={c(...guidance.title)} explanation={c(...guidance.meaning)} nextStep={<>{c('下一步：', 'Next: ')}{c(...guidance.next)}</>}
+        title={c(...guidance.title)}
+        titleHint={(
+          <span data-ui="vector-handling-limits">
+            <AdminHelpTip label={c(...(guidance.hint ?? guidance.meaning))}>
+              {c(...(guidance.hint ?? guidance.meaning))}
+            </AdminHelpTip>
+          </span>
+        )}
+        nextStep={<>{c('下一步：', 'Next: ')}{c(...guidance.next)}</>}
         actions={<><span className="text-slate-500 dark:text-slate-400">{c('最近检索：', 'Last search: ')}{guidance.lastSearchAt ? formatDate(guidance.lastSearchAt) : c('时间未提供', 'Time not provided')}</span>
           <Link className="text-blue-700 underline dark:text-blue-300" href={diagnosticHref}>{c('查看运行诊断', 'View runtime diagnostics')}</Link>
         </>}
@@ -515,8 +530,14 @@ function AdminVectorObservabilityContent() {
                     </dl>
                     {selectedFailureGuidance ? <div data-ui="vector-failure-guidance" className="space-y-2 border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
                       {error ? <p className="text-amber-700 dark:text-amber-300">{c('以下仅解释保留的旧失败记录。', 'The following explains retained older failure records only.')}</p> : null}
-                      <p className="text-slate-600 dark:text-slate-300">{c(...selectedFailureGuidance.meaning)}</p>
-                      <p className="text-slate-800 dark:text-slate-100">{c('下一步：', 'Next: ')}{c(...selectedFailureGuidance.next)}</p>
+                      <div className="flex flex-wrap items-center gap-1">
+                        <p className="text-slate-800 dark:text-slate-100">{c('下一步：', 'Next: ')}{c(...selectedFailureGuidance.next)}</p>
+                        <span data-ui="vector-failure-limits">
+                          <AdminHelpTip label={c(...selectedFailureGuidance.meaning)}>
+                            {c(...selectedFailureGuidance.meaning)}
+                          </AdminHelpTip>
+                        </span>
+                      </div>
                       {selectedFailureGuidance.settings ? <Link className="text-blue-700 underline dark:text-blue-300" href="/admin/vector-settings">{c('核对向量配置', 'Check vector configuration')}</Link> : null}
                     </div> : null}
                   </div>

@@ -631,7 +631,7 @@ function SiteDetailContent() {
           </div>
           <Link href={nextStep.href} className="btn btn-primary" title={nextStep.description}>{nextStep.label}</Link>
         </div>
-        <dl className="grid gap-4 border-t border-slate-200 pt-4 dark:border-slate-800 md:grid-cols-3">
+        <dl data-ui="site-commercial-watch" className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
           {watchItems.map(item => <div key={item.label} className="min-w-0">
             <dt className="text-xs text-slate-500 dark:text-slate-400">{item.label}</dt>
             <dd className={cn('mt-1 text-sm font-semibold text-slate-950 dark:text-white', item.toneClassName)}>{item.value}</dd>

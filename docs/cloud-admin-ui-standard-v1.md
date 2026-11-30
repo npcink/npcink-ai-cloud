@@ -851,6 +851,36 @@ fill empty space on the right.
 - Recovery and WordPress caveats (`verify_outcome_limits` / `verify_evidence_limits` and `verify_wordpress`) must not remain two or three stacked always-visible body paragraphs. Fold them into a title-adjacent hint or one short combined line; do not delete the meaning. Evidence-gap issues may omit the WordPress sentence, as they do today.
 - The sample-scope line (“仅针对最近返回的失败样本；其他失败请逐条核查。”) may stay once and must not be repeated. Keep the queue width at about `20rem` unless a direct spacing consequence requires a small tweak.
 
+### 2.18 Observability History and Sample-Limit Copy Density (operator-authorized 2026-11-30)
+
+This section tightens always-visible history, scope, and sample-limit copy on
+vector observability, media observability, and Agent feedback quality: those
+caveats become title-adjacent hints instead of stacked body paragraphs. It
+does not retarget the shared page header, restretch metric tiles, charts, or
+delivery tables, or reopen runtime diagnostics except to avoid regressions.
+Do not roll back prior typography, header, packed-band, or observability-label
+rules. Do not change “清除筛选” as a text link, Support Apply / Inspect /
+view-pill, audit “应用筛选”, or the retired `admin.commercial_freeze_hint`
+contract. Do not sweep parked items, including login `text-3xl` and the parked
+Agent-feedback MetricStrip typography (10.88px / 0.18em). Do not add more
+always-visible copy. Do not stretch tiles, charts, tables, or prose just to
+fill leftover width.
+
+- The vector history/recovery caveat (“这是所选时段的历史汇总，未核实当前恢复状态。已索引量为最新留存快照，非时段新增。” / “Historical evidence for the selected period; current recovery is unverified. Indexed counts are latest retained snapshots, not period additions.”) must not remain a solo always-visible body line. Move it into a hint beside “所选时段信号” / Selected-period signal or “已索引” / Indexed. Do not delete the meaning.
+- In non-healthy vector states, `AdminActionGuidance` (`vector-handling-guidance`) keeps one clear next-step line and the visible labeled action “查看运行诊断” / View runtime diagnostics (and “核对向量配置” / Check vector configuration when shown). Fold meaning and recovery limits such as “刷新只重读记录” / “refresh only reloads records” and “不能说明当前仍不可用” / “does not establish … current availability” into a title-adjacent hint or one short line — not stacked always-visible paragraphs, and not duplicated under the inspector (`vector-failure-guidance`). The inspector may keep one error-specific next-step line and the configuration action when it applies.
+- The media-delivery scope and WordPress-adoption paragraph (“按交付开始时间统计所选时段…不证明 WordPress 保存或采纳。” / “Selected-period deliveries by start time… prove transfer, not WordPress saving or adoption.”) must not remain a long always-visible paragraph under “媒体交付” / Media delivery. Fold it into a title-adjacent hint (or one short line). Keep the pause/scope line (“图片衍生处理为只读历史；新衍生及优化任务已暂停。普通图片生成、ALT 和媒体交付保留。” / “Image derivatives are read-only history; new derivative and optimization jobs are paused…”) once. Keep the delivery table `w-auto`; do not stretch it into the empty right gap.
+- Agent feedback must not restating the header MetricStrip counts in an always-visible `feedback-quality-basis` line (including empty-state 0/0). Move the sample-limit and WordPress-boundary meaning (“这些比例仅描述样本，不代表保存采纳率或质量通过” / “These describe the sample, not saved adoption or a quality pass”; “最终写入仍由 WordPress 本地负责” / “final writes remain local to WordPress”; “未上报问题标签不代表质量通过” / “absence of labels does not establish quality”) into a title-adjacent hint. Keep issue-queue rows and labels inspectable when data exists. Do not restretch or restyle the parked MetricStrip typography.
+
+### 2.19 Site Detail and Account Overview Packed Stat Clusters (operator-authorized 2026-11-30)
+
+This section packs the site-detail and account-overview stat rows so they no
+longer stretch a mid-gap across the card. It does not restretch other blocks
+to fill leftover width. Section 2.18 applies at the same time. Do not roll
+back prior batches. The same MUST NOT rules continue to apply.
+
+- On site detail, the “订阅情况 / 覆盖状态 / 费用” / “Subscription / Coverage / Spend” items must not use `md:grid-cols-3`, `justify-between`, or a `1fr` split that leaves a mid gap. Pack them as an adjacent `flex-wrap` cluster that can wrap naturally. Keep “打开覆盖” / Open coverage and the cooldown actions (“恢复默认期限”, “立即允许”, “保存解锁时间”, and their English equivalents) visible.
+- On the account overview, fold the paragraph that repeats the coverage title and the “go look at other tabs” line into a title-adjacent hint; do not delete the meaning. Pack the three stats (客户访问状态 / 套餐 / 覆盖状态, or Customer access status / Package / Coverage) as a compact adjacent `flex-wrap` cluster, not a stretched mid-gap row.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

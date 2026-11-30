@@ -4,6 +4,7 @@ import { shortIdentity } from '@/lib/identity-display';
 import React, { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminMutationReceipt, type AdminMutationReceiptPayload } from '@/components/admin/AdminMutationReceipt';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
@@ -1594,14 +1595,19 @@ function AccountDetailContent() {
         {activeDetailTab === 'overview' ? (
           <>
             <BackofficeSectionPanel id="account-overview" data-ui="account-overview-posture" className="space-y-3">
-              <h2 className="admin-section-title text-slate-950 dark:text-white">{postureTitle}</h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{postureDescription}</p>
-              <dl className="grid gap-4 border-t border-slate-200 pt-3 text-sm dark:border-slate-800 md:grid-cols-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h2 className="admin-section-title text-slate-950 dark:text-white">{postureTitle}</h2>
+                <span data-ui="account-overview-posture-hint">
+                  <AdminHelpTip label={`${postureDescription} ${nextStepDescription}`.trim()}>
+                    {postureDescription} {nextStepDescription}
+                  </AdminHelpTip>
+                </span>
+              </div>
+              <dl data-ui="account-overview-stats" className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.account_detail.access_status_title', {}, 'Customer access status')}</dt><dd className="mt-1"><BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} /></dd></div>
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.package', {}, 'Package')}</dt><dd className="mt-1 font-semibold">{primaryPackage.display_package_label}</dd></div>
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.account_detail.coverage_state_label', {}, 'Coverage')}</dt><dd className="mt-1 font-semibold">{translateCoverageStateLabel(t, primaryPackage.coverage_state)}</dd></div>
               </dl>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{nextStepDescription}</p>
               {postureTone !== 'ok' ? (
                 <a
                   href={account.status === 'suspended' ? '#customer-access' : '#coverage-actions'}
