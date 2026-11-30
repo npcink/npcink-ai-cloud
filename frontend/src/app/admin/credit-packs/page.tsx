@@ -199,8 +199,7 @@ export default function AdminCreditPacksPage() {
         dataUi="credit-pack-directory-table"
         density="compact"
       >
-        {filteredItems.length ? (
-          <table className="w-full min-w-[960px] table-fixed text-left text-sm" aria-label={t('admin.credit_packs_list_label', {}, 'AI credit pack list')}>
+        <table className="w-full min-w-[960px] table-fixed text-left text-sm" aria-label={t('admin.credit_packs_list_label', {}, 'AI credit pack list')}>
             <colgroup>
               <col className="w-[23%]" />
               <col className="w-[13%]" />
@@ -233,6 +232,7 @@ export default function AdminCreditPacksPage() {
                 <th className="sticky right-0 z-10 bg-slate-50 px-3 py-1.5 text-right dark:bg-slate-900" scope="col">{t('common.actions', {}, 'Actions')}</th>
               </tr>
             </thead>
+            {filteredItems.length ? (
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {filteredItems.map((item) => {
                 const selected = selectedItem?.pack_id === item.pack_id;
@@ -273,10 +273,16 @@ export default function AdminCreditPacksPage() {
                 );
               })}
             </tbody>
-          </table>
-        ) : (
-          <BackofficeEmptyState title={t('admin.credit_packs_empty_title', {}, 'No packs in this view')} description={t('admin.credit_packs_empty_desc', {}, 'Clear the visibility filter to inspect the full catalog.')} />
-        )}
+            ) : (
+            <tbody>
+              <tr>
+                <td colSpan={7} className="p-0">
+                  <BackofficeEmptyState title={t('admin.credit_packs_empty_title', {}, 'No packs in this view')} description={t('admin.credit_packs_empty_desc', {}, 'Clear the visibility filter to inspect the full catalog.')} />
+                </td>
+              </tr>
+            </tbody>
+            )}
+        </table>
       </AdminDataTableFrame>
 
       <AdminWorkbenchDialog
