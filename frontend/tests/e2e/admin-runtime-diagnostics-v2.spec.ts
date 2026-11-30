@@ -473,7 +473,8 @@ test('provider failure details explain cause, export evidence and keep recovery 
   await expect(page.locator('[data-ui="runtime-recovery-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /success elsewhere|其他功能成功/);
   await selectPanel(page, 'records');
   await expect(page.locator('[data-ui="runtime-run-evidence"]')).toContainText('site-alpha');
-  await expect(page.locator('[data-ui="provider-recovery-status"]')).toContainText(/恢复待验证|Recovery unverified/i);
+  await expect(page.locator('[data-ui="provider-recovery-status"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /恢复待验证|Recovery unverified/i);
+  await expect(page.locator('[data-ui="runtime-inspector-header"]')).not.toContainText(/恢复待验证|Recovery unverified/i);
   const trigger = page.locator('[data-ui="runtime-run-evidence"]').getByRole('button', { name: /View detail|查看详情/ });
   await trigger.click();
   const drawer = page.getByRole('dialog');
@@ -897,7 +898,8 @@ test('mixed call failures keep successful outcomes and per-record handling disti
   await page.goto('/admin/troubleshooting?window=336&site=site-alpha&focus=hosted_model.provider_errors');
   const inspector = page.locator('#runtime-diagnostic-inspector');
   await expect(inspector.locator('[data-ui="runtime-issue-impact"]')).toContainText(/task may still have succeeded|任务可能通过其他尝试完成/);
-  await expect(inspector.locator('[data-ui="runtime-investigation-actions"]')).toContainText(/latest returned failure sample|最近返回的失败样本/);
+  await expect(inspector.locator('[data-ui="runtime-sample-action-scope"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /latest returned failure sample|最近返回的失败样本/);
+  await expect(inspector.locator('[data-ui="runtime-investigation-actions"]')).not.toContainText(/latest returned failure sample|最近返回的失败样本/);
   await expect(inspector.locator('[data-ui="runtime-investigation-actions"]').getByRole('heading')).toHaveText(/Latest failure: Model service timed out|最新失败: 模型服务响应超时/i);
   await expect(inspector.locator('[data-ui="runtime-verification-guidance"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /WordPress receipt or adoption|WordPress 是否收到或采用/);
   for (const width of [1440, 900]) {

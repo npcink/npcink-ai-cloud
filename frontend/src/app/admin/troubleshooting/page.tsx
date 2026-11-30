@@ -208,6 +208,19 @@ export default function AdminTroubleshootingPage() {
   const openDetail = (kind: 'record' | 'guide' | 'error', runId?: string) => setDetail({ key: evidenceContext, kind, runId });
   const firstFailure = failures[0];
   const failureReasonKey = firstFailure && ['output_schema_invalid', 'invalid_request', 'timeout'].includes(firstFailure.reason) ? firstFailure.reason : 'unknown';
+  const issueHeaderHint = selectedIssue
+    ? selectedIssue.code === 'hosted_model.provider_errors'
+      ? `${issueEvidenceGuidance(selectedIssue, t)} ${t('admin.troubleshooting.failure_recovery_unverified')}`
+      : issueEvidenceGuidance(selectedIssue, t)
+    : '';
+  const investigationLimitsHint = selectedIssue && (selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs')
+    ? t('admin.troubleshooting.verify_evidence_limits')
+    : t('admin.troubleshooting.verify_limits_combined');
+  const showInvestigationLimitsHint = !error && !refreshing;
+  const investigationHintText = [
+    showInvestigationLimitsHint ? investigationLimitsHint : null,
+    firstFailure ? t('admin.troubleshooting.sample_action_scope') : null,
+  ].filter(Boolean).join(' ');
   // The quality view owns site/window scope, but cannot filter by function.
   const qualityHref = scopedHref('/admin/usage-statistics?view=quality');
 
@@ -400,8 +413,7 @@ export default function AdminTroubleshootingPage() {
             </section> : null}
             {selectedIssue ? <section id="runtime-diagnostic-inspector" key={selectedIssue.code} data-ui="runtime-diagnostic-inspector" aria-label={issueTitle(selectedIssue, t)} className="admin-compact-surface min-w-0 border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
               <div data-ui="runtime-inspector-header" className="flex min-h-[var(--admin-compact-row-height)] items-center gap-3 px-3 py-1.5">
-                <h2 className="flex min-w-0 items-center text-sm font-semibold">{issueTitle(selectedIssue, t)}<AdminHelpTip label={t('admin.troubleshooting.issue_meaning')}>{issueEvidenceGuidance(selectedIssue, t)}</AdminHelpTip></h2>
-                {selectedIssue.code === 'hosted_model.provider_errors' ? <span data-ui="provider-recovery-status" className="shrink-0 text-xs text-amber-700 dark:text-amber-300">{t('admin.troubleshooting.recovery_pending')}</span> : <span className="text-xs text-slate-500">{t(selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? 'admin.troubleshooting.evidence_gap' : 'admin.troubleshooting.recorded_error')}</span>}
+                <h2 className="flex min-w-0 items-center text-sm font-semibold">{issueTitle(selectedIssue, t)}{selectedIssue.code === 'hosted_model.provider_errors' ? <span data-ui="provider-recovery-status"><AdminHelpTip label={issueHeaderHint}>{issueHeaderHint}</AdminHelpTip></span> : <AdminHelpTip label={t('admin.troubleshooting.issue_meaning')}>{issueEvidenceGuidance(selectedIssue, t)}</AdminHelpTip>}</h2>
               </div>
               <p data-ui="runtime-issue-impact" className="max-w-[100ch] px-3 pb-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{error ? t('admin.troubleshooting.stale_handling') : issueImpact(selectedIssue, t)}</p>
               <div role="tablist" aria-label={t('admin.troubleshooting.issue_views')} className="mx-3 flex gap-4 border-b border-slate-200 dark:border-slate-800">
@@ -420,9 +432,8 @@ export default function AdminTroubleshootingPage() {
               <div data-ui="runtime-investigation-cluster" className="min-w-0">
               <AdminActionGuidance dataUi="runtime-investigation-actions" className="max-[1279px]:border-b max-[1279px]:border-slate-200 max-[1279px]:pb-3 max-[1279px]:dark:border-slate-800"
                 title={firstFailure ? `${t('admin.troubleshooting.latest_failure')}: ${t(`admin.troubleshooting.failure_reason_${failureReasonKey}`)}` : t('admin.troubleshooting.next_action')}
-                limitation={firstFailure ? t('admin.troubleshooting.sample_action_scope') : undefined}
                 nextStep={firstFailure ? providerFailureAction(firstFailure.reason, t) : selectedIssue.code === 'hosted_model.provider_errors' ? t('admin.troubleshooting.action_check_provider_health') : issueAction(selectedIssue, t)}
-                titleHint={!error && !refreshing ? <span data-ui="runtime-verification-guidance"><span data-ui="runtime-recovery-limits"><AdminHelpTip label={selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? t('admin.troubleshooting.verify_evidence_limits') : t('admin.troubleshooting.verify_limits_combined')}>{selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? t('admin.troubleshooting.verify_evidence_limits') : t('admin.troubleshooting.verify_limits_combined')}</AdminHelpTip></span></span> : undefined}
+                titleHint={investigationHintText ? <span data-ui={showInvestigationLimitsHint ? 'runtime-verification-guidance' : undefined}><span data-ui={showInvestigationLimitsHint ? 'runtime-recovery-limits' : undefined}><span data-ui={firstFailure ? 'runtime-sample-action-scope' : undefined}><AdminHelpTip label={investigationHintText}>{investigationHintText}</AdminHelpTip></span></span></span> : undefined}
                 actions={<>
 
                   {selectedIssue.code === 'hosted_model.unmetered_runs' ? <Link href={usageStatisticsHref} className="btn btn-primary btn-sm">{t('admin.troubleshooting.view_metering')}</Link>

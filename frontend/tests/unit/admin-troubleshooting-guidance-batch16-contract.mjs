@@ -69,13 +69,18 @@ assert.doesNotMatch(
 );
 assert.match(
   troubleshootingSource,
-  /titleHint=\{!error && !refreshing \? <span data-ui="runtime-verification-guidance">/,
+  /titleHint=\{investigationHintText \? <span data-ui=\{showInvestigationLimitsHint \? 'runtime-verification-guidance'/,
   'recovery and WordPress caveats sit in a title-adjacent hint'
 );
 assert.match(
   troubleshootingSource,
-  /data-ui="runtime-recovery-limits"[\s\S]*verify_limits_combined/,
+  /data-ui=\{showInvestigationLimitsHint \? 'runtime-recovery-limits'/,
   'combined outcome and WordPress caveats remain available as hint text'
+);
+assert.match(
+  troubleshootingSource,
+  /t\('admin\.troubleshooting\.verify_limits_combined'\)/,
+  'combined outcome and WordPress caveats remain in the inspector hint copy'
 );
 assert.match(
   troubleshootingSource,
@@ -107,10 +112,20 @@ assert.match(
   /providerFailureAction\(firstFailure\.reason, t\)/,
   'the one-line next-step instruction remains visible'
 );
-assert.match(
+assert.doesNotMatch(
   troubleshootingSource,
   /limitation=\{firstFailure \? t\('admin\.troubleshooting\.sample_action_scope'\)/,
-  'the sample-scope line may stay once as limitation'
+  'the sample-scope line must not remain a visible limitation paragraph'
+);
+assert.match(
+  troubleshootingSource,
+  /data-ui=\{firstFailure \? 'runtime-sample-action-scope'/,
+  'the sample-scope meaning stays in the latest-failure title-adjacent hint'
+);
+assert.match(
+  troubleshootingSource,
+  /firstFailure \? t\('admin\.troubleshooting\.sample_action_scope'\)/,
+  'the sample-scope i18n key remains in the inspector guidance'
 );
 
 assert.match(
