@@ -4,6 +4,7 @@ import { siteIdentity } from '@/lib/identity-display';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/utils';
@@ -51,7 +52,8 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
     : `${c('插件', 'Plugin')} · ${slug || c('来源待确认', 'Source unconfirmed')}`;
   const statusName = (value?: string) => ({ ok: c('成功', 'Succeeded'), succeeded: c('成功', 'Succeeded'), error: c('失败', 'Failed'), failed: c('失败', 'Failed'), warning: c('需关注', 'Warning') }[value || ''] || c('其他状态', 'Other status'));
   const groups = filters.view === 'groups';
-  return <AdminDataTableFrame title={problem ? c('此问题的留存记录', 'Retained records for this problem') : c('插件事件', 'Plugin events')} dataUi="usage-recent-activity" bodyClassName="max-h-[var(--admin-diagnostic-queue-max-height)] overflow-auto"
+  const historyScopeNote = c('所选时段的已留存上报，每页 20 项；未上报或已清理的数据不在范围内。', 'Retained reports in this period, 20 per page; unreported or purged data is excluded.');
+  return <AdminDataTableFrame title={<span className="inline-flex items-center gap-1.5">{problem ? c('此问题的留存记录', 'Retained records for this problem') : c('插件事件', 'Plugin events')}<span data-ui="plugin-history-scope-hint"><AdminHelpTip label={historyScopeNote}>{historyScopeNote}</AdminHelpTip></span></span>} dataUi="usage-recent-activity" bodyClassName="max-h-[var(--admin-diagnostic-queue-max-height)] overflow-auto"
     resultLabel={result ? c(`${result.totals.events} 条记录 · ${result.totals.failed} 条失败`, `${result.totals.events} records · ${result.totals.failed} failed`) : c('读取已留存记录', 'Reading retained records')}
     headerActions={<div className="flex flex-wrap items-center gap-2">
       {problem ? null : filters.group ? <button className="btn btn-secondary btn-sm" onClick={() => change({ group: null, view: 'groups' })}>{c('返回分组', 'Back to groups')}</button> : <label className="text-xs">{c('展示', 'View')} <select className="btn btn-secondary btn-sm" aria-label={c('记录展示', 'Record view')} value={filters.view} onChange={e => change({ view: e.target.value })}><option value="groups">{c('按事件分组', 'Event groups')}</option><option value="events">{c('逐条记录', 'Individual records')}</option></select></label>}
@@ -62,7 +64,7 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
     footer={<div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
       <span>{result ? c(`共 ${result.total} ${groups ? '组' : '条'} · 第 ${result.page} / ${result.pages} 页`, `${result.total} ${groups ? 'groups' : 'records'} · Page ${result.page} of ${result.pages}`) : '—'}</span>
       {result && result.pages > 1 ? <div className="flex gap-3"><button disabled={loading || result.page <= 1} onClick={() => setFilters(value => ({ ...value, page: result.page - 1 }))}>{c('上一页', 'Previous')}</button><button disabled={loading || result.page >= result.pages} onClick={() => setFilters(value => ({ ...value, page: result.page + 1 }))}>{c('下一页', 'Next')}</button></div> : null}
-      <p className="w-full text-slate-500">{c('所选时段的已留存上报，每页 20 项；未上报或已清理的数据不在范围内。', 'Retained reports in this period, 20 per page; unreported or purged data is excluded.')} {result ? `${c('快照', 'Snapshot')}: ${formatDateTime(result.snapshot.at, locale)}` : ''}</p>
+      {result ? <p className="text-slate-500">{`${c('快照', 'Snapshot')}: ${formatDateTime(result.snapshot.at, locale)}`}</p> : null}
     </div>}>
     {problem ? <p className="break-all px-3 py-2 text-xs">{siteLabel(result?.items.find(item => item.site_id === site) || { site_id: site })} · {pluginLabel(problem.plugin)} · {problem.event} · {problem.error || c('未提供错误码', 'No error code provided')}</p> : null}
     {filters.group ? <p className="px-3 py-2 text-sm">{pluginEventLabel(filters.group.event_kind, locale)} · {siteLabel(filters.group)}</p> : null}

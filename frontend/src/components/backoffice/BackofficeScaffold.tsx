@@ -278,7 +278,9 @@ export function BackofficePageHeader({
       {freshness}
     </div>
   ) : null;
-  const titleHintControl = titleHint ? (
+  const descriptionIsHint = Boolean(description) && descriptionDisplay !== 'visible';
+  const combinedHintDetail = descriptionIsHint && titleHint ? `${description} ${titleHint}` : null;
+  const titleHintControl = titleHint && !combinedHintDetail ? (
     <span data-ui={titleHintDataUi}>
       <BackofficeInfoHint detail={titleHint} />
     </span>
@@ -299,7 +301,9 @@ export function BackofficePageHeader({
               {titleHintControl}
               {description ? descriptionDisplay === 'visible'
                 ? <span className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{description}</span>
-                : <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span>
+                : combinedHintDetail
+                  ? <span data-ui={titleHintDataUi}><span data-ui={hintDataUi}><BackofficeInfoHint detail={combinedHintDetail} /></span></span>
+                  : <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span>
                 : null}
             </div>
             {packFreshnessByTitle ? freshnessMeta : null}
@@ -338,7 +342,11 @@ export function BackofficePageHeader({
             {title}
           </h1>
           {titleHintControl}
-          {description && descriptionDisplay !== 'visible' ? <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span> : null}
+          {description && descriptionDisplay !== 'visible' ? (
+            combinedHintDetail
+              ? <span data-ui={titleHintDataUi}><span data-ui={hintDataUi}><BackofficeInfoHint detail={combinedHintDetail} /></span></span>
+              : <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span>
+          ) : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
