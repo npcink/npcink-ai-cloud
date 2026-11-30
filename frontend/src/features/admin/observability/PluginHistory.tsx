@@ -61,7 +61,7 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
       {!problem ? <select className="btn btn-secondary btn-sm" aria-label={c('事件类别', 'Event category')} value={filters.category} onChange={e => change({ category: e.target.value })}><option value="all">{c('全部事件', 'All events')}</option><option value="activity">{c('任务与反馈等事件', 'Activity and feedback')}</option><option value="status">{c('连接与状态上报', 'Connection and status')}</option></select> : null}
       <button className="btn btn-secondary btn-sm" onClick={() => change({ sort: filters.sort === 'latest' ? 'failures' : 'latest' })}>{filters.sort === 'latest' ? c('失败优先', 'Failures first') : c('最新优先', 'Latest first')}</button>
     </div>}
-    footer={<div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 px-3 py-2 text-xs dark:border-slate-800">
+    footer={<div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
       <span>{result ? c(`共 ${result.total} ${groups ? '组' : '条'} · 第 ${result.page} / ${result.pages} 页`, `${result.total} ${groups ? 'groups' : 'records'} · Page ${result.page} of ${result.pages}`) : '—'}</span>
       {result && result.pages > 1 ? <div className="flex gap-3"><button disabled={loading || result.page <= 1} onClick={() => setFilters(value => ({ ...value, page: result.page - 1 }))}>{c('上一页', 'Previous')}</button><button disabled={loading || result.page >= result.pages} onClick={() => setFilters(value => ({ ...value, page: result.page + 1 }))}>{c('下一页', 'Next')}</button></div> : null}
       {result ? <p className="text-slate-500">{`${c('快照', 'Snapshot')}: ${formatDateTime(result.snapshot.at, locale)}`}</p> : null}

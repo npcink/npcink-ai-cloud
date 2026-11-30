@@ -118,7 +118,7 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
           : t('admin.payments.unavailable')}
         headerActions={<AdminRefreshButton label={t('common.refresh')} disabled={saving || query.isFetching} loading={query.isFetching} onClick={() => void query.refetch()} />}
         footer={query.data && query.data.pagination.total > PAGE_SIZE ? (
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 p-3 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 p-3">
             <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching || offset === 0} onClick={() => setOffset(value => Math.max(0, value - PAGE_SIZE))}>{t('common.previous')}</button>
             <span className="text-sm">{offset + 1}–{Math.min(offset + PAGE_SIZE, query.data.pagination.total)} / {query.data.pagination.total}</span>
             <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching || offset + PAGE_SIZE >= query.data.pagination.total} onClick={() => setOffset(value => value + PAGE_SIZE)}>{t('common.next')}</button>
@@ -140,12 +140,15 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
               {query.data.items.map(order => (
                 <tr key={order.order_id} data-order-id={order.order_id} className="align-top">
                   <td className="max-w-xs px-4 py-3">
-                    <p className="break-words font-medium">{order.subject}</p>
-                    <BackofficeIdentifier value={order.order_id} />
+                    <p className="flex min-w-0 flex-wrap items-center">
+                      <span className="break-words font-medium">{order.subject}</span>
+                      <BackofficeIdentifier reveal="hint" label={t('admin.payments.order_id', {}, 'Order ID')} value={order.order_id} />
+                    </p>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{order.provider === 'alipay' ? t('admin.payments.alipay') : order.provider} · {formatDate(order.paid_at || order.created_at || undefined)}</p>
-                    <details className="mt-2 text-xs"><summary className="cursor-pointer">{t('admin.payments.order_evidence')}</summary>
-                      <p className="mt-1 break-all">{order.order_id}</p>
-                      <p className="break-all">{order.external_order_no}</p>
+                    <details className="mt-2 text-xs" data-ui="order-evidence">
+                      <summary className="cursor-pointer">{t('admin.payments.order_evidence')}</summary>
+                      <p className="mt-1 break-all">{t('admin.payments.order_id', {}, 'Order ID')}：{order.order_id}</p>
+                      {order.external_order_no ? <p className="break-all">{t('admin.payments.alipay_order')}：{order.external_order_no}</p> : null}
                       <p>{t('admin.payments.deadline')}：{order.refund_window_end_at ? formatDate(order.refund_window_end_at) : t('admin.payments.not_recorded')}</p>
                     </details>
                   </td>
@@ -191,7 +194,8 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
         {selected ? <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
             <dt>{t('admin.payments.customer')}</dt><dd className="break-words">{customerName}</dd>
-            <dt>{t('admin.payments.order')}</dt><dd className="break-all">{selected.subject}<br />{selected.order_id}</dd>
+            <dt>{t('admin.payments.order')}</dt><dd className="break-all">{selected.subject}</dd>
+            <dt>{t('admin.payments.order_id', {}, 'Order ID')}</dt><dd className="break-all">{selected.order_id}</dd>
             <dt>{t('admin.payments.alipay_order')}</dt><dd className="break-all">{selected.external_order_no}</dd>
             <dt>{t('admin.payments.amount')}</dt><dd className="font-semibold">{money(selected)}</dd>
             <dt>{t('admin.payments.deadline')}</dt><dd>{selected.refund_window_end_at ? formatDate(selected.refund_window_end_at) : t('admin.payments.not_recorded')}</dd>

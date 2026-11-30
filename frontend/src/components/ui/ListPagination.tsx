@@ -9,6 +9,7 @@ type ListPaginationProps = {
   isLoading?: boolean;
   onOffsetChange: (offset: number) => void;
   className?: string;
+  divider?: boolean;
 };
 
 export function ListPagination({
@@ -18,6 +19,7 @@ export function ListPagination({
   isLoading = false,
   onOffsetChange,
   className = '',
+  divider = true,
 }: ListPaginationProps) {
   const { t } = useLocale();
   const safeTotal = Math.max(0, total);
@@ -33,7 +35,7 @@ export function ListPagination({
 
   return (
     <nav
-      className={`flex flex-col gap-3 border-t border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between dark:border-slate-800 ${className}`}
+      className={`flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between ${divider ? 'border-t border-slate-200 dark:border-slate-800' : ''} ${className}`}
       aria-label={t('common.pagination', {}, 'Pagination')}
     >
       <p className="text-xs text-slate-500 dark:text-slate-400">

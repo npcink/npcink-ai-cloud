@@ -22,7 +22,7 @@ assert.match(
 );
 assert.match(specSource, /## 2\.23 管理后台标题旁提示的通用文案密度/, 'the generalized rule remains ZH §2.23');
 assert.match(specSource, /## 2\.22 运行诊断检查器标题与样本范围提示/, 'prior §2.22 stays in force; do not renumber it');
-assert.doesNotMatch(specSource, /## 2\.24 /, 'do not add a new ZH §2.24 by renumbering');
+assert.ok(specSource.indexOf('## 2.23 管理后台标题旁提示的通用文案密度') < specSource.indexOf('## 2.24 '), 'ZH §2.23 stays in place; later batches may add §2.24 after it');
 
 const specBatch = specSource.slice(specSource.indexOf('## 2.23'), specSource.indexOf('## 3.'));
 assert.match(specBatch, /同一标题旁只保留一个 ⓘ/, '§2.23 requires exactly one title-adjacent hint');
@@ -39,7 +39,7 @@ assert.match(specBatch, /这不代表欠费或服务已受阻/, 'subscription qu
 
 assert.match(standardSource, /### 2\.22 Admin Header Hint Copy Density/, 'the generalized rule remains EN §2.22');
 assert.match(standardSource, /### 2\.21 Troubleshooting Inspector Header and Sample-Scope Hints/, 'prior English §2.21 stays in force; do not renumber it');
-assert.doesNotMatch(standardSource, /### 2\.23 /, 'do not add a new EN §2.23 by renumbering');
+assert.ok(standardSource.indexOf('### 2.22 Admin Header Hint Copy Density') < standardSource.indexOf('### 2.23 Quiet Table Rules and Hidden Technical IDs'), 'EN §2.22 stays in place; later batches may add §2.23 after it');
 const standardBatch = standardSource.slice(standardSource.indexOf('### 2.22 Admin Header Hint Copy Density'));
 assert.match(standardBatch, /exactly one title-adjacent/, 'EN §2.22 requires exactly one title-adjacent hint');
 assert.match(standardBatch, /retrieval_pending/, 'EN §2.22 folds retrieval_pending');

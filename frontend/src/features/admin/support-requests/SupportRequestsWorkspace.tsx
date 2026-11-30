@@ -294,18 +294,18 @@ export function SupportRequestsWorkspace() {
         footer={(
           <>
             {total <= SUPPORT_REQUEST_PAGE_SIZE && offset === 0 ? (
-              <p data-ui="support-request-single-page-range" className="border-t border-slate-200 px-3 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <p data-ui="support-request-single-page-range" className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
                 {t('common.pagination_summary', { start: total > 0 ? '1' : '0', end: String(total), total: String(total) })}
               </p>
             ) : null}
-            <ListPagination offset={offset} limit={SUPPORT_REQUEST_PAGE_SIZE} total={total} isLoading={isRefreshing} onOffsetChange={(nextOffset) => updateQueueUrl({ offset: String(nextOffset), focus: null })} />
+            <ListPagination offset={offset} limit={SUPPORT_REQUEST_PAGE_SIZE} total={total} isLoading={isRefreshing} onOffsetChange={(nextOffset) => updateQueueUrl({ offset: String(nextOffset), focus: null })} divider={false} />
           </>
         )}
       >
         <form
           data-ui="support-request-toolbar"
           onSubmit={applySearch}
-          className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-800"
+          className="flex flex-wrap items-center gap-2 px-3 py-2"
         >
           <div
             role="group"
@@ -383,8 +383,7 @@ export function SupportRequestsWorkspace() {
                       <p className="truncate font-semibold text-slate-950 dark:text-white">{item.title}</p>
                       <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span className="truncate">{item.email}</span>
-                        <span aria-hidden="true">·</span>
-                        <BackofficeIdentifier value={item.request_id} />
+                        <BackofficeIdentifier reveal="hint" label={t('admin.support_requests_id', {}, 'Ticket ID')} value={item.request_id} />
                       </div>
                     </td>
                     <td className="px-3 py-2.5">

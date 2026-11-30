@@ -2,7 +2,6 @@
 
 import React, { FormEvent, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { shortIdentity } from '@/lib/identity-display';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
 import { readSubscriptionQueue, subscriptionSnapshotCost, SubscriptionEvidenceError, type SubscriptionQueueItem } from '@/features/admin/subscriptions/evidence';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -762,13 +761,17 @@ function SubscriptionsContent() {
                         <h3 className="break-words font-semibold text-slate-950 dark:text-white [overflow-wrap:anywhere]">
                           {customerLabel}
                         </h3>
+                        <BackofficeIdentifier
+                          reveal="hint"
+                          label={t('admin.account_id', {}, 'Account ID')}
+                          value={subscription.account_id}
+                        />
                         <BackofficeStatusBadge
                           status={subscription.status}
                           label={t(`status.${subscription.status}`, undefined, subscription.status)}
                           className="normal-case tracking-normal whitespace-nowrap"
                         />
                       </div>
-                      <p className="mt-1 break-all text-xs text-slate-500">{t('admin.account_id')}: {shortIdentity(subscription.account_id)}</p>
                       <p className="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">{packageLabel}</p>
                     </div>
 
@@ -866,9 +869,10 @@ function SubscriptionsContent() {
               total={total}
               isLoading={isRefreshing || isRetainingDifferentQuery}
               onOffsetChange={changePage}
+              divider={false}
             />
           ) : hasLoaded ? (
-            <p data-ui="subscription-queue-range" className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <p data-ui="subscription-queue-range" className="px-5 py-4 text-xs text-slate-500 dark:text-slate-400">
               {t('common.pagination_summary', {
                 start: queuedSubscriptions.length ? String(loadedOffset + 1) : '0',
                 end: queuedSubscriptions.length ? String(Math.min(loadedOffset + queuedSubscriptions.length, total)) : '0',

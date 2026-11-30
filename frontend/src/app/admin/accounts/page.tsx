@@ -383,9 +383,10 @@ function AccountsContent() {
       total={total}
       isLoading={isRefreshing || isRetainingDifferentQuery}
       onOffsetChange={changePage}
+      divider={false}
     />
   ) : hasLoaded ? (
-    <p data-ui="customer-directory-range" className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+    <p data-ui="customer-directory-range" className="px-5 py-4 text-xs text-slate-500 dark:text-slate-400">
       {t('common.pagination_summary', {
         start: visibleAccounts.length ? String(loadedOffset + 1) : '0',
         end: visibleAccounts.length ? String(Math.min(loadedOffset + visibleAccounts.length, total)) : '0',
@@ -491,7 +492,7 @@ function AccountsContent() {
       <BackofficeSectionPanel className="overflow-hidden p-0">
         <div
           data-ui="customer-directory-toolbar"
-          className="flex flex-col gap-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800"
+          className="flex flex-col gap-3 px-4 py-4"
         >
           <form
             data-ui="customer-directory-search"
@@ -597,6 +598,7 @@ function AccountsContent() {
           <AdminDataTableFrame
             dataUi="customer-directory-table"
             density="compact"
+            framed={false}
             headerVisibility="sr-only"
             title={t('admin.accounts.list_title', {}, 'Customers')}
             resultLabel={t(
@@ -636,15 +638,19 @@ function AccountsContent() {
                     className="border-t border-slate-200/80 align-middle dark:border-slate-800"
                   >
                     <td className="px-4 py-3">
-                      <Link
-                        href={accountDetailHref(account.account_id)}
-                        title={account.display_name}
-                        className="block truncate font-semibold text-blue-700 hover:underline dark:text-blue-300"
-                      >
-                        {account.display_name}
-                      </Link>
-                      <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        <BackofficeIdentifier value={account.account_id} className="block text-xs" />
+                      <div className="flex min-w-0 items-center">
+                        <Link
+                          href={accountDetailHref(account.account_id)}
+                          title={account.display_name}
+                          className="block min-w-0 truncate font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                        >
+                          {account.display_name}
+                        </Link>
+                        <BackofficeIdentifier
+                          reveal="hint"
+                          label={t('admin.account_id', {}, 'Account ID')}
+                          value={account.account_id}
+                        />
                       </div>
                       {account.operator_note ? (
                         <p title={account.operator_note} className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">

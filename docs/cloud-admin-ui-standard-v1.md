@@ -925,6 +925,13 @@ This section generalizes the accepted inspector rule in §2.21 into a page-wide 
 - Site vector service (`frontend/src/app/admin/vector-settings/page.tsx`, `data-ui="vector-configuration-next-step"`): keep the visible next-step sentence (for example “生产连接与索引验证: 请先完成连接配置和检测.”). Fold `admin.vector_settings.retrieval_pending` into that cluster’s or the page-title hint. Keep “查看向量诊断” and “保存配置” visible. Leave the lower section’s `production_validation_desc` as the one description for that block.
 - Usage observability plugin events (`frontend/src/features/admin/observability/PluginHistory.tsx`): fold the sample-scope line (“每页 20 项；未上报或已清理的数据不在范围内.” / “20 per page; unreported or purged data is excluded.”) into the “插件事件” or page-title hint. Keep page position and snapshot time visible. Leave the 统计口径与测试记录 disclosure unchanged.
 
+### 2.23 Quiet Table Rules and Hidden Technical IDs (operator-authorized 2026-11-30)
+
+This section constrains divider chrome on shared admin data tables and same-class directories, and raw technical IDs shown by default under a human title. It does not roll back §2.22 or earlier accepted rules. Do not change “清除筛选” as a text link, Support Apply / Inspect / view-pill, or audit “应用筛选”. Do not re-hang or delete `admin.commercial_freeze_hint`. Do not reopen parked typography (login title, plans badges, 「设置目录」 uppercase tracking, and the other parked items) unless this section directly requires it.
+
+- Shared table frames (`AdminDataTableFrame` and a filter toolbar / footer that share the same card) keep the outer frame and the hairlines between rows. Remove the extra rules under the filter toolbar and at the footer. Do not remove row separation. Do not change filter, sort, or search behavior, or the “添加客户”, row “详情”, “清除筛选”, or “应用筛选” contracts.
+- Raw technical IDs shown as default secondary text under a human title (for example `acct_…` under a customer name, `pay_…` under an order title, and same-class `BackofficeIdentifier` site / account / payment-style ids) must not stay always visible. Operators who need to verify or copy them use a title-adjacent ⓘ and/or a copy control. On the account detail header, fold the account id out of the subtitle into the existing title-adjacent hint and leave the human description (email) visible. In the expanded “订单凭据与退款期限” / “Order references and deadline” block, keep the same `pay_` id once and label it “订单号” / “Order ID”. Keep the human name (and remark if present); do not force the raw id back onto the row as a disambiguator for “未命名客户”. Leave visible any audit / log id that is the actual subject of the row, if hiding it would make the row unidentifiable.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

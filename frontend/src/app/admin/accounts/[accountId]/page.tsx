@@ -1518,8 +1518,10 @@ function AccountDetailContent() {
     <BackofficePageStack className="!space-y-4">
       <BackofficePageHeader
         title={accountTitle}
-        scope={<span>{account.primary_identity?.email || t('admin.accounts.unnamed_customer')} · {t('admin.hierarchy.customer_identity')}: {shortIdentity(account.account_id)}</span>}
+        scope={account.primary_identity?.email ? <span>{account.primary_identity.email}</span> : undefined}
         description={t('admin.account_detail.page_help', {}, 'Review this customer’s package, access, usage and sites.')}
+        titleHint={`${t('admin.account_detail.account_id_label', {}, 'Account ID')}: ${account.account_id}`}
+        titleHintDataUi="account-id-hint"
         summaryItems={headerMetrics}
         secondaryAction={(
           <div className="flex flex-wrap gap-2">
