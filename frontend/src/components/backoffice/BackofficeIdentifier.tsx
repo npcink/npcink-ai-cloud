@@ -17,7 +17,7 @@ type BackofficeIdentifierProps = {
   value: string;
   className?: string;
   full?: boolean;
-  reveal?: 'visible' | 'hint';
+  reveal?: 'visible' | 'hint' | 'column';
   label?: string;
 };
 
@@ -57,6 +57,27 @@ export function BackofficeIdentifier({
               : t('common.copy', {}, 'Copy')}
           </button>
         </AdminHelpTip>
+      </span>
+    );
+  }
+
+
+  if (reveal === 'column') {
+    return (
+      <span data-ui="backoffice-identifier-column" className={cn('inline-flex max-w-full items-center gap-1.5', className)}>
+        <span className="min-w-0 truncate font-mono text-xs text-slate-700 dark:text-slate-200" title={value}>
+          {value}
+        </span>
+        <button
+          type="button"
+          className="shrink-0 text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
+          onClick={() => { void copyIdentifier(); }}
+          aria-label={`${copied ? t('common.copied', {}, 'Copied') : t('common.copy', {}, 'Copy')}: ${detail}`}
+        >
+          {copied
+            ? t('common.copied', {}, 'Copied')
+            : t('common.copy', {}, 'Copy')}
+        </button>
       </span>
     );
   }

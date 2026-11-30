@@ -12,6 +12,7 @@ import {
   AdminConfigurationRow,
   AdminConfigurationTable,
 } from '@/components/admin/AdminConfigurationTable';
+import { AdminColumnHeaderFilter } from '@/components/admin/AdminColumnHeaderFilter';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { LoadingFallback } from '@/components/ui/LoadingFallback';
@@ -22,7 +23,7 @@ import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
 import { useCreditPackEditor } from '@/features/admin/credit-packs/use-credit-pack-editor';
 import { MANAGED_TIERS, type CreditPackItem } from '@/features/admin/credit-packs/catalog-projection';
 import { ADMIN_CURRENCY } from '@/lib/currency';
-import { cn, formatDate, formatNumber } from '@/lib/utils';
+import { formatDate, formatNumber } from '@/lib/utils';
 import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type PackStatusFilter = 'all' | 'active' | 'inactive';
@@ -197,26 +198,6 @@ export default function AdminCreditPacksPage() {
         resultLabel={t('admin.credit_packs_result_count', { visible: String(filteredItems.length), total: String(items.length) }, '{{visible}} visible · {{total}} total')}
         dataUi="credit-pack-directory-table"
         density="compact"
-        headerActions={(
-          <div className="flex flex-wrap items-center gap-2" aria-label={t('admin.credit_packs_status_filter', {}, 'Pack visibility')}>
-            {(['all', 'active', 'inactive'] as PackStatusFilter[]).map((status) => (
-              <button
-                key={status}
-                type="button"
-                aria-pressed={statusFilter === status}
-                className={cn(
-                  'cursor-pointer rounded border px-2.5 py-1 text-xs font-medium transition',
-                  statusFilter === status
-                    ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-200'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-slate-600'
-                )}
-                onClick={() => requestAction(() => { editor.closeEditor(); updateCatalogUrl({ status, focus: null }); })}
-              >
-                {status === 'all' ? t('common.all', {}, 'All') : status === 'active' ? t('common.active', {}, 'Active') : t('common.inactive', {}, 'Inactive')}
-              </button>
-            ))}
-          </div>
-        )}
       >
         {filteredItems.length ? (
           <table className="w-full min-w-[960px] table-fixed text-left text-sm" aria-label={t('admin.credit_packs_list_label', {}, 'AI credit pack list')}>
@@ -225,8 +206,8 @@ export default function AdminCreditPacksPage() {
               <col className="w-[13%]" />
               <col className="w-[13%]" />
               <col className="w-[11%]" />
-              <col className="w-[21%]" />
-              <col className="w-[10%]" />
+              <col className="w-[18%]" />
+              <col className="w-[13%]" />
               <col className="w-[9%]" />
             </colgroup>
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
@@ -236,7 +217,19 @@ export default function AdminCreditPacksPage() {
                 <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_amount_label', {}, 'Amount')}</th>
                 <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_validity_label', {}, 'Validity')}</th>
                 <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_recommended_tiers_label', {}, 'Recommended')}</th>
-                <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}</th>
+                <th className="px-3 py-1.5" scope="col">
+                  <AdminColumnHeaderFilter
+                    dataUi="credit-pack-visibility-filter"
+                    label={t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
+                    value={statusFilter}
+                    options={[
+                      { value: 'all', label: t('common.all', {}, 'All') },
+                      { value: 'active', label: t('common.active', {}, 'Active') },
+                      { value: 'inactive', label: t('common.inactive', {}, 'Inactive') },
+                    ]}
+                    onChange={(status) => requestAction(() => { editor.closeEditor(); updateCatalogUrl({ status, focus: null }); })}
+                  />
+                </th>
                 <th className="sticky right-0 z-10 bg-slate-50 px-3 py-1.5 text-right dark:bg-slate-900" scope="col">{t('common.actions', {}, 'Actions')}</th>
               </tr>
             </thead>

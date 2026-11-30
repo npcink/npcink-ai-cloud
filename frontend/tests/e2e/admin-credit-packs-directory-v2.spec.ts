@@ -112,7 +112,7 @@ test('credit pack directory is read-first, URL-backed, retained on refresh failu
   await page.reload();
   await expect(page.locator('[data-pack-id="pack_medium"]')).toHaveAttribute('data-selected', 'true');
 
-  await page.getByRole('button', { name: /^Inactive$|^未启用$|^未啟用$/i }).click();
+  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('inactive');
   await expect(page).toHaveURL(/status=inactive/);
   await expect(page.locator('[data-ui="credit-pack-directory-row"]')).toHaveCount(1);
   await expect(page.locator('[data-pack-id="pack_large"]')).toHaveAttribute('data-selected', 'true');

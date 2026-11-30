@@ -437,12 +437,12 @@ test('local focus and status update selection without navigation Flight or repla
     await workbench(page).locator('[data-ui="admin-workbench-close"]').click();
     await expect(workbench(page)).toHaveCount(0);
   }
-  await page.getByRole('button', { name: /^Inactive$|^未启用$|^未啟用$/ }).click();
+  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('inactive');
   await expect(page).toHaveURL(/\?keep=a&keep=b&status=inactive#catalog$/);
   await expect(page.locator('[data-pack-id]')).toHaveCount(1);
   await expect(page.locator('[data-pack-id="pack_large"]')).toHaveAttribute('data-selected', 'true');
   await screenshot(page, 'local-status-inactive', info);
-  await page.getByRole('button', { name: /^All$|^全部$/ }).click();
+  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('all');
   await expect(page).toHaveURL(/\?keep=a&keep=b#catalog$/); await expect(page.locator('[data-pack-id]')).toHaveCount(3);
   expect(await page.evaluate(() => ({ length: history.length, position: history.state.__adminHistoryPosition }))).toEqual(before);
   expect(await page.evaluate(() => history.state.localQueryProbe)).toEqual({ retained: 'external-state' });
@@ -477,7 +477,7 @@ test('local pending filter preserves original intent through actual SPA return a
   await workbench(page).locator('[data-ui="admin-workbench-close"]').click();
   await page.getByRole('button', { name: /Leave and keep pending|离开并保留待确认/ }).click();
   const start = inventories.get(page)!.raw.requests.length;
-  await page.getByRole('button', { name: /^Inactive$|^未启用$|^未啟用$/ }).click();
+  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('inactive');
   await page.getByRole('button', { name: /Leave and keep pending|离开并保留待确认/ }).click();
   await expect(page).toHaveURL(/\?status=inactive$/); await expect(pending(page)).toBeVisible();
   await expect(page.locator('[data-pack-id="pack_large"]')).toBeVisible();

@@ -132,28 +132,35 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-slate-500 dark:text-slate-400"><tr>
               <th className="px-4 py-2">{t('admin.payments.order')}</th>
+              <th className="px-4 py-2">{t('admin.payments.order_id', {}, 'Order ID')}</th>
               <th className="px-4 py-2 text-right">{t('admin.payments.amount')}</th>
               <th className="px-4 py-2">{t('admin.payments.state')}</th>
+              <th className="px-4 py-2">{t('admin.payments.deadline')}</th>
               <th className="px-4 py-2">{t('admin.payments.refund')}</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {query.data.items.map(order => (
                 <tr key={order.order_id} data-order-id={order.order_id} className="align-top">
                   <td className="max-w-xs px-4 py-3">
-                    <p className="flex min-w-0 flex-wrap items-center">
-                      <span className="break-words font-medium">{order.subject}</span>
-                      <BackofficeIdentifier reveal="hint" label={t('admin.payments.order_id', {}, 'Order ID')} value={order.order_id} />
-                    </p>
+                    <p className="break-words font-medium">{order.subject}</p>
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{order.provider === 'alipay' ? t('admin.payments.alipay') : order.provider} · {formatDate(order.paid_at || order.created_at || undefined)}</p>
-                    <details className="mt-2 text-xs" data-ui="order-evidence">
-                      <summary className="cursor-pointer">{t('admin.payments.order_evidence')}</summary>
-                      <p className="mt-1 break-all">{t('admin.payments.order_id', {}, 'Order ID')}：{order.order_id}</p>
-                      {order.external_order_no && order.external_order_no !== order.order_id ? <p className="break-all">{t('admin.payments.alipay_order')}：{order.external_order_no}</p> : null}
-                      <p>{t('admin.payments.deadline')}：{order.refund_window_end_at ? formatDate(order.refund_window_end_at) : t('admin.payments.not_recorded')}</p>
-                    </details>
+                  </td>
+                  <td className="max-w-[12rem] px-4 py-3">
+                    <BackofficeIdentifier reveal="column" label={t('admin.payments.order_id', {}, 'Order ID')} value={order.order_id} />
+                    {order.external_order_no && order.external_order_no !== order.order_id ? (
+                      <p className="mt-1 min-w-0">
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">{t('admin.payments.alipay_order')}</span>
+                        <BackofficeIdentifier reveal="column" label={t('admin.payments.alipay_order')} value={order.external_order_no} />
+                      </p>
+                    ) : null}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{money(order)}</td>
                   <td className="px-4 py-3">{statusLabel(order.status)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-300">
+                    {order.refund_window_end_at ? formatDate(order.refund_window_end_at) : (
+                      <span className="text-slate-400 dark:text-slate-500">{t('admin.payments.not_recorded')}</span>
+                    )}
+                  </td>
                   <td className="max-w-sm px-4 py-3">
                     {order.refund ? <>
                       <p className="font-medium">{t('admin.payments.refund')}：{statusLabel(order.refund.status)}</p>

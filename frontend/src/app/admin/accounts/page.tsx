@@ -4,9 +4,9 @@ import React, { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, us
 import Link from 'next/link';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { AdminColumnHeaderFilter } from '@/components/admin/AdminColumnHeaderFilter';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
-import { BackofficeFilterPill } from '@/components/backoffice/BackofficeFilterPill';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import {
@@ -516,24 +516,6 @@ function AccountsContent() {
             <button type="submit" className="sr-only">
               {t('common.search', {}, 'Search')}
             </button>
-            <div role="group" aria-label={t('common.status', {}, 'Status')} className="flex flex-wrap items-center gap-2">
-              <span className="sr-only">{t('common.status', {}, 'Status')}</span>
-              {[
-                { value: '', label: t('admin.accounts.all_statuses', {}, 'All account states') },
-                { value: 'active', label: t('status.active', {}, 'Active') },
-                { value: 'inactive', label: t('status.inactive', {}, 'Inactive') },
-                { value: 'suspended', label: t('status.suspended', {}, 'Suspended') },
-              ].map(({ value, label }) => (
-                <BackofficeFilterPill
-                  key={value}
-                  active={appliedStatus === value}
-                  aria-pressed={appliedStatus === value}
-                  onClick={() => updateDirectoryUrl({ status: value || null, offset: null })}
-                >
-                  {label}
-                </BackofficeFilterPill>
-              ))}
-            </div>
             <label className="w-full shrink-0 sm:w-48">
               <span className="sr-only">{t('admin.accounts.sort_label', {}, 'Sort')}</span>
               <select
@@ -622,7 +604,20 @@ function AccountsContent() {
                   <th className="w-[30%] px-4 py-3">
                     {t('admin.accounts.login_email_label', {}, 'Login email')}
                   </th>
-                  <th className="w-32 px-4 py-3">{t('admin.accounts.account_status_label', {}, 'Account status')}</th>
+                  <th className="w-44 px-4 py-3">
+                    <AdminColumnHeaderFilter
+                      dataUi="customer-directory-status-filter"
+                      label={t('admin.accounts.account_status_label', {}, 'Account status')}
+                      value={appliedStatus}
+                      options={[
+                        { value: '', label: t('common.all', {}, 'All') },
+                        { value: 'active', label: t('status.active', {}, 'Active') },
+                        { value: 'inactive', label: t('status.inactive', {}, 'Inactive') },
+                        { value: 'suspended', label: t('status.suspended', {}, 'Suspended') },
+                      ]}
+                      onChange={(status) => updateDirectoryUrl({ status: status || null, offset: null })}
+                    />
+                  </th>
                   <th className="w-24 px-4 py-3">{t('common.package', {}, 'Package')}</th>
                   <th className="w-16 px-4 py-3">
                     {t('admin.accounts.sites_label', {}, 'Sites')}

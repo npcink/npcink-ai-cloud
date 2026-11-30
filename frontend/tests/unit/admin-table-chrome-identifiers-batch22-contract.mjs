@@ -39,14 +39,14 @@ assert.doesNotMatch = (source, pattern, message) => {
 };
 
 assert.match(zh, /操作者授权第二十二批：[\s\S]*§2\.24/, 'ZH status must record batch 22 against §2.24');
-assert.doesNotMatch(zh, /^## 2\.25 /m, 'do not add ZH §2.25 or renumber earlier sections');
+assert(zh.indexOf('## 2.24 表格分隔线与技术编号默认隐藏') < (zh.search(/^## 2\.25 /m) === -1 ? zh.length + 1 : zh.search(/^## 2\.25 /m)), 'ZH §2.24 stays in place; later batches may add §2.25 after it');
 assert.match(zh, /^## 2\.24 表格分隔线与技术编号默认隐藏/m, 'ZH §2.24 must exist in place');
 assert.match(zh, /保留外框与行间细线，去掉筛选工具栏下方与表足处的多余分隔线/, 'ZH §2.24 must quiet toolbar and footer rules');
 assert.match(zh, /原始技术编号[\s\S]*不得再始终可见[\s\S]*ⓘ[\s\S]*复制/, 'ZH §2.24 must hide default technical ids behind a hint or copy control');
 assert.match(zh, /同一 `pay_` 只保留一次，并标注「订单号」/, 'ZH §2.24 must keep a voucher pay_ id once and label it 订单号');
 
 assert.match(en, /^### 2\.23 Quiet Table Rules and Hidden Technical IDs/m, 'EN §2.23 must exist; do not renumber earlier EN sections');
-assert.doesNotMatch(en, /^### 2\.24 /m, 'do not add EN §2.24');
+assert(en.indexOf('### 2.23 Quiet Table Rules and Hidden Technical IDs') < (en.search(/^### 2\.24 /m) === -1 ? en.length + 1 : en.search(/^### 2\.24 /m)), 'EN §2.23 stays in place; later batches may add §2.24 after it');
 assert.match(en, /Remove the extra rules under the filter toolbar and at the footer/, 'EN §2.23 must remove toolbar and footer rules');
 assert.match(en, /must not stay always visible/, 'EN §2.23 must hide default technical ids');
 
@@ -58,7 +58,7 @@ assert.match(frame, /<div className=\{`flex \$\{/, 'shared frame header row rema
 assert.match(pager, /divider = true/, 'ListPagination must keep a default divider for portal callers');
 assert.match(pager, /divider \? 'border-t border-slate-200/, 'ListPagination divider must be optional');
 
-assert.match(identifier, /reveal\?: 'visible' \| 'hint'/, 'identifier must support hint reveal');
+assert.match(identifier, /reveal\?: 'visible' \| 'hint'( \| 'column')?/, 'identifier must support hint reveal');
 assert.match(identifier, /data-ui="backoffice-identifier-hint"/, 'hidden identifiers must use a dedicated hint marker');
 assert.match(identifier, /navigator\.clipboard\.writeText\(value\)/, 'hidden identifiers must remain copyable');
 
@@ -76,9 +76,8 @@ assert.match(accountDetail, /titleHint=\{`\$\{t\('admin\.account_detail\.account
 assert.doesNotMatch(accountDetail, /customer_identity[\s\S]*shortIdentity\(account\.account_id\)/, 'account detail subtitle must not keep the raw account id');
 assert.match(accountDetail, /scope=\{account\.primary_identity\?\.email \? <span>\{account\.primary_identity\.email\}<\/span> : undefined\}/, 'account detail must keep the email visible when present');
 
-assert.match(payments, /reveal="hint"[\s\S]*admin\.payments\.order_id[\s\S]*order\.order_id/, 'payment order ids under the title must be a hint');
-assert.match(payments, /data-ui="order-evidence"[\s\S]*admin\.payments\.order_id[\s\S]*order\.order_id/, 'voucher disclosure must label the pay_ id once as Order ID');
-assert.match(payments, /external_order_no && order\.external_order_no !== order\.order_id/, 'voucher disclosure must not repeat the same pay_ id as a second channel number');
+assert.match(payments, /admin\.payments\.order_id[\s\S]*order\.order_id/, 'a labeled Order ID must remain available for the pay_ value');
+assert.match(payments, /external_order_no && order\.external_order_no !== order\.order_id/, 'a distinct payment-channel number must not repeat the same pay_ id');
 
 assert.doesNotMatch(payments, /<p className="break-words font-medium">\{order\.subject\}<\/p>\s*<BackofficeIdentifier value=\{order\.order_id\} \/>/, 'payment rows must not show a raw pay_ id under the title');
 assert.doesNotMatch(payments, /<summary[\s\S]*order_evidence[\s\S]*<p className="mt-1 break-all">\{order\.order_id\}<\/p>/, 'voucher disclosure must not repeat an unlabeled pay_ id');
