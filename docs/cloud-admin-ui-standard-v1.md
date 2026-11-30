@@ -831,6 +831,26 @@ add more always-visible copy.
   `max-w-[100ch]` restraint on the impact copy. A narrow frame may keep
   the stacked overview.
 
+### 2.17 Troubleshooting Inspector Guidance Copy Density (operator-authorized 2026-11-30)
+
+This section tightens the left inspector guidance block
+(`AdminActionGuidance`) on the runtime diagnostics page. It does not
+retarget the shared page header, packed counts, title-row actions, the
+period-assessment band, compact issue rows, or the two-column overview
+from the previous troubleshooting batch. Do not roll back prior typography,
+header, or observability-label rules. Do not change “清除筛选” as a text
+link, Support Apply / Inspect / view-pill, audit “应用筛选”, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep parked items. Do not
+start a remaining-pages layout re-walk. Do not add more always-visible
+copy. Do not stretch the guidance block, breakdown table, or prose just to
+fill empty space on the right.
+
+- Keep the one-line next-step instruction visible (for example “通过运行记录详情中的请求编号和发生时间检查服务日志，先定位原因。” / “Use the request ID and timestamp in the record detail to inspect service logs and establish the cause.”). Wording may be tightened slightly, but it must remain one clear visible next-step line.
+- Keep the action buttons as visible labeled text, not icon-only and not hidden, including “查看失败记录” / Inspect failure records (primary), “查看供应商连接” / View supplier connections, “查看运行配置” / View runtime configuration, and “下载排查资料” / Download investigation details, when those actions apply.
+- Recovery how-to (`admin.troubleshooting.verify_outcome` / `verify_evidence`, “处理后点「从现在开始复核」…”) must not remain a solo always-visible paragraph in the guidance block. Move it into a hint beside the existing “从现在开始复核” control (or a brief hint in this block). Do not delete the meaning. “从现在开始复核” stays a visible text action in the period-assessment band.
+- Recovery and WordPress caveats (`verify_outcome_limits` / `verify_evidence_limits` and `verify_wordpress`) must not remain two or three stacked always-visible body paragraphs. Fold them into a title-adjacent hint or one short combined line; do not delete the meaning. Evidence-gap issues may omit the WordPress sentence, as they do today.
+- The sample-scope line (“仅针对最近返回的失败样本；其他失败请逐条核查。”) may stay once and must not be repeated. Keep the queue width at about `20rem` unless a direct spacing consequence requires a small tweak.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

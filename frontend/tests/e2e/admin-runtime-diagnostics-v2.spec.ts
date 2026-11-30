@@ -468,9 +468,9 @@ test('provider failure details explain cause, export evidence and keep recovery 
   const details = page.locator('[data-ui="provider-failure-details"]');
   await expect(page.locator('[data-ui="runtime-investigation-actions"]')).toContainText(/程序发送的返回格式定义|Output schema rejected/i);
   await expect(page.locator('[data-ui="runtime-issue-impact"]')).toContainText(/task may still have succeeded|任务可能通过其他尝试完成/);
-  await expect(page.locator('[data-ui="runtime-verification-guidance"]')).toContainText(/next natural business run|下一次同类自然业务运行/);
+  await expect(page.locator('[data-ui="runtime-recovery-howto-hint"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /next natural business run|下一次同类自然业务运行/);
   await expect(page.locator('[data-ui="runtime-recovery-limits"]')).toBeVisible();
-  await expect(page.locator('[data-ui="runtime-recovery-limits"]')).toContainText(/success elsewhere|其他功能成功/);
+  await expect(page.locator('[data-ui="runtime-recovery-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /success elsewhere|其他功能成功/);
   await selectPanel(page, 'records');
   await expect(page.locator('[data-ui="runtime-run-evidence"]')).toContainText('site-alpha');
   await expect(page.locator('[data-ui="provider-recovery-status"]')).toContainText(/恢复待验证|Recovery unverified/i);
@@ -899,7 +899,7 @@ test('mixed call failures keep successful outcomes and per-record handling disti
   await expect(inspector.locator('[data-ui="runtime-issue-impact"]')).toContainText(/task may still have succeeded|任务可能通过其他尝试完成/);
   await expect(inspector.locator('[data-ui="runtime-investigation-actions"]')).toContainText(/latest returned failure sample|最近返回的失败样本/);
   await expect(inspector.locator('[data-ui="runtime-investigation-actions"]').getByRole('heading')).toHaveText(/Latest failure: Model service timed out|最新失败: 模型服务响应超时/i);
-  await expect(inspector.locator('[data-ui="runtime-verification-guidance"]')).toContainText(/WordPress receipt or adoption|WordPress 是否收到或采用/);
+  await expect(inspector.locator('[data-ui="runtime-verification-guidance"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /WordPress receipt or adoption|WordPress 是否收到或采用/);
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(inspector.locator('[data-ui="runtime-verification-guidance"]')).toBeVisible();
@@ -908,7 +908,7 @@ test('mixed call failures keep successful outcomes and per-record handling disti
   }
   await page.getByRole('button', { name: /Language|语言/ }).click();
   await page.getByRole('option', { name: 'English' }).click();
-  await expect(inspector.locator('[data-ui="runtime-verification-guidance"]')).toContainText('next natural business run');
+  await expect(page.locator('[data-ui="runtime-recovery-howto-hint"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /next natural business run/);
   await page.emulateMedia({ colorScheme: 'dark' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('handling-english-dark-900.png'), animations: 'disabled', fullPage: true });

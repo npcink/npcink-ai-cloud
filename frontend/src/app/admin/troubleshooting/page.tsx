@@ -309,6 +309,7 @@ export default function AdminTroubleshootingPage() {
             <div data-ui="runtime-recovery-review" className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs leading-5 text-slate-500">
               {since ? <span>{t('admin.troubleshooting.review_since', { time: formatDate(since) })}</span> : null}
               <button type="button" className="shrink-0 text-blue-700 underline dark:text-blue-300" disabled={!data || refreshInProgress || Boolean(error)} onClick={() => updateUrl({ since: data?.generatedAt || null })}>{t('admin.troubleshooting.start_review')}</button>
+              <span data-ui="runtime-recovery-howto-hint"><AdminHelpTip label={selectedIssue ? issueVerification(selectedIssue, t) : t('admin.troubleshooting.verify_outcome')}>{selectedIssue ? issueVerification(selectedIssue, t) : t('admin.troubleshooting.verify_outcome')}</AdminHelpTip></span>
               {since ? <button type="button" className="text-blue-700 underline dark:text-blue-300" onClick={() => updateUrl({ since: null })}>{t('admin.troubleshooting.clear_review')}</button> : null}
             </div>
             {data.sampleLimited ? <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{t('admin.troubleshooting.sample_limited')}</p> : null}
@@ -421,11 +422,7 @@ export default function AdminTroubleshootingPage() {
                 title={firstFailure ? `${t('admin.troubleshooting.latest_failure')}: ${t(`admin.troubleshooting.failure_reason_${failureReasonKey}`)}` : t('admin.troubleshooting.next_action')}
                 limitation={firstFailure ? t('admin.troubleshooting.sample_action_scope') : undefined}
                 nextStep={firstFailure ? providerFailureAction(firstFailure.reason, t) : selectedIssue.code === 'hosted_model.provider_errors' ? t('admin.troubleshooting.action_check_provider_health') : issueAction(selectedIssue, t)}
-                verification={!error && !refreshing ? <div data-ui="runtime-verification-guidance" className="space-y-1 pt-1">
-                  <p><span className="font-semibold">{t('admin.troubleshooting.verify_title')}: </span>{issueVerification(selectedIssue, t)}</p>
-                  <p data-ui="runtime-recovery-limits" className="text-slate-500 dark:text-slate-400">{t(selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? 'admin.troubleshooting.verify_evidence_limits' : 'admin.troubleshooting.verify_outcome_limits')}</p>
-                  {selectedIssue.code !== 'hosted_model.provider_call_gap' && selectedIssue.code !== 'hosted_model.unmetered_runs' ? <p className="text-slate-500 dark:text-slate-400">{t('admin.troubleshooting.verify_wordpress')}</p> : null}
-                </div> : undefined}
+                titleHint={!error && !refreshing ? <span data-ui="runtime-verification-guidance"><span data-ui="runtime-recovery-limits"><AdminHelpTip label={selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? t('admin.troubleshooting.verify_evidence_limits') : t('admin.troubleshooting.verify_limits_combined')}>{selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? t('admin.troubleshooting.verify_evidence_limits') : t('admin.troubleshooting.verify_limits_combined')}</AdminHelpTip></span></span> : undefined}
                 actions={<>
 
                   {selectedIssue.code === 'hosted_model.unmetered_runs' ? <Link href={usageStatisticsHref} className="btn btn-primary btn-sm">{t('admin.troubleshooting.view_metering')}</Link>
