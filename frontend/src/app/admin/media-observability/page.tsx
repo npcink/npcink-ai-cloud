@@ -383,11 +383,12 @@ function AdminMediaObservabilityContent() {
         toolbarControls={<AdminObservationWindow />}
         freshness={data?.generatedAt ? `${t('common.updated_at')}: ${formatDate(data.generatedAt)}` : undefined}
         title={t('admin.media_obs.title', {}, 'Media Processing Observability')}
-        description={t(
+        hintDataUi="media-history-scope"
+        description={`${t(
           'admin.media_obs.desc',
           {},
           'Cross-site runtime metrics for Cloud image derivative jobs. This view tracks processing health, temporary artifact pressure, and compression value without exposing image payloads.'
-        )}
+        )} ${c('图片衍生处理为只读历史；新衍生及优化任务已暂停。普通图片生成、ALT 和媒体交付保留。', 'Image derivatives are read-only history; new derivative and optimization jobs are paused. Ordinary image generation, ALT and media delivery remain available.')}`}
         secondaryAction={<AdminRefreshButton label={t('common.refresh', {}, 'Refresh')} loading={loading} disabled={loading} onClick={() => void loadData(true)} />}
       />
 
@@ -412,18 +413,16 @@ function AdminMediaObservabilityContent() {
       {error ? <BackofficeDiagnosticNotice message={error} staleDescription={data ? t('admin.media_obs.stale_notice', {}, 'The last successfully loaded media snapshot remains visible.') : undefined} retryLabel={t('common.retry')} onRetry={() => void loadData(true)} /> : null}
 
       {data ? <>
-        <p data-ui="media-history-scope" className="text-xs text-slate-500">{c('图片衍生处理为只读历史；新衍生及优化任务已暂停。普通图片生成、ALT 和媒体交付保留。', 'Image derivatives are read-only history; new derivative and optimization jobs are paused. Ordinary image generation, ALT and media delivery remain available.')}</p>
         {absentFocus ? <div data-ui="media-focus-absent" role="status" className="border border-slate-200 p-3 text-sm dark:border-slate-800">{c('指定运行不在当前范围或最近失败列表中；未选择其他运行。', 'The requested run is outside this scope or recent failure list; no other run was selected.')} <code className="break-all">{focusedRunId}</code><button type="button" className="btn btn-ghost btn-sm" onClick={() => updateUrl({ focus: null })}>{c('清除定位', 'Clear focus')}</button></div> : null}
         <section data-ui="media-delivery-evidence" className="border-y border-slate-200 py-3 dark:border-slate-800">
           <h2 className="inline-flex items-center gap-1 text-sm font-semibold">
             {c('媒体交付', 'Media delivery')}
             <span data-ui="media-delivery-limits">
-              <AdminHelpTip label={`${c('按交付开始时间统计所选时段，包含各类媒体操作；与衍生任务数不是同一口径。', 'Selected-period deliveries by start time across media operations; this differs from derivative job counts.')} ${c('流完成与客户端收件只证明传输，不证明 WordPress 保存或采纳。', 'Stream completion and client receipt prove transfer, not WordPress saving or adoption.')}`}>
-                {c('按交付开始时间统计所选时段，包含各类媒体操作；与衍生任务数不是同一口径。', 'Selected-period deliveries by start time across media operations; this differs from derivative job counts.')} {c('流完成与客户端收件只证明传输，不证明 WordPress 保存或采纳。', 'Stream completion and client receipt prove transfer, not WordPress saving or adoption.')}
+              <AdminHelpTip label={[c('按交付开始时间统计所选时段，包含各类媒体操作；与衍生任务数不是同一口径。', 'Selected-period deliveries by start time across media operations; this differs from derivative job counts.'), c('流完成与客户端收件只证明传输，不证明 WordPress 保存或采纳。', 'Stream completion and client receipt prove transfer, not WordPress saving or adoption.'), targetFormat ? c('当前格式仅统计关联衍生任务的交付；普通图片交付不在此格式范围。', 'This format includes only deliveries linked to derivative jobs; ordinary image delivery is outside this format scope.') : ''].filter(Boolean).join(' ')}>
+                {c('按交付开始时间统计所选时段，包含各类媒体操作；与衍生任务数不是同一口径。', 'Selected-period deliveries by start time across media operations; this differs from derivative job counts.')} {c('流完成与客户端收件只证明传输，不证明 WordPress 保存或采纳。', 'Stream completion and client receipt prove transfer, not WordPress saving or adoption.')}{targetFormat ? ` ${c('当前格式仅统计关联衍生任务的交付；普通图片交付不在此格式范围。', 'This format includes only deliveries linked to derivative jobs; ordinary image delivery is outside this format scope.')}` : ''}
               </AdminHelpTip>
             </span>
           </h2>
-          {targetFormat ? <p className="mt-1 text-xs text-slate-500">{c('当前格式仅统计关联衍生任务的交付；普通图片交付不在此格式范围。', 'This format includes only deliveries linked to derivative jobs; ordinary image delivery is outside this format scope.')}</p> : null}
           {data.deliveriesByOperation.length ? <div className="mt-2 overflow-x-auto">
             <table data-ui="media-delivery-comparison" className="w-auto text-left text-xs [&_th]:py-2 [&_th]:pr-6 [&_td]:py-2 [&_td]:pr-6 [&_th:not(:first-child)]:text-right [&_td]:text-right">
               <thead className="border-b border-slate-200 dark:border-slate-800"><tr><th scope="col">{c('操作', 'Operation')}</th><th scope="col">{c('已开始', 'Started')}</th><th scope="col">{c('流完成', 'Stream complete')}</th><th scope="col">{c('收件验证', 'Receipt verified')}</th></tr></thead>

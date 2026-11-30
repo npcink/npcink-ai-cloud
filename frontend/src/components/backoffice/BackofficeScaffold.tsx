@@ -75,6 +75,11 @@ type BackofficePageHeaderProps = Pick<
   /** Dynamic scope and freshness are always visible, in either density. */
   scope?: React.ReactNode;
   freshness?: React.ReactNode;
+  /** Title-adjacent caveat / 口径 / boundary hint; not a second visible description. */
+  titleHint?: string;
+  titleHintDataUi?: string;
+  /** Optional data-ui on the description hint when descriptionDisplay is "hint". */
+  hintDataUi?: string;
   /** Optional cluster rendered under the header summary (filters, meta, etc.). */
   children?: React.ReactNode;
 };
@@ -257,6 +262,9 @@ export function BackofficePageHeader({
   toolbarControls,
   scope,
   freshness,
+  titleHint,
+  titleHintDataUi,
+  hintDataUi,
   children,
 }: BackofficePageHeaderProps & { density?: 'default' | 'compact' }) {
   const hasSummary = summaryItems.length > 0 || Boolean(summaryAside);
@@ -269,6 +277,11 @@ export function BackofficePageHeader({
     >
       {freshness}
     </div>
+  ) : null;
+  const titleHintControl = titleHint ? (
+    <span data-ui={titleHintDataUi}>
+      <BackofficeInfoHint detail={titleHint} />
+    </span>
   ) : null;
   const headerCluster = children ? (
     <div data-ui="backoffice-page-header-cluster" className="space-y-1">
@@ -283,9 +296,10 @@ export function BackofficePageHeader({
           <div className={packFreshnessByTitle ? 'flex min-w-0 flex-col gap-0.5' : 'contents'}>
             <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title-compact)]">{title}</h1>
+              {titleHintControl}
               {description ? descriptionDisplay === 'visible'
                 ? <span className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{description}</span>
-                : <BackofficeInfoHint detail={description} />
+                : <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span>
                 : null}
             </div>
             {packFreshnessByTitle ? freshnessMeta : null}
@@ -323,7 +337,8 @@ export function BackofficePageHeader({
           <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
             {title}
           </h1>
-          {description && descriptionDisplay !== 'visible' ? <BackofficeInfoHint detail={description} /> : null}
+          {titleHintControl}
+          {description && descriptionDisplay !== 'visible' ? <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>

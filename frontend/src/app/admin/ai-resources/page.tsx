@@ -1579,9 +1579,10 @@ function AiResourcesContent() {
   return (
     <BackofficePageStack>
       <BackofficePageHeader
-        scope={t('admin.hierarchy.supplier_scope')}
         title={aiText('title', 'Model suppliers')}
         description={aiText('description', 'Manage Cloud runtime model-provider connections and model visibility. Search, image, and vector services use their dedicated fixed-configuration pages.')}
+        titleHint={t('admin.hierarchy.supplier_scope')}
+        titleHintDataUi="supplier-scope-hint"
         primaryAction={(
           <button type="button" className="btn btn-primary justify-center" disabled={directoryStale || isSavingConnection} onClick={openNewProviderConnection}>
             {aiText('action_add_model_supplier', 'Add model supplier')}

@@ -177,11 +177,15 @@ export function AdminAuditWorkspace() {
         density="compact" descriptionDisplay="hint"
         freshness={data ? `${t('admin.audit_workspace.generated_at')}: ${formatDate(generatedAt) || notAvailable}` : undefined}
         title={t('admin.audit_workspace.title', {}, 'Audit evidence')}
-        description={t(
+        description={`${t(
           'admin.audit_workspace.description',
           {},
           'Find one service-plane operation, then inspect its bounded metadata without opening the raw API.'
-        )}
+        )} ${t(
+          'admin.audit_workspace.boundary',
+          {},
+          'Read-only Cloud service evidence. WordPress approval, final audit truth, and writes remain local.'
+        )}`}
         summaryItems={[
           {
             label: t('admin.audit_workspace.visible', {}, 'Visible records'),
@@ -204,11 +208,6 @@ export function AdminAuditWorkspace() {
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
           />
-        )}
-        scope={t(
-          'admin.audit_workspace.boundary',
-          {},
-          'Read-only Cloud service evidence. WordPress approval, final audit truth, and writes remain local.'
         )}
       />
 

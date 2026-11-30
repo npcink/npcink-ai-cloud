@@ -432,6 +432,13 @@ export function SupportRequestsWorkspace() {
         title={selectedRequest?.title || t('admin.support_requests_inspector_title', {}, 'Current ticket')}
         titleId="support-request-drawer-title"
         eyebrow={t('admin.support_requests_inspector_eyebrow', {}, 'Inspector')}
+        headerAccessory={(
+          <span data-ui="support-inspector-boundary-hint">
+            <AdminHelpTip label={t('admin.support_requests_inspector_boundary', {}, 'The queue updates Cloud support status and internal notes only. Public replies, attachments, and the full timeline stay in ticket detail; no WordPress write is created.')}>
+              {t('admin.support_requests_inspector_boundary', {}, 'The queue updates Cloud support status and internal notes only. Public replies, attachments, and the full timeline stay in ticket detail; no WordPress write is created.')}
+            </AdminHelpTip>
+          </span>
+        )}
         closeLabel={t('admin.support_requests_close_inspector', {}, 'Close ticket inspector')}
         onClose={closeInspector}
         returnFocusRef={inspectorTriggerRef}
@@ -479,7 +486,6 @@ export function SupportRequestsWorkspace() {
               <h3 id="support-request-internal-handling-title" className="text-sm font-semibold text-slate-950 dark:text-white">{t('admin.support_requests_internal_handling_title', {}, 'Internal handling')}</h3>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600 dark:text-slate-300">{selectedRequest.admin_note || t('admin.support_requests_no_internal_note', {}, 'No internal handling note yet.')}</p>
             </section>
-            <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">{t('admin.support_requests_inspector_boundary', {}, 'The queue updates Cloud support status and internal notes only. Public replies, attachments, and the full timeline stay in ticket detail; no WordPress write is created.')}</p>
           </div>
         ) : null}
       </AdminContextDrawer>

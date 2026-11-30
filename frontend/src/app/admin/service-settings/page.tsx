@@ -15,6 +15,7 @@ import {
 import { AdminCredentialField } from '@/components/admin/AdminCredentialField';
 import { AdminSettingsWorkbench } from '@/components/admin/AdminSettingsWorkbench';
 import { AdminSettingsDisclosure } from '@/components/admin/AdminSettingsDisclosure';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
@@ -1894,10 +1895,20 @@ export default function AdminServiceSettingsPage() {
               ) : null}
               <section data-ui="provider-budget-runtime-state" className="grid gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{t('admin.service_settings.provider_budget_runtime_title', {}, 'Current budget occupancy')}</h3>
+                  <h3 className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white">
+                    {t('admin.service_settings.provider_budget_runtime_title', {}, 'Current budget occupancy')}
+                    <span data-ui="provider-budget-runtime-hint">
+                      <AdminHelpTip label={[
+                        t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.'),
+                        data?.settings.provider_budget.runtime?.items?.length ? '' : t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.'),
+                      ].filter(Boolean).join(' ')}>
+                        {t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.')}
+                        {data?.settings.provider_budget.runtime?.items?.length ? '' : ` ${t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.')}`}
+                      </AdminHelpTip>
+                    </span>
+                  </h3>
                   <span className={`text-xs font-medium ${providerBudgetRuntimeUnavailable || providerBudgetRuntimeTone(data?.settings.provider_budget.runtime?.status) === 'attention' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{providerBudgetRuntimeUnavailable ? t('admin.service_settings.awaiting_read', {}, 'Awaiting confirmation') : providerBudgetRuntimeStatus(data?.settings.provider_budget.runtime?.status || 'disabled', t)}</span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.')}</p>
                 {data?.settings.provider_budget.runtime?.missing_provider_ids?.length ? (
                   <p className="text-sm text-amber-700 dark:text-amber-300">
                     {t('admin.service_settings.provider_budget_missing_detail', { ids: data.settings.provider_budget.runtime.missing_provider_ids.join(', ') }, '以下启用连接还没有预算：{{ids}}')}
@@ -1929,7 +1940,7 @@ export default function AdminServiceSettingsPage() {
                     </table>
                   </div>
                 ) : providerBudgetRuntimeUnavailable ? null : (
-                  <p className="text-sm text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.')}</p>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_empty_short', {}, 'No current-period budget counters.')}</p>
                 )}
               </section>
 

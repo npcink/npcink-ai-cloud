@@ -90,8 +90,18 @@ assert.match(
 
 assert.match(
   pluginSource,
-  /data-ui="plugin-obs-header-disclaimer"[\s\S]*admin\.plugin_obs_no_errors/,
-  'the unique no-errors caveat remains once as header meta'
+  /admin\.plugin_obs_intro'\)\}\$\{data && data\.totals\.eventsTotal !== 0 && data\.totals\.errorTotal === 0 \? ` \$\{t\('admin\.plugin_obs_no_errors'\)\}/,
+  'the no-errors caveat is folded into the page-title hint'
+);
+assert.match(
+  pluginSource,
+  /data-ui="plugin-obs-header-disclaimer"[\s\S]*admin\.plugin_obs_has_errors/,
+  'the has-errors next-step may remain visible in the header cluster'
+);
+assert.doesNotMatch(
+  pluginSource,
+  /data-ui="plugin-obs-header-disclaimer"[\s\S]{0,400}admin\.plugin_obs_no_errors/,
+  'the no-errors caveat must not remain the visible header disclaimer'
 );
 assert.match(
   pluginSource,

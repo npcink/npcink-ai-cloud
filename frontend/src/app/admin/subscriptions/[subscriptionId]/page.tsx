@@ -28,6 +28,7 @@ import { AdminRouteSkeleton } from '@/components/admin/AdminRouteSkeleton';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { formatAdminCurrency } from '@/lib/currency';
 import {
   ADMIN_QUEUE_PATHNAMES,
@@ -260,8 +261,18 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
     : needsCustomerCoverage
     ? nextStepCopy
     : hasSnapshotFollowUp
-      ? t('admin.subscription_detail.current_conclusion_snapshot', {}, 'Refresh usage statistics. This status alone does not mean payment failure or blocked Cloud access.')
+      ? t('admin.subscription_detail.current_conclusion_snapshot_next', {}, 'Refresh usage statistics.')
       : nextStepCopy;
+  const conclusionHint = [
+    t('admin.subscription_detail.period_boundary', {}, 'Period end is not payment evidence.'),
+    normalized.planId === 'free' ? t('admin.subscription_detail.free_record', {}, 'Free also has a subscription record.') : '',
+    normalized.relatedSites.some(site => site.status === 'removed')
+      ? t('admin.subscription_detail.removed_history', {}, 'Removed sites remain in history and do not require current statistics maintenance.')
+      : '',
+    hasSnapshotFollowUp
+      ? t('admin.subscription_detail.current_conclusion_snapshot_caveat', {}, 'This status alone does not mean payment failure or blocked Cloud access.')
+      : '',
+  ].filter(Boolean).join(' ');
   const accountCoverageHref = normalized.accountId
     ? `/admin/accounts/${encodeURIComponent(normalized.accountId)}#coverage-actions` : '';
   const siteCollectionUnavailable = siteIssues.some(issue => issue.index === null);
@@ -348,14 +359,18 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
         onRetry={snapshotAwaitingRead ? undefined : () => void reloadDetail().catch(() => {})}
       /> : null}
       <BackofficeSectionPanel>
-        <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.subscription_detail.period_boundary', {}, 'Period end is not payment evidence.')}{normalized.planId === 'free' ? ` ${t('admin.subscription_detail.free_record', {}, 'Free also has a subscription record.')}` : ''}{normalized.relatedSites.some(site => site.status === 'removed') ? ` ${t('admin.subscription_detail.removed_history', {}, 'Removed sites remain in history and do not require current statistics maintenance.')}` : ''}</p>
-        <section className="mt-2 grid items-start gap-4 min-[850px]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
+        <section className="grid items-start gap-4 min-[850px]:grid-cols-[minmax(0,0.8fr)_minmax(0,1.2fr)]">
           <div className="flex min-w-0 flex-col gap-3">
             <div>
             <p className="admin-section-kicker text-slate-500 dark:text-slate-400">
               {t('admin.subscription_detail.current_follow_up', {}, 'Current conclusion')}
             </p>
-            <h2 className="mt-1 text-base font-semibold text-slate-950 dark:text-white">{conclusionTitle}</h2>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <h2 className="text-base font-semibold text-slate-950 dark:text-white">{conclusionTitle}</h2>
+              <span data-ui="subscription-conclusion-hint">
+                <AdminHelpTip label={conclusionHint}>{conclusionHint}</AdminHelpTip>
+              </span>
+            </div>
               <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{conclusionDescription}</p>
             </div>
             {!canJudge && !siteIssues.length && !error ? <button type="button" className="btn btn-secondary btn-sm" disabled={isLoading || isSnapshotRefreshSaving}

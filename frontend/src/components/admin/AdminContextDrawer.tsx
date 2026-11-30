@@ -14,6 +14,7 @@ type AdminContextDrawerProps = {
   onClose: () => void;
   children: ReactNode;
   footer?: ReactNode;
+  headerAccessory?: ReactNode;
   returnFocusRef?: RefObject<HTMLElement | null>;
 };
 
@@ -26,6 +27,7 @@ export function AdminContextDrawer({
   onClose,
   children,
   footer,
+  headerAccessory,
   returnFocusRef,
 }: AdminContextDrawerProps) {
   const closeWithFocusReturn = useCallback(() => {
@@ -61,9 +63,12 @@ export function AdminContextDrawer({
                 {eyebrow}
               </p>
             ) : null}
-            <h2 id={titleId} className={`${eyebrow ? 'mt-2' : ''} truncate text-xl font-semibold text-slate-950 dark:text-white`}>
-              {title}
-            </h2>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <h2 id={titleId} className={`${eyebrow ? 'mt-2' : ''} truncate text-xl font-semibold text-slate-950 dark:text-white`}>
+                {title}
+              </h2>
+              {headerAccessory}
+            </div>
           </div>
           <button
             type="button"

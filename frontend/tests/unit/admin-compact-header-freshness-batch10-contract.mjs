@@ -139,8 +139,8 @@ assert.match(
 );
 assert.match(
   pluginSource,
-  /<\/div>\s*\{data \? \(\s*<p data-ui="plugin-obs-header-disclaimer"[\s\S]*?<\/p>\s*\) : null\}\s*<\/BackofficePageHeader>/,
-  'plugin filters and disclaimer close inside the header, not as later stack siblings'
+  /data && \(data\.totals\.eventsTotal === 0 \|\| data\.totals\.errorTotal > 0\) \? \([\s\S]*data-ui="plugin-obs-header-disclaimer"[\s\S]*?<\/p>\s*\) : null\}\s*<\/BackofficePageHeader>/,
+  'plugin filters and the remaining visible next-step disclaimer close inside the header, not as later stack siblings'
 );
 assert.match(
   pluginSource,

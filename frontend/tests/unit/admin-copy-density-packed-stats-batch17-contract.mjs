@@ -142,8 +142,18 @@ assert.match(
 // 2) Media 口径/WordPress is a hint; pause/scope still present once; table unstretched.
 assert.match(
   mediaSource,
-  /data-ui="media-history-scope"[\s\S]{0,200}图片衍生处理为只读历史；新衍生及优化任务已暂停/,
-  'media pause/scope line remains present once'
+  /hintDataUi="media-history-scope"/,
+  'media pause/scope line is attached to the page-title hint'
+);
+assert.match(
+  mediaSource,
+  /图片衍生处理为只读历史；新衍生及优化任务已暂停/,
+  'media pause/scope meaning remains present once'
+);
+assert.doesNotMatch(
+  mediaSource,
+  /<p data-ui="media-history-scope"/,
+  'media pause/scope must not remain an always-visible paragraph'
 );
 assert.match(
   mediaSource,

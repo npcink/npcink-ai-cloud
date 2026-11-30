@@ -886,9 +886,24 @@ function SubscriptionsContent() {
           closeLabel={t('common.close', {}, 'Close')}
           onClose={() => updateQueueUrl({ focus: null })}
           headerAccessory={selectedSubscription ? (
-            <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(selectedSubscription.operator_risk.level))}>
-              {t(`admin.subscriptions.risk_${selectedSubscription.operator_risk.level}`, undefined, selectedSubscription.operator_risk.level)}
-            </span>
+            <>
+              <span data-ui="subscription-inspector-boundary-hint">
+                <AdminHelpTip label={t(
+                  'admin.subscriptions.inspector_boundary',
+                  {},
+                  'This inspector opens existing subscription, customer, and site evidence only. It does not create checkout, payment, entitlement, or WordPress write controls.'
+                )}>
+                  {t(
+                    'admin.subscriptions.inspector_boundary',
+                    {},
+                    'This inspector opens existing subscription, customer, and site evidence only. It does not create checkout, payment, entitlement, or WordPress write controls.'
+                  )}
+                </AdminHelpTip>
+              </span>
+              <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(selectedSubscription.operator_risk.level))}>
+                {t(`admin.subscriptions.risk_${selectedSubscription.operator_risk.level}`, undefined, selectedSubscription.operator_risk.level)}
+              </span>
+            </>
           ) : null}
           footer={selectedSubscription ? (
             <div className="flex items-center justify-between gap-3">
@@ -984,13 +999,6 @@ function SubscriptionsContent() {
                   </details>
                 ) : null}
 
-                <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-                  {t(
-                    'admin.subscriptions.inspector_boundary',
-                    {},
-                    'This inspector opens existing subscription, customer, and site evidence only. It does not create checkout, payment, entitlement, or WordPress write controls.'
-                  )}
-                </p>
               </div>
           ) : null}
         </AdminInspectorDrawer>

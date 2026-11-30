@@ -1659,8 +1659,12 @@ function AccountDetailContent() {
                 <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.current_coverage_title', undefined, 'Current coverage')}
                 </p>
-                <p className="admin-section-title mt-1 text-gray-950 dark:text-white">{postureTitle}</p>
-                <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{nextStepDescription}</p>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="admin-section-title mt-1 text-gray-950 dark:text-white">{postureTitle}</p>
+                  <span data-ui="account-commercial-posture-hint">
+                    <AdminHelpTip label={nextStepDescription}>{nextStepDescription}</AdminHelpTip>
+                  </span>
+                </div>
               </BackofficeSectionHeader>
             </div>
             <dl className="grid divide-y divide-slate-200 text-sm dark:divide-slate-800 sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-5">
