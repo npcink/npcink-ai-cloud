@@ -130,7 +130,8 @@ assert.match(
   'package and Agency operations title uses the 16px section token'
 );
 
-assert.match(loginSource, /text-3xl/, 'login page title stays parked at text-3xl');
+assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
+assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 assert.match(
   drawerSource,
   /className=\{`\$\{eyebrow \? 'mt-2' : ''\} truncate text-xl font-semibold/,

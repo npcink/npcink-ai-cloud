@@ -575,7 +575,7 @@ function PlansContent() {
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2">
-                            <span className={cn('inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[0.68rem] font-semibold', catalogStateToneClassName(state))}>
+                            <span className={cn('inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] font-semibold', catalogStateToneClassName(state))}>
                               {t(`admin.plans.state_${state}`, {}, state)}
                             </span>
                           </div>
@@ -611,7 +611,7 @@ function PlansContent() {
                           {formatInteger(latestMetadataValue(latestVersion, sourceTier.monthly_included_points, 'monthly_included_points'))}
                         </td>
                         <td className="px-3 py-2.5">
-                          <p className="flex flex-wrap gap-x-3 gap-y-1 text-[0.68rem] text-slate-600 dark:text-slate-300">
+                          <p className="flex flex-wrap gap-x-3 gap-y-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-600 dark:text-slate-300">
                             <span className="whitespace-nowrap">{t('admin.site_limit', {}, 'Sites')} <strong className="text-slate-950 dark:text-white">{formatInteger(latestMetadataValue(latestVersion, sourceTier.site_limit, 'site_limit'))}</strong></span>
                             <span className="whitespace-nowrap">{t('admin.concurrency', {}, 'Concurrency')} <strong className="text-slate-950 dark:text-white">{formatInteger(numericValue(concurrency.max_active_runs))}</strong></span>
                             <span className="whitespace-nowrap">{t('admin.batch_ceiling', {}, 'Batch')} <strong className="text-slate-950 dark:text-white">{formatInteger(latestMetadataValue(latestVersion, sourceTier.max_batch_items, 'max_batch_items'))}</strong></span>
@@ -873,7 +873,7 @@ function PlansContent() {
 function MetricInline({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-2xl border border-slate-200/80 px-3 py-2 dark:border-slate-800">
-      <p className="text-[0.65rem] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">{label}</p>
+      <p className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{label}</p>
       <p className="mt-1 text-sm font-semibold text-slate-950 dark:text-white">{value}</p>
     </div>
   );

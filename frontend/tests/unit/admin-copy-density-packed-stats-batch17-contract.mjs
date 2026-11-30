@@ -252,7 +252,8 @@ assert.match(accountStats[0], /flex flex-wrap items-start gap-x-6/, 'account ove
 assert.doesNotMatch(accountStats[0], /md:grid-cols-3|justify-between|grid-cols-\[|1fr/, 'account overview stats must not use a mid-gap 1fr / justify-between / 3-col split');
 
 // MUST NOTs
-assert.match(loginSource, /text-3xl/, 'login page title stays parked at text-3xl');
+assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
+assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 assert.match(
   supportSource,
   /view-pill|data-ui="support-view"|admin.support_requests_view/,

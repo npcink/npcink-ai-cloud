@@ -193,7 +193,8 @@ assert.match(
   'inspector title uses the shared human error label'
 );
 
-assert.match(loginSource, /text-3xl/, 'login page title stays parked at text-3xl');
+assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
+assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 assert.match(
   supportSource,
   /view-pill|data-ui="support-view"|admin.support_requests_view/,

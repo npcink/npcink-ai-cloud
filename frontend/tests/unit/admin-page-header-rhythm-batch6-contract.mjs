@@ -116,6 +116,7 @@ assert.match(
   /<BackofficeConfigurationHeader/,
   'runtime profiles still uses the shared configuration header'
 );
-assert.match(loginSource, /text-3xl/, 'login page title stays parked at text-3xl');
+assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
+assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 
 console.log('admin page-header rhythm batch 6 contract passed');

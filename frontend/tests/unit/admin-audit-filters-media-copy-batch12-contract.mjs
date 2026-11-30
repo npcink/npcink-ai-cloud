@@ -156,7 +156,8 @@ assert.match(
   /data-ui="plugin-obs-header-filters"[\s\S]*inline-flex items-center gap-2 text-sm/,
   'plugin batch 11 inline filter labels stay in place'
 );
-assert.match(loginSource, /text-3xl/, 'login page title stays parked at text-3xl');
+assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
+assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 assert.match(
   subscriptionDetailSource,
   /admin\.subscription_detail\.snapshot_refresh_action/,

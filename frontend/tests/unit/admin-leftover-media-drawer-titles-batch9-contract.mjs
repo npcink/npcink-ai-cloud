@@ -127,7 +127,8 @@ assert.match(
   'plugin reminders drawer still uses the shared inspector drawer title'
 );
 
-assert.match(loginSource, /text-3xl/, 'login page title stays parked at text-3xl');
+assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
+assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 assert.match(
   siteSource,
   /uppercase tracking-\[0\.14em\]/,

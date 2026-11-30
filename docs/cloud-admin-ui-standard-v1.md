@@ -881,6 +881,22 @@ back prior batches. The same MUST NOT rules continue to apply.
 - On site detail, the “订阅情况 / 覆盖状态 / 费用” / “Subscription / Coverage / Spend” items must not use `md:grid-cols-3`, `justify-between`, or a `1fr` split that leaves a mid gap. Pack them as an adjacent `flex-wrap` cluster that can wrap naturally. Keep “打开覆盖” / Open coverage and the cooldown actions (“恢复默认期限”, “立即允许”, “保存解锁时间”, and their English equivalents) visible.
 - On the account overview, fold the paragraph that repeats the coverage title and the “go look at other tabs” line into a title-adjacent hint; do not delete the meaning. Pack the three stats (客户访问状态 / 套餐 / 覆盖状态, or Customer access status / Package / Coverage) as a compact adjacent `flex-wrap` cluster, not a stretched mid-gap row.
 
+### 2.20 Login Title and Plan Badge Type Scale (operator-authorized 2026-11-30)
+
+This section brings two previously parked typography leftovers onto the
+existing admin type scale. It does not roll back prior typography, header,
+copy-density, or packed-cluster rules. Do not change “清除筛选” as a text
+link, Support Apply / Inspect / view-pill, audit “应用筛选”, or the retired
+`admin.commercial_freeze_hint` contract. Do not sweep the remaining parked
+items: the subscription-detail “刷新本期账单统计” primary CTA, table-frame
+chrome, site-compliance “设置目录”, audit mono IDs, the parked Agent-feedback
+MetricStrip typography, inspector-drawer eyebrow and drawer title weight,
+vector 18px KPI figures, accounts/subscriptions freshness under the table,
+or raw site IDs. Do not stretch other blocks just to fill leftover width.
+
+- The login title (`h1#admin-login-title` on `frontend/src/app/admin/login/page.tsx`) must not keep `text-3xl` (~30px) or a marketing-weight look. Use the same token as configuration / default admin page titles: `--admin-font-title` (1.375rem / 22px) at semibold (`font-semibold` or `--admin-font-title-weight`). `tracking-tight` may stay if default page titles already use it. Leave the subtitle, body, and button unchanged unless a leftover class on the title itself is part of the same alignment.
+- On the plans catalog, status pills such as “已就绪” must not keep `text-[0.68rem]`. Size them at 12px to match other admin badges, preferring `--admin-font-meta` and `--admin-font-meta-leading` (0.75rem / 1.25rem, i.e. 12px / leading-5). The “站点上限 / 并发上限 / 批处理上限” / “Sites / Concurrency / Batch” limits row must also move to 12px and must not keep `text-[0.68rem]`. `MetricInline` labels must drop `text-[0.65rem] uppercase tracking-[0.18em]` and use 12px / leading-5, with no wide tracking and no forced uppercase. `MetricInline` values stay `text-sm font-semibold`.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in
