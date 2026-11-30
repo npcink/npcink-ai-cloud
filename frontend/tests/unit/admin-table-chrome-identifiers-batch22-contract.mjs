@@ -78,6 +78,8 @@ assert.match(accountDetail, /scope=\{account\.primary_identity\?\.email \? <span
 
 assert.match(payments, /reveal="hint"[\s\S]*admin\.payments\.order_id[\s\S]*order\.order_id/, 'payment order ids under the title must be a hint');
 assert.match(payments, /data-ui="order-evidence"[\s\S]*admin\.payments\.order_id[\s\S]*order\.order_id/, 'voucher disclosure must label the pay_ id once as Order ID');
+assert.match(payments, /external_order_no && order\.external_order_no !== order\.order_id/, 'voucher disclosure must not repeat the same pay_ id as a second channel number');
+
 assert.doesNotMatch(payments, /<p className="break-words font-medium">\{order\.subject\}<\/p>\s*<BackofficeIdentifier value=\{order\.order_id\} \/>/, 'payment rows must not show a raw pay_ id under the title');
 assert.doesNotMatch(payments, /<summary[\s\S]*order_evidence[\s\S]*<p className="mt-1 break-all">\{order\.order_id\}<\/p>/, 'voucher disclosure must not repeat an unlabeled pay_ id');
 

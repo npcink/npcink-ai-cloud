@@ -148,7 +148,7 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
                     <details className="mt-2 text-xs" data-ui="order-evidence">
                       <summary className="cursor-pointer">{t('admin.payments.order_evidence')}</summary>
                       <p className="mt-1 break-all">{t('admin.payments.order_id', {}, 'Order ID')}：{order.order_id}</p>
-                      {order.external_order_no ? <p className="break-all">{t('admin.payments.alipay_order')}：{order.external_order_no}</p> : null}
+                      {order.external_order_no && order.external_order_no !== order.order_id ? <p className="break-all">{t('admin.payments.alipay_order')}：{order.external_order_no}</p> : null}
                       <p>{t('admin.payments.deadline')}：{order.refund_window_end_at ? formatDate(order.refund_window_end_at) : t('admin.payments.not_recorded')}</p>
                     </details>
                   </td>
