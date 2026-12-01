@@ -48,8 +48,8 @@ assert.match(
 
 assert.match(
   pageSource,
-  /data-ui="media-recognition-policy"[\s\S]*setMediaRecognitionExpanded\(true\)[\s\S]*<AdminDataTableFrame[\s\S]*directory_title/,
-  'the media policy summary must sit in a compact bar above the hosted profile directory with a nearby configure action'
+  /<AdminDataTableFrame[\s\S]*directory_title[\s\S]*<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"[\s\S]*setMediaRecognitionExpanded\(true\)/,
+  'the media policy summary must sit in a compact bar below the hosted profile directory with a nearby configure action'
 );
 assert.doesNotMatch(
   pageSource.match(/<BackofficeConfigurationHeader[\s\S]*?\n      \/>/)?.[0] ?? '',
@@ -57,7 +57,7 @@ assert.doesNotMatch(
   'the media policy summary must not remain in the page-header aside'
 );
 assert.doesNotMatch(
-  (pageSource.split('data-ui="media-recognition-policy"')[1] || '').split('<AdminDataTableFrame')[0],
+  (pageSource.split('data-ui="media-recognition-policy"')[1] || '').slice(0, 4000),
   /mediaRecognitionPrimary|media_recognition_model_short/,
   'the compact policy summary must not duplicate model names from the usage directory and policy editor'
 );

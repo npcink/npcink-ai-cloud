@@ -1284,29 +1284,6 @@ export default function RuntimeProfilesPage() {
 
       {data ? (
         <div className="min-w-0">
-          <div data-ui="media-recognition-policy" className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-              <div className="flex shrink-0 items-center gap-1.5 text-[length:var(--admin-font-body)] text-slate-800 dark:text-slate-200">
-                <span className="font-semibold">{copy('media_recognition_title', 'Site media recognition')}</span>
-                <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
-                <BackofficeStatusBadge label={mediaRecognitionStatusLabel} status={mediaRecognitionStatusTone} />
-              </div>
-              <dl className="min-w-0 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">
-                <div>
-                  <dt className="sr-only">{copy('media_recognition_window_short', 'Window')}</dt>
-                  <dt className="sr-only">{copy('media_recognition_daily_limit_short', 'Daily limit')}</dt>
-                  <dd>
-                    {mediaRecognitionLoaded
-                      ? `${savedMediaRecognitionPolicy.window_start}-${savedMediaRecognitionPolicy.window_end} · ${savedMediaRecognitionPolicy.timezone} · ${copy('media_recognition_daily_limit_summary', '{{count}} images/day', { count: savedMediaRecognitionPolicy.daily_limit })}`
-                      : '—'}
-                  </dd>
-                </div>
-              </dl>
-              <button type="button" className="shrink-0 text-[length:var(--admin-font-body)] font-medium text-blue-700 hover:underline dark:text-blue-300" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => setMediaRecognitionExpanded(true)}>{copy('action_configure', 'Configure')}</button>
-            </div>
-            {mediaRecognitionDirty ? <p role="status" className="mt-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-amber-800 dark:text-amber-200">{copy('media_recognition_draft_summary', 'Saved settings shown. Your unsaved draft is retained in Configure.')}</p> : null}
-            {!mediaRecognitionExpanded ? mediaRecognitionFeedback : null}
-          </div>
         <AdminDataTableFrame
           title={copy('directory_title', 'Hosted profile directory')}
           resultLabel={copy('usage_count', '{{count}} usages', { count: String(drafts.length) })}
@@ -1344,6 +1321,29 @@ export default function RuntimeProfilesPage() {
           </table>
           )}
         </AdminDataTableFrame>
+          <div data-ui="media-recognition-policy" className="mt-2 min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <div className="flex shrink-0 items-center gap-1.5 text-[length:var(--admin-font-body)] text-slate-800 dark:text-slate-200">
+                <span className="font-semibold">{copy('media_recognition_title', 'Site media recognition')}</span>
+                <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
+                <BackofficeStatusBadge label={mediaRecognitionStatusLabel} status={mediaRecognitionStatusTone} />
+              </div>
+              <dl className="min-w-0 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">
+                <div>
+                  <dt className="sr-only">{copy('media_recognition_window_short', 'Window')}</dt>
+                  <dt className="sr-only">{copy('media_recognition_daily_limit_short', 'Daily limit')}</dt>
+                  <dd>
+                    {mediaRecognitionLoaded
+                      ? `${savedMediaRecognitionPolicy.window_start}-${savedMediaRecognitionPolicy.window_end} · ${savedMediaRecognitionPolicy.timezone} · ${copy('media_recognition_daily_limit_summary', '{{count}} images/day', { count: savedMediaRecognitionPolicy.daily_limit })}`
+                      : '—'}
+                  </dd>
+                </div>
+              </dl>
+              <button type="button" className="shrink-0 text-[length:var(--admin-font-body)] font-medium text-blue-700 hover:underline dark:text-blue-300" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => setMediaRecognitionExpanded(true)}>{copy('action_configure', 'Configure')}</button>
+            </div>
+            {mediaRecognitionDirty ? <p role="status" className="mt-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-amber-800 dark:text-amber-200">{copy('media_recognition_draft_summary', 'Saved settings shown. Your unsaved draft is retained in Configure.')}</p> : null}
+            {!mediaRecognitionExpanded ? mediaRecognitionFeedback : null}
+          </div>
         </div>
       ) : null}
 

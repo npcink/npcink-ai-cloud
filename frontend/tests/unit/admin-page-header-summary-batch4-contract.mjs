@@ -94,16 +94,16 @@ assert.doesNotMatch(
 );
 assert.match(
   runtimeProfilesSource,
-  /data-ui="media-recognition-policy"[\s\S]*directory_title|[\s\S]*data-ui="media-recognition-policy"[\s\S]*<AdminDataTableFrame/,
-  'site media recognition stays marked above the hosted profile directory'
+  /<AdminDataTableFrame[\s\S]*directory_title[\s\S]*<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"/,
+  'site media recognition stays marked below the hosted profile directory'
 );
 assert.doesNotMatch(
   runtimeProfilesSource,
-  /data-ui="media-recognition-policy"[\s\S]*<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"/,
-  'site media recognition must not be duplicated after the directory frame'
+  /data-ui="media-recognition-policy"[\s\S]*<AdminDataTableFrame/,
+  'site media recognition must not remain above the directory frame'
 );
 assert.doesNotMatch(
-  runtimeProfilesSource.split('data-ui="media-recognition-policy"')[1]?.split('<AdminDataTableFrame')[0] ?? '',
+  (runtimeProfilesSource.split('data-ui="media-recognition-policy"')[1] || '').slice(0, 4000),
   /<details/,
   'site media recognition must not be hidden in a disclosure'
 );
@@ -113,7 +113,7 @@ assert.doesNotMatch(
   'site media recognition must not be wrapped in a disclosure'
 );
 assert.doesNotMatch(
-  runtimeProfilesSource.split('data-ui="media-recognition-policy"')[1]?.split('<AdminDataTableFrame')[0] ?? '',
+  (runtimeProfilesSource.split('data-ui="media-recognition-policy"')[1] || '').slice(0, 4000),
   /xl:justify-end|xl:text-right|justify-between/,
   'runtime profiles must not stretch the media-recognition bar or strand Configure'
 );
