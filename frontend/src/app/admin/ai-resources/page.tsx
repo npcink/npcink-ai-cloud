@@ -1593,13 +1593,11 @@ function AiResourcesContent() {
             label: aiText('overview_configured_suppliers', 'Configured'),
             value: directoryStale ? '—' : readyModelSupplierCount,
           },
-          {
+          ...((directoryStale || attentionSupplierCount > 0) ? [{
             label: aiText('overview_attention_suppliers', 'Needs attention'),
             value: directoryStale ? '—' : attentionSupplierCount,
-            toneClassName: directoryStale ? 'text-slate-500 dark:text-slate-400' : attentionSupplierCount > 0
-              ? 'text-amber-600 dark:text-amber-400'
-              : 'text-emerald-600 dark:text-emerald-400',
-          },
+            toneClassName: directoryStale ? 'text-slate-500 dark:text-slate-400' : 'text-amber-600 dark:text-amber-400',
+          }] : []),
           {
             label: aiText('overview_supplier_total', 'Total suppliers'),
             value: directoryStale ? '—' : modelSupplierCount,

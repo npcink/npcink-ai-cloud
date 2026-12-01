@@ -504,7 +504,7 @@ function PlansContent() {
         )}
         summaryItems={[
           { label: t('admin.managed_packages', {}, 'Managed packages'), value: formatInteger(tierTemplates.length) },
-          { label: t('admin.plans.needs_attention_metric', {}, 'Needs attention'), value: formatInteger(missingShellCount), toneClassName: missingShellCount ? 'text-rose-600 dark:text-rose-300' : undefined },
+          ...(missingShellCount > 0 ? [{ label: t('admin.plans.needs_attention_metric', {}, 'Needs attention'), value: formatInteger(missingShellCount), toneClassName: 'text-rose-600 dark:text-rose-300' }] : []),
           { label: t('admin.active_subscriptions'), value: formatInteger(activeSubscriptions) },
           { label: t('common.updated_at', {}, 'Updated'), value: loadedAt ? formatDate(loadedAt.toISOString()) : t('common.unknown', {}, 'Unknown') },
         ]}

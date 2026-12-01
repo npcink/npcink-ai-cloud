@@ -254,9 +254,9 @@ export function SupportRequestsWorkspace() {
           />
         )}
         summaryItems={[
-          { label: t('admin.support_requests_waiting_for_operator', {}, 'Waiting for support'), value: formatInteger(waitingForOperatorCount), toneClassName: waitingForOperatorCount ? 'text-amber-600 dark:text-amber-300' : undefined },
-          { label: t('admin.support_requests_overdue', {}, 'Overdue'), value: formatInteger(overdueCount), toneClassName: overdueCount ? 'text-rose-600 dark:text-rose-300' : undefined },
-          { label: t('admin.support_requests_waiting_for_customer', {}, 'Waiting for customer'), value: formatInteger(waitingForCustomerCount) },
+          ...(waitingForOperatorCount > 0 ? [{ label: t('admin.support_requests_waiting_for_operator', {}, 'Waiting for support'), value: formatInteger(waitingForOperatorCount), toneClassName: 'text-amber-600 dark:text-amber-300' }] : []),
+          ...(overdueCount > 0 ? [{ label: t('admin.support_requests_overdue', {}, 'Overdue'), value: formatInteger(overdueCount), toneClassName: 'text-rose-600 dark:text-rose-300' }] : []),
+          ...(waitingForCustomerCount > 0 ? [{ label: t('admin.support_requests_waiting_for_customer', {}, 'Waiting for customer'), value: formatInteger(waitingForCustomerCount) }] : []),
           { label: t('admin.support_requests_total', {}, 'Filtered total'), value: formatInteger(total) },
           { label: t('common.updated_at', {}, 'Updated'), value: loadedAt ? formatDate(loadedAt.toISOString()) : t('common.unknown', {}, 'Unknown') },
         ]}

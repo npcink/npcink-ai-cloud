@@ -492,16 +492,16 @@ function SubscriptionsContent() {
           />
         )}
         summaryItems={[
-          {
+          ...(summary.critical > 0 ? [{
             label: t('admin.subscriptions.summary_critical_metric', {}, 'Critical'),
             value: formatInteger(summary.critical),
-            toneClassName: summary.critical > 0 ? 'text-rose-600 dark:text-rose-300' : undefined,
-          },
-          {
+            toneClassName: 'text-rose-600 dark:text-rose-300',
+          }] : []),
+          ...(summary.warning > 0 ? [{
             label: t('admin.subscriptions.summary_warning_metric', {}, 'Warning'),
             value: formatInteger(summary.warning),
-            toneClassName: summary.warning > 0 ? 'text-amber-600 dark:text-amber-300' : undefined,
-          },
+            toneClassName: 'text-amber-600 dark:text-amber-300',
+          }] : []),
         ]}
       />
 
