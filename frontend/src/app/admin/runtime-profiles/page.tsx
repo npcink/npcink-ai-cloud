@@ -1254,27 +1254,34 @@ export default function RuntimeProfilesPage() {
           </>
         )}
         summaryItems={[
-          { label: copy('summary_configured', 'Configured'), value: data ? String(configuredCount) : '—' },
-          { label: copy('summary_unconfigured', 'Unconfigured'), value: data ? String(unconfiguredCount) : '—' },
-          { label: copy('summary_paused', 'Paused'), value: data ? String(pausedCount) : '—' },
-          { label: copy('summary_configuration_error', 'Configuration error'), value: data ? String(attentionCount) : '—' },
+          ...(configuredCount > 0 ? [{ label: copy('summary_configured', 'Configured'), value: String(configuredCount) }] : []),
+          ...(unconfiguredCount > 0 ? [{ label: copy('summary_unconfigured', 'Unconfigured'), value: String(unconfiguredCount) }] : []),
+          ...(pausedCount > 0 ? [{ label: copy('summary_paused', 'Paused'), value: String(pausedCount) }] : []),
+          ...(attentionCount > 0 ? [{ label: copy('summary_configuration_error', 'Configuration error'), value: String(attentionCount) }] : []),
         ]}
         summaryAside={data ? (
           <div data-ui="media-recognition-policy" className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <div className="flex shrink-0 items-center gap-2">
-                <span className="font-semibold text-slate-800 dark:text-slate-200">{copy('media_recognition_title', 'Site media recognition')}</span>
+            <div className="flex min-w-0 flex-col items-start gap-y-0.5">
+              <div className="flex shrink-0 items-center gap-2 text-[length:var(--admin-font-body)] text-slate-800 dark:text-slate-200">
+                <span className="font-semibold">{copy('media_recognition_title', 'Site media recognition')}</span>
                 <BackofficeStatusBadge label={mediaRecognitionStatusLabel} status={mediaRecognitionStatusTone} />
               </div>
-              <div className="flex min-w-0 items-center gap-3">
-                <dl className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-                  <div><dt className="sr-only">{copy('media_recognition_window_short', 'Window')}</dt><dd>{mediaRecognitionLoaded ? `${savedMediaRecognitionPolicy.window_start}-${savedMediaRecognitionPolicy.window_end} · ${savedMediaRecognitionPolicy.timezone}` : '—'}</dd></div>
-                  <div className="shrink-0"><dt className="sr-only">{copy('media_recognition_daily_limit_short', 'Daily limit')}</dt><dd>{mediaRecognitionLoaded ? copy('media_recognition_daily_limit_summary', '{{count}} images/day', { count: savedMediaRecognitionPolicy.daily_limit }) : '—'}</dd></div>
+              <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                <dl className="min-w-0 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">
+                  <div>
+                    <dt className="sr-only">{copy('media_recognition_window_short', 'Window')}</dt>
+                    <dt className="sr-only">{copy('media_recognition_daily_limit_short', 'Daily limit')}</dt>
+                    <dd>
+                      {mediaRecognitionLoaded
+                        ? `${savedMediaRecognitionPolicy.window_start}-${savedMediaRecognitionPolicy.window_end} · ${savedMediaRecognitionPolicy.timezone} · ${copy('media_recognition_daily_limit_summary', '{{count}} images/day', { count: savedMediaRecognitionPolicy.daily_limit })}`
+                        : '—'}
+                    </dd>
+                  </div>
                 </dl>
-                <button type="button" className="btn btn-secondary btn-sm shrink-0" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => setMediaRecognitionExpanded(true)}>{copy('action_configure', 'Configure')}</button>
+                <button type="button" className="shrink-0 text-[length:var(--admin-font-body)] font-medium text-blue-700 hover:underline dark:text-blue-300" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => setMediaRecognitionExpanded(true)}>{copy('action_configure', 'Configure')}</button>
               </div>
             </div>
-            {mediaRecognitionDirty ? <p role="status" className="mt-2 text-xs text-amber-800 dark:text-amber-200">{copy('media_recognition_draft_summary', 'Saved settings shown. Your unsaved draft is retained in Configure.')}</p> : null}
+            {mediaRecognitionDirty ? <p role="status" className="mt-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-amber-800 dark:text-amber-200">{copy('media_recognition_draft_summary', 'Saved settings shown. Your unsaved draft is retained in Configure.')}</p> : null}
             {!mediaRecognitionExpanded ? mediaRecognitionFeedback : null}
           </div>
         ) : null}
