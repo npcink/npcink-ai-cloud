@@ -966,6 +966,14 @@ This section constrains only the three leftover surfaces the operator authorized
 
 
 
+### 2.28 Site-Detail Header Identifier (operator-authorized 2026-12-01)
+
+This section constrains only the one leftover surface the operator authorized after the batch-26 audit: the unlabeled site id in the site-detail page header fact row, beside the human site name. It does not roll back §2.27 or earlier accepted rules. Do not change “清除筛选” as a text link, Support Apply / Inspect / view-pill, or audit “应用筛选”. Do not treat Support view pills as a same-class target. Do not re-hang or delete `admin.commercial_freeze_hint`. Do not reopen parked typography unless this section directly requires it. Do not change customer “站点” / “Sites” cards that already use a truncated `site_id` as the row’s subject link title. Do not extend this cleanup to surfaces the audit listed as borderline or otherwise left unauthorized.
+
+- When the page title is already the human site name, do not place an unlabeled raw `site_…` id in the header fact row. If the id remains in that chrome, use a label (such as “Site ID” / “站点编号”) with the shared column helper (fixed visible length of 16 characters plus an ellipsis; ids at or under the cap show in full with no ellipsis) and copy / hover. Do not leave an unlabeled raw id beside the title.
+
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

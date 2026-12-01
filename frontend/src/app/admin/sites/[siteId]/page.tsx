@@ -601,7 +601,14 @@ function SiteDetailContent() {
         ]}
         summaryAside={(
           <div className="flex flex-wrap items-center gap-2">
-            <BackofficeIdentifier value={site.site_id} className="text-xs text-gray-500 dark:text-gray-400" />
+            <span data-ui="site-detail-id" className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span className="shrink-0">{t('admin.site_detail.site_id_label', {}, 'Site ID')}</span>
+              <BackofficeIdentifier
+                value={site.site_id}
+                reveal="column"
+                label={t('admin.site_detail.site_id_label', {}, 'Site ID')}
+              />
+            </span>
             <BackofficeStatusBadge status={postureTone} label={`${c('整体', 'Overall')}: ${postureTone === 'ok' ? translateStatusLabel('ok', t) : c('需跟进', 'Needs follow-up')}`} />
             <BackofficeStatusBadge status={site.status} label={`${t('common.site')}: ${translateStatusLabel(site.status, t)}`} />
             {site.subscription ? (
