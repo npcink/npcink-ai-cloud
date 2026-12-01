@@ -13,12 +13,14 @@ function shortenIdentifier(value: string, leading = 12, trailing = 6): string {
   return `${value.slice(0, leading)}...${value.slice(-trailing)}`;
 }
 
-export function shortenIdentifierToHalf(value: string): string {
-  if (value.length <= 8) {
+export const IDENTIFIER_COLUMN_VISIBLE_LENGTH = 16;
+
+export function shortenIdentifierForColumn(value: string): string {
+  if (value.length <= IDENTIFIER_COLUMN_VISIBLE_LENGTH) {
     return value;
   }
 
-  return `${value.slice(0, Math.ceil(value.length / 2))}…`;
+  return `${value.slice(0, IDENTIFIER_COLUMN_VISIBLE_LENGTH)}…`;
 }
 
 type BackofficeIdentifierProps = {
@@ -74,7 +76,7 @@ export function BackofficeIdentifier({
     return (
       <span data-ui="backoffice-identifier-column" className={cn('inline-flex min-w-0 max-w-full items-center gap-1.5', className)}>
         <span className="min-w-0 truncate font-mono text-xs text-slate-700 dark:text-slate-200" title={value}>
-          {shortenIdentifierToHalf(value)}
+          {shortenIdentifierForColumn(value)}
         </span>
         <button
           type="button"

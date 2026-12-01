@@ -46,7 +46,9 @@ assert(
 );
 assert.match(zh, /^## 2\.26 截断 ID 列与列头漏斗筛选/m, 'ZH §2.26 must exist in place');
 assert.match(zh, /须改为独立列，列头使用已有人类标签/, 'ZH §2.26 must move row ⓘ ids into a labeled column');
-assert.match(zh, /列中编号默认显示约一半长度，并提供复制按钮/, 'ZH §2.26 must require half-length ids with copy');
+assert.match(zh, /列中编号默认按固定可见长度截断（16 个字符加省略号），并提供复制按钮/, 'ZH §2.26 must require a fixed visible length with copy');
+assert.match(zh, /若完整编号短于或等于该长度，则完整显示且不加省略号/, 'ZH §2.26 must show short ids in full');
+assert.match(zh, /已标注的固定可见长度编号与复制/, 'ZH §2.26 must use fixed visible length in non-table rows');
 assert.match(zh, /须改为列头漏斗（筛选）图标/, 'ZH §2.26 must replace the header select with a funnel icon');
 assert.match(zh, /底部为「重置」与主按钮「确定」/, 'ZH §2.26 must require Reset and OK in the funnel panel');
 assert.match(zh, /不把 Support 的视图切换药丸当作本条的同类目标/, 'ZH §2.26 must leave Support view pills alone');
@@ -58,11 +60,17 @@ assert(
   'EN §2.25 must follow §2.24 without renumbering earlier sections',
 );
 assert.match(en, /dedicated column whose header uses the existing human label/, 'EN §2.25 must require a labeled ID column');
+assert.match(en, /fixed visible length \(16 characters plus an ellipsis\)/, 'EN §2.25 must require a fixed visible length');
+assert.match(en, /shorter than or equal to that cap, show it in full with no ellipsis/, 'EN §2.25 must show short ids in full');
 assert.match(en, /funnel\/filter icon/, 'EN §2.25 must require a funnel icon on the column header');
 assert.match(en, /Do not treat Support view pills as a same-class target/, 'EN §2.25 must leave Support view pills alone');
 
-assert.match(identifier, /export function shortenIdentifierToHalf/, 'identifier must expose half-length truncation');
-assert.match(identifier, /Math\.ceil\(value\.length \/ 2\)/, 'column identifiers must show about half of the id');
+assert.match(identifier, /export const IDENTIFIER_COLUMN_VISIBLE_LENGTH = 16/, 'identifier must publish a fixed visible length of 16');
+assert.match(identifier, /export function shortenIdentifierForColumn/, 'identifier must expose fixed-length column truncation');
+assert.match(identifier, /value\.length <= IDENTIFIER_COLUMN_VISIBLE_LENGTH/, 'ids at or under the cap must show in full');
+assert.match(identifier, /value\.slice\(0, IDENTIFIER_COLUMN_VISIBLE_LENGTH\)/, 'longer ids must keep a fixed leading length');
+assert.match(identifier, /shortenIdentifierForColumn\(value\)/, 'column reveal must use the fixed-length helper');
+assert.doesNotMatch(identifier, /shortenIdentifierToHalf|Math\.ceil\(value\.length \/ 2\)/, 'column identifiers must not truncate to half of each string');
 assert.match(identifier, /data-ui="backoffice-identifier-column"/, 'column identifiers must keep their marker');
 assert.match(identifier, /title=\{value\}/, 'column identifiers must expose the full value on hover');
 assert.match(identifier, /common\.copy/, 'column identifiers must keep a copy control');
@@ -116,7 +124,7 @@ assert.match(support, /admin\.support_requests_inspect_action|检查/, 'support 
 assert.match(
   subscriptions,
   /reveal="column"[\s\S]*admin\.account_id[\s\S]*subscription\.account_id/,
-  'subscription queue must show a labeled half-length account id with copy',
+  'subscription queue must show a labeled truncated account id with copy',
 );
 assert.doesNotMatch(subscriptions, /reveal="hint"[\s\S]*subscription\.account_id/, 'subscription queue must not keep the account-id ⓘ');
 assert.doesNotMatch(subscriptions, /shortIdentity\(subscription\.account_id\)/, 'subscription queue must not show an unlabeled truncated id under the name');
