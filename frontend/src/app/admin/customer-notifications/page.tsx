@@ -15,7 +15,10 @@ import { createApiClient } from '@/lib/api-client';
 import { formatDate } from '@/lib/utils';
 import { useNotices } from '@/features/admin/customer-notifications/use-notices';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
-import { shortIdentity } from '@/lib/identity-display';
+import {
+  BackofficeIdentifier,
+  shortenIdentifierForColumn,
+} from '@/components/backoffice/BackofficeIdentifier';
 import { links } from '@/features/admin/customer-notifications/contracts';
 
 const client = createApiClient();
@@ -37,7 +40,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
   const c = useNotices(accountId),
     { t } = useLocale(),
     router = useRouter();
-  const [query, setQuery] = useState(accountId),
+  const [query, setQuery] = useState(''),
     [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [knownAccounts, setKnownAccounts] = useState<Record<string, AccountOption>>({});
   const accountCache = useRef<Record<string, AccountOption>>({});
@@ -104,8 +107,10 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
     })();
     return () => controller.abort();
   }, [selectedKey]);
+  const accountPrimary = (option?: AccountOption) =>
+    option?.name || option?.email || t('admin.notices.customer_unverified');
   const accountLabel = (id: string, option?: AccountOption) =>
-    `${option?.name || option?.email || t('admin.notices.customer_unverified')} · ${shortIdentity(id)}`;
+    `${accountPrimary(option)} · ${id}`;
 
   const openCompose = () => {
     userClosedCompose.current = false;
@@ -157,7 +162,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
               ? t('portal.nav_account')
               : t('admin.notices.link_portal');
 
-  const detailPanel = detail ? (
+  const detailPanel = (hideEmbeddedSend = false) => detail ? (
     <div className="space-y-3" data-ui="notice-preview">
       <h2 className="font-semibold">
         {t(detail.status === 'preview' ? 'admin.notices.preview_title' : 'admin.notices.result')}
@@ -191,7 +196,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
           {t('admin.notices.link')}: {linkLabel(detail.link_href)}
         </p>
       </section>
-      {isOwnPreview ? (
+      {isOwnPreview && !hideEmbeddedSend ? (
         <button
           type="button"
           ref={sendButton}
@@ -282,6 +287,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
   const composeForm =
     v && !(currentDetail && detail?.status === 'sent') ? (
       <form
+        id="notice-compose-form"
         className="space-y-4"
         data-ui="notice-compose-form"
         onSubmit={(event) => {
@@ -293,9 +299,10 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
           disabled={locked || Boolean(currentDetail && detail?.status === 'sent')}
           className="space-y-4"
         >
-          <legend className="mb-1 font-semibold">{t('admin.notices.compose')}</legend>
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-4">
+          <legend className="sr-only">{t('admin.notices.compose')}</legend>
+          <div className="grid gap-6 md:grid-cols-2 md:items-start">
+            <div className="space-y-3" data-ui="notice-compose-audience">
+              <h3 className="text-sm font-semibold">{t('admin.notices.compose_to')}</h3>
               <div>
                 <label htmlFor="notice-audience" className="block text-sm">
                   {t('admin.notices.audience')}
@@ -316,13 +323,15 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                 </p>
               </div>
               {v.audience === 'selected' ? (
-                <div className="space-y-2">
+                <div className="space-y-3">
                   <div className="flex items-end gap-2">
-                    <label className="min-w-0 flex-1 text-sm">
+                    <label htmlFor="notice-customer-search" className="min-w-0 flex-1 text-sm">
                       {t('admin.notices.search')}
                       <input
+                        id="notice-customer-search"
                         className="input mt-1 w-full"
                         value={query}
+                        autoComplete="off"
                         onChange={(event) => {
                           searchVersion.current += 1;
                           setQuery(event.target.value);
@@ -348,8 +357,8 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                           key={account.id}
                           className="flex items-center justify-between gap-3 py-2 text-sm"
                         >
-                          <span className="break-all">
-                            {accountLabel(account.id, account)}
+                          <span className="min-w-0 truncate">
+                            {accountPrimary(account)} · {shortenIdentifierForColumn(account.id)}
                           </span>
                           <button
                             type="button"
@@ -368,13 +377,29 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                   {accounts.length === 20 ? (
                     <p className="text-sm">{t('admin.notices.search_limit')}</p>
                   ) : null}
-                  <ul className="flex flex-wrap gap-2">
+                  <ul className="space-y-2" data-ui="notice-selected-recipients">
                     {v.account_ids.map((id) => (
-                      <li key={id} className="flex items-center gap-2 text-sm">
-                        <span className="break-all">{accountLabel(id, knownAccounts[id])}</span>
+                      <li
+                        key={id}
+                        data-ui="notice-selected-recipient"
+                        className="flex min-w-0 items-center gap-2 text-sm"
+                      >
+                        <span className="min-w-0 truncate">{accountPrimary(knownAccounts[id])}</span>
+                        <span
+                          className="shrink-0 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-200"
+                          title={id}
+                        >
+                          {shortenIdentifierForColumn(id)}
+                        </span>
+                        <BackofficeIdentifier
+                          className="shrink-0"
+                          reveal="hint"
+                          label={t('admin.notices.customer_identifiers')}
+                          value={id}
+                        />
                         <button
                           type="button"
-                          className="btn btn-secondary btn-sm"
+                          className="shrink-0 text-xs font-medium text-blue-700 underline-offset-2 hover:underline dark:text-blue-300"
                           aria-label={`${t('admin.notices.remove')} ${accountLabel(id, knownAccounts[id])}`}
                           onClick={() =>
                             c.edit({ account_ids: v.account_ids.filter((value) => value !== id) })
@@ -385,13 +410,11 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                       </li>
                     ))}
                   </ul>
-                  {v.account_ids.length ? <BackofficeDisclosure summary={t('admin.notices.customer_identifiers')}>
-                    {v.account_ids.map(id => <p key={id} className="select-text break-all text-xs">{accountLabel(id, knownAccounts[id])}: {id}</p>)}
-                  </BackofficeDisclosure> : null}
                 </div>
               ) : null}
             </div>
-            <div className="space-y-4">
+            <div className="space-y-3" data-ui="notice-compose-content">
+              <h3 className="text-sm font-semibold">{t('admin.notices.compose_message')}</h3>
               <label className="block text-sm">
                 {t('admin.notices.subject')}
                 <input
@@ -434,17 +457,6 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
               </div>
             </div>
           </div>
-          <button
-            type="submit"
-            className={isOwnPreview ? 'btn btn-secondary' : 'btn btn-primary'}
-            disabled={
-              !v.title.trim() ||
-              !v.body.trim() ||
-              (v.audience === 'selected' && !v.account_ids.length)
-            }
-          >
-            {c.busy ? t('common.loading') : t('admin.notices.preview')}
-          </button>
         </fieldset>
       </form>
     ) : !v && !c.blocked ? (
@@ -651,7 +663,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
               {t('admin.notices.detail_empty')}
             </p>
           ) : (
-            detailPanel
+            detailPanel()
           )}
         </BackofficeSectionPanel>
       </div>
@@ -664,15 +676,42 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
         size="2xl"
         closeLabel={t('common.close', {}, 'Close')}
         footer={
-          <button type="button" className="btn btn-secondary" onClick={closeCompose}>
-            {t('common.cancel')}
-          </button>
+          <div className="flex w-full flex-wrap items-center justify-end gap-2" data-ui="notice-compose-actions">
+            <button type="button" className="btn btn-secondary" onClick={closeCompose}>
+              {t('common.cancel')}
+            </button>
+            {v && !(currentDetail && detail?.status === 'sent') ? (
+              <button
+                type="submit"
+                form="notice-compose-form"
+                className={isOwnPreview ? 'btn btn-secondary' : 'btn btn-primary'}
+                disabled={
+                  !v.title.trim() ||
+                  !v.body.trim() ||
+                  (v.audience === 'selected' && !v.account_ids.length)
+                }
+              >
+                {c.busy ? t('common.loading') : t('admin.notices.preview')}
+              </button>
+            ) : null}
+            {isOwnPreview ? (
+              <button
+                type="button"
+                ref={sendButton}
+                className="btn btn-primary"
+                disabled={c.busy || c.blocked || !detail?.ready_count || c.draft?.pending === 'preview'}
+                onClick={() => setConfirmSend(true)}
+              >
+                {t('admin.notices.send')}
+              </button>
+            ) : null}
+          </div>
         }
       >
         <div className="space-y-4" data-ui="notice-compose-modal">
           {feedback}
           {composeForm}
-          {detail && composeOpen ? detailPanel : null}
+          {detail && composeOpen ? detailPanel(true) : null}
         </div>
       </Modal>
 

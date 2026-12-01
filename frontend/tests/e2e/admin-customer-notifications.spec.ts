@@ -109,7 +109,7 @@ test('service notice preview, retained draft and lost-send recovery on PC', asyn
   await expect(page.getByRole('heading', { name: 'Notices', exact: true })).toBeVisible();
   await expect(page.locator('[data-ui="notices-two-column"]')).toBeVisible();
   await page.getByRole('button', { name: 'New notice', exact: true }).click();
-  const compose = page.locator('[data-ui="notice-compose-modal"]');
+  const compose = page.getByRole('dialog');
   await expect(compose.getByRole('button', { name: 'Preview recipients', exact: true })).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath('notices-ready.png'), fullPage: true });
   await compose.getByLabel('Recipients', { exact: true }).selectOption('all');
@@ -254,7 +254,7 @@ test('expired preview preserves Chinese draft and permits a fresh preview', asyn
   });
   await page.goto(path);
   await page.getByRole('button', { name: '新建通知', exact: true }).click();
-  const composeZh = page.locator('[data-ui="notice-compose-modal"]');
+  const composeZh = page.getByRole('dialog');
   await composeZh.getByLabel('发送范围', { exact: true }).selectOption('all');
   await composeZh.getByLabel('通知标题', { exact: true }).fill('今晚维护通知');
   await composeZh.getByLabel('通知正文（纯文本）', { exact: true }).fill('维护时间为今晚22点至22点30分，结束后恢复服务。');
@@ -335,7 +335,7 @@ test('retry after rolled-back send keeps the batch and renews the consumed reque
   });
   await page.goto(path);
   await page.getByRole('button', { name: 'New notice', exact: true }).click();
-  const composeRetry = page.locator('[data-ui="notice-compose-modal"]');
+  const composeRetry = page.getByRole('dialog');
   await composeRetry.getByLabel('Recipients', { exact: true }).selectOption('all');
   await composeRetry.getByLabel('Title', { exact: true }).fill('Retried notice');
   await composeRetry.getByLabel('Message (plain text)', { exact: true }).fill('No duplicate inbox deliveries.');
