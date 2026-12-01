@@ -72,8 +72,8 @@ export function BackofficeIdentifier({
 
   if (reveal === 'column') {
     return (
-      <span data-ui="backoffice-identifier-column" className={cn('inline-flex max-w-full items-center gap-1.5 whitespace-nowrap', className)}>
-        <span className="min-w-0 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-200" title={value}>
+      <span data-ui="backoffice-identifier-column" className={cn('inline-flex min-w-0 max-w-full items-center gap-1.5', className)}>
+        <span className="min-w-0 truncate font-mono text-xs text-slate-700 dark:text-slate-200" title={value}>
           {shortenIdentifierToHalf(value)}
         </span>
         <button

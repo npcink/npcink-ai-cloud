@@ -601,8 +601,8 @@ function AccountsContent() {
               <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t('common.accounts', {}, 'Customer')}</th>
-                  <th className="w-44 px-4 py-3">{t('admin.account_id', {}, 'Account ID')}</th>
-                  <th className="w-[26%] px-4 py-3">
+                  <th className="w-56 px-4 py-3">{t('admin.account_id', {}, 'Account ID')}</th>
+                  <th className="w-[22%] px-4 py-3">
                     {t('admin.accounts.login_email_label', {}, 'Login email')}
                   </th>
                   <th className="w-28 px-4 py-3">
