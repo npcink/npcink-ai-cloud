@@ -1766,23 +1766,7 @@ function AccountDetailContent() {
               headerAccessory={<BackofficeStatusBadge status="ok" label={t('admin.operator_managed', {}, 'Operator managed')} />}
               onClose={() => setActiveDrawer(null)}
             >
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/30">
-              <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-                <div>
-                  <p className="admin-section-kicker text-slate-700 dark:text-slate-300">
-                    {t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
-                  </p>
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                    {t(
-                      'admin.account_detail.change_customer_package_desc',
-                      undefined,
-                      'Switch this account to Free, Plus, Pro, or Agency. User workspace stays read-only.'
-                    )}
-                  </p>
-                </div>
-                <BackofficeStatusBadge status="ok" label={t('admin.operator_managed', {}, 'Operator managed')} />
-              </div>
-              <AdminDataTableFrame
+            <AdminDataTableFrame
                 title={t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
                 resultLabel={t(
                   'admin.account_detail.package_option_count',
@@ -1860,7 +1844,6 @@ function AccountDetailContent() {
                   </tbody>
                 </table>
               </AdminDataTableFrame>
-            </div>
             </AdminInspectorDrawer>
             <BackofficeSectionHeader
               className="mt-5 border-t border-slate-200 pt-5 dark:border-slate-800"

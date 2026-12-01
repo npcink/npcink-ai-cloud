@@ -4,6 +4,7 @@ import { siteIdentity } from '@/lib/identity-display';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
+import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
@@ -48,8 +49,17 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
     : c('未关联站点', 'Unassigned site');
   const pluginNames: Record<string, string> = { 'magick-ai': 'Magick AI', 'npcink-ai': 'Npcink AI',
     'npcink-ai-cloud-addon': 'Npcink AI Cloud Addon', 'npcink-cloud-addon': 'Npcink Cloud Addon', 'npcink-abilities-toolkit': 'Npcink Abilities Toolkit' };
-  const pluginLabel = (slug: string) => Object.hasOwn(pluginNames, slug) ? pluginNames[slug]
-    : `${c('插件', 'Plugin')} · ${slug || c('来源待确认', 'Source unconfirmed')}`;
+  const noMidWrap = (value: string) => (
+    <span className="inline-block max-w-full truncate whitespace-nowrap align-bottom" title={value}>{value}</span>
+  );
+  const pluginSourceLabel = (slug: string) => Object.hasOwn(pluginNames, slug)
+    ? noMidWrap(pluginNames[slug])
+    : (
+      <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+        <span className="shrink-0 whitespace-nowrap">{c('插件', 'Plugin')} ·</span>
+        <BackofficeIdentifier value={slug || c('来源待确认', 'Source unconfirmed')} reveal="column" label={c('插件标识', 'Plugin identifier')} />
+      </span>
+    );
   const statusName = (value?: string) => ({ ok: c('成功', 'Succeeded'), succeeded: c('成功', 'Succeeded'), error: c('失败', 'Failed'), failed: c('失败', 'Failed'), warning: c('需关注', 'Warning') }[value || ''] || c('其他状态', 'Other status'));
   const groups = filters.view === 'groups';
   const historyScopeNote = c('所选时段的已留存上报，每页 20 项；未上报或已清理的数据不在范围内。', 'Retained reports in this period, 20 per page; unreported or purged data is excluded.');
@@ -66,12 +76,12 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
       {result && result.pages > 1 ? <div className="flex gap-3"><button disabled={loading || result.page <= 1} onClick={() => setFilters(value => ({ ...value, page: result.page - 1 }))}>{c('上一页', 'Previous')}</button><button disabled={loading || result.page >= result.pages} onClick={() => setFilters(value => ({ ...value, page: result.page + 1 }))}>{c('下一页', 'Next')}</button></div> : null}
       {result ? <p className="text-slate-500">{`${c('快照', 'Snapshot')}: ${formatDateTime(result.snapshot.at, locale)}`}</p> : null}
     </div>}>
-    {problem ? <p className="break-all px-3 py-2 text-xs">{siteLabel(result?.items.find(item => item.site_id === site) || { site_id: site })} · {pluginLabel(problem.plugin)} · {problem.event} · {problem.error || c('未提供错误码', 'No error code provided')}</p> : null}
+    {problem ? <div data-ui="plugin-history-problem-scope" className="flex flex-wrap items-center gap-x-1.5 gap-y-1 px-3 py-2 text-xs text-slate-600 dark:text-slate-300">{noMidWrap(siteLabel(result?.items.find(item => item.site_id === site) || { site_id: site }))}<span aria-hidden className="text-slate-400">·</span>{pluginSourceLabel(problem.plugin)}<span aria-hidden className="text-slate-400">·</span><BackofficeIdentifier value={problem.event} reveal="column" label={c('事件代码', 'Event code')} />{problem.error ? <><span aria-hidden className="text-slate-400">·</span><BackofficeIdentifier value={problem.error} reveal="column" label={c('错误码', 'Error code')} /></> : <><span aria-hidden className="text-slate-400">·</span>{noMidWrap(c('未提供错误码', 'No error code provided'))}</>}</div> : null}
     {filters.group ? <p className="px-3 py-2 text-sm">{pluginEventLabel(filters.group.event_kind, locale)} · {siteLabel(filters.group)}</p> : null}
     {failed ? <p role="alert" className="px-3 py-4">{c('记录加载失败，请重试。', 'History could not be loaded.')} <button className="btn btn-secondary btn-sm" onClick={() => setRetry(value => value + 1)}>{c('重试', 'Retry')}</button></p> : loading ? <p role="status" className="px-3 py-4">{c('正在加载记录…', 'Loading records…')}</p> : <table className="w-full text-left text-sm"><thead className="sticky top-0 z-10 bg-slate-50 dark:bg-slate-900"><tr>{[c('时间', 'Time'), groups ? c('次数 / 失败', 'Events / failed') : c('状态', 'Status'), c('事件', 'Event'), c('来源 / 站点', 'Source / site'), c('查看', 'Inspect')].map(label => <th className="whitespace-nowrap px-3 py-2" key={label}>{label}</th>)}</tr></thead><tbody>
       {result?.items.map(item => <tr key={item.id ?? JSON.stringify([item.site_id, item.plugin_slug, item.event_kind])} className="border-t border-slate-200 dark:border-slate-800">
         <td className="px-3 py-2 text-xs">{formatDateTime(item.received_at, locale)}</td>
-        <td className="px-3 py-2"><span className="whitespace-nowrap">{groups ? `${item.events} / ${item.failed}` : statusName(item.status)}</span>{item.error_code ? <p className="mt-1 break-all text-xs text-slate-600 dark:text-slate-300">{c('错误码', 'Error code')}: {item.error_code}</p> : null}</td>
+        <td className="px-3 py-2" data-ui="plugin-history-status-cell"><span className="whitespace-nowrap">{groups ? `${item.events} / ${item.failed}` : statusName(item.status)}</span>{item.error_code ? <div className="mt-1 flex min-w-0 max-w-full items-center gap-1 text-xs text-slate-600 dark:text-slate-300"><span className="shrink-0 whitespace-nowrap">{c('错误码', 'Error code')}:</span><BackofficeIdentifier value={item.error_code} reveal="column" label={c('错误码', 'Error code')} /></div> : null}</td>
         <td className="px-3 py-2"><details><summary className="cursor-pointer">{pluginEventLabel(item.event_kind, locale)}</summary><dl className="select-text space-y-1 break-all text-xs text-slate-500">
           <div><dt>{c('事件代码', 'Event code')}</dt><dd>{item.event_kind}</dd></div>
           <div><dt>{c('插件标识', 'Plugin identifier')}</dt><dd>{item.plugin_slug || '—'}</dd></div>
@@ -80,7 +90,7 @@ export function PluginHistory({ hours, site, recordScope, problem, plugin = '' }
           {item.error_code ? <div><dt>{c('错误码', 'Error code')}</dt><dd>{item.error_code}</dd></div> : null}
           {item.event_id ? <div><dt>{c('事件编号', 'Event ID')}</dt><dd>{item.event_id}</dd></div> : null}
         </dl></details></td>
-        <td className="break-all px-3 py-2 text-xs">{pluginLabel(item.plugin_slug)}<br />{siteLabel(item)}</td>
+        <td className="px-3 py-2 text-xs" data-ui="plugin-history-source-cell"><div className="min-w-0">{pluginSourceLabel(item.plugin_slug)}<p className="mt-0.5 max-w-full truncate whitespace-nowrap" title={siteLabel(item)}>{siteLabel(item)}</p></div></td>
         <td className="whitespace-nowrap px-3 py-2">{groups ? <button className="text-blue-700 underline dark:text-blue-400" onClick={() => change({ view: 'events', group: item })}>{c('查看记录', 'View records')}</button> : item.run_id ? <Link className="text-blue-700 underline dark:text-blue-400" href={`/admin/troubleshooting?window=${hours}&site=${encodeURIComponent(item.site_id)}&run_id=${encodeURIComponent(item.run_id)}&from=usage-statistics`}>{c('查看此运行', 'Inspect this run')}</Link> : <span className="text-xs text-slate-500">{c('未关联', 'Unlinked')}</span>}</td>
       </tr>)}
       {!result?.items.length ? <tr><td className="px-3 py-4" colSpan={5}>{c('所选范围暂无记录。', 'No records in this scope.')}</td></tr> : null}

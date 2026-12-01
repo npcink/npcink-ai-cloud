@@ -956,6 +956,16 @@ This section constrains only the “编写服务通知” / “Compose service n
 - The left column is “发给谁” / “Who to notify” (scope, search, selected list); the right column is “写什么” / “What to write” (title, body, destination). Align field spacing and vertical rhythm. Footer actions “预览收件人” / “Preview recipients” and “取消” / “Cancel”, plus any already-existing primary submit such as “发送通知” / “Send notice”, sit in one action row. Do not invent a send button that was not already in the flow.
 
 
+### 2.27 Leftover Overlay Titles, Unlabeled IDs, and Mid-Token Wrap (operator-authorized 2026-12-01)
+
+This section constrains only the three leftover surfaces the operator authorized after the batch-25 audit: the account-detail “更换客户套餐” / “Change customer package” drawer, the AI credit-pack edit dialog title row, and the plugin-observability issue inspector’s retained-record summary plus “来源 / 站点” / “Source / site” cells (including the error code on that same card). It does not roll back §2.26 or earlier accepted rules. Do not change “清除筛选” as a text link, Support Apply / Inspect / view-pill, or audit “应用筛选”. Do not treat Support view pills as a same-class target. Do not re-hang or delete `admin.commercial_freeze_hint`. Do not reopen parked typography unless this section directly requires it. Do not extend this cleanup to surfaces the audit listed as borderline or otherwise left unauthorized.
+
+- In the change-package drawer, keep the drawer title, description, and “运营管理” / “Operator managed” badge. Do not repeat that same title, description, or badge in the drawer body. Keep the package comparison table; its table title stays visually hidden (`sr-only`).
+- In the credit-pack edit dialog, do not place an unlabeled raw `pack_…` id beside the human title. If the id remains in the title chrome, use the shared column helper (fixed visible length of 16 characters plus an ellipsis; ids at or under the cap show in full with no ellipsis) with a label and copy / hover. Do not leave an unlabeled raw id in the title row.
+- In the plugin issue inspector, keep diagnostic identifiers visible in the retained-record summary and the “来源 / 站点” / “Source / site” cells (and the error code on that same card), but do not wrap mid-identifier. Wrap at separators, or use the shared column helper with copy / `nowrap`. Do not hide those diagnostic identifiers.
+
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

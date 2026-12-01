@@ -25,6 +25,7 @@ import { MANAGED_TIERS, type CreditPackItem } from '@/features/admin/credit-pack
 import { ADMIN_CURRENCY } from '@/lib/currency';
 import { formatDate, formatNumber } from '@/lib/utils';
 import { AdminRefreshButton } from '@/components/admin/AdminIcon';
+import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 
 type PackStatusFilter = 'all' | 'active' | 'inactive';
 
@@ -290,7 +291,16 @@ export default function AdminCreditPacksPage() {
         open={Boolean(draft)}
         title={draft ? t('admin.credit_packs_edit_title', { name: draft.label }, 'Edit {{name}}') : ''}
         titleId="credit-pack-workbench-title"
-        headerAccessory={draft ? <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{draft.pack_id}</span> : null}
+        headerAccessory={draft ? (
+          <span data-ui="credit-pack-id" className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <span className="shrink-0">{t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}</span>
+            <BackofficeIdentifier
+              value={draft.pack_id}
+              reveal="column"
+              label={t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}
+            />
+          </span>
+        ) : null}
         error={intent ? undefined : editorError || (draftConflict ? t('admin.credit_packs_revision_conflict') : undefined)}
         saving={isSaving}
         closeLabel={t('common.close', {}, 'Close')}

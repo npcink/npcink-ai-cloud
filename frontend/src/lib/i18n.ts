@@ -2288,6 +2288,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.credit_packs_catalog_desc':
       'Edit price, included credits, one-year validity, visibility, and recommended package fit.',
     'admin.credit_packs_pack_label': 'Pack',
+    'admin.credit_packs_pack_id_label': 'Pack ID',
     'admin.credit_packs_credits_label': 'Credits',
     'admin.credit_packs_amount_label': 'Amount',
     'admin.credit_packs_currency_label': 'Currency',
@@ -9308,6 +9309,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.credit_packs_catalog_title': '可管理 AI 积分包',
     'admin.credit_packs_catalog_desc': '编辑人民币价格、包含 AI 积分、一年有效期、可见性和推荐套餐。',
     'admin.credit_packs_pack_label': 'AI 积分包',
+    'admin.credit_packs_pack_id_label': '积分包编号',
     'admin.credit_packs_credits_label': 'AI 积分',
     'admin.credit_packs_amount_label': '价格',
     'admin.credit_packs_currency_label': '币种',
