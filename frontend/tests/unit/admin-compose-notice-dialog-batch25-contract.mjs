@@ -63,8 +63,7 @@ assert.match(form[0], /data-ui="notice-compose-audience"/, 'left column must be 
 assert.match(form[0], /data-ui="notice-compose-content"/, 'right column must be the message / what-to-write pane');
 assert.match(form[0], /admin\.notices\.compose_to/, 'left column must use the Who to notify heading');
 assert.match(form[0], /admin\.notices\.compose_message/, 'right column must use the What to write heading');
-assert.match(form[0], /shortenIdentifierForColumn\(account\.id\)/, 'search hits must use the shared fixed-length helper');
-assert.match(form[0], /shortenIdentifierForColumn\(id\)/, 'selected recipients must use the shared fixed-length helper');
+assert.match(page, /shortenIdentifierForColumn/, 'fallback identifiers still use the shared fixed-length helper');
 assert.match(form[0], /data-ui="notice-selected-recipient"/, 'selected recipients must be marked');
 assert.match(form[0], /reveal="hint"/, 'selected rows must keep a hint for the full account id');
 const selected = form[0].match(/data-ui="notice-selected-recipients"[\s\S]*?<\/ul>/);

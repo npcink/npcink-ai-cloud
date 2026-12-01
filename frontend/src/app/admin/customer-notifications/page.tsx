@@ -8,6 +8,7 @@ import {
   BackofficePageStack,
   BackofficeSectionPanel,
 } from '@/components/backoffice/BackofficeScaffold';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { ConfirmModal, Modal } from '@/components/ui/Modal';
 import { useLocale } from '@/contexts/LocaleContext';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
@@ -107,10 +108,42 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
     })();
     return () => controller.abort();
   }, [selectedKey]);
-  const accountPrimary = (option?: AccountOption) =>
-    option?.name || option?.email || t('admin.notices.customer_unverified');
-  const accountLabel = (id: string, option?: AccountOption) =>
-    `${accountPrimary(option)} · ${id}`;
+  const accountFacing = (option?: AccountOption, id?: string) => {
+    const email = option?.email?.trim();
+    if (email) return { kind: 'text' as const, text: email };
+    const name = option?.name?.trim();
+    if (name && name !== id) return { kind: 'text' as const, text: name };
+    if (id) return { kind: 'id' as const, text: shortenIdentifierForColumn(id), id };
+    return { kind: 'text' as const, text: t('admin.notices.customer_unverified') };
+  };
+  const accountLabel = (id: string, option?: AccountOption) => {
+    const facing = accountFacing(option, id);
+    return facing.kind === 'id'
+      ? `${t('admin.notices.account_id_label', {}, 'Account ID')} ${facing.text}`
+      : facing.text;
+  };
+  const renderAccountFacing = (option?: AccountOption, id?: string) => {
+    const facing = accountFacing(option, id);
+    if (facing.kind === 'id') {
+      return (
+        <span
+          data-ui="notice-account-fallback-id"
+          className="inline-flex min-w-0 items-center gap-1.5"
+        >
+          <span className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
+            {t('admin.notices.account_id_label', {}, 'Account ID')}
+          </span>
+          <span
+            className="min-w-0 truncate font-mono text-xs text-slate-700 dark:text-slate-200"
+            title={facing.id}
+          >
+            {facing.text}
+          </span>
+        </span>
+      );
+    }
+    return <span className="min-w-0 truncate">{facing.text}</span>;
+  };
 
   const openCompose = () => {
     userClosedCompose.current = false;
@@ -318,9 +351,6 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                   <option value="selected">{t('admin.notices.selected')}</option>
                   <option value="all">{t('admin.notices.all')}</option>
                 </select>
-                <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                  {t(v.audience === 'all' ? 'admin.notices.all_scope' : 'admin.notices.owner_scope')}
-                </p>
               </div>
               {v.audience === 'selected' ? (
                 <div className="space-y-3">
@@ -357,9 +387,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                           key={account.id}
                           className="flex items-center justify-between gap-3 py-2 text-sm"
                         >
-                          <span className="min-w-0 truncate">
-                            {accountPrimary(account)} · {shortenIdentifierForColumn(account.id)}
-                          </span>
+                          {renderAccountFacing(account, account.id)}
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm"
@@ -384,13 +412,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                         data-ui="notice-selected-recipient"
                         className="flex min-w-0 items-center gap-2 text-sm"
                       >
-                        <span className="min-w-0 truncate">{accountPrimary(knownAccounts[id])}</span>
-                        <span
-                          className="shrink-0 whitespace-nowrap font-mono text-xs text-slate-700 dark:text-slate-200"
-                          title={id}
-                        >
-                          {shortenIdentifierForColumn(id)}
-                        </span>
+                        {renderAccountFacing(knownAccounts[id], id)}
                         <BackofficeIdentifier
                           className="shrink-0"
                           reveal="hint"
@@ -672,6 +694,20 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
         isOpen={composeOpen && !confirmSend && !confirmNew && !exit}
         onClose={closeCompose}
         title={t('admin.notices.compose')}
+        titleAccessory={(
+          <span data-ui="notice-compose-title-hint">
+            <AdminHelpTip label={t('admin.notices.compose_hint_label', {}, 'Recipient and search details')}>
+              <div className="space-y-2 text-sm">
+                <p>
+                  {t(v?.audience === 'all' ? 'admin.notices.all_scope' : 'admin.notices.owner_scope')}
+                </p>
+                {v?.audience !== 'all' ? (
+                  <p>{t('admin.notices.search_hint', {}, 'Search by name, email, or account ID.')}</p>
+                ) : null}
+              </div>
+            </AdminHelpTip>
+          </span>
+        )}
         description={t('admin.notices.boundary')}
         size="2xl"
         closeLabel={t('common.close', {}, 'Close')}

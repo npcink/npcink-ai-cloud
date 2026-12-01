@@ -219,9 +219,9 @@ test('customer detail shortcut and recipient search preserve explicit scope', as
   await page.getByRole('link', { name: 'Send notice', exact: true }).click();
   await expect(page.getByLabel('Recipients', { exact: true })).toHaveValue('selected');
   await expect(
-    page.getByRole('button', { name: /^Remove .*acct_mvp_ent…_primary$/ }),
+    page.locator('[data-ui="notice-selected-recipient"]').getByRole('button', { name: /^Remove / }),
   ).toBeVisible();
-  await page.getByLabel('Find customers by name or email').fill('Enterprise');
+  await page.getByLabel('Find customers').fill('Enterprise');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Add', exact: true }).first()).toBeVisible();
 });
@@ -503,11 +503,12 @@ test('selected customer labels survive searches and draft reload without trustin
     json: buildAdminApiEnvelope({ items: [{ account: { account_id: 'acct_other', name: 'Another customer' } }] }),
   }));
   await page.goto(`${path}?account=acct_readable`);
-  const remove = page.getByRole('button', { name: 'Remove Editorial team · acct_readable', exact: true });
+  const remove = page.getByRole('button', { name: 'Remove editor@example.test', exact: true });
   await expect(remove).toBeVisible();
-  await page.getByLabel('Find customers by name or email').fill('Another');
+  await page.getByLabel('Find customers').fill('Another');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.getByText('Another customer · acct_other', { exact: true })).toBeVisible();
+  await expect(page.getByText('Another customer', { exact: true })).toBeVisible();
+  await expect(page.getByText('Another customer · acct_other', { exact: true })).toHaveCount(0);
   await expect(remove).toBeVisible();
   await page.getByLabel('Title', { exact: true }).fill('Retained draft');
   await page.reload();
@@ -516,6 +517,6 @@ test('selected customer labels survive searches and draft reload without trustin
   await page.screenshot({ path: testInfo.outputPath('selected-customer-readable-1440.png'), fullPage: true });
   mismatch = true;
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Remove Customer name unverified · acct_readable', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Account ID acct_readable', exact: true })).toBeVisible();
   await expect(page.getByText('Wrong customer', { exact: true })).toHaveCount(0);
 });

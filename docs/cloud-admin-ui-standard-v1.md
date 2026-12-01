@@ -974,6 +974,15 @@ This section constrains only the one leftover surface the operator authorized af
 
 
 
+### 2.29 Compose-Notice Title Hint and Selected IDs (operator-authorized 2026-12-01)
+
+This section constrains only the compose-service-notice follow-up the operator authorized after batch 27. It tightens §2.26 on this same dialog’s helper-copy density and selected-id presentation. It does not roll back §2.28 or earlier accepted rules. Do not change the already-accepted footer action row or the left/right “Who to notify” / “What to write” columns. Do not invent a send button that was not already in the flow. Do not change “清除筛选” as a text link, Support Apply / Inspect / view-pill, or audit “应用筛选”. Do not treat Support view pills as a same-class target. Do not re-hang or delete `admin.commercial_freeze_hint`. Do not reopen parked typography unless this section directly requires it. Do not extend this cleanup to other dialogs or unauthorized surfaces.
+
+- Keep one dialog title and one visible description (the Portal-inbox / no-email boundary). Fold the recipient-scope caveats (the unique-active-owner rule for selected customers, and the fixed preview-list rule for all active accounts) and the search guidance (search by name, email, or account ID) into a single ℹ beside the title. Do not leave that copy as helper text under “发送范围” / “Recipients” or the search field, and do not leave an empty hint mark after the field label. Do not place two adjacent ℹ icons. Keep the visible field labels and controls.
+- In a selected recipient row, show the email by default; if there is no email, show the human name; only when both are missing, fall back to a labeled truncated id (fixed visible length of 16 characters plus an ellipsis; ids at or under the cap show in full) so the row is not blank. Fold the account id into that row’s ℹ, with copy of the full id inside the hint. Search results must not lay the id out in the visible row by default. Do not prefill the search field with a raw `acct_…` id, but searching by account id must still find the account.
+
+
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

@@ -12,6 +12,7 @@ export interface ModalProps {
   isOpen?: boolean;
   onClose: () => void;
   title?: string;
+  titleAccessory?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -35,6 +36,7 @@ export function Modal({
   isOpen = false,
   onClose,
   title,
+  titleAccessory,
   description,
   children,
   footer,
@@ -205,13 +207,18 @@ export function Modal({
         {(title || showCloseButton) && (
           <div className="flex items-start justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-800">
             <div className="flex-1 min-w-0">
-              {title && (
-                <h2
-                  id={titleId}
-                  className="text-lg font-semibold text-gray-900 dark:text-gray-100"
-                >
-                  {title}
-                </h2>
+              {(title || titleAccessory) && (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {title && (
+                    <h2
+                      id={titleId}
+                      className="text-lg font-semibold text-gray-900 dark:text-gray-100"
+                    >
+                      {title}
+                    </h2>
+                  )}
+                  {titleAccessory}
+                </div>
               )}
               {description && (
                 <p id={descriptionId} className="mt-1 text-sm text-gray-600 dark:text-gray-400">
