@@ -66,8 +66,9 @@ assert.match(accounts, /framed=\{false\}/, 'customer directory must not nest a s
 assert.match(accounts, /data-ui="customer-directory-toolbar"[\s\S]*className="flex flex-col gap-3 px-4 py-4"/, 'customer toolbar must drop the extra rule under the filters');
 assert.match(accounts, /data-ui="customer-directory-range" className="px-5 py-4 text-xs text-slate-500/, 'customer footer range must drop the extra footer rule');
 assert.match(accounts, /divider=\{false\}/, 'customer pager must drop the footer rule');
-assert.match(accounts, /<BackofficeIdentifier\s+reveal="hint"[\s\S]*value=\{account\.account_id\}/, 'customer row ids must move into a hint');
+assert.match(accounts, /reveal="column"[\s\S]*account\.account_id/, 'customer row ids must stay in a labeled column, not under the name');
 assert.doesNotMatch(accounts, /<BackofficeIdentifier value=\{account\.account_id\} className="block text-xs" \/>/, 'customer row ids must not stay always-visible under the name');
+assert.doesNotMatch(accounts, /reveal="hint"[\s\S]*account\.account_id/, 'customer row ids must not return to a row ⓘ');
 assert.match(accounts, /admin\.accounts\.add_customer_action/, 'Add customer stays');
 assert.match(accounts, /common\.details/, 'row Details stays');
 assert.match(accounts, /common\.clear_filters/, 'Clear filters stays');
@@ -88,11 +89,12 @@ assert.match(audit, /admin\.audit_workspace\.apply_filters[\s\S]*admin\.audit_wo
 
 assert.match(support, /data-ui="support-request-toolbar"[\s\S]*className="flex flex-wrap items-center gap-2 px-3 py-2"/, 'support toolbar must drop the extra rule');
 assert.match(support, /support-request-single-page-range" className="px-3 py-3 text-xs/, 'support footer range must drop the extra rule');
-assert.match(support, /reveal="hint"[\s\S]*item\.request_id/, 'support list must hide ticket ids under the human title');
+assert.match(support, /reveal="column"[\s\S]*item\.request_id/, 'support list must keep ticket ids in a labeled column, not under the title');
 assert.match(support, /data-ui="support-request-view-pills"/, 'support view pills stay');
 
-assert.match(subscriptions, /reveal="hint"[\s\S]*subscription\.account_id/, 'subscription queue account ids must move into a hint');
+assert.match(subscriptions, /reveal="column"[\s\S]*subscription\.account_id/, 'subscription queue account ids must stay labeled, not under the name');
 assert.doesNotMatch(subscriptions, /shortIdentity\(subscription\.account_id\)/, 'subscription queue must not show a truncated account id under the name');
+assert.doesNotMatch(subscriptions, /reveal="hint"[\s\S]*subscription\.account_id/, 'subscription queue must not return to a row ⓘ');
 assert.match(subscriptions, /divider=\{false\}/, 'subscription pager must drop the footer rule');
 
 assert.match(pkg, /admin-table-chrome-identifiers-batch22-contract\.mjs/, 'check:admin-ui must hook the batch 22 contract');

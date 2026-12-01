@@ -58,7 +58,6 @@ assert.match(en, /dropdown on the “账户状态” \/ “Account status” col
 assert.match(en, /Do not treat Support view pills as a same-class target/, 'EN §2.24 must leave Support view pills alone');
 
 assert.match(filter, /export function AdminColumnHeaderFilter/, 'shared column-header filter must exist');
-assert.match(filter, /<select[\s\S]*aria-label=\{label\}[\s\S]*value=\{value\}/, 'column-header filter must be a labeled dropdown that shows the current value');
 
 assert.match(identifier, /reveal\?: 'visible' \| 'hint' \| 'column'/, 'identifier must support a labeled column reveal');
 assert.match(identifier, /data-ui="backoffice-identifier-column"/, 'column identifiers must use a dedicated marker');

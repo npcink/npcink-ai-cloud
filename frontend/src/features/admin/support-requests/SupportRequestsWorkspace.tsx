@@ -353,11 +353,12 @@ export function SupportRequestsWorkspace() {
         </form>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[60rem] table-fixed text-left text-sm">
+          <table className="w-full min-w-[68rem] table-fixed text-left text-sm">
             <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-900/40 dark:text-slate-400">
               <tr>
                 <th scope="col" className="w-32 px-3 py-2">{t('admin.support_requests_table_waiting', {}, 'Priority / waiting')}</th>
-                <th scope="col" className="w-[24%] px-3 py-2">{t('admin.support_requests_table_ticket', {}, 'Ticket / customer')}</th>
+                <th scope="col" className="w-[22%] px-3 py-2">{t('admin.support_requests_table_ticket', {}, 'Ticket / customer')}</th>
+                <th scope="col" className="w-40 px-3 py-2">{t('admin.support_requests_id', {}, 'Ticket ID')}</th>
                 <th scope="col" className="w-28 px-3 py-2">{t('common.status')}</th>
                 <th scope="col" className="w-32 px-3 py-2">{t('admin.support_requests_table_scope', {}, 'Account / site')}</th>
                 <th scope="col" className="w-32 px-3 py-2">{t('common.updated_at', {}, 'Updated')}</th>
@@ -383,8 +384,10 @@ export function SupportRequestsWorkspace() {
                       <p className="truncate font-semibold text-slate-950 dark:text-white">{item.title}</p>
                       <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span className="truncate">{item.email}</span>
-                        <BackofficeIdentifier reveal="hint" label={t('admin.support_requests_id', {}, 'Ticket ID')} value={item.request_id} />
                       </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <BackofficeIdentifier reveal="column" label={t('admin.support_requests_id', {}, 'Ticket ID')} value={item.request_id} />
                     </td>
                     <td className="px-3 py-2.5">
                       <BackofficeStatusBadge className="whitespace-nowrap normal-case tracking-normal" status={statusTone(item.status)} label={t(`admin.support_status_${item.status}`, {}, item.status)} />
@@ -412,7 +415,7 @@ export function SupportRequestsWorkspace() {
                 );
               }) : (
                 <tr>
-                  <td colSpan={6} className="px-3 py-3">
+                  <td colSpan={7} className="px-3 py-3">
                     <AdminEmptyState className="mx-auto max-w-2xl text-center">
                       <p className="font-semibold text-slate-700 dark:text-slate-200">{directory?.issues.length ? t('admin.support_drafts.rows_unavailable') : hasFilters ? t('admin.support_requests_filtered_empty_title', {}, 'No tickets match these filters') : t('admin.support_requests_empty_title', {}, 'No support tickets yet')}</p>
                       <p className="mt-1">{directory?.issues.length ? t('admin.support_drafts.directory_blocked') : hasFilters ? t('admin.support_requests_filtered_empty_desc', {}, 'Clear or change the filters to return to the ticket queue.') : t('admin.support_requests_empty_desc', {}, 'New Portal support tickets will appear here.')}</p>

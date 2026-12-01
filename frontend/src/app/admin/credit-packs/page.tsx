@@ -221,6 +221,7 @@ export default function AdminCreditPacksPage() {
                     dataUi="credit-pack-visibility-filter"
                     label={t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
                     value={statusFilter}
+                    defaultValue="all"
                     options={[
                       { value: 'all', label: t('common.all', {}, 'All') },
                       { value: 'active', label: t('common.active', {}, 'Active') },

@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 
 export const ADMIN_ICON_VIEWBOX = '0 0 24 24';
 export const ADMIN_ICON_STROKE_WIDTH = 1.75;
-export type AdminIconName = 'refresh' | 'close' | 'more' | 'search';
+export type AdminIconName = 'refresh' | 'close' | 'more' | 'search' | 'filter';
 export type AdminIconSize = 16 | 20;
 
 const PATHS: Record<AdminIconName, ReactNode> = {
@@ -26,21 +26,26 @@ const PATHS: Record<AdminIconName, ReactNode> = {
   search: (
     <path d="m20.5 20.5-4.15-4.15M17.25 10.75a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0Z" />
   ),
+  filter: (
+    <path d="M4.75 5.5h14.5L14 12.25v5.1L10 19.5v-7.25Z" />
+  ),
 };
 
 export function AdminIcon({
   name,
   size = 16,
   className,
+  filled = false,
 }: {
   name: AdminIconName;
   size?: AdminIconSize;
   className?: string;
+  filled?: boolean;
 }) {
   return (
     <svg
       viewBox={ADMIN_ICON_VIEWBOX}
-      fill="none"
+      fill={filled ? 'currentColor' : 'none'}
       stroke="currentColor"
       strokeWidth={ADMIN_ICON_STROKE_WIDTH}
       strokeLinecap="round"

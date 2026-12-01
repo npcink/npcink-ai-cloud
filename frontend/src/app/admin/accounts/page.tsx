@@ -601,14 +601,16 @@ function AccountsContent() {
               <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t('common.accounts', {}, 'Customer')}</th>
-                  <th className="w-[30%] px-4 py-3">
+                  <th className="w-44 px-4 py-3">{t('admin.account_id', {}, 'Account ID')}</th>
+                  <th className="w-[26%] px-4 py-3">
                     {t('admin.accounts.login_email_label', {}, 'Login email')}
                   </th>
-                  <th className="w-44 px-4 py-3">
+                  <th className="w-28 px-4 py-3">
                     <AdminColumnHeaderFilter
                       dataUi="customer-directory-status-filter"
                       label={t('admin.accounts.account_status_label', {}, 'Account status')}
                       value={appliedStatus}
+                      defaultValue={''}
                       options={[
                         { value: '', label: t('common.all', {}, 'All') },
                         { value: 'active', label: t('status.active', {}, 'Active') },
@@ -641,17 +643,19 @@ function AccountsContent() {
                         >
                           {account.display_name}
                         </Link>
-                        <BackofficeIdentifier
-                          reveal="hint"
-                          label={t('admin.account_id', {}, 'Account ID')}
-                          value={account.account_id}
-                        />
                       </div>
                       {account.operator_note ? (
                         <p title={account.operator_note} className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
                           {account.operator_note}
                         </p>
                       ) : null}
+                    </td>
+                    <td className="px-4 py-3">
+                      <BackofficeIdentifier
+                        reveal="column"
+                        label={t('admin.account_id', {}, 'Account ID')}
+                        value={account.account_id}
+                      />
                     </td>
                     <td className="px-4 py-3">
                       <p title={account.primary_identity?.email} className="truncate font-medium text-slate-900 dark:text-slate-100">

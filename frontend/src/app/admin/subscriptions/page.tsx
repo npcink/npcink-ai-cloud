@@ -761,17 +761,20 @@ function SubscriptionsContent() {
                         <h3 className="break-words font-semibold text-slate-950 dark:text-white [overflow-wrap:anywhere]">
                           {customerLabel}
                         </h3>
-                        <BackofficeIdentifier
-                          reveal="hint"
-                          label={t('admin.account_id', {}, 'Account ID')}
-                          value={subscription.account_id}
-                        />
                         <BackofficeStatusBadge
                           status={subscription.status}
                           label={t(`status.${subscription.status}`, undefined, subscription.status)}
                           className="normal-case tracking-normal whitespace-nowrap"
                         />
                       </div>
+                      <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span>{t('admin.account_id', {}, 'Account ID')}</span>
+                        <BackofficeIdentifier
+                          reveal="column"
+                          label={t('admin.account_id', {}, 'Account ID')}
+                          value={subscription.account_id}
+                        />
+                      </p>
                       <p className="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">{packageLabel}</p>
                     </div>
 

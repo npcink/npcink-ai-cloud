@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
+import { applyColumnHeaderFilter, columnHeaderFilterTrigger } from './helpers/admin-column-header-filter';
 import {
   buildAdminApiEnvelope,
   buildAdminApiErrorEnvelope,
@@ -270,7 +271,7 @@ test('customer directory persists customer filters and opens the specified custo
   await expect(directoryRows.nth(1)).toContainText('Beta Customer');
   await expect(directoryRows.nth(2)).toContainText('Zeta Customer');
 
-  await statusFilter(page).selectOption('suspended');
+  await applyColumnHeaderFilter(page, /Account status filter|账户状态筛选/, /^Suspended$|^已暂停$/);
   await expect(page).toHaveURL(/status=suspended/);
   await expect(directoryRows).toHaveCount(1);
   await expect(directoryRows).toContainText('Zeta Customer');
@@ -281,7 +282,8 @@ test('customer directory persists customer filters and opens the specified custo
 
   await page.reload();
   await expect(page.getByLabel(/^Search$|^搜索$/i)).toHaveValue('Zeta');
-  await expect(statusFilter(page)).toHaveValue('suspended');
+  await expect(statusFilter(page)).toHaveAttribute('data-active', 'true');
+  await expect(page).toHaveURL(/status=suspended/);
   await expect(directoryRows).toContainText('Zeta Customer');
 
   const detailHref = await directoryRows
@@ -400,7 +402,7 @@ test('customer identity audit and access disable live in the specified customer 
 });
 
 function statusFilter(page: Page) {
-  return page.getByRole('combobox', { name: /^Account status$|^账户状态$/i });
+  return columnHeaderFilterTrigger(page, /Account status filter|账户状态筛选/);
 }
 
 async function expectRange(page: Page, start: number, end: number, total: number) {
@@ -416,7 +418,7 @@ for (const count of [0, 1, 10, 11, 21]) {
     await expectRange(page, count ? 1 : 0, Math.min(count, 10), count);
     expect(mocks.getRequests().at(-1)?.get('limit')).toBe('10');
     expect(mocks.getRequests().at(-1)?.get('exclude_internal')).toBe('true');
-    await expect(statusFilter(page)).toHaveValue('');
+    await expect(statusFilter(page)).toHaveAttribute('data-active', 'false');
     if (count > 10) {
       await expect(page.getByRole('button', { name: /^Previous$|^上一页$/i })).toBeDisabled();
       await expect(page.getByRole('button', { name: /^Next page$|^下一页$/i })).toBeEnabled();
@@ -456,11 +458,12 @@ test('customer directory pages real results and keeps explicit search, status an
   expect(mocks.getRequests().at(-1)?.get('offset')).toBeNull();
   await next.click();
   await expectRange(page, 11, 20, 21);
-  await statusFilter(page).selectOption('active');
+  await applyColumnHeaderFilter(page, /Account status filter|账户状态筛选/, /^Active$|^活跃$/);
   await expect(page).toHaveURL(/q=Directory&sort=created_at&status=active$/);
   await expect(rows).toHaveCount(7);
   await expectRange(page, 1, 7, 7);
-  await expect(statusFilter(page)).toHaveValue('active');
+  await expect(statusFilter(page)).toHaveAttribute('data-active', 'true');
+  await expect(page).toHaveURL(/status=active/);
   const beforeTyping = mocks.getRequestCount();
   await page.getByLabel(/^Search$|^搜索$/i).fill('Directory customer 19');
   expect(mocks.getRequestCount()).toBe(beforeTyping);
@@ -730,8 +733,8 @@ test('customer directory separates account status from login issues and contains
   await expect(page.getByRole('button', { name: /^Clear filters$|^清除筛选$/i })).toHaveCount(0);
   const unnamed = page.locator('[data-ui="customer-directory-row"]').filter({ hasText: /Unnamed customer|未命名客户/ });
   await expect(unnamed).toHaveCount(1);
-  await expect(unnamed.locator('td').nth(1)).toContainText(/Login identity missing|缺少登录身份/);
-  await expect(unnamed.locator('td').nth(2)).not.toContainText(/Missing|缺失|身份/);
+  await expect(unnamed.locator('td').nth(2)).toContainText(/Login identity missing|缺少登录身份/);
+  await expect(unnamed.locator('td').nth(3)).not.toContainText(/Missing|缺失|身份/);
   await expect(page.getByText(/Conflicting login identities|登录身份冲突/)).toBeVisible();
   await expect(page.getByText(/Login access disabled|登录访问已禁用/)).toBeVisible();
   await expect(unnamed.locator('[title="acct_0123456789abcdef0123456789abcdef"]')).toHaveCount(1);

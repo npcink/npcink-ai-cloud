@@ -4,6 +4,7 @@ import { buildAdminApiEnvelope, buildAdminApiErrorEnvelope, installAdminMocks } 
 import { collectBrowserEvents, noUnexpectedBrowserEvents } from './helpers/browser-event-inventory';
 import { buildForm, type PackIntent } from '@/features/admin/credit-packs/catalog-projection';
 import { packCatalog, packConfirmation, packIntent, packItems, packWrite, revision } from '../fixtures/admin-credit-packs';
+import { applyColumnHeaderFilter } from './helpers/admin-column-header-filter';
 const inventories = new WeakMap<Page, ReturnType<typeof collectBrowserEvents>>();
 test.beforeEach(({ page }) => { inventories.set(page, collectBrowserEvents(page)); });
 test.afterEach(async ({ page }, info) => {
@@ -437,12 +438,12 @@ test('local focus and status update selection without navigation Flight or repla
     await workbench(page).locator('[data-ui="admin-workbench-close"]').click();
     await expect(workbench(page)).toHaveCount(0);
   }
-  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('inactive');
+  await applyColumnHeaderFilter(page, /Customer visible filter|客户可见筛选/, /^Inactive$|^未启用$/);
   await expect(page).toHaveURL(/\?keep=a&keep=b&status=inactive#catalog$/);
   await expect(page.locator('[data-pack-id]')).toHaveCount(1);
   await expect(page.locator('[data-pack-id="pack_large"]')).toHaveAttribute('data-selected', 'true');
   await screenshot(page, 'local-status-inactive', info);
-  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('all');
+  await applyColumnHeaderFilter(page, /Customer visible filter|客户可见筛选/, /^All$|^全部$/);
   await expect(page).toHaveURL(/\?keep=a&keep=b#catalog$/); await expect(page.locator('[data-pack-id]')).toHaveCount(3);
   expect(await page.evaluate(() => ({ length: history.length, position: history.state.__adminHistoryPosition }))).toEqual(before);
   expect(await page.evaluate(() => history.state.localQueryProbe)).toEqual({ retained: 'external-state' });
@@ -477,7 +478,7 @@ test('local pending filter preserves original intent through actual SPA return a
   await workbench(page).locator('[data-ui="admin-workbench-close"]').click();
   await page.getByRole('button', { name: /Leave and keep pending|离开并保留待确认/ }).click();
   const start = inventories.get(page)!.raw.requests.length;
-  await page.getByRole('combobox', { name: /^Customer visible$|^客户可见$/i }).selectOption('inactive');
+  await applyColumnHeaderFilter(page, /Customer visible filter|客户可见筛选/, /^Inactive$|^未启用$/);
   await page.getByRole('button', { name: /Leave and keep pending|离开并保留待确认/ }).click();
   await expect(page).toHaveURL(/\?status=inactive$/); await expect(pending(page)).toBeVisible();
   await expect(page.locator('[data-pack-id="pack_large"]')).toBeVisible();
