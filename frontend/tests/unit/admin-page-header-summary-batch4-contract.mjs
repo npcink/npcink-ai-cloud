@@ -87,21 +87,35 @@ assert.match(
 const runtimeHeader = runtimeProfilesSource.match(
   /<BackofficeConfigurationHeader[\s\S]*?\n      \/>/
 )?.[0] ?? '';
-assert.match(runtimeHeader, /summaryAside=\{/, 'runtime profiles keeps media recognition in the header aside');
-assert.match(
-  runtimeHeader,
-  /data-ui="media-recognition-policy"/,
-  'site media recognition stays marked in the page header'
-);
 assert.doesNotMatch(
   runtimeHeader,
+  /summaryAside=\{|data-ui="media-recognition-policy"/,
+  'runtime profiles must not keep media recognition in the page-header aside'
+);
+assert.match(
+  runtimeProfilesSource,
+  /data-ui="media-recognition-policy"[\s\S]*directory_title|[\s\S]*data-ui="media-recognition-policy"[\s\S]*<AdminDataTableFrame/,
+  'site media recognition stays marked above the hosted profile directory'
+);
+assert.doesNotMatch(
+  runtimeProfilesSource,
+  /data-ui="media-recognition-policy"[\s\S]*<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"/,
+  'site media recognition must not be duplicated after the directory frame'
+);
+assert.doesNotMatch(
+  runtimeProfilesSource.split('data-ui="media-recognition-policy"')[1]?.split('<AdminDataTableFrame')[0] ?? '',
   /<details/,
   'site media recognition must not be hidden in a disclosure'
 );
 assert.doesNotMatch(
-  runtimeHeader,
-  /xl:justify-end|xl:text-right/,
-  'runtime profiles must not re-stretch the media-recognition cluster to the far right'
+  runtimeProfilesSource,
+  /<details[^>]*data-ui="media-recognition-policy"|<details[\s\S]{0,400}data-ui="media-recognition-policy"/,
+  'site media recognition must not be wrapped in a disclosure'
+);
+assert.doesNotMatch(
+  runtimeProfilesSource.split('data-ui="media-recognition-policy"')[1]?.split('<AdminDataTableFrame')[0] ?? '',
+  /xl:justify-end|xl:text-right|justify-between/,
+  'runtime profiles must not stretch the media-recognition bar or strand Configure'
 );
 
 console.log('admin page-header summary batch 4 contract passed');

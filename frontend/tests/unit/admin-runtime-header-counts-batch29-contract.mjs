@@ -68,33 +68,10 @@ assert.doesNotMatch(
   /data \? String\((configuredCount|unconfiguredCount|pausedCount|attentionCount)\) : '—'/,
   'runtime header must not keep a zero or placeholder chip when a count is 0',
 );
-assert.match(runtimeHeader, /summaryAside=\{data \? \(/, 'runtime profiles keeps media recognition in the header aside');
-assert.match(runtimeHeader, /data-ui="media-recognition-policy"/, 'site media recognition stays marked in the page header');
-assert.match(
-  runtimeHeader,
-  /flex min-w-0 flex-col items-start[\s\S]*mediaRecognitionStatusLabel[\s\S]*savedMediaRecognitionPolicy\.window_start[\s\S]*media_recognition_daily_limit_summary[\s\S]*action_configure/,
-  'media summary must stack the status group above a combined window and quota meta line, with Configure nearby',
-);
 assert.doesNotMatch(
   runtimeHeader,
-  /media-recognition-policy[\s\S]*btn btn-secondary/,
-  'Configure in the media summary must be a text action, not a secondary button',
-);
-assert.doesNotMatch(
-  runtimeHeader,
-  /justify-between|xl:justify-end|xl:text-right/,
-  'runtime profiles must not stretch the media-recognition cluster or strand Configure',
-);
-assert.doesNotMatch(runtimeHeader, /<details/, 'site media recognition must not be hidden in a disclosure');
-assert.match(
-  runtimeHeader,
-  /text-\[length:var\(--admin-font-body\)\][\s\S]*text-\[length:var\(--admin-font-meta\)\]/,
-  'media summary must use 14px body for status and 12px meta for the schedule and quota line',
-);
-assert.match(
-  runtimeHeader,
-  /setMediaRecognitionExpanded\(true\)/,
-  'the media summary must keep a visible Configure action that opens the editor',
+  /data-ui="media-recognition-policy"|summaryAside=/,
+  'runtime header counts stay in the shared summary slot; later placement of the media cluster is outside this header',
 );
 assert.match(
   page,
