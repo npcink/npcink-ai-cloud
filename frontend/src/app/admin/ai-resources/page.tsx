@@ -1646,7 +1646,7 @@ function AiResourcesContent() {
           saveLabel={aiText('action_save_supplier', 'Save supplier')}
           savingLabel={aiText('saving', 'Saving...')}
           headerAccessory={<AdminHelpTip label={aiText('save_help', 'About saving')}>{aiText('save_supplier_notice', 'Saves the connection and enabled models, then fetches the account catalog again to update runtime models. Capability verification is separate.')}</AdminHelpTip>}
-          footerNotice={providerAdvancedPanel ? aiText('advanced_draft_notice', 'Changes stay in this supplier draft. Return to the connection settings, then Save supplier to apply.') : providerWorkbenchSection === 'references' ? aiText('reference_panel_note', 'Reference information is read-only; it does not change enabled models or routing.') : aiText('save_supplier_short', 'Save connection and enabled models')}
+          footerNotice={providerAdvancedPanel ? aiText('advanced_draft_notice', 'Changes stay in this supplier draft. Return to the connection settings, then Save supplier to apply.') : providerWorkbenchSection === 'references' ? '' : aiText('save_supplier_short', 'Save connection and enabled models')}
           footerActions={providerAdvancedPanel ? <button ref={providerAdvancedBackRef} type="button" className="btn btn-secondary" disabled={isSavingConnection} onClick={returnToProviderConnection}>{aiText('action_back_to_connection', 'Back to connection settings')}</button> : directoryStale ? <button type="button" className="btn btn-secondary" onClick={closeProviderForm}>{aiText('action_close_dialog', 'Close')}</button> : providerWorkbenchSection === 'references' ? <div key="reference-actions" className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary" disabled={isSavingConnection} onClick={closeProviderForm}>{aiText('action_cancel', 'Cancel')}</button>
             <button type="button" className="btn btn-secondary" onClick={(event) => { event.preventDefault(); setProviderWorkbenchSection('models'); }}>{aiText('action_manage_models', 'Manage models')}</button>
@@ -1659,7 +1659,8 @@ function AiResourcesContent() {
         >
           <fieldset disabled={isSavingConnection || directoryStale} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col gap-2 border-0 p-0">
                 {disabledModelUsages.length ? <div role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">{aiText('model_disable_impact', 'Saving will make models unavailable to: {{profiles}}. Update these usages to avoid interruption.', { profiles: [...new Set(disabledModelUsages.map((usage) => usageName(usage.profile_id)))].join(', ') })} <Link className="font-semibold underline" href={`/admin/runtime-profiles?provider=${encodeURIComponent(providerConnectionForm.providerId)}`}>{aiText('action_configure_usage', 'Configure usage')}</Link></div> : null}
-                {!providerAdvancedPanel ? <div
+                {!providerAdvancedPanel ? <div className="flex items-center gap-1 border-b border-slate-200 pb-2 dark:border-slate-800">
+                <div
                   role="tablist"
                   aria-label={aiText('provider_workbench_sections', 'Provider workspace sections')}
                   onKeyDown={(event) => {
@@ -1671,7 +1672,7 @@ function AiResourcesContent() {
                     tabs[next].focus();
                     tabs[next].click();
                   }}
-                  className="flex items-center gap-1 border-b border-slate-200 pb-2 dark:border-slate-800"
+                  className="flex items-center gap-1"
                 >
                   <button
                     type="button"
@@ -1709,6 +1710,14 @@ function AiResourcesContent() {
                     onClick={() => setProviderWorkbenchSection('references')}>
                     {aiText('reference_browse_title', 'Reference information')}
                   </button>
+                </div>
+                  {providerWorkbenchSection === 'references' ? (
+                    <span data-ui="model-reference-tab-help" className="inline-flex items-center">
+                      <AdminHelpTip label={aiText('reference_tab_help_label', 'About reference information')}>
+                        {aiText('reference_tab_help', 'Reference information is view-only and read-only; it does not change enabled models or routing. Other or historical reference records are for inspection only and cannot be enabled here. When historical records exist, select “Show historical/deprecated models” to view them; that choice affects the list only and is remembered in this browser.')}
+                      </AdminHelpTip>
+                    </span>
+                  ) : null}
                 </div> : null}
                 <div role={providerAdvancedPanel ? undefined : 'tabpanel'} id={providerAdvancedPanel ? undefined : `provider-panel-${providerWorkbenchSection}`} aria-labelledby={providerAdvancedPanel ? undefined : `provider-tab-${providerWorkbenchSection}`} tabIndex={0}
                   className={providerAdvancedPanel ? 'flex min-h-0 flex-1 flex-col gap-2' : providerWorkbenchSection === 'models' ? 'flex min-h-0 flex-1 flex-col gap-2' : undefined}>

@@ -77,18 +77,17 @@ export function ModelReferencePanel({
   )].some(key => accountKeys.has(key));
   const freshness = (reference: ModelReferenceEntry): ModelReferenceFreshness => error ? 'unconfirmed' : modelReferenceFreshness(reference, source, now);
   const matched = references.filter(reference => matchesAccount(reference) && freshness(reference) === 'current');
-  const historicalCount = references.filter(reference => freshness(reference) !== 'current' || reference.is_deprecated).length;
   const others = references.filter(reference => !(matchesAccount(reference) && freshness(reference) === 'current')
     && (showDeprecated || (!reference.is_deprecated && freshness(reference) === 'current'))
     && `${reference.model_id} ${reference.display_name}`.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <section className="grid gap-4 text-sm" data-ui="model-reference-panel">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="grid gap-1 text-xs text-slate-500 dark:text-slate-400">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
           <span>{t(modelReferenceSourceNeedsSync(source, now) ? 'admin.ai_resources.reference_stale' : 'admin.ai_resources.reference_fresh')}</span>
           <span data-ui="model-visibility-status">{t('admin.ai_resources.model_reference_last_synced', { time: source?.last_synced_at ? formatDate(source.last_synced_at) : t('admin.ai_resources.status_not_synced') })}</span>
         </div>
-        <button type="button" data-ui="model-reference-retry" className="btn btn-secondary h-9 px-3" disabled={loading || refreshing} onClick={onRefresh}>
+        <button type="button" data-ui="model-reference-retry" className="btn btn-secondary h-9 shrink-0 px-3" disabled={loading || refreshing} onClick={onRefresh}>
           {t(refreshing ? 'admin.ai_resources.action_syncing_model_references' : 'admin.ai_resources.action_sync_model_references')}
         </button>
       </div>
@@ -113,7 +112,6 @@ export function ModelReferencePanel({
               className="h-9 rounded-md border border-slate-300 bg-white px-3 dark:border-slate-700 dark:bg-slate-950" value={search} onChange={event => setSearch(event.target.value)} />
             <label className="flex items-center gap-2"><input type="checkbox" checked={showDeprecated} onChange={event => onShowDeprecated(event.target.checked)} />{t('admin.ai_resources.history_view_preference')}</label>
           </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.ai_resources.reference_other_note')}{historicalCount ? ` ${t('admin.ai_resources.reference_historical_count', { count: String(historicalCount) })}` : ''}</p>
           {others.length ? <ReferenceList key={`${search}:${showDeprecated}`} references={others} freshness={freshness} /> : <p className="text-xs">{t('admin.ai_resources.model_visibility_empty')}</p>}
         </div>
       </details>
