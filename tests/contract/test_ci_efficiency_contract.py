@@ -89,12 +89,17 @@ def _configure_archive(apt_root: Path) -> subprocess.CompletedProcess[str]:
         "mirror+file:/etc/apt/apt-mirrors.txt",
         "http://azure.archive.ubuntu.com/ubuntu/",
         "http://us-east-2.ec2.archive.ubuntu.com/ubuntu/",
+        "http://us-east-1.ec2.archive.ubuntu.com/ubuntu/",
+        "https://us-west-2.ec2.archive.ubuntu.com/ubuntu",
         "http://archive.ubuntu.com/ubuntu/",
         "https://archive.ubuntu.com/ubuntu",
     ],
 )
 @pytest.mark.parametrize("shared_security_mirrorlist", [False, True])
-@pytest.mark.parametrize("cloud_mirror", ["azure.archive", "us-east-2.ec2.archive"])
+@pytest.mark.parametrize(
+    "cloud_mirror",
+    ["azure.archive", "us-east-2.ec2.archive", "us-east-1.ec2.archive", "us-west-2.ec2.archive"],
+)
 def test_ci_ubuntu_archive_preserves_security_and_other_sources(
     tmp_path: Path, uri: str, shared_security_mirrorlist: bool, cloud_mirror: str
 ) -> None:
@@ -134,6 +139,20 @@ def test_ci_ubuntu_archive_preserves_security_and_other_sources(
         (ARCHIVE_STANZA.replace("Suites:", " Suites:"), RUNNER_MIRRORS),
         (ARCHIVE_STANZA.replace("Signed-By:", "Unknown-Key:"), RUNNER_MIRRORS),
         (ARCHIVE_STANZA, RUNNER_MIRRORS + "https://unknown.test/ubuntu priority:0\n"),
+        (
+            ARCHIVE_STANZA,
+            RUNNER_MIRRORS.replace(
+                "azure.archive.ubuntu.com", "us-west-2.ec2.archive.ubuntu.com.test"
+            ),
+        ),
+        (ARCHIVE_STANZA, RUNNER_MIRRORS.replace("priority:1", "priority:1 suite:noble")),
+        (
+            ARCHIVE_STANZA.replace(
+                "mirror+file:/etc/apt/apt-mirrors.txt",
+                "https://us-west-2.ec2.archive.ubuntu.com/ubuntu?alternate=yes",
+            ),
+            RUNNER_MIRRORS,
+        ),
         (ARCHIVE_STANZA, "http://azure.archive.ubuntu.com/ubuntu/ priority:1\n"),
         (SECURITY_STANZA, RUNNER_MIRRORS),
         # Validate every stanza before writing even when the first was supported.

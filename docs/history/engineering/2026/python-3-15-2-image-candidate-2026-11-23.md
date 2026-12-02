@@ -140,3 +140,15 @@ and aarch64. Require that package floor in the candidate runtime, keeping
 the canonical CVE allowlist empty. Build and scan the exact Linux/AMD64
 candidate again before merge. Availability in Alpine is not image or
 production acceptance evidence.
+
+The exact Linux/AMD64 image scan in GitHub Actions run `46784900624` reached
+zero blocking findings with zero exceptions. That run was not merge evidence:
+the required frontend job stopped before Chromium installation on two
+AWS-hosted Ubuntu runners. The same runner image version passed on Azure.
+Sanitized diagnostics in run `46788684494` confirmed that the AWS runner
+supplied the official `us-west-2.ec2.archive.ubuntu.com` mirror, while the
+selector only recognized `us-east-2`. Match the Canonical EC2 regional archive
+host and exact Ubuntu path; reject unknown hosts and attributes before any
+write. Preserve the security stanza, mirror list, signing options, and the
+Chromium install and browser tests. Fresh required CI and the exact image scan
+remain the merge evidence; an Azure success alone does not exercise AWS setup.

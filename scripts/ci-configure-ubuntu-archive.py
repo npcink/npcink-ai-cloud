@@ -16,13 +16,17 @@ ARCHIVE = "https://archive.ubuntu.com/ubuntu"
 MIRROR_URI = "mirror+file:/etc/apt/apt-mirrors.txt"
 DIRECT_ARCHIVES = {
     "http://azure.archive.ubuntu.com/ubuntu",
-    "http://us-east-2.ec2.archive.ubuntu.com/ubuntu",
-    "https://us-east-2.ec2.archive.ubuntu.com/ubuntu",
     "https://azure.archive.ubuntu.com/ubuntu",
     "http://archive.ubuntu.com/ubuntu",
     ARCHIVE,
 }
-MIRRORS = DIRECT_ARCHIVES | {"https://security.ubuntu.com/ubuntu"}
+SECURITY_MIRROR = "https://security.ubuntu.com/ubuntu"
+# Canonical cloud-init selects the EC2 archive using the provisioned region.
+EC2_ARCHIVE = re.compile(r"https?://[a-z]{2}-[a-z]+-[1-9][0-9]*\.ec2\.archive\.ubuntu\.com/ubuntu")
+
+
+def _is_archive(uri: str) -> bool:
+    return uri in DIRECT_ARCHIVES or EC2_ARCHIVE.fullmatch(uri) is not None
 
 
 def _validate_mirrorlist(apt_root: Path) -> None:
@@ -31,7 +35,8 @@ def _validate_mirrorlist(apt_root: Path) -> None:
         value = line.split("#", 1)[0].split()
         if not value:
             continue
-        if value[0].rstrip("/") not in MIRRORS or any(
+        uri = value[0].rstrip("/")
+        if (uri != SECURITY_MIRROR and not _is_archive(uri)) or any(
             re.fullmatch(r"priority:[0-9]+", option) is None for option in value[1:]
         ):
             ubuntu_uri = re.fullmatch(
@@ -51,7 +56,7 @@ def _validate_mirrorlist(apt_root: Path) -> None:
                 f"unrecognized Ubuntu archive mirrorlist at line {number} "
                 f"(origin={origin}, path={path}, attributes={attributes})"
             )
-        entries.append(value[0].rstrip("/"))
+        entries.append(uri)
     if ARCHIVE not in entries:
         raise ValueError("Ubuntu HTTPS archive missing from mirrorlist")
 
@@ -93,7 +98,7 @@ def configure_archive(apt_root: Path) -> int:
         uri = fields.get("uris", "")
         if uri == MIRROR_URI:
             _validate_mirrorlist(apt_root)
-        elif uri.rstrip("/") not in DIRECT_ARCHIVES:
+        elif not _is_archive(uri.rstrip("/")):
             raise ValueError("unrecognized Ubuntu archive URI")
         parts[index], count = re.subn(
             r"(?im)^(URIs:[ \t]*)\S+([ \t]*)$",
