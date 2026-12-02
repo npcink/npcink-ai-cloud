@@ -18,8 +18,10 @@ product work or override the current Phase 1 expansion freeze.
 
 | 现在要做什么 | 从这里开始 |
 | --- | --- |
+| 评估 Python 3.15.2 生产镜像候选与安全收口 | [Python 3.15.2 Alpine 镜像候选 — 2026-11-23](history/engineering/2026/python-3-15-2-image-candidate-2026-11-23.md) — 精确 digest、候选改动、未完成构建/扫描与后续门禁；不代表合并、M4 accepted 或生产授权 |
 | 修复 Cloud 成功但调用方没保存回执、重启后卡住的问题 | [跨系统回执与中断恢复要求](historical-issue-closure-and-release-evidence-standard-v1.md#15-cross-system-receipts-and-interrupted-callers) — 接受后保存失败/进程退出、真实 DB/cache、延迟 sender、恢复后推进及证据分层；Site Knowledge 实现见[运行时契约](site-knowledge-runtime-contract-v1.md#dispatch-receipt-recovery-2026-11-16-candidate) |
 | 核对能力验证超时修复与收尾 | [11 月 19 日合并与 M4 专项验收回执](history/engineering/2026/capability-probe-timeout-acceptance-2026-11-19.md) — #1443 已合并并部署 M4 accepted；关联[集成复盘](history/engineering/2026/capability-probe-timeout-integration-2026-11-19.md)，独立导航/上游问题及精确退休边界分别记账 |
+| 回查历史问题、提交合并与资源收口 | [2026-11-23 编辑器闭环与仓库收口审计](history/engineering/2026/editor-loop-closeout-audit-2026-11-23.md) — 当日交付、CI、安全例外、M4 与工作树快照；附 12 月 2 日安全门禁恢复回执，不作为其他事项的当前状态 |
 | 排查取消草稿导航与 Grok 旧失败 | [11 月 19 日后续处理](history/engineering/2026/runtime-profile-followups-2026-11-19.md) — 导航竞态修复、请求级反例与供应商只读排查；不把目录可读当作生图恢复 |
 | 连接验收残项与维护发布收尾 | [2026-11-12 生产及验收回执](history/production/2026/connection-maintenance-release-2026-11-12.md)接续[准备记录](history/engineering/2026/connection-maintenance-release-closeout-2026-11-12.md)；采样和续费已有独立安排，源码、候选、生产与聊天归档分别记账。 |
 | 接续主机高读盘事故、统计/worker修复和当前会话资源收尾 | [事故接续与开发复盘 — 2026-11-12](history/engineering/2026/host-io-incident-development-handoff-2026-11-12.md) — 三批源码交付、生产取证与未证实根因分开；保留历史验收限制、主检出角色及下一复核点 |
@@ -33,6 +35,7 @@ product work or override the current Phase 1 expansion freeze.
 | 接续 Admin 第1–7批功能审计、人工验收与有限清理 | [跨批次收口与验收交接 — 2026-11-03](history/engineering/2026/admin-functional-audit-batches-1-7-closeout-2026-11-03.md) — 58项修复逐项关联PR、契约和反例；第七批无新缺陷；人工/生产状态、Q01与保留工作树分开记录 |
 | 接续A01–E01历史、核销旧PR并查下一步 | [五会话综合对账与接续建议 — 2026-10-30](history/engineering/2026/five-chat-synthesis-and-next-stage-2026-10-30.md) — 精确会话身份、后继交付、证据缺口、价值优先顺序及归档回执；方法见[收尾规范§6](engineering/zero-backlog-closeout-efficiency-standard-v1.md#6-会话历史对账与经验入库)，不是新的生产或功能扩张授权 |
 | 判断是否走偏、哪些开发应暂停、何时恢复 | [Phase 1 编辑价值优先决定（2026-10-27）](engineering/phase-1-scope.md#value-first-development-decision-2026-10-27) — 当前问题、继续维护、新增开发冻结清单与恢复条件；保留既有销售/试用例外，不改变运行可用性 |
+| 判断 Cloud 能力接口的开发边界、暂停取舍和接入复测条件 | [Phase 1 能力开发边界与暂停取舍](engineering/phase-1-capability-development-boundary.md) — 复用 WordPress 原生入口与已有首次接入验收；区分停止扩张、运行暂停和继续维护 |
 | 查白天模型接入优化的历史处置、真实编辑器证据与经验 | [模型接入与编辑器闭环收尾 — 2026-10-27](history/engineering/2026/model-provider-flow-closeout-and-lessons-2026-10-27.md) — 目录/参考来源、保存反馈、真实 Ollama 与 WordPress、费用和选择检查；保留中文质量及人类价值缺口，不代表生产或全历史清零 |
 | 查标题、摘要、改写的本轮核心链路核验 | [核心编辑链路开发核验 — 2026-11-05](history/engineering/2026/core-editor-loop-verification-2026-11-05.md) — 真实模型采用保存、分层故障/取消恢复、运行积分与反馈去重；保留挂载脏树、生产和自然使用限制 |
 | 接续资源及总规划的有界收尾 | [资源与总规划收尾 — 2026-10-27](history/repository-hygiene/2026/resource-and-planning-closeout-2026-10-27.md) — 两个依赖 PR、冻结规范交付、资源保留/退休条件与外部缺证；不是全仓清空或生产验收 |
@@ -555,8 +558,10 @@ Retained active authority:
 Historical evidence retained in place:
 
 - [Admin Account Governance Lightweight](admin-account-governance-lightweight-2026-06-12.md);
+- [Admin Capability UI Review — 2026-11-18](admin-capability-ui-review-2026-11-18.md) - evidence linked from the Admin implementation ledger; not current acceptance;
 - [AI Assisted Development Four Perspective Synthesis — 2026-09-07](ai-assisted-development-four-perspective-synthesis-2026-09-07.md);
 - [Background Evidence and Cron Handoff — 2026-09-09](background-evidence-and-cron-handoff-2026-09-09.md);
+- [Certificate Maintenance Exception — 2026-11-04](certificate-maintenance-exception-2026-11-04.md) - expired one-release record pinned by release tooling; retaining the file does not renew the exception;
 - [Compat Budget Payment Session Retrospective — 2026-09-22](compat-budget-payment-session-retrospective-2026-09-22.md);
 - [Compat Stability Payment Follow-up Handoff — 2026-09-22](compat-stability-payment-follow-up-handoff-2026-09-22.md);
 - [Compliance Confirmation Checklist — 2026-09-23](compliance-confirmation-checklist-2026-09-23.md);
@@ -566,6 +571,7 @@ Historical evidence retained in place:
 - [Development Session Notes — 2026-09-26](development-session-notes-2026-09-26.md);
 - [Development Session Notes Compliance — 2026-09-26](development-session-notes-compliance-2026-09-26.md);
 - [Development Session Notes — 2026-10-23](development-session-notes-2026-10-23.md);
+- [Development Session Notes — 2026-11-02](development-session-notes-2026-11-02.md) - development closeout referenced by the session evidence index;
 - [Domestic Latency Observation — 2026-09-22](domestic-latency-observation-2026-09-22.md);
 - [Domestic Latency Observation Supplement — 2026-09-22](domestic-latency-observation-supplement-2026-09-22.md);
 - [External Trial Capability Note](external-trial-capability-note-2026-06-10.md);
@@ -591,7 +597,8 @@ Historical evidence retained in place:
 - [Trial Account and Quota Mechanism — 2026-10-06](trial-account-and-quota-mechanism-2026-10-06.md) - reference inventory; current mechanism contracts and ADR-058 own policy;
 - [WordPress AI Loop Verification Checklist — 2026-09-22](wordpress-ai-loop-verification-checklist-2026-09-22.md);
 - [WordPress AI Runtime Observation — 2026-09-21](wordpress-ai-runtime-observation-2026-09-21.md);
-- [WordPress AI Unified Delivery Plan — 2026-09-07](wordpress-ai-unified-delivery-plan-2026-09-07.md).
+- [WordPress AI Unified Delivery Plan — 2026-09-07](wordpress-ai-unified-delivery-plan-2026-09-07.md);
+- [WordPress Input Limit Audit — 2026-11-17](wordpress-input-limit-audit-2026-11-17.md) - preceding checkpoint, retained for audit and compatibility links; use the follow-through contract for the subsequent decision.
 
 Run `python3 scripts/report-maintainability-inventory.py` for the advisory,
 read-only large-file trend, source-text-contract, behavior-test, and document
