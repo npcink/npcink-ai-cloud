@@ -1,9 +1,19 @@
 # Editor Loop and Repository Closeout Audit — 2026-11-23
 
-Status: current closeout audit. This record separates merged source, evidence,
+Status: historical closeout snapshot from 2026-11-23. The state matrix and
+closure decision below describe that date, not the current repository. This
+record separates merged source, evidence,
 human authority, CI health, and local resource state. It does not claim that
 the WordPress editor loop is complete, that M4 is healthy, or that production
 is authorized.
+
+2026-12-02 follow-up: PR #1452 replaced the affected image and retired the
+expired Python exception. The exact Linux/AMD64 scan reported zero blocking
+findings and zero exceptions (Cloud CI run `46789365431`), and #1452 merged to
+`master` at `d4df2873`. PR #1460 subsequently cleared the shared documentation
+gate and recorded the current Phase 1 capability and onboarding guidance.
+These close the historical security blocker, not the M4, production, editor
+evidence, or worktree rows; verify those independently.
 
 ## Scope
 
@@ -36,7 +46,7 @@ in this audit.
 
 ## CI Failure Diagnosis
 
-The latest `master` failure is reproducible locally on a clean checkout at
+The then-current `master` failure was reproduced locally on a clean checkout at
 `2ea09edb`:
 
 ```text
