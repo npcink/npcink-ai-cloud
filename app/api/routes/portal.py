@@ -4,7 +4,7 @@ import json
 import secrets
 from datetime import UTC, datetime
 from typing import Any, Literal
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 from fastapi import APIRouter, Query, Request
@@ -92,6 +92,7 @@ from app.domain.portal_idempotency import (
     build_portal_business_idempotency_key,
     release_unexecuted_portal_mutation,
 )
+from app.domain.portal_sessions.return_target import sanitize_portal_return_to
 from app.domain.portal_sessions.service import (
     IssuedPortalSession,
     OAuthLoginProof,
@@ -1612,9 +1613,14 @@ def _portal_oauth_return_response(
 ) -> RedirectResponse | None:
     if not _portal_prefers_html(request):
         return None
-    safe_return_to = return_to if return_to.startswith("/portal") else "/portal"
-    separator = "&" if "?" in safe_return_to else "?"
-    return RedirectResponse(f"{safe_return_to}{separator}qq={status}", status_code=303)
+    target = urlsplit(sanitize_portal_return_to(return_to))
+    query = [
+        (key, value)
+        for key, value in parse_qsl(target.query, keep_blank_values=True)
+        if key != "qq"
+    ]
+    query.append(("qq", status))
+    return RedirectResponse(target._replace(query=urlencode(query)).geturl(), status_code=303)
 
 
 def _parse_qq_query_response(value: str) -> dict[str, str]:
@@ -1894,7 +1900,7 @@ async def finish_qq_login_callback(
             request,
             access_token=str(token.get("access_token") or ""),
         )
-        return_to = str(consumed_state.get("return_to") or "/portal")
+        return_to = sanitize_portal_return_to(str(consumed_state.get("return_to") or ""))
         if str(consumed_state.get("intent") or "") == "bind":
             auth = await resolve_portal_request_context(
                 request,
