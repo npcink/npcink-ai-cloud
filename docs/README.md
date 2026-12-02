@@ -556,8 +556,10 @@ Retained active authority:
 Historical evidence retained in place:
 
 - [Admin Account Governance Lightweight](admin-account-governance-lightweight-2026-06-12.md);
+- [Admin Capability UI Review — 2026-11-18](admin-capability-ui-review-2026-11-18.md) - evidence linked from the Admin implementation ledger; not current acceptance;
 - [AI Assisted Development Four Perspective Synthesis — 2026-09-07](ai-assisted-development-four-perspective-synthesis-2026-09-07.md);
 - [Background Evidence and Cron Handoff — 2026-09-09](background-evidence-and-cron-handoff-2026-09-09.md);
+- [Certificate Maintenance Exception — 2026-11-04](certificate-maintenance-exception-2026-11-04.md) - expired one-release record pinned by release tooling; retaining the file does not renew the exception;
 - [Compat Budget Payment Session Retrospective — 2026-09-22](compat-budget-payment-session-retrospective-2026-09-22.md);
 - [Compat Stability Payment Follow-up Handoff — 2026-09-22](compat-stability-payment-follow-up-handoff-2026-09-22.md);
 - [Compliance Confirmation Checklist — 2026-09-23](compliance-confirmation-checklist-2026-09-23.md);
@@ -567,6 +569,7 @@ Historical evidence retained in place:
 - [Development Session Notes — 2026-09-26](development-session-notes-2026-09-26.md);
 - [Development Session Notes Compliance — 2026-09-26](development-session-notes-compliance-2026-09-26.md);
 - [Development Session Notes — 2026-10-23](development-session-notes-2026-10-23.md);
+- [Development Session Notes — 2026-11-02](development-session-notes-2026-11-02.md) - development closeout referenced by the session evidence index;
 - [Domestic Latency Observation — 2026-09-22](domestic-latency-observation-2026-09-22.md);
 - [Domestic Latency Observation Supplement — 2026-09-22](domestic-latency-observation-supplement-2026-09-22.md);
 - [External Trial Capability Note](external-trial-capability-note-2026-06-10.md);
@@ -592,7 +595,8 @@ Historical evidence retained in place:
 - [Trial Account and Quota Mechanism — 2026-10-06](trial-account-and-quota-mechanism-2026-10-06.md) - reference inventory; current mechanism contracts and ADR-058 own policy;
 - [WordPress AI Loop Verification Checklist — 2026-09-22](wordpress-ai-loop-verification-checklist-2026-09-22.md);
 - [WordPress AI Runtime Observation — 2026-09-21](wordpress-ai-runtime-observation-2026-09-21.md);
-- [WordPress AI Unified Delivery Plan — 2026-09-07](wordpress-ai-unified-delivery-plan-2026-09-07.md).
+- [WordPress AI Unified Delivery Plan — 2026-09-07](wordpress-ai-unified-delivery-plan-2026-09-07.md);
+- [WordPress Input Limit Audit — 2026-11-17](wordpress-input-limit-audit-2026-11-17.md) - preceding checkpoint, retained for audit and compatibility links; use the follow-through contract for the subsequent decision.
 
 Run `python3 scripts/report-maintainability-inventory.py` for the advisory,
 read-only large-file trend, source-text-contract, behavior-test, and document
