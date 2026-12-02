@@ -35,3 +35,7 @@ A change is done only when all applicable items hold:
 
 Phase 1 product Done for the editor loop additionally follows
 [wordpress-ai-loop-verification-checklist-2026-09-22.md](../wordpress-ai-loop-verification-checklist-2026-09-22.md).
+Before scheduling capability work, apply the operator-confirmed
+[Phase 1 capability development boundary](phase-1-capability-development-boundary.md):
+reuse platform-owned tasks, distinguish development freezes from runtime pauses,
+and require named evidence before expanding or reopening deferred work.
