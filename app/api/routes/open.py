@@ -20,6 +20,27 @@ router = APIRouter(prefix="/open", tags=["open"])
 logger = get_logger(__name__)
 
 
+_ALIPAY_TRADE_STATUSES = frozenset(
+    {"WAIT_BUYER_PAY", "TRADE_CLOSED", "TRADE_SUCCESS", "TRADE_FINISHED"}
+)
+
+
+def _is_alipay_refund_notify(raw_event: dict[str, object]) -> bool:
+    def supplied(key: str) -> bool:
+        return bool(str(raw_event.get(key) or "").strip())
+
+    if any(supplied(key) for key in ("refund_status", "refund_state", "out_refund_no")):
+        return True
+    if not supplied("out_biz_no"):
+        return False
+    # Alipay's shared notify format also carries out_biz_no on refund notices.
+    # Keep the existing refund path when there is refund evidence or no known
+    # trade status; a merchant business number alone must not swallow a payment.
+    if any(supplied(key) for key in ("refund_fee", "gmt_refund", "gmt_refund_pay")):
+        return True
+    return str(raw_event.get("trade_status") or "").strip().upper() not in _ALIPAY_TRADE_STATUSES
+
+
 def _public_dependency_error(*, surface: str, error: Exception) -> JSONResponse:
     logger.error(
         "public dependency unavailable surface=%s error_type=%s",
@@ -142,11 +163,7 @@ async def receive_open_alipay_payment_notify(request: Request) -> Any:
         raw_event = {str(key): str(value) for key, value in request.query_params.items()}
     try:
         service = _get_commercial_service(request)
-        is_refund_callback = any(
-            str(raw_event.get(key) or "").strip()
-            for key in ("refund_status", "refund_state", "out_refund_no", "out_biz_no")
-        )
-        if is_refund_callback:
+        if _is_alipay_refund_notify(raw_event):
             result = service.process_payment_gateway_refund_callback(
                 provider="alipay",
                 raw_event=raw_event,

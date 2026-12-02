@@ -4,6 +4,13 @@ Status: dated static inventory with dated follow-up receipts. 原始盘点为只
 
 > **历史盘点提示（2026-11-03 更新）**：本文保留 2026-09-22 的盘点背景，以下“缺口清单”已按当前代码重标状态。当前退款通知分发见 `app/api/routes/open.py`，Admin 入口见 `app/api/routes/commercial_payments_admin.py`，失败状态落库与回调处理见 `app/domain/commercial/mixins/_payment_mixin.py`，对应本地回归见 `tests/api/test_admin_payment_refunds.py`、`tests/api/test_open_payment_notify_routes.py` 和 `tests/domain/test_payment_service.py`。退款交易成功链路仍未验证；2026-11-03 的只读网关探测失败及操作者后续安排见文末。
 
+> **通知分流补充（源码与本地回归，不是生产回执）**：已知交易状态且只有 `out_biz_no`
+> 商户业务号时，按支付通知处理；明确退款状态或退款单号仍走退款路径。带 `out_biz_no`
+> 且另有 `refund_fee` / `gmt_refund` / `gmt_refund_pay`，或没有已知交易状态时，
+> 保留原退款路径，不因携带交易状态而当作付款。只调整分流，不改签名、结算、退款状态机或幂等。
+> 参照[支付宝电脑网站支付异步通知参数](https://developer.alibaba.com/docs/doc.htm?treeId=193&articleId=105902&docType=1)，
+> 合成签名回归见 `tests/api/test_open_payment_notify_routes.py`；不代表真实交易或旧订单已核对。
+
 ## 0. 摘要
 
 真实退款（alipay.trade.refund）的网关调用、退款状态机、幂等与并发保护、
