@@ -195,23 +195,11 @@ must use the digest-locked candidates recorded in
 `frontend`, and `nginx`. The seventeen redis/nginx exceptions expired on
 2026-10-25 and were retired on 2026-10-27.
 
-Active image CVE exception: api CVE-2026-119170 python 3.14.10 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-107496 libcrypto3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-107496 libssl3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-88823 libcrypto3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-88823 libssl3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-95691 libcrypto3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-95691 libssl3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-95692 libcrypto3 3.5.9-r1 through 2026-11-22 (UTC).
-Active image CVE exception: api CVE-2026-95692 libssl3 3.5.9-r1 through 2026-11-22 (UTC).
-
-`release-security` owns the single-image exception set from #1439. The CPython
-CNA limits this regression to OpenSSL FIPS mode; the exact candidate's FIPS
-state has not been established. This is risk acceptance, not a finding of
-non-applicability. Stop if FIPS use is found or required, the candidate changes,
-or the CNA broadens the affected scope. Remove the exception when moving to a
-fixed base digest and rerun the exact image scan. See the independent review
-requirement below. This exception does not authorize production promotion or deployment.
+The canonical CVE allowlist is empty. The Python 3.14.10 exception for
+`CVE-2026-119170` (#1439) expired on 2026-11-22 (UTC) and was removed with the
+Python base replacement. The original exception accepted risk while the exact
+image's OpenSSL FIPS state was unknown. A fresh scan must still pass on the
+exact replacement image before merge.
 
 The locked upstream bases carry OpenSSL 3.5.9-r0, pcre2 10.49-r0 and zlib
 1.3.2-r1 in nginx, and OpenSSL 3.3.7-r2 and zlib 1.3.2-r1 in redis.
@@ -220,6 +208,12 @@ builds Redis/NGINX outputs with the available `zlib>=1.4-r0` fix and scans
 those exact built outputs. Upstream digest evidence is not substituted for
 the patched output identity. `api` and `frontend` retain their minimum-version
 in-image package upgrades.
+For the Alpine 3.24 Python runtime, the `libcrypto3` and `libssl3` floors are
+`3.5.10-r0`, published by Alpine 3.24 stable from aports revision
+`cfb6d6707229d0229667025f983ba271d3c02bec`. This release addresses
+`CVE-2026-107493`, `CVE-2026-107494`, `CVE-2026-121482`, `CVE-2026-124709`,
+and `CVE-2026-84786`. The exact Linux/AMD64 image scan still gates merge;
+package availability and a scanner database mismatch do not waive it.
 The Python `production` target excludes SQLite's APK library and CPython modules;
 the governed production database is PostgreSQL. All other Python base shared-library
 dependencies remain explicitly installed. The `runtime` and `development` targets

@@ -16,26 +16,47 @@ ARCHIVE = "https://archive.ubuntu.com/ubuntu"
 MIRROR_URI = "mirror+file:/etc/apt/apt-mirrors.txt"
 DIRECT_ARCHIVES = {
     "http://azure.archive.ubuntu.com/ubuntu",
-    "http://us-east-2.ec2.archive.ubuntu.com/ubuntu",
-    "https://us-east-2.ec2.archive.ubuntu.com/ubuntu",
     "https://azure.archive.ubuntu.com/ubuntu",
     "http://archive.ubuntu.com/ubuntu",
     ARCHIVE,
 }
-MIRRORS = DIRECT_ARCHIVES | {"https://security.ubuntu.com/ubuntu"}
+SECURITY_MIRROR = "https://security.ubuntu.com/ubuntu"
+# Canonical cloud-init selects the EC2 archive using the provisioned region.
+EC2_ARCHIVE = re.compile(r"https?://[a-z]{2}-[a-z]+-[1-9][0-9]*\.ec2\.archive\.ubuntu\.com/ubuntu")
+
+
+def _is_archive(uri: str) -> bool:
+    return uri in DIRECT_ARCHIVES or EC2_ARCHIVE.fullmatch(uri) is not None
 
 
 def _validate_mirrorlist(apt_root: Path) -> None:
     entries = []
-    for line in (apt_root / "apt-mirrors.txt").read_text().splitlines():
+    for number, line in enumerate((apt_root / "apt-mirrors.txt").read_text().splitlines(), 1):
         value = line.split("#", 1)[0].split()
         if not value:
             continue
-        if value[0].rstrip("/") not in MIRRORS or any(
+        uri = value[0].rstrip("/")
+        if (uri != SECURITY_MIRROR and not _is_archive(uri)) or any(
             re.fullmatch(r"priority:[0-9]+", option) is None for option in value[1:]
         ):
-            raise ValueError("unrecognized Ubuntu archive mirrorlist")
-        entries.append(value[0].rstrip("/"))
+            ubuntu_uri = re.fullmatch(
+                r"(https?://[a-z0-9.-]{1,100}\.ubuntu\.com)(/ubuntu/?)?", value[0]
+            )
+            origin = ubuntu_uri[1] if ubuntu_uri else "redacted"
+            path = "ubuntu" if ubuntu_uri and ubuntu_uri[2] else "other"
+            known_keys = {"priority", "arch", "codename", "suite", "component", "lang", "type"}
+            attributes = []
+            for option in value[1:]:
+                key, separator, _ = option.partition(":")
+                if re.fullmatch(r"priority:[0-9]+", option):
+                    attributes.append("priority:numeric")
+                else:
+                    attributes.append(key if separator and key in known_keys else "other")
+            raise ValueError(
+                f"unrecognized Ubuntu archive mirrorlist at line {number} "
+                f"(origin={origin}, path={path}, attributes={attributes})"
+            )
+        entries.append(uri)
     if ARCHIVE not in entries:
         raise ValueError("Ubuntu HTTPS archive missing from mirrorlist")
 
@@ -77,7 +98,7 @@ def configure_archive(apt_root: Path) -> int:
         uri = fields.get("uris", "")
         if uri == MIRROR_URI:
             _validate_mirrorlist(apt_root)
-        elif uri.rstrip("/") not in DIRECT_ARCHIVES:
+        elif not _is_archive(uri.rstrip("/")):
             raise ValueError("unrecognized Ubuntu archive URI")
         parts[index], count = re.subn(
             r"(?im)^(URIs:[ \t]*)\S+([ \t]*)$",
