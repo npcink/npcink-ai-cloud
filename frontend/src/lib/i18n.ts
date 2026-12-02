@@ -461,6 +461,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.ai_resources.reference_panel_note': 'Reference information is read-only; it does not change enabled models or routing.',
     'admin.ai_resources.reference_tab_help_label': 'About reference information',
     'admin.ai_resources.reference_tab_help': 'Reference information is view-only and read-only; it does not change enabled models or routing. Other or historical reference records are for inspection only and cannot be enabled here. When historical records exist, select “Show historical/deprecated models” to view them; that choice affects the list only and is remembered in this browser.',
+    'admin.ai_resources.models_tab_help_label': 'About model management',
     'admin.ai_resources.reference_current_models': 'References for account models',
     'admin.ai_resources.reference_other_models': 'Browse other or historical reference models',
     'admin.ai_resources.reference_other_note': 'Other or historical reference records are for inspection only and cannot be enabled here.',
@@ -3761,6 +3762,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.service_settings.alipay_callback_base_ready': 'notify_url and return_url are generated from this URL.',
     'admin.service_settings.alipay_callback_urls_collapse': 'Collapse',
     'admin.service_settings.alipay_callback_urls_title': 'Alipay payment callback URLs',
+    'admin.service_settings.alipay_callback_help_label': 'About Alipay callback URLs',
     'admin.service_settings.alipay_callback_console_guidance':
       'These URLs are sent to Alipay with each Page Pay request; do not put either one in Alipay Open Platform\'s authorization callback field. If the console separately asks for a notify URL, use the left URL; use the right URL only for a return URL.',
     'admin.service_settings.alipay_notify_url_hint':
@@ -6186,6 +6188,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.account_detail.topup_packs_label': 'Top-up packs',
     'admin.account_detail.topup_packs_desc':
       'Add temporary current-period headroom without changing the customer package.',
+    'admin.account_detail.topup_packs_help_label': 'About top-up packs',
     'admin.account_detail.topup_attention_desc': 'Quota needs attention. Compare current-period top-up options before usage is blocked.',
     'admin.account_detail.open_topup_options_action': 'Open top-up options',
     'admin.current_period_only': 'Current period only',
@@ -7594,6 +7597,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.ai_resources.reference_panel_note': '参考资料只读，不改变启用型号或运行配置。',
     'admin.ai_resources.reference_tab_help_label': '关于参考资料',
     'admin.ai_resources.reference_tab_help': '参考资料仅浏览，只读，不改变启用型号或运行配置。其他或历史参考记录仅供查阅，不能在此启用。有历史记录时，勾选「显示历史/废弃型号」后查阅；该选择仅影响列表，并由本浏览器记住。',
+    'admin.ai_resources.models_tab_help_label': '关于模型管理',
     'admin.ai_resources.reference_current_models': '账户型号的参考资料',
     'admin.ai_resources.reference_other_models': '浏览其他或历史参考型号',
     'admin.ai_resources.reference_other_note': '其他或历史参考记录仅供查阅，不能在此启用。',
@@ -11060,6 +11064,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.service_settings.alipay_callback_base_ready': 'notify_url 和 return_url 会从这个地址自动生成。',
     'admin.service_settings.alipay_callback_urls_collapse': '收起',
     'admin.service_settings.alipay_callback_urls_title': '支付宝支付回调地址',
+    'admin.service_settings.alipay_callback_help_label': '关于支付宝支付回调地址',
     'admin.service_settings.alipay_callback_console_guidance':
       '这两个地址会随每笔网页支付请求发送给支付宝，不需要填写支付宝开放平台的“授权回调地址”。如控制台单独要求“异步通知地址”，请填左侧地址；“同步跳转地址”才填右侧地址。',
     'admin.service_settings.alipay_notify_url_hint':
@@ -12643,6 +12648,7 @@ export const translations: Record<Locale, TranslationMap> = {
     'admin.account_detail.recommend_quota_stable': '当前额度情况健康。进入站点详情前，可把此页作为账户层检查点。',
     'admin.account_detail.topup_packs_label': '加量包',
     'admin.account_detail.topup_packs_desc': '不改变客户套餐，只给当前周期临时增加额度。',
+    'admin.account_detail.topup_packs_help_label': '关于加量包',
     'admin.account_detail.topup_attention_desc': '额度需要关注。请在用量受阻前比较本周期加量包选项。',
     'admin.account_detail.open_topup_options_action': '打开加量包选项',
     'admin.current_period_only': '仅当前周期',

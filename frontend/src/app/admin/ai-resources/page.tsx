@@ -1711,6 +1711,13 @@ function AiResourcesContent() {
                     {aiText('reference_browse_title', 'Reference information')}
                   </button>
                 </div>
+                  {providerWorkbenchSection === 'models' ? (
+                    <span data-ui="model-management-tab-help" className="inline-flex items-center">
+                      <AdminHelpTip label={aiText('models_tab_help_label', 'About model management')}>
+                        {t('admin.model_capabilities.scope')}
+                      </AdminHelpTip>
+                    </span>
+                  ) : null}
                   {providerWorkbenchSection === 'references' ? (
                     <span data-ui="model-reference-tab-help" className="inline-flex items-center">
                       <AdminHelpTip label={aiText('reference_tab_help_label', 'About reference information')}>
@@ -1999,34 +2006,32 @@ function AiResourcesContent() {
                 {!providerAdvancedPanel && providerWorkbenchSection === 'models' ? (
                 <section className="flex min-h-0 flex-1 flex-col">
                   <div className="flex min-h-0 flex-1 flex-col gap-3">
-                    <div className="flex shrink-0 items-center justify-between gap-3">
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
-                        <h3 className="text-sm font-semibold text-slate-950 dark:text-white">{aiText('workbench_models_tab', 'Model management')}</h3>
-                        <span>{aiText('account_model_counts', 'Enabled {{enabled}} · Account catalog {{account}}', { enabled: String(selectedProviderModelIds.length), account: String(accountModelCount) })}</span>
-                        {unconfirmedSelectedCount ? <button type="button" data-ui="model-unconfirmed-filter" aria-pressed={showUnconfirmedModels}
-                          className="font-semibold text-amber-700 underline-offset-2 hover:underline dark:text-amber-300"
-                          onClick={() => setShowUnconfirmedModels(!showUnconfirmedModels)}>
-                          {aiText('unconfirmed_model_count', 'Catalog unconfirmed {{count}}', { count: String(unconfirmedSelectedCount) })}
-                        </button> : null}
-                      </div>
-                        <button
-                          type="button"
-                          data-ui="model-sync-primary"
-                          className="btn btn-secondary h-10 shrink-0 px-3"
-                          disabled={isFetchingProviderCatalog || isSavingConnection}
-                          onClick={() => {
-                            if (catalogCredentialMissing) {
-                              if (providerFormMode === 'edit') dispatchProviderWorkbench({ type: 'set_credential_edit_open', open: true });
-                              setProviderWorkbenchSection('connection');
-                            } else void fetchProviderCatalogPreview();
-                          }}
-                        >
-                          {isFetchingProviderCatalog
-                            ? aiText('action_fetching_upstream_models', 'Syncing...')
-                            : catalogCredentialMissing
-                              ? aiText('action_enter_key_first', 'Enter API Key first')
-                              : aiText('action_fetch_upstream_models', 'Get account models')}
-                        </button>
+                    <div data-ui="model-management-header" className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 dark:text-slate-400">
+                      <h3 className="text-sm font-semibold text-slate-950 dark:text-white">{aiText('workbench_models_tab', 'Model management')}</h3>
+                      <span>{aiText('account_model_counts', 'Enabled {{enabled}} · Account catalog {{account}}', { enabled: String(selectedProviderModelIds.length), account: String(accountModelCount) })}</span>
+                      {unconfirmedSelectedCount ? <button type="button" data-ui="model-unconfirmed-filter" aria-pressed={showUnconfirmedModels}
+                        className="font-semibold text-amber-700 underline-offset-2 hover:underline dark:text-amber-300"
+                        onClick={() => setShowUnconfirmedModels(!showUnconfirmedModels)}>
+                        {aiText('unconfirmed_model_count', 'Catalog unconfirmed {{count}}', { count: String(unconfirmedSelectedCount) })}
+                      </button> : null}
+                      <button
+                        type="button"
+                        data-ui="model-sync-primary"
+                        className="btn btn-secondary h-10 shrink-0 px-3"
+                        disabled={isFetchingProviderCatalog || isSavingConnection}
+                        onClick={() => {
+                          if (catalogCredentialMissing) {
+                            if (providerFormMode === 'edit') dispatchProviderWorkbench({ type: 'set_credential_edit_open', open: true });
+                            setProviderWorkbenchSection('connection');
+                          } else void fetchProviderCatalogPreview();
+                        }}
+                      >
+                        {isFetchingProviderCatalog
+                          ? aiText('action_fetching_upstream_models', 'Syncing...')
+                          : catalogCredentialMissing
+                            ? aiText('action_enter_key_first', 'Enter API Key first')
+                            : aiText('action_fetch_upstream_models', 'Get account models')}
+                      </button>
                     </div>
                     {isSyncingModelReferences || modelReferenceError ? (
                       <p data-ui="account-reference-status" className="shrink-0 text-xs text-slate-500 dark:text-slate-400" role={modelReferenceError ? 'alert' : 'status'}>
@@ -2134,7 +2139,6 @@ function AiResourcesContent() {
                             </span>
                           )}</div>
                     </div>
-                    <p className="shrink-0 text-[11px] text-slate-500 dark:text-slate-400">{t('admin.model_capabilities.scope')}</p>
 
                     {modelVisibilityRows.length ? (
                         <div data-ui="model-visibility-directory" className="flex min-h-0 flex-1 flex-col border-t border-slate-200 dark:border-slate-800">

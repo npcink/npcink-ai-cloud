@@ -1358,8 +1358,17 @@ function AccountDetailContent() {
       error={packageActionError || undefined}
       width="wide"
       density="compact"
-      headerAccessory={creditEvidenceBadge}
-      footerNotice={t('admin.current_period_only', {}, 'Current period only')}
+      headerAccessory={(
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span data-ui="account-topup-help" className="inline-flex items-center">
+            <AdminHelpTip label={t('admin.account_detail.topup_packs_help_label', {}, 'About top-up packs')}>
+              {t('admin.account_detail.topup_packs_desc', undefined, 'Add temporary current-period headroom without changing the customer package.')}
+            </AdminHelpTip>
+          </span>
+          {creditEvidenceBadge}
+        </span>
+      )}
+      footerNotice=""
       footerActions={!creditEvidenceReady ? <button type="button" className="btn btn-secondary" onClick={() => setTopUpDialogOpen(false)}>{t('common.close')}</button> : undefined}
       onClose={() => {
         if (topUpActionPending !== null) return;
@@ -1378,9 +1387,6 @@ function AccountDetailContent() {
         })();
       }}
     >
-      <p className="text-sm text-slate-600 dark:text-slate-300">
-        {t('admin.account_detail.topup_packs_desc', undefined, 'Add temporary current-period headroom without changing the customer package.')}
-      </p>
       {!creditEvidenceReady ? <p role="alert">{t('admin.account_detail.credit_actions_blocked')}</p> : null}
       <fieldset disabled={!creditEvidenceReady}>{topUpPackSelector}</fieldset>
     </AdminWorkbenchDialog>

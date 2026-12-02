@@ -112,8 +112,8 @@ assert.match(
   'the shared dialog must keep the existing save help tip on the title for other tabs',
 );
 assert(
-  (page.match(/<AdminHelpTip /g) || []).length === 2,
-  'the provider dialog must add exactly one reference tip and keep the existing save tip, not a third tip',
+  (page.match(/<AdminHelpTip /g) || []).length === 3,
+  'the provider dialog must keep the save tip and reference tip, and may add the models tab tip from batch 34',
 );
 
 assert.match(

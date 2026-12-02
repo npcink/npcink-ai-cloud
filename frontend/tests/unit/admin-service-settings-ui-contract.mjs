@@ -298,8 +298,13 @@ assert.doesNotMatch(
 
 assert.match(
   source,
-  /alipay_callback_base_label[\s\S]*alipay_callback_base_required[\s\S]*不会使用当前浏览器地址/,
+  /alipay_callback_base_required[\s\S]*不会使用当前浏览器地址/,
   'Alipay settings must explain that an explicitly saved public base URL is required'
+);
+assert.match(
+  source,
+  /alipay_callback_base_label/,
+  'Alipay settings must still show the live callback base URL label'
 );
 
 assert.match(
