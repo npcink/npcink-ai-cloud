@@ -920,6 +920,12 @@ test('a superseded connector contract field is rejected instead of accepting dua
 test('cancel and close discard only the dialog draft without writing', async ({ page }) => {
   const writes = await installRuntimeProfilesHarness(page);
   await page.goto('/admin/runtime-profiles?profile=route.classification');
+  const selectionNavigations: string[] = [];
+  page.on('request', (request) => {
+    const url = new URL(request.url());
+    if (url.pathname === '/admin/runtime-profiles' && request.headers().rsc === '1'
+      && url.searchParams.has('profile')) selectionNavigations.push(url.pathname + url.search);
+  });
   const configure = profileRow(page, 'route.classification').getByRole('button', { name: /^Configure$|^配置$/i });
   for (const close of ['cancel', 'escape']) {
     await configure.click();
@@ -932,6 +938,7 @@ test('cancel and close discard only the dialog draft without writing', async ({ 
     await expect(candidateRow(page, 'text.backup').getByRole('radio', { name: /as fallback|设为兜底模型/i })).not.toBeChecked();
     await page.keyboard.press('Escape');
   }
+  expect(selectionNavigations, 'dialog selection must not enqueue server navigations').toEqual([]);
   await page.getByRole('main').getByRole('link', { name: /Model suppliers|模型供应商/i }).click();
   await expect(page).toHaveURL(/\/admin\/ai-resources$/);
 });
@@ -1024,10 +1031,10 @@ test('runtime profile table and workbench keep the accepted PC density', async (
   await profileTable.screenshot({ path: testInfo.outputPath('runtime-profile-table-long-model-900.png'), animations: 'disabled' });
   await profileRow(page, 'route.short_text').getByRole('button').click();
   const tasks = page.locator('[data-ui="runtime-profile-tasks"]');
-  await tasks.locator('summary').click();
-  await expect(tasks.getByRole('listitem')).toHaveCount(7);
+  await expect(tasks).toBeVisible();
+  await expect(tasks.locator('summary')).toHaveCount(0);
   for (const name of [/Translate content|翻译正文内容/, /Generate an article excerpt|生成文章摘要/, /Generate an image prompt|生成图片提示词/, /Generate a search description|生成搜索摘要/, /Suggest an article URL slug|生成文章网址别名/, /Generate an article title|生成文章标题/, /Write an audio summary script|生成音频摘要文稿/]) {
-    await expect(tasks.getByRole('listitem').filter({ hasText: name })).toHaveCount(1);
+    await expect(tasks).toContainText(name);
   }
   await expect(tasks).not.toContainText('audio_summary_script');
   for (const width of [900, 1440]) {
@@ -1039,8 +1046,122 @@ test('runtime profile table and workbench keep the accepted PC density', async (
   longLabelProjection.profiles[1].tasks = ['custom_future_task'];
   await page.reload();
   await profileRow(page, 'route.classification').getByRole('button').click();
-  await tasks.locator('summary').click();
   await expect(tasks).toContainText(/Unrecognized task: custom_future_task|未识别的任务：custom_future_task/);
+});
+
+for (const [locale, width] of [['en', 1440], ['zh-CN', 1056]] as const) {
+  test(`selected image model verifies delivery and retries after exact-host approval (${locale})`, async ({ page }, testInfo) => {
+    await page.addInitScript(value => localStorage.setItem('locale', value), locale);
+    await page.setViewportSize({ width, height: 1050 });
+    const writes = await installRuntimeProfilesHarness(page);
+    const image = { ...primaryInstance, instance_id: 'image.selected', model_id: 'image-model', model_feature: 'image_generation', endpoint_variant: 'image_generations' };
+    const other = { ...image, instance_id: 'image.other', model_id: 'other-image-model' };
+    const profile = { ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation', candidate_instance_ids: [], tasks: ['image_generation'] };
+    const data = projection([...initialProfiles, profile]);
+    const repair = { instance_id: image.instance_id, connection_id: 'supplier_image', probe_id: 'probe-image-selected', detected_host: 'images.provider.example', status: 'pending' };
+    let probes = 0;
+    let approvals = 0;
+    const evidence = { capability: 'image_generation', source: 'provider_probe', revision: 'probe', checked_at: new Date().toISOString() };
+    await page.route('**/api/admin/runtime-profiles', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      await route.fulfill({ json: envelope({ ...data, available_instances: { ...data.available_instances, image_generation: [
+        { ...image, image_host_repair: probes === 1 ? repair : null }, other,
+      ] } }) });
+    });
+    await page.route('**/api/admin/runtime-profiles/capability-probe', async (route) => {
+      probes += 1;
+      expect(route.request().postDataJSON()).toMatchObject({ capability: 'image_generation', instance_id: image.instance_id });
+      if (probes === 1) {
+        const error_code = 'runtime_profiles.image_host_approval_required';
+        await route.fulfill({ status: 409, json: { ...envelope({ ...evidence, state: 'verification_failed', error_code, image_host_repair: repair }), status: 'error', error_code } });
+      } else {
+        expect(approvals).toBe(1);
+        await route.fulfill({ json: envelope({ ...evidence, state: 'verified', error_code: '', image_host_repair: null }) });
+      }
+    });
+    await page.route('**/api/admin/provider-connections/supplier_image/approve-image-host', async (route) => {
+      approvals += 1;
+      expect(route.request().postDataJSON()).toEqual({ evidence_probe_id: repair.probe_id });
+      await route.fulfill({ json: envelope({ approved_image_output_host: repair.detected_host }) });
+    });
+    await page.goto('/admin/runtime-profiles');
+    const configure = profileRow(page, profile.profile_id).getByRole('button', { name: /^Configure$|^配置$/ });
+    await configure.click();
+    const dialog = page.getByRole('dialog');
+    const selected = candidateRow(page, image.instance_id);
+    const verify = selected.getByRole('button', { name: /Verify image generation|验证图片生成/ });
+    await expect(dialog.locator('[data-ui="capability-verification-notice"]')).toContainText(/charge|费用/);
+    await expect(verify).toBeDisabled();
+    await selected.getByRole('radio', { name: /image-model/ }).first().check();
+    await verify.click();
+    await expect(selected).toContainText(repair.detected_host);
+    await expect(candidateRow(page, other.instance_id)).not.toContainText(repair.detected_host);
+    await expect(selected).toContainText(/Host approval required|待批准图片域名/);
+    await expect(dialog.getByRole('button', { name: /Save usage|保存用途/ })).toBeEnabled();
+    await dialog.getByRole('button', { name: /Save usage|保存用途/ }).click();
+    expect(writes).toHaveLength(0);
+    expect(probes).toBe(1);
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`image-host-pending-${width}.png`) });
+    await selected.getByRole('button', { name: /Approve this exact host|批准此精确域名/ }).click();
+    await expect(selected).toContainText(/Host approved|域名已批准/);
+    expect(probes).toBe(1);
+    await verify.click();
+    await expect(selected).toContainText(/Capability verified|能力已验证/);
+    expect(probes).toBe(2);
+    expect(writes).toHaveLength(0);
+    await page.screenshot({ path: testInfo.outputPath(`image-host-verified-${width}.png`) });
+  });
+}
+
+test('dual purpose image model keeps separate generation and editing candidates and failure evidence', async ({ page }) => {
+  const writes = await installRuntimeProfilesHarness(page);
+  const generated = {
+    ...primaryInstance, instance_id: 'image.generate', model_id: 'gpt-image-2.5-flare',
+    model_feature: 'image_generation', endpoint_variant: 'image_generations',
+  };
+  const editable = {
+    ...generated, instance_id: 'image.edit',
+    endpoint_variant: 'image_edits',
+  };
+  const profiles = [...structuredClone(initialProfiles), {
+    ...initialProfiles[0], profile_id: 'wp-ai.image-editing', execution_kind: 'image_generation',
+    label: 'Image editing', candidate_instance_ids: [], tasks: ['image_editing'],
+  }, {
+    ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation',
+    label: 'Image generation', candidate_instance_ids: [], tasks: ['image_generation'],
+  }];
+  const data = projection(profiles);
+  await page.route('**/api/admin/runtime-profiles', async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    await route.fulfill({ json: envelope({ ...data, available_instances: {
+      ...data.available_instances, image_generation: [generated, editable],
+    } }) });
+  });
+  let probes = 0;
+  await page.route('**/api/admin/runtime-profiles/capability-probe', async (route) => {
+    probes += 1;
+    expect(route.request().postDataJSON()).toMatchObject({ instance_id: editable.instance_id });
+    await route.fulfill({ status: 400, json: {
+      ...envelope({ capability: 'image_generation', state: 'verification_failed',
+        error_code: 'provider.invalid_request', source: 'provider_probe',
+        revision: 'failed-edit', checked_at: new Date().toISOString() }),
+      status: 'error', error_code: 'provider.invalid_request', message: 'Verification failed',
+    } });
+  });
+  await page.goto('/admin/runtime-profiles');
+  await profileRow(page, 'wp-ai.image-editing').getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  await expect(candidateRow(page, generated.instance_id)).toHaveCount(0);
+  await candidateRow(page, editable.instance_id).getByRole('button', { name: /Verify image editing|验证图片编辑/ }).click();
+  await expect(page.getByRole('dialog')).toContainText('provider.invalid_request');
+  await expect(candidateRow(page, editable.instance_id)).toContainText(/Verification failed|验证失败/);
+  await expect(page.getByRole('dialog')).not.toContainText('client.invalid_envelope');
+  await page.keyboard.press('Escape');
+  await profileRow(page, 'wp-ai.image-generation').getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  await expect(candidateRow(page, generated.instance_id)).toBeVisible();
+  await expect(candidateRow(page, editable.instance_id)).toHaveCount(0);
+  expect(probes).toBe(1);
+  expect(writes).toHaveLength(0);
 });
 
 // Saving text must never dispatch an unrelated, previously failed media probe.
@@ -1519,3 +1640,98 @@ test('Smart Ask shares editorial configuration and shows its missing-model recov
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(candidateRow(page, 'text.primary')).toBeVisible();
 });
+
+
+for (const locale of ['en', 'zh']) {
+  test(`applicable tasks stay visible beside runtime configuration in ${locale}`, async ({ page }, testInfo) => {
+    const browserEvidence = observeAdminBrowserEvidence(page);
+    await page.addInitScript(value => localStorage.setItem('locale', value), locale);
+    const profiles = structuredClone(initialProfiles);
+    profiles[0].tasks = ['content_translation', 'excerpt_generation', 'image_prompt_generation', 'meta_description', 'slug_generation', 'title_generation', 'audio_summary_script'];
+    await installRuntimeProfilesHarness(page, { profiles });
+    await page.goto('/admin/runtime-profiles');
+    await profileRow(page, 'route.short_text').getByRole('button', { name: /^Configure$|^配置$/i }).click();
+    const scope = page.locator('[data-ui="runtime-profile-tasks"]');
+    await expect(scope.locator('summary')).toHaveCount(0);
+    await expect(scope).toContainText(/Generate an article title|生成文章标题/);
+    await expect(scope).not.toContainText('title_generation');
+    for (const width of [1440, 1056]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 1050 : 900 });
+      await expect(scope).toBeInViewport();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await testInfo.attach(`task-scope-${locale}-${width}`, { body: await page.screenshot({ path: testInfo.outputPath(`task-scope-${locale}-${width}.png`) }), contentType: 'image/png' });
+    }
+    expect(browserEvidence.consoleErrors).toEqual([]);
+    writeFileSync(testInfo.outputPath('task-scope-review.json'), JSON.stringify({
+      route: '/admin/runtime-profiles', page_model: 'configuration', scope: 'task scope visibility only',
+      source_revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), source_dirty: true,
+      environment: process.env.NPCINK_CLOUD_FRONTEND_BASE_URL || 'local', data_mode: 'mocked', viewports: [{ width: 1440, height: 1050 }, { width: 1056, height: 900 }],
+      tested_states: ['ready', 'dialog', 'seven localized task names', 'pc-narrow'],
+      results: { visible_scope: 'pass', no_toggle: 'pass', no_horizontal_overflow: 'pass', technical_update_time_retained: 'pass', human_visual_review: 'review_required' },
+      screenshot_paths: [`task-scope-${locale}-1440.png`, `task-scope-${locale}-1056.png`],
+      console_errors: browserEvidence.consoleErrors, network_failures: browserEvidence.networkFailures, human_acceptance: 'pending',
+    }, null, 2));
+  });
+}
+
+for (const failure of [
+  { status: 504, code: 'proxy.admin_capability_probe_timeout' },
+  { status: 502, code: 'proxy.admin_post_unreachable' },
+]) {
+  test(`image probe ${failure.code} keeps its result unconfirmed without retrying`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 1050 });
+    const profiles = [{
+      ...initialProfiles[0], profile_id: 'image.ai', label: 'Image generation',
+      execution_kind: 'image_generation', tasks: ['image_generation'],
+      candidate_instance_ids: [], timeout_ms: 90000, max_timeout_ms: 120000, status: 'needs_candidates',
+    }];
+    const image = {
+      ...primaryInstance, instance_id: 'image.candidate', model_id: 'gpt-image-2.5-flare',
+      model_feature: 'image_generation', capability_tags: ['image_generation'],
+    };
+    const writes = await installRuntimeProfilesHarness(page, { profiles });
+    const imageProjection = {
+      ...projection(profiles),
+      available_instances: { ...projection(profiles).available_instances, image_generation: [image] },
+    };
+    await page.route('**/api/admin/runtime-profiles', route => route.fulfill({
+      contentType: 'application/json', body: JSON.stringify(envelope(imageProjection)),
+    }));
+    let probes = 0;
+    await page.route('**/api/admin/runtime-profiles/capability-probe', async route => {
+      probes += 1;
+      expect(route.request().postDataJSON()).toMatchObject({ capability: 'image_generation', timeout_ms: 90000 });
+      await route.fulfill({ status: failure.status, contentType: 'application/json', body: JSON.stringify({
+        ...envelope({}, 'Capability verification response unavailable'), status: 'error', error_code: failure.code,
+      }) });
+    });
+    await page.goto('/admin/runtime-profiles');
+    await profileRow(page, 'image.ai').getByRole('button').click();
+    const dialog = page.getByRole('dialog', { name: /Configure candidate chain|配置候选链/i });
+    const candidate = candidateRow(page, image.instance_id);
+    const primary = candidate.getByRole('radio', { name: /primary|主模型/i });
+    await primary.check();
+    const verify = candidate.getByRole('button', { name: /Verify image|验证图片/i });
+    await verify.click();
+    const alert = dialog.locator('[data-ui="runtime-profile-probe-error"]');
+    await expect(alert).toContainText(image.model_id);
+    await expect(alert).toContainText(failure.code);
+    await expect(alert).toContainText(/result is unconfirmed|结果尚未确认/i);
+    await expect(alert).toContainText(/backend may still finish|后端可能仍会完成/i);
+    await expect(alert).toContainText(/latest verification status|最新验证状态/i);
+    await expect(alert).not.toContainText(/Check the Provider configuration|请检查 Provider 配置/i);
+    await expect(primary).toBeChecked();
+    await expect(verify).toBeEnabled();
+    expect(probes).toBe(1);
+    expect(writes).toHaveLength(0);
+    for (const width of [1440, 900]) {
+      await page.setViewportSize({ width, height: 1050 });
+      await expect(alert).toBeVisible();
+      const [dialogBox, alertBox] = await Promise.all([dialog.boundingBox(), alert.boundingBox()]);
+      expect(alertBox!.x).toBeGreaterThanOrEqual(dialogBox!.x);
+      expect(alertBox!.x + alertBox!.width).toBeLessThanOrEqual(dialogBox!.x + dialogBox!.width);
+      await page.screenshot({ path: testInfo.outputPath(`probe-unconfirmed-${width}.png`), fullPage: true });
+    }
+    expect(probes).toBe(1);
+  });
+}

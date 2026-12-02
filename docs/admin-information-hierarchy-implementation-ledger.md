@@ -1,6 +1,69 @@
 # Admin 信息层级逐页落实台账
 
-Status: active implementation ledger, updated 2026-11-05.
+Status: active implementation ledger, updated 2026-11-18.
+
+## 2026-11-19 运行配置取消草稿后的导航竞态
+
+[专项记录](history/engineering/2026/runtime-profile-followups-2026-11-19.md)：
+选中配置仅更新本地 URL，不再每次打开工作台都启动同页 RSC 导航；避免较晚完成
+的 replace 与供应商跳转竞争并返回旧页。常显状态与高频动作保留；弹窗按需；
+技术证据仍在验证记录；没有内容迁移/重复恢复，也没有调整配置编辑表布局。
+本地 39 项 PC 浏览器和 Admin UI/类型/定向 lint 通过；新增请求级断言在旧 M4
+失败，M4 干净候选 `a9763851` 已同步，连续取消跳转 10/10、深链与返回保护 2/2 通过；
+供应商排查仍待真实出图证据，详见专项记录和外部回执。
+
+## 2026-11-18 模型能力统一入口与同类问题排查
+
+见 [专项审查与处置](admin-capability-ui-review-2026-11-18.md)。本轮从图片专用控件
+回到“纠正模型目录能力”的统一任务：短标签常显，类型/图片操作归同一个模型
+详情；两个日常筛选和带数量的批量启停直接显示，保留草稿保存与批量确认。
+同时修正运行配置“适用任务”与插件观测“对应运行状态/查看链接”的隐藏判断事实。
+技术编号、低频历史及危险动作保留按需查看。扫描与浏览器证据分别记账；本轮
+没有更新 screenshot baseline、没有付费调用、没有生产操作或人工视觉接受声明。
+本地与 M4 185 项后端、9 项模拟浏览器专项通过，本地 48 项前端单测和 Admin UI
+门禁通过；M4 已只读核对真实目录、Flare 双能力、待验证编辑候选及两处直接入口。
+候选包 `bd27c1e5e3bdacf…`，截图与覆盖限制见专项报告；保留 3 次付费预算。
+
+
+## 2026-11-17 图片编辑候选纠错（M4 candidate）
+
+后续操作者指出 `gpt-image-2.5-flare` 同时支持生图和编辑。原目录单个模型只登记
+一个接口，导致编辑筛选错误排除了该双用途模型。已增加有来源/版本的有界
+`endpoint_variants` 声明，保留原生图 instance ID，并增加独立的 `image_edits`
+实例；两条接口分别要求对应路由的验证证据。单接口编辑声明也修复了被规范化
+丢弃的问题。不靠型号名称推断编辑能力，不将生图验证复制到编辑接口。
+
+M4 的该模型已声明两个接口，原生图实例与运行绑定保持，编辑候选显示「待验证」。
+本次未调用付费模型，剩余 3 次预算保留。配置变化依既有路由指纹规则使旧连接
+证据不再作为当前验证，历史 Grok 账号阻塞记录仍保留，不能把界面的「待验证」
+解释为已恢复。139 项 Provider/保存限制回归、双用途候选浏览器专项和两个页面
+静态合同通过。现场截图 `output/playwright/flare-image-editing-candidate.jpg`
+（1912×914）；应用源码包 `0e21efa62b537663…`，仅 M4 candidate。
+
+范围仅 `/admin/runtime-profiles` 图片编辑选模与能力验证失败响应，属于 L2
+运行配置修复；保留配置编辑表、现有工作台、状态所有者、草稿与验证历史入口。
+常显候选身份、验证状态和失败反馈；高级设置按需；技术证据留原验证记录入口；
+移除错误混入图片编辑候选的纯生图接口型号，不迁移其他内容或调整版式。
+编辑用途只接受 `image_edits`，图片生成用途排除该接口，后端保存与投影同样校验。
+
+M4 PC 浏览器核实：`grok-imagine-edit` 是唯一显式编辑候选，在原「未确认或不可用
+型号」展开区显示验证失败，按钮为「验证图片编辑」，主模型未分配。
+截图为本地 `output/playwright/image-editing-m4-candidate.jpg`（1912×914）；
+1440×1200 模拟浏览器回归覆盖候选过滤、失败原码显示、单次模拟验证和零保存，1 项通过。
+该模拟失败不等于真实复验；真实验证在修复前失败，未再次花费。
+
+基线 `f17354f234d2` 加未提交变更，仅候选证据，无合并、accepted、生产或人工
+质量接受声明。Provider 及 Admin API 定向模拟回归 138 项、前端类型检查、
+页面静态合同和翻译合同通过。失败响应顶层修复保留 `provider.invalid_request`，
+避免页面以 `client.invalid_envelope` 掩盖供应商错误。
+
+随后用户追加最多 5 次调用：本轮已用 2 次，剩余 3 次保留。第 1 次页面真实复验
+显示 `provider.upstream_unavailable`；第 2 次有界诊断确认供应商 HTTP 503 /
+`grok_media_no_eligible_account`，multipart 正确，单次上游请求。当前仍未分配
+主模型，不把目录返回模型或请求格式修复写成编辑能力通过。页面现场截图为
+`output/playwright/image-editing-m4-provider-blocked.jpg`（1912×914）。能力探测
+现已禁止底层兼容重试，4 项定向及 Provider 完整 130 项模拟测试通过；普通执行
+兼容逻辑保留。候选应用源码包 `a9724342eccb03c2…`，本段为该次验证后的记录。
 
 2026-11-05 最新批次收口：[通知、身份与共享版式整改收尾](history/admin/2026/admin-layout-notice-readability-closeout-2026-11-05.md)。
 PR #1370 已合并，PR 必需门禁与合并后 master CI/CodeQL 均通过，M4 accepted。
@@ -2483,3 +2546,266 @@ Addon 连接页对归属、冷却、跨账户禁用、释放不完整显示原�
 工作树已归档。自动模型评审因额度/手动停用未完成；本任务未部署生产、未尝试真实
 Npcink交换，人工成品视觉接受待确认。详见[最终状态补记](history/portal/2026/confirmation-feedback-closeout-2026-11-12.md#最终状态补记--2026-11-12)。
 本次后继只补文档状态，不扩大已整改入口、真实环境或人工接受范围。
+
+## Portal support draft handoff — 2026-11-16
+
+Existing queue + new-ticket dialog; no new panel, API, persistence, or submission
+path. Optional `title` (191) and `description` (4000) query hints extend the
+existing `new=1&topic=site&site=…` browser link. All hints are untrusted plain text;
+site-related hints apply only for sites visible to the authenticated account.
+The Portal login and second-factor return retain the query. The user edits and
+explicitly submits the draft. Same-scope session refresh preserves edits and
+closed dialogs; account/site context changes clear them without replaying the
+old diagnostic link.
+
+| Priority | Treatment | Verification |
+| --- | --- | --- |
+| 常显 | Existing editable topic/site/title/description, validation and explicit Submit remain in the dialog. | Focused form/browser flow; no ticket submitted. |
+| 按需 | Existing help remains; Addon keeps full metadata in Fault information copy fallback. | Older Cloud forms can still accept manual copy. |
+| 技术证据 | Link carries bounded issue/site/operation metadata only; no credentials or retained content. | Addon render contract, Cloud prefill bounds and site-visibility contract. |
+| 删除重复 | Addon manual title/paste steps become one review-and-submit instruction. | Same dialog layout and actions retained. |
+
+Evidence is task-local under the 2026-11-16 support-prefill browser receipt;
+local/candidate verification does not imply merge, accepted promotion or
+production deployment. No screenshot baseline is updated.
+
+## WordPress Addon 概览：知识库状态与对齐（2026-11-16）
+
+页面模型：连接器概览；操作者判断是否开启自动更新、当前是否需处理，以及去哪里查
+收录明细。仅修改 Addon 的概览呈现和翻译，不改派发、回执恢复、许可或 Cloud API。
+已核对 Addon `docs/admin-surface-standard.md` 的 2026-11-04 取舍：三页签、开关
+稳定挂载、健康态不提供手动更新、排除内容保留嵌套入口、隐私仍折叠。
+
+| 信息层级 | 处置与入口 | 核对结果 |
+| --- | --- | --- |
+| 常显 | 标题与即时保存开关同排；简短当前状态与发送时间同排，两个查看入口在下方；异常及下一步继续常显 | 本机 PC 1440×1050、1024×900，无横向溢出；标题/开关居中、链接同基线 |
+| 按需 | 用途与自动更新机制移入默认收起的“功能说明”，位于异步替换区域外；短时间可展开完整站点时间。额度、隐私、排除和 Cloud 明细仍沿用既有入口 | 原入口已核对；本次后继按鼠标和键盘分别检查说明、时间的展开/收起；未改变许可或内容 |
+| 技术证据 | 已确认本地 buffer=0、maintenance idle，而 Cloud 抽样 not_indexed_count=1；后者不是运行中证据，也不能推定该项就是已排除项 | 取消“缺口数量→更新中”推断；PHP 回归覆盖抽样缺口/已完成 cursor、等待发送及原失败/恢复状态 |
+| 删除重复 | 移除“正在自动更新，无需操作”与“更新中”的重复表达；时间改为“最近发送到 Cloud” | 不暗示发送等于收录完成；隐藏保存反馈和空 noscript 不再占据额外网格行 |
+
+浏览器证据：当次独立证据目录中的 `overview-before-1440.jpg`、
+`overview-after-1440.jpg`、`overview-after-1024.jpg`、`overview-result.jpg` 和
+`overview-layout-receipt.json`。正常状态已做 PC 浏览器检查；过期读取/自动刷新曾在
+真实页面观察到，随后读取恢复。失败、等待、恢复等分支以现有 PHP 渲染回归验证，
+未在真实站点制造故障或开启/关闭知识库来取得截图。控制台无 error/warn；未做完整
+网络失败事件采集，该项保留 unmeasured，不把页面恢复写成全链路网络验收。
+
+本地 UI 候选与规范已更新；没有更新 golden、没有 M4 UI 验收、合并或生产部署。
+人工视觉接受仍为 review_required；本条不改变同会话此前运行时修复的独立证据状态。
+
+后继精简按用户反馈取消用途和更新机制常显；上面的“常显/按需”行已按最终布局
+更新。旧 `overview-*` 截图保留修改前后的历史含义，新的当前候选证据使用
+`overview-compact-1440.jpg`、`overview-compact-1024.jpg`、
+`overview-compact-expanded.jpg`、`overview-compact-result.jpg` 和
+`overview-compact-receipt.json`。时间分组使用站点日历的今天/昨天，避免跨时区、
+跨年和 DST 时误用 24 小时差；完整秒级日期按需展开，不删存储精度。
+
+后继验证：Addon 全量回归、PHPStan、JS 32 项、Addon 翻译新鲜度、打包及严格
+Plugin Check 通过；真实 WordPress 的站点时区/夏令时日历探针 5/5 通过。
+独立的 `ai:i18n:check` 未通过：本机上游 WordPress AI 插件由前次证据的
+1.4.0 变为 1.5.0，当前审计报告 UI coverage gaps=255。该审计针对上游插件
+兼容翻译，须另项处理；不以旧版本审计替代当前结果，也不把全部 missing strings
+都视为固定 UI 翻译缺陷。本次未修改上游插件或其兼容翻译层，不宣称全门禁通过。
+
+## WordPress AI 1.5 设置页翻译补齐（2026-11-16）
+
+后继按用户截图补齐 AI 设置页的 89 条固定文案，沿用 Addon 的 `ai` 域兼容层，
+官方译文优先；上游插件、功能开关、Cloud/API 和前序回执逻辑均未改动。
+常显：页面说明、分组说明、功能标签、自动运行提示及功能后果仍在原位。
+按需：信息按钮中的运行时机、发送内容和请求次数仍沿用原弹出层。
+技术证据：审计来源和版本写入验收记录；删除重复：不适用，本轮仅补翻译。
+
+实际挂载路径已确认；当前 PC 页面检查截图中的两处英文、同页其他标签和
+信息按钮内容。证据使用 `ai15-settings-before.jpg`、`ai15-settings-after.jpg`、
+`ai15-settings-usage.jpg`、`ai15-settings-result.jpg` 及
+`ai15-settings-receipt.json`。不以字典命中替代浏览器验收。
+全局严格审计缺口从 255 降至 180，剩余其他界面缺口继续单独记账；本条不将
+此前失败改写为通过。人工视觉接受待确认，CI/合并/生产未执行。
+
+## WordPress 文章编辑器错误提示导航（2026-11-16）
+
+页面模型：文章工作区内的原生错误通知；任务是知道下一步并进入既有排查入口。
+只改 Addon 提示与导航，不改文章、生成调用、Cloud API 或故障判定。
+
+| 信息层级 | 处置与入口 | 验证 |
+| --- | --- | --- |
+| 常显 | 失败结论、完整路径、复制动作及“打开故障排查（新标签页）”链接；无权限则指引找管理员 | 源码 fixture 重现旧错误；权限分支为确定性回归 |
+| 按需 | 打开 Checks，展开既有排查信息，锚点定位复制按钮；普通访问保留原折叠规则 | 浏览器点击打开新标签页，复制反馈“已复制”；编辑器保留且文章未修改 |
+| 技术证据 | 既有技术详情仍折叠，保留复制实现；异常保持纯文本 | PHP 渲染及 JS notice 回归；没有付费 AI 请求 |
+| 删除重复 | 笼统“到检查页联系客服”替换为具体路径和下一步；不新增诊断面板 | 精确匹配 Addon 错误，保留无关通知、关闭和已有动作 |
+
+证据目录 `01a1e282-815d-7332-b08c-71217440e6c6`：
+`editor-error-link.jpg`、`editor-error-destination.jpg`、
+`editor-error-link-receipt.json`。本机 Edge PC 1912×918，复制按钮可见，落地页无
+横向溢出。编辑器有既有上游弃用、iframe 样式和未消费 preload 警告，落地页未见
+error/warn；完整网络失败采集为 unmeasured。未扩大为窄 PC 或真实生成失败验收。
+
+浏览器 cookie 当前选择另一份 `wp-ai-15-connector` 候选。临时、限定请求的本地
+fixture 加载本轮源码，验证后已删除，原候选选择器与 cookie 未改。源码浏览器
+通过不代表当前候选已集成或普通刷新生效。全量回归、JS、PHPStan、翻译新鲜度、
+打包/包校验、严格 Plugin Check 通过；CI/合并/M4/生产未执行，人工视觉接受为
+review_required。经验写入 Addon `docs/admin-surface-standard.md` 的
+Editor failure navigation 节。
+
+## 同类失败提示导航补齐（2026-11-16）
+
+后继检查 Addon 编辑器错误文案、检查页、知识库恢复/容量、账号读取失败及生成测试。
+源码排查与真实浏览器范围分别记录，不将文本搜索或已有回归视作全站逐入口验收。
+
+| 层级 | 本轮处置与入口 | 证据 |
+| --- | --- | --- |
+| 常显 | 11 类额外编辑器错误补连接检查、套餐积分或排查链接；原因和等待指引保留；无权限明确找管理员 | PHP 配置与 JS 多通知/权限回归，浏览器代表性错误样本 |
+| 按需 | “联系客服”从 Portal 首页改为站点新工单表单；旁边提供复制排查信息锚点和粘贴提交步骤 | Edge 实际到达套餐页、连接检查与已选站点的工单弹窗；复制成功，未提交 |
+| 技术证据 | 原技术详情/复制信息保留；配置构建不得伪写“最近 AI 错误” | 无调用公共错误记录器、无付费生成；真实故障恢复未验证 |
+| 删除重复 | 知识库丢弃更新提示使用实际“更新知识库”名称，移除只跳回本区的重复链接，保留恢复按钮与投递详情 | 丢弃状态 PHP 回归；不是现场故障浏览器验收 |
+
+已有明确操作的知识库容量、延迟更新、投递错误、套餐读取失败和生成测试保留，
+不为修复导航重写原判断或加自动重试。详情及逐入口处置见 Addon
+`docs/editor-error-guidance-audit-2026-11-16.md`。
+
+证据：本会话目录的 `guidance-audit-receipt.json`、`guidance-editor-1440.jpg`、
+`guidance-connection-target.jpg`、`guidance-checks-1440.jpg`、
+`guidance-support-destination.jpg`。错误和 readiness 不可用为本地显示 fixture，
+保留原候选选择器/cookie，临时 fixture 已清理；未改当前候选 checkout。
+初始编辑器实测 1440×1050；窄 PC override 未稳定生效，后续实测 1912×918/914，
+窄 PC 单列 unmeasured，不从文件名推断截图宽度。编辑器有既有上游警告，检查页
+未见 error/warn；完整网络失败采集为 unmeasured。源码与本地验证、当前候选集成、
+CI/合并/M4/生产/人工视觉接受分开记账，后几项本轮均未完成。
+
+收尾补记：候选 symlink 与选择器随后已不在本地环境中，本任务没有删除它们。
+无 fixture 参数的普通文章编辑器已加载源码 Addon 的脚本与 12 条错误规则，三个
+操作标签均为中文；证据 `guidance-live-source.jpg`。因此当前普通本机页面已加载
+修复，前段“未改候选”的记录仍保留当时含义；不据此推导真实生成已恢复或已发布。
+另补“知识库关闭 + 丢弃更新”回归：先指引开启，再更新，不指向当前不存在的按钮。
+
+## 检查通过与生成失败的证据范围（2026-11-17）
+
+用户真实标题生成在本地报 `cloud_wp_ai_connector_request_too_large`，尚未 HTTP
+投递。此前“完整检查通过，一切正常”实际只验证存活和签名额度读取，且本地输入
+大小错误被归入稍后重试/联系客服；前一轮导航检查没有覆盖这两条语义。
+
+| 层级 | 处置与入口 | 本轮证据 |
+| --- | --- | --- |
+| 常显 | 检查页主状态旁说明连接检查不执行生成、也不修复编辑器失败；详细检查按钮和成功通知明确连接/账号访问范围；六类输入大小错误指引精简输入或提示词/分段处理，无需删除原文 | 真实文章再次触发本地超限，新提示生效；真实只读检查通过 |
+| 按需 | 原排查信息及 AI 试用入口保留，不新增面板 | 检查按钮从排查信息可操作，保持回到 Checks |
+| 技术证据 | 保留原始错误码和时间；检查成功不清除生成失败记录 | 客户端零 HTTP 超限回归、存活/签名读取范围回归及历史失败保留断言 |
+| 删除重复 | 移除“一切正常”的无证据结论 | 新成功通知为“连接与账号访问检查通过，尚未测试 AI 生成” |
+
+PC Edge 实测 1912×914，无横向溢出。证据同会话目录
+`check-scope-receipt-20261117.json`、`check-scope-editor-20261117.jpg`、
+`check-scope-result-20261117.jpg`；具体根因、现有限制、源码门禁及未测项见 Addon
+`docs/editor-error-guidance-audit-2026-11-16.md` 的 2026-11-17 后继节。
+本次无伪造返回或输入样本；临时阻止运行时 POST 的本地保护从未触发，验证后删除。
+文章已保存字段指纹相同；浏览器 Save 在标题聚焦后变为可用，未点击保存，
+不声称内存草稿标记保持不变。未执行付费生成、未证明该长文可通过现有上限，
+不以文案修复宣称生成已恢复。CI、合并、M4、生产未执行；窄 PC、完整网络失败
+采集为 unmeasured，人工视觉接受为 review_required。既有特色图失败和上游
+翻译/编辑器控制台问题未在此改动中解决；检查页的 viewport transition 旧错误保留记录。
+
+### 2026-11-17 供应商图片能力勾选（简化后的开发候选）
+
+范围：`/admin/ai-resources` 的 queue → 供应商配置工作台 → 模型管理；
+只修改 OpenAI-compatible 供应商模型的生图/编辑能力，不新增 WordPress 设置、
+场景映射、能力注册表或验证体系。模型表仍是配置目录，沿用工作台单一保存动作。
+
+| 内容层级 | 本轮处置与入口 |
+| --- | --- |
+| 常显 | 模型身份、生图/编辑各自启用或未启用状态，以及验证另行记录的限制；保存失败和草稿提示仍外显 |
+| 按需 | 对象旁「图片能力配置」只保留生图、图片编辑两个勾选项；由供应商表单统一保存 |
+| 技术证据 | 既有「详情」继续提供内部 ID、参考价格等；验证入口仍到图片编辑运行设置，不新增证据面板 |
+| 删除重复 | 移除三态自动模式、自动结果、自动/手动来源版本展示和已知模型回退表，不再维护恢复自动入口 |
+
+首次导入可根据供应商明确端点信息预填；编辑不按模型名称推断。供应商保存时
+将当前所选图片模型的值固定为两个布尔值，随后刷新不覆盖已保存的勾选。
+旧端点声明继续读取；价格、原生 Ollama transport 和既有实例 ID 保留。
+草稿继续使用 `ProviderWorkbenchState`，目录刷新、关闭重开和保存失败不丢失选择。
+未勾选的操作仍在 runtime 阻止旧绑定发起请求；勾选不制造验证证据。
+
+验证记录位于工作树忽略目录
+`.runtime/image-capabilities-simplification/receipt.json`。既有 provider browser spec
+中的 `supplier image capability checkboxes` 中英文用例覆盖 1440×1050、1056×900、
+刷新、重开、两项均取消和保存失败重试。旧三态实现的 receipt 只保留历史含义；
+本条后续以新 receipt 的实际执行状态为准。开发候选不等于已合并、M4 accepted、
+人工视觉接受或生产部署。
+
+### 2026-11-19 图片生成：选定模型后在运行配置验证
+
+范围：`/admin/ai-resources` 供应商配置与 `/admin/runtime-profiles` 的「图片生成」
+候选链。独立替换原供应商付费生图入口，不新增运行任务或改变正式图片编辑链路。
+
+| 内容层级 | 处置与入口 |
+| --- | --- |
+| 常显 | 候选行显示供应商、模型、主/兜底、验证状态、精确域名阻塞及对应动作；费用提示和保存阻塞保留。供应商连接表显示图片返回方式及缺少 URL 白名单的提示。 |
+| 按需 | 「图片交付 · 高级设置」继续编辑返回方式和精确域名，返回可恢复入口焦点并保留草稿。 |
+| 技术证据 | 复用运行配置的验证观测及现有审计，不展示完整图片 URL、签名或二进制内容。 |
+| 删除重复 | 供应商不再提供自动挑选模型的「生成测试图」；到「运行配置 → 图片生成」明确选定主模型或兜底后再验证。保留正式运行错误的原修复入口。 |
+
+批准只新增服务器观察到的精确域名，既不改变图片返回方式，也不自动重试或标记
+验证通过。见 [ADR-042 修订](decisions/042-operator-initiated-provider-image-delivery-probe.md#amendment-verify-the-selected-image-model-in-runtime-profiles-2026-11-19)。
+
+本地定向后端测试 25 项通过；模拟 PC 浏览器 6 项通过。中英文运行配置覆盖
+1440×1050 和 1056×1050，记录 `image-host-pending-*` / `image-host-verified-*`；
+供应商记录中英文 `image-advanced-*` / `image-connection-*`，包含窄窗、缺域名、
+草稿、焦点恢复及保存失败。截图在本工作树 `frontend/test-results/`，未更新 golden。
+未调用真实 Provider；不构成 CI、M4、人工接受、合并或生产证据。
+
+## 2026-11-17 能力验证：代理超时与结果待确认
+
+范围仅 `/admin/runtime-profiles` 候选链弹窗的能力验证错误，以及对应 BFF/边缘代理
+等待上限。M4 既有证据显示请求在 12.029 秒返回代理 502，后端随后持久化
+`verified`；传输失败不能推出模型不支持或 Provider 配置错误。
+
+| 内容层级 | 本次处置与入口 |
+| --- | --- |
+| 常显 | 原弹窗错误区保留模型、错误码、结果尚未确认、后端可能继续完成，以及先读取最新状态再决定是否付费重试的下一步 |
+| 按需 | 原高级参数、任务披露与验证记录入口保留；不新增或迁移内容 |
+| 技术证据 | 精确能力验证 POST 按合法后端预算加 3 秒等待（默认 33 秒，最大 123 秒），浏览器既有预算加 5 秒；该路径 Nginx 等待 130 秒。其他管理请求上限不扩大 |
+| 删除重复 | 不适用；只替换传输错误下不准确的“请检查 Provider 配置”，不删真实 Provider 拒绝/预算错误提示 |
+
+本地验证：前端 Vitest 86 文件/1196 项通过；`check:admin-ui`、定向 ESLint、
+BFF 路由契约、diff 检查通过。原运行配置浏览器 32 项通过；新增 2 项首次因
+测试响应缺少标准信封字段失败，修正 fixture 后定向 2/2 通过，验证草稿保留、
+无自动重试及无配置写入。复用独立浏览器服务时曾因缺少 setup override 返回
+503，中止该次执行并按既有配置补齐测试环境后重跑；不记为产品回归。
+
+PC 证据为新增 spec 生成的 `probe-unconfirmed-1440.png` 与
+`probe-unconfirmed-900.png`（分别覆盖代理超时、连接中断）；已逐图复核模型、
+未知结果、原因与下一步均在原弹窗可见，无横向溢出。无布局/颜色/共享组件变化，
+未扩大页面或主题矩阵、未更新截图 golden。三套 Nginx 配置通过 M4 现有代理容器
+的临时文件 `nginx -t`，未 reload 或替换运行配置。未调用真实模型。
+
+修复候选保留在 `codex/capability-probe-timeout`；当前 M4 仍承载另一未合并候选，
+本条不声明该修复已部署 M4、已合并、通过 CI 或生产验收。依赖构建曾触发既有
+Next.js 安全升级提醒，重试完成构建；依赖升级不在本次错误修复范围。
+
+
+### 2026-11-18 后继核对与证据更正
+
+上一段“未部署 M4”描述的是初始本地验证后的保留状态。用户随后授权同步，
+2026-11-17 12:38:32（Asia/Shanghai）已将干净提交 `a351540e842b` 部署为
+M4 candidate，健康与精确路径 130 秒配置已核实。2026-11-18 当前候选已替换为
+`70a127c4dc54`（`codex/support-ticket-prefill`），实查其 BFF 仍为 12 秒，
+运行 Nginx 也缺少本修复路径；因此不能将历史部署回执当成当前修复证据。
+实现仍仅本地，尚无本修复 PR、CI、merge、M4 accepted、生产或人工验收证明。
+完整历史对账、独立上游失败与保留条件见
+[2026-11-18 接续及开发复盘](history/engineering/2026/capability-probe-timeout-closeout-audit-2026-11-18.md)。
+
+
+### 2026-11-19 整合到最新主干
+
+#1438 已在干净 master `637a6524` 中引入探测专用预算；本轮保留新图片编辑、
+域名审批及输入校验，只补齐响应体异常处理、先于浏览器的截止、未知结果文案
+和精确 Nginx 等待路径。不改变布局/颜色/入口；仍在原弹窗常显模型、未知状态、
+原因与下一步，草稿及真实 Provider 错误语义保留。验证与最终验收按
+[11 月 19 日集成记录](history/engineering/2026/capability-probe-timeout-integration-2026-11-19.md)
+及后继回执分别记账；历史候选不冒充当前验收。
+
+
+### 2026-11-19 合并与 M4 专项验收
+
+#1443 已于 18:17:11 合并为 `620e65b7`，必需 CI 通过；M4 18:21:06
+完成干净 master accepted 部署，实际配置 130 秒与源码哈希一致。实际 M4 前端
+配模拟接口的超时/连接中断专项 2/2，1440/900 截图保留，无自动付费重试。
+本地完整页面 39/39；误启动 M4 整份用例已中止且有失败，后续复核仍留一项
+跨页导航失败，未宣称全页面/人工/生产通过。详见
+[合并与专项验收回执](history/engineering/2026/capability-probe-timeout-acceptance-2026-11-19.md)。
