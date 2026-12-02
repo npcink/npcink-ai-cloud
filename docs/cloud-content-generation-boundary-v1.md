@@ -48,7 +48,7 @@ the local plugin/Core path.
 ### Reuse existing AI capabilities
 
 For a feature already in approved scope, start with the WordPress task and
-reuse one of the [seven existing model settings](cloud-hosted-runtime-profiles-v1.md)
+reuse the appropriate [existing hosted runtime configuration](cloud-hosted-runtime-profiles-v1.md)
 when inference is needed. WordPress owns data collection, permissions, task
 instructions, and result review. Cloud runs the configured model and records
 usage and diagnostics.
@@ -59,11 +59,12 @@ usage and diagnostics.
 | Explain a site issue and suggest a next step | Reuse Toolbox Site Q&A via `text.ai`, which shares the `wp-ai.editorial` candidates. Send only the bounded context needed to answer. |
 | Draft a comment reply | Use the existing `comment_reply_suggest` task. Leave review and posting in WordPress. |
 
-If another task needs Site Q&A's bounded fallback, reuse the existing contract
-when it fits. If an independent caller needs the same behavior, share the
-internal execution rule: switch at most once for an eligible error and give the
-backup only the time left in the original request. Avoid adding a per-feature
-branch to the Cloud executor.
+If another task needs bounded fallback, reuse the existing task contract when
+it fits. For an independent caller, keep fallback eligibility and timeout
+handling in the shared executor rather than adding a per-feature branch. Where
+a caller needs a shared time budget across attempts, verify that behavior
+against the executor contract before relying on it. This guidance does not
+change runtime timeout behavior.
 
 Propose a separate model setting only when evidence shows that the existing
 settings cannot meet a specific capability, latency, or cost requirement.
