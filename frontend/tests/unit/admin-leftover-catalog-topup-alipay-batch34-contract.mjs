@@ -34,6 +34,7 @@ assert.doesNotMatch = (source, pattern, message) => {
 };
 
 assert.match(zh, /操作者授权第三十四批：[\s\S]*§2\.35/, 'ZH status must record batch 34 against §2.35');
+assert.match(zh, /操作者授权第三十五批：[\s\S]*§2\.35/, 'ZH status must record batch 35 against the same §2.35');
 assert(
   zh.indexOf('## 2.34 供应商编辑器参考资料页收紧（2026-12-01 操作者授权）')
     < zh.indexOf('## 2.35 模型管理、加量包与支付宝回调说明收紧（2026-12-02 操作者授权）'),
@@ -46,7 +47,7 @@ assert.match(
 );
 assert.match(
   zh.slice(zh.indexOf('## 2.35'), zh.indexOf('## 3.')),
-  /模型管理[\s\S]*单一 ⓘ[\s\S]*获取账户模型[\s\S]*justify-between[\s\S]*加量包[\s\S]*仅当前周期[\s\S]*支付宝支付回调地址/,
+  /模型管理[\s\S]*单一 ⓘ[\s\S]*获取账户模型[\s\S]*justify-between[\s\S]*加量包[\s\S]*仅当前周期[\s\S]*支付宝支付回调地址[\s\S]*同一 ⓘ 还须收入字段旁口径/,
   'ZH §2.35 must require the models tip and packed header, top-up tip, and Alipay section tip',
 );
 
@@ -65,7 +66,7 @@ assert.match(
     en.indexOf('### 2.34 Leftover Catalog, Top-up, and Alipay Callback Copy'),
     en.indexOf('## 3.'),
   ),
-  /Model management[\s\S]*title-adjacent ⓘ[\s\S]*Get account models[\s\S]*justify-between[\s\S]*Top-up packs[\s\S]*Current period only[\s\S]*Alipay callback URLs/,
+  /Model management[\s\S]*title-adjacent ⓘ[\s\S]*Get account models[\s\S]*justify-between[\s\S]*Top-up packs[\s\S]*Current period only[\s\S]*Alipay callback URLs[\s\S]*field-level/,
   'EN §2.34 must require the models tip and packed header, top-up tip, and Alipay section tip',
 );
 
@@ -158,8 +159,8 @@ assert.match(
 
 assert.match(
   settings,
-  /data-ui="alipay-callback-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.alipay_callback_help_label'[\s\S]*alipay_callback_console_guidance[\s\S]*alipay_callback_base_ready[\s\S]*alipay_callback_base_required/,
-  'the Alipay callback section must fold the two stacked guidance paragraphs into one section-adjacent tip',
+  /data-ui="alipay-callback-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.alipay_callback_help_label'[\s\S]*alipay_callback_console_guidance[\s\S]*alipay_callback_base_ready[\s\S]*alipay_callback_base_required[\s\S]*alipay_notify_url_hint[\s\S]*alipay_return_url_hint[\s\S]*<\/AdminHelpTip>/,
+  'the Alipay section tip must hold the batch 34 guidance and the two field-level caveats in the same tip',
 );
 assert.doesNotMatch(
   settings,
@@ -168,8 +169,18 @@ assert.doesNotMatch(
 );
 assert.match(
   settings,
-  /alipay_callback_urls_title[\s\S]*alipay-callback-help[\s\S]*alipay_callback_base_label[\s\S]*alipay_callback_base_missing[\s\S]*md:grid-cols-2[\s\S]*alipay_notify_url_label[\s\S]*alipay_notify_url_hint[\s\S]*alipay_return_url_label[\s\S]*alipay_return_url_hint/,
-  'the Alipay section must keep the live base URL, both URL fields, and short field-level hints',
+  /alipay_callback_urls_title[\s\S]*alipay-callback-help[\s\S]*alipay_callback_base_label[\s\S]*alipay_callback_base_missing[\s\S]*md:grid-cols-2[\s\S]*alipay_notify_url_label[\s\S]*alipay_return_url_label/,
+  'the Alipay section must keep the live base URL, both field labels, and both URL fields',
+);
+assert.doesNotMatch(
+  settings,
+  /alipay_notify_url_label[\s\S]*text-xs font-normal text-slate-500[\s\S]*alipay_notify_url_hint/,
+  'the notify field caveat must not remain visible beside the field label',
+);
+assert.doesNotMatch(
+  settings,
+  /alipay_return_url_label[\s\S]*text-xs font-normal text-slate-500[\s\S]*alipay_return_url_hint/,
+  'the return field caveat must not remain visible beside the field label',
 );
 assert.match(
   settings,

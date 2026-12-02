@@ -2738,6 +2738,15 @@ export default function AdminServiceSettingsPage() {
                           {savedPortalPublicBaseUrl
                             ? t('admin.service_settings.alipay_callback_base_ready', {}, 'notify_url 和 return_url 会从已保存的公网基础地址自动生成。')
                             : t('admin.service_settings.alipay_callback_base_required', {}, '请先在“门户地址”中显式保存公网基础地址；不会使用当前浏览器地址。')}
+                          <span className="mt-2 block">
+                            {t('admin.service_settings.alipay_notify_url_label', {}, '异步通知地址')}
+                            {': '}
+                            {t('admin.service_settings.alipay_notify_url_hint', {}, '支付宝服务端通知支付结果；这是唯一的支付确认依据。')}
+                            {' '}
+                            {t('admin.service_settings.alipay_return_url_label', {}, '同步返回地址')}
+                            {': '}
+                            {t('admin.service_settings.alipay_return_url_hint', {}, '用户支付后返回 Portal；只用于页面提示，不代表支付成功。')}
+                          </span>
                         </AdminHelpTip>
                       </span>
                     </div>
@@ -2749,9 +2758,6 @@ export default function AdminServiceSettingsPage() {
                     <div className="grid gap-4 md:grid-cols-2">
                       <div className={labelClassName()}>
                         <span>{t('admin.service_settings.alipay_notify_url_label', {}, '异步通知地址')}</span>
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          {t('admin.service_settings.alipay_notify_url_hint', {}, '支付宝服务端通知支付结果；这是唯一的支付确认依据。')}
-                        </span>
                         <div className="mt-1 grid gap-2 sm:grid-cols-[1fr_auto]">
                           <input
                             className={fieldClassName()}
@@ -2772,9 +2778,6 @@ export default function AdminServiceSettingsPage() {
                       </div>
                       <div className={labelClassName()}>
                         <span>{t('admin.service_settings.alipay_return_url_label', {}, '同步返回地址')}</span>
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          {t('admin.service_settings.alipay_return_url_hint', {}, '用户支付后返回 Portal；只用于页面提示，不代表支付成功。')}
-                        </span>
                         <div className="mt-1 grid gap-2 sm:grid-cols-[1fr_auto]">
                           <input
                             className={fieldClassName()}
