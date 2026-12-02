@@ -18,6 +18,7 @@ product work or override the current Phase 1 expansion freeze.
 
 | 现在要做什么 | 从这里开始 |
 | --- | --- |
+| 评估 Python 3.15.2 生产镜像候选与安全收口 | [Python 3.15.2 Alpine 镜像候选 — 2026-11-23](history/engineering/2026/python-3-15-2-image-candidate-2026-11-23.md) — 精确 digest、候选改动、未完成构建/扫描与后续门禁；不代表合并、M4 accepted 或生产授权 |
 | 修复 Cloud 成功但调用方没保存回执、重启后卡住的问题 | [跨系统回执与中断恢复要求](historical-issue-closure-and-release-evidence-standard-v1.md#15-cross-system-receipts-and-interrupted-callers) — 接受后保存失败/进程退出、真实 DB/cache、延迟 sender、恢复后推进及证据分层；Site Knowledge 实现见[运行时契约](site-knowledge-runtime-contract-v1.md#dispatch-receipt-recovery-2026-11-16-candidate) |
 | 核对能力验证超时修复与收尾 | [11 月 19 日合并与 M4 专项验收回执](history/engineering/2026/capability-probe-timeout-acceptance-2026-11-19.md) — #1443 已合并并部署 M4 accepted；关联[集成复盘](history/engineering/2026/capability-probe-timeout-integration-2026-11-19.md)，独立导航/上游问题及精确退休边界分别记账 |
 | 排查取消草稿导航与 Grok 旧失败 | [11 月 19 日后续处理](history/engineering/2026/runtime-profile-followups-2026-11-19.md) — 导航竞态修复、请求级反例与供应商只读排查；不把目录可读当作生图恢复 |
@@ -555,8 +556,10 @@ Retained active authority:
 Historical evidence retained in place:
 
 - [Admin Account Governance Lightweight](admin-account-governance-lightweight-2026-06-12.md);
+- [Admin Capability UI Review — 2026-11-18](admin-capability-ui-review-2026-11-18.md) - evidence linked from the Admin implementation ledger; not current acceptance;
 - [AI Assisted Development Four Perspective Synthesis — 2026-09-07](ai-assisted-development-four-perspective-synthesis-2026-09-07.md);
 - [Background Evidence and Cron Handoff — 2026-09-09](background-evidence-and-cron-handoff-2026-09-09.md);
+- [Certificate Maintenance Exception — 2026-11-04](certificate-maintenance-exception-2026-11-04.md) - expired one-release record pinned by release tooling; retaining the file does not renew the exception;
 - [Compat Budget Payment Session Retrospective — 2026-09-22](compat-budget-payment-session-retrospective-2026-09-22.md);
 - [Compat Stability Payment Follow-up Handoff — 2026-09-22](compat-stability-payment-follow-up-handoff-2026-09-22.md);
 - [Compliance Confirmation Checklist — 2026-09-23](compliance-confirmation-checklist-2026-09-23.md);
@@ -566,6 +569,7 @@ Historical evidence retained in place:
 - [Development Session Notes — 2026-09-26](development-session-notes-2026-09-26.md);
 - [Development Session Notes Compliance — 2026-09-26](development-session-notes-compliance-2026-09-26.md);
 - [Development Session Notes — 2026-10-23](development-session-notes-2026-10-23.md);
+- [Development Session Notes — 2026-11-02](development-session-notes-2026-11-02.md) - development closeout referenced by the session evidence index;
 - [Domestic Latency Observation — 2026-09-22](domestic-latency-observation-2026-09-22.md);
 - [Domestic Latency Observation Supplement — 2026-09-22](domestic-latency-observation-supplement-2026-09-22.md);
 - [External Trial Capability Note](external-trial-capability-note-2026-06-10.md);
@@ -591,7 +595,8 @@ Historical evidence retained in place:
 - [Trial Account and Quota Mechanism — 2026-10-06](trial-account-and-quota-mechanism-2026-10-06.md) - reference inventory; current mechanism contracts and ADR-058 own policy;
 - [WordPress AI Loop Verification Checklist — 2026-09-22](wordpress-ai-loop-verification-checklist-2026-09-22.md);
 - [WordPress AI Runtime Observation — 2026-09-21](wordpress-ai-runtime-observation-2026-09-21.md);
-- [WordPress AI Unified Delivery Plan — 2026-09-07](wordpress-ai-unified-delivery-plan-2026-09-07.md).
+- [WordPress AI Unified Delivery Plan — 2026-09-07](wordpress-ai-unified-delivery-plan-2026-09-07.md);
+- [WordPress Input Limit Audit — 2026-11-17](wordpress-input-limit-audit-2026-11-17.md) - preceding checkpoint, retained for audit and compatibility links; use the follow-through contract for the subsequent decision.
 
 Run `python3 scripts/report-maintainability-inventory.py` for the advisory,
 read-only large-file trend, source-text-contract, behavior-test, and document
