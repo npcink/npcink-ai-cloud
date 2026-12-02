@@ -25,6 +25,7 @@ import { MANAGED_TIERS, type CreditPackItem } from '@/features/admin/credit-pack
 import { ADMIN_CURRENCY } from '@/lib/currency';
 import { formatDate, formatNumber } from '@/lib/utils';
 import { AdminRefreshButton } from '@/components/admin/AdminIcon';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 
 type PackStatusFilter = 'all' | 'active' | 'inactive';
@@ -292,14 +293,36 @@ export default function AdminCreditPacksPage() {
         title={draft ? t('admin.credit_packs_edit_title', { name: draft.label }, 'Edit {{name}}') : ''}
         titleId="credit-pack-workbench-title"
         headerAccessory={draft ? (
-          <span data-ui="credit-pack-id" className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span className="shrink-0">{t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}</span>
-            <BackofficeIdentifier
-              value={draft.pack_id}
-              reveal="column"
-              label={t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}
-            />
-          </span>
+          <>
+            <span data-ui="credit-pack-edit-help" className="inline-flex items-center">
+              <AdminHelpTip label={t('admin.credit_packs_edit_help_label', {}, 'About editing this pack')}>
+                {t('admin.credit_packs_edit_boundary', {}, 'This edit changes future customer purchases only. Existing payment orders and package entitlement remain unchanged.')}
+                <span className="mt-2 block">
+                  {t('admin.credit_packs_credits_label', {}, 'Credits')}
+                  {': '}
+                  {t('admin.credit_packs_credits_note', {}, 'Granted after a successful future purchase.')}
+                </span>
+                <span className="mt-2 block">
+                  {t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
+                  {': '}
+                  {t('admin.credit_packs_visibility_note', {}, 'Controls future customer catalog visibility only.')}
+                </span>
+                <span className="mt-2 block">
+                  {t('admin.credit_packs_recommended_tiers_label', {}, 'Recommended')}
+                  {': '}
+                  {t('admin.credit_packs_recommended_note', {}, 'Presentation guidance; package entitlement does not change.')}
+                </span>
+              </AdminHelpTip>
+            </span>
+            <span data-ui="credit-pack-id" className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span className="shrink-0">{t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}</span>
+              <BackofficeIdentifier
+                value={draft.pack_id}
+                reveal="column"
+                label={t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}
+              />
+            </span>
+          </>
         ) : null}
         error={intent ? undefined : editorError || (draftConflict ? t('admin.credit_packs_revision_conflict') : undefined)}
         saving={isSaving}
@@ -307,7 +330,7 @@ export default function AdminCreditPacksPage() {
         cancelLabel={t('common.cancel', {}, 'Cancel')}
         saveLabel={t('admin.credit_packs_save_pack_action', {}, 'Save pack')}
         savingLabel={t('common.saving', {}, 'Saving...')}
-        footerNotice={t('admin.credit_packs_edit_boundary', {}, 'This edit changes future customer purchases only. Existing payment orders and package entitlement remain unchanged.')}
+        footerNotice=""
         footerActions={(
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary btn-sm" disabled={isSaving} onClick={closeEditor}>{t('common.cancel', {}, 'Cancel')}</button>
@@ -343,7 +366,6 @@ export default function AdminCreditPacksPage() {
               rowId="credit-pack-credits"
               label={t('admin.credit_packs_credits_label', {}, 'Credits')}
               value={<input aria-label={t('admin.credit_packs_credits_label', {}, 'Credits')} className="input w-36" type="number" required min={1} max={10000000} step={1} value={draft.ai_credits} onChange={(event) => updateField('ai_credits', event.target.value)} />}
-              detail={t('admin.credit_packs_credits_note', {}, 'Granted after a successful future purchase.')}
             />
             <AdminConfigurationRow
               rowId="credit-pack-amount"
@@ -361,13 +383,11 @@ export default function AdminCreditPacksPage() {
               rowId="credit-pack-visibility"
               label={t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
               value={<label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" checked={draft.active} onChange={(event) => updateField('active', event.target.checked)} /><span>{t(draft.active ? 'common.active' : 'common.inactive', {}, draft.active ? 'Active' : 'Inactive')}</span></label>}
-              detail={t('admin.credit_packs_visibility_note', {}, 'Controls future customer catalog visibility only.')}
             />
             <AdminConfigurationRow
               rowId="credit-pack-recommended-tiers"
               label={t('admin.credit_packs_recommended_tiers_label', {}, 'Recommended')}
               value={<div className="flex flex-wrap gap-1.5">{MANAGED_TIERS.map((tier) => <label key={tier} className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-200"><input type="checkbox" checked={draft.recommended_for_tiers.includes(tier)} onChange={() => toggleDraftTier(tier)} /><span>{tier}</span></label>)}</div>}
-              detail={t('admin.credit_packs_recommended_note', {}, 'Presentation guidance; package entitlement does not change.')}
             />
           </AdminConfigurationTable>
           </fieldset>

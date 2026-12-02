@@ -61,8 +61,8 @@ assert.match(
 
 assert.match(
   source,
-  /min=\{90\}[\s\S]*max=\{365\}[\s\S]*Existing sites keep their stored unlock time until changed from site detail/,
-  'site relink settings must bound the default and explain prospective-only behavior'
+  /data-ui="site-relink-policy-help"[\s\S]*site_relink_days_hint[\s\S]*min=\{90\}[\s\S]*max=\{365\}/,
+  'site relink settings must bound the default cooldown and explain prospective-only behavior in the section tip'
 );
 
 assert.match(

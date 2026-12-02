@@ -1575,12 +1575,24 @@ export default function AdminServiceSettingsPage() {
       {activeTab === 'registration' ? (
         <div id="service-settings-registration" aria-labelledby="service-settings-tab-registration" className="grid gap-3" role="tabpanel">
           {activeStateNotice}
-          <h2 className="text-base font-semibold text-slate-950 dark:text-white">
-            {t('admin.service_settings.tab_registration', {}, '注册准入')}
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            {t('admin.service_settings.registration_scope', {}, 'Applies to new accounts. Existing users can still sign in, purchase and start eligible trials.')}
-          </p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="text-base font-semibold text-slate-950 dark:text-white">
+              {t('admin.service_settings.tab_registration', {}, '注册准入')}
+            </h2>
+            <span data-ui="registration-access-help" className="inline-flex items-center">
+              <AdminHelpTip label={t('admin.service_settings.registration_help_label', {}, 'About registration access')}>
+                {t('admin.service_settings.registration_scope', {}, 'Applies to new accounts. Existing users can still sign in, purchase and start eligible trials.')}
+                <span className="mt-2 block">
+                  {t('admin.service_settings.registration_allowlist', {}, 'Registration email allowlist')}
+                  {': '}
+                  {t('admin.service_settings.registration_allowlist_note', {}, 'One complete email address per line, up to 200. When public registration is off, only these verified email addresses can create accounts. An empty list blocks all new accounts.')}
+                </span>
+                <span className="mt-2 block">
+                  {t('admin.service_settings.registration_qq_note', {}, 'When public registration is off, QQ cannot create new accounts. Register with an approved email address first, then bind QQ from your account. Existing QQ sign-in remains available.')}
+                </span>
+              </AdminHelpTip>
+            </span>
+          </div>
           {data.settings.portal_registration?.status === 'error' ? (
             <p role="alert" className="text-sm text-rose-700 dark:text-rose-200">
               {t('admin.service_settings.registration_policy_error', {}, 'The stored registration policy is invalid. New accounts are blocked until a valid policy is saved.')}
@@ -1603,15 +1615,8 @@ export default function AdminServiceSettingsPage() {
               {t('admin.service_settings.registration_allowlist', {}, 'Registration email allowlist')}
               <textarea rows={6} className="input mt-1 w-full resize-y !h-auto !min-h-36"
                 data-validation-field="email_allowlist" value={registrationForm.email_allowlist}
-                onChange={(event) => setRegistrationForm((current) => ({ ...current, email_allowlist: event.target.value }))}
-                aria-describedby="registration-allowlist-note" />
+                onChange={(event) => setRegistrationForm((current) => ({ ...current, email_allowlist: event.target.value }))} />
             </label>
-            <p id="registration-allowlist-note" className="text-sm text-slate-600 dark:text-slate-300">
-              {t('admin.service_settings.registration_allowlist_note', {}, 'One complete email address per line, up to 200. When public registration is off, only these verified email addresses can create accounts. An empty list blocks all new accounts.')}
-            </p>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              {t('admin.service_settings.registration_qq_note', {}, 'When public registration is off, QQ cannot create new accounts. Register with an approved email address first, then bind QQ from your account. Existing QQ sign-in remains available.')}
-            </p>
             <div className="flex justify-end">
               <button type="submit" className="btn btn-primary btn-sm"
                 disabled={saving === 'portal-registration' || !activeGroupDirty}>
@@ -1747,13 +1752,25 @@ export default function AdminServiceSettingsPage() {
 
       {activeTab === 'provider-budget' ? (
           <div id="service-settings-provider-budget" aria-labelledby="service-settings-tab-provider-budget" className="grid gap-3" role="tabpanel">
-            <div className="grid gap-1">
+            <div className="flex min-w-0 items-center gap-1.5">
               <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
                 {t('admin.service_settings.provider_budget_title', {}, 'AI call estimated budget')}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
-              </p>
+              <span data-ui="provider-budget-help" className="inline-flex items-center">
+                <AdminHelpTip label={t('admin.service_settings.provider_budget_help_label', {}, 'About AI call estimated budget')}>
+                  {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
+                  <span className="mt-2 block">
+                    {t('admin.service_settings.provider_budget_provider_list_title', {}, 'Supplier limits')}
+                    {': '}
+                    {t('admin.service_settings.provider_budget_provider_list_desc', {}, 'Paid suppliers need both limits. With protection enabled, a new call is blocked if its estimate would exceed either limit.')}
+                  </span>
+                  <span className="mt-2 block">
+                    {t('admin.service_settings.provider_budget_warning_ratio_label', {}, 'Warn at')}
+                    {': '}
+                    {t('admin.service_settings.provider_budget_warning_ratio_detail', {}, 'Warn when daily or monthly budget occupancy reaches this percentage. Calls can continue if the next estimate fits.')}
+                  </span>
+                </AdminHelpTip>
+              </span>
             </div>
             {activeStateNotice}
             <form className="grid gap-3" noValidate
@@ -1800,7 +1817,6 @@ export default function AdminServiceSettingsPage() {
                     />
                     <span className="text-xs text-slate-500">%</span>
                   </div>}
-                  detail={t('admin.service_settings.provider_budget_warning_ratio_detail', {}, 'Warn when daily or monthly budget occupancy reaches this percentage. Calls can continue if the next estimate fits.')}
                 />
               </AdminConfigurationTable>
 
@@ -1809,7 +1825,6 @@ export default function AdminServiceSettingsPage() {
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{t('admin.service_settings.provider_budget_provider_list_title', {}, 'Supplier limits')}</h3>
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{`${providerBudgetForm.providers.length} ${t('admin.service_settings.provider_budget_provider_count', {}, '个')}`}</span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_provider_list_desc', {}, 'Paid suppliers need both limits. With protection enabled, a new call is blocked if its estimate would exceed either limit.')}</p>
                 <div className="flex justify-end">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={addProviderBudgetRow}>
                     {t('admin.service_settings.provider_budget_add_provider', {}, 'Add supplier')}
@@ -2026,7 +2041,7 @@ export default function AdminServiceSettingsPage() {
 
       {activeTab === 'site-relink' ? (
           <div id="service-settings-site-relink" aria-labelledby="service-settings-tab-site-relink" className="grid gap-3" role="tabpanel">
-              <div className="flex min-w-0 items-baseline gap-3">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
                   {t(
                     'admin.service_settings.site_relink_title',
@@ -2034,13 +2049,41 @@ export default function AdminServiceSettingsPage() {
                     '跨账号站点重连'
                   )}
                 </h2>
-                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {t(
-                    'admin.service_settings.site_relink_desc',
-                    {},
-                    'The cooldown starts only after the current account removes the site. Same-account reconnects remain available immediately, and Free entitlement stays account-owned.'
-                  )}
-                </p>
+                <span data-ui="site-relink-policy-help" className="inline-flex items-center">
+                  <AdminHelpTip label={t('admin.service_settings.site_relink_help_label', {}, 'About cross-account site relink')}>
+                    {t(
+                      'admin.service_settings.site_relink_desc',
+                      {},
+                      'The cooldown starts only after the current account removes the site. Same-account reconnects remain available immediately, and Free entitlement stays account-owned.'
+                    )}
+                    <span className="mt-2 block">
+                      {t(
+                        'admin.service_settings.site_relink_enabled_label',
+                        {},
+                        'Allow cross-account relink after cooldown'
+                      )}
+                      {': '}
+                      {t(
+                        'admin.service_settings.site_relink_enabled_hint',
+                        {},
+                        'When disabled, a removed site remains unavailable to other accounts until this policy is enabled or an operator changes the site record.'
+                      )}
+                    </span>
+                    <span className="mt-2 block">
+                      {t(
+                        'admin.service_settings.site_relink_days_label',
+                        {},
+                        'Default cooldown days'
+                      )}
+                      {': '}
+                      {t(
+                        'admin.service_settings.site_relink_days_hint',
+                        {},
+                        'Applies to future removals. Existing sites keep their stored unlock time until changed from site detail.'
+                      )}
+                    </span>
+                  </AdminHelpTip>
+                </span>
               </div>
               {activeStateNotice}
               <form className="space-y-5" noValidate
@@ -2055,13 +2098,6 @@ export default function AdminServiceSettingsPage() {
                             'admin.service_settings.site_relink_enabled_label',
                             {},
                             'Allow cross-account relink after cooldown'
-                          )}
-                        </p>
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                          {t(
-                            'admin.service_settings.site_relink_enabled_hint',
-                            {},
-                            'When disabled, a removed site remains unavailable to other accounts until this policy is enabled or an operator changes the site record.'
                           )}
                         </p>
                       </div>
@@ -2108,13 +2144,6 @@ export default function AdminServiceSettingsPage() {
                       }
                       disabled={loading}
                     />
-                    <span className="mt-2 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                      {t(
-                        'admin.service_settings.site_relink_days_hint',
-                        {},
-                        'Applies to future removals. Existing sites keep their stored unlock time until changed from site detail.'
-                      )}
-                    </span>
                   </label>
                 </div>
                 <div className="flex justify-end">

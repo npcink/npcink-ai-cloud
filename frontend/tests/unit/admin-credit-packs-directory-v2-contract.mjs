@@ -25,7 +25,8 @@ assert.match(
 assert.match(editorSurface, /open=\{Boolean\(draft\)\}[\s\S]*isDraftDirty[\s\S]*handleSaveDraft[\s\S]*AdminConfigurationTable/, 'The shared workbench must use a configuration table and save only an explicitly changed selected pack');
 assert.match(editorSource, /draftBase\.items\.map\(item => item\.pack_id === target\.pack_id \? target : item\)[\s\S]*method: 'PATCH'[\s\S]*idempotencyKey: submitted\.operation_id[\s\S]*expected_revision: submitted\.expected_revision, items: submitted\.items/, 'Preserve atomic full catalog CAS and original key');
 assert.match(source, /useToast\(\)[\s\S]*toast\.success/, 'Successful pack updates must use non-shifting global Toast feedback');
-assert.match(source, /credit_packs_edit_boundary[\s\S]*future customer purchases only[\s\S]*Existing payment orders and package entitlement remain unchanged/, 'The workbench must explain purchase snapshot and ownership boundaries');
+assert.match(source, /data-ui="credit-pack-edit-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.credit_packs_edit_help_label'[\s\S]*credit_packs_edit_boundary[\s\S]*credit_packs_credits_note[\s\S]*credit_packs_visibility_note[\s\S]*credit_packs_recommended_note[\s\S]*<\/AdminHelpTip>/, 'The workbench must fold purchase-snapshot and longer field caveats into one title-adjacent tip');
+assert.match(source, /title=\{draft \? t\('admin\.credit_packs_edit_title'[\s\S]*footerNotice=""/, 'The pack editor must clear the footer boundary notice after folding it into the title tip');
 assert.doesNotMatch(source, /BackofficePrimaryPanel|BackofficeMetricStrip|BackofficeStackCard/, 'The credit pack configuration page must not regress to a hero metric panel or editable card wall');
 assert.doesNotMatch(source, /import \{ Modal \}|<Modal/, 'Credit pack editing must not use a route-local generic modal');
 

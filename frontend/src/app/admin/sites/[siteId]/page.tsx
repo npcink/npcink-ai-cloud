@@ -15,6 +15,7 @@ import {
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
@@ -656,24 +657,61 @@ function SiteDetailContent() {
           </p>)}
         </div>
 
-        <BackofficeDisclosure data-ui="site-relink-policy" open={site.status === 'archived'} summary={`${t('admin.site_detail.relink_policy_title')} · ${site.site_relink_policy?.cross_account_relink_ready ? t('admin.site_detail.relink_ready') : site.status === 'archived' ? t('admin.site_detail.relink_cooling') : t('admin.site_detail.relink_bound')}`}>
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <p className="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-300">
-                {site.status === 'archived' &&
-                site.site_relink_policy?.ownership_released_at
-                  ? t(
-                      'admin.site_detail.relink_policy_released_desc',
-                      undefined,
-                      'This site has been released by its current account. Same-account reconnect remains immediate; another account can connect only after the stored cooldown expires.'
-                    )
-                  : t(
+        <BackofficeDisclosure
+          data-ui="site-relink-policy"
+          open={site.status === 'archived'}
+          summary={
+            <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+              <span>
+                {t('admin.site_detail.relink_policy_title')}
+                {' · '}
+                {site.site_relink_policy?.cross_account_relink_ready
+                  ? t('admin.site_detail.relink_ready')
+                  : site.status === 'archived'
+                    ? t('admin.site_detail.relink_cooling')
+                    : t('admin.site_detail.relink_bound')}
+              </span>
+              <span
+                data-ui="site-relink-cooldown-help"
+                className="inline-flex items-center"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <AdminHelpTip label={t('admin.site_detail.relink_policy_help_label', {}, 'About cross-account relink cooldown')}>
+                  {t(
+                    'admin.site_detail.relink_policy_released_desc',
+                    undefined,
+                    'This site has been released by its current account. Same-account reconnect remains immediate; another account can connect only after the stored cooldown expires.'
+                  )}
+                  <span className="mt-2 block">
+                    {t(
                       'admin.site_detail.relink_policy_bound_desc',
                       undefined,
                       'This site is still bound to its current account. Elapsed time alone never permits another account to take it over.'
                     )}
-              </p>
-            </div>
+                  </span>
+                  <span className="mt-2 block">
+                    {t(
+                      'admin.site_detail.relink_unlock_at',
+                      undefined,
+                      'Cross-account unlock time'
+                    )}
+                    {': '}
+                    {t(
+                      'admin.site_detail.relink_unlock_hint',
+                      undefined,
+                      'Changing this date affects only this released site. It never changes Free entitlement or allows transfer without a verified Addon exchange.'
+                    )}
+                  </span>
+                </AdminHelpTip>
+              </span>
+            </span>
+          }
+        >
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex flex-wrap gap-2">
               <BackofficeStatusBadge
                 status={
@@ -733,13 +771,6 @@ function SiteDetailContent() {
                   onChange={(event) => operations.setInput(event.target.value)}
                   disabled={operations.locked}
                 />
-                <span className="mt-2 block text-xs font-normal text-gray-500 dark:text-gray-400">
-                  {t(
-                    'admin.site_detail.relink_unlock_hint',
-                    undefined,
-                    'Changing this date affects only this released site. It never changes Free entitlement or allows transfer without a verified Addon exchange.'
-                  )}
-                </span>
               </label>
               <div className="flex flex-wrap items-end justify-end gap-2">
                 <button
