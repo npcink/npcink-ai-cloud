@@ -11,6 +11,11 @@ priority rule; this document continues to own runtime availability pauses.
 Do not use the freeze to disable existing services, remove historical data,
 alter the sales/trial exception, or claim that production loaded a pause.
 
+The [2026-12-02 Admin feature-trim decision](admin-feature-trim-decision-2026-12-02.md)
+records which adjacent Admin work should not expand and which existing reads
+and operations remain supported. It does not change this pause mechanism,
+authorize deletion or restoration, or establish production runtime state.
+
 Pause availability and remove product entrypoints while retaining implementation,
 saved configuration, usage/billing evidence and historical results. Do not add
 database deletion migrations, a feature-control console, or a second registry.
