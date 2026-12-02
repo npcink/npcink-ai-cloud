@@ -39,19 +39,14 @@ def _validate_mirrorlist(apt_root: Path) -> None:
             )
             origin = ubuntu_uri[1] if ubuntu_uri else "redacted"
             path = "ubuntu" if ubuntu_uri and ubuntu_uri[2] else "other"
-            attributes = [
-                "priority:numeric"
-                if re.fullmatch(r"priority:[0-9]+", option)
-                else next(
-                    (
-                        key
-                        for key in ("priority", "arch", "codename", "suite", "component", "lang", "type")
-                        if option.startswith(key + ":")
-                    ),
-                    "other",
-                )
-                for option in value[1:]
-            ]
+            known_keys = {"priority", "arch", "codename", "suite", "component", "lang", "type"}
+            attributes = []
+            for option in value[1:]:
+                key, separator, _ = option.partition(":")
+                if re.fullmatch(r"priority:[0-9]+", option):
+                    attributes.append("priority:numeric")
+                else:
+                    attributes.append(key if separator and key in known_keys else "other")
             raise ValueError(
                 f"unrecognized Ubuntu archive mirrorlist at line {number} "
                 f"(origin={origin}, path={path}, attributes={attributes})"

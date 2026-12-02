@@ -152,6 +152,19 @@ def test_ci_ubuntu_archive_unknown_layout_fails_without_writes(
     assert {p: p.read_bytes() for p in tmp_path.rglob("*") if p.is_file()} == before
 
 
+def test_ci_ubuntu_archive_rejection_redacts_untrusted_values(tmp_path: Path) -> None:
+    _archive_fixture(tmp_path, ARCHIVE_STANZA)
+    (tmp_path / "apt-mirrors.txt").write_text(
+        RUNNER_MIRRORS + "https://user:test-secret@example.test/ubuntu priority:4 arch:private\n"
+    )
+    result = _configure_archive(tmp_path)
+    assert result.returncode == 1
+    assert "line 4 (origin=redacted, path=other, attributes=['priority:numeric', 'arch'])" in (
+        result.stderr
+    )
+    assert all(value not in result.stderr for value in ("test-secret", "example.test", "private"))
+
+
 def test_ci_ubuntu_archive_is_scoped_to_original_e2e_install_step() -> None:
     workflow = CI_WORKFLOW.read_text()
     step = workflow.split("      - name: Install Playwright Chromium\n", 1)[1].split(
