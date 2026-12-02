@@ -131,3 +131,12 @@ Not complete:
 - M4 candidate deploy: blocked before source transfer by the unmanaged Ollama
   ownership guard; no running M4 containers were changed by the failed deploy.
 - Production validation and deployment: separately gated and not authorized.
+
+## Alpine OpenSSL Security Update — 2026-12-02
+
+The OpenSSL 3.5.10 release was published on 2026-12-01 UTC. Alpine 3.24
+stable published both `libcrypto3` and `libssl3` at `3.5.10-r0` for x86_64
+and aarch64. Require that package floor in the candidate runtime, keeping
+the canonical CVE allowlist empty. Build and scan the exact Linux/AMD64
+candidate again before merge. Availability in Alpine is not image or
+production acceptance evidence.

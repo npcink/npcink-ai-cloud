@@ -472,11 +472,11 @@ def test_application_runtime_identity_is_stable_and_verified_in_built_images() -
     assert '[ "$(id -g)" = "999" ]' in smoke
 
 
-def test_python_runtime_requires_alpine_openssl_backport() -> None:
+def test_python_runtime_requires_alpine_openssl_security_update() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text()
     runtime = dockerfile.split(" AS runtime\n", 1)[1].split("\nFROM ", 1)[0]
     for package in ("libcrypto3", "libssl3"):
-        assert f"'{package}>=3.5.9-r1'" in runtime
+        assert f"'{package}>=3.5.10-r0'" in runtime
 
 
 def test_sqlite_removal_is_production_only_and_has_runtime_smoke() -> None:

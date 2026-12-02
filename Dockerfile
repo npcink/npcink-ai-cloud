@@ -106,11 +106,10 @@ ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
 
 WORKDIR /app
 
-# Alpine 3.24 backports the November OpenSSL fixes in 3.5.9-r1.
-# Keep the distro-patched floors while the pinned base can predate them.
+# The pinned base predates the Alpine 3.24 OpenSSL security upgrade.
 RUN apk add --no-cache --upgrade \
-    'libcrypto3>=3.5.9-r1' \
-    'libssl3>=3.5.9-r1' \
+    'libcrypto3>=3.5.10-r0' \
+    'libssl3>=3.5.10-r0' \
     'zlib>=1.4-r0'
 
 # The pinned Alpine base reserves GID 999 as an empty `ping` group. Fail closed on
