@@ -74,6 +74,7 @@ from app.domain.commercial.membership_policy import (
 )
 from app.domain.commercial.mixins._audit_mixin import CommercialServiceAuditMixin
 from app.domain.portal_registration import require_registration_allowed
+from app.domain.portal_sessions.return_target import sanitize_portal_return_to
 from app.domain.portal_sessions.service import (
     AuthenticatedSession,
     OAuthLoginProof,
@@ -98,17 +99,6 @@ def _normalize_identity_provider(provider: str) -> str:
             "portal identity provider must be qq",
         )
     return normalized
-
-
-def _sanitize_portal_return_to(value: str) -> str:
-    raw = str(value or "").strip()
-    if not raw:
-        return "/portal"
-    if not raw.startswith("/portal"):
-        return "/portal"
-    if raw.startswith("//") or "://" in raw:
-        return "/portal"
-    return raw[:255]
 
 
 def _normalize_portal_oauth_intent(value: str) -> str:
@@ -935,7 +925,7 @@ class CommercialServicePortalMixin(CommercialServiceAuditMixin):
         intent: str = "login",
     ) -> dict[str, object]:
         normalized_provider = _normalize_identity_provider(provider)
-        safe_return_to = _sanitize_portal_return_to(return_to)
+        safe_return_to = sanitize_portal_return_to(return_to)
         normalized_intent = _normalize_portal_oauth_intent(intent)
         normalized_nonce = str(nonce or "").strip()
         state = secrets.token_urlsafe(32)

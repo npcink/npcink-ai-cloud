@@ -5215,9 +5215,11 @@ def test_portal_qq_unbind_revokes_current_session(
     dispose_engine(database_url)
 
 
+@pytest.mark.parametrize("legacy_return_target", [False, True])
 def test_portal_qq_callback_registers_first_time_user(
     tmp_path: Path,
     monkeypatch: Any,
+    legacy_return_target: bool,
 ) -> None:
     database_url, client = _build_client(
         tmp_path,
@@ -5291,13 +5293,23 @@ def test_portal_qq_callback_registers_first_time_user(
         "/portal/v1/auth/qq/start?return_to=/portal/account",
     )
     browser_state = browser_start.json()["data"]["state"]
+    if legacy_return_target:
+        # Simulate a state row issued before return-target validation changed.
+        with get_session(database_url) as session:
+            oauth_state = session.scalar(
+                select(PortalOAuthState).where(PortalOAuthState.status == "pending")
+            )
+            assert oauth_state is not None
+            oauth_state.return_to = "/portal/%2e%2e/admin"
+            session.commit()
     browser_callback = client.get(
         f"/open/auth/qq/callback?code=qq-code-again&state={browser_state}",
         headers={"accept": "text/html"},
         follow_redirects=False,
     )
     assert browser_callback.status_code == 303
-    assert browser_callback.headers["location"] == "/portal/account"
+    expected_location = "/portal" if legacy_return_target else "/portal/account"
+    assert browser_callback.headers["location"] == expected_location
     assert COOKIE_PORTAL_SESSION_TOKEN in browser_callback.cookies
 
     with get_session(database_url) as session:
