@@ -1788,6 +1788,9 @@ def test_strip_markdown_unwraps_markers_but_keeps_identifier_underscores() -> No
         "_hello_ NPCINK_ACCEPTANCE_PHASE1_20261126 and __init__."
     ) == "hello NPCINK_ACCEPTANCE_PHASE1_20261126 and __init__."
     assert runtime._strip_markdown(
+        "_Use_ `_private_` and `__init__`."
+    ) == "Use _private_ and __init__."
+    assert runtime._strip_markdown(
         "```text\nNPCINK_ACCEPTANCE_PHASE1_20261126 passed\n```"
     ) == "NPCINK_ACCEPTANCE_PHASE1_20261126 passed"
 

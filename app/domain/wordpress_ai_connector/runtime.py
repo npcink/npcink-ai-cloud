@@ -2474,10 +2474,14 @@ class WordPressOperationRuntime:
         text = re.sub(r"^```(?:json|text|markdown)?\s*", "", text, flags=re.I)
         text = re.sub(r"\s*```$", "", text)
         text = re.sub(r"(?m)^\s*#{1,6}\s*", "", text)
-        text = re.sub(r"`([^`]+)`", r"\1", text)
         text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
         text = re.sub(r"(?<![A-Za-z0-9])\*(?!\*)([^*]+?)\*(?![A-Za-z0-9*])", r"\1", text)
-        text = re.sub(r"(?<![A-Za-z0-9])_(?!_)([^_]+?)_(?![A-Za-z0-9_])", r"\1", text)
+        # Consume code spans before interpreting any underscores inside them.
+        text = re.sub(
+            r"`([^`]+)`|(?<![A-Za-z0-9])_(?!_)([^_`]+?)_(?![A-Za-z0-9_])",
+            lambda match: match.group(1) or match.group(2),
+            text,
+        )
         text = re.sub(r"[*`]+", "", text)
         text = re.sub(r"\s+", " ", text)
         return text.strip()
