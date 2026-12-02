@@ -27,14 +27,35 @@ MIRRORS = DIRECT_ARCHIVES | {"https://security.ubuntu.com/ubuntu"}
 
 def _validate_mirrorlist(apt_root: Path) -> None:
     entries = []
-    for line in (apt_root / "apt-mirrors.txt").read_text().splitlines():
+    for number, line in enumerate((apt_root / "apt-mirrors.txt").read_text().splitlines(), 1):
         value = line.split("#", 1)[0].split()
         if not value:
             continue
         if value[0].rstrip("/") not in MIRRORS or any(
             re.fullmatch(r"priority:[0-9]+", option) is None for option in value[1:]
         ):
-            raise ValueError("unrecognized Ubuntu archive mirrorlist")
+            ubuntu_uri = re.fullmatch(
+                r"(https?://[a-z0-9.-]{1,100}\.ubuntu\.com)(/ubuntu/?)?", value[0]
+            )
+            origin = ubuntu_uri[1] if ubuntu_uri else "redacted"
+            path = "ubuntu" if ubuntu_uri and ubuntu_uri[2] else "other"
+            attributes = [
+                "priority:numeric"
+                if re.fullmatch(r"priority:[0-9]+", option)
+                else next(
+                    (
+                        key
+                        for key in ("priority", "arch", "codename", "suite", "component", "lang", "type")
+                        if option.startswith(key + ":")
+                    ),
+                    "other",
+                )
+                for option in value[1:]
+            ]
+            raise ValueError(
+                f"unrecognized Ubuntu archive mirrorlist at line {number} "
+                f"(origin={origin}, path={path}, attributes={attributes})"
+            )
         entries.append(value[0].rstrip("/"))
     if ARCHIVE not in entries:
         raise ValueError("Ubuntu HTTPS archive missing from mirrorlist")
