@@ -51,4 +51,11 @@ for (const key of [
   assert.equal(occurrences, 2, `${key} must exist in English and Simplified Chinese`);
 }
 
+assert.doesNotMatch(
+  page,
+  /data-ui="subscription-summary-card"[\s\S]*admin\.subscription_detail\.covered_sites_label[\s\S]*siteCountValue/,
+  'subscription facts must not repeat the covered-sites count already shown in the page header'
+);
+assert.doesNotMatch(page, /relatedSiteCountLabel/, 'the covered-sites card must not keep a count chip');
+
 console.log('admin_subscription_detail_pc_v2_contract: ok');

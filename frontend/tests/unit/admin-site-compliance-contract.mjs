@@ -74,3 +74,17 @@ assert.doesNotMatch(
   /client_secret|smtp_password|private_key|access_token/,
   'site compliance must never collect or render credential values'
 );
+
+assert.doesNotMatch(
+  page,
+  /id: 'checks',[\s\S]{0,280}个阻塞项/,
+  'the Publish checks nav label must not repeat the blocker numeral'
+);
+assert.doesNotMatch(page, /个结果/, 'publish-checks must not keep a results resultLabel');
+assert.match(
+  page,
+  /id: 'versions'[\s\S]*\(workspace\?\.history\.length \?\? 0\) > 0/,
+  'version-history nav must hide the zero historical-version count'
+);
+
+console.log('admin_site_compliance_contract: ok');

@@ -81,4 +81,11 @@ assert.match(
 
 assert.match(pkg, /admin-runtime-header-counts-batch29-contract\.mjs/, 'check:admin-ui must hook the batch 29 contract');
 
+assert.match(
+  page,
+  /title=\{`\$\{copy\('title', 'Runtime Profiles'\)\}\$\{data \? ` · \$\{drafts\.length\}` : ''\}`\}/,
+  'runtime profiles title must use a · n suffix from the usage total'
+);
+assert.doesNotMatch(page, /resultLabel=\{copy\('usage_count'/, 'runtime profiles must not keep the usage-count table resultLabel');
+
 console.log('admin-runtime-header-counts-batch29-contract: pass');

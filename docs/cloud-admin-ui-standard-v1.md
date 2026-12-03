@@ -1055,6 +1055,15 @@ This section constrains only the same-class Quiet cleanup the operator authorize
 - **Package catalog (`/admin/plans`):** When a package is missing or unpublished, the status cell keeps only the badge and a folded 口径 ⓘ. Do not render the `attentionReason` sentence under the badge. Ready rows still show the badge only.
 
 
+### 2.38 Admin Count Density Follow-through (operator-authorized 2026-12-03, batch 40)
+
+This section constrains only the same-class Quiet cleanup the operator authorized after batch 39 landed: remove a third count, and fold the unconfigured editorial-profile sentence into a 口径 ⓘ. It keeps the hide-zero header-count rule and the accepted typography rules. Do not change “清除筛选” as a text link on pages that already use it. Support Apply / Inspect / view-pill and audit “应用筛选” stay visible. Do not convert more pages to column-header funnels. Do not re-hang or delete `admin.commercial_freeze_hint`. Leave the credit-packs mild overlap, the Support waiting-line, Coverage status pills, and pagination or API math for invalid Support directory rows unchanged.
+
+1. **Runtime profiles (`/admin/runtime-profiles`)**: Use the page title “运行配置 · n” / “Runtime Profiles · n”, where n is the usage total. Do not show the table resultLabel “n 个用途” / “n usages”. Keep hide-zero chips for Configured / Unconfigured / Paused. Keep the row “配置” / “Configure” action on one horizontal row. When the editorial usage is unconfigured, do not render “请选择模型以启用智能提问” or the duplicate “同时用于智能提问” as body copy under the name or in the primary-model cell; fold that 口径 into an ⓘ beside the Unconfigured badge.
+2. **Subscription detail (`/admin/subscriptions/[subscriptionId]`)**: Keep “关联站点 n” / “Covered sites n” only in the page header. Do not repeat that count in Subscription facts, and do not show an “n 个关联站点” chip on the covered-sites card. Keep the site list/row and “打开站点” / “Open site”.
+3. **Site compliance (`/admin/site-compliance`)**: Keep the blocker count only in the header chip “发布门槛 n 个阻塞项”. Keep the left-nav label “发布检查”, but do not attach “n 个阻塞项” to it. Do not show the publish-checks table resultLabel “n 个结果”. When both version zeros (“n 个历史版本” and “n 个版本”) would be visible at 0, hide-zero or keep only one.
+4. **Customer detail Sites tab (`/admin/accounts/[accountId]`)**: Keep the header “站点 n”. The left-nav numeral may stay as section chrome. Do not show the in-card “活跃站点 n” metric. Do not change the product wording of “活跃站点” versus “已移除” in this section.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

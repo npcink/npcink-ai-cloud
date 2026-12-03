@@ -390,4 +390,10 @@ assert.match(
   'the implemented customer detail pilot must remain tied to the IA v2 route decision'
 );
 
+assert.doesNotMatch(
+  source.slice(source.indexOf("activeDetailTab === 'sites'")),
+  /admin\.active_sites/,
+  'the customer Sites tab card must not show the Active sites metric'
+);
+
 console.log('admin_account_detail_v2_contract: ok');

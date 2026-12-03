@@ -1690,12 +1690,22 @@ test('Smart Ask shares editorial configuration and shows its missing-model recov
   await installRuntimeProfilesHarness(page, { profiles });
   await page.goto('/admin/runtime-profiles');
   const row = profileRow(page, 'wp-ai.editorial');
-  await expect(row).toContainText(/Also used by Smart Ask|同时用于智能提问/);
-  await expect(row).toContainText(/Select a model to enable Smart Ask|请选择模型以启用智能提问/);
+  const hint = row.locator('[data-ui="runtime-profile-state-hint"] [tabindex="0"]');
+  const sharedModel = /Also used by Smart Ask|同时用于智能提问/;
+  const missingModel = /Select a model to enable Smart Ask|请选择模型以启用智能提问/;
+  await expect(row).toContainText(/Unconfigured|未配置/);
+  await expect(row).not.toContainText(missingModel);
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 1050 });
+    await hint.focus();
+    const tooltip = page.getByRole('tooltip');
+    await expect(tooltip).toContainText(sharedModel);
+    await expect(tooltip).toContainText(missingModel);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`smart-ask-missing-model-${width}.png`), fullPage: true });
+    await page.keyboard.press('Escape');
+    await expect(tooltip).toBeHidden();
+    await row.getByRole('button', { name: /Configure|配置/ }).focus();
   }
   await row.getByRole('button', { name: /Configure|配置/ }).click();
   await expect(page.getByRole('dialog')).toBeVisible();

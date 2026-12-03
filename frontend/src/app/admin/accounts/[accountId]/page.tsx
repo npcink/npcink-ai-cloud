@@ -2721,7 +2721,6 @@ function AccountDetailContent() {
                 density="compact"
                 columnsClassName="md:grid-cols-2 xl:grid-cols-2"
                 items={[
-                  { label: t('admin.active_sites'), value: formatInteger(siteOptions.length) },
                   {
                     label: t('admin.account_detail.user_site_workspace_metric', undefined, 'User site workspace'),
                     value: t('common.enabled', undefined, 'Enabled'),
