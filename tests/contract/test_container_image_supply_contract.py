@@ -479,6 +479,13 @@ def test_python_runtime_requires_alpine_openssl_security_update() -> None:
         assert f"'{package}>=3.5.10-r0'" in runtime
 
 
+def test_python_runtime_requires_alpine_busybox_security_update() -> None:
+    dockerfile = (ROOT / "Dockerfile").read_text()
+    runtime = dockerfile.split(" AS runtime\n", 1)[1].split("\nFROM ", 1)[0]
+    for package in ("busybox", "busybox-binsh", "ssl_client"):
+        assert f"'{package}>=1.37.0-r32'" in runtime
+
+
 def test_sqlite_removal_is_production_only_and_has_runtime_smoke() -> None:
     dockerfile = (ROOT / "Dockerfile").read_text()
     before, production = dockerfile.split("FROM runtime AS production\n", 1)
