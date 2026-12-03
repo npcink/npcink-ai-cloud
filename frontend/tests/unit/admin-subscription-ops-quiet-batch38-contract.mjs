@@ -17,6 +17,11 @@ assert.match(
 );
 assert.match(
   spec,
+  /2026-12-03 操作者授权第三十八批补修：[\s\S]*双簇排布[\s\S]*§2\.37/,
+  'ZH status must record the batch 38 right-cluster follow-up against §2.37',
+);
+assert.match(
+  spec,
   /^## 2\.37 订阅运营队列 Quiet 密度（2026-12-03 操作者授权）/m,
   'ZH §2.37 must describe the subscription-operations Quiet packing',
 );
@@ -34,6 +39,11 @@ assert.match(zhBatch, /活跃集合/, 'ZH §2.37 keeps the Active set cohort vis
 assert.match(zhBatch, /全部订阅状态[\s\S]*更多订阅状态/, 'ZH §2.37 folds all-statuses and individual states behind More');
 assert.match(zhBatch, /清除筛选/, 'ZH §2.37 keeps Clear filters as a visible text link');
 assert.match(zhBatch, /更多筛选/, 'ZH §2.37 keeps secondary toolbar fields behind More filters');
+assert.match(zhBatch, /筛选卡双簇排布/, 'ZH §2.37 records the two-cluster filter-card packing');
+assert.match(zhBatch, /左侧只放处理状态与订阅状态/, 'ZH §2.37 keeps status groups on the left');
+assert.match(zhBatch, /右侧放「本页 n 个 · 共 n 个」/, 'ZH §2.37 moves the page count and tools to the right');
+assert.match(zhBatch, /不得把全部控件堆在左侧而在右侧留下大块空白/, 'ZH §2.37 forbids a left-stacked void on the right');
+assert.match(zhBatch, /不得把右侧工具挤乱或顶到其他行/, 'ZH §2.37 keeps opened More pills from shoving the right-side tools');
 assert.match(zhBatch, /这不代表欠费或服务已受阻/, 'ZH §2.37 folds the snapshot 口径 into a row tip');
 assert.match(zhBatch, /不重挂或删除 `admin\.commercial_freeze_hint`/, 'batch 38 must leave the commercial freeze hint untouched');
 assert.match(zhBatch, /不得改动标题字号/, 'batch 38 must not change the page title size');
@@ -56,6 +66,10 @@ assert.match(enBatch, /w-fit/, 'EN §2.36 packs the header summary');
 assert.match(enBatch, /Needs follow-up[\s\S]*Critical[\s\S]*Warning/, 'EN §2.36 names the primary processing pills');
 assert.match(enBatch, /Active set/, 'EN §2.36 keeps the Active set cohort visible');
 assert.match(enBatch, /justify-between/, 'EN §2.36 forbids stretched header or metric gutters');
+assert.match(enBatch, /two functional clusters/, 'EN §2.36 records the two-cluster filter-card packing');
+assert.match(enBatch, /on the left, only the processing-status and subscription-status groups/, 'EN §2.36 keeps status groups on the left');
+assert.match(enBatch, /on the right, the page count/, 'EN §2.36 moves the page count and tools to the right');
+assert.match(enBatch, /must not shove or scramble the right-side tools/, 'EN §2.36 keeps opened More pills from shoving the right-side tools');
 assert.match(enBatch, /commercial_freeze_hint/, 'EN §2.36 leaves the commercial freeze hint untouched');
 
 assert.match(
@@ -104,15 +118,35 @@ assert.match(
   /data-ui="subscription-more-status-filters"[\s\S]*open:w-full open:basis-full/,
   'opened subscription More content takes a full row so pills do not jump groups',
 );
+assert.match(
+  source,
+  /data-ui="subscription-filter-chrome"[\s\S]*items-start justify-between[\s\S]*data-ui="subscription-enumerated-filters"[\s\S]*data-ui="subscription-filter-toolbar-cluster"/,
+  'the filter card is one band with a left status cluster and a right tools cluster',
+);
+assert.match(
+  source,
+  /data-ui="subscription-enumerated-filters"[\s\S]*risk_filter_label[\s\S]*status_filter_label[\s\S]*data-ui="subscription-filter-toolbar-cluster"/,
+  'the left cluster holds only the processing and subscription status groups',
+);
 assert.doesNotMatch(
   source,
-  /flex flex-wrap items-center justify-between gap-x-4 gap-y-2[\s\S]{0,80}queue_list_title/,
-  'the filter-chrome row must not stretch a short status count with justify-between',
+  /data-ui="subscription-enumerated-filters"[\s\S]*data-ui="subscription-filter-toolbar"[\s\S]*data-ui="subscription-filter-toolbar-cluster"/,
+  'search and sort must not stay stacked under the pills inside the left cluster',
+);
+assert.match(
+  source,
+  /data-ui="subscription-filter-toolbar-cluster"[\s\S]*result_count[\s\S]*data-ui="subscription-filter-toolbar"[\s\S]*customer_filter_placeholder[\s\S]*sort_label[\s\S]*common\.clear_filters[\s\S]*data-ui="subscription-more-filters"/,
+  'the right cluster holds the page count, search, sort, Clear, and More filters',
+);
+assert.match(
+  source,
+  /data-ui="subscription-more-risk-filters"[\s\S]*open:w-full open:basis-full[\s\S]*data-ui="subscription-filter-toolbar-cluster"/,
+  'opened processing More stays in the left cluster so it cannot shove the right-side tools',
 );
 assert.doesNotMatch(
   source,
   /lg:ml-auto lg:justify-end/,
-  'the filter-chrome count must not be pushed to a far trailing gutter',
+  'do not park a lone short count with a trailing auto margin',
 );
 assert.doesNotMatch(
   source,

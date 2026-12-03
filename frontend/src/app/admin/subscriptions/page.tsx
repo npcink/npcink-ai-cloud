@@ -540,33 +540,14 @@ function SubscriptionsContent() {
 
       <>
         <BackofficeSectionPanel className="overflow-hidden !p-0">
-          <div className="space-y-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800">
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <h2 className="sr-only">
-                {t('admin.subscriptions.queue_list_title', {}, 'Subscriptions needing follow-up')}
-              </h2>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                <AdminHelpTip label={t('admin.queue_keyboard_label', {}, 'Keyboard shortcuts')}>
-                  <p>
-                  {t(
-                    'admin.subscriptions.queue_list_desc_v2',
-                    {},
-                    'Filters, risk classification, and sorting are applied across all matching subscriptions by the service API.'
-                  )}
-                  </p>
-                  <div className="mt-2"><AdminQueueKeyboardHint /></div>
-                </AdminHelpTip>
-                <p className="text-sm font-medium text-slate-500 dark:text-slate-400" role="status">
-                  {t(
-                    'admin.subscriptions.result_count',
-                    { visible: formatInteger(queuedSubscriptions.length), total: formatInteger(total) },
-                    `${formatInteger(queuedSubscriptions.length)} on this page · ${formatInteger(total)} total`
-                  )}
-                </p>
-              </div>
-            </div>
-
-            <div data-ui="subscription-enumerated-filters" className="space-y-2.5">
+          <div
+            data-ui="subscription-filter-chrome"
+            className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800"
+          >
+            <h2 className="sr-only">
+              {t('admin.subscriptions.queue_list_title', {}, 'Subscriptions needing follow-up')}
+            </h2>
+            <div data-ui="subscription-enumerated-filters" className="min-w-0 flex-1 space-y-2.5">
               <div role="group" aria-label={t('admin.subscriptions.risk_filter_label')} className="flex flex-wrap items-center gap-2">
                 <span className="text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
                   {t('admin.subscriptions.risk_filter_label')}
@@ -646,89 +627,113 @@ function SubscriptionsContent() {
                   <BackofficeStatusBadge status={appliedStatus} label={t(`status.${appliedStatus}`, undefined, appliedStatus)} />
                 ) : null}
               </div>
+              {appliedStatusGroup ? <p className="px-1 text-xs text-slate-600 dark:text-slate-300" data-ui="subscription-status-group-scope">{t('admin.subscriptions.active_status_group_scope')}</p> : null}
             </div>
-            {appliedStatusGroup ? <p className="px-1 text-xs text-slate-600 dark:text-slate-300" data-ui="subscription-status-group-scope">{t('admin.subscriptions.active_status_group_scope')}</p> : null}
-            <form
-              data-ui="subscription-filter-toolbar"
-              onSubmit={applyFilters}
-              className="flex flex-col gap-2"
+            <div
+              data-ui="subscription-filter-toolbar-cluster"
+              className="flex w-full min-w-0 shrink-0 flex-col items-stretch gap-2 sm:w-auto sm:items-end"
             >
-              <div className="flex flex-wrap items-center gap-3">
-                <label className="min-w-0 w-56 shrink-0">
-                  <span className="sr-only">
-                    {t('admin.subscriptions.customer_filter_label', {}, 'Customer')}
-                  </span>
-                  <input
-                    type="search"
-                    className="input w-full"
-                    value={draftFilters.customer}
-                    placeholder={t('admin.subscriptions.customer_filter_placeholder', {}, 'Name, email, or Account ID')}
-                    onChange={(event) => setDraftFilters((current) => ({ ...current, customer: event.target.value }))}
-                  />
-                </label>
-                <label className="w-48 shrink-0">
-                  <span className="sr-only">
-                    {t('admin.subscriptions.sort_label', {}, 'Sort')}
-                  </span>
-                  <select
-                    className="input w-full"
-                    value={sort}
-                    onChange={(event) => updateQueueUrl({ sort: normalizeSort(event.target.value), offset: null, focus: null })}
-                  >
-                    <option value="priority">{t('admin.subscriptions.sort_priority', {}, 'Highest risk')}</option>
-                    <option value="expiry">{t('admin.subscriptions.sort_expiry', {}, 'Ending soon')}</option>
-                    <option value="customer">{t('admin.subscriptions.sort_customer', {}, 'Customer name')}</option>
-                  </select>
-                </label>
-                <button type="submit" className="sr-only">
-                  {t('admin.subscriptions.apply_filters', {}, 'Apply')}
-                </button>
-                <div className="flex shrink-0 items-center whitespace-nowrap">
-                  <button
-                    type="button"
-                    className="text-xs font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline dark:text-slate-400 dark:hover:text-slate-200"
-                    disabled={!hasFilters && !hasDraftFilters}
-                    onClick={clearFilters}
-                  >
-                    {t('common.clear_filters', {}, 'Clear filters')}
-                  </button>
-                </div>
+              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                <p className="text-sm font-medium text-slate-500 dark:text-slate-400" role="status">
+                  {t(
+                    'admin.subscriptions.result_count',
+                    { visible: formatInteger(queuedSubscriptions.length), total: formatInteger(total) },
+                    `${formatInteger(queuedSubscriptions.length)} on this page · ${formatInteger(total)} total`
+                  )}
+                </p>
+                <AdminHelpTip label={t('admin.queue_keyboard_label', {}, 'Keyboard shortcuts')}>
+                  <p>
+                  {t(
+                    'admin.subscriptions.queue_list_desc_v2',
+                    {},
+                    'Filters, risk classification, and sorting are applied across all matching subscriptions by the service API.'
+                  )}
+                  </p>
+                  <div className="mt-2"><AdminQueueKeyboardHint /></div>
+                </AdminHelpTip>
               </div>
-              <details
-                data-ui="subscription-more-filters"
-                className="min-w-0"
-                {...(hasMoreTextFilters ? { open: true } : {})}
+              <form
+                data-ui="subscription-filter-toolbar"
+                onSubmit={applyFilters}
+                className="flex flex-col items-stretch gap-2 sm:items-end"
               >
-                <summary className="cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
-                  {t('admin.subscriptions.more_filters', {}, 'More filters')}
-                </summary>
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <label className="min-w-0 w-full sm:w-40">
+                <div className="flex flex-wrap items-center justify-end gap-3">
+                  <label className="min-w-0 w-56 shrink-0">
                     <span className="sr-only">
-                      {t('common.plan', {}, 'Package')}
+                      {t('admin.subscriptions.customer_filter_label', {}, 'Customer')}
                     </span>
                     <input
                       type="search"
                       className="input w-full"
-                      value={draftFilters.plan_id}
-                      placeholder={t('admin.subscriptions.plan_filter_placeholder', {}, 'Plan ID')}
-                      onChange={(event) => setDraftFilters((current) => ({ ...current, plan_id: event.target.value }))}
+                      value={draftFilters.customer}
+                      placeholder={t('admin.subscriptions.customer_filter_placeholder', {}, 'Name, email, or Account ID')}
+                      onChange={(event) => setDraftFilters((current) => ({ ...current, customer: event.target.value }))}
                     />
                   </label>
-                  <label className="min-w-0 w-full sm:w-44">
+                  <label className="w-48 shrink-0">
                     <span className="sr-only">
-                      {t('admin.expires_before')}
+                      {t('admin.subscriptions.sort_label', {}, 'Sort')}
                     </span>
-                    <input
-                      type="date"
+                    <select
                       className="input w-full"
-                      value={draftFilters.expires_before}
-                      onChange={(event) => setDraftFilters((current) => ({ ...current, expires_before: event.target.value }))}
-                    />
+                      value={sort}
+                      onChange={(event) => updateQueueUrl({ sort: normalizeSort(event.target.value), offset: null, focus: null })}
+                    >
+                      <option value="priority">{t('admin.subscriptions.sort_priority', {}, 'Highest risk')}</option>
+                      <option value="expiry">{t('admin.subscriptions.sort_expiry', {}, 'Ending soon')}</option>
+                      <option value="customer">{t('admin.subscriptions.sort_customer', {}, 'Customer name')}</option>
+                    </select>
                   </label>
+                  <button type="submit" className="sr-only">
+                    {t('admin.subscriptions.apply_filters', {}, 'Apply')}
+                  </button>
+                  <div className="flex shrink-0 items-center whitespace-nowrap">
+                    <button
+                      type="button"
+                      className="text-xs font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline dark:text-slate-400 dark:hover:text-slate-200"
+                      disabled={!hasFilters && !hasDraftFilters}
+                      onClick={clearFilters}
+                    >
+                      {t('common.clear_filters', {}, 'Clear filters')}
+                    </button>
+                  </div>
                 </div>
-              </details>
-            </form>
+                <details
+                  data-ui="subscription-more-filters"
+                  className="min-w-0"
+                  {...(hasMoreTextFilters ? { open: true } : {})}
+                >
+                  <summary className="cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
+                    {t('admin.subscriptions.more_filters', {}, 'More filters')}
+                  </summary>
+                  <div className="mt-2 flex flex-wrap items-center justify-end gap-3">
+                    <label className="min-w-0 w-40">
+                      <span className="sr-only">
+                        {t('common.plan', {}, 'Package')}
+                      </span>
+                      <input
+                        type="search"
+                        className="input w-full"
+                        value={draftFilters.plan_id}
+                        placeholder={t('admin.subscriptions.plan_filter_placeholder', {}, 'Plan ID')}
+                        onChange={(event) => setDraftFilters((current) => ({ ...current, plan_id: event.target.value }))}
+                      />
+                    </label>
+                    <label className="min-w-0 w-44">
+                      <span className="sr-only">
+                        {t('admin.expires_before')}
+                      </span>
+                      <input
+                        type="date"
+                        className="input w-full"
+                        value={draftFilters.expires_before}
+                        onChange={(event) => setDraftFilters((current) => ({ ...current, expires_before: event.target.value }))}
+                      />
+                    </label>
+                  </div>
+                </details>
+              </form>
+            </div>
           </div>
 
           {queuedSubscriptions.length ? (
