@@ -146,7 +146,7 @@ export function resolveUiErrorMessage(
       const connection = details.conflicting_connection_id;
       if (code === 'provider_connection.provider_id_conflict' && typeof connection === 'string'
         && /^[a-z0-9][a-z0-9_.-]{1,63}$/.test(connection)) {
-        return t(`${key}_named`, { connection }, fallback);
+        return t('error.provider_id_conflict_named', { connection }, fallback);
       }
       const models = details.missing_model_ids;
       if ((code === 'provider_connection.rotation_models_unavailable'
