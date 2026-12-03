@@ -290,8 +290,9 @@ test('admin queue pages keep one primary header action and shared identifier tre
   await installAdminMocks(page);
 
   await page.goto('/admin/subscriptions');
-  await expect(page.getByRole('heading', { name: /MVP Account/i }).first()).toBeVisible();
-  await expect(page.locator('[data-ui="subscription-queue-item"] a[href^="/admin/subscriptions/sub_mvp?"]')).toBeVisible();
+  const subscriptionRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: /MVP Account/i }) });
+  await expect(subscriptionRow).toBeVisible();
+  await expect(subscriptionRow.locator('a[href^="/admin/subscriptions/sub_mvp?"]')).toBeVisible();
 
   await page.goto('/admin/accounts');
   await expect(page.locator(`a[href^="/admin/accounts/${LONG_ACCOUNT_ID}?"]`).first()).toBeVisible();

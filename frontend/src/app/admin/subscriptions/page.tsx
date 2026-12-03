@@ -581,7 +581,7 @@ function SubscriptionsContent() {
       <>
         <div
           data-ui="subscription-table-toolbar"
-          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2"
+          className="flex flex-wrap items-center gap-3"
         >
           <form
             data-ui="subscription-filter-toolbar"
@@ -611,15 +611,6 @@ function SubscriptionsContent() {
             >
               {t('common.clear_filters', {}, 'Clear filters')}
             </button>
-          </form>
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <p className="text-sm font-medium text-slate-500 dark:text-slate-400" role="status">
-              {t(
-                'admin.subscriptions.result_count',
-                { visible: formatInteger(queuedSubscriptions.length), total: formatInteger(total) },
-                `${formatInteger(queuedSubscriptions.length)} on this page · ${formatInteger(total)} total`
-              )}
-            </p>
             <AdminHelpTip label={t('admin.queue_keyboard_label', {}, 'Keyboard shortcuts')}>
               <p>
               {t(
@@ -630,7 +621,7 @@ function SubscriptionsContent() {
               </p>
               <div className="mt-2"><AdminQueueKeyboardHint /></div>
             </AdminHelpTip>
-          </div>
+          </form>
         </div>
 
         <AdminDataTableFrame
@@ -754,7 +745,7 @@ function SubscriptionsContent() {
                   </div>
                 </th>
                 <th className="w-48 px-3 py-3">{t('admin.subscriptions.sites_usage_column', {}, 'Sites and usage')}</th>
-                <th className="w-40 px-3 py-3 text-right">{t('common.actions', {}, 'Actions')}</th>
+                <th className="w-56 px-3 py-3 text-right">{t('common.actions', {}, 'Actions')}</th>
               </tr>
             </thead>
             <tbody>
@@ -821,9 +812,6 @@ function SubscriptionsContent() {
                           </span>
                         ) : null}
                       </div>
-                      {riskLevel !== 'stable' ? (
-                        <p className="mt-2 text-sm leading-5 text-slate-700 dark:text-slate-200">{riskCopy.body}</p>
-                      ) : null}
                     </td>
                     <td className="px-3 py-3 font-medium text-slate-900 dark:text-slate-100">{packageLabel}</td>
                     <td className="px-3 py-3">
@@ -841,23 +829,26 @@ function SubscriptionsContent() {
                     <td className="px-3 py-3">
                       <p
                         data-ui="subscription-row-metrics"
-                        className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs leading-5 text-slate-600 dark:text-slate-300"
+                        className="text-xs leading-5 text-slate-600 dark:text-slate-300"
                       >
-                        <span>
+                        <span className="whitespace-nowrap">
                           {t('common.sites', {}, 'Sites')}{' '}
                           <span className="font-semibold tabular-nums text-slate-950 dark:text-white">{formatInteger(subscription.site_count)}</span>
                         </span>
-                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-                        <span>
-                          {t('admin.subscriptions.snapshot_status_metric', {}, 'Usage statistics')}{' '}
-                          <span className="font-semibold text-slate-950 dark:text-white">
-                            {t(`status.${snapshotStatus}`, undefined, snapshotStatus)}
-                          </span>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600"> · </span>
+                        <span className="whitespace-nowrap font-medium text-slate-950 dark:text-white">
+                          {snapshotStatus === 'stale'
+                            ? t('admin.subscriptions.sites_usage_stale', {}, 'Usage statistics need refresh')
+                            : snapshotStatus === 'missing'
+                              ? t('admin.subscriptions.sites_usage_missing', {}, 'Usage statistics missing')
+                              : snapshotStatus === 'fresh'
+                                ? t('admin.subscriptions.sites_usage_fresh', {}, 'Usage statistics current')
+                                : t('admin.subscriptions.sites_usage_unknown', {}, 'Usage statistics unknown')}
                         </span>
                       </p>
                     </td>
-                    <td className="px-3 py-3 text-right">
-                      <div className="flex flex-wrap justify-end gap-2">
+                    <td className="whitespace-nowrap px-3 py-3 text-right">
+                      <div className="flex flex-nowrap items-center justify-end gap-2">
                         <button
                           type="button"
                           className="btn btn-secondary btn-sm"

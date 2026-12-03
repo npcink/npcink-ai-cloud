@@ -23,6 +23,11 @@ assert.match(
 );
 assert.match(
   spec,
+  /2026-12-03 操作者授权第三十八批续密度：[\s\S]*同一水平行[\s\S]*§2\.37/,
+  'ZH status must record the batch 38 density cleanup against §2.37',
+);
+assert.match(
+  spec,
   /^## 2\.37 订阅运营队列 Quiet 密度（2026-12-03 操作者授权，第三十八批续改为表格）/m,
   'ZH §2.37 must describe the subscription-operations table packing',
 );
@@ -76,7 +81,14 @@ assert.match(source, /defaultValue="needs_action"/, 'the follow-up-state funnel 
 assert.match(source, /normalizeRiskFilter[\s\S]*'needs_action'/, 'the queue still defaults to the server-owned needs-action view');
 assert.doesNotMatch(source, /BackofficeFilterPill|subscription-enumerated-filters|more_risk_filters|more_status_filters|subscription-filter-chrome/, 'status pill groups and the earlier two-cluster pill packing must be gone');
 assert.doesNotMatch(source, /more_filters|plan_filter_placeholder/, 'More filters and the separate Plan ID field must be gone');
-assert.match(source, /data-ui="subscription-table-toolbar"[\s\S]*subscription-filter-toolbar[\s\S]*customer_filter_placeholder[\s\S]*common\.clear_filters[\s\S]*result_count/, 'the slim toolbar keeps search, Clear, and the page count');
+assert.match(source, /data-ui="subscription-table-toolbar"[\s\S]*subscription-filter-toolbar[\s\S]*customer_filter_placeholder[\s\S]*common\.clear_filters/, 'the slim toolbar keeps search and Clear');
+assert.doesNotMatch(source, /subscription-table-toolbar[\s\S]*result_count/, 'the toolbar must not repeat the page count');
+assert.doesNotMatch(
+  source,
+  /data-ui="subscription-table-toolbar"[\s\S]{0,300}?justify-between/,
+  'the slim toolbar must pack to the start and not open a mid-band gutter',
+);
+assert.match(source, /hasLoaded \? ` · \$\{formatInteger\(total\)\}`/, 'the title still carries the total suffix');
 assert.match(source, /underline-offset-2[\s\S]*common\.clear_filters/, 'Clear filters remains a text link');
 assert.match(source, /button type="submit" className="sr-only"/, 'primary Apply stays visually hidden');
 assert.match(source, /setTimeout\([\s\S]*updateQueueUrl\([\s\S]*customer:/, 'customer search debounce remains');
@@ -86,11 +98,18 @@ assert.match(source, /mode="date"[\s\S]*expires_before/, 'Expiry uses the shared
 assert.match(source, /data-ui="subscription-queue-item"/, 'queue rows stay marked for inspection and e2e');
 assert.match(source, /data-ui="subscription-row-reason-hint"[\s\S]*BackofficeInfoHint detail=\{riskCopy\.hint\}/, 'in-row 口径 stays in a row tip');
 assert.match(source, /inspect_action[\s\S]*coverage_open_subscription_detail_action/, 'Inspect and detail actions stay visible');
+assert.match(source, /flex flex-nowrap items-center justify-end gap-2/, 'Inspect and detail stay on one horizontal row');
+assert.doesNotMatch(source, /flex flex-wrap justify-end gap-2/, 'row actions must not wrap into a vertical stack');
 assert.match(
   source,
-  /data-ui="subscription-row-metrics"[\s\S]*common\.sites[\s\S]*snapshot_status_metric/,
-  'sites and usage stay a compact mid-dot cell',
+  /data-ui="subscription-row-metrics"[\s\S]*common\.sites[\s\S]*sites_usage_stale/,
+  'sites and usage stay a compact mid-dot line',
 );
+assert.doesNotMatch(source, /riskCopy\.body/, 'the Follow-up state cell must not repeat the next-step sentence');
+assert.match(zhBatch, /不得再在该单元格露出「本期用量统计待刷新。」/, 'ZH §2.37 forbids the refresh sentence in Follow-up state');
+assert.match(enBatch, /Do not show the next-step sentence/, 'EN §2.36 forbids the refresh sentence in Follow-up state');
+assert.match(zhBatch, /不得再在工具栏显示「本页 n 个 · 共 n 个」/, 'ZH §2.37 drops the toolbar page count');
+assert.match(enBatch, /Do not show “本页 n 个 · 共 n 个” in the toolbar/, 'EN §2.36 drops the toolbar page count');
 assert.doesNotMatch(
   source,
   /data-ui="subscription-row-metrics"[\s\S]{0,500}?justify-between/,
@@ -110,6 +129,7 @@ assert.match(
 for (const key of [
   'admin.subscriptions.expires_column',
   'admin.subscriptions.sites_usage_column',
+  'admin.subscriptions.sites_usage_stale',
   'admin.subscriptions.reason_snapshot_stale_hint',
 ]) {
   assert.equal((i18n.match(new RegExp(`'${key}':`, 'g')) || []).length, 2, `${key} must exist in both locales`);

@@ -25,7 +25,7 @@ assert.match(source, /AdminDataTableFrame[\s\S]*subscription-queue-table[\s\S]*s
 assert.match(source, /subscription-filter-toolbar[\s\S]*customer_filter_placeholder[\s\S]*common\.clear_filters/, 'the Quiet search toolbar keeps customer search and Clear');
 assert.match(source, /defaultValue="needs_action"/, 'the follow-up-state header filter defaults to needs-action');
 assert.match(source, /value: 'active_set'/, 'Active set remains a grouped subscription-status option');
-assert.match(source, /subscription-row-metrics[\s\S]*common\.sites[\s\S]*snapshot_status_metric/, 'queue rows keep a compact inline sites-and-usage cell');
+assert.match(source, /subscription-row-metrics[\s\S]*common\.sites[\s\S]*sites_usage_stale/, 'queue rows keep a compact mid-dot sites-and-usage line');
 assert.match(source, /expires_column[\s\S]*days_until_end|days_until_end[\s\S]*expires_column/, 'days until expiry stay on the expiry column');
 assert.doesNotMatch(
   source,
@@ -62,13 +62,16 @@ assert.match(source, /setTimeout\([\s\S]*updateQueueUrl\([\s\S]*customer:/, 'cus
 assert.match(source, /onSubmit=\{applyFilters\}[\s\S]*onChange=\{\(event\) => setDraftCustomer/, 'search keeps a local draft with Enter submit');
 assert.match(source, /button type="submit" className="sr-only"/, 'primary Apply control is demoted from a blue button');
 assert.match(source, /underline-offset-2[\s\S]*common\.clear_filters/, 'clear filters is a text link, not an icon or secondary button');
+assert.doesNotMatch(source, /subscription-table-toolbar[\s\S]*result_count/, 'the toolbar must not repeat the page count already shown in the title and footer');
+assert.match(source, /flex flex-nowrap items-center justify-end gap-2/, 'Inspect and detail stay on one horizontal row');
+
 assert.match(source, /queue_list_title[\s\S]*className="sr-only"|className="sr-only"[\s\S]*queue_list_title/, 'nested queue title is sr-only when it would stack with the page h1');
 
 assert.doesNotMatch(source, /function subscriptionRiskLevel|function subscriptionPriority|subscriptions\]\.sort|subscriptions\)\.sort/, 'the browser must not rebuild subscription risk or global ordering');
 assert.match(source, /<table[\s\S]*data-ui="subscription-queue-item"/, 'subscriptions render as a data table with marked rows');
 assert.match(source, /BackofficeIdentifier[\s\S]*reveal="column"[\s\S]*admin\.account_id[\s\S]*value=\{subscription\.account_id\}/, 'customer cells show a labeled, shortened account ID beside the human name');
 assert.match(source, /customerDisplayName[\s\S]*normalizedName === accountId[\s\S]*startsWith\('acct_'\)[\s\S]*unnamedLabel/, 'technical account identifiers must not be promoted into customer-facing row titles');
-assert.match(source, /riskLevel !== 'stable'[\s\S]*riskCopy.body/, 'stable rows must not render the explanatory next-step block');
+assert.doesNotMatch(source, /riskCopy\.body/, 'the Follow-up state cell must not render the next-step sentence');
 assert.match(source, /AdminInspectorDrawer[\s\S]*aria-controls="subscription-inspector"[\s\S]*id="subscription-inspector"/, 'row inspection must open the shared accessible drawer');
 assert.match(source, /onClick=\{\(\) => inspect\(subscription\.subscription_id\)\}/, 'row inspection must select its exact subscription through the shared hook');
 assert.match(source, /onFocus: \(subscriptionId\) => updateQueueUrl\(\{ focus: subscriptionId \}\)/, 'the shared hook selection must persist subscription focus in the URL');
