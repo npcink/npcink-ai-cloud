@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { appendForwardHeaders, buildBackendUrl, buildForwardedRequestHeaders } from '@/app/api/admin/_shared';
-import { getDevPortalEmail, getPublicBaseUrl, isMiniDevHost, isMiniDevRequestHost } from '@/lib/env';
+import { getDevPortalEmail, getPublicBaseUrl, isMiniDevEntryEnabledForHost, isMiniDevHost, isMiniDevRequestHost } from '@/lib/env';
 import { parsePortalSecondFactorRequired } from '@/lib/portal-auth-wire';
 
 type LoginCodeResponse = {
@@ -122,26 +122,6 @@ function buildDeniedRedirect(request: NextRequest, errorCode: string): NextRespo
   return response;
 }
 
-function isMiniDevEntryEnabledForRequest(request: NextRequest): boolean {
-  const hostCandidates = [
-    request.headers.get('x-forwarded-host'),
-    request.headers.get('host'),
-    request.nextUrl.host,
-  ];
-
-  for (const candidate of hostCandidates) {
-    if (isMiniDevRequestHost(candidate)) {
-      return true;
-    }
-  }
-
-  try {
-    return isMiniDevHost(new URL(getPublicBaseUrl()).hostname);
-  } catch {
-    return false;
-  }
-}
-
 function resolveRedirectPath(request: NextRequest): string {
   const requestedRedirect = String(request.nextUrl.searchParams.get('redirect') || '').trim();
   if (!requestedRedirect.startsWith('/portal')) {
@@ -151,7 +131,8 @@ function resolveRedirectPath(request: NextRequest): string {
 }
 
 export async function GET(request: NextRequest) {
-  if (!isMiniDevEntryEnabledForRequest(request)) {
+  // The preview proxy preserves the external request host in Host.
+  if (!isMiniDevEntryEnabledForHost(request.headers.get('host'))) {
     return buildDeniedRedirect(request, 'auth.dev_entry_disabled');
   }
 

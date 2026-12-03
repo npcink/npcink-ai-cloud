@@ -186,6 +186,11 @@ export function isMiniDevRequestHost(hostHeader: string | null | undefined): boo
   return isMiniDevHost(hostname);
 }
 
+export function isMiniDevEntryEnabledForHost(hostHeader: string | null): boolean {
+  const environment = getRuntimeEnvironment();
+  return (environment === 'development' || environment === 'test') && isMiniDevRequestHost(hostHeader);
+}
+
 export function getPortalApiBaseUrl(): string {
   if (isBrowserRuntime()) {
     return '/api/portal';

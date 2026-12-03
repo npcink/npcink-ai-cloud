@@ -152,10 +152,12 @@ Local development URL:
 
 - `http://127.0.0.1:8010`
 
-If you need a non-default mini-dev hostname or tunnel endpoint, set
-`NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST=host1,host2` before starting the
-frontend (consumed by `frontend/next.config.mjs`). The default allowlist only
-includes `127.0.0.1`, `localhost`, and `0.0.0.0`.
+If you need a custom Next.js development origin, set
+`NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST` before starting the frontend.
+That list does not authorize development auto-login. For a protected custom
+hostname that also needs auto-login, opt in separately through
+`NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST`. Both lists default to
+`127.0.0.1,localhost,0.0.0.0` outside the M4 Compose override.
 
 Compose roles:
 

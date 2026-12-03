@@ -34,8 +34,8 @@ assert.match(
 );
 assert.match(
   adminRouteSource,
-  /if \(isMiniDevRequestHost\(candidate\)\) \{\s*return true;\s*\}/m,
-  'admin dev-entry must allow mini-host requests directly instead of relying only on CLOUD_PUBLIC_BASE_URL'
+  /if \(!isMiniDevEntryEnabledForHost\(request\.headers\.get\('host'\)\)\)/,
+  'admin dev-entry must gate auto-login on the request Host, not the public base URL'
 );
 assert.match(
   adminRouteSource,
@@ -115,8 +115,8 @@ assert.match(
 );
 assert.match(
   portalRouteSource,
-  /if \(isMiniDevRequestHost\(candidate\)\) \{\s*return true;\s*\}/m,
-  'portal dev-entry must allow mini-host requests directly instead of relying only on CLOUD_PUBLIC_BASE_URL'
+  /if \(!isMiniDevEntryEnabledForHost\(request\.headers\.get\('host'\)\)\)/,
+  'portal dev-entry must gate auto-login on the request Host, not the public base URL'
 );
 assert.match(
   portalRouteSource,
@@ -139,3 +139,19 @@ assert.doesNotMatch(
   /MiniDevDock/,
   'Root layout must not mount a floating local-dev login dock'
 );
+
+// A development-server origin is not permission to auto-login.
+process.env.NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST = '127.0.0.1,localhost,preview.example.test';
+delete process.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST;
+const defaultConfig = (await import('../../next.config.mjs?mini-dev-default')).default;
+assert.ok(defaultConfig.allowedDevOrigins.includes('preview.example.test'));
+assert.equal(defaultConfig.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST, '127.0.0.1,localhost,0.0.0.0');
+
+process.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST = '127.0.0.1,localhost';
+const loopbackConfig = (await import('../../next.config.mjs?mini-dev-loopback')).default;
+assert.ok(loopbackConfig.allowedDevOrigins.includes('preview.example.test'));
+assert.equal(loopbackConfig.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST, '127.0.0.1,localhost');
+
+process.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST = '127.0.0.1,localhost,preview.example.test';
+const optedInConfig = (await import('../../next.config.mjs?mini-dev-opt-in')).default;
+assert.equal(optedInConfig.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST, '127.0.0.1,localhost,preview.example.test');

@@ -378,14 +378,19 @@ sensitive test data.
 
 The entry remains gated twice: Cloudflare Access protects the public hostname,
 and the frontend accepts the route only while `NEXT_PUBLIC_ENV=development` and
-the request host is present in `NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST`. It is not
-a general user login path and must not be copied into a production Compose
-environment.
+the request host is present in `NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST`. The
+tracked M4 Compose default is now loopback-only; to use the Access-protected
+public hostname, the remote protected `.env` or `.env.local` must explicitly
+add that hostname to `NPCINK_CLOUD_M4_MINI_DEV_HOST_ALLOWLIST`, retaining
+`127.0.0.1,localhost` for the SSH tunnel. The separate
+`NPCINK_CLOUD_M4_FRONTEND_DEV_HOST_ALLOWLIST` is needed for non-loopback Next.js
+dev-server origins only when running in development frontend mode; setting it
+does not enable public auto-login. The entry is not a general user login path
+and must not be enabled in production.
 
 To close domain auto-login without changing Cloudflare, remove
-`cloud.mqzjmax.top` from `NPCINK_CLOUD_M4_MINI_DEV_HOST_ALLOWLIST` on M4 and
-redeploy the preview. Removing the checked-in M4 override and redeploying is the
-Git rollback.
+`cloud.mqzjmax.top` from the protected M4 environment overrides and redeploy
+the preview. The tracked loopback-only default is the Git-side safety fallback.
 
 ## One-Time Environment Bootstrap
 
