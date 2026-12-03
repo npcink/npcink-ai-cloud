@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -152,21 +153,36 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
     profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
     assert profile["candidate_instance_ids"] == [instances[0]["instance_id"]]
 
-    response = _execute(client, _payload())
-    assert response.is_success, response.text
-    run = response.json()["data"]
-    assert run["status"] == "succeeded"
-    assert run["profile_id"] == SHORT_TEXT
-    assert run["model_id"] == "fixture-gateway/zeta"
-    assert run["fallback_used"] is False
-    assert upstream[1][-1] == ("fixture-key-a", "zeta")
+    def assert_title_run(idempotency_key: str) -> str:
+        response = _execute(
+            client, _payload(), idempotency_key=idempotency_key, trace_id=uuid4().hex,
+        )
+        assert response.is_success, response.text
+        run = response.json()["data"]
+        assert run["status"] == "succeeded"
+        assert run["profile_id"] == SHORT_TEXT
+        assert run["model_id"] == "fixture-gateway/zeta"
+        assert run["fallback_used"] is False
+        assert upstream[1][-1] == ("fixture-key-a", "zeta")
+        with get_session(db) as session:
+            calls = list(session.scalars(
+                select(ProviderCallRecord).where(ProviderCallRecord.run_id == run["run_id"])
+            ))
+            assert [(call.provider_id, call.model_id, call.instance_id) for call in calls] == [(
+                "fixture-gateway", "fixture-gateway/zeta", instances[0]["instance_id"],
+            )]
+        return run["run_id"]
+
+    first_run_id = assert_title_run("title-before-key-replacement")
+    rejected = mutate(client, "PATCH", "/first-gateway", "replace-incompatible-key", supplier(
+        credential="fixture-key-b",
+    ))
+    assert rejected.status_code == 400
+    assert rejected.json()["error_code"] == "provider_connection.rotation_models_unavailable"
+    assert upstream[1][-1] == ("fixture-key-b", "catalog")
+    assert assert_title_run("title-after-key-replacement") != first_run_id
+
     with get_session(db) as session:
-        calls = list(session.scalars(
-            select(ProviderCallRecord).where(ProviderCallRecord.run_id == run["run_id"])
-        ))
-        assert [(call.provider_id, call.model_id, call.instance_id) for call in calls] == [(
-            "fixture-gateway", "fixture-gateway/zeta", instances[0]["instance_id"],
-        )]
         # A catalog refresh must not replace even an explicitly empty Admin chain.
         binding = session.get(RoutingBinding, SHORT_TEXT)
         assert binding is not None
