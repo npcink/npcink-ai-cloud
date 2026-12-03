@@ -40,7 +40,7 @@ const helper = scaffoldSource.match(
 assert.match(helper, /data-ui="backoffice-page-header-summary"/, 'summary row is marked');
 assert.match(
   helper,
-  /className="flex flex-wrap items-center gap-x-4 gap-y-2"/,
+  /className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-4 gap-y-2"/,
   'summary row is a left-aligned compact wrapping group'
 );
 assert.doesNotMatch(

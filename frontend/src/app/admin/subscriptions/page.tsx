@@ -10,6 +10,7 @@ import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifi
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import {
   BackofficeEmptyState,
+  BackofficeInfoHint,
   BackofficePageHeader,
   BackofficePageStack,
   BackofficeSectionPanel,
@@ -433,8 +434,8 @@ function SubscriptionsContent() {
 
   if (isLoading && !hasLoaded) return <LoadingFallback />;
 
-  const primaryRiskFilters: RiskFilter[] = ['needs_action', 'critical', 'warning', 'all'];
-  const moreRiskFilters: RiskFilter[] = ['monitor', 'stable'];
+  const primaryRiskFilters: RiskFilter[] = ['needs_action', 'critical', 'warning'];
+  const moreRiskFilters: RiskFilter[] = ['all', 'monitor', 'stable'];
   const moreStatusFilters = ['past_due', 'expired', 'trialing', 'active'];
   const statusFilters = ['', ...moreStatusFilters];
   const moreRiskActive = moreRiskFilters.includes(appliedRisk);
@@ -459,17 +460,26 @@ function SubscriptionsContent() {
     draftFilters.customer.trim() || draftFilters.plan_id.trim() || draftFilters.expires_before
   );
   const isShowingRetainedResults = Boolean(error && hasLoaded);
-  const riskReasonByCode: Record<string, string> = {
-    past_due: t('admin.subscriptions.reason_past_due', {}, 'Billing follow-up is already active and may affect service continuity.'),
-    expired: t('admin.subscriptions.reason_expired', {}, 'The subscription has ended and needs a renewal or closure decision.'),
-    suspended: t('admin.subscriptions.reason_suspended', {}, 'Service is suspended and requires an explicit operator decision.'),
-    snapshot_stale: t('admin.subscriptions.reason_snapshot_stale', {}, 'Usage statistics need refresh; this does not establish payment failure or blocked access.'),
-    snapshot_missing: t('admin.subscriptions.reason_snapshot_missing', {}, 'A current site is missing usage statistics; this does not establish payment failure.'),
-    expiring: t('admin.subscriptions.reason_expiring', {}, 'The service period ends soon. Check next-period coverage; this reminder alone does not establish a payment obligation.'),
-    trialing: t('admin.subscriptions.reason_trialing', {}, 'Trial coverage is still active and should be checked before converting or ending.'),
-    canceled: t('admin.subscriptions.reason_canceled', {}, 'The subscription is canceled and should remain visible until its service posture is closed.'),
-    snapshot_unknown: t('admin.subscriptions.reason_snapshot_unknown', {}, 'Billing statistics are not yet classifiable, so the subscription needs monitoring.'),
-    stable: t('admin.subscriptions.reason_active', {}, 'Service coverage is currently stable and remains here as lower-priority review context.'),
+  const riskReasonByCode: Record<string, { body: string; hint?: string }> = {
+    past_due: { body: t('admin.subscriptions.reason_past_due', {}, 'Billing follow-up is already active and may affect service continuity.') },
+    expired: { body: t('admin.subscriptions.reason_expired', {}, 'The subscription has ended and needs a renewal or closure decision.') },
+    suspended: { body: t('admin.subscriptions.reason_suspended', {}, 'Service is suspended and requires an explicit operator decision.') },
+    snapshot_stale: {
+      body: t('admin.subscriptions.reason_snapshot_stale', {}, 'Usage statistics need refresh.'),
+      hint: t('admin.subscriptions.reason_snapshot_stale_hint', {}, 'This does not establish payment failure or blocked access.'),
+    },
+    snapshot_missing: {
+      body: t('admin.subscriptions.reason_snapshot_missing', {}, 'A current site is missing usage statistics.'),
+      hint: t('admin.subscriptions.reason_snapshot_missing_hint', {}, 'This does not establish payment failure.'),
+    },
+    expiring: {
+      body: t('admin.subscriptions.reason_expiring', {}, 'The service period ends soon. Check next-period coverage.'),
+      hint: t('admin.subscriptions.reason_expiring_hint', {}, 'This reminder alone does not establish a payment obligation.'),
+    },
+    trialing: { body: t('admin.subscriptions.reason_trialing', {}, 'Trial coverage is still active and should be checked before converting or ending.') },
+    canceled: { body: t('admin.subscriptions.reason_canceled', {}, 'The subscription is canceled and should remain visible until its service posture is closed.') },
+    snapshot_unknown: { body: t('admin.subscriptions.reason_snapshot_unknown', {}, 'Billing statistics are not yet classifiable, so the subscription needs monitoring.') },
+    stable: { body: t('admin.subscriptions.reason_active', {}, 'Service coverage is currently stable and remains here as lower-priority review context.') },
   };
 
   return (
@@ -531,11 +541,11 @@ function SubscriptionsContent() {
       <>
         <BackofficeSectionPanel className="overflow-hidden !p-0">
           <div className="space-y-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <h2 className="sr-only">
                 {t('admin.subscriptions.queue_list_title', {}, 'Subscriptions needing follow-up')}
               </h2>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 lg:ml-auto lg:justify-end">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                 <AdminHelpTip label={t('admin.queue_keyboard_label', {}, 'Keyboard shortcuts')}>
                   <p>
                   {t(
@@ -573,13 +583,13 @@ function SubscriptionsContent() {
                 ))}
                 <details
                   data-ui="subscription-more-risk-filters"
-                  className="min-w-0"
+                  className="min-w-0 shrink-0 open:w-full open:basis-full"
                   {...(moreRiskActive ? { open: true } : {})}
                 >
-                  <summary className="cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
+                  <summary className="inline-flex shrink-0 cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
                     {t('admin.subscriptions.more_risk_filters', {}, 'More follow-up states')}
                   </summary>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="mt-2 flex w-full flex-wrap items-center gap-2">
                     {moreRiskFilters.map((risk) => (
                       <BackofficeFilterPill
                         key={risk}
@@ -604,22 +614,22 @@ function SubscriptionsContent() {
                 >
                   {t('admin.subscriptions.active_status_group')}
                 </BackofficeFilterPill>
-                <BackofficeFilterPill
-                  active={!appliedStatusGroup && appliedStatus === ''}
-                  aria-pressed={!appliedStatusGroup && appliedStatus === ''}
-                  onClick={() => updateQueueUrl({ status: null, status_group: null, offset: null, focus: null })}
-                >
-                  {t('admin.subscriptions.all_statuses')}
-                </BackofficeFilterPill>
                 <details
                   data-ui="subscription-more-status-filters"
-                  className="min-w-0"
+                  className="min-w-0 shrink-0 open:w-full open:basis-full"
                   {...(moreStatusActive ? { open: true } : {})}
                 >
-                  <summary className="cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
+                  <summary className="inline-flex shrink-0 cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
                     {t('admin.subscriptions.more_status_filters', {}, 'More subscription states')}
                   </summary>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="mt-2 flex w-full flex-wrap items-center gap-2">
+                    <BackofficeFilterPill
+                      active={!appliedStatusGroup && appliedStatus === ''}
+                      aria-pressed={!appliedStatusGroup && appliedStatus === ''}
+                      onClick={() => updateQueueUrl({ status: null, status_group: null, offset: null, focus: null })}
+                    >
+                      {t('admin.subscriptions.all_statuses')}
+                    </BackofficeFilterPill>
                     {moreStatusFilters.map((status) => (
                       <BackofficeFilterPill
                         key={status}
@@ -644,7 +654,7 @@ function SubscriptionsContent() {
               className="flex flex-col gap-2"
             >
               <div className="flex flex-wrap items-center gap-3">
-                <label className="min-w-0 basis-full xl:basis-56 xl:flex-1">
+                <label className="min-w-0 w-56 shrink-0">
                   <span className="sr-only">
                     {t('admin.subscriptions.customer_filter_label', {}, 'Customer')}
                   </span>
@@ -656,7 +666,7 @@ function SubscriptionsContent() {
                     onChange={(event) => setDraftFilters((current) => ({ ...current, customer: event.target.value }))}
                   />
                 </label>
-                <label className="w-full shrink-0 sm:w-48">
+                <label className="w-48 shrink-0">
                   <span className="sr-only">
                     {t('admin.subscriptions.sort_label', {}, 'Sort')}
                   </span>
@@ -673,7 +683,7 @@ function SubscriptionsContent() {
                 <button type="submit" className="sr-only">
                   {t('admin.subscriptions.apply_filters', {}, 'Apply')}
                 </button>
-                <div className="flex items-center justify-end whitespace-nowrap">
+                <div className="flex shrink-0 items-center whitespace-nowrap">
                   <button
                     type="button"
                     className="text-xs font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline dark:text-slate-400 dark:hover:text-slate-200"
@@ -733,7 +743,7 @@ function SubscriptionsContent() {
                   packageAlias: subscription.package_alias,
                   fallback: subscription.package_alias || subscription.plan_id,
                 }) || t('common.unknown');
-                const riskReason =
+                const riskCopy =
                   riskReasonByCode[subscription.operator_risk.reason_code] ||
                   riskReasonByCode.snapshot_unknown;
                 const customerLabel =
@@ -779,12 +789,19 @@ function SubscriptionsContent() {
                     </div>
 
                     <div className={riskLevel === 'stable' ? 'hidden' : 'min-w-0'}>
-                      <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(riskLevel))}>
-                        {subscription.operator_risk.reason_code.startsWith('snapshot_')
-                          ? t('admin.customer_ops.statistics_maintenance', {}, 'Statistics maintenance')
-                          : t(`admin.subscriptions.risk_${riskLevel}`, undefined, riskLevel)}
-                      </span>
-                      <p className="mt-2 text-sm leading-6 text-slate-700 dark:text-slate-200">{riskReason}</p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(riskLevel))}>
+                          {subscription.operator_risk.reason_code.startsWith('snapshot_')
+                            ? t('admin.customer_ops.statistics_maintenance', {}, 'Statistics maintenance')
+                            : t(`admin.subscriptions.risk_${riskLevel}`, undefined, riskLevel)}
+                        </span>
+                        {riskCopy.hint ? (
+                          <span data-ui="subscription-row-reason-hint">
+                            <BackofficeInfoHint detail={riskCopy.hint} />
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-2 text-sm leading-6 text-slate-700 dark:text-slate-200">{riskCopy.body}</p>
                     </div>
 
                     <p

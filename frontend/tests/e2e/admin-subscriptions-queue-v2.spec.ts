@@ -215,6 +215,7 @@ test('subscription risk queue persists server filters and inspector focus while 
   await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toHaveCount(0);
   await expect(queueItems.nth(0).getByRole('button', { name: /^Inspect$|^检查$|^檢查$/i })).toHaveAttribute('aria-pressed', 'false');
 
+  await openMoreRiskFilters(page);
   await riskGroup(page).getByRole('button', { name: /^All follow-up states$|^全部处理状态$/i }).click();
   await expect(queueItems).toHaveCount(3);
   const stableQueueItem = queueItems.filter({ hasText: 'Alpha Customer' });
@@ -223,6 +224,7 @@ test('subscription risk queue persists server filters and inspector focus while 
     stableQueueItem.getByText(/Service coverage is currently stable|服务覆盖当前稳定/i)
   ).toBeHidden();
   await riskGroup(page).getByRole('button', { name: /Needs follow-up|需要处理/i }).click();
+  await openMoreStatusFilters(page);
   await statusGroup(page).getByRole('button', { name: /^Active$|^活跃$/i }).click();
   await expect(page).toHaveURL(/status=active/);
   await expect(queueItems).toHaveCount(1);
@@ -530,6 +532,19 @@ function riskGroup(page: Page) {
 function statusGroup(page: Page) {
   return page.getByRole('group', { name: /^Subscription status$|^订阅状态$/i });
 }
+async function openDisclosure(page: Page, marker: string) {
+  const details = page.locator(`[data-ui="${marker}"]`);
+  if (!(await details.evaluate((element) => (element as HTMLDetailsElement).open))) {
+    await details.locator('summary').click();
+  }
+  await expect(details).toHaveJSProperty('open', true);
+}
+async function openMoreRiskFilters(page: Page) {
+  await openDisclosure(page, 'subscription-more-risk-filters');
+}
+async function openMoreStatusFilters(page: Page) {
+  await openDisclosure(page, 'subscription-more-status-filters');
+}
 async function expectRange(page: Page, start: number, end: number, total: number) {
   await expect(page.getByText(new RegExp(`^(?:第\\s*)?${start}\\s*[–-]\\s*${end}\\s*(?:of\\s*|条，共\\s*)${total}(?:\\s*条)?$`))).toBeVisible();
 }
@@ -613,6 +628,7 @@ test('subscription Quiet groups intersect and drafts apply explicitly while sort
   const mocks = await installDirectoryMocks(page, SUBSCRIPTIONS);
   await page.goto('/admin/subscriptions?risk=all');
   await expectRange(page, 1, 3, 3);
+  await openMoreStatusFilters(page);
   await statusGroup(page).getByRole('button', { name: /^Active$|^活跃$/i }).click();
   await expectRange(page, 1, 2, 2);
   await riskGroup(page).getByRole('button', { name: /^Warning$|^警告$/i }).click();
@@ -860,12 +876,14 @@ test('subscription active set survives refresh and pagination and clears on exac
     await page.screenshot({ path: screenshotPath });
     await testInfo.attach(`active-set-pc-${width}`, { path: screenshotPath, contentType: 'image/png' });
   }
+  await openMoreStatusFilters(page);
   await statusGroup(page).getByRole('button', { name: /^Active$|^活跃$/ }).click();
   await expectRange(page, 1, 4, 4);
   expect(mocks.requests.at(-1)?.get('status')).toBe('active');
   expect(mocks.requests.at(-1)?.has('status_group')).toBe(false);
   await activeSet.click();
   await expectRange(page, 1, 10, 16);
+  await openMoreStatusFilters(page);
   await statusGroup(page).getByRole('button', { name: /^All subscription states$|^全部订阅状态$/ }).click();
   await expectRange(page, 1, 10, 24);
   expect(mocks.requests.at(-1)?.has('status_group')).toBe(false);
