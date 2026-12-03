@@ -2226,6 +2226,17 @@ def test_m4_deploy_stops_before_packaging_when_ollama_preflight_fails(
     assert "source revision:" not in completed.stdout
 
 
+def test_m4_proxy_preserves_client_authority_for_both_dev_entry_routes() -> None:
+    preview_proxy = PREVIEW_PROXY.read_text(encoding="utf-8")
+    entry = preview_proxy.split("location ~ ^/(admin|portal)/dev-entry$ {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert "proxy_set_header Host $http_host;" in entry
+    assert "proxy_set_header X-Forwarded-Host $http_host;" in entry
+    assert "proxy_set_header Upgrade" not in entry
+    assert "proxy_pass http://$npcink_ai_cloud_frontend;" in entry
+
+
 def test_m4_overlay_is_loopback_only_and_starts_the_complete_runtime() -> None:
     overlay = OVERLAY.read_text(encoding="utf-8")
     base = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
