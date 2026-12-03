@@ -25,6 +25,9 @@ from app.domain.hosted_model_defaults import (
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
+from app.domain.provider_connections.model_allowlist import (
+    provider_model_allowlist_from_connections,
+)
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
@@ -502,8 +505,27 @@ class CatalogService:
     ) -> None:
         repository.session.flush()
         instances = repository.list_instances_for_provider()
+        connections = repository.list_enabled_provider_connections()
+        model_allowlist = provider_model_allowlist_from_connections(connections)
+        available_model_ids = {
+            model.model_id
+            for model in repository.list_models_by_ids(list({row.model_id for row in instances}))
+            if model.status == "available" and not model.is_deprecated
+        }
+        # Respect declared visibility before ranking and truncation. Undeclared
+        # legacy/sample catalogs retain their existing fallback behavior.
+        hosted_instance_ids = {
+            instance.instance_id for instance in instances
+            if instance.model_id in available_model_ids and instance.health_status != "unhealthy"
+            and (
+                instance.provider_id not in model_allowlist.allowed_model_ids_by_provider
+                or model_allowlist.allows(
+                    provider_id=instance.provider_id, model_id=instance.model_id,
+                )
+            )
+        }
         provider_capabilities: dict[str, set[str]] = {}
-        for connection in repository.list_enabled_provider_connections():
+        for connection in connections:
             if str(connection.source_role or "").strip() not in EXECUTION_PROVIDER_SOURCE_ROLES:
                 continue
             config = connection.config_json if isinstance(connection.config_json, dict) else {}
@@ -534,11 +556,16 @@ class CatalogService:
             *,
             exact_model_id: str | None = None,
             required_provider_capability: str | None = None,
+            eligible_instance_ids: set[str] | None = None,
         ) -> list[str]:
             scored: list[tuple[int, int, str]] = []
             instances_by_id = {instance.instance_id: instance for instance in instances}
 
             for instance in instances:
+                if eligible_instance_ids is not None and instance.instance_id not in (
+                    eligible_instance_ids
+                ):
+                    continue
                 tags = set(instance.capability_tags)
                 if execution_kind not in tags:
                     continue
@@ -604,6 +631,7 @@ class CatalogService:
             candidate_instance_ids = select_candidates(
                 execution_kind,
                 ordered_tiers,
+                eligible_instance_ids=hosted_instance_ids if wp_ai_spec is not None else None,
                 exact_model_id=(
                     GROK_IMAGINE_IMAGE_MODEL_ID
                     if profile_id

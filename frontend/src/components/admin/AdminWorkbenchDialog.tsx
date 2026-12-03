@@ -184,7 +184,7 @@ export function AdminWorkbenchDialog({
             {error ? (
               <div
                 role="alert"
-                className={`${density === 'compact' ? 'border-l-2 px-2 py-1.5' : 'rounded-lg border px-3 py-2'} border-rose-200 bg-rose-50 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/25 dark:text-rose-200`}
+                className={`${density === 'compact' ? 'border-l-2 px-2 py-1.5' : 'rounded-lg border px-3 py-2'} border-rose-200 bg-rose-50 text-sm text-rose-800 [overflow-wrap:anywhere] dark:border-rose-900 dark:bg-rose-950/25 dark:text-rose-200`}
               >
                 {error}
               </div>

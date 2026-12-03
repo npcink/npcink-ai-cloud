@@ -5721,6 +5721,7 @@ async def create_admin_provider_connection(
                 status="error",
                 error_code=error.error_code,
                 message=error.message,
+                data=error.details,
                 revision="m6",
             ),
         )
@@ -5785,6 +5786,7 @@ async def update_admin_provider_connection(
                 status="error",
                 error_code=error.error_code,
                 message=error.message,
+                data=error.details,
                 revision="m6",
             ),
         )

@@ -11,6 +11,19 @@ const apiError = (code: string, message = 'provider catalog request failed') => 
 });
 
 describe('localized UI errors', () => {
+  it.each(['zh-CN', 'en'] as const)('keeps structured provider save blockers readable in %s', (locale) => {
+    const t = translator(locale);
+    const conflict = new ApiError({ statusCode: 409, errorCode: 'provider_connection.provider_id_conflict',
+      message: 'Do not display this prose', details: { conflicting_connection_id: 'first-gateway' } });
+    const rotation = new ApiError({ statusCode: 400, errorCode: 'provider_connection.rotation_models_unavailable',
+      message: 'Do not display this prose', details: { missing_model_ids: ['model-a'], missing_model_count: 2 } });
+    expect(resolveUiErrorMessage(conflict, 'Fallback', t)).toContain('first-gateway');
+    const message = resolveUiErrorMessage(rotation, 'Fallback', t);
+    expect(message).toContain('model-a');
+    expect(message).toContain('2');
+    expect(message).not.toContain('Do not display');
+  });
+
   it.each([
     ['client.network_error', '无法连接云端服务'],
     ['client.request_timeout', '云端服务请求超时'],

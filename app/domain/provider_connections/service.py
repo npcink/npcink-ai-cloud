@@ -10,9 +10,10 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, text
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
     CatalogInstanceSeed,
@@ -36,7 +37,7 @@ from app.adapters.providers.registry import (
     build_provider_adapter_from_connection,
 )
 from app.core.config import Settings
-from app.core.db import get_session
+from app.core.db import build_postgres_advisory_lock_material, get_session
 from app.core.models import (
     CatalogInstance,
     CatalogModel,
@@ -121,11 +122,15 @@ _PUBLIC_PROVIDER_TEST_ERROR_CODES = {
 
 
 class ProviderConnectionAdminError(ValueError):
-    def __init__(self, error_code: str, message: str, *, status_code: int = 400) -> None:
+    def __init__(
+        self, error_code: str, message: str, *, status_code: int = 400,
+        details: dict[str, Any] | None = None,
+    ) -> None:
         super().__init__(message)
         self.error_code = error_code
         self.message = message
         self.status_code = status_code
+        self.details = details
 
 
 @dataclass(slots=True)
@@ -192,7 +197,7 @@ class ProviderConnectionAdminService:
         normalized = self._normalize_payload(payload, connection_id=connection_id)
         now = datetime.now(UTC)
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, normalized["connection_id"])
+            row = session.get(ProviderConnection, normalized["connection_id"], with_for_update=True)
             if operation == "create" and row is not None:
                 raise ProviderConnectionAdminError(
                     "provider_connection.already_exists",
@@ -205,18 +210,30 @@ class ProviderConnectionAdminService:
                     "provider connection was not found",
                     status_code=404,
                 )
-            # Admin writes must prove new selections against the account directory.
+            config = normalized["config_json"]
+            model_connection = (
+                config["kind"].lower() not in _RUNTIME_CONFIG_CONNECTION_KINDS
+            )
+            guarded_identity = model_connection and normalized["enabled"]
+            if guarded_identity:
+                _reject_duplicate_model_provider(session, normalized)
+            # Admin writes must prove new selections and rotations against the account directory.
             # Internal upsert is retained for existing bootstrap/import compatibility.
-            if (
-                operation != "upsert"
-                and normalized["config_json"].get("kind") not in _RUNTIME_CONFIG_CONNECTION_KINDS
-            ):
-                selected = connection_model_ids(
-                    normalized["config_json"], normalized["metadata_json"],
-                )
-                normalized["config_json"]["model_ids"] = selected
+            if operation != "upsert" and model_connection:
+                selected = connection_model_ids(config, normalized["metadata_json"])
+                config["model_ids"] = selected
                 normalized["metadata_json"]["model_ids"] = selected
-                self._validate_account_model_additions(payload, normalized, row)
+                self._validate_account_model_additions(normalized, row)
+            if guarded_identity and session.get_bind().dialect.name == "postgresql":
+                # Recheck under a transaction-scoped lock after the upstream I/O.
+                lock_material = build_postgres_advisory_lock_material(
+                    "provider-model-identity.v1", normalized["provider_id"],
+                )
+                session.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"),
+                    {"material": lock_material},
+                )
+                _reject_duplicate_model_provider(session, normalized)
             credential = normalized["credential"]
             if row is None:
                 row = ProviderConnection(
@@ -775,22 +792,37 @@ class ProviderConnectionAdminService:
 
     def _validate_account_model_additions(
         self,
-        payload: dict[str, Any],
         normalized: dict[str, Any],
         existing: ProviderConnection | None,
     ) -> None:
         config = normalized["config_json"]
         selected = connection_model_ids(config, normalized["metadata_json"])
+        if not selected:
+            return
         previous = (
             connection_model_ids(_dict(existing.config_json), _dict(existing.metadata_json))
             if existing is not None else []
         )
-        # Changing the provider/address cannot grandfather another account's IDs.
+        credential = normalized["credential"]
+        previous_config = _dict(existing.config_json) if existing is not None else {}
+        credential_changed = existing is not None and (
+            bool(credential and not self._is_saved_credential(existing, credential))
+            or (
+                bool(previous_config.get("secretless")) != bool(config.get("secretless"))
+                # Clearing credentials without a replacement is not switching accounts.
+                and bool(config.get("secretless") or credential or (
+                    credential is None and existing.secret_ciphertext
+                ))
+            )
+        )
         if existing is not None and (
-            existing.base_url != normalized["base_url"]
-            or _dict(existing.config_json).get("provider_id") != normalized["provider_id"]
-            or _dict(existing.config_json).get("kind") != config.get("kind")
-            or _configured_model_namespace(_dict(existing.config_json), normalized["provider_id"])
+            credential_changed
+            or existing.base_url != normalized["base_url"]
+            or _string(previous_config.get("provider_id") or existing.connection_id)
+            != normalized["provider_id"]
+            or _string(previous_config.get("kind") or existing.provider_type).lower()
+            != config.get("kind", "").lower()
+            or _configured_model_namespace(previous_config, normalized["provider_id"])
             != _configured_model_namespace(config, normalized["provider_id"])
         ):
             previous = []
@@ -806,35 +838,58 @@ class ProviderConnectionAdminService:
         if not added:
             return
         # Do not trust client-supplied preview metadata or configured candidate seeds.
-        preview = self.preview_catalog({**payload, "connection_id": normalized["connection_id"]})
+        preview = self._preview_normalized_catalog(
+            normalized, saved_ciphertext=_string(existing.secret_ciphertext) if existing else "",
+        )
         returned_keys = {
             key for model in preview["models"]
-            if not model["is_deprecated"]
+            if not model["is_deprecated"] and model["status"] == "available"
             for key in _provider_model_identity_keys(model["model_id"], namespace)
         }
-        if any(
-            not _provider_model_identity_keys(model_id, namespace).intersection(returned_keys)
-            for model_id in added
-        ):
+        missing = [
+            model_id for model_id in added
+            if not _provider_model_identity_keys(model_id, namespace).intersection(returned_keys)
+        ]
+        if missing:
             raise ProviderConnectionAdminError(
-                "provider_connection.account_model_required",
-                "newly enabled models must be returned by the current account directory; "
+                "provider_connection.rotation_models_unavailable" if credential_changed
+                else "provider_connection.account_model_required",
+                "selected models must be available in the current account directory; "
                 "fetch account models and select again",
+                details={"missing_model_ids": missing[:5], "missing_model_count": len(missing)},
             )
+
+    def _is_saved_credential(self, existing: ProviderConnection, credential: str) -> bool:
+        if not existing.secret_ciphertext:
+            return False
+        try:
+            return decrypt_provider_connection_secret(
+                existing.secret_ciphertext, settings=self.settings,
+            ) == credential
+        except RuntimeError:
+            return False
 
     def preview_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
         normalized = self._normalize_payload(payload, connection_id=None)
+        saved_ciphertext = ""
+        if normalized["credential"] is None and not normalized["config_json"].get("secretless"):
+            with get_session(self.database_url) as session:
+                existing = session.get(ProviderConnection, normalized["connection_id"])
+                if existing is not None:
+                    saved_ciphertext = _string(existing.secret_ciphertext)
+        return self._preview_normalized_catalog(normalized, saved_ciphertext=saved_ciphertext)
+
+    def _preview_normalized_catalog(
+        self, normalized: dict[str, Any], *, saved_ciphertext: str,
+    ) -> dict[str, Any]:
         secret_ciphertext = ""
         if normalized["credential"]:
             secret_ciphertext = encrypt_provider_connection_secret(
                 str(normalized["credential"]),
                 settings=self.settings,
             )
-        elif not bool(normalized["config_json"].get("secretless")):
-            with get_session(self.database_url) as session:
-                existing = session.get(ProviderConnection, normalized["connection_id"])
-                if existing is not None:
-                    secret_ciphertext = _string(existing.secret_ciphertext)
+        elif normalized["credential"] is None and not normalized["config_json"].get("secretless"):
+            secret_ciphertext = saved_ciphertext
         if secret_ciphertext and not normalized["credential"]:
             try:
                 decrypt_provider_connection_secret(secret_ciphertext, settings=self.settings)
@@ -2199,6 +2254,30 @@ def _normalize_image_delivery_config(config: dict[str, Any]) -> dict[str, Any]:
     else:
         normalized.pop("audio_output_hosts", None)
     return normalized
+
+
+def _reject_duplicate_model_provider(session: Session, normalized: dict[str, Any]) -> None:
+    provider_id = normalized["provider_id"]
+    for row in session.scalars(
+        select(ProviderConnection)
+        .where(
+            ProviderConnection.enabled.is_(True),
+            ProviderConnection.connection_id != normalized["connection_id"],
+        )
+        .order_by(ProviderConnection.connection_id)
+    ):
+        config = _dict(row.config_json)
+        if _string(config.get("kind") or row.provider_type).lower() in (
+            _RUNTIME_CONFIG_CONNECTION_KINDS
+        ):
+            continue
+        if _string(config.get("provider_id") or row.connection_id) == provider_id:
+            raise ProviderConnectionAdminError(
+                "provider_connection.provider_id_conflict",
+                "provider ID is already used by another enabled model connection",
+                status_code=409,
+                details={"conflicting_connection_id": row.connection_id},
+            )
 
 
 def _disable_competing_runtime_connections(

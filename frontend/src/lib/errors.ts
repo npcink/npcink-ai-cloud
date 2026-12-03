@@ -58,6 +58,7 @@ const PROVIDER_ERROR_KEYS: Record<string, string> = {
   'client.network_error': 'error.client_network_error',
   'client.request_timeout': 'error.client_request_timeout',
   'provider_connection.already_exists': 'error.provider_connection_exists',
+  'provider_connection.provider_id_conflict': 'error.provider_id_conflict',
   'provider_connection.not_found': 'error.provider_connection_not_found',
   'provider_connection.auth_failed': 'error.provider_auth_failed',
   'provider.auth_invalid': 'error.provider_auth_failed',
@@ -77,6 +78,7 @@ const PROVIDER_ERROR_KEYS: Record<string, string> = {
   'provider_connection.missing_secret': 'error.provider_missing_secret',
   'provider_connection.saved_credential_unreadable': 'error.provider_credential_unreadable',
   'provider_connection.account_model_required': 'error.provider_account_model_required',
+  'provider_connection.rotation_models_unavailable': 'error.provider_rotation_models_unavailable',
   'provider_connection.preview_credential_required': 'error.provider_missing_secret',
   'provider_connection.catalog_empty': 'error.provider_catalog_empty',
   'provider_connection.catalog_sync_failed': 'error.provider_catalog_sync_failed',
@@ -137,7 +139,32 @@ export function resolveUiErrorMessage(
   const code = error instanceof ApiError ? error.errorCode : record?.error_code;
   if (t && typeof code === 'string') {
     const key = Object.hasOwn(PROVIDER_ERROR_KEYS, code) ? PROVIDER_ERROR_KEYS[code] : undefined;
-    if (key) return t(key, undefined, fallback);
+    if (key) {
+      const details = error instanceof ApiError && error.details && typeof error.details === 'object'
+        ? error.details as Record<string, unknown>
+        : {};
+      const connection = details.conflicting_connection_id;
+      if (code === 'provider_connection.provider_id_conflict' && typeof connection === 'string'
+        && /^[a-z0-9][a-z0-9_.-]{1,63}$/.test(connection)) {
+        return t(`${key}_named`, { connection }, fallback);
+      }
+      const models = details.missing_model_ids;
+      if ((code === 'provider_connection.rotation_models_unavailable'
+        || code === 'provider_connection.account_model_required') && Array.isArray(models)) {
+        const sample = models.slice(0, 5).filter((model): model is string => (
+          typeof model === 'string' && model.length > 0 && model.length <= 191
+          && !/[\r\n\t]/.test(model)
+        ));
+        if (sample.length) {
+          const total = Number.isSafeInteger(details.missing_model_count)
+            ? Math.max(sample.length, Number(details.missing_model_count)) : sample.length;
+          return `${t(key, undefined, fallback)} ${t('error.provider_missing_model_sample', {
+            total: String(total), models: sample.join(', '),
+          })}`;
+        }
+      }
+      return t(key, undefined, fallback);
+    }
   }
 
   // Backend/transport prose is diagnostic data, not localized product copy.

@@ -1554,6 +1554,53 @@ test('duplicate create explains recovery and a new display name submits a new ID
   await expect(page.locator('[data-ui="supplier-next-step"]')).toBeVisible();
 });
 
+for (const width of [1056, 1440]) {
+  test(`provider save blockers keep their details and draft visible at PC ${width}`, async ({ page }) => {
+    await installProviderDirectoryHarness(page);
+    await page.setViewportSize({ width, height: 1050 });
+    const missingModelId = `unavailable-${'m'.repeat(150)}`;
+    await page.route('**/api/admin/provider-connections', async (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      await route.fulfill({ status: 409, json: buildAdminApiErrorEnvelope(
+        'private provider diagnostic', 'provider_connection.provider_id_conflict',
+        { conflicting_connection_id: 'existing-gateway' },
+      ) });
+    });
+    await page.route('**/api/admin/provider-connections/model_ready', async (route) => {
+      if (route.request().method() !== 'PATCH') return route.fallback();
+      await route.fulfill({ status: 400, json: buildAdminApiErrorEnvelope(
+        'private provider diagnostic', 'provider_connection.rotation_models_unavailable',
+        { missing_model_ids: [missingModelId], missing_model_count: 1 },
+      ) });
+    });
+    await page.goto('/admin/ai-resources');
+    const dialog = page.getByRole('dialog');
+    const key = dialog.getByLabel(/API Key|Credential|凭据/);
+    const save = dialog.getByRole('button', { name: /Save supplier|保存供应商/ });
+    await page.getByRole('button', { name: /Add model supplier|添加模型供应商/ }).click();
+    await dialog.getByRole('textbox', { name: /Display name|显示名称/ }).fill('Test gateway');
+    await key.fill('fixture-new-key');
+    await save.click();
+    await expect(dialog.getByRole('alert')).toContainText('existing-gateway');
+    await expect(key).toHaveValue('fixture-new-key');
+    await page.goto('/admin/ai-resources');
+    await page.locator('[data-connection-id="model_ready"]')
+      .getByRole('button', { name: /^Configure$|^配置$/ }).click();
+    await dialog.getByRole('button', { name: /Replace credential|更换凭据|替换凭据|更换 Key/ }).click();
+    await key.fill('fixture-replacement-key');
+    await save.click();
+    const alert = dialog.getByRole('alert');
+    await expect(alert).toContainText(missingModelId);
+    await expect(alert).not.toContainText('private provider diagnostic');
+    expect(await alert.evaluate((element) => element.scrollWidth)).toBe(
+      await alert.evaluate((element) => element.clientWidth),
+    );
+    await expect(save).toBeInViewport();
+    await expect(key).toHaveValue('fixture-replacement-key');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  });
+}
+
 test('a removed supplier explains refresh recovery and retains its editing draft', async ({ page }) => {
   await installProviderDirectoryHarness(page);
   await page.route('**/api/admin/provider-connections/model_ready', async (route) => {
