@@ -70,8 +70,8 @@ assert.doesNotMatch(
 );
 assert.doesNotMatch(
   runtimeHeader,
-  /data-ui="media-recognition-policy"|summaryAside=/,
-  'runtime header counts stay in the shared summary slot; later placement of the media cluster is outside this header',
+  /summaryAside=/,
+  'runtime header counts stay in the shared summary slot; the media cluster must not return to summaryAside',
 );
 assert.match(
   page,

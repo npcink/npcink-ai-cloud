@@ -47,14 +47,19 @@ assert.match(
 );
 
 assert.match(
-  pageSource,
-  /<AdminDataTableFrame[\s\S]*directory_title[\s\S]*<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"[\s\S]*setMediaRecognitionExpanded\(true\)/,
-  'the media policy summary must sit in a compact bar below the hosted profile directory with a nearby configure action'
+  pageSource.match(/<BackofficeConfigurationHeader[\s\S]*?\n      \/>/)?.[0] ?? '',
+  /secondaryAction=\{\([\s\S]*action_open_suppliers[\s\S]*action_technical_info[\s\S]*data-ui="media-recognition-policy"[\s\S]*setMediaRecognitionExpanded\(true\)/,
+  'the media policy summary must sit as a compact header-right block under the title-row links with a nearby configure action'
 );
 assert.doesNotMatch(
   pageSource.match(/<BackofficeConfigurationHeader[\s\S]*?\n      \/>/)?.[0] ?? '',
-  /data-ui="media-recognition-policy"|summaryAside=/,
+  /summaryAside=/,
   'the media policy summary must not remain in the page-header aside'
+);
+assert.doesNotMatch(
+  pageSource,
+  /<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"/,
+  'the media policy summary must not remain below the hosted profile directory'
 );
 assert.doesNotMatch(
   (pageSource.split('data-ui="media-recognition-policy"')[1] || '').slice(0, 4000),

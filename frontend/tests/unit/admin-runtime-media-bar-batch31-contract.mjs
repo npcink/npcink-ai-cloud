@@ -32,53 +32,76 @@ assert.doesNotMatch = (source, pattern, message) => {
 
 assert.match(zh, /操作者授权第三十一批：[\s\S]*§2\.33/, 'ZH status must record batch 31 against §2.33');
 assert.match(zh, /操作者授权第三十二批：[\s\S]*表格下方[\s\S]*§2\.33/, 'ZH status must record batch 32 against §2.33, moving the bar below the table');
+assert.match(zh, /操作者授权第三十七批：[\s\S]*页头右侧[\s\S]*§2\.33/, 'ZH status must record batch 37 against §2.33, moving the cluster into the header-right block');
 assert(
   zh.indexOf('## 2.32 页头例外计数为零时隐藏（2026-12-01 操作者授权）')
-    < zh.indexOf('## 2.33 运行配置媒体识别条移出页头（2026-12-01 操作者授权）'),
+    < zh.indexOf('## 2.33 运行配置媒体识别簇移入页头右侧（2026-12-03 操作者授权）'),
   'ZH §2.33 must follow §2.32 without renumbering earlier sections',
 );
 assert.match(
   zh,
-  /^## 2\.33 运行配置媒体识别条移出页头（2026-12-01 操作者授权）/m,
-  'ZH §2.33 must describe the runtime media-recognition bar move',
+  /^## 2\.33 运行配置媒体识别簇移入页头右侧（2026-12-03 操作者授权）/m,
+  'ZH §2.33 must describe the runtime media-recognition header-right move',
+);
+const zhSection = zh.slice(zh.indexOf('## 2.33'), zh.indexOf('## 2.34'));
+assert.match(
+  zhSection,
+  /不得出现在页头计数行或 summaryAside[\s\S]*「模型供应商」「技术信息」下方[\s\S]*可见文字动作「配置」[\s\S]*justify-between/,
+  'ZH §2.33 must require the packed header-right block and a visible Configure action',
 );
 assert.match(
-  zh,
-  /## 2\.33[\s\S]*不得再出现在页头计数行或 summaryAside[\s\S]*托管配置目录[\s\S]*可见文字动作「配置」[\s\S]*justify-between/,
-  'ZH §2.33 must require the packed bar below the directory and a visible Configure action',
+  zhSection,
+  /紧凑右对齐块/,
+  'ZH §2.33 must place the media-recognition cluster as a compact right-aligned header block',
 );
 assert.match(
-  zh.slice(zh.indexOf('## 2.33'), zh.indexOf('## 3.')),
-  /表格下方/,
-  'ZH §2.33 must place the media-recognition bar below the directory table',
+  zhSection,
+  /01:00-06:00 Asia\/Shanghai · 100 张\/日/,
+  'ZH §2.33 must pack the time window, timezone, and quota on the auxiliary line',
 );
 assert.doesNotMatch(
-  zh.slice(zh.indexOf('## 2.33'), zh.indexOf('## 3.')),
-  /放在「托管配置目录」表格上方/,
+  zhSection,
+  /作为紧凑条放在「托管配置目录」表格下方/,
+  'ZH §2.33 must not still require the bar below the directory table',
+);
+assert.doesNotMatch(
+  zhSection,
+  /须作为紧凑条放在「托管配置目录」表格上方/,
   'ZH §2.33 must not still require the bar above the directory table',
 );
 assert.match(
   en,
-  /^### 2\.32 Runtime-Profile Media-Recognition Bar \(operator-authorized 2026-12-01\)/m,
-  'EN §2.32 must describe the runtime media-recognition bar move',
+  /^### 2\.32 Runtime-Profile Media-Recognition Header-Right Cluster \(operator-authorized 2026-12-03\)/m,
+  'EN §2.32 must describe the runtime media-recognition header-right move',
 );
 assert(
   en.indexOf('### 2.31 Header Zero-Count Exception Chips (operator-authorized 2026-12-01)')
-    < en.indexOf('### 2.32 Runtime-Profile Media-Recognition Bar (operator-authorized 2026-12-01)'),
+    < en.indexOf('### 2.32 Runtime-Profile Media-Recognition Header-Right Cluster (operator-authorized 2026-12-03)'),
   'EN §2.32 must follow §2.31 without renumbering earlier sections',
 );
+const enSection = en.slice(en.indexOf('### 2.32'), en.indexOf('### 2.33'));
 assert.match(
-  en,
-  /### 2\.32 Runtime-Profile Media-Recognition Bar[\s\S]*must not appear in the page-header count row or summaryAside[\s\S]*hosted-profile directory[\s\S]*visible text action[\s\S]*justify-between/,
-  'EN §2.32 must require the packed bar below the directory and a visible Configure action',
+  enSection,
+  /must not appear in the page-header count row or summaryAside[\s\S]*title-row[\s\S]*visible text action[\s\S]*justify-between/,
+  'EN §2.32 must require the packed header-right block and a visible Configure action',
 );
 assert.match(
-  en.slice(en.indexOf('### 2.32'), en.indexOf('## 3.')),
-  /below the hosted-profile directory table/,
-  'EN §2.32 must place the media-recognition bar below the directory table',
+  enSection,
+  /compact right-aligned block under the title-row/,
+  'EN §2.32 must place the media-recognition cluster as a compact right-aligned header block',
+);
+assert.match(
+  enSection,
+  /01:00-06:00 Asia\/Shanghai · 100 张\/日/,
+  'EN §2.32 must pack the time window, timezone, and quota on the auxiliary line',
 );
 assert.doesNotMatch(
-  en.slice(en.indexOf('### 2.32'), en.indexOf('## 3.')),
+  enSection,
+  /Place it as a compact bar below the hosted-profile directory table/,
+  'EN §2.32 must not still require the bar below the directory table',
+);
+assert.doesNotMatch(
+  enSection,
   /above the hosted-profile directory table|onto a compact bar above the/,
   'EN §2.32 must not still require the bar above the directory table',
 );
@@ -87,63 +110,78 @@ const header = page.match(/<BackofficeConfigurationHeader[\s\S]*?\n      \/>/)?.
 assert(header, 'runtime profiles must still render BackofficeConfigurationHeader');
 assert.doesNotMatch(
   header,
-  /data-ui="media-recognition-policy"|summaryAside=/,
-  'the media-recognition cluster must leave the page-header count / summaryAside row',
+  /summaryAside=/,
+  'the media-recognition cluster must not return to the page-header count / summaryAside row',
 );
 assert.match(
   header,
   /configuredCount > 0[\s\S]*unconfiguredCount > 0[\s\S]*pausedCount > 0[\s\S]*attentionCount > 0/,
   'zero-hiding header counts from earlier batches must remain',
 );
+assert.match(
+  header,
+  /secondaryAction=\{\([\s\S]*action_open_suppliers[\s\S]*action_technical_info[\s\S]*data-ui="media-recognition-policy"[\s\S]*summaryItems=\{/,
+  'the media-recognition cluster must sit in the header-right stack under the title-row supplier and technical-information links',
+);
+assert.match(
+  header,
+  /flex flex-col items-end[\s\S]*data-ui="media-recognition-policy"/,
+  'the header-right stack must be a compact right-aligned column under the title-row links',
+);
 
 const mediaIdx = page.indexOf('data-ui="media-recognition-policy"');
 const tableIdx = page.indexOf('<AdminDataTableFrame');
 const tableCloseIdx = page.indexOf('</AdminDataTableFrame>');
+const headerCloseIdx = page.indexOf('\n      />', page.indexOf('<BackofficeConfigurationHeader'));
 assert(mediaIdx > 0, 'the media-recognition cluster must remain marked');
 assert(tableCloseIdx > tableIdx, 'the hosted profile directory frame must still close');
-assert(mediaIdx > tableCloseIdx, 'the media-recognition bar must sit below the hosted profile directory table');
+assert(mediaIdx < headerCloseIdx, 'the media-recognition cluster must live inside the page header');
+assert(mediaIdx < tableIdx, 'the media-recognition cluster must not sit below the hosted profile directory table');
 assert(
   !(mediaIdx > tableIdx && mediaIdx < tableCloseIdx),
-  'the media-recognition bar must not sit inside the directory table chrome',
+  'the media-recognition cluster must not sit inside the directory table chrome',
 );
 assert(
   page.indexOf('data-ui="media-recognition-policy"', mediaIdx + 1) === -1,
   'the media-recognition cluster must appear only once',
 );
-assert.doesNotMatch(page, /<section data-ui="media-recognition-policy"/, 'the media bar must not be a section below the directory');
 
 const barEnd = page.indexOf('</div>', page.indexOf('mediaRecognitionFeedback', mediaIdx));
 const bar = page.slice(mediaIdx, barEnd > mediaIdx ? barEnd + 6 : mediaIdx + 4000);
 assert.match(
   bar,
-  /media_recognition_title[\s\S]*·[\s\S]*mediaRecognitionStatusLabel[\s\S]*<dl[\s\S]*window_start[\s\S]*media_recognition_daily_limit_summary[\s\S]*action_configure/,
-  'the bar must pack status, mid-dot, 12px schedule/quota meta, and a nearby Configure action',
+  /media_recognition_title[\s\S]*·[\s\S]*mediaRecognitionStatusLabel[\s\S]*action_configure[\s\S]*<dl[\s\S]*window_start[\s\S]*timezone[\s\S]*media_recognition_daily_limit_summary/,
+  'line 1 must pack status, mid-dot, and a nearby Configure action; line 2 must keep 12px schedule/quota meta',
 );
 assert.match(
   bar,
-  /flex min-w-0 flex-wrap items-center gap-x-3/,
-  'the bar must use a compact wrapping row rather than a stretched header aside',
+  /flex min-w-0 flex-col items-end[\s\S]*flex min-w-0 flex-wrap items-center justify-end/,
+  'the cluster must be a compact right-aligned two-line block rather than a stretched header aside',
 );
 assert.doesNotMatch(
   bar,
-  /justify-between|xl:justify-end|xl:text-right|btn-secondary/,
-  'the media bar must not stretch, right-align, or turn Configure into a secondary/icon-only button',
+  /justify-between|btn-secondary/,
+  'the media cluster must not stretch with justify-between or turn Configure into a secondary/icon-only button',
+);
+assert.match(
+  bar,
+  /window_start\}-\$\{savedMediaRecognitionPolicy\.window_end\} \$\{savedMediaRecognitionPolicy\.timezone\} ·/,
+  'the auxiliary line must pack the time window, timezone, and quota as `01:00-06:00 Asia/Shanghai · …`',
 );
 assert.match(
   bar,
   /text-\[length:var\(--admin-font-body\)\][\s\S]*text-\[length:var\(--admin-font-meta\)\]/,
-  'the bar must use 14px body for status and 12px meta for the schedule and quota line',
+  'the cluster must use 14px body for status and 12px meta for the schedule and quota line',
 );
 assert.match(
   bar,
   /setMediaRecognitionExpanded\(true\)/,
-  'Configure in the bar must remain a visible text action that opens the editor',
+  'Configure in the cluster must remain a visible text action that opens the editor',
 );
-assert.doesNotMatch(bar, /border-b |border border-slate|divide-y|className="[^"]*border/, 'the bar must not add an extra rule that can stack with the table frame');
-assert.match(
-  page.slice(tableIdx - 160, (barEnd > mediaIdx ? barEnd : mediaIdx) + 80),
-  /<div className="min-w-0">[\s\S]*<AdminDataTableFrame[\s\S]*<\/AdminDataTableFrame>[\s\S]*data-ui="media-recognition-policy"[\s\S]*<\/div>/,
-  'the table and the bar below it must share one wrapper so page stack spacing does not sit between them as siblings',
+assert.doesNotMatch(
+  page.slice(tableIdx, tableCloseIdx + 24),
+  /data-ui="media-recognition-policy"/,
+  'the directory table frame must not contain the media-recognition cluster',
 );
 assert.match(
   page,
