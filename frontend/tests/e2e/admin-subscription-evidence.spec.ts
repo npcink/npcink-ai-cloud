@@ -214,10 +214,10 @@ for (const outcome of ['read-success', 'read-error', 'write-success']) {
   test(`actual history switches subscription target while old ${outcome} is late`, async ({ page }) => {
     const state = await harness(page);
     await page.goto('/admin/subscriptions');
-    await page.locator('[data-ui="subscription-queue-item"]').first().getByRole('link').click();
+    await page.locator('[data-ui="subscription-queue-item"]').first().getByRole('link', { name: /Inspect detail|查看详情/ }).click();
     await expect(page.locator('[data-ui="subscription-summary-card"]')).toContainText('Customer A');
     await page.getByRole('link', { name: /Back to subscription operations|返回订阅运营/ }).click();
-    await page.locator('[data-ui="subscription-queue-item"]').nth(1).getByRole('link').click();
+    await page.locator('[data-ui="subscription-queue-item"]').nth(1).getByRole('link', { name: /Inspect detail|查看详情/ }).click();
     await expect(page.locator('[data-ui="subscription-summary-card"]')).toContainText('Customer B');
     if (outcome !== 'write-success') { state.holdId = 'sub_a'; state.holdError = outcome === 'read-error'; }
     await page.evaluate(() => history.go(-2));

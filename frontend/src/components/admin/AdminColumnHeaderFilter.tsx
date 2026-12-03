@@ -31,21 +31,27 @@ export function AdminColumnHeaderFilter<T extends string>({
   className,
   dataUi,
   defaultValue,
+  mode = 'options',
+  showLabel = true,
 }: {
   label: string;
   value: T;
-  options: Array<AdminColumnHeaderFilterOption<T>>;
+  options?: Array<AdminColumnHeaderFilterOption<T>>;
   onChange: (value: T) => void;
   className?: string;
   dataUi?: string;
   defaultValue?: T;
+  mode?: 'options' | 'date';
+  showLabel?: boolean;
 }) {
   const { t } = useLocale();
   const [open, setOpen] = useState(false);
-  const resolvedDefault = (defaultValue ?? options[0]?.value) as T;
+  const resolvedDefault = (defaultValue ?? (mode === 'date' ? ('' as T) : options?.[0]?.value)) as T;
   const [draft, setDraft] = useState<T>(value);
   const active = value !== resolvedDefault;
-  const selectedLabel = options.find((option) => option.value === value)?.label ?? value;
+  const selectedLabel = mode === 'date'
+    ? (value || t('common.all', {}, 'All'))
+    : (options?.find((option) => option.value === value)?.label ?? value);
   const groupId = useId();
 
   useEffect(() => {
@@ -86,7 +92,9 @@ export function AdminColumnHeaderFilter<T extends string>({
 
   return (
     <div className={cn('flex min-w-0 items-center gap-1', className)} data-ui={dataUi}>
-      <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{label}</span>
+      {showLabel ? (
+        <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">{label}</span>
+      ) : null}
       <button
         ref={setReference}
         type="button"
@@ -113,29 +121,42 @@ export function AdminColumnHeaderFilter<T extends string>({
               className="z-[100] w-52 rounded-md border border-slate-200 bg-white p-2 shadow-lg dark:border-slate-800 dark:bg-slate-950"
               {...getFloatingProps()}
             >
-              <div role="radiogroup" aria-label={label} className="space-y-0.5">
-                {options.map((option) => {
-                  const optionId = `${groupId}-${option.value || 'all'}`;
-                  return (
-                    <label
-                      key={option.value || 'all'}
-                      htmlFor={optionId}
-                      className="flex min-h-8 cursor-pointer items-center gap-2 rounded px-2 text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-900"
-                    >
-                      <input
-                        id={optionId}
-                        type="radio"
-                        name={groupId}
-                        value={option.value}
-                        checked={draft === option.value}
-                        onChange={() => setDraft(option.value)}
-                        className="h-3.5 w-3.5 accent-blue-700"
-                      />
-                      {option.label}
-                    </label>
-                  );
-                })}
-              </div>
+              {mode === 'date' ? (
+                <label className="block px-1 text-sm text-slate-700 dark:text-slate-200">
+                  <span className="sr-only">{label}</span>
+                  <input
+                    type="date"
+                    className="input w-full"
+                    value={draft}
+                    onChange={(event) => setDraft(event.target.value as T)}
+                    data-ui={dataUi ? `${dataUi}-date` : undefined}
+                  />
+                </label>
+              ) : (
+                <div role="radiogroup" aria-label={label} className="space-y-0.5">
+                  {(options ?? []).map((option) => {
+                    const optionId = `${groupId}-${option.value || 'all'}`;
+                    return (
+                      <label
+                        key={option.value || 'all'}
+                        htmlFor={optionId}
+                        className="flex min-h-8 cursor-pointer items-center gap-2 rounded px-2 text-sm text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-900"
+                      >
+                        <input
+                          id={optionId}
+                          type="radio"
+                          name={groupId}
+                          value={option.value}
+                          checked={draft === option.value}
+                          onChange={() => setDraft(option.value)}
+                          className="h-3.5 w-3.5 accent-blue-700"
+                        />
+                        {option.label}
+                      </label>
+                    );
+                  })}
+                </div>
+              )}
               <div className="mt-2 flex items-center justify-end gap-2 border-t border-slate-200 pt-2 dark:border-slate-800">
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => confirm(resolvedDefault)}>
                   {t('common.reset', {}, 'Reset')}

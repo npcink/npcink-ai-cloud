@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
 import { readSubscriptionQueue, subscriptionSnapshotCost, SubscriptionEvidenceError, type SubscriptionQueueItem } from '@/features/admin/subscriptions/evidence';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { BackofficeFilterPill } from '@/components/backoffice/BackofficeFilterPill';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import {
@@ -13,10 +12,11 @@ import {
   BackofficeInfoHint,
   BackofficePageHeader,
   BackofficePageStack,
-  BackofficeSectionPanel,
 } from '@/components/backoffice/BackofficeScaffold';
 import { LoadingFallback } from '@/components/ui/LoadingFallback';
 import { ListPagination } from '@/components/ui/ListPagination';
+import { AdminColumnHeaderFilter } from '@/components/admin/AdminColumnHeaderFilter';
+import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
 import { AdminInspectorDrawer } from '@/components/admin/AdminInspectorDrawer';
 import { AdminQueueKeyboardHint } from '@/components/admin/AdminQueueKeyboardHint';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
@@ -140,6 +140,13 @@ function normalizeOffset(value: string | null): number {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : 0;
 }
 
+type StatusFilterValue = '' | 'active_set' | 'past_due' | 'expired' | 'trialing' | 'active' | 'suspended' | 'canceled';
+type PlanFilterOption = { value: string; label: string };
+
+function expiryInputValue(raw: string): string {
+  return raw ? raw.slice(0, 10) : '';
+}
+
 function customerDisplayName(
   name: string | undefined,
   accountId: string,
@@ -195,11 +202,8 @@ function SubscriptionsContent() {
   const [error, setError] = useState('');
   const [loadedAt, setLoadedAt] = useState<Date | null>(null);
   const [loadedRequestKey, setLoadedRequestKey] = useState('');
-  const [draftFilters, setDraftFilters] = useState({
-    customer: appliedCustomer || appliedAccountId,
-    plan_id: appliedPlanId,
-    expires_before: appliedExpiresBefore,
-  });
+  const [draftCustomer, setDraftCustomer] = useState(appliedCustomer || appliedAccountId);
+  const [planOptions, setPlanOptions] = useState<PlanFilterOption[]>([]);
   const mountedRef = useRef(false);
   const hasLoadedRef = useRef(false);
   const [hasLoaded, setHasLoaded] = useState(false);
@@ -291,47 +295,69 @@ function SubscriptionsContent() {
   }, [loadSubscriptions]);
 
   useEffect(() => {
-    setDraftFilters({
-      customer: appliedCustomer || appliedAccountId,
-      plan_id: appliedPlanId,
-      expires_before: appliedExpiresBefore,
-    });
-  }, [appliedAccountId, appliedCustomer, appliedExpiresBefore, appliedPlanId]);
+    setDraftCustomer(appliedCustomer || appliedAccountId);
+  }, [appliedAccountId, appliedCustomer]);
 
-  // Quiet density: debounce text/date drafts into the URL; Enter still applies immediately.
+  // Quiet density: debounce customer search into the URL; Enter still applies immediately.
   useEffect(() => {
-    const nextCustomer = draftFilters.customer.trim();
-    const nextPlanId = draftFilters.plan_id.trim();
-    const nextExpiresBefore = draftFilters.expires_before;
+    const nextCustomer = draftCustomer.trim();
     const currentCustomer = (appliedCustomer || appliedAccountId).trim();
-    if (
-      nextCustomer === currentCustomer &&
-      nextPlanId === appliedPlanId.trim() &&
-      nextExpiresBefore === appliedExpiresBefore
-    ) {
+    if (nextCustomer === currentCustomer) {
       return;
     }
     const timer = window.setTimeout(() => {
       updateQueueUrl({
         customer: nextCustomer || null,
         account_id: null,
-        plan_id: nextPlanId || null,
-        expires_before: nextExpiresBefore || null,
         offset: null,
         focus: null,
       });
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [
-    appliedAccountId,
-    appliedCustomer,
-    appliedExpiresBefore,
-    appliedPlanId,
-    draftFilters.customer,
-    draftFilters.expires_before,
-    draftFilters.plan_id,
-    updateQueueUrl,
-  ]);
+  }, [appliedAccountId, appliedCustomer, draftCustomer, updateQueueUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const payload = (await subscriptionsClient.request<{
+          items?: Array<{ plan?: { plan_id?: string }; package_alias?: string; tier_summary?: { package_alias?: string } }>;
+          tier_templates?: Array<{ tier_id?: string; package_alias?: string }>;
+        }>(
+          '/api/admin/plans'
+        )).data;
+        if (cancelled) return;
+        const next: PlanFilterOption[] = [];
+        const seen = new Set<string>();
+        const addPlan = (planIdRaw: string | undefined, packageAlias?: string) => {
+          const planId = planIdRaw?.trim();
+          if (!planId || seen.has(planId)) return;
+          seen.add(planId);
+          next.push({
+            value: planId,
+            label: resolveAdminPackageLabel(t, {
+              planId,
+              packageAlias,
+              fallback: packageAlias || planId,
+            }) || planId,
+          });
+        };
+        for (const item of payload.items || []) {
+          addPlan(item.plan?.plan_id, item.package_alias || item.tier_summary?.package_alias);
+        }
+        for (const shell of payload.tier_templates || []) {
+          addPlan(shell.tier_id, shell.package_alias);
+        }
+        next.sort((left, right) => left.label.localeCompare(right.label, 'zh-CN'));
+        setPlanOptions(next);
+      } catch {
+        if (!cancelled) setPlanOptions([]);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [t]);
 
   const queuedSubscriptions = subscriptions;
 
@@ -393,17 +419,15 @@ function SubscriptionsContent() {
   const applyFilters = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     updateQueueUrl({
-      customer: draftFilters.customer.trim() || null,
+      customer: draftCustomer.trim() || null,
       account_id: null,
-      plan_id: draftFilters.plan_id.trim() || null,
-      expires_before: draftFilters.expires_before || null,
       offset: null,
       focus: null,
     });
   };
 
   const clearFilters = () => {
-    setDraftFilters({ customer: '', plan_id: '', expires_before: '' });
+    setDraftCustomer('');
     updateQueueUrl({
       status: null,
       status_group: null,
@@ -416,6 +440,14 @@ function SubscriptionsContent() {
       offset: null,
       focus: null,
     });
+  };
+
+  const applyStatusFilter = (value: StatusFilterValue) => {
+    if (value === 'active_set') {
+      updateQueueUrl({ status_group: 'active', status: null, offset: null, focus: null });
+      return;
+    }
+    updateQueueUrl({ status: value || null, status_group: null, offset: null, focus: null });
   };
 
   if (error && !hasLoaded) {
@@ -434,18 +466,9 @@ function SubscriptionsContent() {
 
   if (isLoading && !hasLoaded) return <LoadingFallback />;
 
-  const primaryRiskFilters: RiskFilter[] = ['needs_action', 'critical', 'warning'];
-  const moreRiskFilters: RiskFilter[] = ['all', 'monitor', 'stable'];
-  const moreStatusFilters = ['past_due', 'expired', 'trialing', 'active'];
-  const statusFilters = ['', ...moreStatusFilters];
-  const moreRiskActive = moreRiskFilters.includes(appliedRisk);
-  const moreStatusActive = Boolean(appliedStatus && moreStatusFilters.includes(appliedStatus));
-  const hasMoreTextFilters = Boolean(
-    appliedPlanId ||
-    appliedExpiresBefore ||
-    draftFilters.plan_id.trim() ||
-    draftFilters.expires_before
-  );
+  const appliedStatusFilter: StatusFilterValue = appliedStatusGroup === 'active'
+    ? 'active_set'
+    : (appliedStatus as StatusFilterValue);
   const hasFilters = Boolean(
     appliedRisk !== 'needs_action' ||
     appliedStatusGroup ||
@@ -456,9 +479,26 @@ function SubscriptionsContent() {
     appliedExpiresBefore ||
     sort !== 'priority'
   );
-  const hasDraftFilters = Boolean(
-    draftFilters.customer.trim() || draftFilters.plan_id.trim() || draftFilters.expires_before
-  );
+  const hasDraftFilters = Boolean(draftCustomer.trim());
+  const resolvedPlanOptions: PlanFilterOption[] = (() => {
+    const seen = new Set(planOptions.map((option) => option.value));
+    const extra: PlanFilterOption[] = [];
+    const addPlan = (planId: string, packageAlias?: string) => {
+      if (!planId || seen.has(planId)) return;
+      seen.add(planId);
+      extra.push({
+        value: planId,
+        label: resolveAdminPackageLabel(t, {
+          planId,
+          packageAlias,
+          fallback: packageAlias || planId,
+        }) || planId,
+      });
+    };
+    subscriptions.forEach((subscription) => addPlan(subscription.plan_id, subscription.package_alias));
+    addPlan(appliedPlanId);
+    return [...planOptions, ...extra];
+  })();
   const isShowingRetainedResults = Boolean(error && hasLoaded);
   const riskReasonByCode: Record<string, { body: string; hint?: string }> = {
     past_due: { body: t('admin.subscriptions.reason_past_due', {}, 'Billing follow-up is already active and may affect service continuity.') },
@@ -539,205 +579,185 @@ function SubscriptionsContent() {
       ) : null}
 
       <>
-        <BackofficeSectionPanel className="overflow-hidden !p-0">
-          <div
-            data-ui="subscription-filter-chrome"
-            className="flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800"
+        <div
+          data-ui="subscription-table-toolbar"
+          className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2"
+        >
+          <form
+            data-ui="subscription-filter-toolbar"
+            onSubmit={applyFilters}
+            className="flex min-w-0 flex-wrap items-center gap-3"
           >
-            <h2 className="sr-only">
-              {t('admin.subscriptions.queue_list_title', {}, 'Subscriptions needing follow-up')}
-            </h2>
-            <div data-ui="subscription-enumerated-filters" className="min-w-0 flex-1 space-y-2.5">
-              <div role="group" aria-label={t('admin.subscriptions.risk_filter_label')} className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                  {t('admin.subscriptions.risk_filter_label')}
-                </span>
-                {primaryRiskFilters.map((risk) => (
-                  <BackofficeFilterPill
-                    key={risk}
-                    active={appliedRisk === risk}
-                    aria-pressed={appliedRisk === risk}
-                    onClick={() => updateQueueUrl({ risk, offset: null, focus: null })}
-                  >
-                    {t(`admin.subscriptions.risk_filter_${risk}`, undefined, risk)}
-                  </BackofficeFilterPill>
-                ))}
-                <details
-                  data-ui="subscription-more-risk-filters"
-                  className="min-w-0 shrink-0 open:w-full open:basis-full"
-                  {...(moreRiskActive ? { open: true } : {})}
-                >
-                  <summary className="inline-flex shrink-0 cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
-                    {t('admin.subscriptions.more_risk_filters', {}, 'More follow-up states')}
-                  </summary>
-                  <div className="mt-2 flex w-full flex-wrap items-center gap-2">
-                    {moreRiskFilters.map((risk) => (
-                      <BackofficeFilterPill
-                        key={risk}
-                        active={appliedRisk === risk}
-                        aria-pressed={appliedRisk === risk}
-                        onClick={() => updateQueueUrl({ risk, offset: null, focus: null })}
-                      >
-                        {t(`admin.subscriptions.risk_filter_${risk}`, undefined, risk)}
-                      </BackofficeFilterPill>
-                    ))}
-                  </div>
-                </details>
-              </div>
-              <div role="group" aria-label={t('admin.subscriptions.status_filter_label')} className="flex flex-wrap items-center gap-2">
-                <span className="text-[11px] font-semibold tracking-wide text-slate-500 dark:text-slate-400">
-                  {t('admin.subscriptions.status_filter_label')}
-                </span>
-                <BackofficeFilterPill
-                  active={appliedStatusGroup === 'active'}
-                  aria-pressed={appliedStatusGroup === 'active'}
-                  onClick={() => updateQueueUrl({ status_group: 'active', status: null, offset: null, focus: null })}
-                >
-                  {t('admin.subscriptions.active_status_group')}
-                </BackofficeFilterPill>
-                <details
-                  data-ui="subscription-more-status-filters"
-                  className="min-w-0 shrink-0 open:w-full open:basis-full"
-                  {...(moreStatusActive ? { open: true } : {})}
-                >
-                  <summary className="inline-flex shrink-0 cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
-                    {t('admin.subscriptions.more_status_filters', {}, 'More subscription states')}
-                  </summary>
-                  <div className="mt-2 flex w-full flex-wrap items-center gap-2">
-                    <BackofficeFilterPill
-                      active={!appliedStatusGroup && appliedStatus === ''}
-                      aria-pressed={!appliedStatusGroup && appliedStatus === ''}
-                      onClick={() => updateQueueUrl({ status: null, status_group: null, offset: null, focus: null })}
-                    >
-                      {t('admin.subscriptions.all_statuses')}
-                    </BackofficeFilterPill>
-                    {moreStatusFilters.map((status) => (
-                      <BackofficeFilterPill
-                        key={status}
-                        active={!appliedStatusGroup && appliedStatus === status}
-                        aria-pressed={!appliedStatusGroup && appliedStatus === status}
-                        onClick={() => updateQueueUrl({ status: status || null, status_group: null, offset: null, focus: null })}
-                      >
-                        {t(`status.${status}`, undefined, status)}
-                      </BackofficeFilterPill>
-                    ))}
-                  </div>
-                </details>
-                {appliedStatus && !statusFilters.includes(appliedStatus) ? (
-                  <BackofficeStatusBadge status={appliedStatus} label={t(`status.${appliedStatus}`, undefined, appliedStatus)} />
-                ) : null}
-              </div>
-              {appliedStatusGroup ? <p className="px-1 text-xs text-slate-600 dark:text-slate-300" data-ui="subscription-status-group-scope">{t('admin.subscriptions.active_status_group_scope')}</p> : null}
-            </div>
-            <div
-              data-ui="subscription-filter-toolbar-cluster"
-              className="flex w-full min-w-0 shrink-0 flex-col items-stretch gap-2 sm:w-auto sm:items-end"
+            <label className="min-w-0 w-56 shrink-0">
+              <span className="sr-only">
+                {t('admin.subscriptions.customer_filter_label', {}, 'Customer')}
+              </span>
+              <input
+                type="search"
+                className="input w-full"
+                value={draftCustomer}
+                placeholder={t('admin.subscriptions.customer_filter_placeholder', {}, 'Name, email, or Account ID')}
+                onChange={(event) => setDraftCustomer(event.target.value)}
+              />
+            </label>
+            <button type="submit" className="sr-only">
+              {t('admin.subscriptions.apply_filters', {}, 'Apply')}
+            </button>
+            <button
+              type="button"
+              className="text-xs font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline dark:text-slate-400 dark:hover:text-slate-200"
+              disabled={!hasFilters && !hasDraftFilters}
+              onClick={clearFilters}
             >
-              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
-                <p className="text-sm font-medium text-slate-500 dark:text-slate-400" role="status">
-                  {t(
-                    'admin.subscriptions.result_count',
-                    { visible: formatInteger(queuedSubscriptions.length), total: formatInteger(total) },
-                    `${formatInteger(queuedSubscriptions.length)} on this page · ${formatInteger(total)} total`
-                  )}
-                </p>
-                <AdminHelpTip label={t('admin.queue_keyboard_label', {}, 'Keyboard shortcuts')}>
-                  <p>
-                  {t(
-                    'admin.subscriptions.queue_list_desc_v2',
-                    {},
-                    'Filters, risk classification, and sorting are applied across all matching subscriptions by the service API.'
-                  )}
-                  </p>
-                  <div className="mt-2"><AdminQueueKeyboardHint /></div>
-                </AdminHelpTip>
-              </div>
-              <form
-                data-ui="subscription-filter-toolbar"
-                onSubmit={applyFilters}
-                className="flex flex-col items-stretch gap-2 sm:items-end"
-              >
-                <div className="flex flex-wrap items-center justify-end gap-3">
-                  <label className="min-w-0 w-56 shrink-0">
-                    <span className="sr-only">
-                      {t('admin.subscriptions.customer_filter_label', {}, 'Customer')}
-                    </span>
-                    <input
-                      type="search"
-                      className="input w-full"
-                      value={draftFilters.customer}
-                      placeholder={t('admin.subscriptions.customer_filter_placeholder', {}, 'Name, email, or Account ID')}
-                      onChange={(event) => setDraftFilters((current) => ({ ...current, customer: event.target.value }))}
-                    />
-                  </label>
-                  <label className="w-48 shrink-0">
-                    <span className="sr-only">
-                      {t('admin.subscriptions.sort_label', {}, 'Sort')}
-                    </span>
-                    <select
-                      className="input w-full"
-                      value={sort}
-                      onChange={(event) => updateQueueUrl({ sort: normalizeSort(event.target.value), offset: null, focus: null })}
-                    >
-                      <option value="priority">{t('admin.subscriptions.sort_priority', {}, 'Highest risk')}</option>
-                      <option value="expiry">{t('admin.subscriptions.sort_expiry', {}, 'Ending soon')}</option>
-                      <option value="customer">{t('admin.subscriptions.sort_customer', {}, 'Customer name')}</option>
-                    </select>
-                  </label>
-                  <button type="submit" className="sr-only">
-                    {t('admin.subscriptions.apply_filters', {}, 'Apply')}
-                  </button>
-                  <div className="flex shrink-0 items-center whitespace-nowrap">
+              {t('common.clear_filters', {}, 'Clear filters')}
+            </button>
+          </form>
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <p className="text-sm font-medium text-slate-500 dark:text-slate-400" role="status">
+              {t(
+                'admin.subscriptions.result_count',
+                { visible: formatInteger(queuedSubscriptions.length), total: formatInteger(total) },
+                `${formatInteger(queuedSubscriptions.length)} on this page · ${formatInteger(total)} total`
+              )}
+            </p>
+            <AdminHelpTip label={t('admin.queue_keyboard_label', {}, 'Keyboard shortcuts')}>
+              <p>
+              {t(
+                'admin.subscriptions.queue_list_desc_v2',
+                {},
+                'Filters, risk classification, and sorting are applied across all matching subscriptions by the service API.'
+              )}
+              </p>
+              <div className="mt-2"><AdminQueueKeyboardHint /></div>
+            </AdminHelpTip>
+          </div>
+        </div>
+
+        <AdminDataTableFrame
+          dataUi="subscription-queue-table"
+          density="compact"
+          framed={false}
+          headerVisibility="sr-only"
+          title={t('admin.subscriptions.queue_list_title', {}, 'Subscriptions needing follow-up')}
+          bodyClassName="overflow-x-auto"
+          footer={queuedSubscriptions.length && (total > PAGE_SIZE || loadedOffset > 0) ? (
+            <ListPagination
+              offset={loadedOffset}
+              limit={PAGE_SIZE}
+              total={total}
+              isLoading={isRefreshing || isRetainingDifferentQuery}
+              onOffsetChange={changePage}
+              divider={false}
+            />
+          ) : hasLoaded ? (
+            <p data-ui="subscription-queue-range" className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+              {t('common.pagination_summary', {
+                start: queuedSubscriptions.length ? String(loadedOffset + 1) : '0',
+                end: queuedSubscriptions.length ? String(Math.min(loadedOffset + queuedSubscriptions.length, total)) : '0',
+                total: String(total),
+              })}
+            </p>
+          ) : null}
+        >
+          <table
+            className="w-full min-w-[72rem] table-fixed border-collapse text-left text-sm"
+            aria-label={t('admin.subscriptions.queue_region_label', {}, 'Subscription risk queue')}
+          >
+            <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">
+              <tr>
+                <th className="px-4 py-3">{t('common.accounts', {}, 'Customer')}</th>
+                <th className="w-40 px-3 py-3">
+                  <AdminColumnHeaderFilter
+                    dataUi="subscription-status-filter"
+                    label={t('admin.subscriptions.status_filter_label')}
+                    value={appliedStatusFilter}
+                    defaultValue={''}
+                    options={[
+                      { value: '', label: t('admin.subscriptions.all_statuses') },
+                      { value: 'active_set', label: t('admin.subscriptions.active_status_group') },
+                      { value: 'past_due', label: t('status.past_due', undefined, 'past_due') },
+                      { value: 'expired', label: t('status.expired', undefined, 'expired') },
+                      { value: 'trialing', label: t('status.trialing', undefined, 'trialing') },
+                      { value: 'active', label: t('status.active', undefined, 'active') },
+                      { value: 'suspended', label: t('status.suspended', undefined, 'suspended') },
+                      { value: 'canceled', label: t('status.canceled', undefined, 'canceled') },
+                    ]}
+                    onChange={applyStatusFilter}
+                  />
+                </th>
+                <th className="w-48 px-3 py-3" aria-sort={sort === 'priority' ? 'descending' : 'none'}>
+                  <div className="flex min-w-0 items-center gap-1">
                     <button
                       type="button"
-                      className="text-xs font-medium text-slate-500 underline-offset-2 transition hover:text-slate-800 hover:underline disabled:cursor-not-allowed disabled:opacity-40 disabled:no-underline dark:text-slate-400 dark:hover:text-slate-200"
-                      disabled={!hasFilters && !hasDraftFilters}
-                      onClick={clearFilters}
+                      data-ui="subscription-risk-sort"
+                      className={cn(
+                        'text-xs font-semibold',
+                        sort === 'priority' ? 'text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'
+                      )}
+                      onClick={() => updateQueueUrl({ sort: 'priority', offset: null, focus: null })}
                     >
-                      {t('common.clear_filters', {}, 'Clear filters')}
+                      {t('admin.subscriptions.risk_filter_label')}
                     </button>
+                    <AdminColumnHeaderFilter
+                      dataUi="subscription-risk-filter"
+                      label={t('admin.subscriptions.risk_filter_label')}
+                      showLabel={false}
+                      value={appliedRisk}
+                      defaultValue="needs_action"
+                      options={[
+                        { value: 'needs_action', label: t('admin.subscriptions.risk_filter_needs_action', undefined, 'Needs follow-up') },
+                        { value: 'critical', label: t('admin.subscriptions.risk_filter_critical', undefined, 'Critical') },
+                        { value: 'warning', label: t('admin.subscriptions.risk_filter_warning', undefined, 'Warning') },
+                        { value: 'all', label: t('admin.subscriptions.risk_filter_all', undefined, 'All follow-up states') },
+                        { value: 'monitor', label: t('admin.subscriptions.risk_filter_monitor', undefined, 'Monitor') },
+                        { value: 'stable', label: t('admin.subscriptions.risk_filter_stable', undefined, 'Normal') },
+                      ]}
+                      onChange={(risk) => updateQueueUrl({ risk, offset: null, focus: null })}
+                    />
                   </div>
-                </div>
-                <details
-                  data-ui="subscription-more-filters"
-                  className="min-w-0"
-                  {...(hasMoreTextFilters ? { open: true } : {})}
-                >
-                  <summary className="cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
-                    {t('admin.subscriptions.more_filters', {}, 'More filters')}
-                  </summary>
-                  <div className="mt-2 flex flex-wrap items-center justify-end gap-3">
-                    <label className="min-w-0 w-40">
-                      <span className="sr-only">
-                        {t('common.plan', {}, 'Package')}
-                      </span>
-                      <input
-                        type="search"
-                        className="input w-full"
-                        value={draftFilters.plan_id}
-                        placeholder={t('admin.subscriptions.plan_filter_placeholder', {}, 'Plan ID')}
-                        onChange={(event) => setDraftFilters((current) => ({ ...current, plan_id: event.target.value }))}
-                      />
-                    </label>
-                    <label className="min-w-0 w-44">
-                      <span className="sr-only">
-                        {t('admin.expires_before')}
-                      </span>
-                      <input
-                        type="date"
-                        className="input w-full"
-                        value={draftFilters.expires_before}
-                        onChange={(event) => setDraftFilters((current) => ({ ...current, expires_before: event.target.value }))}
-                      />
-                    </label>
+                </th>
+                <th className="w-36 px-3 py-3">
+                  <AdminColumnHeaderFilter
+                    dataUi="subscription-plan-filter"
+                    label={t('common.package', {}, 'Package')}
+                    value={appliedPlanId}
+                    defaultValue={''}
+                    options={[
+                      { value: '', label: t('common.all', {}, 'All') },
+                      ...resolvedPlanOptions,
+                    ]}
+                    onChange={(planId) => updateQueueUrl({ plan_id: planId || null, offset: null, focus: null })}
+                  />
+                </th>
+                <th className="w-44 px-3 py-3" aria-sort={sort === 'expiry' ? 'ascending' : 'none'}>
+                  <div className="flex min-w-0 items-center gap-1">
+                    <button
+                      type="button"
+                      data-ui="subscription-expiry-sort"
+                      className={cn(
+                        'text-xs font-semibold',
+                        sort === 'expiry' ? 'text-slate-800 dark:text-slate-100' : 'text-slate-500 dark:text-slate-400'
+                      )}
+                      onClick={() => updateQueueUrl({ sort: sort === 'expiry' ? 'priority' : 'expiry', offset: null, focus: null })}
+                    >
+                      {t('admin.subscriptions.expires_column', {}, 'Expiry')}
+                    </button>
+                    <AdminColumnHeaderFilter
+                      dataUi="subscription-expiry-filter"
+                      label={t('admin.subscriptions.expires_column', {}, 'Expiry')}
+                      showLabel={false}
+                      mode="date"
+                      value={expiryInputValue(appliedExpiresBefore)}
+                      defaultValue=""
+                      onChange={(expiresBefore) => updateQueueUrl({ expires_before: expiresBefore || null, offset: null, focus: null })}
+                    />
                   </div>
-                </details>
-              </form>
-            </div>
-          </div>
-
-          {queuedSubscriptions.length ? (
-            <div role="list" aria-label={t('admin.subscriptions.queue_region_label', {}, 'Subscription risk queue')}>
+                </th>
+                <th className="w-48 px-3 py-3">{t('admin.subscriptions.sites_usage_column', {}, 'Sites and usage')}</th>
+                <th className="w-40 px-3 py-3 text-right">{t('common.actions', {}, 'Actions')}</th>
+              </tr>
+            </thead>
+            <tbody>
               {queuedSubscriptions.map((subscription) => {
                 const riskLevel = subscription.operator_risk.level;
                 const remaining = daysUntil(subscription.current_period_end);
@@ -759,29 +779,19 @@ function SubscriptionsContent() {
                   );
 
                 return (
-                  <article
+                  <tr
                     key={subscription.subscription_id}
-                    role="listitem"
                     data-ui="subscription-queue-item"
                     className={cn(
-                      'grid gap-3 border-b border-slate-200/80 px-4 py-3 transition last:border-b-0 dark:border-slate-800 md:grid-cols-[minmax(10rem,0.85fr)_minmax(13rem,1.15fr)] md:items-center',
-                      riskLevel === 'stable'
-                        ? '2xl:grid-cols-[minmax(14rem,1.4fr)_minmax(9rem,0.8fr)_auto]'
-                        : '2xl:grid-cols-[minmax(11rem,1fr)_minmax(13rem,1.35fr)_minmax(9rem,0.8fr)_auto]',
-                      isSelected ? 'bg-blue-50/65 dark:bg-blue-950/15' : 'hover:bg-slate-50/70 dark:hover:bg-slate-950/35'
+                      'border-t border-slate-200/80 align-top dark:border-slate-800',
+                      isSelected && 'bg-slate-50 dark:bg-slate-900/40',
+                      keyboardFocus && isSelected && 'outline outline-2 outline-offset-[-2px] outline-blue-600'
                     )}
                   >
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="break-words font-semibold text-slate-950 dark:text-white [overflow-wrap:anywhere]">
-                          {customerLabel}
-                        </h3>
-                        <BackofficeStatusBadge
-                          status={subscription.status}
-                          label={t(`status.${subscription.status}`, undefined, subscription.status)}
-                          className="normal-case tracking-normal whitespace-nowrap"
-                        />
-                      </div>
+                    <td className="px-4 py-3">
+                      <p className="break-words font-semibold text-slate-950 dark:text-white [overflow-wrap:anywhere]">
+                        {customerLabel}
+                      </p>
                       <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span>{t('admin.account_id', {}, 'Account ID')}</span>
                         <BackofficeIdentifier
@@ -790,10 +800,15 @@ function SubscriptionsContent() {
                           value={subscription.account_id}
                         />
                       </p>
-                      <p className="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">{packageLabel}</p>
-                    </div>
-
-                    <div className={riskLevel === 'stable' ? 'hidden' : 'min-w-0'}>
+                    </td>
+                    <td className="px-3 py-3">
+                      <BackofficeStatusBadge
+                        status={subscription.status}
+                        label={t(`status.${subscription.status}`, undefined, subscription.status)}
+                        className="normal-case tracking-normal whitespace-nowrap"
+                      />
+                    </td>
+                    <td className="px-3 py-3">
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(riskLevel))}>
                           {subscription.operator_risk.reason_code.startsWith('snapshot_')
@@ -806,106 +821,97 @@ function SubscriptionsContent() {
                           </span>
                         ) : null}
                       </div>
-                      <p className="mt-2 text-sm leading-6 text-slate-700 dark:text-slate-200">{riskCopy.body}</p>
-                    </div>
-
-                    <p
-                      data-ui="subscription-row-metrics"
-                      className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs leading-5 text-slate-600 dark:text-slate-300"
-                    >
-                      <span>
-                        {t('common.sites', {}, 'Sites')}{' '}
-                        <span className="font-semibold tabular-nums text-slate-950 dark:text-white">{formatInteger(subscription.site_count)}</span>
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-                      <span>
-                        {t('admin.subscriptions.snapshot_status_metric', {}, 'Usage statistics')}{' '}
-                        <span className="font-semibold text-slate-950 dark:text-white">
-                          {t(`status.${snapshotStatus}`, undefined, snapshotStatus)}
-                        </span>
-                      </span>
-                      <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
-                      <span className="font-semibold tabular-nums text-slate-950 dark:text-white">
+                      {riskLevel !== 'stable' ? (
+                        <p className="mt-2 text-sm leading-5 text-slate-700 dark:text-slate-200">{riskCopy.body}</p>
+                      ) : null}
+                    </td>
+                    <td className="px-3 py-3 font-medium text-slate-900 dark:text-slate-100">{packageLabel}</td>
+                    <td className="px-3 py-3">
+                      <p className="font-medium tabular-nums text-slate-900 dark:text-slate-100">
+                        {subscription.current_period_end ? formatDate(subscription.current_period_end) : t('common.unknown', {}, 'Unknown')}
+                      </p>
+                      <p className="mt-1 text-xs tabular-nums text-slate-500 dark:text-slate-400">
                         {remaining === null
                           ? t('common.unknown', {}, 'Unknown')
                           : remaining >= 0
                             ? t('admin.days_until_end', { days: String(remaining) })
                             : t('admin.subscriptions.days_past_end', { days: String(Math.abs(remaining)) }, `${Math.abs(remaining)} days past end`)}
-                      </span>
-                    </p>
-
-                    <div className="flex flex-wrap gap-2 md:justify-end">
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        aria-pressed={isSelected}
-                        aria-controls="subscription-inspector"
-                        onClick={() => inspect(subscription.subscription_id)}
+                      </p>
+                    </td>
+                    <td className="px-3 py-3">
+                      <p
+                        data-ui="subscription-row-metrics"
+                        className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 text-xs leading-5 text-slate-600 dark:text-slate-300"
                       >
-                        {t('admin.subscriptions.inspect_action', {}, 'Inspect')}
-                      </button>
-                      <Link href={subscriptionDetailHref(subscription.subscription_id)} className="btn btn-secondary btn-sm whitespace-nowrap">
-                        {t('admin.coverage_open_subscription_detail_action', {}, 'Inspect detail')}
-                      </Link>
-                    </div>
-                  </article>
+                        <span>
+                          {t('common.sites', {}, 'Sites')}{' '}
+                          <span className="font-semibold tabular-nums text-slate-950 dark:text-white">{formatInteger(subscription.site_count)}</span>
+                        </span>
+                        <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                        <span>
+                          {t('admin.subscriptions.snapshot_status_metric', {}, 'Usage statistics')}{' '}
+                          <span className="font-semibold text-slate-950 dark:text-white">
+                            {t(`status.${snapshotStatus}`, undefined, snapshotStatus)}
+                          </span>
+                        </span>
+                      </p>
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <div className="flex flex-wrap justify-end gap-2">
+                        <button
+                          type="button"
+                          className="btn btn-secondary btn-sm"
+                          aria-pressed={isSelected}
+                          aria-controls="subscription-inspector"
+                          onClick={() => inspect(subscription.subscription_id)}
+                        >
+                          {t('admin.subscriptions.inspect_action', {}, 'Inspect')}
+                        </button>
+                        <Link href={subscriptionDetailHref(subscription.subscription_id)} className="btn btn-secondary btn-sm whitespace-nowrap">
+                          {t('admin.coverage_open_subscription_detail_action', {}, 'Inspect detail')}
+                        </Link>
+                      </div>
+                    </td>
+                  </tr>
                 );
               })}
-            </div>
-          ) : (
-            <BackofficeEmptyState
-              className="m-5 md:m-6"
-              title={total > 0 ? t('empty.no_data_title') : appliedRisk === 'needs_action' && !appliedStatus && !appliedAccountId && !appliedPlanId && !appliedExpiresBefore
-                ? t('admin.subscriptions.no_follow_up_title', {}, 'No subscriptions need follow-up')
-                : t('admin.subscriptions.no_match_title', {}, 'No subscriptions match these filters')}
-              description={total > 0 ? t('empty.no_data_desc') : t(
-                appliedRisk === 'needs_action' && !appliedStatus && !appliedAccountId && !appliedPlanId && !appliedExpiresBefore
-                  ? 'admin.subscriptions.no_follow_up_desc'
-                  : 'admin.subscriptions.no_match_desc',
-                {},
-                appliedRisk === 'needs_action' && !appliedStatus && !appliedAccountId && !appliedPlanId && !appliedExpiresBefore
-                  ? 'Critical, warning, and monitoring queues are currently empty. Choose All to inspect normal subscriptions.'
-                  : 'Clear or adjust the current status, customer, package, and expiry filters. No subscription record has been changed.'
-              )}
-              action={isOutOfRangePage ? (
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  disabled={isRefreshing || isRetainingDifferentQuery}
-                  onClick={() => changePage(Math.min(
-                    Math.max(0, loadedOffset - PAGE_SIZE),
-                    Math.floor((total - 1) / PAGE_SIZE) * PAGE_SIZE
-                  ))}
-                >
-                  {t('common.previous')}
-                </button>
-              ) : hasFilters ? (
-                <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>
-                  {t('common.clear_filters', {}, 'Clear filters')}
-                </button>
-              ) : undefined}
-            />
-          )}
-
-          {queuedSubscriptions.length && (total > PAGE_SIZE || loadedOffset > 0) ? (
-            <ListPagination
-              offset={loadedOffset}
-              limit={PAGE_SIZE}
-              total={total}
-              isLoading={isRefreshing || isRetainingDifferentQuery}
-              onOffsetChange={changePage}
-              divider={false}
-            />
-          ) : hasLoaded ? (
-            <p data-ui="subscription-queue-range" className="px-5 py-4 text-xs text-slate-500 dark:text-slate-400">
-              {t('common.pagination_summary', {
-                start: queuedSubscriptions.length ? String(loadedOffset + 1) : '0',
-                end: queuedSubscriptions.length ? String(Math.min(loadedOffset + queuedSubscriptions.length, total)) : '0',
-                total: String(total),
-              })}
-            </p>
-          ) : null}
-        </BackofficeSectionPanel>
+            </tbody>
+          </table>
+        </AdminDataTableFrame>
+        {!queuedSubscriptions.length ? (
+          <BackofficeEmptyState
+            className="m-5 md:m-6"
+            title={total > 0 ? t('empty.no_data_title') : appliedRisk === 'needs_action' && !appliedStatus && !appliedStatusGroup && !appliedAccountId && !appliedPlanId && !appliedExpiresBefore
+              ? t('admin.subscriptions.no_follow_up_title', {}, 'No subscriptions need follow-up')
+              : t('admin.subscriptions.no_match_title', {}, 'No subscriptions match these filters')}
+            description={total > 0 ? t('empty.no_data_desc') : t(
+              appliedRisk === 'needs_action' && !appliedStatus && !appliedStatusGroup && !appliedAccountId && !appliedPlanId && !appliedExpiresBefore
+                ? 'admin.subscriptions.no_follow_up_desc'
+                : 'admin.subscriptions.no_match_desc',
+              {},
+              appliedRisk === 'needs_action' && !appliedStatus && !appliedStatusGroup && !appliedAccountId && !appliedPlanId && !appliedExpiresBefore
+                ? 'Critical, warning, and monitoring queues are currently empty. Choose All to inspect normal subscriptions.'
+                : 'Clear or adjust the current status, customer, package, and expiry filters. No subscription record has been changed.'
+            )}
+            action={isOutOfRangePage ? (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={isRefreshing || isRetainingDifferentQuery}
+                onClick={() => changePage(Math.min(
+                  Math.max(0, loadedOffset - PAGE_SIZE),
+                  Math.floor((total - 1) / PAGE_SIZE) * PAGE_SIZE
+                ))}
+              >
+                {t('common.previous')}
+              </button>
+            ) : hasFilters ? (
+              <button type="button" className="btn btn-secondary btn-sm" onClick={clearFilters}>
+                {t('common.clear_filters', {}, 'Clear filters')}
+              </button>
+            ) : undefined}
+          />
+        ) : null}
 
         <AdminInspectorDrawer
           open={Boolean(selectedSubscription) && !keyboardFocus}

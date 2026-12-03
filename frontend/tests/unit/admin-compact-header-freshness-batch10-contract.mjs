@@ -99,7 +99,7 @@ const summary = scaffoldSource.match(
 )?.[0] ?? '';
 assert.match(
   summary,
-  /className="flex flex-wrap items-center gap-x-4 gap-y-2"/,
+  /className="inline-flex w-fit max-w-full flex-wrap items-center gap-x-4 gap-y-2"/,
   'shared summary row stays a left-aligned wrapping group'
 );
 assert.doesNotMatch(
