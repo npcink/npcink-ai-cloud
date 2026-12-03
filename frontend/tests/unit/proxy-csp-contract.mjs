@@ -27,3 +27,12 @@ for (const directive of ["object-src 'none'", "base-uri 'self'", "frame-ancestor
     `proxy CSP must include ${directive}`
   );
 }
+
+assert.match(
+  proxySource,
+  /response\.headers\.set\('Permissions-Policy',\s*'camera=\(\), microphone=\(\), geolocation=\(\), payment=\(\)'\)/,
+  'proxy security headers must disable unused browser capabilities'
+);
+
+const nextConfig = (await import('../../next.config.mjs')).default;
+assert.equal(nextConfig.poweredByHeader, false, 'Next must not emit X-Powered-By');

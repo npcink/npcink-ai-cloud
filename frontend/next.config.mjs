@@ -30,16 +30,18 @@ function parseMiniDevOrigins(rawValue) {
 }
 
 const miniDevOrigins = parseMiniDevOrigins(process.env.NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST);
+const miniDevHosts = parseMiniDevOrigins(process.env.NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST);
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   output: 'standalone',
+  poweredByHeader: false,
   allowedDevOrigins: miniDevOrigins,
   turbopack: {
     root: workspaceRoot,
   },
   env: {
-    NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST: miniDevOrigins.join(','),
+    NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST: miniDevHosts.join(','),
   },
 };
 

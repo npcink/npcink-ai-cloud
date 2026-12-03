@@ -91,9 +91,12 @@ services:
       NPCINK_CLOUD_FRONTEND_REVISION: ${NPCINK_CLOUD_FRONTEND_REVISION:-unknown}
       NPCINK_CLOUD_DEPLOYMENT_RELEASE: ${NPCINK_CLOUD_DEPLOYMENT_RELEASE:-m4-preview}
       NEXT_PUBLIC_ENV: development
-      NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST: ${NPCINK_CLOUD_M4_MINI_DEV_HOST_ALLOWLIST:-cloud.mqzjmax.top,127.0.0.1,localhost}
+      # Public M4 auto-login is opt-in through the protected remote .env/.env.local.
+      # Keep the tracked default loopback-only so a missing deployment override
+      # cannot silently expose the development entrypoint on a public hostname.
+      NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST: ${NPCINK_CLOUD_M4_MINI_DEV_HOST_ALLOWLIST:-127.0.0.1,localhost}
       NPCINK_CLOUD_LOCAL_DEBUG_DOCK_ALLOWED_HOSTS: ${NPCINK_CLOUD_M4_LOCAL_DEBUG_DOCK_ALLOWED_HOSTS:-127.0.0.1,localhost}
-      NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST: ${NPCINK_CLOUD_M4_FRONTEND_DEV_HOST_ALLOWLIST:-cloud.mqzjmax.top,127.0.0.1,localhost}
+      NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST: ${NPCINK_CLOUD_M4_FRONTEND_DEV_HOST_ALLOWLIST:-127.0.0.1,localhost}
       NPCINK_CLOUD_SETUP_STATE_OVERRIDE: complete
     healthcheck:
       test:

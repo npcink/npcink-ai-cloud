@@ -2226,6 +2226,17 @@ def test_m4_deploy_stops_before_packaging_when_ollama_preflight_fails(
     assert "source revision:" not in completed.stdout
 
 
+def test_m4_proxy_preserves_client_authority_for_both_dev_entry_routes() -> None:
+    preview_proxy = PREVIEW_PROXY.read_text(encoding="utf-8")
+    entry = preview_proxy.split("location ~ ^/(admin|portal)/dev-entry$ {", 1)[1].split(
+        "}", 1
+    )[0]
+    assert "proxy_set_header Host $http_host;" in entry
+    assert "proxy_set_header X-Forwarded-Host $http_host;" in entry
+    assert "proxy_set_header Upgrade" not in entry
+    assert "proxy_pass http://$npcink_ai_cloud_frontend;" in entry
+
+
 def test_m4_overlay_is_loopback_only_and_starts_the_complete_runtime() -> None:
     overlay = OVERLAY.read_text(encoding="utf-8")
     base = (ROOT / "docker-compose.dev.yml").read_text(encoding="utf-8")
@@ -2238,6 +2249,10 @@ def test_m4_overlay_is_loopback_only_and_starts_the_complete_runtime() -> None:
         assert binding in overlay
 
     assert "0.0.0.0:" not in overlay
+    preview_proxy = PREVIEW_PROXY.read_text(encoding="utf-8")
+    open_redirect = preview_proxy.split("location = /open {", 1)[1].split("}", 1)[0]
+    assert "absolute_redirect off;" in open_redirect
+    assert "return 301 /open/$is_args$args;" in open_redirect
     assert "npcink-ai-cloud-runtime:m4-dev" in overlay
     assert "npcink-ai-cloud-frontend:m4-dev" in overlay
     assert "NEXT_PUBLIC_ENV: development" in overlay
@@ -2248,7 +2263,12 @@ def test_m4_overlay_is_loopback_only_and_starts_the_complete_runtime() -> None:
     )
     assert (
         "NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST: "
-        "${NPCINK_CLOUD_M4_MINI_DEV_HOST_ALLOWLIST:-cloud.mqzjmax.top,127.0.0.1,localhost}"
+        "${NPCINK_CLOUD_M4_MINI_DEV_HOST_ALLOWLIST:-127.0.0.1,localhost}"
+        in overlay
+    )
+    assert (
+        "NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST: "
+        "${NPCINK_CLOUD_M4_FRONTEND_DEV_HOST_ALLOWLIST:-127.0.0.1,localhost}"
         in overlay
     )
     assert "NPCINK_CLOUD_SETUP_STATE_OVERRIDE: complete" in overlay
