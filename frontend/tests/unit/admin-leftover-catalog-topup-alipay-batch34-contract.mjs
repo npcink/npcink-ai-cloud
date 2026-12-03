@@ -159,8 +159,13 @@ assert.match(
 
 assert.match(
   settings,
-  /data-ui="alipay-callback-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.alipay_callback_help_label'[\s\S]*alipay_callback_console_guidance[\s\S]*alipay_callback_base_ready[\s\S]*alipay_callback_base_required[\s\S]*alipay_notify_url_hint[\s\S]*alipay_return_url_hint[\s\S]*<\/AdminHelpTip>/,
-  'the Alipay section tip must hold the batch 34 guidance and the two field-level caveats in the same tip',
+  /data-ui="alipay-callback-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.alipay_callback_help_label'[\s\S]*alipay_callback_console_guidance[\s\S]*alipay_callback_base_ready[\s\S]*alipay_notify_url_hint[\s\S]*alipay_return_url_hint[\s\S]*<\/AdminHelpTip>/,
+  'the Alipay section tip must hold the technical guidance and both field-level caveats',
+);
+assert.match(
+  settings,
+  /alipay_callback_base_missing[^\n]*\n\s*<\/p>\s*\{!savedPortalPublicBaseUrl \? \(\s*<p[^>]*>\s*\{t\('admin\.service_settings\.alipay_callback_base_required'/,
+  'the missing callback base prerequisite must be visible next to the live base status',
 );
 assert.doesNotMatch(
   settings,

@@ -2766,9 +2766,7 @@ export default function AdminServiceSettingsPage() {
                         <AdminHelpTip label={t('admin.service_settings.alipay_callback_help_label', {}, 'About Alipay callback URLs')}>
                           {t('admin.service_settings.alipay_callback_console_guidance', {}, '这两个地址会随每笔网页支付请求发送给支付宝，不需要填写支付宝开放平台的“授权回调地址”。如控制台单独要求“异步通知地址”，请填左侧地址；“同步跳转地址”才填右侧地址。')}
                           {' '}
-                          {savedPortalPublicBaseUrl
-                            ? t('admin.service_settings.alipay_callback_base_ready', {}, 'notify_url 和 return_url 会从已保存的公网基础地址自动生成。')
-                            : t('admin.service_settings.alipay_callback_base_required', {}, '请先在“门户地址”中显式保存公网基础地址；不会使用当前浏览器地址。')}
+                          {savedPortalPublicBaseUrl ? t('admin.service_settings.alipay_callback_base_ready', {}, 'notify_url 和 return_url 会从已保存的公网基础地址自动生成。') : null}
                           <span className="mt-2 block">
                             {t('admin.service_settings.alipay_notify_url_label', {}, '异步通知地址')}
                             {': '}
@@ -2784,6 +2782,11 @@ export default function AdminServiceSettingsPage() {
                     <p className="font-mono text-xs text-slate-600 dark:text-slate-300">
                       {t('admin.service_settings.alipay_callback_base_label', {}, '回调基础地址')}: {savedPortalPublicBaseUrl || t('admin.service_settings.alipay_callback_base_missing', {}, '尚未设置')}
                     </p>
+                    {!savedPortalPublicBaseUrl ? (
+                      <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">
+                        {t('admin.service_settings.alipay_callback_base_required', {}, '请先在“门户地址”中显式保存公网基础地址；不会使用当前浏览器地址。')}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
                     <div className="grid gap-4 md:grid-cols-2">
