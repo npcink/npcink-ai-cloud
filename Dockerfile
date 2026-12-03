@@ -106,10 +106,13 @@ ENV PATH="${VIRTUAL_ENV}/bin:${PATH}"
 
 WORKDIR /app
 
-# The pinned base predates the Alpine 3.24 OpenSSL security upgrade.
+# The pinned base predates these Alpine 3.24 security updates.
 RUN apk add --no-cache --upgrade \
+    'busybox>=1.37.0-r32' \
+    'busybox-binsh>=1.37.0-r32' \
     'libcrypto3>=3.5.10-r0' \
     'libssl3>=3.5.10-r0' \
+    'ssl_client>=1.37.0-r32' \
     'zlib>=1.4-r0'
 
 # The pinned Alpine base reserves GID 999 as an empty `ping` group. Fail closed on
