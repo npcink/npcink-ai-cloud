@@ -352,7 +352,7 @@ test('customer identity audit and access disable live in the specified customer 
   await expect(
     page.getByRole('heading', { name: /Login identity and access|登录身份与访问/i })
   ).toBeVisible();
-  await expect(page.getByText('admin@example.com', { exact: true })).toBeVisible();
+  await expect(page.locator('#customer-access').getByText('admin@example.com', { exact: true })).toBeVisible();
 
   await page.getByRole('button', { name: /Identity audit|身份审计/i }).click();
   const auditDialog = page.locator('[data-ui="admin-workbench-dialog"]').filter({
@@ -419,6 +419,14 @@ for (const count of [0, 1, 10, 11, 21]) {
     expect(mocks.getRequests().at(-1)?.get('limit')).toBe('10');
     expect(mocks.getRequests().at(-1)?.get('exclude_internal')).toBe('true');
     await expect(statusFilter(page)).toHaveAttribute('data-active', 'false');
+    if (count === 0) {
+      await applyColumnHeaderFilter(page, /Account status filter|账户状态筛选/, /^Suspended$|^已暂停$/);
+      await expect(page).toHaveURL(/status=suspended/);
+      await expect(statusFilter(page)).toHaveAttribute('data-active', 'true');
+      await applyColumnHeaderFilter(page, /Account status filter|账户状态筛选/, /^All$|^全部$/);
+      await expect(page).not.toHaveURL(/status=/);
+      await expect(statusFilter(page)).toHaveAttribute('data-active', 'false');
+    }
     if (count > 10) {
       await expect(page.getByRole('button', { name: /^Previous$|^上一页$/i })).toBeDisabled();
       await expect(page.getByRole('button', { name: /^Next page$|^下一页$/i })).toBeEnabled();

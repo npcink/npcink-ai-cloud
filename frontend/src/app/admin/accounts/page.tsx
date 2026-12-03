@@ -576,7 +576,7 @@ function AccountsContent() {
           </div>
         ) : null}
 
-        {visibleAccounts.length ? (
+        <>
           <AdminDataTableFrame
             dataUi="customer-directory-table"
             density="compact"
@@ -705,8 +705,7 @@ function AccountsContent() {
               </tbody>
             </table>
           </AdminDataTableFrame>
-        ) : (
-          <>
+          {!visibleAccounts.length ? (
             <BackofficeEmptyState
               className="m-5 md:m-6"
               title={total > 0
@@ -733,9 +732,8 @@ function AccountsContent() {
                 </button>
               ) : null}
             />
-            {directoryPagination}
-          </>
-        )}
+          ) : null}
+        </>
       </BackofficeSectionPanel>
 
       {loadedAt ? (
