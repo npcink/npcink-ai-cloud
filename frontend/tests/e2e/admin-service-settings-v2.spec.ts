@@ -1066,7 +1066,9 @@ for (const locale of ['zh-CN', 'en'] as const) {
     const help = page.locator('[data-ui="provider-budget-help"]');
     await expect(daily).toBeVisible();
     await expect(page.getByRole('cell', { name: '$0.1200 / $0.5000', exact: true })).toBeVisible();
-    await expect(panel).toContainText(/Actual charges follow your API supplier bill|实际扣费以 API 厂商账单为准/);
+    const estimateBoundary = panel.locator('[data-ui="provider-budget-estimate-boundary"]');
+    await expect(estimateBoundary).toBeVisible();
+    await expect(estimateBoundary).toContainText(/Actual charges follow your API supplier bill|实际扣费以 API 厂商账单为准/);
     await expect(advanced).not.toHaveAttribute('open', '');
     await expect(advanced.locator('summary')).toContainText(/may call without this limit|允许调用，不受此预算限制/);
     const addProviderButton = page.getByRole('button', { name: /Add supplier|添加服务商/i });

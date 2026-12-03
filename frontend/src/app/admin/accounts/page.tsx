@@ -499,7 +499,7 @@ function AccountsContent() {
             className="flex flex-wrap items-center gap-3"
             onSubmit={applySearch}
           >
-            <label className="min-w-0 basis-full xl:basis-64 xl:flex-1">
+            <label className="min-w-0 basis-full xl:max-w-[60%] xl:basis-64 xl:flex-1">
               <span className="sr-only">{t('common.search', {}, 'Search')}</span>
               <input
                 type="search"

@@ -1756,10 +1756,9 @@ export default function AdminServiceSettingsPage() {
               <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
                 {t('admin.service_settings.provider_budget_title', {}, 'AI call estimated budget')}
               </h2>
-              <span data-ui="provider-budget-help" className="inline-flex items-center">
+              <span data-ui="provider-budget-title-hint" className="inline-flex items-center">
                 <AdminHelpTip label={t('admin.service_settings.provider_budget_help_label', {}, 'About AI call estimated budget')}>
-                  {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
-                  <span className="mt-2 block">
+                  <span className="block">
                     {t('admin.service_settings.provider_budget_provider_list_title', {}, 'Supplier limits')}
                     {': '}
                     {t('admin.service_settings.provider_budget_provider_list_desc', {}, 'Paid suppliers need both limits. With protection enabled, a new call is blocked if its estimate would exceed either limit.')}
@@ -1772,6 +1771,9 @@ export default function AdminServiceSettingsPage() {
                 </AdminHelpTip>
               </span>
             </div>
+            <p data-ui="provider-budget-estimate-boundary" className="text-xs text-slate-600 dark:text-slate-300">
+              {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
+            </p>
             {activeStateNotice}
             <form className="grid gap-3" noValidate
               onFocusCapture={handleValidationInput} onInputCapture={handleValidationInput}

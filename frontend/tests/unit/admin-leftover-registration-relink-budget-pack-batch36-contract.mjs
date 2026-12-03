@@ -118,14 +118,15 @@ assert.match(
 
 assert.match(
   settings,
-  /data-ui="provider-budget-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.provider_budget_help_label'[\s\S]*provider_budget_desc[\s\S]*provider_budget_provider_list_desc[\s\S]*provider_budget_warning_ratio_detail[\s\S]*<\/AdminHelpTip>/,
-  'the AI budget section must fold the title, supplier-limit, and warn-at 口径 into one section tip',
+  /data-ui="provider-budget-title-hint"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.provider_budget_help_label'[\s\S]*provider_budget_provider_list_desc[\s\S]*provider_budget_warning_ratio_detail[\s\S]*<\/AdminHelpTip>/,
+  'the AI budget section must fold the supplier-limit and warn-at guidance into one section tip',
 );
-assert.doesNotMatch(
+assert.match(
   settings,
-  /<p className="text-xs text-slate-500 dark:text-slate-400">\s*\{t\('admin\.service_settings\.provider_budget_desc'/,
-  'the budget title 口径 must not remain a visible body paragraph',
+  /<p data-ui="provider-budget-estimate-boundary"[^>]*>\s*\{t\('admin\.service_settings\.provider_budget_desc'/,
+  'the actual-charge boundary must stay visible independently of help',
 );
+assert(settings.match(/'admin\.service_settings\.provider_budget_desc'/g)?.length === 1, 'do not duplicate the actual-charge boundary in help');
 assert.doesNotMatch(
   settings,
   /provider_budget_provider_list_title[\s\S]*provider_budget_provider_count[\s\S]*<p className="text-xs text-slate-500[\s\S]*provider_budget_provider_list_desc/,
