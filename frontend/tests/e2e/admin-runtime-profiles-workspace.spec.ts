@@ -330,8 +330,11 @@ test('runtime read failure leaves directory counts unknown', async ({ page }) =>
     await route.fulfill({ status: 503, json: { status: 'error', error_code: 'runtime.unavailable', message: 'unavailable', data: {}, meta: {} } });
   });
   await page.goto('/admin/runtime-profiles');
-  await expect(page.getByRole('alert')).toBeVisible();
-  await expect(page.locator('main')).not.toContainText(/Configured\s*0|已配置\s*0/);
+  const workspace = page.getByRole('main');
+  const loadError = workspace.getByRole('alert').filter({ hasText: /Failed to load hosted runtime profiles|加载托管运行配置失败/i });
+  await expect(loadError).toBeVisible();
+  await expect(loadError.getByRole('button', { name: /^Retry$|^重试$/i })).toBeVisible();
+  await expect(workspace).not.toContainText(/Configured\s*0|已配置\s*0/);
 });
 
 test('runtime save locks all candidate edits until the submitted profile is confirmed', async ({ page }) => {
