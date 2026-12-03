@@ -58,13 +58,11 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
   const userClosedCompose = useRef(false);
   const searchVersion = useRef(0);
   const sendButton = useRef<HTMLButtonElement>(null);
-  const restoreSendFocus = useRef(false);
-  useEffect(() => {
-    if (!confirmSend && restoreSendFocus.current) {
-      restoreSendFocus.current = false;
-      sendButton.current?.focus();
-    }
-  }, [confirmSend]);
+  const [restoreComposeSendFocus, setRestoreComposeSendFocus] = useState(false);
+  const openSendConfirmation = () => {
+    setRestoreComposeSendFocus(false);
+    setConfirmSend(true);
+  };
   const v = c.draft?.values,
     detail = c.detail;
   const currentDetail = detail?.dispatch_id === v?.dispatch_id;
@@ -155,6 +153,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
   };
   const closeCompose = () => {
     userClosedCompose.current = true;
+    setRestoreComposeSendFocus(false);
     setComposeOpen(false);
   };
 
@@ -235,7 +234,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
           ref={sendButton}
           className="btn btn-primary"
           disabled={c.busy || c.blocked || !detail.ready_count || c.draft?.pending === 'preview'}
-          onClick={() => setConfirmSend(true)}
+          onClick={openSendConfirmation}
         >
           {t('admin.notices.send')}
         </button>
@@ -591,6 +590,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                       const inspectRow = () => {
                         if (c.busy || c.draft?.pending) return;
                         userClosedCompose.current = true;
+                        setRestoreComposeSendFocus(false);
                         setComposeOpen(false);
                         void c.inspect(item.dispatch_id);
                       };
@@ -693,6 +693,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
       <Modal
         isOpen={composeOpen && !confirmSend && !confirmNew && !exit}
         onClose={closeCompose}
+        initialFocusRef={restoreComposeSendFocus ? sendButton : undefined}
         title={t('admin.notices.compose')}
         titleAccessory={(
           <span data-ui="notice-compose-title-hint">
@@ -736,7 +737,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
                 ref={sendButton}
                 className="btn btn-primary"
                 disabled={c.busy || c.blocked || !detail?.ready_count || c.draft?.pending === 'preview'}
-                onClick={() => setConfirmSend(true)}
+                onClick={openSendConfirmation}
               >
                 {t('admin.notices.send')}
               </button>
@@ -757,7 +758,7 @@ function NoticeWorkspace({ accountId }: { accountId: string }) {
         message={t('admin.notices.confirm', { count: String(detail?.ready_count || 0) })}
         confirmLabel={t('admin.notices.send')}
         onClose={() => {
-          restoreSendFocus.current = true;
+          setRestoreComposeSendFocus(composeOpen);
           setConfirmSend(false);
         }}
         onConfirm={() => {

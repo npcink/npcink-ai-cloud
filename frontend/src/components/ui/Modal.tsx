@@ -21,6 +21,7 @@ export interface ModalProps {
   showCloseButton?: boolean;
   closeLabel?: string;
   className?: string;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -45,6 +46,7 @@ export function Modal({
   showCloseButton = true,
   closeLabel = 'Close modal',
   className,
+  initialFocusRef,
   returnFocusRef,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -83,7 +85,8 @@ export function Modal({
 
     const focusFrame = window.requestAnimationFrame(() => {
       const focusableElements = visibleFocusableElements();
-      const preferred = focusableElements.find((element) => (
+      const initialTarget = initialFocusRef?.current;
+      const preferred = focusableElements.find((element) => element === initialTarget) || focusableElements.find((element) => (
         element instanceof HTMLInputElement
         || element instanceof HTMLTextAreaElement
         || element instanceof HTMLSelectElement
@@ -145,7 +148,7 @@ export function Modal({
       }
       previousActiveElementRef.current = null;
     };
-  }, [isOpen, returnFocusRef]);
+  }, [isOpen, initialFocusRef, returnFocusRef]);
 
   // Preserve the previous body scroll state while the dialog is active.
   useEffect(() => {

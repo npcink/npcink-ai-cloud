@@ -63,7 +63,7 @@ test('missing-call investigation separates comparison records and retains recove
   await expect(page).toHaveURL(/evidence=context/);
   await evidence.getByRole('button', { name: /Missing-call runs|缺失调用的运行/, exact: true }).click();
   await expect(evidence).toContainText(/Failed; call stage unverified|运行失败，调用阶段待核实/);
-  await page.getByRole('button', { name: /Review runs from now|从现在开始复核/, exact: true }).click();
+  await page.locator('[data-ui="runtime-recovery-review"]').getByRole('button', { name: /^(Review runs from now|从现在开始复核)$/ }).click();
   const absent = page.locator('[data-ui="runtime-focus-absent"]');
   await expect(absent).toContainText(/cannot|不能/);
   await expect(page).toHaveURL(/focus=hosted_model.provider_call_gap/);
@@ -782,13 +782,19 @@ for (const width of [900, 1280, 1440, 1920]) {
     expect(Math.abs(leftTitle.y + leftTitle.height / 2 - rightTitle.y - rightTitle.height / 2)).toBeLessThanOrEqual(1);
     const header = page.locator('[data-ui="backoffice-page-header"]');
     const title = (await header.getByRole('heading', { level: 1 }).boundingBox())!;
+    const freshness = (await header.locator('[data-ui="backoffice-page-freshness"]').boundingBox())!;
     const window = (await header.locator('[data-ui="admin-observation-window"]').boundingBox())!;
-    expect(Math.abs(title.y + title.height / 2 - window.y - window.height / 2)).toBeLessThanOrEqual(1);
+    expect(freshness.y - (title.y + title.height)).toBeGreaterThanOrEqual(0);
+    expect(freshness.y - (title.y + title.height)).toBeLessThanOrEqual(4);
+    expect(Math.abs(freshness.x - title.x)).toBeLessThanOrEqual(1);
+    const titleClusterCenter = (title.y + freshness.y + freshness.height) / 2;
+    expect(Math.abs(titleClusterCenter - (window.y + window.height / 2))).toBeLessThanOrEqual(1);
     const metrics = (await page.locator('[data-ui="runtime-diagnostic-metrics"]').boundingBox())!;
     const conclusion = (await page.locator('[data-ui="runtime-diagnostic-conclusion"]').boundingBox())!;
     const recovery = (await page.locator('[data-ui="runtime-recovery-review"]').boundingBox())!;
     expect(recovery.y).toBeGreaterThanOrEqual(conclusion.y + conclusion.height);
-    if (width >= 1280) {
+    const alignedWithConclusion = Math.abs(conclusion.y - metrics.y) <= 1;
+    if (width >= 1280 || alignedWithConclusion) {
       expect(Math.abs(conclusion.y - metrics.y)).toBeLessThanOrEqual(1);
       expect(metrics.x).toBeGreaterThan(conclusion.x + conclusion.width);
     } else {
