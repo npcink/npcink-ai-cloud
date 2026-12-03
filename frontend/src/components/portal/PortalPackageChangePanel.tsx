@@ -1,9 +1,11 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { PortalStatusBadge } from '@/components/portal/PortalStatusBadge';
 import type {
+  Entitlements,
+  PortalPlanComparisonRight,
   PortalPlanComparisonRightKey,
   PortalPlanComparisonTier,
   PortalPlanOffer,
@@ -13,7 +15,9 @@ import {
   formatPortalCurrency,
   normalizePortalCurrency,
 } from '@/lib/currency';
-import { formatNumber } from '@/lib/utils';
+import type { Locale } from '@/lib/i18n';
+import { portalFeedbackCopy } from '@/lib/portal-feedback-copy';
+import { formatDateTime, formatNumber } from '@/lib/utils';
 
 export type PortalPackageTier = 'free' | 'plus' | 'pro';
 
@@ -21,8 +25,11 @@ type TranslateFn = (key: string, params?: Record<string, string>, fallback?: str
 
 type PortalPackageChangePanelProps = {
   t: TranslateFn;
+  locale: Locale;
   currentPlanId: string;
   currentStatus: string;
+  currentPeriodEnd?: string;
+  currentQuota?: Entitlements['quota_summary'];
   comparisonTiers: PortalPlanComparisonTier[];
   plusOffer?: PortalPlanOffer;
   proOffer?: PortalPlanOffer;
@@ -64,8 +71,11 @@ function formatOfferAmount(offer: PortalPlanOffer): string {
 
 export function PortalPackageChangePanel({
   t,
+  locale,
   currentPlanId,
   currentStatus,
+  currentPeriodEnd,
+  currentQuota,
   comparisonTiers,
   plusOffer,
   proOffer,
@@ -79,6 +89,7 @@ export function PortalPackageChangePanel({
   onConfirm,
   onAgencyPurchase,
 }: PortalPackageChangePanelProps) {
+  const [openedAt] = useState(() => Date.now());
   const currentRank = tierRank[currentPlanId] ?? 0;
   const comparisonByTier = new Map(
     comparisonTiers.map((tier) => [tier.tier_id, tier] as const)
@@ -184,11 +195,7 @@ export function PortalPackageChangePanel({
         new Set(comparisonTiers.map((tier) => comparisonRightSignature(tier, row.key))).size > 1
       ))
     : comparisonRows;
-  const formatComparisonRight = (
-    tier: PortalPlanComparisonTier,
-    key: PortalPlanComparisonRightKey,
-  ) => {
-    const right = tier.comparison_rights[key];
+  const formatComparisonRight = (right: PortalPlanComparisonRight) => {
     if (right.state === 'unlimited') {
       return { label: t('common.unlimited', {}, 'Unlimited'), state: right.state };
     }
@@ -200,6 +207,21 @@ export function PortalPackageChangePanel({
     }
     return { label: formatNumber(right.value || 0), state: right.state };
   };
+  const isAgency = currentPlanId === 'agency';
+  const activeSitesQuota = currentQuota?.resource_limits?.find((metric) => metric.key === 'active_sites');
+  const formatCurrentLimit = (limit: number | undefined, unlimited = false) => {
+    if (unlimited) return t('common.unlimited', {}, 'Unlimited');
+    return typeof limit === 'number' && Number.isFinite(limit) && limit >= 0
+      ? formatNumber(limit)
+      : t('portal.billing.compare_unconfigured', {}, 'To confirm');
+  };
+  const agencyLimits = [
+    { ...comparisonRows[0], current: formatCurrentLimit(currentQuota?.ai_credits?.package_limit, currentQuota?.ai_credits?.unlimited) },
+    { ...comparisonRows[1], current: formatCurrentLimit(activeSitesQuota?.limit, activeSitesQuota?.unlimited) },
+  ];
+  const agencyDowngradeDate = isAgency && selectedTier && currentPeriodEnd && Date.parse(currentPeriodEnd) > openedAt
+    ? formatDateTime(currentPeriodEnd, locale)
+    : '';
   const hasUnconfiguredRights = comparisonTiers.some((tier) => (
     Object.values(tier.comparison_rights).some((right) => right.state === 'unconfigured')
   ));
@@ -231,6 +253,21 @@ export function PortalPackageChangePanel({
 
   return (
     <>
+      {isAgency ? (
+        <section className="mb-4 rounded-xl border border-slate-200 px-4 py-3 text-sm dark:border-slate-800" data-portal-package="current-agency">
+          <p className="font-semibold text-slate-950 dark:text-white">
+            {t('portal.current_subscription_label', {}, 'Current package')}: {currentChoiceLabel}
+          </p>
+          <dl className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-slate-600 dark:text-slate-300">
+            {agencyLimits.map(({ key, label, current }) => (
+              <div key={key} className="flex gap-1"><dt>{label}:</dt><dd className="font-medium">{current}</dd></div>
+            ))}
+          </dl>
+          <p className="mt-2 text-slate-600 dark:text-slate-300">
+            {t('portal.billing.package_downgrade_effective', {}, 'The lower package takes effect after the current period ends.')}
+          </p>
+        </section>
+      ) : null}
       <div
         className="grid gap-2.5 sm:grid-cols-3"
         role="radiogroup"
@@ -264,7 +301,7 @@ export function PortalPackageChangePanel({
               >
                 <span className="text-base font-semibold text-slate-950 dark:text-white">{choice.label}</span>
                 <span className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{choice.description}</span>
-                {choice.statusLabel ? (
+                {choice.statusLabel && !(isAgency && choice.selectable) ? (
                   <PortalStatusBadge
                     status={choice.statusTone || 'neutral'}
                     label={choice.statusLabel}
@@ -283,7 +320,9 @@ export function PortalPackageChangePanel({
                     >
                       {selected
                         ? t('portal.billing.selected_target_package', {}, 'Selected')
-                        : selectLabel}
+                        : isAgency
+                          ? portalFeedbackCopy[locale].agencyDowngrade
+                          : selectLabel}
                     </span>
                   ) : isCurrent ? (
                     <span
@@ -365,7 +404,7 @@ export function PortalPackageChangePanel({
                       {row.label}
                     </th>
                     {comparisonTiers.map((tier) => {
-                      const right = formatComparisonRight(tier, row.key);
+                      const right = formatComparisonRight(tier.comparison_rights[row.key]);
                       return (
                         <td
                           key={tier.tier_id}
@@ -421,8 +460,20 @@ export function PortalPackageChangePanel({
                 )
               : t('portal.billing.package_select_hint', {}, 'Select a package above to continue.')}
           </p>
-          {selectedComparison ? (
-            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{changeDetail}</p>
+          {selectedComparison || (isAgency && selectedChoice) ? (
+            <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              {changeDetail}{agencyDowngradeDate ? ` (${agencyDowngradeDate})` : ''}
+            </p>
+          ) : null}
+          {isAgency && selectedComparison ? (
+            <dl className="mt-2 space-y-0.5 text-sm text-slate-600 dark:text-slate-300" data-portal-package="agency-limit-changes">
+              {agencyLimits.map(({ key, label, current }) => (
+                <div key={key} className="flex flex-wrap gap-x-1">
+                  <dt>{label}:</dt>
+                  <dd>{current} → <strong>{formatComparisonRight(selectedComparison.comparison_rights[key]).label}</strong></dd>
+                </div>
+              ))}
+            </dl>
           ) : null}
         </div>
         <button
@@ -464,7 +515,9 @@ export function PortalPackageChangePanel({
         <summary className="cursor-pointer list-none px-4 py-3 text-sm font-medium text-slate-600 marker:content-none dark:text-slate-300 [&::-webkit-details-marker]:hidden">
           <span className="inline-flex items-center gap-2">
             <span aria-hidden="true" className="text-slate-400">▸</span>
-            {t('portal.billing.agency_separate_title', {}, 'Need more capacity?')}
+            {isAgency
+              ? t('portal.package.agency_title', {}, 'Agency')
+              : t('portal.billing.agency_separate_title', {}, 'Need more capacity?')}
           </span>
         </summary>
         <div className="flex flex-col gap-4 border-t border-slate-200 px-4 py-4 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">

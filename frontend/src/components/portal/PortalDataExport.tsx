@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Modal } from '@/components/ui/Modal';
 import { useLocale } from '@/contexts/LocaleContext';
 import { ApiError } from '@/lib/errors';
+import { portalFeedbackCopy } from '@/lib/portal-feedback-copy';
 import { portalClient } from '@/lib/portal-client';
 
 export function PortalDataExport() {
@@ -14,6 +15,7 @@ export function PortalDataExport() {
   const [code, setCode] = useState('');
   const [message, setMessage] = useState('');
   const [ended, setEnded] = useState(false);
+  const [deliveryUnavailable, setDeliveryUnavailable] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { if (challenge) input.current?.focus(); }, [challenge]);
   const pending = useRef(false);
@@ -21,19 +23,23 @@ export function PortalDataExport() {
 
   const close = () => {
     if (pending.current) return;
-    setOpen(false); setChallenge(''); setCode(''); setMessage(''); setEnded(false);
+    setOpen(false); setChallenge(''); setCode(''); setMessage(''); setEnded(false); setDeliveryUnavailable(false);
   };
-  const failure = (error: unknown) => {
+  const failure = (error: unknown, requestingCode = false) => {
     const status = error instanceof ApiError ? error.statusCode : 0;
+    const unavailable = error instanceof ApiError
+      && status === 503 && error.errorCode === 'portal.data_export_unavailable';
+    if (requestingCode) setDeliveryUnavailable(unavailable);
     setEnded(status === 401);
     setMessage(status === 401 ? t('portal.account.export_session')
       : status === 413 ? t('portal.account.export_large')
       : status === 429 ? t('portal.account.export_rate')
-      : status === 503 ? t('portal.account.export_unavailable')
-      : status === 400 ? t('portal.account.export_invalid') : t('portal.account.export_failed'));
+      : unavailable ? portalFeedbackCopy[locale].exportUnavailable
+      : status === 400 ? t('portal.account.export_invalid')
+      : requestingCode ? portalFeedbackCopy[locale].exportCodeFailed : t('portal.account.export_failed'));
   };
   const send = async () => {
-    if (pending.current) return;
+    if (pending.current || deliveryUnavailable) return;
     if (Date.now() < resendAt.current) { setMessage(t('portal.account.export_rate')); return; }
     pending.current = true; setBusy(true); setMessage('');
     try {
@@ -41,7 +47,7 @@ export function PortalDataExport() {
       setChallenge(result.challenge_id); setCode('');
       resendAt.current = Date.now() + 60_000;
       setMessage(t('portal.account.export_sent'));
-    } catch (error) { failure(error); }
+    } catch (error) { failure(error, true); }
     finally { pending.current = false; setBusy(false); }
   };
   const download = async () => {
@@ -72,7 +78,7 @@ export function PortalDataExport() {
           <button type="button" className="btn btn-secondary" disabled={busy} onClick={close}>{t('common.close')}</button>
           {ended ? <a className="btn btn-primary" href="/portal/login">{t('portal.account.revoke_login')}</a>
             : challenge ? <button type="button" className="btn btn-primary" disabled={busy || !/^[0-9]{6}$/.test(code)} onClick={() => void download()}>{busy ? t('portal.account.export_busy') : t('portal.account.export_download')}</button>
-              : <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void send()}>{busy ? t('portal.account.export_busy') : t('portal.account.export_send')}</button>}
+              : !deliveryUnavailable ? <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void send()}>{busy ? t('portal.account.export_busy') : t('portal.account.export_send')}</button> : null}
         </>}>
         <div className="space-y-3" aria-busy={busy}>
           <section className="space-y-2 text-sm leading-6 text-slate-600 dark:text-slate-300">
@@ -94,7 +100,7 @@ export function PortalDataExport() {
           {challenge && !ended ? <>
             <label className="block text-sm" htmlFor="personal-data-code">{t('portal.account.export_code')}</label>
             <input ref={input} id="personal-data-code" className="input w-full" type="text" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={code} disabled={busy} onChange={event => setCode(event.target.value.replace(/[^0-9]/g, ''))} />
-            <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void send()}>{t('portal.account.export_resend')}</button>
+            {!deliveryUnavailable ? <button type="button" className="btn btn-secondary btn-sm" disabled={busy} onClick={() => void send()}>{t('portal.account.export_resend')}</button> : null}
           </> : null}
           {message ? <p role="status" className="text-sm leading-6">{message}</p> : null}
         </div>
