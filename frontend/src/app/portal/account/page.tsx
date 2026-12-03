@@ -31,6 +31,7 @@ import {
 } from '@/lib/portal-client';
 import { formatPortalErrorMessage, formatPortalWriteErrorMessage } from '@/lib/portal-error';
 import { ApiError } from '@/lib/errors';
+import { portalFeedbackCopy } from '@/lib/portal-feedback-copy';
 import { cn, formatDate } from '@/lib/utils';
 
 type AccountActionState =
@@ -66,6 +67,7 @@ function AccountPageContent() {
   const [emailChangeCode, setEmailChangeCode] = useState('');
   const [emailChangePendingEmail, setEmailChangePendingEmail] = useState('');
   const [showEmailChange, setShowEmailChange] = useState(false);
+  const [emailChangeUnavailable, setEmailChangeUnavailable] = useState(false);
 
   const [showClosure, setShowClosure] = useState(false);
   const [closureStep, setClosureStep] = useState<'review' | 'code'>('review');
@@ -217,6 +219,7 @@ function AccountPageContent() {
   };
 
   const handleRequestEmailChange = async () => {
+    if (emailChangeUnavailable || status === 'requesting_email_change' || status === 'verifying_email_change') return;
     const nextEmail = emailChangeNewEmail.trim();
     if (!nextEmail) {
       setStatus('error');
@@ -243,12 +246,16 @@ function AccountPageContent() {
       setStatus('idle');
     } catch (error) {
       setStatus('error');
+      const unavailable = error instanceof ApiError && error.errorCode === 'portal.email_not_configured';
+      setEmailChangeUnavailable(unavailable);
       setMessage(
-        formatPortalErrorMessage(
-          error,
-          t,
-          t('portal.account.email_change_request_failed', undefined, 'Unable to send the email change code')
-        )
+        unavailable
+          ? portalFeedbackCopy[locale].emailChangeUnavailable
+          : formatPortalErrorMessage(
+              error,
+              t,
+              t('portal.account.email_change_request_failed', undefined, 'Unable to send the email change code')
+            )
       );
     }
   };
@@ -384,7 +391,12 @@ function AccountPageContent() {
           <button
             type="button"
             className="btn btn-secondary btn-sm shrink-0"
-            onClick={() => setShowEmailChange(true)}
+            onClick={() => {
+              setStatus('idle');
+              setMessage('');
+              setEmailChangeUnavailable(false);
+              setShowEmailChange(true);
+            }}
           >
             {contactEmail
               ? t('portal.account.contact_change_title', undefined, 'Change email')
@@ -610,7 +622,7 @@ function AccountPageContent() {
             type="button"
             className="btn btn-secondary justify-center"
             onClick={() => void handleRequestEmailChange()}
-            disabled={status === 'requesting_email_change'}
+            disabled={emailChangeUnavailable || status === 'requesting_email_change' || status === 'verifying_email_change'}
           >
             {status === 'requesting_email_change'
               ? t('portal.account.email_change_sending', undefined, 'Sending')

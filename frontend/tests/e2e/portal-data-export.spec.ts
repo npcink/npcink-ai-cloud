@@ -1,6 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test';
 
-async function fixture(page: Page, baseURL: string | undefined, status = 200) {
+async function fixture(page: Page, baseURL: string | undefined, status = 200, codeErrors: (string | null)[] = []) {
   if (!baseURL) throw new Error('baseURL required');
   const origin = new URL(baseURL).origin;
   const unexpected: string[] = [], errors: string[] = [];
@@ -20,14 +20,19 @@ async function fixture(page: Page, baseURL: string | undefined, status = 200) {
     const path = url.pathname.replace('/api/portal', '');
     if (path === '/account/data-export/code') {
       issued++;
-      await reply(route, { challenge_id: 'fixture-challenge', expires_in_seconds: 300 });
+      const errorCode = codeErrors[issued - 1];
+      if (errorCode) {
+        await route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error_code: errorCode, message: 'not customer-facing' }) });
+      } else {
+        await reply(route, { challenge_id: 'fixture-challenge', expires_in_seconds: 300 });
+      }
     } else if (path === '/account/data-export/confirm') {
       confirmed++;
       expect(route.request().postDataJSON()).toEqual({ challenge_id: 'fixture-challenge', code: '123456' });
       if (hold) await new Promise<void>(resolve => { release = resolve; });
       await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(status === 200
         ? { schema: 'cloud-principal-copy.v1', data: { profile: { principal_id: 'own', email: 'copy-only@example.test' } } }
-        : { error_code: 'private-error' }) });
+        : { error_code: status === 503 ? 'portal.data_export_unavailable' : 'private-error' }) });
     } else if (path === '/session') await reply(route, { email: 'member@example.test', sites: [], selected_context: null, auth_mode: 'jwt', session: { state: 'active', transport: 'cookie' } });
     else if (path === '/notifications') await reply(route, { items: [], total_count: 0, unread_count: 0, limit: 20, offset: 0 });
     else if (path === '/auth/identity-providers') await reply(route, { providers: [] });
@@ -84,7 +89,7 @@ test('keyboard cancel restores focus; single busy confirmation downloads only an
   expect(mock.errors).toEqual([]); expect(mock.unexpected).toEqual([]);
 });
 
-for (const [status, copy] of [[400, '验证码无效'], [401, '当前会话已失效'], [413, '数据副本超过'], [429, '请求过于频繁'], [503, '本人数据副本暂不可用'], [504, '未能确认下载结果']] as const) {
+for (const [status, copy] of [[400, '验证码无效'], [401, '当前会话已失效'], [413, '数据副本超过'], [429, '请求过于频繁'], [503, '暂时无法导出本人数据'], [504, '未能确认下载结果']] as const) {
   test(`download error ${status} leaves no file or code in persistent storage`, async ({ page, baseURL }) => {
     const mock = await fixture(page, baseURL, status);
     const downloads: string[] = [];
@@ -117,4 +122,26 @@ test('English via hydrated language control stays within mobile viewport and can
   await expect(mock.trigger).toBeFocused();
   expect(mock.issued()).toBe(0); expect(mock.confirmed()).toBe(0);
   expect(mock.errors).toEqual([]); expect(mock.unexpected).toEqual([]);
+});
+
+
+test('PC walk follow-up: export availability pauses code sends only for the known domain error', async ({ page, baseURL }) => {
+  const mock = await fixture(page, baseURL, 200, ['portal.data_export_unavailable', 'proxy.temporarily_unavailable']);
+  await mock.trigger.click();
+  const dialog = page.getByRole('dialog');
+  const send = dialog.getByRole('button', { name: '发送验证码', exact: true });
+  await send.click();
+  await expect(dialog.getByRole('status')).toContainText('请确认账号邮箱有效');
+  await expect(send).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await mock.trigger.click();
+  await send.click();
+  await expect(dialog.getByRole('status')).toHaveText('未能发送验证码，请稍后重试。');
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(dialog.getByRole('status')).toContainText('验证码已发送');
+  expect(mock.issued()).toBe(3);
+  expect(mock.confirmed()).toBe(0);
+  expect(mock.errors).toEqual([]);
+  expect(mock.unexpected).toEqual([]);
 });

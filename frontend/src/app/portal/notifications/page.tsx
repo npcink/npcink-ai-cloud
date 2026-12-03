@@ -9,13 +9,22 @@ import { PortalLoadingState, PortalErrorState, PortalEmptyState, PortalSignedOut
 import { useLocale } from '@/contexts/LocaleContext';
 import { useSession } from '@/hooks/useSession';
 import { portalClient, publishPortalNotificationCount, type PortalNotificationInbox } from '@/lib/portal-client';
+import { ApiError } from '@/lib/errors';
+import { portalFeedbackCopy } from '@/lib/portal-feedback-copy';
 import { formatPortalErrorMessage } from '@/lib/portal-error';
 import { formatDate } from '@/lib/utils';
 
 const PAGE_SIZE = 20;
 
 export default function PortalNotificationsPage() {
-  const { t } = useLocale();
+  const { locale, t } = useLocale();
+  const originRecovery = portalFeedbackCopy[locale].notificationsOrigin;
+  const notificationError = useCallback((failure: unknown, fallback: string) => {
+    if (failure instanceof ApiError && ['auth.origin_required', 'auth.origin_forbidden'].includes(failure.errorCode)) {
+      return originRecovery;
+    }
+    return formatPortalErrorMessage(failure, t, fallback);
+  }, [originRecovery, t]);
   const { isAuthenticated, isLoading } = useSession();
   const [offset, setOffset] = useState(0);
   const [inbox, setInbox] = useState<PortalNotificationInbox | null>(null);
@@ -35,11 +44,13 @@ export default function PortalNotificationsPage() {
       publishPortalNotificationCount(response.data.unread_count);
     } catch (failure) {
       if (version !== generation.current) return;
-      setError(formatPortalErrorMessage(failure, t, t('portal.notifications.load_failed')));
+      setInbox(null);
+      publishPortalNotificationCount(null);
+      setError(notificationError(failure, t('portal.notifications.load_failed')));
     } finally {
       if (version === generation.current) setLoading(false);
     }
-  }, [offset, t]);
+  }, [notificationError, offset, t]);
 
   useEffect(() => {
     if (isAuthenticated) void load();
@@ -64,7 +75,7 @@ export default function PortalNotificationsPage() {
       publishPortalNotificationCount(response.data.unread_count);
     } catch (failure) {
       if (version !== generation.current) return;
-      setWriteError(formatPortalErrorMessage(failure, t, t('portal.notifications.write_failed')));
+      setWriteError(notificationError(failure, t('portal.notifications.write_failed')));
     } finally {
       setBusy(false);
     }

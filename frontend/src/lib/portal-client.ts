@@ -29,7 +29,7 @@ import {
 
 export const PORTAL_NOTIFICATIONS_UPDATED = 'portal-notifications-updated';
 
-export function publishPortalNotificationCount(unreadCount: number): void {
+export function publishPortalNotificationCount(unreadCount: number | null): void {
   window.dispatchEvent(new CustomEvent(PORTAL_NOTIFICATIONS_UPDATED, { detail: unreadCount }));
 }
 
@@ -2000,8 +2000,16 @@ export class PortalClient {
       throw new ApiError({ statusCode: 0, errorCode: 'portal.data_export_network', message: 'Personal data copy unavailable' });
     }
     if (!response.ok) {
-      // Do not retain or log arbitrary response bodies in an ApiError.
-      throw new ApiError({ statusCode: response.status, errorCode: 'portal.data_export_failed', message: 'Personal data copy unavailable' });
+      // Allow only the known domain code through; never attach the body, server
+      // message, or parser error to this private flow's ApiError.
+      let errorCode = 'portal.data_export_failed';
+      if (response.status === 503 && response.headers.get('content-type')?.includes('application/json')) {
+        const body = await response.json().catch(() => null);
+        if (body?.error_code === 'portal.data_export_unavailable') {
+          errorCode = 'portal.data_export_unavailable';
+        }
+      }
+      throw new ApiError({ statusCode: response.status, errorCode, message: 'Personal data copy unavailable' });
     }
     return response;
   }
