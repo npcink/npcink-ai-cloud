@@ -102,10 +102,6 @@ export function AdminAuditWorkspace() {
   const selectedEvent = items.find((item) => Number(item.event_id || 0) === selectedEventId);
   const filterCount = FILTER_KEYS.filter((key) => searchParams.get(key)?.trim()).length;
   const generatedAt = String(data?.generated_at || '');
-  const returnedCountValue = Number(data?.diagnostics?.returned_count);
-  const returnedCount = Number.isInteger(returnedCountValue) && returnedCountValue >= 0
-    ? returnedCountValue
-    : items.length;
   const queryDurationValue = Number(data?.diagnostics?.query_duration_ms);
   const queryDurationMs = Number.isFinite(queryDurationValue) && queryDurationValue >= 0
     ? queryDurationValue
@@ -176,7 +172,7 @@ export function AdminAuditWorkspace() {
       <BackofficePageHeader
         density="compact" descriptionDisplay="hint"
         freshness={data ? `${t('admin.audit_workspace.generated_at')}: ${formatDate(generatedAt) || notAvailable}` : undefined}
-        title={t('admin.audit_workspace.title', {}, 'Audit evidence')}
+        title={`${t('admin.audit_workspace.title', {}, 'Audit evidence')}${data ? ` · ${formatNumber(total)}` : ''}`}
         description={`${t(
           'admin.audit_workspace.description',
           {},
@@ -187,18 +183,10 @@ export function AdminAuditWorkspace() {
           'Read-only Cloud service evidence. WordPress approval, final audit truth, and writes remain local.'
         )}`}
         summaryItems={[
-          {
-            label: t('admin.audit_workspace.visible', {}, 'Visible records'),
-            value: data ? formatNumber(items.length) : '—',
-          },
-          {
-            label: t('admin.audit_workspace.total', {}, 'Matching records'),
-            value: data ? formatNumber(total) : '—',
-          },
-          {
+          ...((filterCount > 0) ? [{
             label: t('admin.audit_workspace.filters', {}, 'Active filters'),
             value: formatNumber(filterCount),
-          },
+          }] : []),
         ]}
         secondaryAction={(
           <AdminRefreshButton
@@ -234,13 +222,6 @@ export function AdminAuditWorkspace() {
           data-ui="admin-audit-query-evidence"
         >
           <span>
-            {t(
-              'admin.audit_workspace.returned_count',
-              { count: formatNumber(returnedCount) },
-              '{{count}} records returned'
-            )}
-          </span>
-          <span>
             {t('admin.audit_workspace.query_duration', {}, 'Query duration')}: {' '}
             {queryDurationMs === null ? notAvailable : `${queryDurationMs.toFixed(1)} ms`}
           </span>
@@ -256,11 +237,6 @@ export function AdminAuditWorkspace() {
         dataUi="admin-audit-directory"
         density="compact"
         title={t('admin.audit_workspace.directory_title', {}, 'Audit records')}
-        resultLabel={data ? t(
-          'admin.audit_workspace.directory_result',
-          { count: formatNumber(total) },
-          '{{count}} matching records'
-        ) : t('admin.audit_workspace.results_unknown')}
         bodyClassName=""
         footer={paginationData ? (
           <div data-ui="admin-audit-pagination" className="flex items-center justify-between px-3 py-2">

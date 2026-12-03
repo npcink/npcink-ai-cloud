@@ -289,7 +289,7 @@ test('ticket operator preserves queue context through failed and successful publ
     testedStates: ['ready', 'filtered', 'selected', 'returned'],
     humanAcceptance: 'pending',
     dataMode: 'mocked',
-    pageTitle: page.getByRole('heading', { name: /^Tickets$|^工单$/i }),
+    pageTitle: page.getByRole('heading', { level: 1, name: /^(Tickets|工单) · [\d,]+$/i }),
     workingSurface: page.locator('[data-ui="support-request-table"]'),
     browserEvidence,
     expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 422 \(Unprocessable Entity\)$/],

@@ -517,7 +517,7 @@ test('ticket Quiet PC preview keeps real language and theme controls', async ({ 
   await writeAdminVisualReceipt({
     page, testInfo, artifactId: 'support-quiet-controls', route: '/admin/support-requests', pageModel: 'queue',
     testedStates: ['ready', 'filtered', 'selected', 'returned'], humanAcceptance: 'not_required',
-    pageTitle: page.getByRole('heading', { name: 'Tickets', exact: true }), workingSurface: table, browserEvidence,
+    pageTitle: page.getByRole('heading', { name: /^(Tickets|工单)( · [\d,]+)?$/ }), workingSurface: table, browserEvidence,
     routeRuleResults: [
       { id: 'single-primary-action', status: 'pass', evidence: 'Explicit Apply and per-row Open conversation remain in separate working regions' },
       { id: 'textual-status', status: 'pass', evidence: 'risk and status badges retain visible text; view pills have labels' },

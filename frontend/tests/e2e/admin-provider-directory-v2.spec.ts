@@ -1964,7 +1964,7 @@ for (const width of [1440, 1056]) {
     await expect(stale).toContainText(/Supplier saved;.*could not be confirmed|供应商已保存，目录回读尚未确认/);
     await expect(page.getByRole('button', { name: /Add model supplier|添加模型供应商/ })).toBeDisabled();
     await expect(page.locator('[data-connection-id="model_ready"]').getByRole('button', { name: /^Configure$|^配置$/ })).toBeDisabled();
-    await expect(page.locator('[data-ui="backoffice-page-header"]').getByText('—', { exact: true })).toHaveCount(3);
+    await expect(page.locator('[data-ui="backoffice-page-header"]').getByText('—', { exact: true })).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath(`supplier-readback-stale-${width}.png`) });
     unreadable = false;
     await stale.getByRole('button', { name: /Retry directory read|重试读取目录/ }).click();

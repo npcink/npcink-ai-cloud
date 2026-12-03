@@ -232,9 +232,9 @@ export function ModelSupplierTable({
   return (
     <AdminDataTableFrame
       dataUi="model-supplier-directory"
-      title={translate('model_directory_title', 'Supplier directory')}
-      resultLabel={translate('directory_result_count', '{{count}} suppliers', { count: String(connections.length) })}
+      title={`${translate('model_directory_title', 'Supplier directory')} · ${connections.length}`}
       headerActions={toolbar}
+      headerPack="start"
       footer={(
         <details data-ui="supplier-boundary" className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <summary className="cursor-pointer font-medium text-slate-600 dark:text-slate-300">

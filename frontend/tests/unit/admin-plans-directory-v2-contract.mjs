@@ -109,4 +109,8 @@ assert.match(source, /id="package-maintenance"/, 'package initialization and exc
 assert.match(source, /toast\.success/, 'transient plan mutation success must use global toast feedback');
 assert.match(editor, /\/api\/admin\/plans\/\$\{encodeURIComponent\(planId\)\}/, 'the workbench must keep the structured Cloud plan detail and update API boundary');
 
+
+assert.match(source, /data-ui="plan-catalog-state-hint"[\s\S]*BackofficeInfoHint detail=\{attentionReason\}/, 'missing or unpublished package state must fold attention copy into a 口径 hint');
+assert.doesNotMatch(source, /attentionReason \? <p className="mt-1/, 'the status cell must not render the attention sentence under the badge');
+
 console.log('admin_plans_directory_v2_contract: ok');

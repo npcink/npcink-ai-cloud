@@ -29,4 +29,12 @@ assert.match(receipt, /\/admin\/audit\?/, 'mutation receipts must navigate into 
 assert.match(troubleshootingCatalog, /id: 'audit'[\s\S]*href: '\/admin\/audit'/, 'runtime diagnostics must expose the bounded audit evidence lane');
 assert.match(troubleshooting, /from '@\/features\/admin\/observability\/runtimeIssueCatalog'/, 'runtime diagnostics must render the shared evidence-lane catalog');
 
+
+assert.match(workspace, /audit_workspace\.title[\s\S]*data \? ` · \$\{formatNumber\(total\)\}`/, 'the Audit evidence title may use a matching-total suffix');
+assert.doesNotMatch(workspace, /admin\.audit_workspace\.visible|admin\.audit_workspace\.returned_count|admin\.audit_workspace\.directory_result/, 'audit must not repeat visible/matching/returned counts in the header, mid-line, or table result label');
+assert.match(workspace, /filterCount > 0[\s\S]*admin\.audit_workspace\.filters/, 'Active filters must hide when the count is 0');
+assert.match(workspace, /data-ui="admin-audit-query-evidence"[\s\S]*admin\.audit_workspace\.query_duration/, 'query duration may remain as a meta line that does not restate the count');
+assert.match(workspace, /data-ui="admin-audit-pagination"[\s\S]*admin\.audit_workspace\.page_range/, 'the footer page range must remain the list count');
+assert.match(workspace, /admin\.audit_workspace\.apply_filters[\s\S]*Apply filters/, 'Apply filters must stay visible');
+
 console.log('admin_audit_workspace_contract: ok');
