@@ -120,7 +120,7 @@ function AdminLoginPageContent() {
         aria-labelledby="admin-login-title"
       >
         <div className="mb-7">
-          <h1 id="admin-login-title" className="text-3xl font-semibold tracking-tight text-slate-950 dark:text-white">
+          <h1 id="admin-login-title" className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
             {t('admin.login_title', {}, 'Sign in to admin')}
           </h1>
           <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">

@@ -707,7 +707,12 @@ test('service settings initial failure preserves the PC shell and bounded retry'
   await expect(page).toHaveURL(/\/admin\/service-settings$/);
 });
 
-test('payment configuration stays disabled until the operator saves a public base URL', async ({ page }) => {
+test('payment configuration stays disabled until the operator saves a public base URL', async ({ page }, testInfo) => {
+  let writes = 0;
+  await page.route('**/api/admin/service-settings/alipay-payment', async (route) => {
+    writes += 1;
+    await route.fulfill({ status: 400, json: buildAdminApiErrorEnvelope('Unexpected payment configuration write') });
+  });
   await page.context().addCookies([
     { name: 'npcink_admin_session_token', value: 'e2e-admin-session', url: BASE_URL },
   ]);
@@ -764,13 +769,15 @@ test('payment configuration stays disabled until the operator saves a public bas
   await page.goto('/admin/service-settings');
   await page.getByRole('tab', { name: /Payment settings|支付配置/i }).click();
   await expect(page).toHaveURL(/\/admin\/service-settings\?tab=payment$/);
-  await expect(page.locator('#service-settings-payment')).toContainText(
-    /will not use the current browser address|不会使用当前浏览器地址/i
-  );
+  const payment = page.getByRole('tabpanel');
+  await expect(payment.getByText(/Callback base URL: Not set|回调基础地址:\s*尚未设置/i)).toBeVisible();
+  await expect(payment.getByText(/Save a public portal base URL first; the current browser URL will not be used|请先.*保存公网基础地址.*不会使用当前浏览器地址/i)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('payment-missing-callback-base-pc.png'), fullPage: true, animations: 'disabled' });
   await page.getByRole('switch', { name: /Enable Alipay payment|启用支付宝支付/i }).click();
   await page.getByRole('button', { name: /Save Alipay configuration|保存支付宝配置/i }).click();
   await expect(page.getByRole('tabpanel').getByRole('alert')).toBeVisible();
   await expect(page.locator('#service-settings-payment input[readonly]').first()).toHaveValue('');
+  expect(writes).toBe(0);
 });
 
 
@@ -1066,7 +1073,9 @@ for (const locale of ['zh-CN', 'en'] as const) {
     const help = page.locator('[data-ui="provider-budget-help"]');
     await expect(daily).toBeVisible();
     await expect(page.getByRole('cell', { name: '$0.1200 / $0.5000', exact: true })).toBeVisible();
-    await expect(panel).toContainText(/Actual charges follow your API supplier bill|实际扣费以 API 厂商账单为准/);
+    const estimateBoundary = panel.locator('[data-ui="provider-budget-estimate-boundary"]');
+    await expect(estimateBoundary).toBeVisible();
+    await expect(estimateBoundary).toContainText(/Actual charges follow your API supplier bill|实际扣费以 API 厂商账单为准/);
     await expect(advanced).not.toHaveAttribute('open', '');
     await expect(advanced.locator('summary')).toContainText(/may call without this limit|允许调用，不受此预算限制/);
     const addProviderButton = page.getByRole('button', { name: /Add supplier|添加服务商/i });

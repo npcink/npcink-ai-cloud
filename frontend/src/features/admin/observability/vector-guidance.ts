@@ -1,5 +1,5 @@
 type Copy = readonly [string, string];
-type Guidance = { kind: string; title: Copy; meaning: Copy; next: Copy };
+type Guidance = { kind: string; title: Copy; meaning: Copy; next: Copy; hint?: Copy };
 type RecordValue = Record<string, unknown>;
 const record = (value: unknown): RecordValue => value !== null && typeof value === 'object' ? value as RecordValue : {};
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -22,7 +22,8 @@ export function getVectorGuidance(raw: unknown, environment: string | undefined,
     guidance = {
       kind: 'failures', title: ['所选时段存在失败，先核对失败记录', 'Failures in this period: inspect the records first'],
       meaning: ['部分索引或检索未完成，可能影响知识更新或推荐结果；具体原因见下方所选错误。', 'Some indexing or searches did not finish, which may affect knowledge updates or recommendations. Inspect the selected error below.'],
-      next: ['先按最后发生时间检查运行诊断；处理后用新的正常业务结果核实，刷新只重读记录。', 'Check runtime diagnostics at the last occurrence. Verify with fresh normal business results after handling it; refresh only reloads records.'],
+      hint: ['部分索引或检索未完成，可能影响知识更新或推荐结果；具体原因见下方所选错误。处理后用新的正常业务结果核实，刷新只重读记录。', 'Some indexing or searches did not finish, which may affect knowledge updates or recommendations. Inspect the selected error below. Verify with fresh normal business results after handling it; refresh only reloads records.'],
+      next: ['先按最后发生时间检查运行诊断。', 'Check runtime diagnostics at the last occurrence.'],
     };
   } else if (searchFailed === null || indexFailed === null) {
     guidance = {

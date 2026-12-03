@@ -20,6 +20,7 @@ import { localDateTimeValue, serializeDateTimeFilter } from './datetime-filters'
 import { resolveAuditLoadedRange, resolveAuditPaginationRecovery } from './pagination';
 import { useAdminAuditWorkspace } from './queries';
 import type { AdminAuditEvent } from './types';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const PAGE_SIZE = 10;
 const FILTER_KEYS = [
@@ -176,11 +177,15 @@ export function AdminAuditWorkspace() {
         density="compact" descriptionDisplay="hint"
         freshness={data ? `${t('admin.audit_workspace.generated_at')}: ${formatDate(generatedAt) || notAvailable}` : undefined}
         title={t('admin.audit_workspace.title', {}, 'Audit evidence')}
-        description={t(
+        description={`${t(
           'admin.audit_workspace.description',
           {},
           'Find one service-plane operation, then inspect its bounded metadata without opening the raw API.'
-        )}
+        )} ${t(
+          'admin.audit_workspace.boundary',
+          {},
+          'Read-only Cloud service evidence. WordPress approval, final audit truth, and writes remain local.'
+        )}`}
         summaryItems={[
           {
             label: t('admin.audit_workspace.visible', {}, 'Visible records'),
@@ -196,21 +201,13 @@ export function AdminAuditWorkspace() {
           },
         ]}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
+          <AdminRefreshButton
+            label={t('common.refresh', {}, 'Refresh')}
+            loadingLabel={t('common.refreshing', {}, 'Refreshing...')}
+            loading={query.isFetching}
             disabled={query.isFetching}
             onClick={() => void query.refetch()}
-          >
-            {query.isFetching
-              ? t('common.refreshing', {}, 'Refreshing...')
-              : t('common.refresh', {}, 'Refresh')}
-          </button>
-        )}
-        scope={t(
-          'admin.audit_workspace.boundary',
-          {},
-          'Read-only Cloud service evidence. WordPress approval, final audit truth, and writes remain local.'
+          />
         )}
       />
 
@@ -266,7 +263,7 @@ export function AdminAuditWorkspace() {
         ) : t('admin.audit_workspace.results_unknown')}
         bodyClassName=""
         footer={paginationData ? (
-          <div data-ui="admin-audit-pagination" className="flex items-center justify-between border-t border-slate-200 px-3 py-2 dark:border-slate-800">
+          <div data-ui="admin-audit-pagination" className="flex items-center justify-between px-3 py-2">
             <span className="text-xs text-slate-500 dark:text-slate-400">
               {t(
                 'admin.audit_workspace.page_range',
@@ -289,15 +286,15 @@ export function AdminAuditWorkspace() {
           </div>
         ) : undefined}
       >
-        <form key={requestKey} data-ui="admin-audit-filter-workbench" className="border-b border-slate-200 p-3 dark:border-slate-800" onSubmit={applyFilters}>
-          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+        <form key={requestKey} data-ui="admin-audit-filter-workbench" className="p-3" onSubmit={applyFilters}>
+          <div data-ui="admin-audit-primary-filters" className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.event_kind', {}, 'Event type')}
-                <input name="event_kind" defaultValue={searchParams.get('event_kind') || ''} className="input mt-1 w-full" />
+                <input name="event_kind" defaultValue={searchParams.get('event_kind') || ''} className="input min-w-0 w-44" />
               </label>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.outcome', {}, 'Outcome')}
-                <select name="outcome" defaultValue={searchParams.get('outcome') || ''} className="input mt-1 w-full">
+                <select name="outcome" defaultValue={searchParams.get('outcome') || ''} className="input min-w-0 w-36">
                   <option value="">{t('common.all', {}, 'All')}</option>
                   <option value="succeeded">{t('common.succeeded', {}, 'Succeeded')}</option>
                   <option value="success">{t('common.success', {}, 'Success')}</option>
@@ -308,13 +305,13 @@ export function AdminAuditWorkspace() {
                   <option value="blocked">{t('common.blocked', {}, 'Blocked')}</option>
                 </select>
               </label>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.site_id', {}, 'Site ID')}
-                <input name="site_id" defaultValue={searchParams.get('site_id') || ''} className="input mt-1 w-full" />
+                <input name="site_id" defaultValue={searchParams.get('site_id') || ''} className="input min-w-0 w-44" />
               </label>
-            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.account_id', {}, 'Account ID')}
-                <input name="account_id" defaultValue={searchParams.get('account_id') || ''} className="input mt-1 w-full" />
+                <input name="account_id" defaultValue={searchParams.get('account_id') || ''} className="input min-w-0 w-44" />
               </label>
           </div>
           <details className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">

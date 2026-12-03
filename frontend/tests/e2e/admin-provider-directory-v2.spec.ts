@@ -2076,7 +2076,10 @@ for (const locale of ['en', 'zh'] as const) {
     await expect(generation).toBeChecked();
     await expect(editing).toBeChecked();
     await generation.uncheck();
-    await expect(dialog).toContainText(/changes do not verify|修改不代表已验证/);
+    const modelManagementHelp = dialog.locator('[data-ui="model-management-tab-help"]').getByRole('button');
+    await modelManagementHelp.focus();
+    await expect(page.getByRole('tooltip').filter({ hasText: /changes do not verify|修改不代表已验证/ })).toBeVisible();
+    await modelManagementHelp.press('Tab');
     await expect(fields.getByRole('combobox')).toHaveCount(1);
     await expect(dialog.locator('[data-ui="model-filtered-enable-request"]')).toBeVisible();
     await expect(dialog.locator('[data-ui="model-filtered-enable-request"]')).toBeDisabled();

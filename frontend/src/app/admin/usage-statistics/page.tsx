@@ -14,6 +14,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { normalizeObservationWindow, observationCapability } from '@/features/admin/observability/window';
 import { AdminObservationWindow } from '@/components/admin/AdminObservationWindow';
 import { readSiteDisplay, siteIdentity } from '@/lib/identity-display';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const client = createApiClient({ idempotencyPrefix: 'admin_usage_statistics' });
 type Row = { id: string; runs: number; failed: number; success_rate: number | null; avg_latency_ms: number | null; succeeded_avg_latency_ms?: number | null; failed_avg_latency_ms?: number | null };
@@ -101,10 +102,19 @@ export default function UsageStatisticsPage() {
   const rowName = (id: string) => dimension === 'functions'
     ? <span title={`${c('运行配置编号', 'Runtime profile ID')}: ${id}`}>{functionNames[id] || `${c('其他运行类型', 'Other runtime type')} (${id})`}</span>
     : <div>{siteLabel(id)}<details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">{c('站点编号', 'Site ID')}</summary><code className="select-text break-all">{id}</code></details></div>;
+  const usageIntro = qualityView
+    ? c('查看编辑辅助运行的质量证据', 'Review quality evidence from editorial assistance runs')
+    : c('发现运行趋势、分布和影响范围', 'Discover runtime trends, distribution, and impact');
+  const usageSourceNote = pluginMode
+    ? `${c('数据来源：插件已留存上报事件；下方次数和失败数均为事件数，一次 Cloud 运行可对应多条事件。', 'Source: retained plugin report events. Counts and failures below are events; one Cloud run can produce several events.')}${functionFilter ? ` ${c('此来源仅支持站点与时间范围，运行类型筛选不适用。', 'Only site and time filters apply to this source; the runtime-type filter does not apply.')}` : ''}`
+    : c('数据来源：Cloud 运行记录；任务成功不代表结果被编辑采纳，调用证据完整性请查看运行诊断。', 'Source: Cloud run records. Task success does not establish editor adoption; inspect diagnostics for call-evidence completeness.');
+  const usageSampleLimit = !qualityView && stats?.possibly_truncated
+    ? c('已达到 5000 条上限，趋势和分组仅代表返回样本', '5,000-run cap reached; trends and groups represent the returned sample only')
+    : '';
+  const usageHeaderHint = qualityView ? usageIntro : [usageIntro, usageSourceNote, usageSampleLimit].filter(Boolean).join(' ');
   return <BackofficePageStack spacing="compact">
-    <BackofficePageHeader density="compact" descriptionDisplay="hint" toolbarControls={<AdminObservationWindow />} secondaryAction={<button type="button" className="btn btn-secondary btn-sm" disabled={loading} onClick={() => setRefresh(v => v + 1)}>{c('刷新', 'Refresh')}</button>} title={params.get('view') === 'quality' ? c('编辑质量证据', 'Editorial quality evidence') : c('运行观测', 'Runtime observation')} description={params.get('view') === 'quality' ? c('查看编辑辅助运行的质量证据', 'Review quality evidence from editorial assistance runs') : c('发现运行趋势、分布和影响范围', 'Discover runtime trends, distribution, and impact')} summaryItems={params.get('view') === 'quality' ? [] : metrics.map(item => ({ ...item, size: 'compact' as const }))} scope={qualityView ? undefined : c(`近 ${hours / 24} 天 · ${analysisView === 'chart' ? 'Cloud 运行' : dimension === 'sites' ? '按站点' : dimension === 'functions' ? '按运行类型' : '插件记录'}`, `Last ${hours / 24} days · ${analysisView === 'chart' ? 'Cloud runs' : dimension}`)} freshness={qualityView ? undefined : runtime ? `${c('数据更新于', 'Updated')} ${localTime(runtime.generated_at)} · ${timeZone}` : c('等待运行数据', 'Waiting for runtime data')} />
+    <BackofficePageHeader density="compact" descriptionDisplay="hint" hintDataUi={qualityView ? undefined : 'usage-source-note'} toolbarControls={<AdminObservationWindow />} secondaryAction={<AdminRefreshButton label={c('刷新', 'Refresh')} disabled={loading} onClick={() => setRefresh(v => v + 1)} />} title={qualityView ? c('编辑质量证据', 'Editorial quality evidence') : c('运行观测', 'Runtime observation')} description={usageHeaderHint} summaryItems={qualityView ? [] : metrics.map(item => ({ ...item, size: 'compact' as const }))} scope={qualityView ? undefined : c(`近 ${hours / 24} 天 · ${analysisView === 'chart' ? 'Cloud 运行' : dimension === 'sites' ? '按站点' : dimension === 'functions' ? '按运行类型' : '插件记录'}`, `Last ${hours / 24} days · ${analysisView === 'chart' ? 'Cloud runs' : dimension}`)} freshness={qualityView ? undefined : runtime ? `${c('数据更新于', 'Updated')} ${localTime(runtime.generated_at)} · ${timeZone}` : c('等待运行数据', 'Waiting for runtime data')} />
     {params.get('view') === 'quality' ? <EditorAssistQualityPanel taskKey={params.get('task') || ''} onTaskKeyChange={value => router.push(filterHref('task', value))} onClearSite={() => router.push(filterHref('site', ''))} onRequestStateChange={onQualityState} disclosure={false} siteId={siteFilter} windowHours={hours} refreshSignal={refresh} /> : <>
-    {pluginMode ? <p data-ui="usage-source-note" className="text-xs text-slate-500">{c('数据来源：插件已留存上报事件；下方次数和失败数均为事件数，一次 Cloud 运行可对应多条事件。', 'Source: retained plugin report events. Counts and failures below are events; one Cloud run can produce several events.')}{functionFilter ? ` ${c('此来源仅支持站点与时间范围，运行类型筛选不适用。', 'Only site and time filters apply to this source; the runtime-type filter does not apply.')}` : ''}</p> : <p data-ui="usage-source-note" className="text-xs text-slate-500">{c('数据来源：Cloud 运行记录；任务成功不代表结果被编辑采纳，调用证据完整性请查看运行诊断。', 'Source: Cloud run records. Task success does not establish editor adoption; inspect diagnostics for call-evidence completeness.')}</p>}
     {since && !pluginMode ? <p className="text-xs text-slate-500">{c('复核起点', 'Review since')}: {localTime(since)} · {c('仅统计此后开始的运行。', 'Only runs started after this point are included.')}</p> : null}
     {siteFilter || functionFilter ? <p className="text-sm text-slate-600 dark:text-slate-300">{c('当前范围', 'Current scope')}: {siteFilter ? `${c('站点', 'Site')} ${siteLabel(siteFilter)}` : null}{siteFilter && functionFilter ? ' · ' : null}{functionFilter ? `${c('功能', 'Function')} ${functionFilter}` : null}</p> : null}
     {loading ? <p role="status">{c('正在加载所选时段…', 'Loading selected period…')}</p> : null}
@@ -118,7 +128,6 @@ export default function UsageStatisticsPage() {
     </div>
     </div>
 
-      {stats?.possibly_truncated ? <span className="w-full text-xs font-semibold text-amber-700">{c('已达到 5000 条上限，趋势和分组仅代表返回样本', '5,000-run cap reached; trends and groups represent the returned sample only')}</span> : null}
     {analysisView === 'table' && pluginMode ? <>
       {recordScope === 'test' ? <div data-ui="usage-test-scope" className="flex flex-wrap items-center gap-3 py-2 text-sm"><span className="text-amber-700 dark:text-amber-400">{c('技术验证记录，不代表业务使用。', 'Technical validation records, not business usage.')}</span><Link className="text-blue-700 underline dark:text-blue-400" href={filterHref('records', 'operational')}>{c('返回运行记录', 'Back to activity records')}</Link></div> : null}
       <PluginHistory key={`${hours}:${siteFilter}:${recordScope}:${refresh}`} hours={hours} site={siteFilter} recordScope={recordScope} /></> : null}

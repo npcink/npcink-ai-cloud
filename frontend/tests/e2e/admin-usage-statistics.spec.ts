@@ -89,7 +89,7 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   await expect(events.getByRole('heading', { name: /Plugin events|插件事件/, exact: true })).toBeVisible();
   await expect(events.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('[data-ui=\"backoffice-page-header\"]')).not.toContainText(/Run success rate|运行成功率/);
-  await expect(page.locator('[data-ui=\"usage-source-note\"]')).toContainText(/events|事件/);
+  await expect(page.locator('[data-ui="usage-source-note"] [aria-label]')).toHaveAttribute('aria-label', /events|事件/);
   await expect(events.locator('tbody')).toContainText('2');
   await expect(page.getByRole('heading', { name: /Recent reports|近期上报记录|插件上报事件/ })).toHaveCount(0);
   await expect(page.getByText(/未关联运行表示暂无对应运行证据/)).toBeHidden();
@@ -170,7 +170,7 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   runtimeFail = false;
   truncated = true;
   await page.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
-  await expect(page.getByText(/5,000-run cap reached|已达到 5000 条上限/)).toBeVisible();
+  await expect(page.locator('[data-ui="usage-source-note"] [aria-label]')).toHaveAttribute('aria-label', /5,000-run cap reached|已达到 5000 条上限/);
   await page.screenshot({ path: testInfo.outputPath('chart-truncated.png'), fullPage: true });
   await writeAdminVisualReceipt({ page, testInfo, dataMode: 'mocked', route: '/admin/usage-statistics', pageModel: 'diagnostic', testedStates: ['ready', 'filtered', 'partial_error'], pageTitle: page.getByRole('heading', { name: /Runtime observation|运行观测/, exact: true }), workingSurface: page.locator('[data-ui="usage-statistics-workspace"]'), browserEvidence: evidence, humanAcceptance: 'pending', expectedConsoleErrors: [/503/], routeRuleResults: [
     { id: 'single-primary-action', status: 'not_applicable', evidence: 'read-only filters and navigation' },

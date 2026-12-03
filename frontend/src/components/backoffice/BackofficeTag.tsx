@@ -45,7 +45,7 @@ export function BackofficeTag({
     <span
       data-ui={dataUi}
       className={cn(
-        'inline-flex items-center rounded-full px-2.5 py-1 text-[0.68rem] font-semibold',
+        'inline-flex items-center rounded-full px-2.5 py-1 font-medium text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]',
         backofficeTagToneClassName(tone),
         className
       )}

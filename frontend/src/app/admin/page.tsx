@@ -22,10 +22,12 @@ import {
   BackofficeLayer,
   BackofficePageHeader,
   BackofficePrimaryPanel,
+  BackofficeSectionHeader,
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
 import { AdminWorkspacePage } from '@/components/admin/AdminWorkspace';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const adminOverviewClient = createApiClient({ idempotencyPrefix: 'admin_overview' });
 
@@ -834,33 +836,39 @@ function AdminOverviewContent() {
     <AdminWorkspacePage>
       <BackofficePageHeader
         title={t('admin.home_title', {}, 'Platform state comes first')}
-        secondaryAction={<button type="button" className="btn btn-secondary" disabled={isLoading} onClick={() => void loadOverview()}>{t('common.refresh')}</button>}
+        secondaryAction={<AdminRefreshButton label={t('common.refresh')} disabled={isLoading} onClick={() => void loadOverview()} />}
         primaryAction={(
           <Link href={primaryActionHref} className="btn btn-primary">
             {primaryActionLabel}
           </Link>
         )}
         summaryItems={primaryMetrics.map((item) => ({ ...item, detail: undefined }))}
-        scope={<div className="space-y-2">
-          <p role="status" data-ui="admin-overview-conclusion" className="text-sm text-slate-700 dark:text-slate-200">{platformConclusion}</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <span>{t('admin.hierarchy.readiness_scope')}</span>
-            <span className={cn('inline-flex rounded-full border px-2.5 py-1 font-semibold', readinessClasses)}>
-              {readinessLabel} · {overview.operationalReadiness.generatedAt
-                ? formatDate(overview.operationalReadiness.generatedAt)
-                : overview.generatedAt
-                  ? formatDate(overview.generatedAt)
-                  : t('common.unknown')}
-            </span>
+        scope={(
+          <p role="status" data-ui="admin-overview-conclusion" className="text-sm leading-5 text-slate-700 dark:text-slate-200">{platformConclusion}</p>
+        )}
+        freshness={(
+          <div className="shrink-0 text-right">
+            <div data-ui="admin-overview-readiness" className="space-y-0.5">
+              <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
+                <span>{t('admin.hierarchy.readiness_scope')}</span>
+                <span className={cn('inline-flex rounded-full border px-2.5 py-1 font-semibold', readinessClasses)}>
+                  {readinessLabel} · {overview.operationalReadiness.generatedAt
+                    ? formatDate(overview.operationalReadiness.generatedAt)
+                    : overview.generatedAt
+                      ? formatDate(overview.generatedAt)
+                      : t('common.unknown')}
+                </span>
+              </div>
+              {Object.values(overview.totals).some((value) => value === null) || Object.values(overview.recentUsage).some((value) => value === null) ? <p role="status">{t('admin.overview_metrics_unknown', {}, 'Some metrics are unavailable; — means unknown.')}</p> : null}
+            </div>
           </div>
-          {Object.values(overview.totals).some((value) => value === null) || Object.values(overview.recentUsage).some((value) => value === null) ? <p role="status">{t('admin.overview_metrics_unknown', {}, 'Some metrics are unavailable; — means unknown.')}</p> : null}
-        </div>}
+        )}
       />
       {error ? <BackofficeDiagnosticNotice message={`${t('admin.overview_stale_notice', {}, 'Refresh failed. Showing the previous snapshot.')} ${error}`} retryLabel={t('common.retry')} onRetry={() => void loadOverview()} /> : null}
       <BackofficeSectionPanel className="space-y-4" data-ui="admin-overview-attention">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div>
-            <h2 className="text-xl font-semibold text-gray-950 dark:text-white">
+            <h2 className="font-semibold text-slate-950 dark:text-white text-[length:var(--admin-font-section)]">
               {t('admin.home_actions_title', {}, 'Todo and exceptions')}
             </h2>
           </div>
@@ -880,12 +888,12 @@ function AdminOverviewContent() {
               <div
                 key={`${item.scope}-${item.title}`}
                 data-ui="admin-overview-action"
-                className="flex flex-col gap-3 rounded-xl border border-slate-200/80 bg-white/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/45 md:flex-row md:items-center md:justify-between"
+                className="flex flex-col gap-2 rounded-xl border border-slate-200/80 bg-white/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/45 md:flex-row md:items-center md:gap-x-4"
               >
                 <div className="flex min-w-0 items-start gap-3">
                   <span
                     className={cn(
-                      'mt-0.5 shrink-0 rounded-full border px-2 py-0.5 text-[0.65rem] font-semibold uppercase tracking-[0.16em]',
+                      'admin-meta-label mt-0.5 shrink-0 rounded-full border px-2 py-0.5',
                       operatorSeverityClasses(item.severity)
                     )}
                   >
@@ -896,8 +904,8 @@ function AdminOverviewContent() {
                     <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{item.reason}</p>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center justify-between gap-3 md:justify-end">
-                  <span className="text-lg font-semibold tabular-nums text-slate-950 dark:text-white">{item.value}</span>
+                <div className="flex shrink-0 items-center gap-3">
+                  <span className="font-semibold tabular-nums text-slate-950 dark:text-white text-[length:var(--admin-font-body)]">{item.value}</span>
                   <Link href={item.href} className="btn btn-secondary btn-sm whitespace-nowrap">
                     {item.scope.startsWith('commercial.') ? t('admin.home_open_service_status', {}, 'Open service status') : t('admin.home_action_open', {}, 'Handle')} →
                   </Link>
@@ -912,7 +920,7 @@ function AdminOverviewContent() {
         )}
 
         <div className="flex flex-wrap items-center gap-2 border-t border-slate-200/70 pt-3 dark:border-slate-800/70" data-ui="admin-overview-destinations">
-          <span className="mr-1 text-xs font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+          <span className="admin-meta-label mr-1 text-gray-500 dark:text-gray-400">
             {t('admin.home_quick_destinations_label', {}, 'Go to queue')}
           </span>
           {quickLinks.map((item) => (
@@ -981,28 +989,29 @@ function AdminOverviewContent() {
         </summary>
         <div className="space-y-5 border-t border-slate-200/80 p-4 dark:border-slate-800">
       <BackofficeSectionPanel className="space-y-4">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
-              {t('admin.home_evidence_window_eyebrow', {}, 'Evidence window')}
-            </p>
-            <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
-              {t('admin.home_evidence_window_title', {}, 'Runtime and usage snapshot')}
-            </h2>
-            <p className="mt-1 text-sm leading-6 text-gray-600 dark:text-gray-400">
-              {t(
-                'admin.home_evidence_window_desc',
-                { days: String(overview.recentUsage.windowDays) },
-                `Current ${overview.recentUsage.windowDays}-day overview signals from existing runtime and metering evidence.`
-              )}
-            </p>
-          </div>
-          <span className={cn('rounded-full border px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.18em]', statusClasses)}>
-            {statusLabel}
-          </span>
-        </div>
+        <BackofficeSectionHeader
+          aside={(
+            <span className={cn('rounded-full border px-2.5 py-1 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]', statusClasses)}>
+              {statusLabel}
+            </span>
+          )}
+        >
+          <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+            {t('admin.home_evidence_window_eyebrow', {}, 'Evidence window')}
+          </p>
+          <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+            {t('admin.home_evidence_window_title', {}, 'Runtime and usage snapshot')}
+          </h2>
+          <p className="mt-1 text-sm leading-6 text-gray-600 dark:text-gray-400">
+            {t(
+              'admin.home_evidence_window_desc',
+              { days: String(overview.recentUsage.windowDays) },
+              `Current ${overview.recentUsage.windowDays}-day overview signals from existing runtime and metering evidence.`
+            )}
+          </p>
+        </BackofficeSectionHeader>
         <span id="runtime-attention" />
-        <BackofficeMetricStrip items={evidenceWindowMetrics} columnsClassName="grid-cols-2 md:grid-cols-4" />
+        <BackofficeMetricStrip density="compact" items={evidenceWindowMetrics} columnsClassName="grid-cols-2 md:grid-cols-4" />
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
           {runtimeStatusItems.map((item) => (
             <div key={item.label} className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3 py-2.5 dark:border-slate-800 dark:bg-slate-950/35" title={item.detail}>
@@ -1016,19 +1025,20 @@ function AdminOverviewContent() {
       </BackofficeSectionPanel>
       <div className="grid gap-5 xl:grid-cols-2">
         <BackofficeSectionPanel className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
-                {t('admin.home_section_platform', {}, 'Platform health')}
-              </p>
-              <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
-                {t('admin.home_section_platform_title', {}, 'Is the platform healthy enough to keep operating?')}
-              </h2>
-            </div>
-            <Link href="/admin/accounts" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
-              {t('common.accounts')} →
-            </Link>
-          </div>
+          <BackofficeSectionHeader
+            aside={(
+              <Link href="/admin/accounts" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
+                {t('common.accounts')} →
+              </Link>
+            )}
+          >
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+              {t('admin.home_section_platform', {}, 'Platform health')}
+            </p>
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+              {t('admin.home_section_platform_title', {}, 'Is the platform healthy enough to keep operating?')}
+            </h2>
+          </BackofficeSectionHeader>
           <div className="space-y-3">
             <BackofficeStackCard>
               <p className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -1074,20 +1084,21 @@ function AdminOverviewContent() {
         </BackofficeSectionPanel>
 
         <BackofficeSectionPanel className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
-                {t('admin.home_section_commercial', {}, 'Commercial attention')}
-              </p>
-              <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
-                {t('admin.home_section_commercial_title', {}, 'Which customers need service follow-up next?')}
-              </h2>
-            </div>
-            <Link href="/admin/coverage" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
-              {t('admin.workspace_tab_service_status', {}, 'Service status')} →
-            </Link>
-          </div>
-          <BackofficeMetricStrip items={commercialPanelMetrics} columnsClassName="xl:grid-cols-1" />
+          <BackofficeSectionHeader
+            aside={(
+              <Link href="/admin/coverage" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
+                {t('admin.workspace_tab_service_status', {}, 'Service status')} →
+              </Link>
+            )}
+          >
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+              {t('admin.home_section_commercial', {}, 'Commercial attention')}
+            </p>
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+              {t('admin.home_section_commercial_title', {}, 'Which customers need service follow-up next?')}
+            </h2>
+          </BackofficeSectionHeader>
+          <BackofficeMetricStrip density="compact" items={commercialPanelMetrics} columnsClassName="xl:grid-cols-1" />
           {commercialItemsWithHref.length > 0 ? (
             <div className="space-y-3">
               {commercialItemsWithHref.map((item) => (
@@ -1100,7 +1111,7 @@ function AdminOverviewContent() {
                       <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">{item.reason}</p>
                     </div>
                     <div className="flex flex-col items-end gap-2">
-                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.18em] text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
+                      <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-1 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200">
                         {item.status || t('status.warning')}
                       </span>
                       <Link
@@ -1133,20 +1144,21 @@ function AdminOverviewContent() {
       </div>
 
       <BackofficeSectionPanel className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
-              {t('admin.home_section_runtime', {}, 'Runtime attention')}
-            </p>
-            <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
-              {t('admin.home_section_runtime_title', {}, 'Which runtime signals need follow-up?')}
-            </h2>
-          </div>
-          <Link href="/admin/troubleshooting" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
-            {t('admin.home_secondary_action_runtime', {}, 'Inspect runtime sources')} →
-          </Link>
-        </div>
-        <BackofficeMetricStrip items={runtimeTelemetryMetrics} columnsClassName="md:grid-cols-3" />
+        <BackofficeSectionHeader
+          aside={(
+            <Link href="/admin/troubleshooting" className="text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-300 dark:hover:text-blue-200">
+              {t('admin.home_secondary_action_runtime', {}, 'Inspect runtime sources')} →
+            </Link>
+          )}
+        >
+          <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+            {t('admin.home_section_runtime', {}, 'Runtime attention')}
+          </p>
+          <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+            {t('admin.home_section_runtime_title', {}, 'Which runtime signals need follow-up?')}
+          </h2>
+        </BackofficeSectionHeader>
+        <BackofficeMetricStrip density="compact" items={runtimeTelemetryMetrics} columnsClassName="md:grid-cols-3" />
         {overview.runtimeTelemetry.alerts.length > 0 ? <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.home_diagnostic_scope_note')}</p> : null}
         {overview.runtimeTelemetry.alerts.length > 0 ? (
           <div className="grid gap-3 xl:grid-cols-2">
@@ -1169,7 +1181,7 @@ function AdminOverviewContent() {
                   </div>
                   <span
                     className={cn(
-                      'rounded-full border px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.18em]',
+                      'rounded-full border px-2.5 py-1 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]',
                       alert.severity === 'error'
                         ? 'border-red-200 bg-red-50 text-red-700 dark:border-red-900/50 dark:bg-red-950/20 dark:text-red-200'
                         : 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-200'

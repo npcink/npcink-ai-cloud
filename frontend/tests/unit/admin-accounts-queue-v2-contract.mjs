@@ -31,8 +31,9 @@ assert.match(
   'customer directory must use one compact header and semantic directory table'
 );
 assert.match(directorySource, /const PAGE_SIZE = 10;/, 'directory pages must request exactly ten customers');
-assert.match(directorySource, /BackofficeFilterPill[\s\S]*role="group"[\s\S]*aria-pressed=\{appliedStatus === value\}/, 'status uses the existing mutually exclusive named pills');
-for (const key of ['admin.accounts.all_statuses', 'status.active', 'status.inactive', 'status.suspended']) {
+assert.match(directorySource, /AdminColumnHeaderFilter[\s\S]*account_status_label[\s\S]*updateDirectoryUrl\(\{ status: status \|\| null, offset: null \}\)/, 'status uses a column-header dropdown that keeps URL ownership');
+assert.doesNotMatch(directorySource, /BackofficeFilterPill/, 'customer directory must not keep toolbar status pills');
+for (const key of ['common.all', 'status.active', 'status.inactive', 'status.suspended']) {
   assert.ok(directorySource.includes(`t('${key}'`), `status must reuse ${key}`);
 }
 assert.match(directorySource, /<ListPagination[\s\S]*offset=\{loadedOffset\}[\s\S]*limit=\{PAGE_SIZE\}[\s\S]*total=\{total\}/, 'valid multi-page results must keep the shared pager with successful-result scope');

@@ -4,9 +4,9 @@ import React, { FormEvent, Suspense, useCallback, useEffect, useMemo, useRef, us
 import Link from 'next/link';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { AdminColumnHeaderFilter } from '@/components/admin/AdminColumnHeaderFilter';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
-import { BackofficeFilterPill } from '@/components/backoffice/BackofficeFilterPill';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import {
@@ -39,6 +39,7 @@ import {
   buildAdminQueueReturnTo,
 } from '@/lib/admin-return-context';
 import { formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type IdentityRelationshipState = 'healthy' | 'missing' | 'conflict' | 'access_disabled';
 type AccountSort = 'display_name' | 'created_at';
@@ -382,9 +383,10 @@ function AccountsContent() {
       total={total}
       isLoading={isRefreshing || isRetainingDifferentQuery}
       onOffsetChange={changePage}
+      divider={false}
     />
   ) : hasLoaded ? (
-    <p data-ui="customer-directory-range" className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+    <p data-ui="customer-directory-range" className="px-5 py-4 text-xs text-slate-500 dark:text-slate-400">
       {t('common.pagination_summary', {
         start: visibleAccounts.length ? String(loadedOffset + 1) : '0',
         end: visibleAccounts.length ? String(Math.min(loadedOffset + visibleAccounts.length, total)) : '0',
@@ -396,6 +398,7 @@ function AccountsContent() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={`${t('admin.accounts.list_title', {}, 'Customers')}${hasLoaded ? ` · ${formatInteger(total)}` : ''}`}
         description={t(
           'admin.accounts.directory_boundary',
@@ -417,14 +420,13 @@ function AccountsContent() {
           </button>
         )}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadAccounts(true)}
+          <AdminRefreshButton
+            label={t('common.refresh', {}, 'Refresh')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
             disabled={isRefreshing}
-          >
-            {isRefreshing ? t('common.loading', {}, 'Loading...') : t('common.refresh', {}, 'Refresh')}
-          </button>
+            onClick={() => void loadAccounts(true)}
+          />
         )}
       />
 
@@ -490,14 +492,14 @@ function AccountsContent() {
       <BackofficeSectionPanel className="overflow-hidden p-0">
         <div
           data-ui="customer-directory-toolbar"
-          className="flex flex-col gap-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800"
+          className="flex flex-col gap-3 px-4 py-4"
         >
           <form
             data-ui="customer-directory-search"
             className="flex flex-wrap items-center gap-3"
             onSubmit={applySearch}
           >
-            <label className="min-w-0 basis-full xl:basis-64 xl:flex-1">
+            <label className="min-w-0 basis-full xl:max-w-[60%] xl:basis-64 xl:flex-1">
               <span className="sr-only">{t('common.search', {}, 'Search')}</span>
               <input
                 type="search"
@@ -514,24 +516,6 @@ function AccountsContent() {
             <button type="submit" className="sr-only">
               {t('common.search', {}, 'Search')}
             </button>
-            <div role="group" aria-label={t('common.status', {}, 'Status')} className="flex flex-wrap items-center gap-2">
-              <span className="sr-only">{t('common.status', {}, 'Status')}</span>
-              {[
-                { value: '', label: t('admin.accounts.all_statuses', {}, 'All account states') },
-                { value: 'active', label: t('status.active', {}, 'Active') },
-                { value: 'inactive', label: t('status.inactive', {}, 'Inactive') },
-                { value: 'suspended', label: t('status.suspended', {}, 'Suspended') },
-              ].map(({ value, label }) => (
-                <BackofficeFilterPill
-                  key={value}
-                  active={appliedStatus === value}
-                  aria-pressed={appliedStatus === value}
-                  onClick={() => updateDirectoryUrl({ status: value || null, offset: null })}
-                >
-                  {label}
-                </BackofficeFilterPill>
-              ))}
-            </div>
             <label className="w-full shrink-0 sm:w-48">
               <span className="sr-only">{t('admin.accounts.sort_label', {}, 'Sort')}</span>
               <select
@@ -592,10 +576,11 @@ function AccountsContent() {
           </div>
         ) : null}
 
-        {visibleAccounts.length ? (
+        <>
           <AdminDataTableFrame
             dataUi="customer-directory-table"
             density="compact"
+            framed={false}
             headerVisibility="sr-only"
             title={t('admin.accounts.list_title', {}, 'Customers')}
             resultLabel={t(
@@ -616,10 +601,25 @@ function AccountsContent() {
               <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-950/40 dark:text-slate-400">
                 <tr>
                   <th className="px-4 py-3">{t('common.accounts', {}, 'Customer')}</th>
-                  <th className="w-[30%] px-4 py-3">
+                  <th className="w-56 px-4 py-3">{t('admin.account_id', {}, 'Account ID')}</th>
+                  <th className="w-[22%] px-4 py-3">
                     {t('admin.accounts.login_email_label', {}, 'Login email')}
                   </th>
-                  <th className="w-32 px-4 py-3">{t('admin.accounts.account_status_label', {}, 'Account status')}</th>
+                  <th className="w-28 px-4 py-3">
+                    <AdminColumnHeaderFilter
+                      dataUi="customer-directory-status-filter"
+                      label={t('admin.accounts.account_status_label', {}, 'Account status')}
+                      value={appliedStatus}
+                      defaultValue={''}
+                      options={[
+                        { value: '', label: t('common.all', {}, 'All') },
+                        { value: 'active', label: t('status.active', {}, 'Active') },
+                        { value: 'inactive', label: t('status.inactive', {}, 'Inactive') },
+                        { value: 'suspended', label: t('status.suspended', {}, 'Suspended') },
+                      ]}
+                      onChange={(status) => updateDirectoryUrl({ status: status || null, offset: null })}
+                    />
+                  </th>
                   <th className="w-24 px-4 py-3">{t('common.package', {}, 'Package')}</th>
                   <th className="w-16 px-4 py-3">
                     {t('admin.accounts.sites_label', {}, 'Sites')}
@@ -635,21 +635,27 @@ function AccountsContent() {
                     className="border-t border-slate-200/80 align-middle dark:border-slate-800"
                   >
                     <td className="px-4 py-3">
-                      <Link
-                        href={accountDetailHref(account.account_id)}
-                        title={account.display_name}
-                        className="block truncate font-semibold text-blue-700 hover:underline dark:text-blue-300"
-                      >
-                        {account.display_name}
-                      </Link>
-                      <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                        <BackofficeIdentifier value={account.account_id} className="block text-xs" />
+                      <div className="flex min-w-0 items-center">
+                        <Link
+                          href={accountDetailHref(account.account_id)}
+                          title={account.display_name}
+                          className="block min-w-0 truncate font-semibold text-blue-700 hover:underline dark:text-blue-300"
+                        >
+                          {account.display_name}
+                        </Link>
                       </div>
                       {account.operator_note ? (
                         <p title={account.operator_note} className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400">
                           {account.operator_note}
                         </p>
                       ) : null}
+                    </td>
+                    <td className="px-4 py-3">
+                      <BackofficeIdentifier
+                        reveal="column"
+                        label={t('admin.account_id', {}, 'Account ID')}
+                        value={account.account_id}
+                      />
                     </td>
                     <td className="px-4 py-3">
                       <p title={account.primary_identity?.email} className="truncate font-medium text-slate-900 dark:text-slate-100">
@@ -699,8 +705,7 @@ function AccountsContent() {
               </tbody>
             </table>
           </AdminDataTableFrame>
-        ) : (
-          <>
+          {!visibleAccounts.length ? (
             <BackofficeEmptyState
               className="m-5 md:m-6"
               title={total > 0
@@ -727,9 +732,8 @@ function AccountsContent() {
                 </button>
               ) : null}
             />
-            {directoryPagination}
-          </>
-        )}
+          ) : null}
+        </>
       </BackofficeSectionPanel>
 
       {loadedAt ? (

@@ -15,6 +15,7 @@ import {
   useRole,
 } from '@floating-ui/react';
 import { useRef, useState } from 'react';
+import { AdminIcon } from '@/components/admin/AdminIcon';
 
 export type AdminActionMenuItem = {
   key: string;
@@ -99,7 +100,7 @@ export function AdminActionMenu({
         disabled={disabled}
         {...getReferenceProps()}
       >
-        <span aria-hidden="true">⋯</span>
+        <AdminIcon name="more" size={16} />
       </button>
       {open ? (
         <FloatingPortal>

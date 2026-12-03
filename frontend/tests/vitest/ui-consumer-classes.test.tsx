@@ -97,13 +97,14 @@ describe('real UI consumers retain density and state classes', () => {
     ['active', 'bg-emerald-100', 'dark:bg-emerald-950/30'],
     ['pending', 'bg-amber-100', 'dark:bg-amber-950/30'],
     ['failed', 'bg-rose-100', 'dark:bg-rose-950/30'],
-  ])('retains the %s status capsule with a dark tone', (status, light, dark) => {
+  ])('retains the %s status capsule with theme colors and admin meta typography', (status, light, dark) => {
     const { classes, html } = rendered(<BackofficeStatusBadge status={status} label={status} />);
     expect(classes.has(light)).toBe(true);
     expect(classes.has(dark)).toBe(true);
     expect(classes.has('rounded-full')).toBe(true);
     expect(classes.has('px-2.5')).toBe(true);
-    expect(classes.has('text-xs')).toBe(true);
+    expect(classes.has('text-[length:var(--admin-font-meta)]')).toBe(true);
+    expect(classes.has('leading-[var(--admin-font-meta-leading)]')).toBe(true);
     expect(html).toContain(`>${status}</span>`);
   });
 });

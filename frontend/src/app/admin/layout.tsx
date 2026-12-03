@@ -386,7 +386,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
         <div key={group.groupKey} className={cn('space-y-1.5', collapsed && 'space-y-1')}>
           {group.headerless ? null : (
             <div className={cn(variant === 'desktop' ? 'px-2' : '', collapsed && 'sr-only')}>
-              <p className="text-[0.66rem] font-bold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+              <p className="font-medium normal-case tracking-normal text-slate-500 dark:text-slate-400 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]">
                 {t(group.groupKey, {}, group.fallback)}
               </p>
               {variant === 'desktop' ? (
@@ -460,7 +460,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
                 </svg>
               </span>
               <span className="flex flex-col leading-none">
-                <span className="text-[0.68rem] font-bold uppercase tracking-[0.3em] text-blue-600 dark:text-blue-300">
+                <span className="font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-600 dark:text-slate-300">
                   Npcink AI
                 </span>
                 <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -497,13 +497,13 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
       >
         <div className={cn('flex h-11 items-center gap-2', sidebarCollapsed ? 'justify-center' : 'justify-between')}>
           <Link href="/admin" className={cn('flex min-w-0 items-center gap-3', sidebarCollapsed && 'justify-center')}>
-            <span className="brand-mark h-9 w-9 shrink-0" aria-hidden="true">
+            <span className="brand-mark h-8 w-8 shrink-0" aria-hidden="true">
               <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none">
                 <path d="M6 15.25 12.2 4l.6 6.55H18l-6.2 9.45-.5-6.2H6Z" fill="currentColor" />
               </svg>
             </span>
             <span className={cn('min-w-0 flex flex-col leading-none', sidebarCollapsed && 'sr-only')}>
-              <span className="truncate text-[0.66rem] font-bold uppercase tracking-[0.24em] text-blue-600 dark:text-blue-300">
+              <span className="truncate font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-600 dark:text-slate-300">
                 Npcink AI
               </span>
               <span className="mt-1 truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
@@ -531,7 +531,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
                 </svg>
               </span>
               <span className="flex flex-col leading-none">
-                <span className="text-[0.68rem] font-bold uppercase tracking-[0.3em] text-blue-600 dark:text-blue-300">
+                <span className="font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-600 dark:text-slate-300">
                   Npcink AI
                 </span>
                 <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">

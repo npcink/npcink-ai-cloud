@@ -330,8 +330,11 @@ test('runtime read failure leaves directory counts unknown', async ({ page }) =>
     await route.fulfill({ status: 503, json: { status: 'error', error_code: 'runtime.unavailable', message: 'unavailable', data: {}, meta: {} } });
   });
   await page.goto('/admin/runtime-profiles');
-  await expect(page.getByRole('alert')).toBeVisible();
-  await expect(page.locator('main')).not.toContainText(/Configured\s*0|已配置\s*0/);
+  const workspace = page.getByRole('main');
+  const loadError = workspace.getByRole('alert').filter({ hasText: /Failed to load hosted runtime profiles|加载托管运行配置失败/i });
+  await expect(loadError).toBeVisible();
+  await expect(loadError.getByRole('button', { name: /^Retry$|^重试$/i })).toBeVisible();
+  await expect(workspace).not.toContainText(/Configured\s*0|已配置\s*0/);
 });
 
 test('runtime save locks all candidate edits until the submitted profile is confirmed', async ({ page }) => {
@@ -1467,13 +1470,17 @@ test('runtime secondary entries preserve context and the media draft across PC p
   await page.goto('/admin/runtime-profiles');
   const media = page.locator('[data-ui="media-recognition-policy"]');
   const configure = media.getByRole('button', { name: /^Configure$|^配置$/ });
+  const title = media.getByText(/^(Site media recognition|站内媒体识别)$/);
   for (const width of [1440, 1056, 900, 1912]) {
     await page.setViewportSize({ width, height: 1050 });
     await expect(media).toContainText('01:00-06:00');
     await expect(media).toContainText('Asia/Shanghai');
     await expect(media).not.toContainText('text-model-v1');
-    const [valuesBox, configureBox] = await Promise.all([media.locator('dl').boundingBox(), configure.boundingBox()]);
-    expect(Math.abs(valuesBox!.y + valuesBox!.height / 2 - configureBox!.y - configureBox!.height / 2)).toBeLessThan(2);
+    await expect(configure).toBeVisible();
+    const [valuesBox, configureBox, titleBox] = await Promise.all([media.locator('dl').boundingBox(), configure.boundingBox(), title.boundingBox()]);
+    expect(Math.abs(titleBox!.y + titleBox!.height / 2 - configureBox!.y - configureBox!.height / 2)).toBeLessThan(2);
+    expect(configureBox!.x).toBeGreaterThan(titleBox!.x + titleBox!.width);
+    expect(valuesBox!.y).toBeGreaterThanOrEqual(configureBox!.y + configureBox!.height);
 
     await expect(media).toContainText(/100 images\/day|100 张\/日/);
     await expect(page.locator('main details')).toHaveCount(0);

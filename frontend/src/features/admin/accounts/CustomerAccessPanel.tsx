@@ -4,8 +4,9 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { AdminMutationReceipt, type AdminMutationReceiptPayload } from '@/components/admin/AdminMutationReceipt';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
-import { BackofficeSectionPanel } from '@/components/backoffice/BackofficeScaffold';
+import { BackofficeSectionHeader, BackofficeSectionPanel } from '@/components/backoffice/BackofficeScaffold';
 import { LoadingFallback } from '@/components/ui/LoadingFallback';
 import { useToast } from '@/components/ui/Toast';
 import { useLocale } from '@/contexts/LocaleContext';
@@ -172,27 +173,28 @@ export function CustomerAccessPanel({
   return (
     <div id="customer-access" className="space-y-5">
       <BackofficeSectionPanel className="space-y-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-              {t('admin.account_detail.access_eyebrow', {}, 'Customer access')}
-            </p>
-            <h2 className="mt-2 text-xl font-semibold text-slate-950 dark:text-white">
-              {t('admin.account_detail.access_title', {}, 'Login identity and access')}
-            </h2>
-            <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-              {t(
-                'admin.account_detail.access_desc',
-                {},
-                'Inspect the owner login identity, review its audit trail, and perform customer-specific access actions.'
-              )}
-            </p>
-          </div>
-          <BackofficeStatusBadge
-            status={relationshipState === 'healthy' ? 'active' : 'warning'}
-            label={relationshipLabel}
-          />
-        </div>
+        <BackofficeSectionHeader
+          aside={(
+            <BackofficeStatusBadge
+              status={relationshipState === 'healthy' ? 'active' : 'warning'}
+              label={relationshipLabel}
+            />
+          )}
+        >
+          <p className="admin-section-kicker text-slate-500 dark:text-slate-400">
+            {t('admin.account_detail.access_eyebrow', {}, 'Customer access')}
+          </p>
+          <h2 className="admin-section-title mt-2 text-slate-950 dark:text-white">
+            {t('admin.account_detail.access_title', {}, 'Login identity and access')}
+          </h2>
+          <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
+            {t(
+              'admin.account_detail.access_desc',
+              {},
+              'Inspect the owner login identity, review its audit trail, and perform customer-specific access actions.'
+            )}
+          </p>
+        </BackofficeSectionHeader>
 
         {identity ? (
           <>
@@ -289,10 +291,14 @@ export function CustomerAccessPanel({
               <li>{t('admin.customer_ops.access_step_repair', {}, 'Have the authorized maintainer reconcile the existing identity and owner membership. This page cannot bind or restore an owner; do not create a replacement customer.')}</li>
               <li>{t('admin.customer_ops.access_step_verify', {}, 'Refresh this record, confirm an active owner, then have the customer verify Portal login. Return to Service status to recheck the issue.')}</li>
             </ol>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" className="btn btn-secondary" disabled={isRechecking} onClick={() => void recheckAccess()}>
-                {isRechecking ? t('common.loading') : t('admin.customer_ops.recheck_access', {}, 'Refresh access evidence')}
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <AdminRefreshButton
+                label={t('admin.customer_ops.recheck_access', {}, 'Refresh access evidence')}
+                loadingLabel={t('common.loading')}
+                loading={isRechecking}
+                disabled={isRechecking}
+                onClick={() => void recheckAccess()}
+              />
               <Link href="/admin/coverage" className="btn btn-secondary">{t('admin.customer_ops.recheck_service', {}, 'Recheck Service status')}</Link>
             </div>
             {recheckError ? <p role="alert" className="text-sm text-red-700">{recheckError}</p> : null}

@@ -2,7 +2,6 @@
 
 import React, { FormEvent, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { shortIdentity } from '@/lib/identity-display';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
 import { readSubscriptionQueue, subscriptionSnapshotCost, SubscriptionEvidenceError, type SubscriptionQueueItem } from '@/features/admin/subscriptions/evidence';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -32,6 +31,7 @@ import {
 } from '@/lib/admin-return-context';
 import { useAdminQueueKeyboard } from '@/features/admin/useAdminQueueKeyboard';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 interface Subscription {
   subscription_id: string;
@@ -475,6 +475,7 @@ function SubscriptionsContent() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={`${t('admin.coverage_workspace_subscriptions_title', {}, 'Subscription operations')}${hasLoaded ? ` · ${formatInteger(total)}` : ''}`}
         description={t(
           'admin.subscriptions.workspace_desc',
@@ -482,28 +483,25 @@ function SubscriptionsContent() {
           'Review the current filtered subscription register by service risk, then open one bounded detail surface for evidence and follow-up.'
         )}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadSubscriptions(true)}
+          <AdminRefreshButton
+            label={t('admin.subscriptions.refresh_action', {}, 'Refresh subscriptions')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
             disabled={isRefreshing}
-          >
-            {isRefreshing
-              ? t('common.loading', {}, 'Loading...')
-              : t('admin.subscriptions.refresh_action', {}, 'Refresh subscriptions')}
-          </button>
+            onClick={() => void loadSubscriptions(true)}
+          />
         )}
         summaryItems={[
-          {
+          ...(summary.critical > 0 ? [{
             label: t('admin.subscriptions.summary_critical_metric', {}, 'Critical'),
             value: formatInteger(summary.critical),
-            toneClassName: summary.critical > 0 ? 'text-rose-600 dark:text-rose-300' : undefined,
-          },
-          {
+            toneClassName: 'text-rose-600 dark:text-rose-300',
+          }] : []),
+          ...(summary.warning > 0 ? [{
             label: t('admin.subscriptions.summary_warning_metric', {}, 'Warning'),
             value: formatInteger(summary.warning),
-            toneClassName: summary.warning > 0 ? 'text-amber-600 dark:text-amber-300' : undefined,
-          },
+            toneClassName: 'text-amber-600 dark:text-amber-300',
+          }] : []),
         ]}
       />
 
@@ -769,7 +767,14 @@ function SubscriptionsContent() {
                           className="normal-case tracking-normal whitespace-nowrap"
                         />
                       </div>
-                      <p className="mt-1 break-all text-xs text-slate-500">{t('admin.account_id')}: {shortIdentity(subscription.account_id)}</p>
+                      <p className="mt-1 flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                        <span>{t('admin.account_id', {}, 'Account ID')}</span>
+                        <BackofficeIdentifier
+                          reveal="column"
+                          label={t('admin.account_id', {}, 'Account ID')}
+                          value={subscription.account_id}
+                        />
+                      </p>
                       <p className="mt-2 text-sm font-medium text-slate-700 dark:text-slate-200">{packageLabel}</p>
                     </div>
 
@@ -867,9 +872,10 @@ function SubscriptionsContent() {
               total={total}
               isLoading={isRefreshing || isRetainingDifferentQuery}
               onOffsetChange={changePage}
+              divider={false}
             />
           ) : hasLoaded ? (
-            <p data-ui="subscription-queue-range" className="border-t border-slate-200 px-5 py-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <p data-ui="subscription-queue-range" className="px-5 py-4 text-xs text-slate-500 dark:text-slate-400">
               {t('common.pagination_summary', {
                 start: queuedSubscriptions.length ? String(loadedOffset + 1) : '0',
                 end: queuedSubscriptions.length ? String(Math.min(loadedOffset + queuedSubscriptions.length, total)) : '0',
@@ -887,9 +893,24 @@ function SubscriptionsContent() {
           closeLabel={t('common.close', {}, 'Close')}
           onClose={() => updateQueueUrl({ focus: null })}
           headerAccessory={selectedSubscription ? (
-            <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(selectedSubscription.operator_risk.level))}>
-              {t(`admin.subscriptions.risk_${selectedSubscription.operator_risk.level}`, undefined, selectedSubscription.operator_risk.level)}
-            </span>
+            <>
+              <span data-ui="subscription-inspector-boundary-hint">
+                <AdminHelpTip label={t(
+                  'admin.subscriptions.inspector_boundary',
+                  {},
+                  'This inspector opens existing subscription, customer, and site evidence only. It does not create checkout, payment, entitlement, or WordPress write controls.'
+                )}>
+                  {t(
+                    'admin.subscriptions.inspector_boundary',
+                    {},
+                    'This inspector opens existing subscription, customer, and site evidence only. It does not create checkout, payment, entitlement, or WordPress write controls.'
+                  )}
+                </AdminHelpTip>
+              </span>
+              <span className={cn('inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold', riskToneClassName(selectedSubscription.operator_risk.level))}>
+                {t(`admin.subscriptions.risk_${selectedSubscription.operator_risk.level}`, undefined, selectedSubscription.operator_risk.level)}
+              </span>
+            </>
           ) : null}
           footer={selectedSubscription ? (
             <div className="flex items-center justify-between gap-3">
@@ -985,13 +1006,6 @@ function SubscriptionsContent() {
                   </details>
                 ) : null}
 
-                <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-                  {t(
-                    'admin.subscriptions.inspector_boundary',
-                    {},
-                    'This inspector opens existing subscription, customer, and site evidence only. It does not create checkout, payment, entitlement, or WordPress write controls.'
-                  )}
-                </p>
               </div>
           ) : null}
         </AdminInspectorDrawer>

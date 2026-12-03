@@ -49,6 +49,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const runtimeTelemetryClient = createApiClient({ idempotencyPrefix: 'runtime_telemetry' });
 
@@ -207,6 +208,19 @@ export default function AdminTroubleshootingPage() {
   const openDetail = (kind: 'record' | 'guide' | 'error', runId?: string) => setDetail({ key: evidenceContext, kind, runId });
   const firstFailure = failures[0];
   const failureReasonKey = firstFailure && ['output_schema_invalid', 'invalid_request', 'timeout'].includes(firstFailure.reason) ? firstFailure.reason : 'unknown';
+  const issueHeaderHint = selectedIssue
+    ? selectedIssue.code === 'hosted_model.provider_errors'
+      ? `${issueEvidenceGuidance(selectedIssue, t)} ${t('admin.troubleshooting.failure_recovery_unverified')}`
+      : issueEvidenceGuidance(selectedIssue, t)
+    : '';
+  const investigationLimitsHint = selectedIssue && (selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs')
+    ? t('admin.troubleshooting.verify_evidence_limits')
+    : t('admin.troubleshooting.verify_limits_combined');
+  const showInvestigationLimitsHint = !error && !refreshing;
+  const investigationHintText = [
+    showInvestigationLimitsHint ? investigationLimitsHint : null,
+    firstFailure ? t('admin.troubleshooting.sample_action_scope') : null,
+  ].filter(Boolean).join(' ');
   // The quality view owns site/window scope, but cannot filter by function.
   const qualityHref = scopedHref('/admin/usage-statistics?view=quality');
 
@@ -279,9 +293,13 @@ export default function AdminTroubleshootingPage() {
         toolbarControls={<AdminObservationWindow defaultHours={336} />}
         secondaryAction={<div className="flex items-center gap-3">
           <Link className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300" href={usageStatisticsHref}>{t('admin.troubleshooting.back_to_usage', {}, 'Usage statistics')}</Link>
-          <button className="btn btn-secondary btn-sm h-[var(--admin-compact-control-height)] min-h-0 py-1" disabled={refreshInProgress} onClick={() => { setRefreshSignal((current) => current + 1); }}>
-            {refreshInProgress ? t('admin.troubleshooting.refreshing', {}, 'Refreshing...') : t('admin.troubleshooting.refresh', {}, 'Refresh')}
-          </button>
+          <AdminRefreshButton
+            label={t('admin.troubleshooting.refresh', {}, 'Refresh')}
+            loadingLabel={t('admin.troubleshooting.refreshing', {}, 'Refreshing...')}
+            loading={refreshInProgress}
+            disabled={refreshInProgress}
+            onClick={() => { setRefreshSignal((current) => current + 1); }}
+          />
         </div>}
       />
 
@@ -293,32 +311,48 @@ export default function AdminTroubleshootingPage() {
         <button className="btn btn-secondary btn-sm mt-2" onClick={() => setRefreshSignal(value => value + 1)}>{t('common.retry')}</button>
       </div> : null}
       {data ? (
-        <section data-ui="runtime-period-assessment" className="grid items-start gap-x-8 gap-y-3 border-b border-slate-200 pb-3 dark:border-slate-800 min-[1280px]:grid-cols-[minmax(0,1fr)_minmax(24rem,0.85fr)]">
+        <section data-ui="runtime-period-assessment" className="flex flex-wrap items-start gap-x-4 gap-y-2 border-b border-slate-200 pb-3 dark:border-slate-800">
           <div className="min-w-0 space-y-1.5">
             <div data-ui="runtime-diagnostic-conclusion" className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-medium text-slate-500">{t('admin.hierarchy.period_conclusion')}</span>
               <BackofficeStatusBadge label={conclusionLabel} status={statusTone(conclusionStatus)} />
               {!issues.length ? <span className="text-xs text-slate-500">{conclusionSummary}</span> : null}
+              {!since ? <span data-ui="runtime-history-caveat-hint"><AdminHelpTip label={t('admin.troubleshooting.history_not_recovery')}>{t('admin.troubleshooting.history_not_recovery')}</AdminHelpTip></span> : null}
             </div>
             <div data-ui="runtime-recovery-review" className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs leading-5 text-slate-500">
-              <span>{since ? t('admin.troubleshooting.review_since', { time: formatDate(since) }) : t('admin.troubleshooting.history_not_recovery')}</span>
+              {since ? <span>{t('admin.troubleshooting.review_since', { time: formatDate(since) })}</span> : null}
               <button type="button" className="shrink-0 text-blue-700 underline dark:text-blue-300" disabled={!data || refreshInProgress || Boolean(error)} onClick={() => updateUrl({ since: data?.generatedAt || null })}>{t('admin.troubleshooting.start_review')}</button>
+              <span data-ui="runtime-recovery-howto-hint"><AdminHelpTip label={selectedIssue ? issueVerification(selectedIssue, t) : t('admin.troubleshooting.verify_outcome')}>{selectedIssue ? issueVerification(selectedIssue, t) : t('admin.troubleshooting.verify_outcome')}</AdminHelpTip></span>
               {since ? <button type="button" className="text-blue-700 underline dark:text-blue-300" onClick={() => updateUrl({ since: null })}>{t('admin.troubleshooting.clear_review')}</button> : null}
             </div>
             {data.sampleLimited ? <p role="status" className="text-xs text-amber-700 dark:text-amber-300">{t('admin.troubleshooting.sample_limited')}</p> : null}
             {data.totals.providerEvidencePendingRuns ? <p className="text-xs text-slate-500">{t('admin.troubleshooting.pending_evidence_note', { count: String(data.totals.providerEvidencePendingRuns) })}</p> : null}
             {since ? <p role="status" className="text-xs text-slate-500">{t('admin.troubleshooting.review_scope_note')}</p> : null}
           </div>
-          <div data-ui="runtime-diagnostic-summary" className="min-w-0 text-xs">
-            <dl data-ui="runtime-diagnostic-metrics" className="grid grid-cols-[minmax(4rem,0.65fr)_repeat(2,minmax(0,1fr))] items-start gap-x-4 gap-y-2">
-              <div className="space-y-1"><dt className="text-slate-500 dark:text-slate-400">{t('admin.troubleshooting.runs')}</dt><dd><Link href={usageStatisticsHref} className="text-base font-semibold text-slate-900 dark:text-white">{formatNumber(data.totals.runs)}</Link></dd></div>
+          <div data-ui="runtime-diagnostic-summary" className="min-w-0">
+            <dl
+              data-ui="runtime-diagnostic-metrics"
+              className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]"
+            >
+              <div className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                <dt className="text-slate-500 dark:text-slate-400">{t('admin.troubleshooting.runs')}</dt>
+                <dd>
+                  <Link href={usageStatisticsHref} className="font-semibold tabular-nums text-slate-900 hover:underline dark:text-white">{formatNumber(data.totals.runs)}</Link>
+                </dd>
+              </div>
               {[
                 { key: 'provider_coverage', label: t('admin.troubleshooting.provider_coverage'), value: data.totals.providerCallRunCoverageRate, required: data.totals.providerEvidenceRequiredRuns },
                 { key: 'metering_coverage', label: t('admin.troubleshooting.metering_coverage'), value: data.totals.meteredRunCoverageRate, required: data.totals.aiEvidenceRequiredRuns },
-              ].map((metric) => <div key={metric.key} data-ui="runtime-data-integrity" className="min-w-0 space-y-1">
-                <dt className="inline-flex items-center text-slate-500 dark:text-slate-400">{metric.label}<AdminHelpTip label={metric.label}>{t('admin.troubleshooting.integrity_note')}</AdminHelpTip></dt>
-                <dd className="space-y-0.5"><Link href={usageStatisticsHref} className={`font-semibold hover:underline ${metric.value < 1 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-900 dark:text-white'}`}>{metric.required == null || metric.required === 0 ? '\u2014' : formatRate(metric.value)}</Link><span className="block text-xs text-slate-500">{metric.required == null ? t('admin.troubleshooting.denominator_unknown') : t('admin.troubleshooting.required_runs', { count: formatNumber(metric.required) })}</span></dd>
-              </div>)}
+              ].map((metric) => (
+                <div key={metric.key} data-ui="runtime-data-integrity" className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                  <span aria-hidden="true" className="text-slate-300 dark:text-slate-600">·</span>
+                  <dt className="inline-flex items-center text-slate-500 dark:text-slate-400">{metric.label}<AdminHelpTip label={metric.label}>{t('admin.troubleshooting.integrity_note')}</AdminHelpTip></dt>
+                  <dd className="inline-flex flex-wrap items-baseline gap-x-1.5">
+                    <Link href={usageStatisticsHref} className={`font-semibold tabular-nums hover:underline ${metric.value < 1 ? 'text-amber-700 dark:text-amber-300' : 'text-slate-900 dark:text-white'}`}>{metric.required == null || metric.required === 0 ? '—' : formatRate(metric.value)}</Link>
+                    <span className="text-slate-500">{metric.required == null ? t('admin.troubleshooting.denominator_unknown') : t('admin.troubleshooting.required_runs', { count: formatNumber(metric.required) })}</span>
+                  </dd>
+                </div>
+              ))}
             </dl>
           </div>
         </section>
@@ -356,11 +390,14 @@ export default function AdminTroubleshootingPage() {
                     const selected = selectedIssue?.code === issue.code;
                     return <button key={issue.code} type="button" data-ui="runtime-diagnostic-issue"
                       aria-pressed={selected} aria-controls={selectedIssue ? 'runtime-diagnostic-inspector' : undefined}
-                      className={`block w-full cursor-pointer border-l-2 px-3 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/25' : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-900/60'}`}
+                      className={`block w-full cursor-pointer border-l-2 px-3 py-2 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-blue-500 ${selected ? 'border-blue-500 bg-blue-50/60 dark:border-blue-400 dark:bg-blue-950/25' : 'border-transparent hover:bg-slate-50 dark:hover:bg-slate-900/60'}`}
                       onClick={() => updateUrl({ focus: issue.code, panel: null, evidence: null })}>
-                      <span className="flex items-start gap-2"><span className="min-w-0 flex-1 text-sm font-semibold">{issueTitle(issue, t)}</span><BackofficeStatusBadge label={severityLabel(issue.severity, t)} status={statusTone(issue.severity)} /></span>
-                      <span className="mt-1 block text-sm font-semibold">{issueCount(issue, t)}</span>
-                      <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">{scopeLabel(issue.capabilities, t)}</span>
+                      <span className="flex items-center gap-2">
+                        <span className="min-w-0 flex-1 truncate text-sm font-semibold" data-ui="runtime-diagnostic-issue-title">{issueTitle(issue, t)}</span>
+                        <span className="shrink-0 text-sm font-semibold tabular-nums" data-ui="runtime-diagnostic-issue-count">{issueCount(issue, t)}</span>
+                        <BackofficeStatusBadge label={severityLabel(issue.severity, t)} status={statusTone(issue.severity)} />
+                      </span>
+                      <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400" data-ui="runtime-diagnostic-issue-meta">{scopeLabel(issue.capabilities, t)}</span>
                     </button>;
                   })}
                 </div> : <BackofficeEmptyState className="m-4"
@@ -376,8 +413,7 @@ export default function AdminTroubleshootingPage() {
             </section> : null}
             {selectedIssue ? <section id="runtime-diagnostic-inspector" key={selectedIssue.code} data-ui="runtime-diagnostic-inspector" aria-label={issueTitle(selectedIssue, t)} className="admin-compact-surface min-w-0 border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
               <div data-ui="runtime-inspector-header" className="flex min-h-[var(--admin-compact-row-height)] items-center gap-3 px-3 py-1.5">
-                <h2 className="flex min-w-0 items-center text-sm font-semibold">{issueTitle(selectedIssue, t)}<AdminHelpTip label={t('admin.troubleshooting.issue_meaning')}>{issueEvidenceGuidance(selectedIssue, t)}</AdminHelpTip></h2>
-                {selectedIssue.code === 'hosted_model.provider_errors' ? <span data-ui="provider-recovery-status" className="shrink-0 text-xs text-amber-700 dark:text-amber-300">{t('admin.troubleshooting.recovery_pending')}</span> : <span className="text-xs text-slate-500">{t(selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? 'admin.troubleshooting.evidence_gap' : 'admin.troubleshooting.recorded_error')}</span>}
+                <h2 className="flex min-w-0 items-center text-sm font-semibold">{issueTitle(selectedIssue, t)}{selectedIssue.code === 'hosted_model.provider_errors' ? <span data-ui="provider-recovery-status"><AdminHelpTip label={issueHeaderHint}>{issueHeaderHint}</AdminHelpTip></span> : <AdminHelpTip label={t('admin.troubleshooting.issue_meaning')}>{issueEvidenceGuidance(selectedIssue, t)}</AdminHelpTip>}</h2>
               </div>
               <p data-ui="runtime-issue-impact" className="max-w-[100ch] px-3 pb-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{error ? t('admin.troubleshooting.stale_handling') : issueImpact(selectedIssue, t)}</p>
               <div role="tablist" aria-label={t('admin.troubleshooting.issue_views')} className="mx-3 flex gap-4 border-b border-slate-200 dark:border-slate-800">
@@ -393,15 +429,11 @@ export default function AdminTroubleshootingPage() {
               </div>
               <section id="diagnostic-panel-overview" role="tabpanel" aria-labelledby="diagnostic-tab-overview" hidden={activePanel !== 'overview'} className="p-3">
                 <div data-ui="runtime-diagnostic-overview-grid">
-              <AdminActionGuidance dataUi="runtime-investigation-actions" className="border-b border-slate-200 pb-3 dark:border-slate-800"
+              <div data-ui="runtime-investigation-cluster" className="min-w-0">
+              <AdminActionGuidance dataUi="runtime-investigation-actions" className="max-[1279px]:border-b max-[1279px]:border-slate-200 max-[1279px]:pb-3 max-[1279px]:dark:border-slate-800"
                 title={firstFailure ? `${t('admin.troubleshooting.latest_failure')}: ${t(`admin.troubleshooting.failure_reason_${failureReasonKey}`)}` : t('admin.troubleshooting.next_action')}
-                limitation={firstFailure ? t('admin.troubleshooting.sample_action_scope') : undefined}
                 nextStep={firstFailure ? providerFailureAction(firstFailure.reason, t) : selectedIssue.code === 'hosted_model.provider_errors' ? t('admin.troubleshooting.action_check_provider_health') : issueAction(selectedIssue, t)}
-                verification={!error && !refreshing ? <div data-ui="runtime-verification-guidance" className="space-y-1 pt-1">
-                  <p><span className="font-semibold">{t('admin.troubleshooting.verify_title')}: </span>{issueVerification(selectedIssue, t)}</p>
-                  <p data-ui="runtime-recovery-limits" className="text-slate-500 dark:text-slate-400">{t(selectedIssue.code === 'hosted_model.provider_call_gap' || selectedIssue.code === 'hosted_model.unmetered_runs' ? 'admin.troubleshooting.verify_evidence_limits' : 'admin.troubleshooting.verify_outcome_limits')}</p>
-                  {selectedIssue.code !== 'hosted_model.provider_call_gap' && selectedIssue.code !== 'hosted_model.unmetered_runs' ? <p className="text-slate-500 dark:text-slate-400">{t('admin.troubleshooting.verify_wordpress')}</p> : null}
-                </div> : undefined}
+                titleHint={investigationHintText ? <span data-ui={showInvestigationLimitsHint ? 'runtime-verification-guidance' : undefined}><span data-ui={showInvestigationLimitsHint ? 'runtime-recovery-limits' : undefined}><span data-ui={firstFailure ? 'runtime-sample-action-scope' : undefined}><AdminHelpTip label={investigationHintText}>{investigationHintText}</AdminHelpTip></span></span></span> : undefined}
                 actions={<>
 
                   {selectedIssue.code === 'hosted_model.unmetered_runs' ? <Link href={usageStatisticsHref} className="btn btn-primary btn-sm">{t('admin.troubleshooting.view_metering')}</Link>
@@ -420,6 +452,7 @@ export default function AdminTroubleshootingPage() {
                 </>}
               />
               {selectedIssue.code === 'hosted_model.provider_errors' && !failures.length ? <p className="text-xs text-slate-500">{t('admin.troubleshooting.failures_unavailable')}</p> : null}
+              </div>
                 <section data-ui="runtime-inspector-summary" className="min-w-0 space-y-2">
                 <section data-ui="runtime-issue-evidence" className="space-y-2">
                   <h3 className="text-sm font-semibold">{t('admin.troubleshooting.open_evidence')}</h3>

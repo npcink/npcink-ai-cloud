@@ -97,10 +97,10 @@ export function CloudWorkflowMetadataPanel({
     <BackofficeSectionPanel className={`space-y-5 ${className || ''}`}>
       <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
         <div>
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
+          <p className="admin-section-kicker text-slate-500 dark:text-slate-400">
             {t('workflow_metadata.label', {}, 'Workflow metadata')}
           </p>
-          <h2 className="mt-2 text-xl font-semibold text-slate-950 dark:text-white">
+          <h2 className="admin-section-title mt-2 text-slate-950 dark:text-white">
             {translateWorkflowField(t, metadata.workflowId, 'title', metadata.title || metadata.workflowId)}
           </h2>
           {metadata.summary ? (
@@ -183,7 +183,7 @@ function MetadataCard({
 }) {
   return (
     <BackofficeStackCard className={className}>
-      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+      <p className="admin-meta-label text-slate-500 dark:text-slate-400">
         {label}
       </p>
       <p className="mt-1 text-sm font-semibold text-slate-800 dark:text-slate-100">
@@ -204,7 +204,7 @@ function MetadataList({
 }) {
   return (
     <BackofficeStackCard>
-      <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-500 dark:text-slate-400">
+      <p className="admin-section-kicker text-slate-500 dark:text-slate-400">
         {title}
       </p>
       <div className="mt-3 space-y-2">

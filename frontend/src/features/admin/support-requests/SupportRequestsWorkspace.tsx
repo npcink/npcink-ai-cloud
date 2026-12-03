@@ -47,6 +47,7 @@ import {
   supportRequestKeys,
   useSupportRequestsDirectory,
 } from './queries';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import type {
   SupportRequest,
   SupportRequestAttention,
@@ -240,17 +241,22 @@ export function SupportRequestsWorkspace() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={t('admin.support_requests_title', {}, 'Tickets')}
         description={t('admin.support_requests_workspace_desc', {}, 'Prioritize unanswered customer issues, inspect one ticket, then continue the full conversation in its detail view.')}
         secondaryAction={(
-          <button type="button" className="btn btn-secondary" onClick={() => void directoryQuery.refetch()} disabled={isRefreshing}>
-            {isRefreshing ? t('common.loading', {}, 'Loading...') : t('admin.support_requests_refresh_action', {}, 'Refresh tickets')}
-          </button>
+          <AdminRefreshButton
+            label={t('admin.support_requests_refresh_action', {}, 'Refresh tickets')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
+            disabled={isRefreshing}
+            onClick={() => void directoryQuery.refetch()}
+          />
         )}
         summaryItems={[
-          { label: t('admin.support_requests_waiting_for_operator', {}, 'Waiting for support'), value: formatInteger(waitingForOperatorCount), toneClassName: waitingForOperatorCount ? 'text-amber-600 dark:text-amber-300' : undefined },
-          { label: t('admin.support_requests_overdue', {}, 'Overdue'), value: formatInteger(overdueCount), toneClassName: overdueCount ? 'text-rose-600 dark:text-rose-300' : undefined },
-          { label: t('admin.support_requests_waiting_for_customer', {}, 'Waiting for customer'), value: formatInteger(waitingForCustomerCount) },
+          ...(waitingForOperatorCount > 0 ? [{ label: t('admin.support_requests_waiting_for_operator', {}, 'Waiting for support'), value: formatInteger(waitingForOperatorCount), toneClassName: 'text-amber-600 dark:text-amber-300' }] : []),
+          ...(overdueCount > 0 ? [{ label: t('admin.support_requests_overdue', {}, 'Overdue'), value: formatInteger(overdueCount), toneClassName: 'text-rose-600 dark:text-rose-300' }] : []),
+          ...(waitingForCustomerCount > 0 ? [{ label: t('admin.support_requests_waiting_for_customer', {}, 'Waiting for customer'), value: formatInteger(waitingForCustomerCount) }] : []),
           { label: t('admin.support_requests_total', {}, 'Filtered total'), value: formatInteger(total) },
           { label: t('common.updated_at', {}, 'Updated'), value: loadedAt ? formatDate(loadedAt.toISOString()) : t('common.unknown', {}, 'Unknown') },
         ]}
@@ -288,18 +294,18 @@ export function SupportRequestsWorkspace() {
         footer={(
           <>
             {total <= SUPPORT_REQUEST_PAGE_SIZE && offset === 0 ? (
-              <p data-ui="support-request-single-page-range" className="border-t border-slate-200 px-3 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              <p data-ui="support-request-single-page-range" className="px-3 py-3 text-xs text-slate-500 dark:text-slate-400">
                 {t('common.pagination_summary', { start: total > 0 ? '1' : '0', end: String(total), total: String(total) })}
               </p>
             ) : null}
-            <ListPagination offset={offset} limit={SUPPORT_REQUEST_PAGE_SIZE} total={total} isLoading={isRefreshing} onOffsetChange={(nextOffset) => updateQueueUrl({ offset: String(nextOffset), focus: null })} />
+            <ListPagination offset={offset} limit={SUPPORT_REQUEST_PAGE_SIZE} total={total} isLoading={isRefreshing} onOffsetChange={(nextOffset) => updateQueueUrl({ offset: String(nextOffset), focus: null })} divider={false} />
           </>
         )}
       >
         <form
           data-ui="support-request-toolbar"
           onSubmit={applySearch}
-          className="flex flex-wrap items-center gap-2 border-b border-slate-200 px-3 py-2 dark:border-slate-800"
+          className="flex flex-wrap items-center gap-2 px-3 py-2"
         >
           <div
             role="group"
@@ -347,11 +353,12 @@ export function SupportRequestsWorkspace() {
         </form>
 
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[60rem] table-fixed text-left text-sm">
+          <table className="w-full min-w-[68rem] table-fixed text-left text-sm">
             <thead className="bg-slate-50/80 text-xs font-semibold text-slate-500 dark:bg-slate-900/40 dark:text-slate-400">
               <tr>
                 <th scope="col" className="w-32 px-3 py-2">{t('admin.support_requests_table_waiting', {}, 'Priority / waiting')}</th>
-                <th scope="col" className="w-[24%] px-3 py-2">{t('admin.support_requests_table_ticket', {}, 'Ticket / customer')}</th>
+                <th scope="col" className="w-[22%] px-3 py-2">{t('admin.support_requests_table_ticket', {}, 'Ticket / customer')}</th>
+                <th scope="col" className="w-40 px-3 py-2">{t('admin.support_requests_id', {}, 'Ticket ID')}</th>
                 <th scope="col" className="w-28 px-3 py-2">{t('common.status')}</th>
                 <th scope="col" className="w-32 px-3 py-2">{t('admin.support_requests_table_scope', {}, 'Account / site')}</th>
                 <th scope="col" className="w-32 px-3 py-2">{t('common.updated_at', {}, 'Updated')}</th>
@@ -377,9 +384,10 @@ export function SupportRequestsWorkspace() {
                       <p className="truncate font-semibold text-slate-950 dark:text-white">{item.title}</p>
                       <div className="mt-1 flex min-w-0 items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
                         <span className="truncate">{item.email}</span>
-                        <span aria-hidden="true">·</span>
-                        <BackofficeIdentifier value={item.request_id} />
                       </div>
+                    </td>
+                    <td className="px-3 py-2.5">
+                      <BackofficeIdentifier reveal="column" label={t('admin.support_requests_id', {}, 'Ticket ID')} value={item.request_id} />
                     </td>
                     <td className="px-3 py-2.5">
                       <BackofficeStatusBadge className="whitespace-nowrap normal-case tracking-normal" status={statusTone(item.status)} label={t(`admin.support_status_${item.status}`, {}, item.status)} />
@@ -407,7 +415,7 @@ export function SupportRequestsWorkspace() {
                 );
               }) : (
                 <tr>
-                  <td colSpan={6} className="px-3 py-3">
+                  <td colSpan={7} className="px-3 py-3">
                     <AdminEmptyState className="mx-auto max-w-2xl text-center">
                       <p className="font-semibold text-slate-700 dark:text-slate-200">{directory?.issues.length ? t('admin.support_drafts.rows_unavailable') : hasFilters ? t('admin.support_requests_filtered_empty_title', {}, 'No tickets match these filters') : t('admin.support_requests_empty_title', {}, 'No support tickets yet')}</p>
                       <p className="mt-1">{directory?.issues.length ? t('admin.support_drafts.directory_blocked') : hasFilters ? t('admin.support_requests_filtered_empty_desc', {}, 'Clear or change the filters to return to the ticket queue.') : t('admin.support_requests_empty_desc', {}, 'New Portal support tickets will appear here.')}</p>
@@ -426,6 +434,13 @@ export function SupportRequestsWorkspace() {
         title={selectedRequest?.title || t('admin.support_requests_inspector_title', {}, 'Current ticket')}
         titleId="support-request-drawer-title"
         eyebrow={t('admin.support_requests_inspector_eyebrow', {}, 'Inspector')}
+        headerAccessory={(
+          <span data-ui="support-inspector-boundary-hint">
+            <AdminHelpTip label={t('admin.support_requests_inspector_boundary', {}, 'The queue updates Cloud support status and internal notes only. Public replies, attachments, and the full timeline stay in ticket detail; no WordPress write is created.')}>
+              {t('admin.support_requests_inspector_boundary', {}, 'The queue updates Cloud support status and internal notes only. Public replies, attachments, and the full timeline stay in ticket detail; no WordPress write is created.')}
+            </AdminHelpTip>
+          </span>
+        )}
         closeLabel={t('admin.support_requests_close_inspector', {}, 'Close ticket inspector')}
         onClose={closeInspector}
         returnFocusRef={inspectorTriggerRef}
@@ -473,7 +488,6 @@ export function SupportRequestsWorkspace() {
               <h3 id="support-request-internal-handling-title" className="text-sm font-semibold text-slate-950 dark:text-white">{t('admin.support_requests_internal_handling_title', {}, 'Internal handling')}</h3>
               <p className="mt-2 whitespace-pre-wrap text-sm leading-6 text-slate-600 dark:text-slate-300">{selectedRequest.admin_note || t('admin.support_requests_no_internal_note', {}, 'No internal handling note yet.')}</p>
             </section>
-            <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">{t('admin.support_requests_inspector_boundary', {}, 'The queue updates Cloud support status and internal notes only. Public replies, attachments, and the full timeline stay in ticket detail; no WordPress write is created.')}</p>
           </div>
         ) : null}
       </AdminContextDrawer>
