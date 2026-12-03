@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -49,6 +49,15 @@ def build_provider_model_allowlist(
             )
         )
 
+    return provider_model_allowlist_from_connections(
+        rows, execution_provider_ids=fallback_execution_provider_ids,
+    )
+
+
+def provider_model_allowlist_from_connections(
+    rows: Iterable[ProviderConnection], *, execution_provider_ids: set[str] | None = None,
+) -> ProviderModelAllowlist:
+    fallback_execution_provider_ids = execution_provider_ids or set()
     allowed_model_ids_by_provider: dict[str, set[str]] = {}
     for row in rows:
         config = _dict(row.config_json)
@@ -57,8 +66,7 @@ def build_provider_model_allowlist(
         if not provider_id or not _connection_execution_ready(
             row,
             config,
-            settings=settings,
-            execution_provider_ids=execution_provider_ids or set(),
+            execution_provider_ids=fallback_execution_provider_ids,
         ):
             continue
         model_ids = connection_model_ids(config, metadata)
@@ -83,7 +91,6 @@ def _connection_execution_ready(
     row: ProviderConnection,
     config: dict[str, Any],
     *,
-    settings: Settings | None,
     execution_provider_ids: set[str],
 ) -> bool:
     provider_id = str(config.get("provider_id") or row.connection_id or "").strip()

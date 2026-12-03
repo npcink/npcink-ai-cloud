@@ -1,0 +1,196 @@
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.core.db import get_session
+from app.core.models import ProviderCallRecord, ProviderConnection, RoutingBinding, Site
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+)
+from tests.api.service_routes_test_support import _build_client
+from tests.api.test_wordpress_ai_connector_runtime import CONNECTOR_SITE_URL, _execute, _payload
+from tests.conftest import build_internal_headers, seed_site_auth
+
+CONNECTIONS = "/internal/service/admin/provider-connections"
+RUNTIME_PROFILES = "/internal/service/admin/runtime-profiles"
+SHORT_TEXT = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+
+
+@pytest.fixture
+def upstream(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[str]], list[tuple[str, str]]]:
+    accounts = {"fixture-key-a": ["alpha", "beta", "zeta"], "fixture-key-b": ["beta"]}
+    calls: list[tuple[str, str]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        key = request.headers["authorization"].removeprefix("Bearer ")
+        available = accounts[key]
+        if request.url.path.endswith("/models"):
+            calls.append((key, "catalog"))
+            return httpx.Response(200, json={"data": [
+                {"id": model_id, "tier": "balanced"} for model_id in available
+            ]})
+        model = json.loads(request.content)["model"]
+        calls.append((key, model))
+        assert model in available
+        return httpx.Response(200, json={
+            "model": model,
+            "choices": [{"message": {"content": '{"title":"Reviewable WordPress AI"}'}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+        })
+
+    def client(adapter: OpenAIProviderAdapter) -> httpx.Client:
+        return httpx.Client(
+            base_url=adapter.base_url, headers=adapter._build_http_headers(),
+            transport=httpx.MockTransport(handle),
+        )
+
+    monkeypatch.setattr(OpenAIProviderAdapter, "_build_catalog_client", client)
+    monkeypatch.setattr(OpenAIProviderAdapter, "_build_client", lambda self, *_: client(self))
+    return accounts, calls
+
+
+def supplier(connection_id: str = "first-gateway", **overrides: object) -> dict:
+    return {
+        "connection_id": connection_id, "provider_id": "fixture-gateway",
+        "provider_type": "openai_compatible", "kind": "openai_compatible",
+        "base_url": "https://provider.example.test/v1", "enabled": True,
+        "capability_ids": ["text_generation"], "credential": "fixture-key-a",
+        "config": {"model_ids": ["zeta"]}, **overrides,
+    }
+
+
+def mutate(
+    client: TestClient, method: str, suffix: str, token: str, body: dict | None = None,
+) -> httpx.Response:
+    return client.request(
+        method, CONNECTIONS + suffix, headers=build_internal_headers(idempotency_key=token),
+        json=body,
+    )
+
+
+def test_provider_id_collision_does_not_overwrite_existing_connection(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    _, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "first", supplier()).is_success
+    second = supplier("second-gateway", credential="fixture-key-b", config={"model_ids": ["beta"]})
+    for mode in ({}, {"source_role": "diagnostic_source"}):
+        conflict = mutate(client, "POST", "", f"second-{len(mode)}", {**second, **mode})
+        assert conflict.status_code == 409
+        assert conflict.json()["error_code"] == "provider_connection.provider_id_conflict"
+        assert conflict.json()["data"] == {"conflicting_connection_id": "first-gateway"}
+    assert upstream[1] == [("fixture-key-a", "catalog")]
+    assert mutate(client, "POST", "", "disabled", {**second, "enabled": False}).is_success
+    assert mutate(client, "PATCH", "/second-gateway", "enable-duplicate", second).status_code == 409
+    assert mutate(client, "POST", "", "another-provider", {
+        **second, "connection_id": "other-gateway", "provider_id": "other-gateway",
+    }).is_success
+
+
+def test_replacement_key_proves_retained_models_before_switching_accounts(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    accounts, calls = upstream
+    db, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "create", supplier()).is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    with get_session(db) as session:
+        original = session.get(ProviderConnection, "first-gateway")
+        assert original is not None
+        original_ciphertext = original.secret_ciphertext
+    replacement = supplier(credential="fixture-key-b")
+    rejected = mutate(client, "PATCH", "/first-gateway", "replace-bad", replacement)
+    assert rejected.status_code == 400
+    assert rejected.json()["error_code"] == "provider_connection.rotation_models_unavailable"
+    assert rejected.json()["data"] == {"missing_model_ids": ["zeta"], "missing_model_count": 1}
+    assert "fixture-key-b" not in rejected.text
+    with get_session(db) as session:
+        unchanged = session.get(ProviderConnection, "first-gateway")
+        assert unchanged is not None and unchanged.secret_ciphertext == original_ciphertext
+    exact_test = mutate(client, "POST", "/first-gateway/model-tests", "still-old", {
+        "model_id": "zeta", "prompt": "fixture title",
+    })
+    assert exact_test.is_success, exact_test.text
+    assert calls[-1] == ("fixture-key-a", "zeta")
+    accounts["fixture-key-b"] = ["zeta"]
+    assert mutate(client, "PATCH", "/first-gateway", "replace-good", replacement).is_success
+    assert calls[-1] == ("fixture-key-b", "catalog")
+    calls.clear()
+    clear = supplier(credential="")
+    unverified_addition = {**clear, "config": {"model_ids": ["zeta", "alpha"]}}
+    rejected = mutate(client, "PATCH", "/first-gateway", "clear-add", unverified_addition)
+    assert rejected.json()["error_code"] == "provider_connection.preview_credential_required"
+    assert mutate(client, "PATCH", "/first-gateway", "clear-key", clear).is_success
+    assert calls == []
+
+
+def test_title_dispatch_matches_enabled_model_after_catalog_sync(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    seed_site_auth(db, site_id="site_alpha", scopes=["runtime:execute", "runtime:read"])
+    with get_session(db) as session:
+        site = session.get(Site, "site_alpha")
+        assert site is not None
+        site.site_url = CONNECTOR_SITE_URL
+        session.commit()
+    preview = mutate(client, "POST", "/preview-catalog", "preview", supplier())
+    assert {row["model_id"] for row in preview.json()["data"]["models"]} == {
+        "fixture-gateway/alpha", "fixture-gateway/beta", "fixture-gateway/zeta",
+    }
+    assert mutate(client, "POST", "", "enable-zeta", supplier()).is_success
+    sync = mutate(client, "POST", "/first-gateway/test", "sync")
+    assert sync.json()["data"]["status"] == "ready"
+    projection = client.get(RUNTIME_PROFILES, headers=build_internal_headers()).json()["data"]
+    instances = projection["available_instances"]["text"]
+    assert [row["model_id"] for row in instances] == ["fixture-gateway/zeta"]
+    profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
+    assert profile["candidate_instance_ids"] == [instances[0]["instance_id"]]
+
+    def assert_title_run(idempotency_key: str) -> str:
+        response = _execute(
+            client, _payload(), idempotency_key=idempotency_key, trace_id=uuid4().hex,
+        )
+        assert response.is_success, response.text
+        run = response.json()["data"]
+        assert run["status"] == "succeeded"
+        assert run["profile_id"] == SHORT_TEXT
+        assert run["model_id"] == "fixture-gateway/zeta"
+        assert run["fallback_used"] is False
+        assert upstream[1][-1] == ("fixture-key-a", "zeta")
+        with get_session(db) as session:
+            calls = list(session.scalars(
+                select(ProviderCallRecord).where(ProviderCallRecord.run_id == run["run_id"])
+            ))
+            assert [(call.provider_id, call.model_id, call.instance_id) for call in calls] == [(
+                "fixture-gateway", "fixture-gateway/zeta", instances[0]["instance_id"],
+            )]
+        return run["run_id"]
+
+    first_run_id = assert_title_run("title-before-key-replacement")
+    rejected = mutate(client, "PATCH", "/first-gateway", "replace-incompatible-key", supplier(
+        credential="fixture-key-b",
+    ))
+    assert rejected.status_code == 400
+    assert rejected.json()["error_code"] == "provider_connection.rotation_models_unavailable"
+    assert upstream[1][-1] == ("fixture-key-b", "catalog")
+    assert assert_title_run("title-after-key-replacement") != first_run_id
+
+    with get_session(db) as session:
+        # A catalog refresh must not replace even an explicitly empty Admin chain.
+        binding = session.get(RoutingBinding, SHORT_TEXT)
+        assert binding is not None
+        binding.candidate_instance_ids = []
+        binding.revision = "runtime-profiles-admin-test-preserve"
+        session.commit()
+    assert mutate(client, "POST", "/first-gateway/test", "resync").is_success
+    with get_session(db) as session:
+        binding = session.get(RoutingBinding, SHORT_TEXT)
+        assert binding is not None and binding.candidate_instance_ids == []
+        assert binding.revision == "runtime-profiles-admin-test-preserve"
