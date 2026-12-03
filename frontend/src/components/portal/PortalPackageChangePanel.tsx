@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { PortalStatusBadge } from '@/components/portal/PortalStatusBadge';
 import type {
   Entitlements,
-  PortalPlanComparisonRight,
   PortalPlanComparisonRightKey,
   PortalPlanComparisonTier,
   PortalPlanOffer,
@@ -195,7 +194,11 @@ export function PortalPackageChangePanel({
         new Set(comparisonTiers.map((tier) => comparisonRightSignature(tier, row.key))).size > 1
       ))
     : comparisonRows;
-  const formatComparisonRight = (right: PortalPlanComparisonRight) => {
+  const formatComparisonRight = (
+    tier: PortalPlanComparisonTier,
+    key: PortalPlanComparisonRightKey,
+  ) => {
+    const right = tier.comparison_rights[key];
     if (right.state === 'unlimited') {
       return { label: t('common.unlimited', {}, 'Unlimited'), state: right.state };
     }
@@ -404,7 +407,7 @@ export function PortalPackageChangePanel({
                       {row.label}
                     </th>
                     {comparisonTiers.map((tier) => {
-                      const right = formatComparisonRight(tier.comparison_rights[row.key]);
+                      const right = formatComparisonRight(tier, row.key);
                       return (
                         <td
                           key={tier.tier_id}
@@ -470,7 +473,7 @@ export function PortalPackageChangePanel({
               {agencyLimits.map(({ key, label, current }) => (
                 <div key={key} className="flex flex-wrap gap-x-1">
                   <dt>{label}:</dt>
-                  <dd>{current} → <strong>{formatComparisonRight(selectedComparison.comparison_rights[key]).label}</strong></dd>
+                  <dd>{current} → <strong>{formatComparisonRight(selectedComparison, key).label}</strong></dd>
                 </div>
               ))}
             </dl>
