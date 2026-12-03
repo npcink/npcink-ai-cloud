@@ -13,7 +13,7 @@ import {
   normalizePortalCurrency,
 } from '@/lib/currency';
 import { cn, formatDate, formatNumber } from '@/lib/utils';
-import { PortalLoadingState } from '@/components/portal/PortalPageState';
+import { PortalErrorState, PortalLoadingState } from '@/components/portal/PortalPageState';
 
 export const PORTAL_PAYMENT_ORDER_PAGE_SIZE = 10;
 
@@ -27,6 +27,8 @@ type PortalPaymentOrderHistoryProps = {
   offset: number;
   isLoading: boolean;
   error: string | null;
+  errorCode: string;
+  onRetry: () => void;
   cancelPendingOrderId: string | null;
   cancelConfirmOrderId: string | null;
   onStatusGroupChange: (statusGroup: PortalPaymentOrderStatusGroup) => void;
@@ -160,6 +162,8 @@ export function PortalPaymentOrderHistory({
   offset,
   isLoading,
   error,
+  errorCode,
+  onRetry,
   cancelPendingOrderId,
   cancelConfirmOrderId,
   onStatusGroupChange,
@@ -236,20 +240,34 @@ export function PortalPaymentOrderHistory({
     Number(counts.all || 0)
     || Number(counts.pending || 0) + Number(counts.paid || 0) + Number(counts.closed || 0);
   const accountHasOrders = accountOrderTotal > 0;
-  if (!isLoading && orders.length === 0 && !accountHasOrders && statusGroup === 'all') {
+  if (!isLoading && error && !accountHasOrders) {
+    const needsSite = errorCode === 'portal.site_selection_required';
+    return (
+      <section data-portal-account="payment-orders-error" className="rounded-xl border border-slate-200 px-4 dark:border-slate-800">
+        <p className="pt-4 text-sm font-medium">{t('portal.usage.payment_orders_title')}</p>
+        <PortalErrorState
+          compact
+          title={t(needsSite ? 'portal.site_selection_required_title' : 'error.failed_load')}
+          description={needsSite ? t('portal.site_selection_required_desc') : error === t('error.failed_load') ? '' : error}
+          retryLabel={t('common.retry')}
+          onRetry={onRetry}
+          recoveryLabel={needsSite ? t('portal.support_context_required_action') : undefined}
+          recoveryHref={needsSite ? '/portal' : undefined}
+        />
+      </section>
+    );
+  }
+  if (!isLoading && payload && !error && orders.length === 0 && !accountHasOrders && statusGroup === 'all') {
     return (
       <p
         className="px-1 text-sm text-slate-500 dark:text-slate-400"
         data-portal-account="payment-orders-empty"
-        role={error ? 'status' : undefined}
       >
         <span className="font-medium text-slate-700 dark:text-slate-200">
           {t('portal.usage.payment_orders_title', {}, 'Payment orders')}
         </span>
         <span className="mx-2 text-slate-300 dark:text-slate-600">·</span>
-        {error
-          ? error
-          : t('portal.usage.payment_orders_empty', {}, 'No payment orders yet.')}
+        {t('portal.usage.payment_orders_empty', {}, 'No payment orders yet.')}
       </p>
     );
   }

@@ -12,6 +12,7 @@ import {
   AdminConfigurationRow,
   AdminConfigurationTable,
 } from '@/components/admin/AdminConfigurationTable';
+import { AdminColumnHeaderFilter } from '@/components/admin/AdminColumnHeaderFilter';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { LoadingFallback } from '@/components/ui/LoadingFallback';
@@ -22,7 +23,10 @@ import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
 import { useCreditPackEditor } from '@/features/admin/credit-packs/use-credit-pack-editor';
 import { MANAGED_TIERS, type CreditPackItem } from '@/features/admin/credit-packs/catalog-projection';
 import { ADMIN_CURRENCY } from '@/lib/currency';
-import { cn, formatDate, formatNumber } from '@/lib/utils';
+import { formatDate, formatNumber } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
+import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 
 type PackStatusFilter = 'all' | 'active' | 'inactive';
 
@@ -159,9 +163,13 @@ export default function AdminCreditPacksPage() {
           'Review the customer purchase catalog first. Edit one pack only when price, credits, validity, visibility, or package fit must change.'
         )}
         secondaryAction={(
-          <button type="button" className="btn btn-secondary" onClick={() => void loadCatalog(true)} disabled={isRefreshing || isSaving || Boolean(draft) || blocked}>
-            {isRefreshing ? t('common.loading', {}, 'Loading...') : t('common.refresh', {}, 'Refresh')}
-          </button>
+          <AdminRefreshButton
+            label={t('common.refresh', {}, 'Refresh')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
+            disabled={isRefreshing || isSaving || Boolean(draft) || blocked}
+            onClick={() => void loadCatalog(true)}
+          />
         )}
         summaryItems={[
           { label: t('admin.credit_packs_active_count', {}, 'Active packs'), value: `${activeCount}/${items.length}` },
@@ -192,36 +200,15 @@ export default function AdminCreditPacksPage() {
         resultLabel={t('admin.credit_packs_result_count', { visible: String(filteredItems.length), total: String(items.length) }, '{{visible}} visible · {{total}} total')}
         dataUi="credit-pack-directory-table"
         density="compact"
-        headerActions={(
-          <div className="flex flex-wrap items-center gap-2" aria-label={t('admin.credit_packs_status_filter', {}, 'Pack visibility')}>
-            {(['all', 'active', 'inactive'] as PackStatusFilter[]).map((status) => (
-              <button
-                key={status}
-                type="button"
-                aria-pressed={statusFilter === status}
-                className={cn(
-                  'cursor-pointer rounded border px-2.5 py-1 text-xs font-medium transition',
-                  statusFilter === status
-                    ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-200'
-                    : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-slate-600'
-                )}
-                onClick={() => requestAction(() => { editor.closeEditor(); updateCatalogUrl({ status, focus: null }); })}
-              >
-                {status === 'all' ? t('common.all', {}, 'All') : status === 'active' ? t('common.active', {}, 'Active') : t('common.inactive', {}, 'Inactive')}
-              </button>
-            ))}
-          </div>
-        )}
       >
-        {filteredItems.length ? (
-          <table className="w-full min-w-[960px] table-fixed text-left text-sm" aria-label={t('admin.credit_packs_list_label', {}, 'AI credit pack list')}>
+        <table className="w-full min-w-[960px] table-fixed text-left text-sm" aria-label={t('admin.credit_packs_list_label', {}, 'AI credit pack list')}>
             <colgroup>
               <col className="w-[23%]" />
               <col className="w-[13%]" />
               <col className="w-[13%]" />
               <col className="w-[11%]" />
-              <col className="w-[21%]" />
-              <col className="w-[10%]" />
+              <col className="w-[18%]" />
+              <col className="w-[13%]" />
               <col className="w-[9%]" />
             </colgroup>
             <thead className="border-b border-slate-200 bg-slate-50 text-xs font-semibold text-slate-500 dark:border-slate-800 dark:bg-slate-900/70 dark:text-slate-400">
@@ -231,10 +218,24 @@ export default function AdminCreditPacksPage() {
                 <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_amount_label', {}, 'Amount')}</th>
                 <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_validity_label', {}, 'Validity')}</th>
                 <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_recommended_tiers_label', {}, 'Recommended')}</th>
-                <th className="px-3 py-1.5" scope="col">{t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}</th>
+                <th className="px-3 py-1.5" scope="col">
+                  <AdminColumnHeaderFilter
+                    dataUi="credit-pack-visibility-filter"
+                    label={t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
+                    value={statusFilter}
+                    defaultValue="all"
+                    options={[
+                      { value: 'all', label: t('common.all', {}, 'All') },
+                      { value: 'active', label: t('common.active', {}, 'Active') },
+                      { value: 'inactive', label: t('common.inactive', {}, 'Inactive') },
+                    ]}
+                    onChange={(status) => requestAction(() => { editor.closeEditor(); updateCatalogUrl({ status, focus: null }); })}
+                  />
+                </th>
                 <th className="sticky right-0 z-10 bg-slate-50 px-3 py-1.5 text-right dark:bg-slate-900" scope="col">{t('common.actions', {}, 'Actions')}</th>
               </tr>
             </thead>
+            {filteredItems.length ? (
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
               {filteredItems.map((item) => {
                 const selected = selectedItem?.pack_id === item.pack_id;
@@ -275,24 +276,61 @@ export default function AdminCreditPacksPage() {
                 );
               })}
             </tbody>
-          </table>
-        ) : (
-          <BackofficeEmptyState title={t('admin.credit_packs_empty_title', {}, 'No packs in this view')} description={t('admin.credit_packs_empty_desc', {}, 'Clear the visibility filter to inspect the full catalog.')} />
-        )}
+            ) : (
+            <tbody>
+              <tr>
+                <td colSpan={7} className="p-0">
+                  <BackofficeEmptyState title={t('admin.credit_packs_empty_title', {}, 'No packs in this view')} description={t('admin.credit_packs_empty_desc', {}, 'Clear the visibility filter to inspect the full catalog.')} />
+                </td>
+              </tr>
+            </tbody>
+            )}
+        </table>
       </AdminDataTableFrame>
 
       <AdminWorkbenchDialog
         open={Boolean(draft)}
         title={draft ? t('admin.credit_packs_edit_title', { name: draft.label }, 'Edit {{name}}') : ''}
         titleId="credit-pack-workbench-title"
-        headerAccessory={draft ? <span className="font-mono text-xs text-slate-500 dark:text-slate-400">{draft.pack_id}</span> : null}
+        headerAccessory={draft ? (
+          <>
+            <span data-ui="credit-pack-edit-help" className="inline-flex items-center">
+              <AdminHelpTip label={t('admin.credit_packs_edit_help_label', {}, 'About editing this pack')}>
+                {t('admin.credit_packs_edit_boundary', {}, 'This edit changes future customer purchases only. Existing payment orders and package entitlement remain unchanged.')}
+                <span className="mt-2 block">
+                  {t('admin.credit_packs_credits_label', {}, 'Credits')}
+                  {': '}
+                  {t('admin.credit_packs_credits_note', {}, 'Granted after a successful future purchase.')}
+                </span>
+                <span className="mt-2 block">
+                  {t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
+                  {': '}
+                  {t('admin.credit_packs_visibility_note', {}, 'Controls future customer catalog visibility only.')}
+                </span>
+                <span className="mt-2 block">
+                  {t('admin.credit_packs_recommended_tiers_label', {}, 'Recommended')}
+                  {': '}
+                  {t('admin.credit_packs_recommended_note', {}, 'Presentation guidance; package entitlement does not change.')}
+                </span>
+              </AdminHelpTip>
+            </span>
+            <span data-ui="credit-pack-id" className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span className="shrink-0">{t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}</span>
+              <BackofficeIdentifier
+                value={draft.pack_id}
+                reveal="column"
+                label={t('admin.credit_packs_pack_id_label', {}, 'Pack ID')}
+              />
+            </span>
+          </>
+        ) : null}
         error={intent ? undefined : editorError || (draftConflict ? t('admin.credit_packs_revision_conflict') : undefined)}
         saving={isSaving}
         closeLabel={t('common.close', {}, 'Close')}
         cancelLabel={t('common.cancel', {}, 'Cancel')}
         saveLabel={t('admin.credit_packs_save_pack_action', {}, 'Save pack')}
         savingLabel={t('common.saving', {}, 'Saving...')}
-        footerNotice={t('admin.credit_packs_edit_boundary', {}, 'This edit changes future customer purchases only. Existing payment orders and package entitlement remain unchanged.')}
+        footerNotice=""
         footerActions={(
           <div className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary btn-sm" disabled={isSaving} onClick={closeEditor}>{t('common.cancel', {}, 'Cancel')}</button>
@@ -328,7 +366,6 @@ export default function AdminCreditPacksPage() {
               rowId="credit-pack-credits"
               label={t('admin.credit_packs_credits_label', {}, 'Credits')}
               value={<input aria-label={t('admin.credit_packs_credits_label', {}, 'Credits')} className="input w-36" type="number" required min={1} max={10000000} step={1} value={draft.ai_credits} onChange={(event) => updateField('ai_credits', event.target.value)} />}
-              detail={t('admin.credit_packs_credits_note', {}, 'Granted after a successful future purchase.')}
             />
             <AdminConfigurationRow
               rowId="credit-pack-amount"
@@ -346,13 +383,11 @@ export default function AdminCreditPacksPage() {
               rowId="credit-pack-visibility"
               label={t('admin.credit_packs_visibility_toggle', {}, 'Customer visible')}
               value={<label className="inline-flex cursor-pointer items-center gap-2"><input type="checkbox" checked={draft.active} onChange={(event) => updateField('active', event.target.checked)} /><span>{t(draft.active ? 'common.active' : 'common.inactive', {}, draft.active ? 'Active' : 'Inactive')}</span></label>}
-              detail={t('admin.credit_packs_visibility_note', {}, 'Controls future customer catalog visibility only.')}
             />
             <AdminConfigurationRow
               rowId="credit-pack-recommended-tiers"
               label={t('admin.credit_packs_recommended_tiers_label', {}, 'Recommended')}
               value={<div className="flex flex-wrap gap-1.5">{MANAGED_TIERS.map((tier) => <label key={tier} className="inline-flex cursor-pointer items-center gap-1.5 rounded border border-slate-200 px-2 py-1 text-xs text-slate-700 dark:border-slate-700 dark:text-slate-200"><input type="checkbox" checked={draft.recommended_for_tiers.includes(tier)} onChange={() => toggleDraftTier(tier)} /><span>{tier}</span></label>)}</div>}
-              detail={t('admin.credit_packs_recommended_note', {}, 'Presentation guidance; package entitlement does not change.')}
             />
           </AdminConfigurationTable>
           </fieldset>

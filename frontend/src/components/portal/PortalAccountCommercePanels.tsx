@@ -86,6 +86,7 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
     offset: paymentOrderOffset,
     isLoading: paymentOrdersLoading,
     error: paymentOrderError,
+    errorCode: paymentOrderErrorCode,
     cancelPendingOrderId,
     cancelConfirmOrderId,
     load: loadPaymentOrders,
@@ -374,8 +375,11 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
   const packageOptions = salesAvailable ? (
     <PortalPackageChangePanel
       t={t}
+      locale={locale}
       currentPlanId={currentPlanId}
       currentStatus={currentStatus}
+      currentPeriodEnd={currentSubscription?.current_period_end_at}
+      currentQuota={entitlements?.quota_summary}
       comparisonTiers={comparisonTiers}
       plusOffer={plusOffer}
       proOffer={proOffer}
@@ -456,6 +460,8 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
       offset={paymentOrderOffset}
       isLoading={paymentOrdersLoading}
       error={paymentOrderError}
+      errorCode={paymentOrderErrorCode}
+      onRetry={() => void loadPaymentOrders(paymentOrderStatusGroup, paymentOrderOffset)}
       cancelPendingOrderId={cancelPendingOrderId}
       cancelConfirmOrderId={cancelConfirmOrderId}
       onStatusGroupChange={setPaymentOrderStatusGroup}

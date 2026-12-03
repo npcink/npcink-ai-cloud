@@ -4,6 +4,7 @@ import { shortIdentity } from '@/lib/identity-display';
 import React, { useCallback, useEffect, useRef, useState, Suspense } from 'react';
 import Link from 'next/link';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminMutationReceipt, type AdminMutationReceiptPayload } from '@/components/admin/AdminMutationReceipt';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
@@ -23,6 +24,7 @@ import {
   BackofficePageHeader,
   BackofficePageStack,
   BackofficePrimaryPanel,
+  BackofficeSectionHeader,
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
@@ -74,6 +76,7 @@ import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
 import { translateStatusLabel } from '@/lib/status-display';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import {
   ADMIN_QUEUE_PATHNAMES,
   ADMIN_RETURN_TO_PARAM,
@@ -1355,8 +1358,17 @@ function AccountDetailContent() {
       error={packageActionError || undefined}
       width="wide"
       density="compact"
-      headerAccessory={creditEvidenceBadge}
-      footerNotice={t('admin.current_period_only', {}, 'Current period only')}
+      headerAccessory={(
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          <span data-ui="account-topup-help" className="inline-flex items-center">
+            <AdminHelpTip label={t('admin.account_detail.topup_packs_help_label', {}, 'About top-up packs')}>
+              {t('admin.account_detail.topup_packs_desc', undefined, 'Add temporary current-period headroom without changing the customer package.')}
+            </AdminHelpTip>
+          </span>
+          {creditEvidenceBadge}
+        </span>
+      )}
+      footerNotice=""
       footerActions={!creditEvidenceReady ? <button type="button" className="btn btn-secondary" onClick={() => setTopUpDialogOpen(false)}>{t('common.close')}</button> : undefined}
       onClose={() => {
         if (topUpActionPending !== null) return;
@@ -1375,9 +1387,6 @@ function AccountDetailContent() {
         })();
       }}
     >
-      <p className="text-sm text-slate-600 dark:text-slate-300">
-        {t('admin.account_detail.topup_packs_desc', undefined, 'Add temporary current-period headroom without changing the customer package.')}
-      </p>
       {!creditEvidenceReady ? <p role="alert">{t('admin.account_detail.credit_actions_blocked')}</p> : null}
       <fieldset disabled={!creditEvidenceReady}>{topUpPackSelector}</fieldset>
     </AdminWorkbenchDialog>
@@ -1515,8 +1524,10 @@ function AccountDetailContent() {
     <BackofficePageStack className="!space-y-4">
       <BackofficePageHeader
         title={accountTitle}
-        scope={<span>{account.primary_identity?.email || t('admin.accounts.unnamed_customer')} · {t('admin.hierarchy.customer_identity')}: {shortIdentity(account.account_id)}</span>}
+        scope={account.primary_identity?.email ? <span>{account.primary_identity.email}</span> : undefined}
         description={t('admin.account_detail.page_help', {}, 'Review this customer’s package, access, usage and sites.')}
+        titleHint={`${t('admin.account_detail.account_id_label', {}, 'Account ID')}: ${account.account_id}`}
+        titleHintDataUi="account-id-hint"
         summaryItems={headerMetrics}
         secondaryAction={(
           <div className="flex flex-wrap gap-2">
@@ -1592,14 +1603,19 @@ function AccountDetailContent() {
         {activeDetailTab === 'overview' ? (
           <>
             <BackofficeSectionPanel id="account-overview" data-ui="account-overview-posture" className="space-y-3">
-              <h2 className="text-lg font-semibold text-slate-950 dark:text-white">{postureTitle}</h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{postureDescription}</p>
-              <dl className="grid gap-4 border-t border-slate-200 pt-3 text-sm dark:border-slate-800 md:grid-cols-3">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                <h2 className="admin-section-title text-slate-950 dark:text-white">{postureTitle}</h2>
+                <span data-ui="account-overview-posture-hint">
+                  <AdminHelpTip label={`${postureDescription} ${nextStepDescription}`.trim()}>
+                    {postureDescription} {nextStepDescription}
+                  </AdminHelpTip>
+                </span>
+              </div>
+              <dl data-ui="account-overview-stats" className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.account_detail.access_status_title', {}, 'Customer access status')}</dt><dd className="mt-1"><BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} /></dd></div>
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('common.package', {}, 'Package')}</dt><dd className="mt-1 font-semibold">{primaryPackage.display_package_label}</dd></div>
                 <div><dt className="text-xs text-slate-500 dark:text-slate-400">{t('admin.account_detail.coverage_state_label', {}, 'Coverage')}</dt><dd className="mt-1 font-semibold">{translateCoverageStateLabel(t, primaryPackage.coverage_state)}</dd></div>
               </dl>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{nextStepDescription}</p>
               {postureTone !== 'ok' ? (
                 <a
                   href={account.status === 'suspended' ? '#customer-access' : '#coverage-actions'}
@@ -1639,18 +1655,25 @@ function AccountDetailContent() {
           <div id="coverage-actions">
           {activeDetailTab === 'commercial' ? (
           <BackofficeStackCard className="overflow-hidden bg-white/80 p-0 dark:bg-slate-950/55">
-            <div className="flex flex-col gap-2 border-b border-slate-200 px-4 py-3 dark:border-slate-800 lg:flex-row lg:items-center lg:justify-between">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+              <BackofficeSectionHeader
+                aside={(
+                  <BackofficeStatusBadge
+                    status={primarySubscription?.status || 'unknown'}
+                    label={translateStatusLabel(primarySubscription?.status || 'unknown', t)}
+                  />
+                )}
+              >
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.current_coverage_title', undefined, 'Current coverage')}
                 </p>
-                <p className="mt-1 font-semibold text-gray-950 dark:text-white">{postureTitle}</p>
-                <p className="mt-1 text-sm text-gray-600 dark:text-gray-300">{nextStepDescription}</p>
-              </div>
-              <BackofficeStatusBadge
-                status={primarySubscription?.status || 'unknown'}
-                label={translateStatusLabel(primarySubscription?.status || 'unknown', t)}
-              />
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <p className="admin-section-title mt-1 text-gray-950 dark:text-white">{postureTitle}</p>
+                  <span data-ui="account-commercial-posture-hint">
+                    <AdminHelpTip label={nextStepDescription}>{nextStepDescription}</AdminHelpTip>
+                  </span>
+                </div>
+              </BackofficeSectionHeader>
             </div>
             <dl className="grid divide-y divide-slate-200 text-sm dark:divide-slate-800 sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-5">
               {[
@@ -1680,7 +1703,7 @@ function AccountDetailContent() {
                 },
               ].map((item) => (
                 <div key={item.label} className="min-w-0 px-4 py-3">
-                  <dt className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400">
+                  <dt className="admin-meta-label text-gray-500 dark:text-gray-400">
                     {item.label}
                   </dt>
                   <dd className="mt-1 truncate font-medium text-gray-950 dark:text-white" title={item.value}>
@@ -1699,10 +1722,10 @@ function AccountDetailContent() {
             onRefreshAccount={() => void loadAccount('', true)}
           />
           <BackofficeStackCard>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {t('admin.account_detail.package_actions_eyebrow', undefined, 'Package actions')}
             </p>
-            <h3 className="mt-3 text-lg font-semibold text-gray-950 dark:text-white">
+            <h3 className="admin-section-title mt-2 text-gray-950 dark:text-white">
               {activeDetailTab === 'commercial'
                 ? t('admin.account_detail.commercial_actions_title', undefined, 'Package and Agency operations')
                 : t('admin.account_detail.credit_actions_title', undefined, 'Top-up and credit adjustment')}
@@ -1722,8 +1745,15 @@ function AccountDetailContent() {
             </p>
             {activeDetailTab === 'commercial' ? (
             <>
-            <div data-ui="account-package-collapsed" className="mt-5 flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/45 sm:flex-row sm:items-center sm:justify-between">
-              <div>
+            <BackofficeSectionHeader
+              className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/45"
+              aside={(
+                <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('package')}>
+                  {t('admin.account_detail.open_package_options_action', undefined, 'Open package options')}
+                </button>
+              )}
+            >
+              <div data-ui="account-package-collapsed">
                 <p className="text-sm font-semibold text-slate-950 dark:text-white">
                   {t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
                 </p>
@@ -1731,10 +1761,7 @@ function AccountDetailContent() {
                   {primaryPackage.display_package_label} · {t('admin.account_detail.package_options_on_demand_desc', undefined, 'Compare package options only when a change is needed.')}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('package')}>
-                {t('admin.account_detail.open_package_options_action', undefined, 'Open package options')}
-              </button>
-            </div>
+            </BackofficeSectionHeader>
             <AdminInspectorDrawer
               open={activeDrawer === 'package'}
               title={t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
@@ -1745,23 +1772,7 @@ function AccountDetailContent() {
               headerAccessory={<BackofficeStatusBadge status="ok" label={t('admin.operator_managed', {}, 'Operator managed')} />}
               onClose={() => setActiveDrawer(null)}
             >
-            <div className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/30">
-              <div className="flex flex-col gap-2 lg:flex-row lg:items-start lg:justify-between">
-                <div>
-                  <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-700 dark:text-slate-300">
-                    {t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
-                  </p>
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                    {t(
-                      'admin.account_detail.change_customer_package_desc',
-                      undefined,
-                      'Switch this account to Free, Plus, Pro, or Agency. User workspace stays read-only.'
-                    )}
-                  </p>
-                </div>
-                <BackofficeStatusBadge status="ok" label={t('admin.operator_managed', {}, 'Operator managed')} />
-              </div>
-              <AdminDataTableFrame
+            <AdminDataTableFrame
                 title={t('admin.account_detail.change_customer_package_label', undefined, 'Change customer package')}
                 resultLabel={t(
                   'admin.account_detail.package_option_count',
@@ -1776,7 +1787,7 @@ function AccountDetailContent() {
                   className={ACCOUNT_DETAIL_COMPARISON_TABLE_CLASS_NAME}
                   aria-label={t('admin.account_detail.package_comparison_label', undefined, 'Customer package comparison')}
                 >
-                  <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
+                  <thead className="bg-slate-50 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
                     <tr>
                       <th className="px-4 py-2.5">{t('common.package', {}, 'Package')}</th>
                       <th className="px-4 py-2.5">
@@ -1839,9 +1850,15 @@ function AccountDetailContent() {
                   </tbody>
                 </table>
               </AdminDataTableFrame>
-            </div>
             </AdminInspectorDrawer>
-            <div className="mt-5 flex flex-col gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
+            <BackofficeSectionHeader
+              className="mt-5 border-t border-slate-200 pt-5 dark:border-slate-800"
+              aside={(
+                <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('agency')}>
+                  {t('admin.account_detail.open_agency_operations_action', undefined, 'Open Agency operations')}
+                </button>
+              )}
+            >
               <div>
                 <p className="text-sm font-semibold text-slate-950 dark:text-white">
                   {t('admin.account_detail.agency_commerce_label', undefined, 'Agency quote and trial')}
@@ -1850,10 +1867,7 @@ function AccountDetailContent() {
                   {t('admin.account_detail.agency_commerce_desc', undefined, 'Create a quote or approve the shared 14-day trial only when requested.')}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('agency')}>
-                {t('admin.account_detail.open_agency_operations_action', undefined, 'Open Agency operations')}
-              </button>
-            </div>
+            </BackofficeSectionHeader>
             <AdminInspectorDrawer
               open={activeDrawer === 'agency'}
               title={t('admin.account_detail.agency_commerce_label', undefined, 'Agency quote and trial')}
@@ -1947,7 +1961,14 @@ function AccountDetailContent() {
             ) : null}
             {activeDetailTab === 'commercial' ? (
             <>
-            <div className="mt-5 flex flex-col gap-3 border-t border-gray-200 pt-4 dark:border-gray-800 sm:flex-row sm:items-center sm:justify-between">
+            <BackofficeSectionHeader
+              className="mt-5 border-t border-gray-200 pt-4 dark:border-gray-800"
+              aside={(
+                <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('subscription-repair')}>
+                  {t('admin.account_detail.open_subscription_repair_action', undefined, 'Open subscription repair')}
+                </button>
+              )}
+            >
               <div>
                 <p className="text-sm font-medium text-gray-900 dark:text-white">
                   {t('admin.account_detail.package_actions_reveal', undefined, 'Repair subscription record')}
@@ -1956,10 +1977,7 @@ function AccountDetailContent() {
                   {t('admin.account_detail.package_controls_desc', undefined, 'Use only for subscription-level repair work.')}
                 </p>
               </div>
-              <button type="button" className="btn btn-secondary whitespace-nowrap" onClick={() => setActiveDrawer('subscription-repair')}>
-                {t('admin.account_detail.open_subscription_repair_action', undefined, 'Open subscription repair')}
-              </button>
-            </div>
+            </BackofficeSectionHeader>
             <AdminInspectorDrawer
               open={activeDrawer === 'subscription-repair'}
               title={t('admin.account_detail.package_actions_reveal', undefined, 'Repair subscription record')}
@@ -2154,7 +2172,7 @@ function AccountDetailContent() {
               {watchItems.map((item) => (
                 <div key={item.label} className="flex items-start justify-between gap-4 border-b border-gray-200 pb-4 last:border-b-0 last:pb-0 dark:border-gray-800">
                   <div className="min-w-0">
-                    <p className="text-xs uppercase tracking-[0.14em] text-gray-500 dark:text-gray-400">{item.label}</p>
+                    <p className="admin-meta-label text-gray-500 dark:text-gray-400">{item.label}</p>
                     <p className={cn('mt-1 text-sm font-semibold text-gray-950 dark:text-white', item.toneClassName)}>
                       {item.value}
                     </p>
@@ -2273,7 +2291,7 @@ function AccountDetailContent() {
               </div>
             ) : creditLedgerItems.length > 0 ? (
               <div className="overflow-hidden rounded-[1rem] border border-slate-200 dark:border-slate-800">
-                <div className="hidden grid-cols-[1.15fr_0.85fr_0.7fr_0.9fr] gap-3 bg-slate-50 px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400 sm:grid">
+                <div className="hidden grid-cols-[1.15fr_0.85fr_0.7fr_0.9fr] gap-3 bg-slate-50 px-4 py-2 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400 sm:grid">
                   <span>{t('admin.account_detail.credit_ledger_source', undefined, 'Source')}</span>
                   <span>{t('admin.account_detail.credit_ledger_quantity', undefined, 'Quantity')}</span>
                   <span className="text-right">{t('admin.account_detail.credit_ledger_credits', undefined, 'Credits')}</span>
@@ -2365,7 +2383,7 @@ function AccountDetailContent() {
             >
               <div className="grid divide-y divide-slate-200 text-sm dark:divide-slate-800 sm:grid-cols-[1.35fr_1fr_0.8fr] sm:divide-x sm:divide-y-0">
                 <div className="px-4 py-3">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  <p className="admin-meta-label text-slate-500 dark:text-slate-400">
                     {t('admin.account_detail.ai_credits_label', undefined, 'AI credits')}
                   </p>
                   <p className={cn('mt-1 text-base font-semibold text-slate-950 dark:text-white', quotaToneClass(runBudgetSummary))}>
@@ -2373,7 +2391,7 @@ function AccountDetailContent() {
                   </p>
                 </div>
                 <div className="px-4 py-3">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  <p className="admin-meta-label text-slate-500 dark:text-slate-400">
                     {t('admin.account_detail.quota_remaining_label', undefined, 'Remaining')}
                   </p>
                   <p className="mt-1 text-base font-semibold text-slate-950 dark:text-white">
@@ -2381,7 +2399,7 @@ function AccountDetailContent() {
                   </p>
                 </div>
                 <div className="px-4 py-3">
-                  <p className="text-[0.68rem] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">
+                  <p className="admin-meta-label text-slate-500 dark:text-slate-400">
                     {t('admin.account_detail.quota_usage_ratio_label', undefined, 'Usage')}
                   </p>
                   <p className={cn('mt-1 text-base font-semibold text-slate-950 dark:text-white', quotaToneClass(runBudgetSummary))}>
@@ -2498,7 +2516,7 @@ function AccountDetailContent() {
                 <ul className="mt-1 list-disc space-y-1 pl-5">
                   {quotaAttentionItems.map((item) => <li key={item}>{item}</li>)}
                 </ul>
-                {quotaAttentionUnresolved ? <button type="button" className="btn btn-secondary btn-sm mt-2" disabled={creditEvidenceQuery.quotaQuery.isFetching} onClick={() => void creditEvidenceQuery.quotaQuery.refetch()}>{t('common.refresh')}</button> : null}
+                {quotaAttentionUnresolved ? <AdminRefreshButton className="mt-2" label={t('common.refresh')} loading={creditEvidenceQuery.quotaQuery.isFetching} disabled={creditEvidenceQuery.quotaQuery.isFetching} onClick={() => void creditEvidenceQuery.quotaQuery.refetch()} /> : null}
               </div>
             ) : null}
             <div
@@ -2555,7 +2573,7 @@ function AccountDetailContent() {
                 className={ACCOUNT_DETAIL_COMPARISON_TABLE_CLASS_NAME}
                 aria-label={t('admin.account_detail.resource_limits_table_label', undefined, 'Account resource limits')}
               >
-                <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-[0.12em] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
+                <thead className="bg-slate-50 font-semibold text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:bg-slate-950/45 dark:text-slate-400">
                   <tr>
                     <th className="px-4 py-2.5">
                       {t('admin.account_detail.resource_column', undefined, 'Resource')}
@@ -2617,7 +2635,7 @@ function AccountDetailContent() {
               <div data-ui="account-advanced-quota" className="rounded-xl border border-slate-200 bg-slate-50/55 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/35">
             {internalLimitRows.length > 0 ? (
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.internal_guardrails_title', undefined, 'Internal guardrails')}
                 </p>
                 <div className="mt-3 space-y-2 text-sm text-gray-700 dark:text-gray-300">
@@ -2633,7 +2651,7 @@ function AccountDetailContent() {
               </div>
             ) : null}
             <div className={cn('border-slate-200 dark:border-slate-800', internalLimitRows.length > 0 && 'mt-4 border-t pt-3')}>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                 {t('admin.account_detail.operator_recommendations_title', undefined, 'Recommendations')}
               </p>
               <ul className="mt-3 space-y-2 text-sm leading-6 text-gray-700 dark:text-gray-300">
@@ -2654,10 +2672,10 @@ function AccountDetailContent() {
       <div id="site-footprint" className="grid gap-6 xl:grid-cols-[1.1fr_0.9fr]">
         <BackofficeSectionPanel className="space-y-4">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {t('admin.site_coverage')}
             </p>
-            <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
               {t('admin.account_detail.site_footprint_title', undefined, 'Site footprint')}
             </h2>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2685,6 +2703,7 @@ function AccountDetailContent() {
           ) : (
             <div className="space-y-3">
               <BackofficeMetricStrip
+                density="compact"
                 columnsClassName="md:grid-cols-2 xl:grid-cols-2"
                 items={[
                   { label: t('admin.active_sites'), value: formatInteger(siteOptions.length) },
@@ -2725,29 +2744,9 @@ function AccountDetailContent() {
             onReceipt={setAccessReceipt}
             onAccessChanged={() => loadAccount(selectedSiteId, true)}
           />
-          <BackofficeStackCard className="flex flex-col gap-4 bg-white/80 dark:bg-slate-950/55 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
-                {t('admin.account_detail.access_status_title', undefined, 'Customer access status')}
-              </p>
-              <div className="mt-2 flex flex-wrap items-center gap-2">
-                <BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} />
-                <span className="text-sm text-slate-600 dark:text-slate-300">
-                  {account.status === 'suspended'
-                    ? t(
-                        'admin.account_detail.access_status_suspended_desc',
-                        undefined,
-                        'Portal access and site actions are currently blocked for this customer.'
-                      )
-                    : t(
-                        'admin.account_detail.access_status_active_desc',
-                        undefined,
-                        'Portal access follows this customer account membership.'
-                      )}
-                </span>
-              </div>
-            </div>
-            <button
+          <BackofficeStackCard className="bg-white/80 dark:bg-slate-950/55">
+            <BackofficeSectionHeader
+              aside={(<button
               type="button"
               onClick={() => {
                 setSuspendReason('');
@@ -2792,7 +2791,28 @@ function AccountDetailContent() {
                 : account.status === 'suspended'
                   ? t('admin.accounts.restore_account_action', {}, 'Restore account')
                   : t('admin.accounts.suspend_account_action', {}, 'Suspend account')}
-            </button>
+            </button>)}
+            >
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+                {t('admin.account_detail.access_status_title', undefined, 'Customer access status')}
+              </p>
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <BackofficeStatusBadge status={account.status} label={translateStatusLabel(account.status, t)} />
+                <span className="text-sm text-slate-600 dark:text-slate-300">
+                  {account.status === 'suspended'
+                    ? t(
+                        'admin.account_detail.access_status_suspended_desc',
+                        undefined,
+                        'Portal access and site actions are currently blocked for this customer.'
+                      )
+                    : t(
+                        'admin.account_detail.access_status_active_desc',
+                        undefined,
+                        'Portal access follows this customer account membership.'
+                      )}
+                </span>
+              </div>
+            </BackofficeSectionHeader>
           </BackofficeStackCard>
         </div>
       ) : null}
@@ -2801,10 +2821,10 @@ function AccountDetailContent() {
         <div id="account-audit" className="space-y-6">
           <BackofficeSectionPanel className="space-y-4">
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                 {t('admin.account_detail.audit_eyebrow', undefined, 'Audit')}
               </p>
-              <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+              <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
                 {t('admin.account_detail.audit_title', undefined, 'Recent customer operations')}
               </h2>
               <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2825,10 +2845,10 @@ function AccountDetailContent() {
           <details className="group">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
                   {t('admin.account_detail.advanced_checks_eyebrow', undefined, 'Advanced checks')}
                 </p>
-                <h2 className="mt-2 text-xl font-semibold text-gray-950 dark:text-white">
+                <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
                   {t('admin.provider_health_title', undefined, 'Model health & plan utilization')}
                 </h2>
                 <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -2902,7 +2922,7 @@ function AccountDetailContent() {
                   </div>
                   <div className="grid gap-3 sm:grid-cols-3 sm:text-right">
                     <div>
-                      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                      <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.run_failure_rate', undefined, 'Failure rate')}
                       </p>
                       <p className={cn(
@@ -2913,7 +2933,7 @@ function AccountDetailContent() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                      <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.cost_estimate', undefined, 'Cost estimate')}
                       </p>
                       <p className="mt-1 text-sm font-semibold text-gray-950 dark:text-white">
@@ -2921,7 +2941,7 @@ function AccountDetailContent() {
                       </p>
                     </div>
                     <div>
-                      <p className="text-[0.68rem] font-semibold uppercase tracking-[0.16em] text-gray-500 dark:text-gray-400">
+                      <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.tokens_used', undefined, 'Tokens used')}
                       </p>
                       <p className="mt-1 text-sm font-semibold text-gray-950 dark:text-white">

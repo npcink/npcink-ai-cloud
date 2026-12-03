@@ -6,11 +6,13 @@ import React, { useEffect, useCallback, useId, useRef, type RefObject } from 're
 import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { Button } from './Button';
+import { AdminIcon } from '@/components/admin/AdminIcon';
 
 export interface ModalProps {
   isOpen?: boolean;
   onClose: () => void;
   title?: string;
+  titleAccessory?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
@@ -19,6 +21,7 @@ export interface ModalProps {
   showCloseButton?: boolean;
   closeLabel?: string;
   className?: string;
+  initialFocusRef?: RefObject<HTMLElement | null>;
   returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
@@ -34,6 +37,7 @@ export function Modal({
   isOpen = false,
   onClose,
   title,
+  titleAccessory,
   description,
   children,
   footer,
@@ -42,6 +46,7 @@ export function Modal({
   showCloseButton = true,
   closeLabel = 'Close modal',
   className,
+  initialFocusRef,
   returnFocusRef,
 }: ModalProps) {
   const dialogRef = useRef<HTMLDivElement>(null);
@@ -80,7 +85,8 @@ export function Modal({
 
     const focusFrame = window.requestAnimationFrame(() => {
       const focusableElements = visibleFocusableElements();
-      const preferred = focusableElements.find((element) => (
+      const initialTarget = initialFocusRef?.current;
+      const preferred = focusableElements.find((element) => element === initialTarget) || focusableElements.find((element) => (
         element instanceof HTMLInputElement
         || element instanceof HTMLTextAreaElement
         || element instanceof HTMLSelectElement
@@ -142,7 +148,7 @@ export function Modal({
       }
       previousActiveElementRef.current = null;
     };
-  }, [isOpen, returnFocusRef]);
+  }, [isOpen, initialFocusRef, returnFocusRef]);
 
   // Preserve the previous body scroll state while the dialog is active.
   useEffect(() => {
@@ -204,13 +210,18 @@ export function Modal({
         {(title || showCloseButton) && (
           <div className="flex items-start justify-between px-6 py-4 border-b border-gray-200 dark:border-gray-800">
             <div className="flex-1 min-w-0">
-              {title && (
-                <h2
-                  id={titleId}
-                  className="text-lg font-semibold text-gray-900 dark:text-gray-100"
-                >
-                  {title}
-                </h2>
+              {(title || titleAccessory) && (
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {title && (
+                    <h2
+                      id={titleId}
+                      className="text-lg font-semibold text-gray-900 dark:text-gray-100"
+                    >
+                      {title}
+                    </h2>
+                  )}
+                  {titleAccessory}
+                </div>
               )}
               {description && (
                 <p id={descriptionId} className="mt-1 text-sm text-gray-600 dark:text-gray-400">
@@ -224,19 +235,7 @@ export function Modal({
                 className="flex-shrink-0 p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 rounded-lg hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
                 aria-label={closeLabel}
               >
-                <svg
-                  className="w-5 h-5"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M6 18L18 6M6 6l12 12"
-                  />
-                </svg>
+                <AdminIcon name="close" size={20} />
               </button>
             )}
           </div>

@@ -64,7 +64,7 @@ test('vector observability keeps scope and selected error URL-backed', async ({ 
   await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/Vector Observability|向量观测/);
 
   await expect(page.locator('[data-ui="vector-handling-guidance"]')).toContainText(/inspect the records first|先核对失败记录/);
-  await expect(page.locator('[data-ui="vector-failure-guidance"]')).toContainText(/cannot distinguish|无法区分/);
+  await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /cannot distinguish|无法区分/);
   await expect(page.locator('[data-ui="vector-error-item"]')).toHaveCount(1);
   await expect(page.locator('#vector-error-inspector')).toContainText('vector_search_timeout');
   await page.locator('[data-ui="vector-error-item"]').click();
@@ -112,7 +112,7 @@ test('vector errors lead the PC workspace while methods and distributions are av
   const queue = page.locator('[data-ui="vector-error-workspace"]');
   await expect(queue).toBeVisible();
   await expect(page.locator('[data-ui="vector-observability-scope-row"]')).toContainText(/Health score: 71|健康分: 71/);
-  await expect(page.locator('[data-ui="vector-signal-scope"]')).toContainText(/recovery is unverified|未核实当前恢复状态/);
+  await expect(page.locator('[data-ui="vector-signal-scope"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /recovery is unverified|未核实当前恢复状态/);
   const method = page.locator('details').filter({ has: page.locator('summary', { hasText: /Health scoring method|健康评分口径/ }) });
   await expect(method).not.toHaveAttribute('open', '');
   const distributions = page.locator('[data-ui="vector-distributions"]');
@@ -145,7 +145,7 @@ test('slow development guidance retains time and scoped diagnostic action on PC'
   await page.goto('/admin/vector-observability?window=336&site=site_mvp');
   const guidance = page.locator('[data-ui="vector-handling-guidance"]');
   await expect(guidance).toContainText(/Slow (?:development searches|searches in this period)|开发检索较慢|所选时段检索较慢/);
-  await expect(guidance).toContainText(/does not establish (?:the current runtime|a model or vector database failure)|不代表当前运行配置|不能证明模型或向量数据库故障/);
+  await expect(guidance.locator('[data-ui="vector-handling-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not establish (?:the current runtime|a model or vector database failure)|不代表当前运行配置|不能证明模型或向量数据库故障/);
   await expect(guidance).toContainText(/Last search|最近检索/);
   await expect(guidance.getByRole('link')).toHaveAttribute('href', '/admin/troubleshooting?window=336&site=site_mvp');
   for (const width of [1440, 900]) {
@@ -178,13 +178,13 @@ test('incomplete evidence and unknown errors retain uncertainty and a next step'
     errors: [],
   });
   await page.goto('/admin/vector-observability?window=336');
-  await expect(page.locator('[data-ui="vector-handling-guidance"]')).toContainText(/does not mean zero failures|不能按零失败处理/);
+  await expect(page.locator('[data-ui="vector-handling-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not mean zero failures|不能按零失败处理/);
   await expect(page.locator('[data-ui="vector-observability-metrics"]')).toContainText(/Counts unverified|计数未核实/);
   await expect(page.getByText(/No index or search failures in this period|所选时段没有索引或搜索失败/)).toHaveCount(0);
   await expect(page.locator('[data-ui="vector-handling-guidance"] a')).toHaveAttribute('href', '/admin/troubleshooting?window=336');
   await page.unroute('**/api/admin/vector-observability?*');
   await page.route('**/api/admin/vector-observability?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildAdminApiEnvelope({ ...vectorData, errors: [{ error_code: 'future_error', count: 1, last_seen_at: '2026-07-12T11:58:00Z' }] })) }));
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
-  await expect(page.locator('[data-ui="vector-failure-guidance"]')).toContainText(/does not establish the root cause|不足以确认根因/);
+  await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not establish the root cause|不足以确认根因/);
   await expect(page.locator('[data-ui="vector-failure-guidance"]')).toContainText(/run_id/);
 });

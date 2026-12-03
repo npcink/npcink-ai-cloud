@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { AdminIcon } from '@/components/admin/AdminIcon';
 
 export type AdminInspectorDrawerProps = {
   open: boolean;
@@ -99,7 +100,7 @@ export function AdminInspectorDrawer({
               </p>
             ) : null}
             <div className="mt-1 flex min-w-0 flex-wrap items-center gap-2">
-              <h2 id={titleId} className="text-lg font-semibold text-slate-950 dark:text-white">
+              <h2 id={titleId} className="admin-section-title text-slate-950 dark:text-white">
                 {title}
               </h2>
               {headerAccessory}
@@ -118,7 +119,7 @@ export function AdminInspectorDrawer({
             onClick={onClose}
             aria-label={closeLabel}
           >
-            <span aria-hidden="true">×</span>
+            <AdminIcon name="close" size={20} />
           </button>
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5 pt-4">{children}</div>

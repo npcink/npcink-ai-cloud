@@ -103,8 +103,14 @@ test('administrator investigates errors and sites, preserves filters and manages
   await expect(page).toHaveURL(/window=72/);
   await page.getByRole('combobox', {name: /^Plugin$|^插件$/}).selectOption('npcink-cloud-addon');
   await expect(page).toHaveURL(/plugin=npcink-cloud-addon/);
-  await page.getByRole('combobox', {name: /Filter by site|按站点筛选/}).fill('site_mvp');
-  await page.getByRole('button', {name: /^Apply$|^应用$/}).click();
+  await expect(page.locator('[data-ui="plugin-problems"]')).toBeVisible();
+  const siteFilter = page.getByRole('combobox', {name: /Filter by site|按站点筛选/});
+  await siteFilter.fill('site_mvp');
+  await siteFilter.press('Tab');
+  const applySite = page.getByRole('button', {name: /^Apply$|^应用$/});
+  await expect(applySite).toBeFocused();
+  await applySite.press('Enter');
+  await expect(page).toHaveURL(/(?:\?|&)site=site_mvp(?:&|$)/);
   await expect.poll(() => harness.getUrls().some(url => url.includes('site_id=site_mvp') && url.includes('window_hours=72'))).toBe(true);
   await page.getByRole('button', {name: /Alerts and more records|提醒与更多记录/}).click();
   await page.locator('[data-ui="plugin-attention-item"]').click();
@@ -152,6 +158,7 @@ test('unknown error and event codes remain visible in the problem list', async (
   await page.locator('[data-ui="plugin-problems"]').getByRole('button').click();
   await page.getByRole('dialog').getByText(/Original identifiers and fields|原始编号与字段/).click();
   await expect(page.getByRole('dialog')).toContainText('new_vendor_failure');
+  await expect(page.getByRole('dialog').locator('details code').filter({ hasText: /^new\.event$/ })).toBeVisible();
 });
 
 test('failed scope change clears obsolete data and retry loads requested scope', async ({page}) => {

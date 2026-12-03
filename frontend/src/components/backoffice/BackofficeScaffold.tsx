@@ -54,6 +54,7 @@ type BackofficeMetricStripProps = {
   items: BackofficeMetricItem[];
   columnsClassName?: string;
   variant?: 'default' | 'portal';
+  density?: 'standard' | 'compact';
 };
 
 type BackofficeSummaryStripProps = {
@@ -74,6 +75,13 @@ type BackofficePageHeaderProps = Pick<
   /** Dynamic scope and freshness are always visible, in either density. */
   scope?: React.ReactNode;
   freshness?: React.ReactNode;
+  /** Title-adjacent caveat / 口径 / boundary hint; not a second visible description. */
+  titleHint?: string;
+  titleHintDataUi?: string;
+  /** Optional data-ui on the description hint when descriptionDisplay is "hint". */
+  hintDataUi?: string;
+  /** Optional cluster rendered under the header summary (filters, meta, etc.). */
+  children?: React.ReactNode;
 };
 
 type BackofficeConfigurationHeaderProps = BackofficePageHeaderProps & {
@@ -156,7 +164,7 @@ export function BackofficeInfoHint({ detail, label, className }: BackofficeInfoH
         aria-describedby={open ? tooltipId : undefined}
         aria-label={`${label || t('common.more_info', {}, 'More info')}: ${detail}`}
         className={cn(
-          'backoffice-info-hint inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full border border-slate-300 bg-white/80 text-[0.68rem] font-bold normal-case leading-none tracking-normal text-slate-500 transition hover:border-blue-300 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300',
+          'backoffice-info-hint inline-flex h-5 w-5 shrink-0 cursor-help items-center justify-center rounded-full border border-slate-300 bg-white/80 text-[length:var(--admin-font-meta)] font-bold normal-case leading-none tracking-normal text-slate-500 transition hover:border-blue-300 hover:text-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950/70 dark:text-slate-300 dark:hover:border-blue-500 dark:hover:text-blue-300',
           className
         )}
         {...getReferenceProps()}
@@ -208,7 +216,7 @@ export function BackofficePrimaryPanel({
               </p>
             ) : null}
             <div className="flex max-w-3xl items-center gap-2">
-              <h1 className="text-2xl font-semibold tracking-tight text-gray-950 dark:text-white md:text-[2rem]">
+              <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
                 {title}
               </h1>
               {descriptionDisplay === 'hint' ? <BackofficeInfoHint detail={description} /> : null}
@@ -242,7 +250,6 @@ export function BackofficePrimaryPanel({
     </section>
   );
 }
-
 export function BackofficePageHeader({
   title,
   description,
@@ -255,17 +262,51 @@ export function BackofficePageHeader({
   toolbarControls,
   scope,
   freshness,
+  titleHint,
+  titleHintDataUi,
+  hintDataUi,
+  children,
 }: BackofficePageHeaderProps & { density?: 'default' | 'compact' }) {
+  const hasSummary = summaryItems.length > 0 || Boolean(summaryAside);
+  const packFreshnessWithSummary = Boolean(freshness) && !scope && hasSummary;
+  const packFreshnessByTitle = Boolean(freshness) && !scope && !hasSummary;
+  const freshnessMeta = freshness ? (
+    <div
+      data-ui="backoffice-page-freshness"
+      className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400"
+    >
+      {freshness}
+    </div>
+  ) : null;
+  const descriptionIsHint = Boolean(description) && descriptionDisplay !== 'visible';
+  const combinedHintDetail = descriptionIsHint && titleHint ? `${description} ${titleHint}` : null;
+  const titleHintControl = titleHint && !combinedHintDetail ? (
+    <span data-ui={titleHintDataUi}>
+      <BackofficeInfoHint detail={titleHint} />
+    </span>
+  ) : null;
+  const headerCluster = children ? (
+    <div data-ui="backoffice-page-header-cluster" className="space-y-1">
+      {children}
+    </div>
+  ) : null;
+
   if (density === 'compact') {
     return (
       <div data-ui="backoffice-page-header" data-density="compact" className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h1 className="text-xl font-semibold tracking-tight text-slate-950 dark:text-white">{title}</h1>
-            {description ? descriptionDisplay === 'hint'
-              ? <BackofficeInfoHint detail={description} />
-              : <span className="text-xs text-slate-500 dark:text-slate-400">{description}</span>
-              : null}
+          <div className={packFreshnessByTitle ? 'flex min-w-0 flex-col gap-0.5' : 'contents'}>
+            <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title-compact)]">{title}</h1>
+              {titleHintControl}
+              {description ? descriptionDisplay === 'visible'
+                ? <span className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{description}</span>
+                : combinedHintDetail
+                  ? <span data-ui={titleHintDataUi}><span data-ui={hintDataUi}><BackofficeInfoHint detail={combinedHintDetail} /></span></span>
+                  : <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span>
+                : null}
+            </div>
+            {packFreshnessByTitle ? freshnessMeta : null}
           </div>
           {primaryAction || secondaryAction || toolbarControls ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -275,10 +316,9 @@ export function BackofficePageHeader({
             </div>
           ) : null}
         </div>
-        {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
-        {summaryItems.length ? (
-          <BackofficeSummaryStrip items={summaryItems} density="compact" className="pt-1" />
-        ) : null}
+        {scope ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
+        <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} freshness={packFreshnessWithSummary ? freshness : undefined} />
+        {headerCluster}
       </div>
     );
   }
@@ -291,49 +331,78 @@ export function BackofficePageHeader({
   ) : undefined;
 
   return (
-    <section
+    <div
       data-ui="backoffice-page-header"
       data-density="default"
-      className="glass-panel overflow-hidden rounded-[1.6rem]"
+      className="space-y-1"
     >
-      <div className="space-y-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-          <div className="flex min-w-0 items-center gap-2">
-            <h1 className="text-2xl font-semibold tracking-tight text-gray-950 dark:text-white md:text-[2rem]">
-              {title}
-            </h1>
-            {description && descriptionDisplay !== 'visible' ? <BackofficeInfoHint detail={description} /> : null}
-          </div>
-          {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <h1 className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
+            {title}
+          </h1>
+          {titleHintControl}
+          {description && descriptionDisplay !== 'visible' ? (
+            combinedHintDetail
+              ? <span data-ui={titleHintDataUi}><span data-ui={hintDataUi}><BackofficeInfoHint detail={combinedHintDetail} /></span></span>
+              : <span data-ui={hintDataUi}><BackofficeInfoHint detail={description} /></span>
+          ) : null}
         </div>
-        {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p> : null}
-        {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
-        {summaryItems.length || summaryAside ? (
-          <div className="flex flex-col gap-2 border-t border-slate-200/70 pt-2.5 dark:border-slate-800/70 xl:flex-row xl:items-center xl:justify-between">
-            {summaryItems.length ? (
-              <BackofficeSummaryStrip
-                items={summaryItems}
-                density="compact"
-                className={summaryAside ? 'min-w-0 flex-1' : undefined}
-              />
-            ) : null}
-            {summaryAside ? (
-              <div className="text-xs leading-5 text-slate-500 dark:text-slate-400 xl:max-w-2xl xl:text-right">
-                {summaryAside}
-              </div>
-            ) : null}
-          </div>
-        ) : null}
+        {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </div>
-    </section>
+      {description && descriptionDisplay === 'visible' ? <p className="max-w-[80ch] text-sm leading-5 text-slate-600 dark:text-slate-300">{description}</p> : null}
+      {scope || freshness ? <BackofficePageContext scope={scope} freshness={freshness} /> : null}
+      <BackofficePageHeaderSummary summaryItems={summaryItems} summaryAside={summaryAside} />
+      {headerCluster}
+    </div>
   );
 }
 
 function BackofficePageContext({ scope, freshness }: Pick<BackofficePageHeaderProps, 'scope' | 'freshness'>) {
-  return <div data-ui="backoffice-page-context" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-xs leading-5 text-slate-500 dark:text-slate-400">
+  return <div data-ui="backoffice-page-context" className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">
     {scope ? <div data-ui="backoffice-page-scope" className="min-w-0 break-words">{scope}</div> : null}
     {freshness ? <div data-ui="backoffice-page-freshness">{freshness}</div> : null}
   </div>;
+}
+
+function BackofficePageHeaderSummary({
+  summaryItems = [],
+  summaryAside,
+  freshness,
+}: Pick<BackofficePageHeaderProps, 'summaryItems' | 'summaryAside' | 'freshness'>) {
+  if (!summaryItems.length && !summaryAside && !freshness) {
+    return null;
+  }
+  return (
+    <div
+      data-ui="backoffice-page-header-summary"
+      className="flex flex-wrap items-center gap-x-4 gap-y-2"
+    >
+      {freshness ? (
+        <div
+          data-ui="backoffice-page-freshness"
+          className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400"
+        >
+          {freshness}
+        </div>
+      ) : null}
+      {summaryItems.length ? (
+        <BackofficeSummaryStrip
+          items={summaryItems}
+          density="compact"
+          className="min-w-0"
+        />
+      ) : null}
+      {summaryAside ? (
+        <div
+          data-ui="backoffice-page-header-summary-aside"
+          className="min-w-0 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400"
+        >
+          {summaryAside}
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function BackofficeConfigurationHeader(props: BackofficeConfigurationHeaderProps) {
@@ -354,12 +423,12 @@ export function BackofficeLayer({
       <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
         <div>
           {eyebrow ? (
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-gray-500 dark:text-gray-400">
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
               {eyebrow}
             </p>
           ) : null}
           <div className="mt-2 flex items-center gap-2">
-            <h2 className="text-2xl font-semibold text-gray-950 dark:text-white">
+            <h2 className="font-semibold text-slate-950 dark:text-white text-[length:var(--admin-font-section)]">
               {title}
             </h2>
             {descriptionDisplay === 'hint' ? <BackofficeInfoHint detail={description} /> : null}
@@ -371,6 +440,32 @@ export function BackofficeLayer({
         {aside || actions ? <div className="flex flex-wrap items-center gap-3">{aside}{actions}</div> : null}
       </div>
     </section>
+  );
+}
+
+type BackofficeSectionHeaderProps = {
+  children: React.ReactNode;
+  aside?: React.ReactNode;
+  className?: string;
+};
+
+export function BackofficeSectionHeader({
+  children,
+  aside,
+  className,
+}: BackofficeSectionHeaderProps) {
+  return (
+    <div
+      data-ui="backoffice-section-header"
+      className={cn('flex flex-wrap items-start gap-x-4 gap-y-2', className)}
+    >
+      <div className="min-w-0">{children}</div>
+      {aside ? (
+        <div data-ui="backoffice-section-header-aside" className="shrink-0">
+          {aside}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -390,9 +485,10 @@ export function BackofficeSectionPanel({ children, className, variant = 'default
   );
 }
 
-export function BackofficeMetricStrip({ items, columnsClassName, variant = 'default' }: BackofficeMetricStripProps) {
+export function BackofficeMetricStrip({ items, columnsClassName, variant = 'default', density = 'standard' }: BackofficeMetricStripProps) {
+  const compact = variant !== 'portal' && density === 'compact';
   return (
-    <div className={cn('grid gap-3 md:grid-cols-2 xl:grid-cols-4', columnsClassName)}>
+    <div data-density={compact ? 'compact' : 'standard'} className={cn('grid gap-3 md:grid-cols-2 xl:grid-cols-4', columnsClassName)}>
       {items.map((item) => {
         const primitiveValue = typeof item.value === 'string' || typeof item.value === 'number'
           ? String(item.value)
@@ -407,7 +503,9 @@ export function BackofficeMetricStrip({ items, columnsClassName, variant = 'defa
             className={cn(
               variant === 'portal'
                 ? 'rounded-xl border border-slate-200/75 bg-white px-4 py-3 shadow-none dark:border-slate-800 dark:bg-slate-950'
-                : 'rounded-[1.1rem] border border-slate-200/80 bg-white/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/45'
+                : compact
+                  ? 'rounded-xl border border-slate-200/80 bg-white/80 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/45'
+                  : 'rounded-[1.1rem] border border-slate-200/80 bg-white/80 px-4 py-3.5 dark:border-slate-800 dark:bg-slate-950/45'
             )}
           >
             <p
@@ -415,7 +513,9 @@ export function BackofficeMetricStrip({ items, columnsClassName, variant = 'defa
                 'flex items-center gap-1.5 text-gray-500 dark:text-gray-400',
                 variant === 'portal'
                   ? 'text-xs font-medium'
-                  : 'text-[0.68rem] font-semibold uppercase tracking-[0.18em]'
+                  : compact
+                    ? 'font-medium text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)]'
+                    : 'text-[0.68rem] font-semibold uppercase tracking-[0.18em]'
               )}
             >
               <span>{item.label}</span>
@@ -425,7 +525,9 @@ export function BackofficeMetricStrip({ items, columnsClassName, variant = 'defa
             </p>
             <p className={cn(
               'mt-2 font-semibold text-gray-950 dark:text-white',
-              shouldCompact ? 'text-base leading-6' : 'text-[1.45rem] leading-8',
+              compact
+                ? 'text-[length:var(--admin-font-section)] leading-6'
+                : shouldCompact ? 'text-base leading-6' : 'text-[1.45rem] leading-8',
               item.toneClassName
             )}>
               {item.value}
@@ -559,7 +661,7 @@ export function BackofficeEmptyState({
   return (
     <BackofficeStackCard className={cn('py-8 text-center', className)}>
       <div className="mx-auto max-w-xl">
-        <h2 className="text-lg font-semibold text-slate-950 dark:text-white">{title}</h2>
+        <h2 className="admin-section-title text-slate-950 dark:text-white">{title}</h2>
         <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-300">{description}</p>
         {action ? <div className="mt-5 flex justify-center">{action}</div> : null}
         {diagnosticCode ? (

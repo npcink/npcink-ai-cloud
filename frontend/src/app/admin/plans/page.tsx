@@ -30,6 +30,7 @@ import { requirePlanCatalog, type PlanConfirmation } from '@/features/admin/plan
 import { ADMIN_CURRENCY } from '@/lib/currency';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type PlanVersionRecord = {
   plan_version_id: string;
@@ -493,11 +494,17 @@ function PlansContent() {
           'Read the active Free, Plus, Pro, and Agency package posture first. Open detail only when price, limits, or release state needs maintenance.'
         )}
         secondaryAction={(
-          <button type="button" className="btn btn-secondary" disabled={isRefreshing} onClick={() => void loadPlans(true)}>{isRefreshing ? t('common.loading', {}, 'Loading...') : t('admin.plans.refresh_action', {}, 'Refresh catalog')}</button>
+          <AdminRefreshButton
+            label={t('admin.plans.refresh_action', {}, 'Refresh catalog')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
+            disabled={isRefreshing}
+            onClick={() => void loadPlans(true)}
+          />
         )}
         summaryItems={[
           { label: t('admin.managed_packages', {}, 'Managed packages'), value: formatInteger(tierTemplates.length) },
-          { label: t('admin.plans.needs_attention_metric', {}, 'Needs attention'), value: formatInteger(missingShellCount), toneClassName: missingShellCount ? 'text-rose-600 dark:text-rose-300' : undefined },
+          ...(missingShellCount > 0 ? [{ label: t('admin.plans.needs_attention_metric', {}, 'Needs attention'), value: formatInteger(missingShellCount), toneClassName: 'text-rose-600 dark:text-rose-300' }] : []),
           { label: t('admin.active_subscriptions'), value: formatInteger(activeSubscriptions) },
           { label: t('common.updated_at', {}, 'Updated'), value: loadedAt ? formatDate(loadedAt.toISOString()) : t('common.unknown', {}, 'Unknown') },
         ]}
@@ -568,38 +575,43 @@ function PlansContent() {
                         </td>
                         <td className="px-3 py-2.5">
                           <div className="flex items-center gap-2">
-                            <span className={cn('inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[0.68rem] font-semibold', catalogStateToneClassName(state))}>
+                            <span className={cn('inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] font-semibold', catalogStateToneClassName(state))}>
                               {t(`admin.plans.state_${state}`, {}, state)}
                             </span>
                           </div>
                           {attentionReason ? <p className="mt-1 line-clamp-2 leading-4 text-slate-600 dark:text-slate-300">{attentionReason}</p> : null}
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold text-slate-950 dark:text-white">
-                          {planId ? (
-                            <Link
-                              href={`${subscriptionsHref}&status_group=active`}
-                              aria-label={`${t('admin.plans.active_subscriptions_action', { count: formatInteger(item?.subscription_counts?.active || 0) })} · ${packageAlias}`}
-                              className="ml-auto flex w-fit items-center gap-1 rounded px-1 py-0.5 text-blue-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
-                            >
-                              {formatInteger(item?.subscription_counts?.active || 0)}<span aria-hidden="true">›</span>
-                            </Link>
-                          ) : <p>{formatInteger(item?.subscription_counts?.active || 0)}</p>}
-                          {planId ? (
-                            <Link
-                              href={subscriptionsHref}
-                              aria-label={`${t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })} · ${packageAlias}`}
-                              className="inline-flex cursor-pointer items-center justify-end gap-1 whitespace-nowrap rounded px-1 py-0.5 text-xs font-medium text-blue-700 underline-offset-4 hover:bg-blue-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:text-blue-300 dark:hover:bg-blue-950/30"
-                            >
-                              {t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })}
-                              <span aria-hidden="true">›</span>
-                            </Link>
-                          ) : null}
+                          <div className="flex flex-wrap items-baseline justify-end gap-x-1.5 gap-y-0.5" data-ui="plan-active-subscriptions-cell">
+                            {planId ? (
+                              <Link
+                                href={`${subscriptionsHref}&status_group=active`}
+                                aria-label={`${t('admin.plans.active_subscriptions_action', { count: formatInteger(item?.subscription_counts?.active || 0) })} · ${packageAlias}`}
+                                className="whitespace-nowrap rounded px-1 py-0.5 text-blue-700 underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-blue-300"
+                              >
+                                {formatInteger(item?.subscription_counts?.active || 0)}
+                              </Link>
+                            ) : <p className="whitespace-nowrap">{formatInteger(item?.subscription_counts?.active || 0)}</p>}
+                            {planId ? (
+                              <>
+                                <span className="text-slate-300 dark:text-slate-600" aria-hidden="true">·</span>
+                                <Link
+                                  href={subscriptionsHref}
+                                  aria-label={`${t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })} · ${packageAlias}`}
+                                  className="inline-flex cursor-pointer items-center justify-end gap-1 whitespace-nowrap rounded px-1 py-0.5 text-xs font-medium text-blue-700 underline-offset-4 hover:bg-blue-50 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 focus-visible:ring-offset-1 dark:text-blue-300 dark:hover:bg-blue-950/30"
+                                >
+                                  {t('admin.plans.all_subscriptions_action', { count: formatInteger(item?.subscription_counts?.total || 0) })}
+                                  <span aria-hidden="true">›</span>
+                                </Link>
+                              </>
+                            ) : null}
+                          </div>
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold text-slate-950 dark:text-white">
                           {formatInteger(latestMetadataValue(latestVersion, sourceTier.monthly_included_points, 'monthly_included_points'))}
                         </td>
                         <td className="px-3 py-2.5">
-                          <p className="flex flex-wrap gap-x-3 gap-y-1 text-[0.68rem] text-slate-600 dark:text-slate-300">
+                          <p className="flex flex-wrap gap-x-3 gap-y-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-600 dark:text-slate-300">
                             <span className="whitespace-nowrap">{t('admin.site_limit', {}, 'Sites')} <strong className="text-slate-950 dark:text-white">{formatInteger(latestMetadataValue(latestVersion, sourceTier.site_limit, 'site_limit'))}</strong></span>
                             <span className="whitespace-nowrap">{t('admin.concurrency', {}, 'Concurrency')} <strong className="text-slate-950 dark:text-white">{formatInteger(numericValue(concurrency.max_active_runs))}</strong></span>
                             <span className="whitespace-nowrap">{t('admin.batch_ceiling', {}, 'Batch')} <strong className="text-slate-950 dark:text-white">{formatInteger(latestMetadataValue(latestVersion, sourceTier.max_batch_items, 'max_batch_items'))}</strong></span>
@@ -861,7 +873,7 @@ function PlansContent() {
 function MetricInline({ label, value }: { label: string; value: string }) {
   return (
     <div className="rounded-2xl border border-slate-200/80 px-3 py-2 dark:border-slate-800">
-      <p className="text-[0.65rem] uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">{label}</p>
+      <p className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{label}</p>
       <p className="mt-1 text-sm font-semibold text-slate-950 dark:text-white">{value}</p>
     </div>
   );

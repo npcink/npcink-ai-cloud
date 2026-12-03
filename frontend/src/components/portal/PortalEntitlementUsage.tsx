@@ -206,7 +206,7 @@ export function PortalEntitlementUsage({
         {onOpenUsage ? (
           <button
             type="button"
-            className="text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200"
+            className="inline-flex min-h-8 items-center rounded-md px-2 text-sm font-medium text-blue-700 underline-offset-2 hover:bg-blue-50 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-blue-300 dark:hover:bg-blue-950/50"
             onClick={() => onOpenUsage?.()}
             data-portal-billing="open-usage"
           >

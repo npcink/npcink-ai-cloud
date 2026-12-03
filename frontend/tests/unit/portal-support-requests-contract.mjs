@@ -140,8 +140,8 @@ assert.match(
 );
 assert.match(
   portalSupportPageSource,
-  /data-portal-support="view-detail"[\s\S]*PortalActionIcon id="view-detail"/,
-  'Portal ticket row detail control must be an accessible icon link'
+  /<Link\s+href=\{`\/portal\/support\/\$\{encodeURIComponent\(item.request_id\)\}`\}[\s\S]*?data-portal-support="view-detail"[\s\S]*?>\s*\{item.title\}\s*<\/Link>/,
+  'PC Portal ticket titles must link directly to the corresponding detail'
 );
 assert.doesNotMatch(
   portalSupportPageSource,

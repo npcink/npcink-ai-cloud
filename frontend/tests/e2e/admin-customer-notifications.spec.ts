@@ -109,7 +109,7 @@ test('service notice preview, retained draft and lost-send recovery on PC', asyn
   await expect(page.getByRole('heading', { name: 'Notices', exact: true })).toBeVisible();
   await expect(page.locator('[data-ui="notices-two-column"]')).toBeVisible();
   await page.getByRole('button', { name: 'New notice', exact: true }).click();
-  const compose = page.locator('[data-ui="notice-compose-modal"]');
+  const compose = page.getByRole('dialog');
   await expect(compose.getByRole('button', { name: 'Preview recipients', exact: true })).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath('notices-ready.png'), fullPage: true });
   await compose.getByLabel('Recipients', { exact: true }).selectOption('all');
@@ -219,9 +219,9 @@ test('customer detail shortcut and recipient search preserve explicit scope', as
   await page.getByRole('link', { name: 'Send notice', exact: true }).click();
   await expect(page.getByLabel('Recipients', { exact: true })).toHaveValue('selected');
   await expect(
-    page.getByRole('button', { name: /^Remove .*acct_mvp_ent…_primary$/ }),
+    page.locator('[data-ui="notice-selected-recipient"]').getByRole('button', { name: /^Remove / }),
   ).toBeVisible();
-  await page.getByLabel('Find customers by name or email').fill('Enterprise');
+  await page.getByLabel('Find customers').fill('Enterprise');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Add', exact: true }).first()).toBeVisible();
 });
@@ -254,7 +254,7 @@ test('expired preview preserves Chinese draft and permits a fresh preview', asyn
   });
   await page.goto(path);
   await page.getByRole('button', { name: '新建通知', exact: true }).click();
-  const composeZh = page.locator('[data-ui="notice-compose-modal"]');
+  const composeZh = page.getByRole('dialog');
   await composeZh.getByLabel('发送范围', { exact: true }).selectOption('all');
   await composeZh.getByLabel('通知标题', { exact: true }).fill('今晚维护通知');
   await composeZh.getByLabel('通知正文（纯文本）', { exact: true }).fill('维护时间为今晚22点至22点30分，结束后恢复服务。');
@@ -335,7 +335,7 @@ test('retry after rolled-back send keeps the batch and renews the consumed reque
   });
   await page.goto(path);
   await page.getByRole('button', { name: 'New notice', exact: true }).click();
-  const composeRetry = page.locator('[data-ui="notice-compose-modal"]');
+  const composeRetry = page.getByRole('dialog');
   await composeRetry.getByLabel('Recipients', { exact: true }).selectOption('all');
   await composeRetry.getByLabel('Title', { exact: true }).fill('Retried notice');
   await composeRetry.getByLabel('Message (plain text)', { exact: true }).fill('No duplicate inbox deliveries.');
@@ -503,11 +503,12 @@ test('selected customer labels survive searches and draft reload without trustin
     json: buildAdminApiEnvelope({ items: [{ account: { account_id: 'acct_other', name: 'Another customer' } }] }),
   }));
   await page.goto(`${path}?account=acct_readable`);
-  const remove = page.getByRole('button', { name: 'Remove Editorial team · acct_readable', exact: true });
+  const remove = page.getByRole('button', { name: 'Remove editor@example.test', exact: true });
   await expect(remove).toBeVisible();
-  await page.getByLabel('Find customers by name or email').fill('Another');
+  await page.getByLabel('Find customers').fill('Another');
   await page.getByRole('button', { name: 'Search', exact: true }).click();
-  await expect(page.getByText('Another customer · acct_other', { exact: true })).toBeVisible();
+  await expect(page.getByText('Another customer', { exact: true })).toBeVisible();
+  await expect(page.getByText('Another customer · acct_other', { exact: true })).toHaveCount(0);
   await expect(remove).toBeVisible();
   await page.getByLabel('Title', { exact: true }).fill('Retained draft');
   await page.reload();
@@ -516,6 +517,6 @@ test('selected customer labels survive searches and draft reload without trustin
   await page.screenshot({ path: testInfo.outputPath('selected-customer-readable-1440.png'), fullPage: true });
   mismatch = true;
   await page.reload();
-  await expect(page.getByRole('button', { name: 'Remove Customer name unverified · acct_readable', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Remove Account ID acct_readable', exact: true })).toBeVisible();
   await expect(page.getByText('Wrong customer', { exact: true })).toHaveCount(0);
 });

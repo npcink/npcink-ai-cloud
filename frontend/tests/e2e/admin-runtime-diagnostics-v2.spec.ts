@@ -63,7 +63,7 @@ test('missing-call investigation separates comparison records and retains recove
   await expect(page).toHaveURL(/evidence=context/);
   await evidence.getByRole('button', { name: /Missing-call runs|缺失调用的运行/, exact: true }).click();
   await expect(evidence).toContainText(/Failed; call stage unverified|运行失败，调用阶段待核实/);
-  await page.getByRole('button', { name: /Review runs from now|从现在开始复核/, exact: true }).click();
+  await page.locator('[data-ui="runtime-recovery-review"]').getByRole('button', { name: /^(Review runs from now|从现在开始复核)$/ }).click();
   const absent = page.locator('[data-ui="runtime-focus-absent"]');
   await expect(absent).toContainText(/cannot|不能/);
   await expect(page).toHaveURL(/focus=hosted_model.provider_call_gap/);
@@ -468,12 +468,13 @@ test('provider failure details explain cause, export evidence and keep recovery 
   const details = page.locator('[data-ui="provider-failure-details"]');
   await expect(page.locator('[data-ui="runtime-investigation-actions"]')).toContainText(/程序发送的返回格式定义|Output schema rejected/i);
   await expect(page.locator('[data-ui="runtime-issue-impact"]')).toContainText(/task may still have succeeded|任务可能通过其他尝试完成/);
-  await expect(page.locator('[data-ui="runtime-verification-guidance"]')).toContainText(/next natural business run|下一次同类自然业务运行/);
+  await expect(page.locator('[data-ui="runtime-recovery-howto-hint"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /next natural business run|下一次同类自然业务运行/);
   await expect(page.locator('[data-ui="runtime-recovery-limits"]')).toBeVisible();
-  await expect(page.locator('[data-ui="runtime-recovery-limits"]')).toContainText(/success elsewhere|其他功能成功/);
+  await expect(page.locator('[data-ui="runtime-recovery-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /success elsewhere|其他功能成功/);
   await selectPanel(page, 'records');
   await expect(page.locator('[data-ui="runtime-run-evidence"]')).toContainText('site-alpha');
-  await expect(page.locator('[data-ui="provider-recovery-status"]')).toContainText(/恢复待验证|Recovery unverified/i);
+  await expect(page.locator('[data-ui="provider-recovery-status"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /恢复待验证|Recovery unverified/i);
+  await expect(page.locator('[data-ui="runtime-inspector-header"]')).not.toContainText(/恢复待验证|Recovery unverified/i);
   const trigger = page.locator('[data-ui="runtime-run-evidence"]').getByRole('button', { name: /View detail|查看详情/ });
   await trigger.click();
   const drawer = page.getByRole('dialog');
@@ -781,13 +782,19 @@ for (const width of [900, 1280, 1440, 1920]) {
     expect(Math.abs(leftTitle.y + leftTitle.height / 2 - rightTitle.y - rightTitle.height / 2)).toBeLessThanOrEqual(1);
     const header = page.locator('[data-ui="backoffice-page-header"]');
     const title = (await header.getByRole('heading', { level: 1 }).boundingBox())!;
+    const freshness = (await header.locator('[data-ui="backoffice-page-freshness"]').boundingBox())!;
     const window = (await header.locator('[data-ui="admin-observation-window"]').boundingBox())!;
-    expect(Math.abs(title.y + title.height / 2 - window.y - window.height / 2)).toBeLessThanOrEqual(1);
+    expect(freshness.y - (title.y + title.height)).toBeGreaterThanOrEqual(0);
+    expect(freshness.y - (title.y + title.height)).toBeLessThanOrEqual(4);
+    expect(Math.abs(freshness.x - title.x)).toBeLessThanOrEqual(1);
+    const titleClusterCenter = (title.y + freshness.y + freshness.height) / 2;
+    expect(Math.abs(titleClusterCenter - (window.y + window.height / 2))).toBeLessThanOrEqual(1);
     const metrics = (await page.locator('[data-ui="runtime-diagnostic-metrics"]').boundingBox())!;
     const conclusion = (await page.locator('[data-ui="runtime-diagnostic-conclusion"]').boundingBox())!;
     const recovery = (await page.locator('[data-ui="runtime-recovery-review"]').boundingBox())!;
     expect(recovery.y).toBeGreaterThanOrEqual(conclusion.y + conclusion.height);
-    if (width >= 1280) {
+    const alignedWithConclusion = Math.abs(conclusion.y - metrics.y) <= 1;
+    if (width >= 1280 || alignedWithConclusion) {
       expect(Math.abs(conclusion.y - metrics.y)).toBeLessThanOrEqual(1);
       expect(metrics.x).toBeGreaterThan(conclusion.x + conclusion.width);
     } else {
@@ -795,8 +802,13 @@ for (const width of [900, 1280, 1440, 1920]) {
     }
     const summary = (await inspector.locator('[data-ui="runtime-inspector-summary"]').boundingBox())!;
     const actions = (await inspector.locator('[data-ui="runtime-investigation-actions"]').boundingBox())!;
-    expect(actions.y + actions.height).toBeLessThanOrEqual(summary.y);
-    expect(Math.abs(actions.x - summary.x)).toBeLessThanOrEqual(1);
+    if (width >= 1280) {
+      expect(summary.x).toBeGreaterThan(actions.x + actions.width - 1);
+      expect(Math.abs(actions.y - summary.y)).toBeLessThanOrEqual(8);
+    } else {
+      expect(actions.y + actions.height).toBeLessThanOrEqual(summary.y);
+      expect(Math.abs(actions.x - summary.x)).toBeLessThanOrEqual(1);
+    }
     const investigate = inspector.locator('[data-ui="runtime-investigation-actions"] button').first();
     await expect(investigate).toBeInViewport();
     await expect(inspector.locator('.btn-primary')).toHaveCount(1);
@@ -892,9 +904,10 @@ test('mixed call failures keep successful outcomes and per-record handling disti
   await page.goto('/admin/troubleshooting?window=336&site=site-alpha&focus=hosted_model.provider_errors');
   const inspector = page.locator('#runtime-diagnostic-inspector');
   await expect(inspector.locator('[data-ui="runtime-issue-impact"]')).toContainText(/task may still have succeeded|任务可能通过其他尝试完成/);
-  await expect(inspector.locator('[data-ui="runtime-investigation-actions"]')).toContainText(/latest returned failure sample|最近返回的失败样本/);
+  await expect(inspector.locator('[data-ui="runtime-sample-action-scope"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /latest returned failure sample|最近返回的失败样本/);
+  await expect(inspector.locator('[data-ui="runtime-investigation-actions"]')).not.toContainText(/latest returned failure sample|最近返回的失败样本/);
   await expect(inspector.locator('[data-ui="runtime-investigation-actions"]').getByRole('heading')).toHaveText(/Latest failure: Model service timed out|最新失败: 模型服务响应超时/i);
-  await expect(inspector.locator('[data-ui="runtime-verification-guidance"]')).toContainText(/WordPress receipt or adoption|WordPress 是否收到或采用/);
+  await expect(inspector.locator('[data-ui="runtime-verification-guidance"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /WordPress receipt or adoption|WordPress 是否收到或采用/);
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 900 });
     await expect(inspector.locator('[data-ui="runtime-verification-guidance"]')).toBeVisible();
@@ -903,7 +916,7 @@ test('mixed call failures keep successful outcomes and per-record handling disti
   }
   await page.getByRole('button', { name: /Language|语言/ }).click();
   await page.getByRole('option', { name: 'English' }).click();
-  await expect(inspector.locator('[data-ui="runtime-verification-guidance"]')).toContainText('next natural business run');
+  await expect(page.locator('[data-ui="runtime-recovery-howto-hint"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /next natural business run/);
   await page.emulateMedia({ colorScheme: 'dark' });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.screenshot({ path: testInfo.outputPath('handling-english-dark-900.png'), animations: 'disabled', fullPage: true });

@@ -20,6 +20,7 @@ import {
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { translateStatusLabel } from '@/lib/status-display';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 type QueueSeverity = 'error' | 'warning' | 'ok' | 'inactive';
 type QueueView = 'needs_action' | 'all' | QueueSeverity;
@@ -399,6 +400,7 @@ function AdminCoverageContent() {
   return (
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
+        density="compact"
         title={t('admin.coverage_surface_title', {}, 'Service status')}
         description={t(
           'admin.coverage_surface_desc',
@@ -406,21 +408,22 @@ function AdminCoverageContent() {
           'Find affected customers, understand the blocker, and open the exact action that resolves it.'
         )}
         secondaryAction={(
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => void loadCoverage(true)}
+          <AdminRefreshButton
+            label={t('admin.coverage.refresh_action', {}, 'Refresh')}
+            loadingLabel={t('common.loading', {}, 'Loading...')}
+            loading={isRefreshing}
             disabled={isRefreshing}
-          >
-            {isRefreshing
-              ? t('common.loading', {}, 'Loading...')
-              : t('admin.coverage.refresh_action', {}, 'Refresh')}
-          </button>
+            onClick={() => void loadCoverage(true)}
+          />
         )}
         summaryItems={[
           { label: t('admin.coverage.summary_total', {}, 'Total'), value: formatInteger(visibleSummary.total) },
-          { label: t('common.updated_at', {}, 'Updated'), value: activeQueue.generated_at ? formatDate(activeQueue.generated_at) : t('common.unknown', {}, 'Unknown') },
         ]}
+        freshness={
+          activeQueue.generated_at
+            ? `${t('common.updated_at', {}, 'Updated')} ${formatDate(activeQueue.generated_at)}`
+            : t('common.unknown', {}, 'Unknown')
+        }
       />
 
       {error ? (
@@ -449,7 +452,7 @@ function AdminCoverageContent() {
           <div className="space-y-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div role="group" aria-label={t('admin.coverage.status_filter_label')} className="flex flex-wrap items-center gap-2">
-                {filters.map((filter) => (
+                {filters.filter((filter) => filter.value === 'needs_action' || filter.value === 'all' || filter.count > 0 || view === filter.value).map((filter) => (
                   <BackofficeFilterPill
                     key={filter.value}
                     active={view === filter.value}
@@ -469,6 +472,35 @@ function AdminCoverageContent() {
                     {filter.label} · {formatInteger(filter.count)}
                   </BackofficeFilterPill>
                 ))}
+                {filters.some((filter) => filter.value !== 'needs_action' && filter.value !== 'all' && filter.count === 0 && view !== filter.value) ? (
+                  <details data-ui="coverage-more-status-filters" className="min-w-0">
+                    <summary className="cursor-pointer list-none text-xs font-medium text-slate-500 underline-offset-2 hover:text-slate-800 hover:underline dark:text-slate-400 dark:hover:text-slate-200 [&::-webkit-details-marker]:hidden">
+                      {t('admin.coverage.more_status_filters', {}, 'More statuses')}
+                    </summary>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      {filters.filter((filter) => filter.value !== 'needs_action' && filter.value !== 'all' && filter.count === 0 && view !== filter.value).map((filter) => (
+                        <BackofficeFilterPill
+                          key={filter.value}
+                          active={view === filter.value}
+                          aria-pressed={view === filter.value}
+                          onClick={() => {
+                            setView(filter.value);
+                            setOffset(0);
+                            updateQueueUrl({
+                              status: filter.value,
+                              q: searchQuery.trim() || null,
+                              reason: reasonFilter || null,
+                              sort,
+                              offset: null,
+                            });
+                          }}
+                        >
+                          {filter.label} · {formatInteger(filter.count)}
+                        </BackofficeFilterPill>
+                      ))}
+                    </div>
+                  </details>
+                ) : null}
               </div>
               <p className="text-xs text-slate-500 dark:text-slate-400" role="status">
                 {t('admin.coverage.pagination_range', {

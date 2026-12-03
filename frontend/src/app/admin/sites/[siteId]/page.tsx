@@ -15,6 +15,7 @@ import {
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
@@ -600,8 +601,15 @@ function SiteDetailContent() {
           },
         ]}
         summaryAside={(
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <BackofficeIdentifier value={site.site_id} className="text-xs text-gray-500 dark:text-gray-400" />
+          <div className="flex flex-wrap items-center gap-2">
+            <span data-ui="site-detail-id" className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+              <span className="shrink-0">{t('admin.site_detail.site_id_label', {}, 'Site ID')}</span>
+              <BackofficeIdentifier
+                value={site.site_id}
+                reveal="column"
+                label={t('admin.site_detail.site_id_label', {}, 'Site ID')}
+              />
+            </span>
             <BackofficeStatusBadge status={postureTone} label={`${c('整体', 'Overall')}: ${postureTone === 'ok' ? translateStatusLabel('ok', t) : c('需跟进', 'Needs follow-up')}`} />
             <BackofficeStatusBadge status={site.status} label={`${t('common.site')}: ${translateStatusLabel(site.status, t)}`} />
             {site.subscription ? (
@@ -631,7 +639,7 @@ function SiteDetailContent() {
           </div>
           <Link href={nextStep.href} className="btn btn-primary" title={nextStep.description}>{nextStep.label}</Link>
         </div>
-        <dl className="grid gap-4 border-t border-slate-200 pt-4 dark:border-slate-800 md:grid-cols-3">
+        <dl data-ui="site-commercial-watch" className="flex flex-wrap items-start gap-x-6 gap-y-2 border-t border-slate-200 pt-4 dark:border-slate-800">
           {watchItems.map(item => <div key={item.label} className="min-w-0">
             <dt className="text-xs text-slate-500 dark:text-slate-400">{item.label}</dt>
             <dd className={cn('mt-1 text-sm font-semibold text-slate-950 dark:text-white', item.toneClassName)}>{item.value}</dd>
@@ -649,24 +657,61 @@ function SiteDetailContent() {
           </p>)}
         </div>
 
-        <BackofficeDisclosure data-ui="site-relink-policy" open={site.status === 'archived'} summary={`${t('admin.site_detail.relink_policy_title')} · ${site.site_relink_policy?.cross_account_relink_ready ? t('admin.site_detail.relink_ready') : site.status === 'archived' ? t('admin.site_detail.relink_cooling') : t('admin.site_detail.relink_bound')}`}>
-          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-            <div>
-              <p className="mt-1 max-w-2xl text-sm text-gray-600 dark:text-gray-300">
-                {site.status === 'archived' &&
-                site.site_relink_policy?.ownership_released_at
-                  ? t(
-                      'admin.site_detail.relink_policy_released_desc',
-                      undefined,
-                      'This site has been released by its current account. Same-account reconnect remains immediate; another account can connect only after the stored cooldown expires.'
-                    )
-                  : t(
+        <BackofficeDisclosure
+          data-ui="site-relink-policy"
+          open={site.status === 'archived'}
+          summary={
+            <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5">
+              <span>
+                {t('admin.site_detail.relink_policy_title')}
+                {' · '}
+                {site.site_relink_policy?.cross_account_relink_ready
+                  ? t('admin.site_detail.relink_ready')
+                  : site.status === 'archived'
+                    ? t('admin.site_detail.relink_cooling')
+                    : t('admin.site_detail.relink_bound')}
+              </span>
+              <span
+                data-ui="site-relink-cooldown-help"
+                className="inline-flex items-center"
+                onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <AdminHelpTip label={t('admin.site_detail.relink_policy_help_label', {}, 'About cross-account relink cooldown')}>
+                  {t(
+                    'admin.site_detail.relink_policy_released_desc',
+                    undefined,
+                    'This site has been released by its current account. Same-account reconnect remains immediate; another account can connect only after the stored cooldown expires.'
+                  )}
+                  <span className="mt-2 block">
+                    {t(
                       'admin.site_detail.relink_policy_bound_desc',
                       undefined,
                       'This site is still bound to its current account. Elapsed time alone never permits another account to take it over.'
                     )}
-              </p>
-            </div>
+                  </span>
+                  <span className="mt-2 block">
+                    {t(
+                      'admin.site_detail.relink_unlock_at',
+                      undefined,
+                      'Cross-account unlock time'
+                    )}
+                    {': '}
+                    {t(
+                      'admin.site_detail.relink_unlock_hint',
+                      undefined,
+                      'Changing this date affects only this released site. It never changes Free entitlement or allows transfer without a verified Addon exchange.'
+                    )}
+                  </span>
+                </AdminHelpTip>
+              </span>
+            </span>
+          }
+        >
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex flex-wrap gap-2">
               <BackofficeStatusBadge
                 status={
@@ -726,13 +771,6 @@ function SiteDetailContent() {
                   onChange={(event) => operations.setInput(event.target.value)}
                   disabled={operations.locked}
                 />
-                <span className="mt-2 block text-xs font-normal text-gray-500 dark:text-gray-400">
-                  {t(
-                    'admin.site_detail.relink_unlock_hint',
-                    undefined,
-                    'Changing this date affects only this released site. It never changes Free entitlement or allows transfer without a verified Addon exchange.'
-                  )}
-                </span>
               </label>
               <div className="flex flex-wrap items-end justify-end gap-2">
                 <button

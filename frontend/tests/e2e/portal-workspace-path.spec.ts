@@ -137,6 +137,7 @@ async function installPortalMocks(
     withoutSelectedContext?: boolean;
     emptySites?: boolean;
     zeroEntitlements?: boolean;
+    agencyPackage?: boolean;
     failInitialEntitlements?: boolean;
     accountEntitlementsErrorCode?: string;
     siteSummaryErrorCode?: string;
@@ -348,7 +349,7 @@ async function installPortalMocks(
         await fulfillError(route, 'service.entitlements_temporarily_unavailable');
         return;
       }
-      const paidRemaining = paymentReturnConfirmed ? 10000 : 0;
+      const paidRemaining = options.agencyPackage ? 4000 : paymentReturnConfirmed ? 10000 : 0;
       const packageRemaining = options.zeroEntitlements ? 0 : 2419;
       const totalRemaining = packageRemaining + paidRemaining;
       await fulfillJson(route, {
@@ -358,6 +359,10 @@ async function installPortalMocks(
           site_name: '',
           status: 'active',
         },
+        current_subscription: options.agencyPackage ? {
+          ...buildPortalSession(selectedSiteId, options).selected_context.current_subscription,
+          plan_id: 'agency', tier_id: 'agency', current_period_end_at: '2099-12-30T12:00:00Z',
+        } : undefined,
         subscription: {
           status: 'active',
           plan_id: 'plan_growth',
@@ -436,7 +441,7 @@ async function installPortalMocks(
             remaining: totalRemaining,
             unlimited: false,
             unit: 'credits',
-            package_limit: 3000,
+            package_limit: options.agencyPackage ? 20000 : 3000,
             package_remaining: packageRemaining,
             paid_remaining: paidRemaining,
             paid_grant_count: paidRemaining > 0 ? 1 : 0,
@@ -456,7 +461,7 @@ async function installPortalMocks(
             {
               key: 'active_sites',
               used: options.emptySites ? 0 : 1,
-              limit: 1,
+              limit: options.agencyPackage ? 12 : 1,
               remaining: options.emptySites ? 1 : 0,
               status: 'ok',
             },
@@ -2331,7 +2336,7 @@ test('portal site rename dialog closes without saving and restores keyboard focu
   await page.screenshot({ path: testInfo.outputPath('rename-closed-focus-return.png') });
 });
 
-test('portal support owns customer feedback and status expectations', async ({ page }) => {
+test('portal support owns customer feedback and status expectations', async ({ page }, testInfo) => {
   await installPortalMocks(page);
 
   await page.goto('/portal/support');
@@ -2359,13 +2364,20 @@ test('portal support owns customer feedback and status expectations', async ({ p
   const resolvedTicket = ticketsTable.getByRole('row').filter({ hasText: 'A different site needs review' });
   await expect(openTicket.getByText(/^Open$|^待处理$/i)).toBeVisible();
   await expect(resolvedTicket.getByText(/^Resolved$|^已解决$/i)).toBeVisible();
-  await expect(openTicket.getByRole('link', { name: /View detail|查看详情|查看詳情/i })).toHaveAttribute('href', '/portal/support/ticket_portal_e2e_open');
-  await expect(resolvedTicket.getByRole('link', { name: /View detail|查看详情|查看詳情/i })).toHaveAttribute('href', '/portal/support/ticket_portal_e2e_other_site');
+  const titleLink = openTicket.getByRole('link', { name: 'Payment order status looks wrong' });
+  await expect(titleLink).toHaveAttribute('href', '/portal/support/ticket_portal_e2e_open');
+  await expect(resolvedTicket.getByRole('link', { name: 'A different site needs review' })).toHaveAttribute('href', '/portal/support/ticket_portal_e2e_other_site');
+  await expect(openTicket.getByRole('link')).toHaveCount(1);
   const submitTicket = page.getByRole('button', { name: /Submit ticket|提交工单|提交工單/i });
   await expect(submitTicket).toHaveAttribute('data-portal-support', 'submit-ticket');
   await submitTicket.click();
   await expect(page.locator('[data-portal-support="new-ticket-dialog"]')).toBeVisible();
   await page.keyboard.press('Escape');
+  await titleLink.focus();
+  await expect(titleLink).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath('focused-ticket-title.png') });
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL('/portal/support/ticket_portal_e2e_open');
 });
 
 test('portal AI credit trend shows an explicit empty state instead of a blank chart', async ({ page }) => {
@@ -3779,4 +3791,124 @@ test('knowledge state: English search failure stays readable on a narrow dark PC
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('search-errors-en-dark-1056.png') });
   state.verify();
+});
+
+
+test('PC walk follow-up: Agency sees real limits, next period, and no order on selection', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const mocks = await installPortalMocks(page, { agencyPackage: true });
+  await page.goto('/portal/billing?action=upgrade&plan=pro');
+  const dialog = page.getByRole('dialog');
+  const current = dialog.locator('[data-portal-package="current-agency"]');
+  await expect(current).toContainText('Agency');
+  await expect(current).toContainText('20,000');
+  await expect(current).toContainText('12');
+  await expect(current).not.toContainText('6,419');
+  await expect(dialog.locator('[data-portal-package-select="free"]')).toHaveText(/下期降档|Downgrade next period/i);
+  await expect(dialog.locator('[data-portal-package="agency-limit-changes"]')).toContainText('20,000 → 10,000');
+  await expect(dialog).toContainText('2099');
+  await dialog.getByRole('radio', { name: /Free/i }).click();
+  const changes = dialog.locator('[data-portal-package="agency-limit-changes"]');
+  await expect(changes).toContainText('20,000 → 300');
+  await expect(changes).toContainText('12 → 1');
+  const confirm = dialog.getByRole('button', { name: /当前周期结束后切换到 Free|Switch to Free at period end/i });
+  await expect(confirm).toBeEnabled();
+  expect(mocks.portalStateMutationRequestCount()).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath('agency-options-1440.png'), animations: 'disabled' });
+  await confirm.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('agency-downgrade-1440.png'), animations: 'disabled' });
+});
+
+test('PC walk follow-up: visible usage entry opens single-site details on narrow dark PC', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1056, height: 900 });
+  await page.addInitScript(() => { localStorage.setItem('theme', 'dark'); localStorage.setItem('locale', 'en'); });
+  await installPortalMocks(page, { singleReadySite: true });
+  await page.goto('/portal/billing');
+  await page.getByRole('button', { name: 'View period usage' }).click();
+  const site = page.getByRole('button', { name: /Clear Site.*View details/i });
+  await expect(site).toHaveAttribute('aria-haspopup', 'dialog');
+  await expect(site).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('usage-details-1056-dark.png') });
+  await site.focus();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[role="dialog"] [data-portal-billing="site-usage-dialog"]')).toBeVisible();
+});
+
+test('PC walk follow-up: notification read failure clears stale count but true zero is announced', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'en'));
+  const mocks = await installPortalMocks(page);
+  let rejectInbox = true;
+  await page.route(/\/(?:api\/portal|portal\/v1)\/notifications\?/, async route => {
+    if (new URL(route.request().url()).searchParams.get('limit') === '1') {
+      await fulfillJson(route, { unread_count: 2 });
+    } else if (rejectInbox) {
+      await fulfillError(route, 'auth.origin_forbidden', 403);
+    } else {
+      await route.fallback();
+    }
+  });
+  await page.goto('/portal/account');
+  const bell = page.locator('[data-portal-nav="notifications"]');
+  await expect(bell).toHaveAccessibleName('Notifications, 2 unread');
+  await bell.click();
+  await expect(page.locator('[data-portal-page-state="error"]')).toContainText('use the full entry link');
+  await expect(bell).toHaveAccessibleName('Notifications');
+  await expect(bell.locator('[data-portal-notification-badge]')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Mark all read' })).toBeDisabled();
+  rejectInbox = false;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await expect(bell).toHaveAccessibleName('Notifications, 0 unread');
+  expect(mocks.portalStateMutationRequestCount()).toBe(0);
+});
+
+test('PC walk follow-up: order history distinguishes site selection, retry, and verified empty', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'en'));
+  await installPortalMocks(page, { withoutSelectedContext: true });
+  let state: 'site-required' | 'unavailable' | 'empty' = 'site-required';
+  await page.route(/\/(?:api\/portal|portal\/v1)\/account\/payment-orders\?/, async route => {
+    if (state === 'site-required') await fulfillError(route, 'portal.site_selection_required', 409);
+    else if (state === 'unavailable') await fulfillError(route, 'service.entitlements_temporarily_unavailable');
+    else await fulfillJson(route, { items: [], counts: { all: 0, pending: 0, paid: 0, closed: 0 }, pagination: { total: 0 } });
+  });
+  await page.goto('/portal/account');
+  const error = page.locator('[data-portal-account="payment-orders-error"]');
+  const empty = page.locator('[data-portal-account="payment-orders-empty"]');
+  await expect(error).toContainText('Select a site context');
+  await expect(error.getByRole('link', { name: 'Open Service' })).toHaveAttribute('href', '/portal');
+  await expect(empty).toHaveCount(0);
+  state = 'unavailable';
+  await error.getByRole('button', { name: 'Retry' }).click();
+  await expect(error).toBeVisible();
+  await expect(error.getByRole('link')).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+  state = 'empty';
+  await error.getByRole('button', { name: 'Retry' }).click();
+  await expect(empty).toContainText('No payment orders for this account yet.');
+});
+
+test('PC walk follow-up: email change blocks known unavailability but permits transient retry', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'en'));
+  await installPortalMocks(page);
+  let calls = 0;
+  await page.route(/\/(?:api\/portal|portal\/v1)\/account\/email-change\/request$/, async route => {
+    calls += 1;
+    await fulfillError(route, calls === 1 ? 'portal.email_not_configured' : 'portal.email_delivery_failed', calls === 1 ? 503 : 502);
+  });
+  await page.goto('/portal/account');
+  const trigger = page.getByRole('button', { name: 'Change email' });
+  await trigger.click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('New email').fill('only-mock@example.test');
+  const send = dialog.getByRole('button', { name: 'Send verification code', exact: true });
+  await send.click();
+  await expect(dialog.getByRole('alert')).toContainText('Your current sign-in methods are unchanged.');
+  await expect(send).toBeDisabled();
+  expect(calls).toBe(1);
+  await page.keyboard.press('Escape');
+  await trigger.click();
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await send.click();
+  await expect(dialog.getByRole('alert')).toBeVisible();
+  await expect(send).toBeEnabled();
+  expect(calls).toBe(2);
 });

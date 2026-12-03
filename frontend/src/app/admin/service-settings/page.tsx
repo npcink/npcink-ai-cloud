@@ -15,6 +15,7 @@ import {
 import { AdminCredentialField } from '@/components/admin/AdminCredentialField';
 import { AdminSettingsWorkbench } from '@/components/admin/AdminSettingsWorkbench';
 import { AdminSettingsDisclosure } from '@/components/admin/AdminSettingsDisclosure';
+import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
@@ -1574,12 +1575,24 @@ export default function AdminServiceSettingsPage() {
       {activeTab === 'registration' ? (
         <div id="service-settings-registration" aria-labelledby="service-settings-tab-registration" className="grid gap-3" role="tabpanel">
           {activeStateNotice}
-          <h2 className="text-base font-semibold text-slate-950 dark:text-white">
-            {t('admin.service_settings.tab_registration', {}, '注册准入')}
-          </h2>
-          <p className="text-sm text-slate-600 dark:text-slate-300">
-            {t('admin.service_settings.registration_scope', {}, 'Applies to new accounts. Existing users can still sign in, purchase and start eligible trials.')}
-          </p>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h2 className="text-base font-semibold text-slate-950 dark:text-white">
+              {t('admin.service_settings.tab_registration', {}, '注册准入')}
+            </h2>
+            <span data-ui="registration-access-help" className="inline-flex items-center">
+              <AdminHelpTip label={t('admin.service_settings.registration_help_label', {}, 'About registration access')}>
+                {t('admin.service_settings.registration_scope', {}, 'Applies to new accounts. Existing users can still sign in, purchase and start eligible trials.')}
+                <span className="mt-2 block">
+                  {t('admin.service_settings.registration_allowlist', {}, 'Registration email allowlist')}
+                  {': '}
+                  {t('admin.service_settings.registration_allowlist_note', {}, 'One complete email address per line, up to 200. When public registration is off, only these verified email addresses can create accounts. An empty list blocks all new accounts.')}
+                </span>
+                <span className="mt-2 block">
+                  {t('admin.service_settings.registration_qq_note', {}, 'When public registration is off, QQ cannot create new accounts. Register with an approved email address first, then bind QQ from your account. Existing QQ sign-in remains available.')}
+                </span>
+              </AdminHelpTip>
+            </span>
+          </div>
           {data.settings.portal_registration?.status === 'error' ? (
             <p role="alert" className="text-sm text-rose-700 dark:text-rose-200">
               {t('admin.service_settings.registration_policy_error', {}, 'The stored registration policy is invalid. New accounts are blocked until a valid policy is saved.')}
@@ -1602,15 +1615,8 @@ export default function AdminServiceSettingsPage() {
               {t('admin.service_settings.registration_allowlist', {}, 'Registration email allowlist')}
               <textarea rows={6} className="input mt-1 w-full resize-y !h-auto !min-h-36"
                 data-validation-field="email_allowlist" value={registrationForm.email_allowlist}
-                onChange={(event) => setRegistrationForm((current) => ({ ...current, email_allowlist: event.target.value }))}
-                aria-describedby="registration-allowlist-note" />
+                onChange={(event) => setRegistrationForm((current) => ({ ...current, email_allowlist: event.target.value }))} />
             </label>
-            <p id="registration-allowlist-note" className="text-sm text-slate-600 dark:text-slate-300">
-              {t('admin.service_settings.registration_allowlist_note', {}, 'One complete email address per line, up to 200. When public registration is off, only these verified email addresses can create accounts. An empty list blocks all new accounts.')}
-            </p>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              {t('admin.service_settings.registration_qq_note', {}, 'When public registration is off, QQ cannot create new accounts. Register with an approved email address first, then bind QQ from your account. Existing QQ sign-in remains available.')}
-            </p>
             <div className="flex justify-end">
               <button type="submit" className="btn btn-primary btn-sm"
                 disabled={saving === 'portal-registration' || !activeGroupDirty}>
@@ -1746,14 +1752,28 @@ export default function AdminServiceSettingsPage() {
 
       {activeTab === 'provider-budget' ? (
           <div id="service-settings-provider-budget" aria-labelledby="service-settings-tab-provider-budget" className="grid gap-3" role="tabpanel">
-            <div className="grid gap-1">
+            <div className="flex min-w-0 items-center gap-1.5">
               <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
                 {t('admin.service_settings.provider_budget_title', {}, 'AI call estimated budget')}
               </h2>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
-              </p>
+              <span data-ui="provider-budget-title-hint" className="inline-flex items-center">
+                <AdminHelpTip label={t('admin.service_settings.provider_budget_help_label', {}, 'About AI call estimated budget')}>
+                  <span className="block">
+                    {t('admin.service_settings.provider_budget_provider_list_title', {}, 'Supplier limits')}
+                    {': '}
+                    {t('admin.service_settings.provider_budget_provider_list_desc', {}, 'Paid suppliers need both limits. With protection enabled, a new call is blocked if its estimate would exceed either limit.')}
+                  </span>
+                  <span className="mt-2 block">
+                    {t('admin.service_settings.provider_budget_warning_ratio_label', {}, 'Warn at')}
+                    {': '}
+                    {t('admin.service_settings.provider_budget_warning_ratio_detail', {}, 'Warn when daily or monthly budget occupancy reaches this percentage. Calls can continue if the next estimate fits.')}
+                  </span>
+                </AdminHelpTip>
+              </span>
             </div>
+            <p data-ui="provider-budget-estimate-boundary" className="text-xs text-slate-600 dark:text-slate-300">
+              {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
+            </p>
             {activeStateNotice}
             <form className="grid gap-3" noValidate
               onFocusCapture={handleValidationInput} onInputCapture={handleValidationInput}
@@ -1799,7 +1819,6 @@ export default function AdminServiceSettingsPage() {
                     />
                     <span className="text-xs text-slate-500">%</span>
                   </div>}
-                  detail={t('admin.service_settings.provider_budget_warning_ratio_detail', {}, 'Warn when daily or monthly budget occupancy reaches this percentage. Calls can continue if the next estimate fits.')}
                 />
               </AdminConfigurationTable>
 
@@ -1808,7 +1827,6 @@ export default function AdminServiceSettingsPage() {
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{t('admin.service_settings.provider_budget_provider_list_title', {}, 'Supplier limits')}</h3>
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{`${providerBudgetForm.providers.length} ${t('admin.service_settings.provider_budget_provider_count', {}, '个')}`}</span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_provider_list_desc', {}, 'Paid suppliers need both limits. With protection enabled, a new call is blocked if its estimate would exceed either limit.')}</p>
                 <div className="flex justify-end">
                   <button type="button" className="btn btn-secondary btn-sm" onClick={addProviderBudgetRow}>
                     {t('admin.service_settings.provider_budget_add_provider', {}, 'Add supplier')}
@@ -1894,10 +1912,20 @@ export default function AdminServiceSettingsPage() {
               ) : null}
               <section data-ui="provider-budget-runtime-state" className="grid gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{t('admin.service_settings.provider_budget_runtime_title', {}, 'Current budget occupancy')}</h3>
+                  <h3 className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white">
+                    {t('admin.service_settings.provider_budget_runtime_title', {}, 'Current budget occupancy')}
+                    <span data-ui="provider-budget-runtime-hint">
+                      <AdminHelpTip label={[
+                        t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.'),
+                        data?.settings.provider_budget.runtime?.items?.length ? '' : t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.'),
+                      ].filter(Boolean).join(' ')}>
+                        {t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.')}
+                        {data?.settings.provider_budget.runtime?.items?.length ? '' : ` ${t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.')}`}
+                      </AdminHelpTip>
+                    </span>
+                  </h3>
                   <span className={`text-xs font-medium ${providerBudgetRuntimeUnavailable || providerBudgetRuntimeTone(data?.settings.provider_budget.runtime?.status) === 'attention' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{providerBudgetRuntimeUnavailable ? t('admin.service_settings.awaiting_read', {}, 'Awaiting confirmation') : providerBudgetRuntimeStatus(data?.settings.provider_budget.runtime?.status || 'disabled', t)}</span>
                 </div>
-                <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.')}</p>
                 {data?.settings.provider_budget.runtime?.missing_provider_ids?.length ? (
                   <p className="text-sm text-amber-700 dark:text-amber-300">
                     {t('admin.service_settings.provider_budget_missing_detail', { ids: data.settings.provider_budget.runtime.missing_provider_ids.join(', ') }, '以下启用连接还没有预算：{{ids}}')}
@@ -1929,7 +1957,7 @@ export default function AdminServiceSettingsPage() {
                     </table>
                   </div>
                 ) : providerBudgetRuntimeUnavailable ? null : (
-                  <p className="text-sm text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.')}</p>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_empty_short', {}, 'No current-period budget counters.')}</p>
                 )}
               </section>
 
@@ -2015,7 +2043,7 @@ export default function AdminServiceSettingsPage() {
 
       {activeTab === 'site-relink' ? (
           <div id="service-settings-site-relink" aria-labelledby="service-settings-tab-site-relink" className="grid gap-3" role="tabpanel">
-              <div className="flex min-w-0 items-baseline gap-3">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
                   {t(
                     'admin.service_settings.site_relink_title',
@@ -2023,13 +2051,41 @@ export default function AdminServiceSettingsPage() {
                     '跨账号站点重连'
                   )}
                 </h2>
-                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {t(
-                    'admin.service_settings.site_relink_desc',
-                    {},
-                    'The cooldown starts only after the current account removes the site. Same-account reconnects remain available immediately, and Free entitlement stays account-owned.'
-                  )}
-                </p>
+                <span data-ui="site-relink-policy-help" className="inline-flex items-center">
+                  <AdminHelpTip label={t('admin.service_settings.site_relink_help_label', {}, 'About cross-account site relink')}>
+                    {t(
+                      'admin.service_settings.site_relink_desc',
+                      {},
+                      'The cooldown starts only after the current account removes the site. Same-account reconnects remain available immediately, and Free entitlement stays account-owned.'
+                    )}
+                    <span className="mt-2 block">
+                      {t(
+                        'admin.service_settings.site_relink_enabled_label',
+                        {},
+                        'Allow cross-account relink after cooldown'
+                      )}
+                      {': '}
+                      {t(
+                        'admin.service_settings.site_relink_enabled_hint',
+                        {},
+                        'When disabled, a removed site remains unavailable to other accounts until this policy is enabled or an operator changes the site record.'
+                      )}
+                    </span>
+                    <span className="mt-2 block">
+                      {t(
+                        'admin.service_settings.site_relink_days_label',
+                        {},
+                        'Default cooldown days'
+                      )}
+                      {': '}
+                      {t(
+                        'admin.service_settings.site_relink_days_hint',
+                        {},
+                        'Applies to future removals. Existing sites keep their stored unlock time until changed from site detail.'
+                      )}
+                    </span>
+                  </AdminHelpTip>
+                </span>
               </div>
               {activeStateNotice}
               <form className="space-y-5" noValidate
@@ -2044,13 +2100,6 @@ export default function AdminServiceSettingsPage() {
                             'admin.service_settings.site_relink_enabled_label',
                             {},
                             'Allow cross-account relink after cooldown'
-                          )}
-                        </p>
-                        <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                          {t(
-                            'admin.service_settings.site_relink_enabled_hint',
-                            {},
-                            'When disabled, a removed site remains unavailable to other accounts until this policy is enabled or an operator changes the site record.'
                           )}
                         </p>
                       </div>
@@ -2097,13 +2146,6 @@ export default function AdminServiceSettingsPage() {
                       }
                       disabled={loading}
                     />
-                    <span className="mt-2 block text-xs font-normal text-slate-500 dark:text-slate-400">
-                      {t(
-                        'admin.service_settings.site_relink_days_hint',
-                        {},
-                        'Applies to future removals. Existing sites keep their stored unlock time until changed from site detail.'
-                      )}
-                    </span>
                   </label>
                 </div>
                 <div className="flex justify-end">
@@ -2716,28 +2758,40 @@ export default function AdminServiceSettingsPage() {
                 </label>
                 <section className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-800 dark:bg-slate-950/60 lg:col-span-2">
                   <div className="flex flex-col gap-1">
-                    <h3 className="font-medium text-slate-700 dark:text-slate-200">
-                      {t('admin.service_settings.alipay_callback_urls_title', {}, '支付宝支付回调地址')}
-                    </h3>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <h3 className="font-medium text-slate-700 dark:text-slate-200">
+                        {t('admin.service_settings.alipay_callback_urls_title', {}, '支付宝支付回调地址')}
+                      </h3>
+                      <span data-ui="alipay-callback-help" className="inline-flex items-center">
+                        <AdminHelpTip label={t('admin.service_settings.alipay_callback_help_label', {}, 'About Alipay callback URLs')}>
+                          {t('admin.service_settings.alipay_callback_console_guidance', {}, '这两个地址会随每笔网页支付请求发送给支付宝，不需要填写支付宝开放平台的“授权回调地址”。如控制台单独要求“异步通知地址”，请填左侧地址；“同步跳转地址”才填右侧地址。')}
+                          {' '}
+                          {savedPortalPublicBaseUrl ? t('admin.service_settings.alipay_callback_base_ready', {}, 'notify_url 和 return_url 会从已保存的公网基础地址自动生成。') : null}
+                          <span className="mt-2 block">
+                            {t('admin.service_settings.alipay_notify_url_label', {}, '异步通知地址')}
+                            {': '}
+                            {t('admin.service_settings.alipay_notify_url_hint', {}, '支付宝服务端通知支付结果；这是唯一的支付确认依据。')}
+                            {' '}
+                            {t('admin.service_settings.alipay_return_url_label', {}, '同步返回地址')}
+                            {': '}
+                            {t('admin.service_settings.alipay_return_url_hint', {}, '用户支付后返回 Portal；只用于页面提示，不代表支付成功。')}
+                          </span>
+                        </AdminHelpTip>
+                      </span>
+                    </div>
                     <p className="font-mono text-xs text-slate-600 dark:text-slate-300">
                       {t('admin.service_settings.alipay_callback_base_label', {}, '回调基础地址')}: {savedPortalPublicBaseUrl || t('admin.service_settings.alipay_callback_base_missing', {}, '尚未设置')}
                     </p>
+                    {!savedPortalPublicBaseUrl ? (
+                      <p className="mt-1 text-xs text-slate-700 dark:text-slate-300">
+                        {t('admin.service_settings.alipay_callback_base_required', {}, '请先在“门户地址”中显式保存公网基础地址；不会使用当前浏览器地址。')}
+                      </p>
+                    ) : null}
                   </div>
                   <div className="mt-4 border-t border-slate-200 pt-4 dark:border-slate-800">
-                    <p className="text-xs leading-5 text-slate-600 dark:text-slate-300">
-                      {t('admin.service_settings.alipay_callback_console_guidance', {}, '这两个地址会随每笔网页支付请求发送给支付宝，不需要填写支付宝开放平台的“授权回调地址”。如控制台单独要求“异步通知地址”，请填左侧地址；“同步跳转地址”才填右侧地址。')}
-                    </p>
-                    <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                      {savedPortalPublicBaseUrl
-                        ? t('admin.service_settings.alipay_callback_base_ready', {}, 'notify_url 和 return_url 会从已保存的公网基础地址自动生成。')
-                        : t('admin.service_settings.alipay_callback_base_required', {}, '请先在“门户地址”中显式保存公网基础地址；不会使用当前浏览器地址。')}
-                    </p>
-                    <div className="mt-4 grid gap-4 md:grid-cols-2">
+                    <div className="grid gap-4 md:grid-cols-2">
                       <div className={labelClassName()}>
                         <span>{t('admin.service_settings.alipay_notify_url_label', {}, '异步通知地址')}</span>
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          {t('admin.service_settings.alipay_notify_url_hint', {}, '支付宝服务端通知支付结果；这是唯一的支付确认依据。')}
-                        </span>
                         <div className="mt-1 grid gap-2 sm:grid-cols-[1fr_auto]">
                           <input
                             className={fieldClassName()}
@@ -2758,9 +2812,6 @@ export default function AdminServiceSettingsPage() {
                       </div>
                       <div className={labelClassName()}>
                         <span>{t('admin.service_settings.alipay_return_url_label', {}, '同步返回地址')}</span>
-                        <span className="text-xs font-normal text-slate-500 dark:text-slate-400">
-                          {t('admin.service_settings.alipay_return_url_hint', {}, '用户支付后返回 Portal；只用于页面提示，不代表支付成功。')}
-                        </span>
                         <div className="mt-1 grid gap-2 sm:grid-cols-[1fr_auto]">
                           <input
                             className={fieldClassName()}

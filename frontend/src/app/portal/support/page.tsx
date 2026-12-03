@@ -539,18 +539,20 @@ function PortalSupportContent() {
                     <th scope="col" className="px-3 py-3 font-medium">{t('portal.support_request_site', {}, 'Related site')}</th>
                     <th scope="col" className="px-3 py-3 font-medium">{t('common.status', {}, 'Status')}</th>
                     <th scope="col" className="px-3 py-3 font-medium">{t('portal.updated_at', {}, 'Updated')}</th>
-                    <th scope="col" className="px-3 py-3 text-right font-medium">{t('common.actions', {}, 'Actions')}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                  {items.map((item) => {
-                    const relatedSite = item.site_id
-                      ? accountSites.find((site) => site.site_id === item.site_id)
-                      : null;
-                    return (
+                  {items.map((item) => (
                     <tr key={item.request_id} className="align-middle">
                       <th scope="row" className="max-w-[16rem] px-3 py-4 font-normal">
-                        <p className="truncate font-semibold text-slate-950 dark:text-white">{item.title}</p>
+                        <Link
+                          href={`/portal/support/${encodeURIComponent(item.request_id)}`}
+                          className="block w-fit max-w-full truncate rounded-sm font-semibold text-blue-700 underline-offset-2 hover:underline focus-visible:whitespace-normal focus-visible:break-words focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 dark:text-blue-300"
+                          title={item.title}
+                          data-portal-support="view-detail"
+                        >
+                          {item.title}
+                        </Link>
                         <p className="mt-1 line-clamp-1 text-xs font-normal leading-5 text-slate-500 dark:text-slate-400">
                           {item.description}
                         </p>
@@ -571,20 +573,8 @@ function PortalSupportContent() {
                       <td className="whitespace-nowrap px-3 py-4 text-slate-500 dark:text-slate-400">
                         {item.updated_at ? formatDate(item.updated_at) : '—'}
                       </td>
-                      <td className="px-3 py-4 text-right">
-                        <Link
-                          className="portal-row-action-icon inline-flex h-9 w-9 items-center justify-center rounded-full border border-slate-200/90 bg-white text-slate-700 transition hover:border-slate-300 hover:text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-slate-500 dark:hover:text-white"
-                          href={`/portal/support/${encodeURIComponent(item.request_id)}`}
-                          aria-label={t('portal.support_request_view_detail', {}, 'View detail')}
-                          title={t('portal.support_request_view_detail', {}, 'View detail')}
-                          data-portal-support="view-detail"
-                        >
-                          <PortalActionIcon id="view-detail" />
-                        </Link>
-                      </td>
                     </tr>
-                    );
-                  })}
+                  ))}
                 </tbody>
               </table>
             </div>

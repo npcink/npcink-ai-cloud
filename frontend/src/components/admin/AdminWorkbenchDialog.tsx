@@ -4,6 +4,7 @@ import { isTopmostDialog, registerDialog } from '@/lib/dialog-layer';
 
 import { useEffect, useRef, type FormEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { AdminIcon } from '@/components/admin/AdminIcon';
 
 export type AdminWorkbenchDialogProps = {
   open: boolean;
@@ -163,7 +164,7 @@ export function AdminWorkbenchDialog({
             onClick={onClose}
             aria-label={closeLabel}
           >
-            <span aria-hidden="true">X</span>
+            <AdminIcon name="close" size={20} />
           </button>
         </div>
 

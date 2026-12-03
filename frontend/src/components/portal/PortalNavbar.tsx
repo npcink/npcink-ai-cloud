@@ -19,20 +19,21 @@ export function PortalNavbar() {
   const { t } = useLocale();
   const { isAuthenticated, logout } = useSession();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
+  const [unreadCount, setUnreadCount] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
     const update = (event: Event) => {
-      const count = (event as CustomEvent<number>).detail;
-      if (Number.isFinite(count)) setUnreadCount(Math.max(0, count));
+      const count = (event as CustomEvent<number | null>).detail;
+      if (count === null) setUnreadCount(null);
+      else if (Number.isFinite(count)) setUnreadCount(Math.max(0, count));
     };
     window.addEventListener(PORTAL_NOTIFICATIONS_UPDATED, update);
-    if (!isAuthenticated) setUnreadCount(0);
+    if (!isAuthenticated) setUnreadCount(null);
     else if (pathname !== '/portal/notifications') {
       void portalClient.getNotifications(1).then((response) => {
         if (active) setUnreadCount(response.data.unread_count);
-      }).catch(() => { if (active) setUnreadCount(0); });
+      }).catch(() => { if (active) setUnreadCount(null); });
     }
     return () => {
       active = false;
@@ -69,7 +70,7 @@ export function PortalNavbar() {
   };
 
   const handleLogout = useCallback(async () => {
-    setUnreadCount(0);
+    setUnreadCount(null);
     await logout();
     router.push('/portal/login');
   }, [logout, router]);
@@ -145,13 +146,15 @@ export function PortalNavbar() {
               <Link
                 href="/portal/notifications"
                 data-portal-nav="notifications"
-                aria-label={t('portal.notifications.bell', { count: String(unreadCount) })}
+                aria-label={unreadCount === null
+                  ? t('portal.notifications.title')
+                  : t('portal.notifications.bell', { count: String(unreadCount) })}
                 className="relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-slate-600 hover:bg-slate-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <svg className="h-5 w-5" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.7} d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4" />
                 </svg>
-                {unreadCount > 0 ? <span data-portal-notification-badge="" aria-hidden="true" className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-blue-600 px-1 text-center text-[10px] leading-4 text-white">{unreadCount > 99 ? '99+' : unreadCount}</span> : null}
+                {unreadCount !== null && unreadCount > 0 ? <span data-portal-notification-badge="" aria-hidden="true" className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-blue-600 px-1 text-center text-[10px] leading-4 text-white">{unreadCount > 99 ? '99+' : unreadCount}</span> : null}
               </Link>
             ) : null}
             {logoutControl}

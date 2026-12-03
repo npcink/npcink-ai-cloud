@@ -573,8 +573,16 @@ export default function VectorSettingsPage() {
       />
 
       <div data-ui="vector-configuration-next-step" className="space-y-1 text-sm text-slate-600 dark:text-slate-300">
-        <p>{copy('admin.vector_settings.production_validation_title', '生产连接与索引验证', 'Production connection and index validation')}: {status.description}</p>
-        {profile.validation.retrieval.status === 'pending' ? <p>{copy('admin.vector_settings.retrieval_pending', '重建后执行一次正常的 Site Knowledge 搜索；这里会自动记录结果，不另设测试入口。', 'After rebuilding, run a normal Site Knowledge search. Its evidence appears here automatically.')}</p> : null}
+        <p className="inline-flex items-start gap-1.5">
+          <span>{copy('admin.vector_settings.production_validation_title', '生产连接与索引验证', 'Production connection and index validation')}: {status.description}</span>
+          {profile.validation.retrieval.status === 'pending' ? (
+            <span data-ui="vector-retrieval-pending-hint">
+              <AdminHelpTip label={copy('admin.vector_settings.retrieval_pending', '重建后执行一次正常的 Site Knowledge 搜索；这里会自动记录结果，不另设测试入口。', 'After rebuilding, run a normal Site Knowledge search. Its evidence appears here automatically.')}>
+                {copy('admin.vector_settings.retrieval_pending', '重建后执行一次正常的 Site Knowledge 搜索；这里会自动记录结果，不另设测试入口。', 'After rebuilding, run a normal Site Knowledge search. Its evidence appears here automatically.')}
+              </AdminHelpTip>
+            </span>
+          ) : null}
+        </p>
       </div>
       {profile?.runtime ? <details data-testid="vector-runtime-profile" className="text-xs text-slate-500 dark:text-slate-400">
         <summary className="cursor-pointer">{zh ? '当前运行配置' : 'Current runtime'}: {profile.runtime.environment} · {runtimeStatusLabel}</summary>

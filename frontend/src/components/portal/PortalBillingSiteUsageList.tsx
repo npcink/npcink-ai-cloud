@@ -102,35 +102,39 @@ export function PortalBillingSiteUsageList({
             const label = siteConnectionLabel(site, t);
             const urlDisplay = getPortalSiteUrlDisplay(site);
             return (
-              <button
-                key={site.site_id}
-                type="button"
-                role="listitem"
-                className="flex min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white/80 px-3.5 py-3 text-left transition hover:border-blue-300/80 hover:bg-blue-50/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 dark:border-slate-800 dark:bg-slate-950/40 dark:hover:border-blue-700/60 dark:hover:bg-blue-950/20"
-                onClick={() => onSelectSite(site)}
-                data-portal-billing="site-usage-item"
-                data-site-id={site.site_id}
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-sm font-semibold text-slate-950 dark:text-white">
-                    {getPortalSiteDisplayName(site)}
+              <div key={site.site_id} role="listitem" className="min-w-0">
+                <button
+                  type="button"
+                  aria-haspopup="dialog"
+                  className="flex w-full min-w-0 items-center justify-between gap-3 rounded-xl border border-slate-200/80 bg-white/80 px-3.5 py-3 text-left transition hover:border-blue-300/80 hover:bg-blue-50/40 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500/30 dark:border-slate-800 dark:bg-slate-950/40 dark:hover:border-blue-700/60 dark:hover:bg-blue-950/20"
+                  onClick={() => onSelectSite(site)}
+                  data-portal-billing="site-usage-item"
+                  data-site-id={site.site_id}
+                >
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-semibold text-slate-950 dark:text-white">
+                      {getPortalSiteDisplayName(site)}
+                    </span>
+                    <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
+                      {urlDisplay || t('portal.site_url_missing_short', {}, 'Site URL not configured')}
+                    </span>
                   </span>
-                  <span className="mt-0.5 block truncate text-xs text-slate-500 dark:text-slate-400">
-                    {urlDisplay || t('portal.site_url_missing_short', {}, 'Site URL not configured')}
+                  <span className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                    {site.status === 'active' || site.status === 'inactive' ? (
+                      <PortalStatusInline label={label} />
+                    ) : (
+                      <PortalStatusBadge
+                        status={site.status === 'provisioning' ? 'warning' : 'error'}
+                        label={label}
+                        className="normal-case tracking-normal"
+                      />
+                    )}
+                    <span className="text-sm font-medium text-blue-700 dark:text-blue-300">
+                      {t('common.view_details', {}, 'View details')}
+                    </span>
                   </span>
-                </span>
-                <span className="shrink-0">
-                  {site.status === 'active' || site.status === 'inactive' ? (
-                    <PortalStatusInline label={label} />
-                  ) : (
-                    <PortalStatusBadge
-                      status={site.status === 'provisioning' ? 'warning' : 'error'}
-                      label={label}
-                      className="normal-case tracking-normal"
-                    />
-                  )}
-                </span>
-              </button>
+                </button>
+              </div>
             );
           })}
         </div>

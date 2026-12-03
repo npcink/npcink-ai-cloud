@@ -12,6 +12,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { ApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/utils';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const refundSchema = z.object({
   refund_id: z.string().min(1), status: z.string().min(1),
@@ -115,9 +116,9 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
         resultLabel={query.data
           ? t('admin.payments.count', { count: String(query.data.pagination.total) })
           : t('admin.payments.unavailable')}
-        headerActions={<button type="button" className="btn btn-secondary" disabled={saving || query.isFetching} onClick={() => void query.refetch()}>{t('common.refresh')}</button>}
+        headerActions={<AdminRefreshButton label={t('common.refresh')} disabled={saving || query.isFetching} loading={query.isFetching} onClick={() => void query.refetch()} />}
         footer={query.data && query.data.pagination.total > PAGE_SIZE ? (
-          <div className="flex items-center justify-end gap-2 border-t border-slate-200 p-3 dark:border-slate-800">
+          <div className="flex items-center justify-end gap-2 p-3">
             <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching || offset === 0} onClick={() => setOffset(value => Math.max(0, value - PAGE_SIZE))}>{t('common.previous')}</button>
             <span className="text-sm">{offset + 1}–{Math.min(offset + PAGE_SIZE, query.data.pagination.total)} / {query.data.pagination.total}</span>
             <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching || offset + PAGE_SIZE >= query.data.pagination.total} onClick={() => setOffset(value => value + PAGE_SIZE)}>{t('common.next')}</button>
@@ -131,8 +132,10 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
           <table className="w-full text-left text-sm">
             <thead className="text-xs text-slate-500 dark:text-slate-400"><tr>
               <th className="px-4 py-2">{t('admin.payments.order')}</th>
+              <th className="px-4 py-2">{t('admin.payments.order_id', {}, 'Order ID')}</th>
               <th className="px-4 py-2 text-right">{t('admin.payments.amount')}</th>
               <th className="px-4 py-2">{t('admin.payments.state')}</th>
+              <th className="px-4 py-2">{t('admin.payments.deadline')}</th>
               <th className="px-4 py-2">{t('admin.payments.refund')}</th>
             </tr></thead>
             <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
@@ -140,16 +143,24 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
                 <tr key={order.order_id} data-order-id={order.order_id} className="align-top">
                   <td className="max-w-xs px-4 py-3">
                     <p className="break-words font-medium">{order.subject}</p>
-                    <BackofficeIdentifier value={order.order_id} />
                     <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{order.provider === 'alipay' ? t('admin.payments.alipay') : order.provider} · {formatDate(order.paid_at || order.created_at || undefined)}</p>
-                    <details className="mt-2 text-xs"><summary className="cursor-pointer">{t('admin.payments.order_evidence')}</summary>
-                      <p className="mt-1 break-all">{order.order_id}</p>
-                      <p className="break-all">{order.external_order_no}</p>
-                      <p>{t('admin.payments.deadline')}：{order.refund_window_end_at ? formatDate(order.refund_window_end_at) : t('admin.payments.not_recorded')}</p>
-                    </details>
+                  </td>
+                  <td className="max-w-[12rem] px-4 py-3">
+                    <BackofficeIdentifier reveal="column" label={t('admin.payments.order_id', {}, 'Order ID')} value={order.order_id} />
+                    {order.external_order_no && order.external_order_no !== order.order_id ? (
+                      <p className="mt-1 min-w-0">
+                        <span className="block text-xs text-slate-500 dark:text-slate-400">{t('admin.payments.alipay_order')}</span>
+                        <BackofficeIdentifier reveal="column" label={t('admin.payments.alipay_order')} value={order.external_order_no} />
+                      </p>
+                    ) : null}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right tabular-nums">{money(order)}</td>
                   <td className="px-4 py-3">{statusLabel(order.status)}</td>
+                  <td className="whitespace-nowrap px-4 py-3 text-slate-600 dark:text-slate-300">
+                    {order.refund_window_end_at ? formatDate(order.refund_window_end_at) : (
+                      <span className="text-slate-400 dark:text-slate-500">{t('admin.payments.not_recorded')}</span>
+                    )}
+                  </td>
                   <td className="max-w-sm px-4 py-3">
                     {order.refund ? <>
                       <p className="font-medium">{t('admin.payments.refund')}：{statusLabel(order.refund.status)}</p>
@@ -183,14 +194,15 @@ export function AccountPaymentOrders({ accountId, customerName, onRefreshAccount
         onClose={close} onSubmit={() => void submit()}
         footerActions={<div className="flex flex-wrap gap-2">
           <button type="button" className="btn btn-secondary" disabled={saving} onClick={close}>{t('common.close')}</button>
-          {submitted || selectedRefund ? <button type="button" className="btn btn-secondary" disabled={saving || query.isFetching} onClick={() => void query.refetch()}>{t('common.refresh')}</button>
+          {submitted || selectedRefund ? <AdminRefreshButton label={t('common.refresh')} disabled={saving || query.isFetching} loading={query.isFetching} onClick={() => void query.refetch()} />
             : <button type="submit" className="btn btn-danger" disabled={saving || !reason.trim() || query.isError || Boolean(orderResult?.refund_blocker)}>{saving ? t('common.loading') : t('admin.payments.confirm')}</button>}
         </div>}
       >
         {selected ? <>
           <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-sm">
             <dt>{t('admin.payments.customer')}</dt><dd className="break-words">{customerName}</dd>
-            <dt>{t('admin.payments.order')}</dt><dd className="break-all">{selected.subject}<br />{selected.order_id}</dd>
+            <dt>{t('admin.payments.order')}</dt><dd className="break-all">{selected.subject}</dd>
+            <dt>{t('admin.payments.order_id', {}, 'Order ID')}</dt><dd className="break-all">{selected.order_id}</dd>
             <dt>{t('admin.payments.alipay_order')}</dt><dd className="break-all">{selected.external_order_no}</dd>
             <dt>{t('admin.payments.amount')}</dt><dd className="font-semibold">{money(selected)}</dd>
             <dt>{t('admin.payments.deadline')}</dt><dd>{selected.refund_window_end_at ? formatDate(selected.refund_window_end_at) : t('admin.payments.not_recorded')}</dd>

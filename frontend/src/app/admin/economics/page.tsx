@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { BackofficePageHeader, BackofficePageStack } from '@/components/backoffice/BackofficeScaffold';
+import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
@@ -73,16 +74,15 @@ export default function AdminEconomicsPage() {
   const familyNames = Object.keys(usage?.families || {});
   const sourceState = (source: Source<unknown>) => source.month === month ? source.state : 'loading';
   return <BackofficePageStack spacing="compact" data-ui="economics-workspace">
-    <BackofficePageHeader title={t('admin.economics.title')} description={t('admin.economics.scope')}
+    <BackofficePageHeader title={t('admin.economics.title')} description={t('admin.economics.scope')} titleHint={t('admin.economics.snapshot_note')} titleHintDataUi="economics-snapshot-hint"
       toolbarControls={<label className="flex items-center gap-2 whitespace-nowrap text-sm">{t('admin.economics.month')}<input aria-label={t('admin.economics.month')} type="month" value={month} className="input input-sm" onChange={event => { if (validMonth(event.target.value)) router.replace(`/admin/economics?month=${event.target.value}`); }} /></label>}
-      secondaryAction={<button type="button" className="btn btn-secondary btn-sm" onClick={() => setRefresh(value => value + 1)}>{t('admin.economics.refresh')}</button>}
+      secondaryAction={<AdminRefreshButton label={t('admin.economics.refresh')} onClick={() => setRefresh(value => value + 1)} />}
       summaryItems={[
         { label: t('admin.economics.revenue'), value: revenue ? money(margin.revenueCny) : '—' },
         { label: t('admin.economics.local_cost'), value: hasEnteredCosts ? money(margin.costCny) : '—' },
         { label: t('admin.economics.margin'), value: revenue && hasEnteredCosts && margin.grossMarginRatio !== null ? `${(margin.grossMarginRatio * 100).toFixed(1)}%` : '—' },
         { label: t('admin.economics.current_accounts'), value: revenue ? `${margin.activePaidAccounts} / ${margin.trialingAccounts}` : '—' },
       ]} />
-    <p className="text-xs text-slate-500">{t('admin.economics.snapshot_note')}</p>
     {sourceState(revenueSource) === 'loading' ? <p role="status">{t('admin.economics.loading')}</p> : sourceState(revenueSource) === 'error' ? <p role="alert">{t('admin.economics.revenue_error')}</p> : revenue ? <details data-ui="economics-revenue" className="text-sm">
       <summary className="cursor-pointer">{t('admin.economics.revenue_breakdown')}</summary>
       <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-slate-600 dark:text-slate-300">

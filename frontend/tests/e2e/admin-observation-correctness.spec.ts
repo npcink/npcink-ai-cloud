@@ -98,7 +98,7 @@ test('media preserves requested run, normal success tone and delivery in empty h
   await page.getByRole('button', { name: /^刷新$|^Refresh$/ }).click();
   await expect(page.getByRole('heading', { name: /暂无衍生处理历史|No derivative processing history/ })).toBeVisible();
   await expect(page.locator('[data-ui="media-delivery-comparison"] tfoot td')).toHaveText(['2', '2', '1']);
-  await expect(page.locator('[data-ui="media-history-scope"]')).toContainText(/已暂停|are paused/);
+  await expect(page.locator('[data-ui="media-history-scope"] [aria-label]')).toHaveAttribute('aria-label', /已暂停|are paused/);
   await page.setViewportSize({ width: 900, height: 1050 });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await capture(page, testInfo.outputPath('media-empty-900.png'));
