@@ -4,6 +4,7 @@ import {
   creditBreakdownLabel,
   formatSignedCreditDelta,
   formatUsageRatio,
+  isFullSiteCapacity,
   metricToBudgetSummary,
   quotaMetricLabel,
   quotaMetricDisplayStatus,
@@ -33,6 +34,19 @@ function siteRuntime(
 }
 
 describe('Account credit presentation model', () => {
+  it('distinguishes exact site capacity from over-limit counts and non-site limits', () => {
+    const metric = {
+      key: 'active_sites', used: 1, limit: 1, remaining: 0,
+      usage_ratio: 1, unlimited: false, status: 'limited', unit: 'site',
+    };
+    expect(isFullSiteCapacity(metric)).toBe(true);
+    expect(isFullSiteCapacity({ ...metric, key: 'bound_sites', used: 3, limit: 3 })).toBe(true);
+    expect(isFullSiteCapacity({ ...metric, used: 2 })).toBe(false);
+    expect(isFullSiteCapacity({ ...metric, unlimited: true, used: 0, limit: 0 })).toBe(false);
+    expect(isFullSiteCapacity({ ...metric, key: 'ai_credits' })).toBe(false);
+    expect(isFullSiteCapacity({ ...metric, key: 'active_api_key_sites' })).toBe(false);
+  });
+
   it('treats complete API-key site coverage as healthy rather than exhausted capacity', () => {
     const coverage = {
       key: 'active_api_key_sites', used: 1, limit: 1, remaining: 0,

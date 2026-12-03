@@ -189,6 +189,13 @@ function PlansContent() {
   const activeRequestRef = useRef(false);
   const requestSequenceRef = useRef(0);
   const hasLoadedRef = useRef(false);
+  const packageMaintenanceRef = useRef<HTMLDetailsElement>(null);
+  const openPackageMaintenance = () => {
+    const section = packageMaintenanceRef.current;
+    if (!section) return;
+    section.open = true;
+    section.querySelector('summary')?.focus();
+  };
   const [form, setForm] = useState({
     plan_id: '',
     name: '',
@@ -494,13 +501,20 @@ function PlansContent() {
           'Read the active Free, Plus, Pro, and Agency package posture first. Open detail only when price, limits, or release state needs maintenance.'
         )}
         secondaryAction={(
-          <AdminRefreshButton
-            label={t('admin.plans.refresh_action', {}, 'Refresh catalog')}
-            loadingLabel={t('common.loading', {}, 'Loading...')}
-            loading={isRefreshing}
-            disabled={isRefreshing}
-            onClick={() => void loadPlans(true)}
-          />
+          <div className="flex flex-wrap items-center gap-2">
+            {missingShellCount > 0 && !error && !isRefreshing ? (
+              <button type="button" className="btn btn-secondary" aria-controls="package-maintenance" onClick={openPackageMaintenance}>
+                {t('admin.package_shell_maintenance_toggle_label', {}, 'Package initialization')}
+              </button>
+            ) : null}
+            <AdminRefreshButton
+              label={t('admin.plans.refresh_action', {}, 'Refresh catalog')}
+              loadingLabel={t('common.loading', {}, 'Loading...')}
+              loading={isRefreshing}
+              disabled={isRefreshing}
+              onClick={() => void loadPlans(true)}
+            />
+          </div>
         )}
         summaryItems={[
           { label: t('admin.managed_packages', {}, 'Managed packages'), value: formatInteger(tierTemplates.length) },
@@ -632,7 +646,7 @@ function PlansContent() {
                                 updateCatalogUrl({ focus: shell.tier_id });
                                 return;
                               }
-                              document.getElementById('package-maintenance')?.scrollIntoView({ behavior: 'smooth' });
+                              openPackageMaintenance();
                             }}
                           >
                             {planId
@@ -658,7 +672,7 @@ function PlansContent() {
       {workbench}
 
       {missingShellCount > 0 ? (
-      <details id="package-maintenance" className="border-t border-slate-200 pt-4 dark:border-slate-800">
+      <details ref={packageMaintenanceRef} id="package-maintenance" className="border-t border-slate-200 pt-4 dark:border-slate-800">
         <summary className="cursor-pointer list-none">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div>

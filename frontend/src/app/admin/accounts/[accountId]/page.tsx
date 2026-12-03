@@ -48,6 +48,7 @@ import {
   creditBreakdownLabel,
   formatSignedCreditDelta,
   formatUsageRatio,
+  isFullSiteCapacity,
   metricToBudgetSummary,
   quotaMetricLabel,
   quotaMetricDisplayStatus,
@@ -90,6 +91,9 @@ const ACCOUNTS_RETURN_CONTEXT_POLICY = {
   allowedPathnames: [ADMIN_QUEUE_PATHNAMES.accounts],
   fallback: ADMIN_QUEUE_PATHNAMES.accounts,
 } as const;
+
+const CUSTOMER_EXPIRY_WINDOW_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 interface AccountDetail {
   account_id: string;
@@ -971,37 +975,29 @@ function AccountDetailContent() {
     ? metricToBudgetSummary(creditMetric)
     : summarizeBudget(trustedSiteRuntimeData, 'runs');
   const activeKeySiteCount = siteRuntimeItems.filter((item) => item.activeKeyCount > 0).length;
-  const boundSitesMetric = resourceMetricByKey.get('bound_sites') || null;
   const vectorDocumentsMetric = resourceMetricByKey.get('vector_documents') || null;
   const concurrentRunsMetric = resourceMetricByKey.get('concurrent_runs') || null;
-  const siteLimitValues = siteRuntimeItems.map((item) => Number(item.siteLimit || 0)).filter((value) => value > 0);
-  const accountSiteLimit = boundSitesMetric && !boundSitesMetric.unlimited
-    ? Number(boundSitesMetric.limit || 0)
-    : siteLimitValues.length > 0
-      ? Math.max(...siteLimitValues)
-      : 0;
-  const siteLimitUnlimited = accountSiteLimit <= 0;
-  const siteUsageRatio = boundSitesMetric
-    ? Number(boundSitesMetric.usage_ratio || 0)
-    : siteLimitUnlimited
-      ? 0
-      : siteCount === null ? 0 : siteCount / accountSiteLimit;
-  const hasSiteLimitPressure = !siteLimitUnlimited && siteUsageRatio >= 0.8;
   const hasApiKeyGap =
     siteRuntimeEvidenceComplete &&
     siteCount !== null &&
     siteCount > 0 &&
     activeKeySiteCount < siteCount;
   const creditNeedsAttention = Boolean(creditEvidenceReady && creditMetric && quotaMetricNeedsAttention(creditMetric));
+  const resourceRows = quotaSummary?.resource_limits || [];
+  const internalLimitRows = quotaSummary?.internal_limits || [];
+  const fullSiteMetrics = creditEvidenceReady ? resourceRows.filter(isFullSiteCapacity) : [];
   const resourceAlerts = creditEvidenceReady
-    ? (quotaSummary?.resource_limits || []).filter(quotaMetricNeedsAttention)
+    ? resourceRows.filter((metric) => !isFullSiteCapacity(metric) && quotaMetricNeedsAttention(metric))
     : [];
+  const quotaStatus = quotaSummary?.status;
+  // A full site slot is enough to make the API summary `limited`. Do not
+  // suppress a separate guardrail warning or an unexplained aggregate.
+  const aggregateExplainedByFullSites = fullSiteMetrics.some((metric) => metric.status === quotaStatus)
+    && !internalLimitRows.some(quotaMetricNeedsAttention);
   const quotaNeedsAttention =
-    quotaSummary?.status === 'limited' ||
-    quotaSummary?.status === 'near_limit' ||
+    ((quotaStatus === 'limited' || quotaStatus === 'near_limit') && !aggregateExplainedByFullSites) ||
     creditNeedsAttention ||
     resourceAlerts.length > 0 ||
-    hasSiteLimitPressure ||
     hasApiKeyGap;
   const creditEvidenceBadge = (() => {
     if (creditEvidencePending) return <BackofficeStatusBadge status="pending" label={t('common.loading')} />;
@@ -1020,13 +1016,20 @@ function AccountDetailContent() {
     packageKind: primarySubscription?.package_kind,
     coverageState: primarySubscription?.coverage_state || (primarySubscription ? 'covered' : 'uncovered'),
   });
-  const expiringSubscriptions = account.subscriptions.filter((sub) => {
-    if (!sub.current_period_end) {
-      return false;
-    }
-    const diff = new Date(sub.current_period_end).getTime() - nowMs;
-    return diff >= 0 && diff <= 1000 * 60 * 60 * 24 * 30;
-  });
+  const subscriptionPeriodDeltas = account.subscriptions
+    .filter((sub) => sub.status === 'active' || sub.status === 'trialing')
+    .map((sub) => Date.parse(sub.current_period_end) - nowMs);
+  const expiringSubscriptionCount = subscriptionPeriodDeltas
+    .filter((diff) => diff > 0 && diff <= CUSTOMER_EXPIRY_WINDOW_DAYS * DAY_MS).length;
+  const endedPeriodCount = subscriptionPeriodDeltas.filter((diff) => diff <= 0).length;
+  const unknownPeriodCount = subscriptionPeriodDeltas.filter((diff) => !Number.isFinite(diff)).length;
+  const subscriptionTimingDetail = [
+    expiringSubscriptionCount > 0 && t('admin.account_detail.expiring_subscriptions_desc', {
+      count: formatInteger(expiringSubscriptionCount), days: String(CUSTOMER_EXPIRY_WINDOW_DAYS),
+    }),
+    endedPeriodCount > 0 && t('admin.account_detail.ended_subscription_periods', { count: formatInteger(endedPeriodCount) }),
+    unknownPeriodCount > 0 && t('admin.account_detail.unknown_subscription_periods', { count: formatInteger(unknownPeriodCount) }),
+  ].filter(Boolean).join(' ');
   const uncoveredSiteCount =
     siteCount !== null && primaryPackage.coverage_state === 'uncovered' && siteCount > 0 ? siteCount : 0;
   const hasCoverageGap = uncoveredSiteCount > 0;
@@ -1102,11 +1105,14 @@ function AccountDetailContent() {
       label: t('common.subscriptions'),
       value: riskySubscriptions.length > 0
         ? t('admin.account_detail.subscriptions_attention_value', { count: String(riskySubscriptions.length) }, `${riskySubscriptions.length} need follow-up`)
-        : translateStatusLabel('ok', t),
-      detail: expiringSubscriptions.length > 0
-        ? t('admin.account_detail.expiring_subscriptions_desc', { count: String(expiringSubscriptions.length) }, `${expiringSubscriptions.length} renew within 30 days.`)
-        : t('admin.account_detail.subscriptions_stable_desc', undefined, 'No expiring or unhealthy subscriptions are visible from this customer surface.'),
-      toneClassName: riskySubscriptions.length > 0 ? 'text-red-600 dark:text-red-400' : undefined,
+        : endedPeriodCount > 0
+          ? translateStatusLabel('warning', t)
+          : unknownPeriodCount > 0 ? t('common.unknown') : translateStatusLabel('ok', t),
+      detail: !subscriptionTimingDetail && riskySubscriptions.length === 0
+        ? t('admin.account_detail.subscriptions_stable_desc')
+        : '',
+      toneClassName: riskySubscriptions.length > 0 ? 'text-red-600 dark:text-red-400'
+        : endedPeriodCount > 0 ? 'text-amber-700 dark:text-amber-300' : undefined,
     },
     {
       label: t('common.sites'),
@@ -1117,6 +1123,8 @@ function AccountDetailContent() {
       toneClassName: hasCoverageGap ? 'text-red-600 dark:text-red-400' : undefined,
     },
   ];
+  const hasSiteCapacityNotice = fullSiteMetrics.length > 0
+    || resourceAlerts.some((metric) => metric.key === 'bound_sites' || metric.key === 'active_sites');
   const quotaRecommendationItems = [
     runBudgetSummary.overLimit || runBudgetSummary.usageRatio >= 0.8
       ? t(
@@ -1125,11 +1133,11 @@ function AccountDetailContent() {
           'Apply a top-up pack or move this account to a higher package before more AI credits are consumed.'
         )
       : '',
-    hasSiteLimitPressure
+    hasSiteCapacityNotice
       ? t(
           'admin.account_detail.recommend_site_limit',
           undefined,
-          'Confirm the package site limit before binding another WordPress site to this customer.'
+          'Check the applicable site limit before binding or activating another WordPress site.'
         )
       : '',
     hasApiKeyGap
@@ -1163,10 +1171,9 @@ function AccountDetailContent() {
     }
     return formatInteger(Math.round(Number(metric.limit || 0)));
   };
-  const resourceRows = quotaSummary?.resource_limits || [];
-  const internalLimitRows = quotaSummary?.internal_limits || [];
   const quotaMetricStatusLabel = (metric: AccountQuotaMetric): string => {
     const status = quotaMetricDisplayStatus(metric);
+    if (isFullSiteCapacity(metric)) return t('admin.account_detail.site_capacity_full');
     return status === 'limited' && metric.key === 'active_api_key_sites'
       ? t('admin.account_detail.key_coverage_gap_status', undefined, 'Key coverage gap')
       : status === 'limited'
@@ -1179,9 +1186,6 @@ function AccountDetailContent() {
     ...(creditNeedsAttention && creditMetric ? [creditMetric] : []),
     ...resourceAlerts,
   ].map((metric) => `${quotaMetricLabel(metric, t)} · ${quotaMetricStatusLabel(metric)} · ${formatQuotaMetricValue(metric)} / ${formatQuotaMetricLimit(metric)}`);
-  if (hasSiteLimitPressure && !resourceAlerts.some((metric) => metric.key === 'bound_sites')) {
-    if (siteCount !== null) quotaAttentionItems.push(`${t('admin.account_detail.bound_sites_label', undefined, 'Bound sites')} · ${formatInteger(siteCount)} / ${formatInteger(accountSiteLimit)} · ${t('admin.account_detail.recommend_site_limit', undefined, 'Confirm the package site limit before binding another WordPress site to this customer.')}`);
-  }
   if (hasApiKeyGap && !resourceAlerts.some((metric) => metric.key === 'active_api_key_sites')) {
     if (siteCount !== null) quotaAttentionItems.push(`${t('admin.account_detail.active_api_keys_label', undefined, 'Active API keys')} · ${formatInteger(activeKeySiteCount)} / ${formatInteger(siteCount)} · ${t('admin.account_detail.recommend_key_gap', undefined, 'Issue or restore active Cloud API key coverage for every bound site before trial traffic.')}`);
   }
@@ -1512,10 +1516,10 @@ function AccountDetailContent() {
           toneClassName: 'text-red-600 dark:text-red-400',
         }]
       : []),
-    ...(expiringSubscriptions.length > 0
+    ...(expiringSubscriptionCount > 0
       ? [{
           label: t('admin.expiring_soon', undefined, 'Expiring Soon'),
-          value: formatInteger(expiringSubscriptions.length),
+          value: formatInteger(expiringSubscriptionCount),
           toneClassName: 'text-amber-700 dark:text-amber-300',
         }]
       : []),
@@ -1691,9 +1695,9 @@ function AccountDetailContent() {
                 },
                 {
                   label: t('admin.period_end'),
-                  value: primarySubscription?.current_period_end
+                  value: primarySubscription && Number.isFinite(Date.parse(primarySubscription.current_period_end))
                     ? formatDate(primarySubscription.current_period_end)
-                    : t('common.not_found'),
+                    : t('common.unknown'),
                 },
                 {
                   label: t('admin.account_detail.next_step_label', undefined, 'Next focus'),
@@ -1712,6 +1716,11 @@ function AccountDetailContent() {
                 </div>
               ))}
             </dl>
+            {subscriptionTimingDetail ? (
+              <p className="border-t border-slate-200 px-4 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300" data-ui="account-subscription-timing">
+                {subscriptionTimingDetail}
+              </p>
+            ) : null}
           </BackofficeStackCard>
           ) : null}
           </div>
@@ -2224,6 +2233,12 @@ function AccountDetailContent() {
                   : t('admin.customer_ops.resource_follow_up', {}, 'Resource capacity or site access needs review. Open quota details; credit top-ups do not repair these issues.')}
               </p>
             ) : null}
+            {fullSiteMetrics.length > 0 ? (
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300" data-ui="account-site-capacity-full">
+                {t('admin.account_detail.site_capacity_full')}{' · '}
+                {fullSiteMetrics.map((metric) => `${quotaMetricLabel(metric, t)} ${formatQuotaMetricValue(metric)} / ${formatQuotaMetricLimit(metric)}`).join(' · ')}
+              </p>
+            ) : null}
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -2592,7 +2607,7 @@ function AccountDetailContent() {
                 </thead>
                 <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
                   {resourceRows.map((metric) => {
-                    const metricStatus = quotaMetricDisplayStatus(metric);
+                    const metricStatus = isFullSiteCapacity(metric) ? 'full' : quotaMetricDisplayStatus(metric);
                     const remaining = metric.unlimited
                       ? unlimitedLabel
                       : metric.unit === 'cny'

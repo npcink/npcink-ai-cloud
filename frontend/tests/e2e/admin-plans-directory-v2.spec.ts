@@ -107,7 +107,7 @@ test('package management combines readable limits, descriptions, and editing whi
   await testInfo.attach('knowledge-capacity-admin-workbench', { path: screenshotPath, contentType: 'image/png' });
   await inspector.locator('[data-ui="admin-workbench-close"]').click();
 
-  await page.getByText(/Package initialization|套餐初始化/i).click();
+  await page.locator('#package-maintenance > summary').click();
   await expect(page.getByRole('heading', { name: /Create package record|创建套餐记录/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /Create missing packages|创建缺失套餐|补齐缺失套餐/i })).toBeVisible();
 });
@@ -171,7 +171,7 @@ test('package subscription drilldown labels its total separately from the active
   await expect(page.locator('[data-ui="subscription-status-group-scope"]')).toBeVisible();
 });
 
-test('package initialization reports mixed results and retries only failed tiers', async ({ page }) => {
+test('package initialization reports mixed results and retries only failed tiers', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installPlanDirectoryHarness(page);
@@ -200,7 +200,17 @@ test('package initialization reports mixed results and retries only failed tiers
   });
 
   await page.goto('/admin/plans');
-  await page.getByText(/Package initialization|套餐初始化/i).click();
+  const initialize = page.locator('button[aria-controls="package-maintenance"]');
+  await expect(initialize).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('package-initialization-entry-pc.png') });
+  await page.setViewportSize({ width: 1056, height: 900 });
+  await expect(initialize).toBeInViewport();
+  await page.screenshot({ path: testInfo.outputPath('package-initialization-entry-narrow-pc.png') });
+  await initialize.focus();
+  await initialize.press('Enter');
+  await expect(page.locator('#package-maintenance > summary')).toBeFocused();
+  expect(planRequests).toHaveLength(0);
+  expect(versionRequests).toHaveLength(0);
   await page.getByRole('button', { name: /Create missing packages|创建缺失套餐|补齐缺失套餐/i }).click();
   const results = page.locator('[data-ui="package-bootstrap-results"]');
   await expect(results).toContainText(/Plus.*failed/is);

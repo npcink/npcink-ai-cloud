@@ -131,6 +131,11 @@ export function quotaMetricNeedsAttention(metric: AccountQuotaMetric): boolean {
   return status === 'limited' || status === 'near_limit';
 }
 
+export function isFullSiteCapacity(metric: AccountQuotaMetric): boolean {
+  return (metric.key === 'active_sites' || metric.key === 'bound_sites')
+    && !metric.unlimited && metric.limit > 0 && metric.used === metric.limit;
+}
+
 export function quotaMetricLabel(
   metric: AccountQuotaMetric,
   t: TranslationFunction
