@@ -17,10 +17,14 @@ const healthyResources = [
   quotaResource('vector_sync_documents_per_run', 0, 500), quotaResource('vector_sync_chunks_per_run', 0, 5000),
 ];
 
+function quotaEnvelope(resources: AccountQuotaMetric[], status = 'ok', credits = quotaResource('ai_credits', 2522, 150000)) {
+  return buildAdminApiEnvelope({ account_id: LONG_ACCOUNT_ID, status, ai_credits: credits, ai_credit_ledger_summary: ledgerSummaryFixture(), resource_limits: resources, internal_limits: [], breakdown: [] });
+}
+
 async function openQuotaScenario(page: Page, resources: AccountQuotaMetric[], status = 'ok', credits = quotaResource('ai_credits', 2522, 150000)) {
   await installAdminMocks(page);
   await page.route(`**/api/admin/accounts/${LONG_ACCOUNT_ID}/quota-summary`, route => route.fulfill({
-    json: buildAdminApiEnvelope({ account_id: LONG_ACCOUNT_ID, status, ai_credits: credits, ai_credit_ledger_summary: ledgerSummaryFixture(), resource_limits: resources, internal_limits: [], breakdown: [] }),
+    json: quotaEnvelope(resources, status, credits),
   }));
   await page.goto(`/admin/accounts/${LONG_ACCOUNT_ID}`);
   await page.getByRole('tab', { name: /Credits and usage|积分与用量/i }).click();
@@ -40,6 +44,74 @@ test('complete API-key coverage does not create a capacity warning', async ({ pa
   await expect(keyRow).toContainText(/full coverage is healthy|全部覆盖表示正常/);
   await page.screenshot({ path: testInfo.outputPath('quota-complete-coverage-pc.png') });
 });
+
+const fullFreeResources = [
+  quotaResource('active_sites', 1, 1, 'limited'),
+  quotaResource('bound_sites', 3, 3, 'limited'),
+  quotaResource('active_api_key_sites', 3, 3),
+];
+
+test('full Free site slots are visible without warning on unused credits', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await openQuotaScenario(page, fullFreeResources, 'limited', quotaResource('ai_credits', 0, 300));
+  await expect(page.locator('[data-ui="account-credit-usage-summary"]')).toContainText('0 / 300');
+  const capacity = page.locator('[data-ui="account-site-capacity-full"]');
+  await expect(capacity).toContainText(/Site capacity full|站点名额已用满/);
+  await expect(capacity).toContainText('1 / 1');
+  await expect(capacity).toContainText('3 / 3');
+  await expect(page.getByText(/Quota needs attention|额度需关注/i)).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('free-full-capacity-pc.png') });
+  await page.getByRole('button', { name: /View quota details|查看额度详情/i }).click();
+  const dialog = page.getByRole('dialog', { name: /Quota details|额度详情/i });
+  await expect(dialog.locator('[data-ui="account-quota-attention"]')).toHaveCount(0);
+  await expect(dialog.locator('[data-quota-status="full"]')).toHaveCount(2);
+});
+
+test('full site slots do not hide credit exhaustion or an over-limit site count', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1056, height: 900 });
+  await openQuotaScenario(page, [fullFreeResources[0], quotaResource('bound_sites', 4, 3, 'limited')], 'limited', quotaResource('ai_credits', 300, 300, 'limited'));
+  await page.getByRole('button', { name: /Toggle theme|切换主题/i }).click();
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await expect(page.locator('[data-ui="account-site-capacity-full"]')).toContainText('1 / 1');
+  await expect(page.getByText(/Quota needs attention|额度需关注/i)).toBeVisible();
+  await page.getByRole('button', { name: /View quota details|查看额度详情/i }).click();
+  const dialog = page.getByRole('dialog', { name: /Quota details|额度详情/i });
+  const attention = dialog.locator('[data-ui="account-quota-attention"]');
+  await expect(attention).toContainText(/AI credits|AI 积分/i);
+  await expect(attention).toContainText('4 / 3');
+  await expect(attention).not.toContainText('1 / 1');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('full-capacity-real-alert-narrow-dark.png') });
+});
+
+for (const scenario of [
+  { label: 'fresh 30-day period', end: '2027-01-02T00:00:00Z', detail: null },
+  { label: '7-day boundary', end: '2026-12-10T00:00:00Z', detail: /ending within 7 days|在 7 天内结束/, soon: true },
+  { label: 'already ended', end: '2026-12-02T00:00:00Z', detail: /Periods already ended|订阅周期已结束/ },
+  { label: 'unknown end', end: '', detail: /Unknown period end|周期结束时间未知/ },
+]) {
+  test(`subscription attention distinguishes ${scenario.label}`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: scenario.soon ? 1056 : 1440, height: 900 });
+    await page.clock.setFixedTime(new Date('2026-12-03T00:00:00Z'));
+    await installAdminMocks(page, { subscriptionPeriod: { status: 'active', current_period_end_at: scenario.end } });
+    await page.goto(`/admin/accounts/${LONG_ACCOUNT_ID}`);
+    await page.getByRole('tab', { name: /^(Commercial|商业与套餐)$/i }).click();
+    const timing = page.locator('[data-ui="account-subscription-timing"]');
+    if (scenario.detail) {
+      await expect(timing).toBeVisible();
+      await expect(timing).toContainText(scenario.detail);
+    } else {
+      await expect(timing).toHaveCount(0);
+    }
+    const soonMetric = page.getByText(/^(Expiring Soon|即将到期)$/i);
+    if (scenario.soon) {
+      await expect(soonMetric).toBeVisible();
+      await page.screenshot({ path: testInfo.outputPath('subscription-expiry-narrow-pc.png') });
+    } else {
+      await expect(soonMetric).toHaveCount(0);
+    }
+  });
+}
 
 test('a real API-key coverage gap is identified above the detail table', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 900, height: 800 });
@@ -94,9 +166,10 @@ test('an unexplained server warning remains unresolved instead of inventing an a
   await page.route(`**/api/admin/accounts/${LONG_ACCOUNT_ID}/quota-summary`, route => {
     expect(route.request().method()).toBe('GET');
     refreshReads += 1;
-    return route.fulfill({ json: buildAdminApiEnvelope({ status: 'ok', ai_credits: quotaResource('ai_credits', 2522, 150000), resource_limits: healthyResources }) });
+    return route.fulfill({ json: quotaEnvelope(healthyResources) });
   });
   await dialog.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
+  await expect(dialog.locator('[data-ui="account-resource-limits"]')).toBeVisible();
   await expect(dialog.locator('[data-ui="account-quota-attention"]')).toHaveCount(0);
   await expect(dialog).toBeVisible();
   expect(refreshReads).toBe(1);
@@ -135,7 +208,7 @@ for (const theme of ['light', 'dark']) {
         failedReads += 1;
         return route.fulfill({ status: 503, json: { status: 'error', error_code: 'admin.e2e_request_failed', message: 'quota evidence unavailable', data: {} } });
       }
-      return route.fulfill({ json: buildAdminApiEnvelope({ status: 'ok', ai_credits: quotaResource('ai_credits', 2522, 150000), resource_limits: healthyResources }) });
+      return route.fulfill({ json: quotaEnvelope(healthyResources) });
     });
     await dialog.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
     await expect.poll(() => failedReads).toBeGreaterThan(0);
@@ -176,7 +249,7 @@ test('initial quota read failure can retry inside the opened detail dialog', asy
   await expect(dialog.locator('[data-ui="account-resource-limits"]')).toHaveCount(0);
   await page.route(`**/api/admin/accounts/${LONG_ACCOUNT_ID}/quota-summary`, route => {
     expect(route.request().method()).toBe('GET');
-    return route.fulfill({ json: buildAdminApiEnvelope({ status: 'ok', ai_credits: quotaResource('ai_credits', 2522, 150000), resource_limits: healthyResources }) });
+    return route.fulfill({ json: quotaEnvelope(healthyResources) });
   });
   await dialog.getByRole('button', { name: /^Retry$|^重试$/ }).click();
   await expect(dialog.locator('[data-ui="account-resource-limits"]')).toBeVisible();
@@ -223,11 +296,7 @@ test('resource pressure leads to quota evidence while available credits keep top
   await page.setViewportSize({ width: 1440, height: 1050 });
   await installAdminMocks(page);
   await page.route(`**/api/admin/accounts/${LONG_ACCOUNT_ID}/quota-summary`, route => route.fulfill({
-    json: buildAdminApiEnvelope({
-      status: 'limited',
-      ai_credits: { key: 'ai_credits', used: 2338, limit: 20300, remaining: 17962, usage_ratio: 0.12, unlimited: false, status: 'ok' },
-      resource_limits: [{ key: 'vector_documents', used: 164, limit: 100, remaining: 0, usage_ratio: 1.64, unlimited: false, status: 'limited' }],
-    }),
+    json: quotaEnvelope([quotaResource('vector_documents', 164, 100, 'limited')], 'limited', quotaResource('ai_credits', 2338, 20300)),
   }));
   await page.goto(`/admin/accounts/${LONG_ACCOUNT_ID}`);
   const creditsTab = page.getByRole('tab', { name: /Credits and usage|积分与用量/i });
