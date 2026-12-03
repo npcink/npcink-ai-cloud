@@ -123,6 +123,7 @@ export async function installAdminMocks(
     quotaNeedsAttention?: boolean;
     accountSites?: unknown;
     accountSitesController?: { value: unknown };
+    subscriptionPeriod?: { status: string; current_period_end_at: string };
     quotaPayload?: unknown;
     quotaPayloadController?: { value: unknown };
     ledgerPayload?: unknown;
@@ -153,6 +154,7 @@ export async function installAdminMocks(
     display_package_label: 'Pro',
     current_period_start: '2026-04-01T00:00:00Z',
     current_period_end: '2026-04-12T00:00:00Z',
+    ...options.subscriptionPeriod,
   };
   let primaryAccountCoverageFollowUp = true;
   let primaryIdentityDisabled = false;
