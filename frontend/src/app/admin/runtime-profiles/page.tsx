@@ -56,6 +56,7 @@ type RuntimeInstance = {
   endpoint_variant: string;
   region: string;
   health_status: string;
+  health_observation: string;
   weight: number;
   capability_tags: string[];
   model_status: string;
@@ -68,6 +69,23 @@ type RuntimeInstance = {
   image_host_repair: ImageHostRepair | null;
 };
 
+type ModelDiagnostic = {
+  instance_id: string;
+  provider_id: string;
+  provider_display_name: string;
+  model_id: string;
+  reason: string;
+};
+
+type ProfileRun = {
+  run_id: string;
+  site_id: string;
+  status: 'succeeded' | 'failed' | 'canceled';
+  finished_at: string;
+  model_id: string;
+  fallback_used: boolean;
+};
+
 type RuntimeProfile = {
   profile_id: string;
   group_id: string;
@@ -77,6 +95,9 @@ type RuntimeProfile = {
   execution_kind: string;
   tasks: string[];
   candidate_instance_ids: string[];
+  effective_candidate_instance_ids: string[];
+  blocked_candidates: ModelDiagnostic[];
+  latest_run?: ProfileRun | null;
   timeout_ms: number;
   max_timeout_ms: number;
   allow_fallback: boolean;
@@ -105,6 +126,7 @@ type RuntimeProfilesData = {
     audio_generation: RuntimeInstance[];
   };
   profiles: RuntimeProfile[];
+  unavailable_models: ModelDiagnostic[];
   read_only_profiles: Array<{
     profile_id: 'text.ai';
     selection_mode: 'automatic';
@@ -204,6 +226,7 @@ function normalizeRuntimeInstance(value: unknown): RuntimeInstance {
     endpoint_variant: String(item.endpoint_variant || ''),
     region: String(item.region || ''),
     health_status: String(item.health_status || ''),
+    health_observation: String(item.health_observation || ''),
     weight: Number(item.weight || 0),
     capability_tags: Array.isArray(item.capability_tags) ? item.capability_tags.map(String) : [],
     model_status: String(item.model_status || ''),
@@ -237,6 +260,35 @@ function normalizeRuntimeInstance(value: unknown): RuntimeInstance {
   };
 }
 
+function normalizeProfileRun(value: unknown): ProfileRun | null | undefined {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') return undefined;
+  const item = value as Record<string, unknown>;
+  if (typeof item.run_id !== 'string' || !item.run_id || typeof item.site_id !== 'string' || !item.site_id
+      || typeof item.finished_at !== 'string' || !Number.isFinite(Date.parse(item.finished_at))
+      || (item.status !== 'succeeded' && item.status !== 'failed' && item.status !== 'canceled')) return undefined;
+  return {
+    run_id: item.run_id, site_id: item.site_id, status: item.status, finished_at: item.finished_at,
+    model_id: typeof item.model_id === 'string' ? item.model_id : '', fallback_used: item.fallback_used === true,
+  };
+}
+
+function instanceModelMatches(instance: Pick<RuntimeInstance, 'provider_id' | 'model_id' | 'upstream_model_id'>, model: string) {
+  const input = model.trim().toLowerCase();
+  const stored = instance.model_id.toLowerCase();
+  return stored === input || instance.upstream_model_id.toLowerCase() === input
+    || stored === `${instance.provider_id.toLowerCase()}/${input}`;
+}
+
+function profileCandidatePool(data: RuntimeProfilesData, profile: RuntimeProfile) {
+  const available = profile.execution_kind === 'image_generation' ? data.available_instances.image_generation
+    : profile.execution_kind === 'audio_generation' ? data.available_instances.audio_generation
+    : profile.execution_kind === 'vision' ? [...data.available_instances.vision, ...data.available_instances.text]
+    : [...data.available_instances.text, ...data.available_instances.vision];
+  return available.filter((instance) => profile.profile_id === 'wp-ai.image-editing' ? instance.endpoint_variant === 'image_edits'
+    : profile.profile_id === 'wp-ai.image-generation' ? instance.endpoint_variant !== 'image_edits' : true);
+}
+
 function normalizeRuntimeProfile(value: unknown): RuntimeProfile {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new TypeError('Hosted runtime profile must be an object.');
@@ -255,11 +307,11 @@ function normalizeRuntimeProfile(value: unknown): RuntimeProfile {
   if (item.tasks.some((task) => typeof task !== 'string' || !task.trim())) {
     throw new TypeError(`Hosted runtime profile ${profileId} requires non-empty string task identifiers.`);
   }
-  if (item.candidate_instance_ids.some((instanceId) => typeof instanceId !== 'string' || !instanceId.trim())) {
-    throw new TypeError(`Hosted runtime profile ${profileId} requires non-empty string candidate instance identifiers.`);
-  }
-  if (item.candidate_instance_ids.length > 2) {
-    throw new TypeError(`Hosted runtime profile ${profileId} supports at most two candidate instance identifiers.`);
+  const configuredIds = item.configured_candidate_instance_ids ?? item.candidate_instance_ids;
+  const validIds = (ids: unknown): ids is string[] => Array.isArray(ids) && ids.length <= 2
+    && ids.every((id) => typeof id === 'string' && id.trim());
+  if (!validIds(configuredIds) || !validIds(item.candidate_instance_ids)) {
+    throw new TypeError(`Hosted runtime profile ${profileId} requires at most two non-empty candidate identifiers.`);
   }
   const executionKind = String(item.execution_kind || '').trim();
   if (!SUPPORTED_EXECUTION_KINDS.has(executionKind)) {
@@ -273,7 +325,10 @@ function normalizeRuntimeProfile(value: unknown): RuntimeProfile {
     description: String(item.description || ''),
     execution_kind: executionKind,
     tasks: item.tasks.map((task) => task.trim()),
-    candidate_instance_ids: item.candidate_instance_ids.map((instanceId) => instanceId.trim()),
+    candidate_instance_ids: configuredIds.map((id) => id.trim()),
+    effective_candidate_instance_ids: item.candidate_instance_ids.map((id) => id.trim()),
+    blocked_candidates: normalizeDiagnostics(item.blocked_candidates),
+    latest_run: normalizeProfileRun(item.latest_run),
     timeout_ms: Number(item.timeout_ms || 0),
     max_timeout_ms: Number(item.max_timeout_ms || 0),
     allow_fallback: Boolean(item.allow_fallback),
@@ -286,6 +341,23 @@ function normalizeRuntimeProfile(value: unknown): RuntimeProfile {
     platform_kind: 'wordpress',
     connector_id: 'wordpress_ai_connector',
   };
+}
+
+function normalizeDiagnostics(value: unknown): ModelDiagnostic[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new TypeError('Expected a model diagnostic list.');
+  return value.map((item) => {
+    if (!item || typeof item.reason !== 'string' || (!item.model_id && !item.instance_id)) {
+      throw new TypeError('Model diagnostic requires an identifier and a reason.');
+    }
+    return {
+      instance_id: String(item.instance_id || ''),
+      provider_id: String(item.provider_id || ''),
+      provider_display_name: String(item.provider_display_name || ''),
+      model_id: String(item.model_id || ''),
+      reason: item.reason,
+    };
+  });
 }
 
 function normalizeRuntimeProfilesData(value: unknown): RuntimeProfilesData {
@@ -349,6 +421,7 @@ function normalizeRuntimeProfilesData(value: unknown): RuntimeProfilesData {
       audio_generation: list('audio_generation'),
     },
     profiles,
+    unavailable_models: normalizeDiagnostics(data.unavailable_models),
     read_only_profiles: normalizeReadOnlyProfiles(data.read_only_profiles),
     receipt: data.receipt && typeof data.receipt === 'object'
       ? data.receipt as AdminMutationReceiptPayload
@@ -490,6 +563,7 @@ function mediaRecognitionSwitchClassName(checked: boolean): string {
 }
 
 function profileTone(profile: RuntimeProfile, instances: Map<string, RuntimeInstance>): 'success' | 'warning' | 'error' {
+  if (profile.blocked_candidates.length) return 'error';
   const primary = instances.get(profile.candidate_instance_ids[0] || '');
   if (!primary) return profile.candidate_instance_ids.length ? 'error' : 'warning';
   if (profile.candidate_instance_ids.some((instanceId) => {
@@ -514,7 +588,7 @@ function instanceTone(instance: RuntimeInstance, executionKind = ''): 'success' 
     if (evidence?.state === 'verified') return 'success';
     return evidence?.error_code ? 'error' : 'warning';
   }
-  if (healthStatus !== 'healthy') return 'warning';
+  if (healthStatus !== 'healthy' || instance.health_observation === 'no_recent_calls') return 'warning';
   return 'success';
 }
 
@@ -580,6 +654,8 @@ export default function RuntimeProfilesPage() {
   const toast = useToast();
   const router = useRouter();
   const searchParams = useSearchParams();
+  const linkedProvider = searchParams.get('provider') || '';
+  const linkedModel = searchParams.get('model') || '';
   const copy = useCallback(
     (key: string, fallback: string, params?: Record<string, string>) => t(`admin.runtime_profiles.${key}`, params, fallback),
     [t]
@@ -603,6 +679,7 @@ export default function RuntimeProfilesPage() {
   const advancedBackRef = useRef<HTMLButtonElement>(null);
   const [providerFilter, setProviderFilter] = useState('');
   const [modelSearch, setModelSearch] = useState('');
+  const modelSearchRef = useRef<HTMLInputElement>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const operationRef = useRef(false);
@@ -759,7 +836,7 @@ export default function RuntimeProfilesPage() {
   const attentionCount = activeProfiles.filter((profile) => profile.candidate_instance_ids.length > 0 && profileTone(profile, instancesById) === 'error').length;
   const mediaRecognitionProfile = data?.profiles.find((profile) => profile.profile_id === 'vision.ai') || null;
   const mediaRecognitionPrimary = mediaRecognitionProfile
-    ? instancesById.get(mediaRecognitionProfile.candidate_instance_ids[0] || '')
+    ? instancesById.get(mediaRecognitionProfile.effective_candidate_instance_ids[0] || '')
     : undefined;
   const mediaRecognitionModelReady = Boolean(
     mediaRecognitionProfile
@@ -767,7 +844,7 @@ export default function RuntimeProfilesPage() {
       && instanceTone(mediaRecognitionPrimary, mediaRecognitionProfile.execution_kind) === 'success'
   );
   const mediaRecognitionFallback = mediaRecognitionProfile
-    ? instancesById.get(mediaRecognitionProfile.candidate_instance_ids[1] || '')
+    ? instancesById.get(mediaRecognitionProfile.effective_candidate_instance_ids[1] || '')
     : undefined;
   const mediaRecognitionDailyLimit = Number(mediaRecognitionForm.daily_limit);
   const clockPattern = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -827,8 +904,8 @@ export default function RuntimeProfilesPage() {
   function openProfile(profile: RuntimeProfile) {
     if (operationRef.current) return;
     selectProfile(profile.profile_id);
-    setProviderFilter(new URLSearchParams(window.location.search).get('provider') || '');
-    setModelSearch('');
+    setProviderFilter(linkedProvider);
+    setModelSearch(linkedModel);
     setProbeError('');
     setProfileAdvancedOpen(false);
     setAdvancedEditingField('');
@@ -854,30 +931,27 @@ export default function RuntimeProfilesPage() {
 
   const candidatePool = useMemo(() => {
     if (!editingProfile || !data) return [];
-    const available = editingProfile.execution_kind === 'vision'
-      ? [...data.available_instances.vision, ...data.available_instances.text]
-      : editingProfile.execution_kind === 'image_generation'
-        ? data.available_instances.image_generation
-        : editingProfile.execution_kind === 'audio_generation'
-          ? data.available_instances.audio_generation
-          : [...data.available_instances.text, ...data.available_instances.vision];
+    const available = profileCandidatePool(data, editingProfile);
     const selectedIds = editingProfile.candidate_instance_ids;
-    const selected = selectedIds
-      .map((instanceId) => instancesById.get(instanceId))
-      .filter((instance): instance is RuntimeInstance => Boolean(instance));
-    const merged = [...selected, ...available.filter((item) => !selectedIds.includes(item.instance_id))];
-    return merged.filter((instance) => {
-      if (editingProfile.profile_id === 'wp-ai.image-editing') return instance.endpoint_variant === 'image_edits';
-      if (editingProfile.profile_id === 'wp-ai.image-generation') return instance.endpoint_variant !== 'image_edits';
-      return true;
-    });
-  }, [data, editingProfile, instancesById]);
+    const availableById = new Map(available.map((instance) => [instance.instance_id, instance]));
+    const selected = selectedIds.map((id) => availableById.get(id)).filter((item): item is RuntimeInstance => Boolean(item));
+    return [...selected, ...available.filter((item) => !selectedIds.includes(item.instance_id))];
+  }, [data, editingProfile]);
+  const exactModelFilter = Boolean(linkedModel && modelSearch.trim() === linkedModel && providerFilter === linkedProvider);
+  const linkedUses = useMemo(() => data && linkedModel ? data.profiles.filter((profile) => profileCandidatePool(data, profile)
+    .some((instance) => (!linkedProvider || instance.provider_id === linkedProvider) && instanceModelMatches(instance, linkedModel))) : [], [data, linkedModel, linkedProvider]);
+  const linkedActiveUses = linkedUses.filter((profile) => profile.availability_state !== 'paused');
+  const linkedBlock = data?.unavailable_models.find((item) => linkedModel
+    && (!linkedProvider || item.provider_id === linkedProvider)
+    && instanceModelMatches({ ...item, upstream_model_id: item.model_id }, linkedModel));
   const candidates = useMemo(() => {
     const query = modelSearch.trim().toLowerCase();
     return candidatePool.filter((instance) => {
       if (providerFilter && instance.provider_id !== providerFilter) return false;
       if (!query) return true;
+      if (exactModelFilter) return instanceModelMatches(instance, query);
       return [
+        instance.upstream_model_id,
         instance.provider_display_name,
         instance.provider_id,
         instance.model_id,
@@ -886,7 +960,34 @@ export default function RuntimeProfilesPage() {
         ...instance.capability_tags,
       ].join(' ').toLowerCase().includes(query);
     });
-  }, [candidatePool, modelSearch, providerFilter]);
+  }, [candidatePool, exactModelFilter, modelSearch, providerFilter]);
+  const { unavailableModels, hasMatchingSelectedBlock } = useMemo(() => {
+    if (!editingProfile || !data) return { unavailableModels: [], hasMatchingSelectedBlock: false };
+    const query = modelSearch.trim().toLowerCase();
+    const selectableIds = new Set(candidatePool.map((instance) => instance.instance_id));
+    const selectedBlocks = editingProfile.blocked_candidates.filter((item) => editingProfile.candidate_instance_ids.includes(item.instance_id));
+    const selectedBlockIds = new Set(selectedBlocks.map((item) => item.instance_id));
+    const matchesFilters = (item: ModelDiagnostic) => (!providerFilter || item.provider_id === providerFilter)
+      && (!query || (exactModelFilter
+        ? instanceModelMatches({ ...item, upstream_model_id: item.model_id }, query)
+          || allInstances.some((instance) => instance.instance_id === item.instance_id && instanceModelMatches(instance, query))
+        : [item.provider_id, item.provider_display_name, item.model_id, item.instance_id].join(' ').toLowerCase().includes(query)));
+    const hasScopedEligible = candidatePool.some((instance) => instance.provider_id === providerFilter);
+    const incompatible = (query || (providerFilter && !hasScopedEligible)) ? allInstances.flatMap((instance): ModelDiagnostic[] => (
+      selectableIds.has(instance.instance_id) ? [] : [{
+        instance_id: instance.instance_id,
+        provider_id: instance.provider_id,
+        provider_display_name: instance.provider_display_name,
+        model_id: instance.upstream_model_id,
+        reason: 'incompatible_use',
+      }]
+    )) : [];
+    return {
+      unavailableModels: [...data.unavailable_models, ...incompatible].filter((item) => !selectedBlockIds.has(item.instance_id) && matchesFilters(item)),
+      hasMatchingSelectedBlock: selectedBlocks.some(matchesFilters),
+    };
+  }, [allInstances, candidatePool, data, editingProfile, exactModelFilter, modelSearch, providerFilter]);
+
   // Retained provider selections stay recoverable without crowding the current catalog.
   // Selecting one promotes it into the main list; eligibility and probe rules are unchanged.
   const candidateGroups = useMemo(() => {
@@ -903,14 +1004,27 @@ export default function RuntimeProfilesPage() {
       { key: 'other', candidates: other.slice(0, MAX_VISIBLE_CANDIDATES), total: other.length },
     ];
   }, [candidates, editingProfile]);
+  const hasSelectableCandidate = candidates.some((instance) => (
+    instance.image_host_repair?.instance_id === instance.instance_id
+    || instanceTone(instance, editingProfile?.execution_kind) !== 'error'
+  ));
+  const visibleCandidateIds = new Set(candidateGroups[0].candidates.map((instance) => instance.instance_id));
+  const selectedCandidateNotes = editingProfile ? ([0, 1] as const).filter((index) => {
+    const id = editingProfile.candidate_instance_ids[index];
+    return id && (!visibleCandidateIds.has(id) || editingProfile.blocked_candidates.some((item) => item.instance_id === id));
+  }) : [];
+  const showUnavailableModels = unavailableModels.length > 0 && (Boolean(modelSearch.trim()) || !hasSelectableCandidate);
   const providers = useMemo(() => {
     const values = new Map<string, string>();
     candidatePool.forEach((instance) => values.set(
       instance.provider_id,
       instance.provider_display_name || instance.provider_id
     ));
+    data?.unavailable_models.forEach((item) => {
+      if (item.provider_id && !values.has(item.provider_id)) values.set(item.provider_id, item.provider_display_name || item.provider_id);
+    });
     return [...values.entries()].sort((left, right) => left[1].localeCompare(right[1]));
-  }, [candidatePool]);
+  }, [candidatePool, data]);
 
   function updateProfile(profileId: string, patch: Partial<RuntimeProfile>) {
     setEditingProfile((current) => current?.profile_id === profileId ? { ...current, ...patch } : current);
@@ -1030,14 +1144,17 @@ export default function RuntimeProfilesPage() {
     if (advancedValidationError) { setAdvancedValidationAttempted(true); openAdvancedSettings(); return; }
     if (!profileDirty) { setEditingProfile(null); return; }
     const profile = editingProfile;
-    if (profile.candidate_instance_ids.some((id) => {
+    const checkedSlots = profile.execution_kind === 'text'
+      ? profile.candidate_instance_ids.filter((id, index) => savedEditingProfile?.candidate_instance_ids[index] !== id)
+      : profile.candidate_instance_ids;
+    if (checkedSlots.some((id) => {
       const instance = instancesById.get(id);
       return !instance || !instanceMatchesExecutionKind(instance, profile.execution_kind);
     })) {
       setProbeError(copy('incompatible_candidate', '{{profile}} requires compatible {{kind}} models.', { profile: profileName(profile), kind: profile.execution_kind }));
       return;
     }
-    if (requiresCapabilityVerification(profile.execution_kind) && profile.candidate_instance_ids.some((id) => {
+    if (requiresCapabilityVerification(profile.execution_kind) && checkedSlots.some((id) => {
       const instance = instancesById.get(id);
       return !instance || capabilityEvidence(instance, profile.execution_kind)?.state !== 'verified';
     })) {
@@ -1182,6 +1299,119 @@ export default function RuntimeProfilesPage() {
     return `${instance.provider_display_name || instance.provider_id} · ${instance.upstream_model_id}`;
   }
 
+  function diagnosticMessage(reason: string) {
+    switch (reason) {
+      case 'unhealthy':
+        return copy('model_block_unhealthy', 'Skipped at runtime by the current health check.');
+      case 'not_enabled_for_execution':
+        return copy('model_block_not_enabled', 'Not enabled for execution. Check the connection and enabled models.');
+      case 'catalog_unavailable':
+        return copy('model_block_catalog_unavailable', 'Unavailable or retired in the catalog. Check the supplier or select a replacement.');
+      case 'incompatible_use':
+        return copy('model_block_incompatible', 'This model or endpoint does not support this use. Select a compatible model.');
+      case 'not_in_runtime_catalog':
+        return copy('model_block_not_synced', 'No synced runtime instance. Check the enabled models and catalog sync.');
+      default:
+        return copy('candidate_status_unconfirmed', 'Status unconfirmed');
+    }
+  }
+
+  function supplierHref(providerId = '', modelId = '') {
+    if (!providerId) return '/admin/ai-resources';
+    const params = new URLSearchParams({ q: providerId });
+    if (modelId) { params.set('supplier', providerId); params.set('model', modelId); }
+    return `/admin/ai-resources?${params}`;
+  }
+
+  function diagnosticAction(item: ModelDiagnostic, inDialog: boolean) {
+    if (item.reason === 'incompatible_use') {
+      // The directory already has a Configure action on the same usage row.
+      return inDialog ? <button type="button" className="font-semibold underline" onClick={() => {
+        setModelSearch('');
+        setProviderFilter('');
+        modelSearchRef.current?.focus();
+      }}>{copy('show_compatible_models', 'Show compatible models')}</button> : null;
+    }
+    const unhealthy = item.reason === 'unhealthy';
+    return <Link className="font-semibold underline" target="_blank" rel="noopener" href={unhealthy
+      ? `/admin/ai-resources?${new URLSearchParams({ evidence_provider: item.provider_id, evidence_model: item.model_id })}#provider-model-health`
+      : supplierHref(item.provider_id, item.model_id)}>
+      {unhealthy ? copy('model_runtime_diagnostics', 'Runtime diagnostics') : copy('manage_suppliers', 'Manage suppliers')}
+      <span className="sr-only"> {copy('opens_new_tab', '(opens in a new tab)')}</span>
+    </Link>;
+  }
+
+  function renderUnavailableModels() {
+    return <section data-ui="runtime-profile-excluded-models" className="mb-3 border-b border-slate-200 pb-2 dark:border-slate-800">
+      <h4 className="py-1 text-sm font-medium">{copy('excluded_models', 'Models excluded from selection')}</h4>
+      <ul className="divide-y divide-slate-200 text-xs dark:divide-slate-800">
+        {unavailableModels.slice(0, MAX_VISIBLE_CANDIDATES).map((item) => <li key={`${item.provider_id}:${item.instance_id || item.model_id}`} className="break-words py-2">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="font-semibold">{[item.provider_display_name, item.model_id || item.instance_id].filter(Boolean).join(' · ')}</span>
+            <BackofficeStatusBadge label={copy('model_not_selectable', 'Not selectable')} status="error" />
+          </div>
+          <p className="mt-1">{diagnosticMessage(item.reason)} {' '}{diagnosticAction(item, true)}</p>
+        </li>)}
+      </ul>
+      {unavailableModels.length > MAX_VISIBLE_CANDIDATES ? <p className="py-2 text-xs text-slate-500">{copy('candidate_limit', 'Showing {{count}} of {{total}} models. Narrow the search to see others.', { count: String(MAX_VISIBLE_CANDIDATES), total: String(unavailableModels.length) })}</p> : null}
+    </section>;
+  }
+
+  function modelHealthUnconfirmed(instance?: RuntimeInstance) {
+    return instance?.health_status === 'unknown' || instance?.health_observation === 'no_recent_calls';
+  }
+
+  function modelHealthHint(instance?: RuntimeInstance) {
+    if (instance?.health_status === 'degraded') return copy('model_health_degraded', 'Degraded health · selectable');
+    if (modelHealthUnconfirmed(instance)) {
+      return copy('model_health_unconfirmed', 'Health unconfirmed · selectable');
+    }
+    return '';
+  }
+
+  function recentCallsHref(instance: RuntimeInstance) {
+    // ProviderCallRecord stores the catalog model ID, not the upstream display name.
+    const query = new URLSearchParams({ evidence_provider: instance.provider_id, evidence_model: instance.model_id });
+    return `/admin/ai-resources?${query}#provider-model-health`;
+  }
+
+  function usageRunEvidence(profile: RuntimeProfile) {
+    const run = profile.latest_run;
+    if (run === undefined || profile.availability_state === 'paused' || !profile.candidate_instance_ids.length) return null;
+    if (!run) return <span data-ui="profile-recent-run" className="mt-1 block text-xs text-slate-500">{copy('usage_run_not_observed', 'No completed run since save (last 14 days)')}</span>;
+    const status = run.status === 'succeeded' ? copy('usage_run_succeeded', 'Last run succeeded')
+      : run.status === 'failed' ? copy('usage_run_failed', 'Last run failed') : copy('usage_run_canceled', 'Last run canceled');
+    return <div className="mt-1 break-words text-xs text-slate-500" data-ui="profile-recent-run">
+      <Link target="_blank" rel="noopener" prefetch={false} className="font-medium text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?${new URLSearchParams({ window: '336', site: run.site_id, run_id: run.run_id })}`}>{status}<span className="sr-only"> {copy('opens_new_tab', '(opens in a new tab)')}</span></Link>
+      <span className="block">{formatDate(run.finished_at)}</span>
+      {run.model_id ? <span className="block">{run.model_id}{run.fallback_used ? ` · ${copy('usage_run_fallback', 'Fallback used')}` : ''}</span> : null}
+    </div>;
+  }
+
+  function configuredModel(profile: RuntimeProfile, index: 0 | 1, inDialog = false) {
+    const id = profile.candidate_instance_ids[index];
+    if (!id) return index === 1 ? copy('fallback_unconfigured', 'No fallback configured') : instanceLabel(undefined);
+    const instance = instancesById.get(id);
+    const block = profile.blocked_candidates.find((item) => item.instance_id === id);
+    const label = instance ? instanceLabel(instance)
+      : [block?.provider_display_name, block?.model_id || id].filter(Boolean).join(' · ');
+    const healthHint = profile.execution_kind === 'text' ? modelHealthHint(instance) : '';
+    return <>
+      <span className="break-words">{label}</span>
+      {block ? <span data-ui="runtime-profile-model-block" className="mt-1 block text-xs text-amber-800 dark:text-amber-300">
+        <strong>{copy('model_not_selectable', 'Not selectable')}</strong>{' · '}
+        {diagnosticMessage(block.reason)} {' '}{diagnosticAction(block, inDialog)}
+      </span> : (healthHint || instance?.upstream_status === 'missing_from_latest_catalog') ? (
+        <span className="mt-1 block text-xs text-amber-800 dark:text-amber-300">
+          {[
+            instance?.upstream_status === 'missing_from_latest_catalog' ? copy('catalog_unconfirmed', 'Catalog unconfirmed') : '',
+            healthHint,
+          ].filter(Boolean).join(' · ')}
+        </span>
+      ) : null}
+    </>;
+  }
+
   function taskLabel(task: string): string {
     const labels: Record<string, string> = {
       content_translation: copy('task_content_translation', 'Translate content'),
@@ -1313,6 +1543,10 @@ export default function RuntimeProfilesPage() {
 
       {data ? (
         <div className="min-w-0">
+        {linkedModel ? <div data-ui="runtime-linked-model" className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-slate-200 px-3 py-2 text-sm dark:border-slate-800">
+          <strong className="break-all">{linkedProvider ? `${linkedProvider} · ` : ''}{linkedModel}</strong>
+          {linkedActiveUses.length ? <><span>{copy('linked_model_available_uses', 'Candidate for:')}</span>{linkedActiveUses.map((profile) => <button key={profile.profile_id} type="button" className="text-blue-700 underline dark:text-blue-300" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => openProfile(profile)}>{profileName(profile)}</button>)}</> : linkedBlock ? <span>{diagnosticMessage(linkedBlock.reason)} {' '}{diagnosticAction(linkedBlock, false)}</span> : linkedUses.length ? <span>{copy('linked_model_paused_uses', 'Matching uses are paused: {{uses}}.', { uses: linkedUses.map(profileName).join(', ') })}</span> : <span>{copy('linked_model_no_active_use', 'Not available for an active use. Open a use to see the reason.')}</span>}
+        </div> : null}
         <AdminDataTableFrame
           title={copy('directory_title', 'Hosted profile directory')}
           resultLabel={copy('usage_count', '{{count}} usages', { count: String(drafts.length) })}
@@ -1336,13 +1570,11 @@ export default function RuntimeProfilesPage() {
               {drafts.map((profile) => {
                 const tone = profileTone(profile, instancesById);
                 const paused = profile.availability_state === 'paused';
-                const primary = instancesById.get(profile.candidate_instance_ids[0] || '');
-                const fallback = instancesById.get(profile.candidate_instance_ids[1] || '');
                 return <tr key={profile.profile_id} data-profile-id={profile.profile_id} data-selected={profile.profile_id === activeProfileId ? 'true' : 'false'}>
                   <th className="px-3 py-3 text-left align-top" scope="row"><span className="block font-semibold">{profileName(profile)}</span><span className="mt-1 block text-xs font-normal text-slate-500">{copy(`${profileLabelKey(profile)}_tasks`, profile.description)}</span>{profile.profile_id === 'wp-ai.editorial' ? <span className="mt-1 block text-xs font-normal text-slate-500">{copy('smart_ask_shared_model', 'Also used by Smart Ask.')}</span> : null}</th>
-                  <td className="break-words px-3 py-3 align-top"><span>{instanceLabel(primary)}</span>{profile.profile_id === 'wp-ai.editorial' && !profile.candidate_instance_ids.length ? <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{copy('smart_ask_needs_model', 'Select a model to enable Smart Ask.')}</span> : null}{primary?.upstream_status === 'missing_from_latest_catalog' ? <span className="block text-xs text-amber-700">{copy('catalog_unconfirmed', 'Catalog unconfirmed')}</span> : null}</td>
-                  <td className="break-words px-3 py-3 align-top">{instanceLabel(fallback)}</td>
-                  <td className="px-3 py-3 align-top"><BackofficeStatusBadge status={paused ? 'disabled' : tone} label={paused ? copy('status_paused', 'Paused') : !profile.candidate_instance_ids.length ? copy('summary_unconfigured', 'Unconfigured') : tone === 'error' ? copy('summary_configuration_error', 'Configuration error') : copy('status_configured', 'Usage configured')} /></td>
+                  <td className="break-words px-3 py-3 align-top">{configuredModel(profile, 0)}{profile.profile_id === 'wp-ai.editorial' && !profile.candidate_instance_ids.length ? <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{copy('smart_ask_needs_model', 'Select a model to enable Smart Ask.')}</span> : null}</td>
+                  <td className="break-words px-3 py-3 align-top">{profile.candidate_instance_ids[1] ? configuredModel(profile, 1) : instanceLabel(undefined)}</td>
+                  <td className="px-3 py-3 align-top"><BackofficeStatusBadge status={paused ? 'disabled' : tone} label={paused ? copy('status_paused', 'Paused') : !profile.candidate_instance_ids.length ? copy('summary_unconfigured', 'Unconfigured') : tone === 'error' ? copy('summary_configuration_error', 'Configuration error') : copy('status_configured', 'Usage configured')} />{usageRunEvidence(profile)}</td>
                   <td className="px-3 py-3 text-right align-top"><button type="button" className="btn btn-secondary btn-sm whitespace-nowrap" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => openProfile(profile)}>{copy('action_configure', 'Configure')}</button></td>
                 </tr>;
               })}
@@ -1657,60 +1889,29 @@ export default function RuntimeProfilesPage() {
             ) : null}
             <div className={profileAdvancedOpen ? 'hidden' : 'contents'}>
             <div data-ui="runtime-profile-tasks" className="shrink-0 text-xs text-slate-500">
+              {editingProfile.availability_state === 'paused' ? <p className="mb-1 font-semibold">{copy('usage_paused_runtime', 'Paused · runtime calls are disabled; saved models are retained.')}</p> : null}
               <p className="font-medium">{copy('task_list', 'Applicable tasks')}: {editingProfile.tasks.map(taskLabel).join(' · ') || '—'}</p>
               <p className="mt-1">{copy('column_updated', 'Updated')}: {formatDate(editingProfile.updated_at) || '—'}</p>
             </div>
-            <div className="shrink-0 max-h-[45vh] overflow-y-auto">
-              <AdminConfigurationTable
-              ariaLabel={copy('profile_configuration_table_label', '{{name}} runtime profile configuration', {
-                name: profileName(editingProfile),
-              })}
-              itemHeading={copy('configuration_item_heading', 'Setting')}
-              valueHeading={copy('configuration_value_heading', 'Current value')}
-              detailHeading={copy('configuration_detail_heading', 'Action / note')}
-              density="compact"
-            >
-              <AdminConfigurationRow
-                rowId="runtime-primary-model"
-                label={copy('primary_model', 'Primary model')}
-                value={instanceLabel(instancesById.get(editingProfile.candidate_instance_ids[0] || ''))}
-                detail={editingProfile.candidate_instance_ids[0] ? (
-                  <button
-                    type="button"
-                    className="font-semibold text-blue-700 hover:underline dark:text-blue-300"
-                    onClick={() => clearCandidate(editingProfile.profile_id, 0)}
-                  >
-                    {copy('action_clear_primary', 'Clear candidate chain')}
-                  </button>
-                ) : copy('primary_required_note', 'Select one primary model below.')}
-              />
-              <AdminConfigurationRow
-                rowId="runtime-fallback-model"
-                label={copy('fallback_model', 'Fallback model')}
-                value={editingProfile.candidate_instance_ids[1] ? instanceLabel(instancesById.get(editingProfile.candidate_instance_ids[1])) : copy('fallback_unconfigured', 'No fallback configured')}
-                detail={editingProfile.candidate_instance_ids[1] ? (
-                  <button
-                    type="button"
-                    className="font-semibold text-blue-700 hover:underline dark:text-blue-300"
-                    onClick={() => clearCandidate(editingProfile.profile_id, 1)}
-                  >
-                    {copy('action_clear_fallback', 'Clear fallback')}
-                  </button>
-                ) : copy('fallback_optional_note', 'Optional; requires a primary model.')}
-              />
-              </AdminConfigurationTable>
-
-            </div>
-
             <section className="flex min-h-0 flex-1 flex-col gap-2.5 pt-1">
-              <div data-ui="runtime-profile-model-toolbar" className="flex items-center gap-3">
-                <div className="flex min-w-0 flex-1 items-baseline gap-2">
-                  <h3 className="shrink-0 text-sm font-semibold text-slate-950 dark:text-white">
+              <div data-ui="runtime-profile-model-toolbar" className="flex shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                  <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
                     {copy('candidate_table_title', 'Candidate models')}
                   </h3>
                   <AdminHelpTip label={copy('candidate_help', 'How to choose models')}>{copy('candidate_table_description', 'Choose one primary model and, when needed, one fallback model.')}</AdminHelpTip>
+                  {editingProfile.candidate_instance_ids[0] ? (
+                    <button type="button" className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-300" onClick={() => clearCandidate(editingProfile.profile_id, 0)}>
+                      {copy('action_clear_primary', 'Clear candidate chain')}
+                    </button>
+                  ) : null}
+                  {editingProfile.candidate_instance_ids[1] ? (
+                    <button type="button" className="text-xs font-semibold text-blue-700 hover:underline dark:text-blue-300" onClick={() => clearCandidate(editingProfile.profile_id, 1)}>
+                      {copy('action_clear_fallback', 'Clear fallback')}
+                    </button>
+                  ) : null}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
+                <div className="flex max-w-full flex-wrap items-center gap-2">
                   <select
                     className="input w-40"
                     value={providerFilter}
@@ -1723,6 +1924,7 @@ export default function RuntimeProfilesPage() {
                   <input
                     className="input w-64"
                     type="search"
+                    ref={modelSearchRef}
                     value={modelSearch}
                     onChange={(event) => setModelSearch(event.target.value)}
                     placeholder={copy('model_search_placeholder', 'Search supplier or model ID')}
@@ -1730,14 +1932,28 @@ export default function RuntimeProfilesPage() {
                   />
                 </div>
               </div>
+              {selectedCandidateNotes.length ? (
+                <ul data-ui="runtime-profile-selected-notes" className="shrink-0 space-y-2 border-l-2 border-slate-200 pl-3 text-xs dark:border-slate-700">
+                  {selectedCandidateNotes.map((index) => {
+                    const id = editingProfile.candidate_instance_ids[index];
+                    const filtered = !visibleCandidateIds.has(id) && candidatePool.some((instance) => instance.instance_id === id);
+                    return <li key={index} className="break-words">
+                      <strong>{index === 0 ? copy('primary_model', 'Primary model') : copy('fallback_model', 'Fallback model')}</strong>{': '}
+                      {configuredModel(editingProfile, index, true)}
+                      {filtered ? <span className="ml-2 text-slate-500 dark:text-slate-400">{copy('selected_model_filtered', 'Hidden by current filters')}</span> : null}
+                    </li>;
+                  })}
+                </ul>
+              ) : null}
               {requiresCapabilityVerification(editingProfile.execution_kind) ? (
                 <p data-ui="capability-verification-notice" className="shrink-0 text-xs text-slate-500 dark:text-slate-400">
                   {copy('verification_cost_notice', 'Verification sends a real test request to this supplier and may incur a charge. Verify selected models before saving; saving does not start a test.')}
                 </p>
               ) : null}
 
-              {candidates.length ? (
+              {candidates.length || showUnavailableModels ? (
                 <div data-ui="runtime-profile-candidate-table" className="min-h-0 flex-1 overflow-auto overscroll-contain [scrollbar-gutter:stable]">
+                  {showUnavailableModels ? renderUnavailableModels() : null}
                   {candidateGroups.map((group) => {
                     const table = (
                   <table className="w-full min-w-[760px] table-auto text-left text-sm">
@@ -1769,6 +1985,9 @@ export default function RuntimeProfilesPage() {
                           && evidence?.state !== 'verified'
                           && Boolean(evidence?.error_code);
                         const tone = imageRepair ? 'warning' : verificationFailed ? 'error' : instanceTone(instance, editingProfile.execution_kind);
+                        const showRecentCalls = editingProfile.execution_kind === 'text'
+                          && tone === 'warning'
+                          && (instance.health_status === 'degraded' || modelHealthUnconfirmed(instance));
                         return (
                           <tr key={instance.instance_id} data-instance-id={instance.instance_id} className="bg-white dark:bg-slate-950">
                             <td className="px-3 py-2 align-middle">
@@ -1803,9 +2022,9 @@ export default function RuntimeProfilesPage() {
                                       ? copy('candidate_status_unavailable', 'Unavailable')
                                       : requiresCapabilityVerification(editingProfile.execution_kind)
                                         ? copy('candidate_status_pending', 'Needs verification')
-                                        : instance.upstream_status === 'missing_from_latest_catalog'
+                                        : modelHealthHint(instance) || (instance.upstream_status === 'missing_from_latest_catalog'
                                           ? copy('catalog_unconfirmed', 'Catalog unconfirmed')
-                                          : copy('candidate_status_unconfirmed', 'Status unconfirmed')}
+                                          : copy('candidate_status_unconfirmed', 'Status unconfirmed'))}
                                 status={tone === 'success'
                                   && !requiresCapabilityVerification(editingProfile.execution_kind)
                                   && instance.upstream_status === 'missing_from_latest_catalog'
@@ -1839,7 +2058,8 @@ export default function RuntimeProfilesPage() {
                                 <button type="button" className="btn btn-secondary btn-sm whitespace-nowrap" disabled={Boolean(probingInstanceId)} onClick={() => void approveImageHost(instance)}>
                                   {copy('image_host_approve', 'Approve this exact host')}
                                 </button>
-                              ) : requiresCapabilityVerification(editingProfile.execution_kind)
+                              ) : !(editingProfile.profile_id === 'wp-ai.image-editing' && editingProfile.availability_state === 'paused')
+                                && requiresCapabilityVerification(editingProfile.execution_kind)
                                 && (imageRepair || capabilityEvidence(instance, editingProfile.execution_kind)?.state !== 'verified') ? (
                                 <button
                                   type="button"
@@ -1849,6 +2069,11 @@ export default function RuntimeProfilesPage() {
                                 >
                                   {probingInstanceId === instance.instance_id ? copy('verifying', '验证中...') : copy(`verify_${editingProfile.profile_id === 'wp-ai.image-editing' ? 'image_editing' : editingProfile.execution_kind}`, 'Verify capability')}
                                 </button>
+                              ) : showRecentCalls ? (
+                                <Link className="whitespace-nowrap text-xs font-semibold text-blue-700 underline dark:text-blue-300" target="_blank" rel="noopener" prefetch={false} href={recentCallsHref(instance)}>
+                                  {copy('view_recent_model_calls', 'View recent calls')}
+                                  <span className="sr-only"> · {instanceLabel(instance)} {copy('opens_new_tab', '(opens in a new tab)')}</span>
+                                </Link>
                               ) : capabilityEvidence(instance, editingProfile.execution_kind)?.state === 'verified' ? (
                                 <span className="whitespace-nowrap text-xs text-emerald-600">{copy('verified', '已验证')}</span>
                               ) : null}
@@ -1868,16 +2093,24 @@ export default function RuntimeProfilesPage() {
                       </details>
                     ) : null : (
                       <div key="current" data-ui="runtime-profile-current-candidates">
-                        {group.total ? table : <p className="py-3 text-sm text-slate-500">{copy('current_candidates_empty', 'No current catalog models match. Check the retained models below or fetch the supplier catalog.')}</p>}
+                        {group.total ? table : candidates.length ? <p className="py-3 text-sm text-slate-500">{copy('current_candidates_empty', 'No current catalog models match. Check the retained models below or fetch the supplier catalog.')}</p> : null}
                         {limitNotice}
                       </div>
                     );
                   })}
 
                 </div>
-              ) : (
-                <BackofficeEmptyState title={copy('models_empty_title', 'No matching models')} description={copy('models_empty_description', 'Enable a compatible model in Model suppliers or clear the current filters.')} />
-              )}
+              ) : !hasMatchingSelectedBlock ? (
+                <div>
+                  <BackofficeEmptyState title={copy('models_empty_title', 'No matching models')} description={modelSearch.trim()
+                    ? copy('model_search_unsynced', 'No matching candidate or exclusion record. Check whether the supplier lists this model, whether it is enabled, and whether catalog sync completed.')
+                    : copy('models_empty_description', 'Enable a compatible model in Model suppliers or clear the current filters.')} />
+                  <Link className="text-xs font-semibold underline" target="_blank" rel="noopener" href={supplierHref(providerFilter)}>
+                    {copy('manage_suppliers', 'Manage suppliers')}
+                    <span className="sr-only"> {copy('opens_new_tab', '(opens in a new tab)')}</span>
+                  </Link>
+                </div>
+              ) : null}
             </section>
             </div>
           </fieldset>

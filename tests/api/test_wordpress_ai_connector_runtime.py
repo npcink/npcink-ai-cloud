@@ -15,7 +15,7 @@ import pytest
 from anyio import to_thread
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
@@ -33,6 +33,7 @@ from app.core.models import (
     CatalogCapabilityEvidence,
     CatalogInstance,
     CatalogModel,
+    HealthSnapshot,
     MediaArtifact,
     ProviderCallRecord,
     ProviderConnection,
@@ -45,6 +46,7 @@ from app.core.models import (
 )
 from app.core.services import CloudServices
 from app.domain.catalog.service import CatalogService
+from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage, _validate_provider_url
 from app.domain.media_artifacts.input_loading import VISION_IMAGE_MAX_BYTES
@@ -57,6 +59,7 @@ from app.domain.model_capabilities.probes import (
 )
 from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.routing.service import RoutingService
+from app.domain.runtime import availability
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import SiteKnowledgeService
@@ -4659,6 +4662,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         for profile in data["profiles"]
         if profile["profile_id"] == "wp-ai.image-editing"
     )
+    assert image_editing["availability_state"] == "paused"
     assert image_editing["execution_kind"] == "image_generation"
     assert image_editing["routing_intent"] == "media.image_editing"
     assert image_editing["tasks"] == ["image_editing"]
@@ -5736,6 +5740,123 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
         assert "may only use routing-eligible" in payload["message"]
 
 
+@pytest.mark.parametrize("block_reason", [
+    "unhealthy", "not_in_runtime_catalog", "not_enabled_for_execution", "incompatible_use",
+])
+def test_admin_runtime_profiles_keeps_blocked_text_slot_on_patch(
+    tmp_path: Path, block_reason: str,
+) -> None:
+    database_url, client, _ = _build_client(tmp_path)
+    profile_id = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    primary_id = "openai-wp-ai-connector-test"
+    fallback_id = "zz-openai-wp-ai-connector-fallback-test"
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, profile_id)
+        assert binding is not None
+        binding.candidate_instance_ids = [primary_id, fallback_id]
+        primary = session.get(CatalogInstance, primary_id)
+        assert primary is not None
+        if block_reason == "unhealthy":
+            primary.health_status = "unhealthy"
+        elif block_reason == "not_in_runtime_catalog":
+            session.delete(primary)
+        elif block_reason == "not_enabled_for_execution":
+            connection = session.get(ProviderConnection, "openai")
+            assert connection is not None
+            config = dict(connection.config_json)
+            config["model_ids"] = [
+                model_id for model_id in config["model_ids"] if model_id != primary.model_id
+            ]
+            connection.config_json = config
+        else:
+            model = session.get(CatalogModel, primary.model_id)
+            assert model is not None
+            model.feature = "audio_generation"
+        session.commit()
+
+    url = "/internal/service/admin/runtime-profiles"
+
+    def read_profile(data):
+        return next(item for item in data["profiles"] if item["profile_id"] == profile_id)
+
+    projection = client.get(url, headers=build_internal_headers()).json()["data"]
+    profile = read_profile(projection)
+    assert profile["configured_candidate_instance_ids"] == [primary_id, fallback_id]
+    assert profile["candidate_instance_ids"] == [fallback_id]
+    assert profile["blocked_candidates"][0]["instance_id"] == primary_id
+    assert profile["blocked_candidates"][0]["reason"] == block_reason
+    selectable_ids = {row["instance_id"] for row in projection["available_instances"]["text"]}
+    assert primary_id not in selectable_ids
+    if block_reason == "not_in_runtime_catalog":
+        assert any(
+            row["model_id"] == "gpt-wp-ai-connector-test"
+            and row["reason"] == "not_in_runtime_catalog"
+            for row in projection["unavailable_models"]
+        )
+
+    def patch(candidate_ids, key):
+        return client.patch(
+            url,
+            headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
+            json={
+                "contract_version": "cloud-hosted-runtime-profiles.v1",
+                "platform_kind": "wordpress", "connector_id": "wordpress_ai_connector",
+                "operation_contract_version": "wordpress_operation.v1",
+                "profiles": [{
+                    "profile_id": profile_id, "candidate_instance_ids": candidate_ids,
+                    "timeout_ms": 45000, "allow_fallback": True, "max_retries": 0,
+                    "note": "Changed note only",
+                }],
+            },
+        )
+
+    response = patch([primary_id, fallback_id], "retain-blocked-slot")
+    assert response.status_code == 200, response.json()
+    updated = read_profile(response.json()["data"])
+    assert updated["note"] == "Changed note only"
+    assert updated["configured_candidate_instance_ids"] == [primary_id, fallback_id]
+    assert updated["candidate_instance_ids"] == [fallback_id]
+    invalid = patch([fallback_id, primary_id], "move-blocked-slot")
+    assert invalid.status_code == 400
+    assert read_profile(client.get(url, headers=build_internal_headers()).json()["data"])[
+        "configured_candidate_instance_ids"
+    ] == [primary_id, fallback_id]
+    replaced = patch([fallback_id], "replace-blocked-slot")
+    assert replaced.status_code == 200, replaced.json()
+    assert not read_profile(replaced.json()["data"])["blocked_candidates"]
+    assert patch([primary_id, fallback_id], "reselect-blocked-slot").status_code == 400
+
+
+def test_admin_runtime_profiles_distinguishes_health_from_recovery_evidence(tmp_path: Path) -> None:
+    database_url, client, _ = _build_client(tmp_path)
+    instance_id = "openai-wp-ai-connector-test"
+    now = datetime.now(UTC)
+
+    def add_snapshot(reason: str, measured_at: datetime) -> None:
+        with get_session(database_url) as session:
+            session.add(HealthSnapshot(
+                provider_id="openai", instance_id=instance_id,
+                status="healthy", reason=reason, measured_at=measured_at,
+            ))
+            session.commit()
+
+    def read_instance():
+        projection = client.get(
+            "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+        ).json()["data"]
+        return next(
+            row for row in projection["available_instances"]["text"]
+            if row["instance_id"] == instance_id
+        )
+
+    add_snapshot(NO_RECENT_PROVIDER_CALLS_REASON, now - timedelta(minutes=1))
+    unobserved = read_instance()
+    assert unobserved["health_status"] == "healthy"  # Execution/readiness policy unchanged.
+    assert unobserved["health_observation"] == "no_recent_calls"
+    add_snapshot("recent calls=4; success_rate=1.0000", now)
+    assert "health_observation" not in read_instance()
+
+
 def test_admin_runtime_profiles_requires_enabled_provider_model(
     tmp_path: Path,
 ) -> None:
@@ -6325,7 +6446,50 @@ def test_summary_failure_returns_no_partial_success_or_automatic_retry(
     assert len(provider.requests) == 1
 
 
-def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(tmp_path: Path) -> None:
+def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
+    tmp_path: Path,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, "wp-ai.image-editing")
+        assert binding is not None
+        binding.candidate_instance_ids = ["openai-wp-ai-image-test"]
+        instance = session.get(CatalogInstance, "openai-wp-ai-image-test")
+        assert instance is not None
+        instance.endpoint_variant = "image_edits"
+        session.commit()
+    payload = _payload({"task": "image_editing", "request": {
+        "source_artifact_id": ALT_TEXT_SOURCE_ARTIFACT_ID, "prompt": "Retain the background.",
+    }})
+    for response in (
+        _execute(client, payload, idempotency_key="wp-ai-reference-edit-paused"),
+        client.post(
+            "/internal/service/admin/runtime-profiles/capability-probe",
+            headers=build_internal_headers(idempotency_key="paused-edit-probe"),
+            json={"capability": "image_generation", "instance_id": "openai-wp-ai-image-test"},
+        ),
+    ):
+        assert response.status_code == 409, response.text
+        assert response.json()["error_code"] == "runtime.feature_paused"
+    assert not provider.requests
+    response = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+    )
+    profiles = {item["profile_id"]: item for item in response.json()["data"]["profiles"]}
+    editing = profiles["wp-ai.image-editing"]
+    assert editing["availability_state"] == "paused"
+    assert editing["configured_candidate_instance_ids"] == ["openai-wp-ai-image-test"]
+    assert profiles["wp-ai.image-generation"]["availability_state"] == "active"
+
+
+def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Preserve the underlying contract and fake-provider regression for unpause.
+    monkeypatch.setattr(
+        availability, "PAUSED_RUNTIME_FEATURES",
+        availability.PAUSED_RUNTIME_FEATURES - {"wordpress_image_editing"},
+    )
     database_url, client, provider = _build_client(tmp_path)
     _seed_alt_text_artifact(tmp_path, database_url)
     with get_session(database_url) as session:
@@ -6413,3 +6577,112 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(tmp_
     assert replay.status_code == 200
     assert replay.json()["data"]["run_id"] == data["run_id"]
     assert len(provider.requests) == 1
+
+
+@pytest.mark.parametrize("remove_whole_supplier", [False, True])
+def test_admin_supplier_save_confirms_before_interrupting_active_usage(
+    tmp_path: Path, remove_whole_supplier: bool,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    short = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    with get_session(database_url) as session:
+        for binding in session.scalars(select(RoutingBinding)):
+            if binding.profile_id == short:
+                binding.candidate_instance_ids = [
+                    "openai-wp-ai-connector-test", "openai-wp-ai-connector-fallback-test",
+                ]
+            elif binding.profile_id == "wp-ai.image-editing":
+                binding.candidate_instance_ids = ["openai-wp-ai-image-test"]
+            else:
+                binding.candidate_instance_ids = []
+        connection = session.get(ProviderConnection, "openai")
+        assert connection is not None
+        payload = {
+            "provider_id": "openai", "kind": "openai_compatible",
+            "base_url": connection.base_url, "enabled": True,
+            "config": {"model_ids": ["gpt-wp-ai-connector-test"]},
+        }
+        session.commit()
+
+    def save(body: dict[str, Any], key: str):
+        return client.patch(
+            "/internal/service/admin/provider-connections/openai",
+            headers=build_internal_headers(idempotency_key=key), json=body,
+        )
+
+    # Merely removing a redundant candidate does not block saving.
+    partial = save(payload, "safe-remove-fallback")
+    assert partial.status_code == 200, partial.text
+    interrupted = {**payload, **({"enabled": False} if remove_whole_supplier
+                                else {"config": {"model_ids": []}})}
+    for ids in ([], ["wp-ai.editorial"]):
+        rejected = save(
+            {**interrupted, "confirm_interrupted_profile_ids": ids}, f"reject-{len(ids)}",
+        )
+        assert rejected.status_code == 409, rejected.text
+        assert rejected.json()["error_code"] == "provider_connection.last_runtime_candidate"
+        assert rejected.json()["data"]["interrupted_profile_ids"] == [short]
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "openai")
+        assert connection and connection.enabled and connection.config_json["model_ids"]
+    acknowledged = save(
+        {**interrupted, "confirm_interrupted_profile_ids": [short]}, "confirmed-interruption",
+    )
+    assert acknowledged.status_code == 200, acknowledged.text
+    assert not provider.requests
+
+
+@pytest.mark.parametrize("same_second", [False, True])
+def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
+    tmp_path: Path, same_second: bool,
+) -> None:
+    database_url, client, _ = _build_client(tmp_path)
+    short = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    editorial = WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
+    now = datetime.now(UTC)
+    saved = (now - timedelta(days=1)).replace(microsecond=0)
+    with get_session(database_url) as session:
+        for profile_id in (short, editorial):
+            binding = session.get(RoutingBinding, profile_id)
+            assert binding is not None
+            binding.updated_at = saved
+            binding.candidate_instance_ids = [
+                "openai-wp-ai-connector-test", "openai-wp-ai-connector-fallback-test",
+            ]
+        for run_id, profile, started_at, status in (
+            ("old-binding", short, saved - timedelta(minutes=1), "succeeded"),
+            ("use-fallback", short, saved if same_second else now - timedelta(hours=2), "succeeded"),
+            ("still-running", short, now - timedelta(hours=1), "running"),
+            ("another-route", "text.ai", now - timedelta(minutes=1), "succeeded"),
+        ):
+            session.add(RunRecord(
+                run_id=run_id, site_id="site_alpha", ability_name="text-evidence-test",
+                profile_id=profile, channel="test", execution_kind="text", status=status,
+                trace_id=run_id,
+                # SQLite's server clock stores whole seconds without a fractional suffix.
+                started_at=func.datetime(started_at.isoformat())
+                if same_second and run_id == "use-fallback" else started_at,
+                finished_at=started_at + timedelta(minutes=2) if status != "running" else None,
+                selected_model_id="planned-but-not-proof",
+                selected_instance_id="openai-wp-ai-connector-test",
+                input_json={"test_marker": "not-for-admin-projection"},
+            ))
+        session.flush()
+        session.add(ProviderCallRecord(
+            run_id="use-fallback", provider_id="openai",
+            model_id="gpt-wp-ai-connector-fallback-test",
+            instance_id="openai-wp-ai-connector-fallback-test", region="global", latency_ms=12,
+        ))
+        session.commit()
+    response = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+    )
+    assert response.status_code == 200, response.text
+    profiles = {item["profile_id"]: item for item in response.json()["data"]["profiles"]}
+    assert profiles[editorial]["latest_run"] is None
+    evidence = profiles[short]["latest_run"]
+    assert evidence["run_id"] == "use-fallback"
+    assert evidence["status"] == "succeeded"
+    assert evidence["model_id"] == "gpt-wp-ai-connector-fallback-test"
+    assert evidence["fallback_used"] is True
+    assert "not-for-admin-projection" not in response.text

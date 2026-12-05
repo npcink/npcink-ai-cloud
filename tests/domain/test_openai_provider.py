@@ -848,6 +848,21 @@ def test_gpt61_sol_default_does_not_change_other_models(model_id: str) -> None:
     assert payload["reasoning_effort"] == "none"
 
 
+@pytest.mark.parametrize("model_id", ["gpt-6.1-sol", "gpt-6.2-sol"])
+def test_sol_chat_does_not_send_reasoning_without_an_explicit_choice(model_id: str) -> None:
+    def assert_outbound(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        assert body["model"] == model_id
+        assert not {"reasoning_effort", "reasoning", "thinking"} & body.keys()
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(assert_outbound))
+    adapter.execute(_build_request(
+        execution_kind="text", endpoint_variant="chat_completions", model_id=model_id,
+        input_payload={"messages": [{"role": "user", "content": "Answer"}]},
+    ))
+
+
 def test_openai_adapter_rejects_unknown_default_reasoning_effort() -> None:
     with pytest.raises(ValueError, match="default_reasoning_effort"):
         OpenAIProviderAdapter(default_reasoning_effort="disabled")

@@ -18,6 +18,7 @@ product work or override the current Phase 1 expansion freeze.
 
 | 现在要做什么 | 从这里开始 |
 | --- | --- |
+| 回查模型为什么不可选、如何处理，以及真实标题试跑验证了什么 | [模型供应商与运行配置收尾 — 2026-12-05](history/engineering/2026/runtime-profile-visibility-closeout-2026-12-05.md)：状态和证据分层、SQLite 回归、常用模型未验范围 |
 | 回查 12 月 3 日 Admin、模型接入、审计与 Portal 四批交付 | [四批交付收尾索引（2026-12-03）](history/engineering/2026/four-pr-closeout-2026-12-03.md)：合并与验收回执、延后项、接续条件及保留的历史分支 |
 | 评估 Python 3.15.2 生产镜像候选与安全收口 | [Python 3.15.2 Alpine 镜像候选 — 2026-11-23](history/engineering/2026/python-3-15-2-image-candidate-2026-11-23.md) — 精确 digest、候选改动、未完成构建/扫描与后续门禁；不代表合并、M4 accepted 或生产授权 |
 | 修复 Cloud 成功但调用方没保存回执、重启后卡住的问题 | [跨系统回执与中断恢复要求](historical-issue-closure-and-release-evidence-standard-v1.md#15-cross-system-receipts-and-interrupted-callers) — 接受后保存失败/进程退出、真实 DB/cache、延迟 sender、恢复后推进及证据分层；Site Knowledge 实现见[运行时契约](site-knowledge-runtime-contract-v1.md#dispatch-receipt-recovery-2026-11-16-candidate) |

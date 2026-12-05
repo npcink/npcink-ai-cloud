@@ -12,7 +12,7 @@ from app.adapters.providers.registry import (
 )
 from app.core.config import Settings
 from app.core.db import get_session
-from app.core.models import ProviderConnection
+from app.core.models import CatalogInstance, CatalogModel, ProviderConnection
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +26,22 @@ class ProviderModelAllowlist:
         if provider_models is not None:
             return model_id in provider_models
         return provider_id in self.fallback_execution_provider_ids
+
+
+def hosted_candidate_catalog_block(
+    instance: CatalogInstance | None, model: CatalogModel | None,
+    allowlist: ProviderModelAllowlist,
+) -> str:
+    """Catalog eligibility, not paid capability or real-use verification."""
+    if instance is None or model is None:
+        return "not_in_runtime_catalog"
+    if not allowlist.allows(provider_id=instance.provider_id, model_id=instance.model_id):
+        return "not_enabled_for_execution"
+    if model.status != "available" or model.is_deprecated:
+        return "catalog_unavailable"
+    if instance.health_status == "unhealthy":
+        return "unhealthy"
+    return ""
 
 
 def build_provider_model_allowlist(

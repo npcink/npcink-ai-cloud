@@ -5,6 +5,8 @@ from datetime import UTC, datetime, timedelta
 
 from app.core.models import ProviderCallRecord
 
+NO_RECENT_PROVIDER_CALLS_REASON = "no recent provider calls observed"
+
 QUALITY_FAILURE_CODES = frozenset(
     {
         "provider.output_quality_rejected",
@@ -41,7 +43,7 @@ def assess_instance_health(
         return HealthAssessment(
             status="healthy",
             score=1.0,
-            reason="no recent provider calls observed",
+            reason=NO_RECENT_PROVIDER_CALLS_REASON,
             calls_total=0,
             success_rate=1.0,
             timeout_rate=0.0,

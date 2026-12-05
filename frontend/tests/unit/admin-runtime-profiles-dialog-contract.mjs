@@ -149,8 +149,8 @@ for (const requiredProfileGuard of [
   /if \(!profileId\)[\s\S]*throw new TypeError\('Hosted runtime profile requires a non-empty profile_id\.'/,
   /!Array\.isArray\(item\.tasks\) \|\| !Array\.isArray\(item\.candidate_instance_ids\)[\s\S]*throw new TypeError\(`Hosted runtime profile \$\{profileId\} requires tasks and candidate_instance_ids arrays\./,
   /item\.tasks\.some[\s\S]*requires non-empty string task identifiers/,
-  /item\.candidate_instance_ids\.some[\s\S]*requires non-empty string candidate instance identifiers/,
-  /item\.candidate_instance_ids\.length > 2[\s\S]*supports at most two candidate instance identifiers/,
+  /const validIds[\s\S]*ids\.length <= 2[\s\S]*typeof id === 'string' && id\.trim\(\)/,
+  /!validIds\(configuredIds\) \|\| !validIds\(item\.candidate_instance_ids\)/,
   /!SUPPORTED_EXECUTION_KINDS\.has\(executionKind\)[\s\S]*unsupported execution_kind/,
   /if \(profileIds\.has\(profile\.profile_id\)\)[\s\S]*throw new TypeError\(`Hosted runtime profile_id is duplicated:/,
 ]) {
@@ -187,7 +187,7 @@ for (const silentFallback of [
 
 assert.match(
   pageSource,
-  /function instanceLabel[\s\S]*provider_display_name \|\| instance\.provider_id[\s\S]*instance\.upstream_model_id[\s\S]*Primary model[\s\S]*instanceLabel\(instancesById\.get/,
+  /function instanceLabel[\s\S]*provider_display_name \|\| instance\.provider_id[\s\S]*instance\.upstream_model_id[\s\S]*function configuredModel[\s\S]*instanceLabel\(instance\)[\s\S]*runtime-profile-selected-notes[\s\S]*configuredModel\(editingProfile, index, true\)/,
   'selected candidate summaries must preserve the supplier and model route label'
 );
 
@@ -212,15 +212,17 @@ assert.match(
 
 assert.match(
   pageSource,
-  /<th className="px-3 py-2">\{copy\('primary_model', 'Primary model'\)\}<\/th><th className="px-3 py-2">\{copy\('fallback_model', 'Fallback model'\)\}<\/th>[\s\S]*const fallback = instancesById\.get\(profile\.candidate_instance_ids\[1\] \|\| ''\)[\s\S]*<td className="break-words px-3 py-3 align-top">\{instanceLabel\(fallback\)\}<\/td>/,
+  /<th className="px-3 py-2">\{copy\('primary_model', 'Primary model'\)\}<\/th><th className="px-3 py-2">\{copy\('fallback_model', 'Fallback model'\)\}<\/th>[\s\S]*<td className="break-words px-3 py-3 align-top">\{profile\.candidate_instance_ids\[1\] \? configuredModel\(profile, 1\) : instanceLabel\(undefined\)\}<\/td>/,
   'the runtime profile directory must expose the configured fallback model as its own column'
 );
 
 assert.match(
   pageSource,
-  /<AdminWorkbenchDialog[\s\S]*<AdminConfigurationTable[\s\S]*data-ui="runtime-profile-model-toolbar"[\s\S]*data-ui="runtime-profile-candidate-table"[\s\S]*type="radio"[\s\S]*name=\{`runtime-primary-[\s\S]*type="radio"[\s\S]*name=\{`runtime-fallback-/,
-  'the shared workbench must use configuration and candidate tables with primary and fallback radio columns'
+  /<AdminWorkbenchDialog[\s\S]*data-ui="runtime-profile-model-toolbar"[\s\S]*clearCandidate\(editingProfile\.profile_id, 0\)[\s\S]*clearCandidate\(editingProfile\.profile_id, 1\)[\s\S]*data-ui="runtime-profile-candidate-table"[\s\S]*type="radio"[\s\S]*name=\{`runtime-primary-[\s\S]*type="radio"[\s\S]*name=\{`runtime-fallback-/,
+  'the candidate workbench must keep draft clear actions in the toolbar and primary and fallback radio columns'
 );
+assert.doesNotMatch(pageSource, /rowId="runtime-(primary|fallback)-model"|<details data-ui="runtime-profile-excluded-models"/,
+  'the candidate editor must not duplicate the selection table or show a default exclusion inventory');
 
 assert.match(
   pageSource,
@@ -242,7 +244,7 @@ assert.doesNotMatch(
 
 assert.match(
   pageSource,
-  /contentMode=\{profileAdvancedOpen \? 'scroll' : 'contained'\}[\s\S]*section className="flex min-h-0 flex-1 flex-col gap-2\.5 pt-1"[\s\S]*runtime-profile-model-toolbar" className="flex items-center gap-3"[\s\S]*flex min-w-0 flex-1 items-baseline gap-2[\s\S]*flex shrink-0 items-center gap-2[\s\S]*select[\s\S]*className="input w-40"[\s\S]*aria-label=\{copy\('provider_filter'[\s\S]*input[\s\S]*className="input w-64"[\s\S]*aria-label=\{copy\('model_search'[\s\S]*runtime-profile-candidate-table" className="min-h-0 flex-1 overflow-auto overscroll-contain \[scrollbar-gutter:stable\]"[\s\S]*min-w-\[760px\] table-auto[\s\S]*w-\[18%\][\s\S]*w-\[36%\][\s\S]*w-\[14%\][\s\S]*w-\[10%\][\s\S]*w-\[10%\][\s\S]*w-\[12%\][\s\S]*whitespace-nowrap/,
+  /contentMode=\{profileAdvancedOpen \? 'scroll' : 'contained'\}[\s\S]*section className="flex min-h-0 flex-1 flex-col gap-2\.5 pt-1"[\s\S]*runtime-profile-model-toolbar" className="flex shrink-0 flex-wrap[\s\S]*select[\s\S]*className="input w-40"[\s\S]*aria-label=\{copy\('provider_filter'[\s\S]*input[\s\S]*className="input w-64"[\s\S]*aria-label=\{copy\('model_search'[\s\S]*runtime-profile-candidate-table" className="min-h-0 flex-1 overflow-auto overscroll-contain \[scrollbar-gutter:stable\]"[\s\S]*min-w-\[760px\] table-auto[\s\S]*w-\[18%\][\s\S]*w-\[36%\][\s\S]*w-\[14%\][\s\S]*w-\[10%\][\s\S]*w-\[10%\][\s\S]*w-\[12%\][\s\S]*whitespace-nowrap/,
   'candidate context and self-labelled compact controls must share one balanced toolbar above the workbench sole vertical scroll region'
 );
 

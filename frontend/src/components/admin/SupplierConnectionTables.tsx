@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { Fragment, type ReactNode } from 'react';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminActionMenu, type AdminActionMenuItem } from '@/components/admin/AdminActionMenu';
@@ -80,6 +81,7 @@ function ConnectionIssue({ connection, translate }: { connection: SupplierConnec
     image_output_hosts_missing: translate('provider_issue_image_output_hosts_missing', 'Image download hosts are missing'),
   };
   const attentionMessages = (connection.attention_reasons || [])
+    .filter((reason) => !connection.catalog_handoff || !['last_test_failed', 'verification_not_observed'].includes(reason))
     .map((reason) => attentionLabels[reason])
     .filter(Boolean);
   if (!connection.enabled || (connection.configured && !attentionMessages.length)) return null;
@@ -257,6 +259,9 @@ export function ModelSupplierTable({
             {connections.map((connection) => {
               const testResult = testResults[connection.connection_id];
               const modelCount = connection.model_ids?.length || 0;
+              const handoff = connection.catalog_handoff;
+              const handoffCount = handoff && translate('catalog_handoff_count', '{{count}} can be configured', { count: String(handoff.configurable_model_count) });
+              const catalogNeedsSync = handoff?.state === 'failed' || handoff?.state === 'pending';
               const isSelected = connection.connection_id === selectedConnectionId;
               const isTesting = asyncOperationRunning(testingConnection, connection.connection_id);
               const isApprovingImageHost = asyncOperationRunning(approvingImageHost, connection.connection_id);
@@ -307,12 +312,14 @@ export function ModelSupplierTable({
                         status={statusTone(connection.status)}
                         className={connection.status === 'ready' ? QUIET_STATUS_BADGE_CLASS : undefined}
                       />
+                      {catalogNeedsSync ? <span data-ui="supplier-catalog-handoff" className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{handoff.state === 'failed' ? translate('catalog_handoff_failed', 'Catalog sync failed') : translate('catalog_handoff_pending', 'Catalog sync pending')}</span> : null}
                       <ConnectionIssue connection={connection} translate={translate} />
                     </td>
                     <td className="px-3 py-3 align-top">
                       <span className="font-semibold text-slate-800 dark:text-slate-200">
                         {translate('model_catalog_enabled_count_short', '{{count}} models', { count: String(modelCount) })}
                       </span>
+                      {handoff && (handoff.state === 'synced' || catalogNeedsSync) ? <span className="mt-1 block text-xs text-slate-500" data-ui="supplier-configurable-count">{handoff.configurable_model_count ? <Link className="font-medium text-blue-700 underline dark:text-blue-300" href={`/admin/runtime-profiles?${new URLSearchParams({ provider: connection.provider_id })}`}>{handoffCount}</Link> : handoffCount}</span> : null}
                     </td>
                     <td className="px-4 py-3 align-top">
                       <div className="flex flex-wrap items-start justify-end gap-2">
@@ -327,7 +334,7 @@ export function ModelSupplierTable({
                         >
                           {translate('action_configure', 'Configure')}
                         </button>
-                        {connection.managed_by === 'cloud_provider_connections' && Boolean(connection.last_error_code || connection.verification_status === 'failed' || testResult?.ok === false) ? (
+                        {connection.managed_by === 'cloud_provider_connections' && (catalogNeedsSync || Boolean(connection.last_error_code || connection.verification_status === 'failed' || testResult?.ok === false)) ? (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm shrink-0 whitespace-nowrap"
@@ -337,7 +344,7 @@ export function ModelSupplierTable({
                               onTest(connection.connection_id);
                             }}
                           >
-                            {isTesting ? translate('testing', 'Testing...') : translate('action_retry_test', 'Retry test')}
+                            {isTesting ? translate('testing', 'Testing...') : catalogNeedsSync ? translate('action_sync_supplier_catalog', 'Sync catalog') : translate('action_retry_test', 'Retry test')}
                           </button>
                         ) : null}
                         <SupplierMoreActions

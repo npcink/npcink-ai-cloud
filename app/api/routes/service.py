@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
 from uuid import uuid4
@@ -9,12 +9,14 @@ from uuid import uuid4
 from fastapi import APIRouter, BackgroundTasks, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import literal, select
 from starlette.concurrency import run_in_threadpool
 
 from app.adapters.notifications.base import PortalEmailDeliveryError
 from app.adapters.notifications.smtp import build_portal_email_sender
 from app.adapters.providers.registry import resolve_live_provider_adapters
 from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.stats_repository import StatsRepository
 from app.api.auth import authorize_internal_request, get_cloud_services
 from app.api.envelope import build_envelope
 from app.api.routes.admin_model_tests import router as admin_model_tests_router
@@ -28,7 +30,13 @@ from app.api.routes.customer_notifications_admin import (
 from app.api.routes.site_compliance_admin import router as site_compliance_admin_router
 from app.core.db import get_session
 from app.core.logging import get_logger
-from app.core.models import CatalogInstance, CatalogModel, ProviderConnection, RunRecord
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    ProviderCallRecord,
+    ProviderConnection,
+    RunRecord,
+)
 from app.core.security import extract_trace_id
 from app.domain.advisor.availability import OPERATIONS_ADVISOR_PAUSED
 from app.domain.advisor.service import InternalAIAdvisorService
@@ -46,6 +54,7 @@ from app.domain.audio_generation.workbench import (
 from app.domain.catalog.service import CatalogService
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
+from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID, TEXT_AI_PROFILE_ID
 from app.domain.image_sources.metrics import ImageSourceMetricsService
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
@@ -74,6 +83,7 @@ from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.service import ObservabilityService
 from app.domain.provider_connections.model_allowlist import (
     build_provider_model_allowlist,
+    hosted_candidate_catalog_block,
 )
 from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
@@ -106,6 +116,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     wordpress_ai_profile_supports_endpoint,
@@ -717,6 +728,7 @@ class ProviderConnectionPayload(BaseModel):
     credential: str | None = None
     secret: str | None = None
     secretless: bool | None = None
+    confirm_interrupted_profile_ids: list[str] = Field(default_factory=list, max_length=8)
 
 
 class ProviderConnectionDeletePayload(BaseModel):
@@ -1210,6 +1222,10 @@ def _provider_connection_audit_payload(
             "secret_provided": bool(str(raw.get("secret") or "").strip()),
             "config_present": bool(raw.get("config")),
             "metadata_present": bool(raw.get("metadata")),
+            "confirmed_interrupted_profile_ids": [
+                profile_id for profile_id in raw.get("confirm_interrupted_profile_ids", [])
+                if profile_id in WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID
+            ],
         }
     if result:
         payload["result"] = _provider_connection_result_summary(result)
@@ -1463,6 +1479,20 @@ def _hosted_runtime_instance_is_routing_eligible(
     )
 
 
+def _hosted_runtime_model_diagnostic(
+    *, instance_id: str, provider_id: str, model_id: str, reason: str,
+    providers_by_id: dict[str, Any],
+) -> dict[str, str]:
+    provider = providers_by_id.get(provider_id)
+    return {
+        "instance_id": instance_id,
+        "provider_id": provider_id,
+        "provider_display_name": str(provider.display_name) if provider else provider_id,
+        "model_id": model_id,
+        "reason": reason,
+    }
+
+
 def _build_hosted_runtime_profile_projection(
     database_url: str,
     *,
@@ -1481,9 +1511,10 @@ def _build_hosted_runtime_profile_projection(
         instances = repository.list_instances_for_provider()
         models = repository.list_models_by_ids([instance.model_id for instance in instances])
         models_by_id = {model.model_id: model for model in models}
-        providers = repository.list_providers_by_ids(
-            [instance.provider_id for instance in instances]
-        )
+        providers = repository.list_providers_by_ids(list({
+            *[instance.provider_id for instance in instances],
+            *provider_model_allowlist.allowed_model_ids_by_provider.keys(),
+        }))
         providers_by_id = {provider.provider_id: provider for provider in providers}
         instances_by_id = {instance.instance_id: instance for instance in instances}
         capability_evidence_by_capability = {
@@ -1499,16 +1530,30 @@ def _build_hosted_runtime_profile_projection(
             "image_generation": [],
             "audio_generation": [],
         }
+        unavailable_models: list[dict[str, str]] = []
+        blocks_by_id: dict[str, dict[str, str]] = {}
+        synced_model_keys = {(item.provider_id, item.model_id) for item in instances}
+        for provider_id, enabled_ids in sorted(
+            provider_model_allowlist.allowed_model_ids_by_provider.items()
+        ):
+            for model_id in sorted(enabled_ids):
+                if (provider_id, model_id) not in synced_model_keys:
+                    unavailable_models.append(_hosted_runtime_model_diagnostic(
+                        instance_id="", provider_id=provider_id, model_id=model_id,
+                        reason="not_in_runtime_catalog", providers_by_id=providers_by_id,
+                    ))
         for instance in instances:
             model = models_by_id.get(instance.model_id)
-            if not _hosted_runtime_instance_is_routing_eligible(instance, model):
+            reason = hosted_candidate_catalog_block(instance, model, provider_model_allowlist)
+            if reason:
+                block = _hosted_runtime_model_diagnostic(
+                    instance_id=instance.instance_id, provider_id=instance.provider_id,
+                    model_id=instance.model_id, reason=reason, providers_by_id=providers_by_id,
+                )
+                unavailable_models.append(block)
+                blocks_by_id[instance.instance_id] = block
                 continue
             assert model is not None
-            if not provider_model_allowlist.allows(
-                provider_id=instance.provider_id,
-                model_id=instance.model_id,
-            ):
-                continue
             if model.feature not in available_instances_by_kind:
                 continue
             projected_instance = (
@@ -1559,6 +1604,22 @@ def _build_hosted_runtime_profile_projection(
                     projected_instance["image_host_repair"] = repair
             available_instances_by_kind[model.feature].append(projected_instance)
 
+        # The execution health score deliberately treats no samples as eligible.
+        # Surface that evidence separately without changing routing or release readiness.
+        text_capable_instances = [
+            *available_instances_by_kind["text"], *available_instances_by_kind["vision"],
+        ]
+        unobserved_ids = {
+            snapshot.instance_id
+            for snapshot in StatsRepository(session).list_latest_health_snapshots(
+                [item["instance_id"] for item in text_capable_instances]
+            )
+            if snapshot.reason == NO_RECENT_PROVIDER_CALLS_REASON
+        }
+        for item in text_capable_instances:
+            if item["instance_id"] in unobserved_ids:
+                item["health_observation"] = "no_recent_calls"
+
         profiles: list[dict[str, Any]] = []
         for spec in WP_AI_CONNECTOR_PROFILE_SPECS:
             profile = repository.get_routing_profile(spec.profile_id)
@@ -1573,25 +1634,70 @@ def _build_hosted_runtime_profile_projection(
             candidate_instance_ids = (
                 list(binding.candidate_instance_ids or [])[:2] if binding is not None else []
             )
-            effective_candidate_instance_ids = []
+            effective_candidate_instance_ids: list[str] = []
+            blocked_candidates: list[dict[str, str]] = []
             for instance_id in candidate_instance_ids:
-                if instance_id not in instances_by_id:
+                saved_instance = instances_by_id.get(instance_id)
+                saved_block = blocks_by_id.get(instance_id)
+                if saved_block is not None:
+                    blocked_candidates.append(saved_block)
                     continue
-                instance = instances_by_id[instance_id]
-                model = models_by_id.get(instance.model_id)
-                if not wordpress_ai_profile_supports_endpoint(
-                    spec.profile_id, instance.endpoint_variant
+                reason = ""
+                if saved_instance is None:
+                    reason = "not_in_runtime_catalog"
+                elif not wordpress_ai_profile_supports_endpoint(
+                    spec.profile_id, saved_instance.endpoint_variant
+                ) or not model_supports_execution_kind(
+                    models_by_id[saved_instance.model_id].feature, spec.execution_kind
                 ):
-                    continue
-                if not _hosted_runtime_instance_is_routing_eligible(instance, model):
-                    continue
-                if not provider_model_allowlist.allows(
-                    provider_id=instance.provider_id,
-                    model_id=instance.model_id,
-                ):
+                    reason = "incompatible_use"
+                if reason:
+                    blocked_candidates.append(_hosted_runtime_model_diagnostic(
+                        instance_id=instance_id,
+                        provider_id=saved_instance.provider_id if saved_instance else "",
+                        model_id=saved_instance.model_id if saved_instance else "", reason=reason,
+                        providers_by_id=providers_by_id,
+                    ))
                     continue
                 effective_candidate_instance_ids.append(instance_id)
 
+            # Keep this exact profile and saved binding separate from provider-wide
+            # health, admin probes, and runs from older configurations.
+            latest_run = None
+            if binding is not None and candidate_instance_ids:
+                started_since_binding = RunRecord.started_at >= binding.updated_at
+                if session.get_bind().dialect.name == "sqlite" and not binding.updated_at.microsecond:
+                    # SQLite's server default omits fractional seconds; an ORM datetime bind
+                    # adds .000000 and would sort an equal whole-second run before the cutoff.
+                    started_since_binding = RunRecord.started_at >= literal(
+                        binding.updated_at.isoformat(sep=" ", timespec="seconds"),
+                    )
+                run = session.execute(select(
+                    RunRecord.run_id, RunRecord.site_id, RunRecord.status, RunRecord.finished_at,
+                ).where(
+                    RunRecord.profile_id == spec.profile_id,
+                    started_since_binding,
+                    RunRecord.started_at >= evidence_now - timedelta(days=14),
+                    RunRecord.finished_at.is_not(None),
+                    RunRecord.status.in_(("succeeded", "failed", "canceled")),
+                ).order_by(RunRecord.finished_at.desc(), RunRecord.run_id.desc()).limit(1)
+                ).one_or_none()
+                if run:
+                    # A planned or early-failed run can have a selected model without
+                    # making any supplier request. Only call evidence proves a model ran.
+                    call = session.execute(select(
+                        ProviderCallRecord.model_id, ProviderCallRecord.instance_id,
+                        ProviderCallRecord.fallback_used,
+                    ).where(ProviderCallRecord.run_id == run.run_id)
+                        .order_by(ProviderCallRecord.id.desc()).limit(1)).one_or_none()
+                    latest_run = {
+                        "run_id": run.run_id, "site_id": run.site_id, "status": run.status,
+                        "finished_at": run.finished_at.isoformat(),
+                        "model_id": call.model_id if call else None,
+                        "fallback_used": bool(call and (
+                            call.fallback_used or call.instance_id in candidate_instance_ids[1:]
+                        )),
+                    }
             profiles.append(
                 {
                     "platform_kind": "wordpress",
@@ -1612,6 +1718,9 @@ def _build_hosted_runtime_profile_projection(
                         profile.execution_kind if profile is not None else spec.execution_kind
                     ),
                     "candidate_instance_ids": effective_candidate_instance_ids,
+                    "configured_candidate_instance_ids": candidate_instance_ids,
+                    "blocked_candidates": blocked_candidates,
+                    "latest_run": latest_run,
                     "timeout_ms": int(policy.get("timeout_ms") or spec.timeout_ms),
                     "max_timeout_ms": spec.max_timeout_ms,
                     "allow_fallback": bool(policy.get("allow_fallback", spec.allow_fallback)),
@@ -1682,6 +1791,7 @@ def _build_hosted_runtime_profile_projection(
         "connector_id": "wordpress_ai_connector",
         "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
         "available_instances": available_instances_by_kind,
+        "unavailable_models": unavailable_models,
         "profiles": profiles,
         "read_only_profiles": read_only_profiles,
         "boundary": {
@@ -1743,12 +1853,27 @@ def _validate_hosted_runtime_profile_payload(
                     f"{WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id].max_timeout_ms}"
                 )
 
+            # A text PATCH may retain an existing slot after eligibility changes.
+            # New/moved slots, full replacements, and media capability gates stay strict.
+            spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
+            preserved_text_ids: set[str] = set()
+            if not require_complete and spec.execution_kind == "text":
+                binding = repository.get_routing_binding(profile_id)
+                saved_ids = list(binding.candidate_instance_ids or []) if binding else []
+                preserved_text_ids = {
+                    instance_id
+                    for instance_id, saved_id in zip(
+                        candidate_instance_ids, saved_ids, strict=False
+                    )
+                    if instance_id == saved_id
+                }
+
             instances = repository.list_instances_by_ids(candidate_instance_ids)
             instances_by_id = {instance.instance_id: instance for instance in instances}
             missing = [
                 instance_id
                 for instance_id in candidate_instance_ids
-                if instance_id not in instances_by_id
+                if instance_id not in instances_by_id and instance_id not in preserved_text_ids
             ]
             if missing:
                 return [], f"profile {profile_id} references unknown instance: {missing[0]}"
@@ -1756,10 +1881,11 @@ def _validate_hosted_runtime_profile_payload(
             models = repository.list_models_by_ids([instance.model_id for instance in instances])
             models_by_id = {model.model_id: model for model in models}
             for instance in instances:
+                if instance.instance_id in preserved_text_ids:
+                    continue
                 model = models_by_id.get(instance.model_id)
                 if model is None:
                     return [], f"profile {profile_id} references an instance without a model"
-                spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
                 if not wordpress_ai_profile_supports_endpoint(
                     profile_id, instance.endpoint_variant
                 ):
@@ -6268,6 +6394,16 @@ async def probe_admin_hosted_runtime_capability(
                     error_code="runtime_profiles.instance_not_found",
                     message="The selected runtime instance was not found.",
                     revision="m6",
+                ),
+            )
+        if instance.endpoint_variant == "image_edits" and paused_runtime_feature(
+            ability_name="", profile_id=WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+        ):
+            return JSONResponse(
+                status_code=409,
+                content=build_envelope(
+                    status="error", error_code="runtime.feature_paused",
+                    message="WordPress image editing is temporarily paused.", revision="m6",
                 ),
             )
         model = session.get(CatalogModel, instance.model_id)
