@@ -39,7 +39,8 @@
 
 - 插件观测独立修复（[PR #1475](https://github.com/npcink/npcink-ai-cloud/pull/1475)）：时间控件先写浏览器历史，插件/站点筛选不能以尚未刷新的 React 查询快照为合并基准。默认时间控件和请求均使用 24 小时。PC 专项 8/8；M4 候选只读浏览器用实际请求验证默认 24 小时和「72 小时 + 插件 + 站点」均为 HTTP 200。详见[运行观测操作规范](../../../runtime-observation-workbench-operator-guidelines-v1.md)。
 - 合跑首次仍为 269/270，但原插件观测用例已通过；新失败是运行配置媒体识别表单用例抢在弹窗初始焦点前编辑，随后关闭按钮获焦触发失焦校验。未修改 `master` 重复 8 次出现 3 次同类失败。用例先断言弹窗初始焦点，再执行原表单断言，未改产品行为或截图基线；定向复跑 10/10。
-- 两项修复合跑的 macOS Admin 注册视觉矩阵为 270/270，不需要重新生成截图。插件观测 PR 的首次前端 CI 另发现导航静态契约限定控件不得传参；修正为显式断言 24 小时后，完整前端契约本地通过。前端结构、PC 行为、截图基线和必需 CI 分别记账。
+- 两项修复合跑的 macOS Admin 注册视觉矩阵为 270/270，不需要重新生成截图。插件观测 PR 的首次前端 CI 另发现导航静态契约限定控件不得传参；修正为显式断言 24 小时后，完整前端契约本地通过，PR `f3bbc166` 的 `frontend` 检查也通过。前端结构、PC 行为、截图基线和必需 CI 分别记账。
+- PR #1475 的必需后端契约仍未通过：[容器镜像权威记录](../../../../deploy/image-lock/authoritative-not-affected.json)的三个 `recheck_after` 均为 2026-12-04。CI 的容器供应链契约报有效期失效；当前干净 `origin/master` (`65ecbf2a`) 的 `test_production_image_lock_matches_every_dockerfile_and_deploy_compose` 独立复现。按[合并通道手册](../../../merge-lane-operations-runbook-v1.md#cve-recheck-window-renewal-weekly-cadence)独立复核，未改供应链政策、未合并或晋升 M4。过期是合并门禁事实，不是已确认的生产漏洞或事故。
 
 ## 接续与退休条件
 
