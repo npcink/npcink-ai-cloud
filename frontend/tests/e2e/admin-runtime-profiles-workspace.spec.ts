@@ -1449,6 +1449,8 @@ test('policy recovery only reads, retains its draft, and validates each required
   await page.goto('/admin/runtime-profiles');
   await page.locator('[data-ui="media-recognition-policy"]').getByRole('button', { name: /^Configure$|^配置$/ }).click();
   const section = page.getByRole('dialog', { name: /Site media recognition|站内媒体识别/ });
+  // Wait for the dialog's initial focus before asserting validation during editing.
+  await expect(section.locator('[data-ui="admin-workbench-close"]')).toBeFocused();
   const start = section.getByLabel(/Window start|开始时间/);
   const end = section.getByLabel(/Window end|结束时间/);
   const save = section.getByRole('button', { name: /Save recognition policy|保存识别策略/ });
