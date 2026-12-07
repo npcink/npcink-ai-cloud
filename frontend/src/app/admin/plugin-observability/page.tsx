@@ -605,7 +605,6 @@ function AdminPluginObservabilityContent() {
       } catch (err) {
         const message = resolveUiErrorMessage(err, t('error.failed_load'));
         setError(message);
-        toast.error(message, t('common.error'));
       } finally {
         setAttentionActionKey('');
       }

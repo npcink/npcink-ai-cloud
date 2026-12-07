@@ -279,14 +279,6 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
   const siteCountValue = siteCollectionUnavailable ? t('common.unknown', {}, 'Unknown') : siteIssues.length
     ? t('admin.subscription_detail.site_count_partial', { valid: String(normalized.relatedSites.length), count: String(siteIssues.length) }, `${normalized.relatedSites.length} valid · ${siteIssues.length} unavailable`)
     : formatInteger(normalized.relatedSites.length);
-  const relatedSiteCountLabel = siteIssues.length ? siteCountValue :
-    normalized.relatedSites.length > 0
-      ? t(
-          'admin.subscription_detail.covered_sites_count',
-          { count: String(normalized.relatedSites.length) },
-          `${normalized.relatedSites.length} covered sites`
-        )
-      : t('common.not_found', {}, 'Not found');
 
   const handleBillingSnapshotRefresh = async () => {
     if (!canJudge || isSnapshotRefreshSaving || snapshotAwaitingRead) return;
@@ -463,10 +455,6 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
                   </span>
                 </dd>
               </div>
-              <div className="py-2">
-                <dt className="text-xs font-semibold text-slate-500 dark:text-slate-400">{t('admin.subscription_detail.covered_sites_label', {}, 'Covered sites')}</dt>
-                <dd className="mt-1 text-sm font-medium tabular-nums text-slate-950 dark:text-white">{siteCountValue}</dd>
-              </div>
             </dl>
           </div>
         </section>
@@ -544,16 +532,13 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
       </BackofficeSectionPanel>
 
         <BackofficeSectionPanel className="h-full space-y-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-            <div>
-              <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-                {t('admin.subscription_detail.related_evidence_eyebrow', {}, 'Related evidence')}
-              </p>
-              <h2 className="admin-section-title mt-1 text-gray-950 dark:text-white">
-                {t('admin.subscription_detail.covered_sites_label', {}, 'Covered sites')}
-              </h2>
-            </div>
-            <BackofficeStatusBadge status="inactive" label={relatedSiteCountLabel} />
+          <div>
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+              {t('admin.subscription_detail.related_evidence_eyebrow', {}, 'Related evidence')}
+            </p>
+            <h2 className="admin-section-title mt-1 text-gray-950 dark:text-white">
+              {t('admin.subscription_detail.covered_sites_label', {}, 'Covered sites')}
+            </h2>
           </div>
           {siteIssues.length ? <div role="alert" data-ui="subscription-site-evidence" className="space-y-2 text-sm">
             <p>{siteCollectionUnavailable

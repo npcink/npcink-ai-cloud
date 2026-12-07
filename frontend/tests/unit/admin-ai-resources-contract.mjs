@@ -167,10 +167,16 @@ assert.match(i18nSource, /不能包含协议、路径、端口或通配符/);
 
 assert.doesNotMatch(toolbarSource, /action_add_model_supplier|onAddModelSupplier/);
 assert.match(toolbarSource, /data-ui="supplier-directory-toolbar"/);
-assert.match(toolbarSource, /sm:w-\[30rem\] xl:w-\[34rem\]/);
+assert.match(toolbarSource, /w-72 min-w-\[16rem\]/);
+assert.match(toolbarSource, /justify-start/);
+assert.doesNotMatch(toolbarSource, /justify-end/);
 assert.doesNotMatch(toolbarSource, /SupplierTypeFilter|supplierTypeFilter|action_add_capability_supplier/);
 assert.match(tablesSource, /export function ModelSupplierTable/);
 assert.match(tablesSource, /headerActions=\{toolbar\}/);
+assert.match(tablesSource, /headerPack="start"/);
+assert.match(tablesSource, /model_directory_title[\s\S]*connections\.length/);
+assert.doesNotMatch(tablesSource, /resultLabel=\{translate\('directory_result_count'/);
+assert.match(tableFrameSource, /headerPack\?: 'between' \| 'start'/);
 assert.match(tablesSource, /className="btn btn-secondary btn-sm shrink-0 whitespace-nowrap"/);
 assert.match(tablesSource, /connection\.verification_status === 'passed'/);
 assert.match(tablesSource, /connection\.attention_reasons/);
@@ -183,6 +189,8 @@ assert.match(actionMenuSource, /item\.tone === 'danger'[\s\S]*role="menuitem"/);
 assert.doesNotMatch(tablesSource, /TABLE_DELETE_BUTTON_CLASS/);
 assert.doesNotMatch(tablesSource, /CapabilitySupplierTable|capability-supplier-directory|CapabilityProviderCategory/);
 assert.match(tableFrameSource, /headerActions\?: ReactNode/);
+assert.doesNotMatch(pageSource, /overview_supplier_total/, 'the page header must not repeat the directory supplier total');
+
 
 for (const providerId of ['tavily', 'bocha', 'doubao_search', 'apify', 'zhihu', 'jina_reader', 'unsplash', 'pixabay', 'pexels']) {
   assert.match(externalServicesSource, new RegExp(`id: '${providerId}'`), `${providerId} must remain a fixed external-service option`);

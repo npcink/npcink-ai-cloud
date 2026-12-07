@@ -170,7 +170,7 @@ test('subscription risk queue persists server filters and inspector focus while 
   });
 
   await page.goto('/admin/subscriptions');
-  await expect(page.getByRole('heading', { name: /^Subscription operations$|^订阅运营$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^(Subscription operations|订阅运营) · 2$/i })).toBeVisible();
   const pageHeader = page.locator('[data-ui="backoffice-page-header"]');
   await expect(pageHeader).toBeVisible();
   await expect(pageHeader.getByRole('button', { name: /Refresh subscriptions|刷新订阅/i })).toHaveClass(/btn-secondary/);
@@ -181,13 +181,13 @@ test('subscription risk queue persists server filters and inspector focus while 
   await expect(workspaceTabs.locator('a[href="/admin/coverage"]')).not.toHaveAttribute('aria-current', 'page');
   await expect(page.getByRole('link', { name: /Back to service status|返回服务状态/i })).toHaveCount(0);
   await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(2);
-  await expect(page.locator('table')).toHaveCount(0);
+  await expect(page.locator('[data-ui="subscription-queue-table"] table')).toBeVisible();
   expect(requestCount).toBe(1);
   expect(requestedSorts).toEqual(['priority']);
   expect(requestedRisks).toEqual(['needs_action']);
   const summaryStrip = pageHeader.locator('[data-density="compact"]');
-  await expect(summaryStrip.getByText(/^Critical$|^严重风险$/i)).toBeVisible();
-  await expect(summaryStrip.getByText(/^Warning$|^警告$/i)).toBeVisible();
+  await expect(summaryStrip.getByText(/^(Critical|严重风险)(?: ?1)?$/i)).toBeVisible();
+  await expect(summaryStrip.getByText(/^(Warning|警告)(?: ?1)?$/i)).toBeVisible();
   const headerScreenshotPath = testInfo.outputPath('admin-subscriptions-unified-header-pc.png');
   await pageHeader.screenshot({ path: headerScreenshotPath });
   await testInfo.attach('admin-subscriptions-unified-header-pc', {
@@ -198,45 +198,47 @@ test('subscription risk queue persists server filters and inspector focus while 
   const queueItems = page.locator('[data-ui="subscription-queue-item"]');
   await expect(queueItems.nth(0)).toContainText('Zeta Customer');
   await expect(queueItems.nth(1)).toContainText('Beta Customer');
-  await expect(riskGroup(page).getByRole('button', { pressed: true })).toHaveText(/Needs follow-up|需要处理/i);
+  await expect(page.locator('[data-ui="subscription-risk-filter-trigger"]')).toHaveAttribute('data-active', 'false');
   const filterToolbar = page.locator('[data-ui="subscription-filter-toolbar"]');
-  const filterControls = filterToolbar.locator('input, select, button');
-  await expect(filterControls).toHaveCount(6);
-  const filterControlBoxes = await filterControls.evaluateAll((elements) =>
+  await expect(filterToolbar.getByRole('button', { name: /Clear filters|清除筛选/i })).toBeDisabled();
+  await expect(filterToolbar.getByRole('button', { name: /Keyboard shortcuts|键盘快捷键/i })).toBeVisible();
+  const filterControlBoxes = await filterToolbar.locator('input, button:not(.sr-only)').evaluateAll((elements) =>
     elements.map((element) => {
       const box = element.getBoundingClientRect();
       return { top: box.top, bottom: box.bottom };
     })
   );
-  expect(Math.max(...filterControlBoxes.map((box) => box.bottom)) - Math.min(...filterControlBoxes.map((box) => box.bottom))).toBeLessThan(2);
+  expect(filterControlBoxes.length).toBe(3);
+  expect(Math.max(...filterControlBoxes.map((box) => (box.top + box.bottom) / 2)) - Math.min(...filterControlBoxes.map((box) => (box.top + box.bottom) / 2))).toBeLessThan(12);
   expect(filterControlBoxes.every((box) => box.bottom > box.top)).toBe(true);
   await expect(page.getByText(/Service coverage is currently stable|服务覆盖当前稳定/i)).toHaveCount(0);
-  await expect(page.getByText(/acct_zeta|acct_beta|acct_alpha/i)).toHaveCount(0);
+  await expect(queueItems.nth(0)).toContainText(/acct_zeta/);
   await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toHaveCount(0);
   await expect(queueItems.nth(0).getByRole('button', { name: /^Inspect$|^检查$|^檢查$/i })).toHaveAttribute('aria-pressed', 'false');
 
-  await riskGroup(page).getByRole('button', { name: /^All follow-up states$|^全部处理状态$/i }).click();
+  await applyColumnFilter(page, 'subscription-risk-filter', /^All follow-up states$|^全部处理状态$/i);
   await expect(queueItems).toHaveCount(3);
   const stableQueueItem = queueItems.filter({ hasText: 'Alpha Customer' });
   await expect(stableQueueItem).toHaveCount(1);
   await expect(
     stableQueueItem.getByText(/Service coverage is currently stable|服务覆盖当前稳定/i)
   ).toBeHidden();
-  await riskGroup(page).getByRole('button', { name: /Needs follow-up|需要处理/i }).click();
-  await statusGroup(page).getByRole('button', { name: /^Active$|^活跃$/i }).click();
+  await applyColumnFilter(page, 'subscription-risk-filter', /Needs follow-up|需要处理/i);
+  await applyColumnFilter(page, 'subscription-status-filter', /^Active$|^活跃$/i);
   await expect(page).toHaveURL(/status=active/);
   await expect(queueItems).toHaveCount(1);
 
+  await applyColumnFilter(page, 'subscription-plan-filter', /^Plus/i);
+  await expect(page.locator('[data-ui="subscription-plan-filter-trigger"]')).toHaveAttribute('data-active', 'true');
   await page.getByPlaceholder(/Name, email, or Account ID|名称、邮箱或账户 ID/i).fill('acct_beta');
-  await page.getByPlaceholder(/Plan ID|套餐 ID|方案 ID/i).fill('plus');
-  await page.getByRole('button', { name: /^Apply$|^应用$|^套用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await expect(page).toHaveURL(/customer=acct_beta/);
   await expect(page).toHaveURL(/plan_id=plus/);
   await expect(queueItems).toHaveCount(1);
 
-  await page.getByRole('combobox', { name: /^Sort$|^排序$/i }).selectOption('customer');
-  await expect(page).toHaveURL(/sort=customer/);
-  await expect.poll(() => requestedSorts.at(-1)).toBe('customer');
+  await page.locator('[data-ui="subscription-expiry-sort"]').click();
+  await expect(page).toHaveURL(/sort=expiry/);
+  await expect.poll(() => requestedSorts.at(-1)).toBe('expiry');
   const inspectButton = page.getByRole('button', { name: /^Inspect$|^检查$|^檢查$/i });
   await inspectButton.focus();
   await inspectButton.press('Enter');
@@ -266,8 +268,10 @@ test('subscription risk queue persists server filters and inspector focus while 
 
   await page.reload();
   await expect(page.getByPlaceholder(/Name, email, or Account ID|名称、邮箱或账户 ID/i)).toHaveValue('acct_beta');
-  await expect(page.getByPlaceholder(/Plan ID|套餐 ID|方案 ID/i)).toHaveValue('plus');
-  await expect(page.getByRole('combobox', { name: /^Sort$|^排序$/i })).toHaveValue('customer');
+  await expect(page).toHaveURL(/plan_id=plus/);
+  await expect(page).toHaveURL(/sort=expiry/);
+  await expect(page.locator('[data-ui="subscription-plan-filter-trigger"]')).toHaveAttribute('data-active', 'true');
+  await expect(page.locator('[data-ui="subscription-expiry-sort"]').locator('xpath=ancestor::th[1]')).toHaveAttribute('aria-sort', 'ascending');
   await expect(drawer).toContainText('Beta Customer');
   await page.keyboard.press('Escape');
   await expect(drawer).toHaveCount(0);
@@ -282,16 +286,16 @@ test('subscription risk queue persists server filters and inspector focus while 
 
   failNextRefresh = true;
   await page.getByPlaceholder(/Name, email, or Account ID|名称、邮箱或账户 ID/i).fill('acct_missing');
-  await page.getByRole('button', { name: /^Apply$|^应用$|^套用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await expect(page.getByText(/last successfully loaded results|最近一次成功加载的结果/i)).toBeVisible();
   await expect(queueItems).toHaveCount(1);
   await expect(drawer).toHaveCount(0);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(250);
-  await expect(queueItems).toBeVisible();
+  await expect(queueItems.first()).toBeVisible();
   await page.getByPlaceholder(/Name, email, or Account ID|名称、邮箱或账户 ID/i).fill('');
-  await page.getByRole('button', { name: /^Apply$|^应用$|^套用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await page.getByRole('button', { name: /^Inspect$|^检查$|^檢查$/i }).first().click();
   await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toBeVisible();
   const mobileDrawerBox = await page.locator('[data-ui="admin-inspector-drawer"] > div').boundingBox();
@@ -448,12 +452,14 @@ test('subscription mixed input pages and applies search without opening the keyb
   await expect(page).toHaveURL(/focus=sub_pointer_0/);
   expect(requests).toHaveLength(beforeTyping);
   await search.fill('Queue customer');
-  await page.getByRole('button', { name: /^Apply$|^应用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await expect(page).toHaveURL(/customer=Queue\+customer/);
   await expect(page).not.toHaveURL(/focus=/);
   await expect(rows).toHaveCount(10);
   await expect(drawer).toHaveCount(0);
   expect(requests.at(-1)?.get('customer')).toBe('Queue customer');
+  await expect(search).toBeFocused();
+  await page.getByRole('heading', { level: 1 }).click();
   await page.keyboard.press('j');
   await expect(page).toHaveURL(/focus=sub_pointer_0/);
   const beforeRefresh = requests.length;
@@ -524,11 +530,29 @@ test('subscription mixed input pages and applies search without opening the keyb
   await page.screenshot({ path: testInfo.outputPath('subscription-mixed-en-dark-1280.png'), fullPage: true, animations: 'disabled' });
 });
 
-function riskGroup(page: Page) {
-  return page.getByRole('group', { name: /^Follow-up state$|^处理状态$/i });
+async function applyColumnFilter(page: Page, dataUi: string, optionName: RegExp) {
+  await page.locator(`[data-ui="${dataUi}-trigger"]`).click();
+  const panel = page.locator(`[data-ui="${dataUi}-panel"]`);
+  await expect(panel).toBeVisible();
+  await panel.getByRole('radio', { name: optionName }).check();
+  await panel.getByRole('button', { name: /^OK$|^确定$/ }).click();
+  await expect(panel).toHaveCount(0);
 }
-function statusGroup(page: Page) {
-  return page.getByRole('group', { name: /^Subscription status$|^订阅状态$/i });
+async function applyExpiryFilter(page: Page, value: string) {
+  await page.locator('[data-ui="subscription-expiry-filter-trigger"]').click();
+  const panel = page.locator('[data-ui="subscription-expiry-filter-panel"]');
+  await expect(panel).toBeVisible();
+  await panel.locator('[data-ui="subscription-expiry-filter-date"]').fill(value);
+  await panel.getByRole('button', { name: /^OK$|^确定$/ }).click();
+  await expect(panel).toHaveCount(0);
+}
+async function expectColumnFilterValue(page: Page, dataUi: string, optionName: RegExp) {
+  await page.locator(`[data-ui="${dataUi}-trigger"]`).click();
+  const panel = page.locator(`[data-ui="${dataUi}-panel"]`);
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('radio', { name: optionName })).toBeChecked();
+  await page.keyboard.press('Escape');
+  await expect(panel).toHaveCount(0);
 }
 async function expectRange(page: Page, start: number, end: number, total: number) {
   await expect(page.getByText(new RegExp(`^(?:第\\s*)?${start}\\s*[–-]\\s*${end}\\s*(?:of\\s*|条，共\\s*)${total}(?:\\s*条)?$`))).toBeVisible();
@@ -613,33 +637,33 @@ test('subscription Quiet groups intersect and drafts apply explicitly while sort
   const mocks = await installDirectoryMocks(page, SUBSCRIPTIONS);
   await page.goto('/admin/subscriptions?risk=all');
   await expectRange(page, 1, 3, 3);
-  await statusGroup(page).getByRole('button', { name: /^Active$|^活跃$/i }).click();
+  await applyColumnFilter(page, 'subscription-status-filter', /^Active$|^活跃$/i);
   await expectRange(page, 1, 2, 2);
-  await riskGroup(page).getByRole('button', { name: /^Warning$|^警告$/i }).click();
+  await applyColumnFilter(page, 'subscription-risk-filter', /^Warning$|^警告$/i);
   await expectRange(page, 1, 1, 1);
   await expect(page.locator('[data-ui="subscription-queue-item"]')).toContainText('Beta Customer');
-  await expect(riskGroup(page).getByRole('button', { pressed: true })).toHaveCount(1);
-  await expect(statusGroup(page).getByRole('button', { pressed: true })).toHaveCount(1);
+  await expect(page.locator('[data-ui="subscription-status-filter-trigger"]')).toHaveAttribute('data-active', 'true');
+  await expect(page.locator('[data-ui="subscription-risk-filter-trigger"]')).toHaveAttribute('data-active', 'true');
   const before = mocks.requests.length;
   await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).fill('Beta');
-  await page.getByPlaceholder(/^Plan ID$|^套餐 ID$/i).fill('plus');
-  await page.locator('input[type=date]').fill('2026-08-02');
   expect(mocks.requests.length).toBe(before);
-  await page.getByRole('button', { name: /^Apply$|^应用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await expect.poll(() => mocks.requests.at(-1)?.get('customer')).toBe('Beta');
+  await applyColumnFilter(page, 'subscription-plan-filter', /^Plus/i);
+  await applyExpiryFilter(page, '2026-08-02');
   expect(mocks.requests.at(-1)?.get('plan_id')).toBe('plus');
-  expect(mocks.requests.at(-1)?.get('expires_before')).toBe('2026-08-02');
+  await expect.poll(() => mocks.requests.at(-1)?.get('expires_before')).toBe('2026-08-02');
   await expectRange(page, 1, 1, 1);
   await page.goto('/admin/subscriptions?risk=all&offset=20&focus=sub_stable');
   await expectRange(page, 0, 0, 3);
-  await page.getByRole('combobox', { name: /^Sort$|^排序$/i }).selectOption('customer');
-  await expect(page).toHaveURL('/admin/subscriptions?risk=all&sort=customer');
+  await page.locator('[data-ui="subscription-expiry-sort"]').click();
+  await expect(page).toHaveURL('/admin/subscriptions?risk=all&sort=expiry');
   await expectRange(page, 1, 3, 3);
-  await expect(page.locator('[data-ui="subscription-queue-item"]').first()).toContainText('Alpha Customer');
+  await expect(page.locator('[data-ui="subscription-queue-item"]').first()).toContainText('Zeta Customer');
   await page.goto('/admin/subscriptions?status=canceled&risk=all');
   await expectRange(page, 0, 0, 0);
   expect(mocks.requests.at(-1)?.get('status')).toBe('canceled');
-  await expect(statusGroup(page).getByText(/^Canceled$|^已取消$/i)).toBeVisible();
+  await expectColumnFilterValue(page, 'subscription-status-filter', /^Canceled$|^已取消$/i);
 });
 
 test('subscription first failure retries without losing URL scope', async ({ page }) => {
@@ -702,7 +726,6 @@ test('subscription changed-query failures disable retained paging and refresh th
   const next = page.getByRole('button', { name: /^Next page$|^下一页$/i });
   const refresh = page.getByRole('button', { name: /Refresh subscriptions|刷新订阅/i });
   const customer = page.getByRole('searchbox', { name: /^Customer$|^客户$/i });
-  const apply = page.getByRole('button', { name: /^Apply$|^应用$/i });
   const header = page.locator('[data-ui="backoffice-page-header"]');
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/admin/subscriptions?customer=Directory&offset=50');
@@ -712,7 +735,7 @@ test('subscription changed-query failures disable retained paging and refresh th
   const release = mocks.holdNext();
   const failedSearch = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/subscriptions' && new URL(response.url()).searchParams.get('customer') === 'customer' && response.status() === 503);
   await customer.fill('customer');
-  await apply.click();
+  await customer.press('Enter');
   await expect(page).toHaveURL('/admin/subscriptions?customer=customer');
   await expect.poll(() => mocks.requests.at(-1)?.get('customer')).toBe('customer');
   await expectRange(page, 51, 60, 81);
@@ -745,7 +768,7 @@ test('subscription changed-query failures disable retained paging and refresh th
   const releaseEmpty = mocks.holdNext();
   const failedEmptySearch = page.waitForResponse(response => new URL(response.url()).pathname === '/api/admin/subscriptions' && new URL(response.url()).searchParams.get('customer') === 'customer 00' && response.status() === 503);
   await customer.fill('customer 00');
-  await apply.click();
+  await customer.press('Enter');
   await expect(page).toHaveURL('/admin/subscriptions?customer=customer+00');
   await expect.poll(() => mocks.requests.at(-1)?.get('customer')).toBe('customer 00');
   await expectRange(page, 0, 0, 81);
@@ -791,10 +814,10 @@ test('subscription newer explicit Apply wins over a late response', async ({ pag
   const response = page.waitForResponse(r => new URL(r.url()).searchParams.get('customer') === 'Directory');
   const input = page.getByRole('searchbox', { name: /^Customer$|^客户$/i });
   await input.fill('Directory');
-  await page.getByRole('button', { name: /^Apply$|^应用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await expect.poll(() => mocks.requests.at(-1)?.get('customer')).toBe('Directory');
   await input.fill('Directory customer 20');
-  await page.getByRole('button', { name: /^Apply$|^应用$/i }).click();
+  await page.getByRole('searchbox', { name: /^Customer$|^客户$/i }).press('Enter');
   await expectRange(page, 1, 1, 1);
   release(); await response;
   await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(1);
@@ -809,7 +832,7 @@ test('subscription Quiet PC preview keeps header list footer controls and inspec
     if (locale === 'en') {
       await page.getByRole('button', { name: '语言', exact: true }).click();
       await page.getByRole('option', { name: 'English', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Subscription operations', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { name: /^Subscription operations · 21$/ })).toBeVisible();
     }
     for (const theme of ['light', 'dark']) {
       if ((await page.locator('html').evaluate(el => el.classList.contains('dark'))) !== (theme === 'dark')) {
@@ -818,9 +841,11 @@ test('subscription Quiet PC preview keeps header list footer controls and inspec
       for (const width of [1440, 1280]) {
         await page.setViewportSize({ width, height: 1050 });
         const toolbar = page.locator('[data-ui="subscription-filter-toolbar"]');
-        const boxes = await toolbar.locator('input,select,button').evaluateAll(elements => elements.map(el => { const b = el.getBoundingClientRect(); return { bottom: b.bottom, height: b.height }; }));
-        expect(boxes.every(box => box.height >= 30 && box.height <= 48)).toBe(true);
-        expect(Math.max(...boxes.map(box => box.bottom)) - Math.min(...boxes.map(box => box.bottom))).toBeLessThan(2);
+        const searchBoxes = await toolbar.locator('input[type="search"], [role="searchbox"]').evaluateAll(elements => elements.map(el => { const b = el.getBoundingClientRect(); return { bottom: b.bottom, height: b.height }; }));
+        expect(searchBoxes.length).toBeGreaterThan(0);
+        expect(searchBoxes.every(box => box.height >= 30 && box.height <= 48)).toBe(true);
+        const boxes = await toolbar.locator('input, button:not(.sr-only)').evaluateAll(elements => elements.map(el => { const b = el.getBoundingClientRect(); return { top: b.top, bottom: b.bottom, height: b.height }; }));
+        expect(Math.max(...boxes.map(box => (box.top + box.bottom) / 2)) - Math.min(...boxes.map(box => (box.top + box.bottom) / 2))).toBeLessThan(12);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await page.screenshot({ path: testInfo.outputPath(`subscriptions-${locale}-${theme}-${width}.png`), fullPage: true, animations: 'disabled' });
       }
@@ -840,33 +865,31 @@ test('subscription active set survives refresh and pagination and clears on exac
   const mocks = await installDirectoryMocks(page, items);
   await page.goto('/admin/subscriptions?plan_id=plus&risk=all&status_group=active');
   await expectRange(page, 1, 10, 16);
-  const activeSet = statusGroup(page).getByRole('button', { name: /^Active set$|^活跃集合$/ });
-  await expect(activeSet).toHaveAttribute('aria-pressed', 'true');
-  await expect(statusGroup(page).getByRole('button', { pressed: true })).toHaveCount(1);
-  await expect(page.locator('[data-ui="subscription-status-group-scope"]')).toBeVisible();
+  await expect(page.locator('[data-ui="subscription-status-filter-trigger"]')).toHaveAttribute('data-active', 'true');
+  await expectColumnFilterValue(page, 'subscription-status-filter', /^Active set$|^活跃集合$/);
   await page.getByRole('button', { name: /^Next page$|^下一页$/ }).click();
   await expectRange(page, 11, 16, 16);
   expect(mocks.requests.at(-1)?.get('status_group')).toBe('active');
   await page.reload();
   await expectRange(page, 11, 16, 16);
-  await page.getByRole('combobox', { name: /^Sort$|^排序$/ }).selectOption('customer');
+  await page.locator('[data-ui="subscription-expiry-sort"]').click();
   await expectRange(page, 1, 10, 16);
   expect(mocks.requests.at(-1)?.get('status_group')).toBe('active');
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 800 });
-    await expect(activeSet).toBeVisible();
+    await expect(page.locator('[data-ui="subscription-status-filter-trigger"]')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     const screenshotPath = testInfo.outputPath(`active-set-pc-${width}.png`);
     await page.screenshot({ path: screenshotPath });
     await testInfo.attach(`active-set-pc-${width}`, { path: screenshotPath, contentType: 'image/png' });
   }
-  await statusGroup(page).getByRole('button', { name: /^Active$|^活跃$/ }).click();
+  await applyColumnFilter(page, 'subscription-status-filter', /^Active$|^活跃$/);
   await expectRange(page, 1, 4, 4);
   expect(mocks.requests.at(-1)?.get('status')).toBe('active');
   expect(mocks.requests.at(-1)?.has('status_group')).toBe(false);
-  await activeSet.click();
+  await applyColumnFilter(page, 'subscription-status-filter', /^Active set$|^活跃集合$/);
   await expectRange(page, 1, 10, 16);
-  await statusGroup(page).getByRole('button', { name: /^All subscription states$|^全部订阅状态$/ }).click();
+  await applyColumnFilter(page, 'subscription-status-filter', /^All subscription states$|^全部订阅状态$/);
   await expectRange(page, 1, 10, 24);
   expect(mocks.requests.at(-1)?.has('status_group')).toBe(false);
   expect(mocks.requests.at(-1)?.has('status')).toBe(false);
@@ -885,7 +908,7 @@ test('unnamed subscription customers retain a visible labeled distinction', asyn
   const rows = page.locator('[data-ui="subscription-queue-item"]');
   await expect(rows).toHaveCount(2);
   await expect(rows.nth(0)).toContainText('未命名客户');
-  await expect(rows.nth(0)).toContainText('账号 ID: acct_alpha');
-  await expect(rows.nth(1)).toContainText('账号 ID: acct_beta');
+  await expect(rows.nth(0)).toContainText(/账号 ID\s*acct_alpha/);
+  await expect(rows.nth(1)).toContainText(/账号 ID\s*acct_beta/);
   await page.screenshot({ path: testInfo.outputPath('unnamed-customers-1440.png'), fullPage: true });
 });

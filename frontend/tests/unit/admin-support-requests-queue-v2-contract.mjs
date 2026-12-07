@@ -67,4 +67,14 @@ assert.match(source, /readSupportDirectory\(data, requestKey\)/, 'directory evid
 assert.match(source, /value=\{draft.statusNote\}[\s\S]*support_drafts.new_note_placeholder/, 'new-note input must be a separate empty draft');
 assert.doesNotMatch(source, /defaultValue=\{editRequest.admin_note/, 'historical notes must never become new submissions');
 
+
+assert.match(source, /support_requests_title[\s\S]*hasLoaded \? ` · \$\{formatInteger\(total\)\}`/, 'the Tickets title must use a filtered-total suffix');
+assert.doesNotMatch(source, /resultLabel=\{t\('admin\.support_requests_result_count'/, 'the ticket table must not repeat the on-this-page result count');
+assert.doesNotMatch(source, /admin\.support_requests_total/, 'the page header must not keep an always-visible Filtered total chip');
+assert.match(source, /waitingForOperatorCount > 0[\s\S]*overdueCount > 0[\s\S]*waitingForCustomerCount > 0/, 'exception chips stay hide-zero');
+assert.match(source, /data-ui="support-request-view-pills"/, 'ticket view pills must stay visible');
+assert.match(source, /common\.apply[\s\S]*Apply/, 'the visible Apply action must remain');
+assert.match(source, /admin\.support_requests_inspect_action[\s\S]*Inspect/, 'Inspect must stay a visible row action');
+assert.match(source, /admin\.support_requests_open_conversation_action|Open conversation/, 'Open conversation must stay visible');
+
 console.log('admin_support_requests_queue_v2_contract: ok');

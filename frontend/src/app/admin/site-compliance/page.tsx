@@ -299,12 +299,14 @@ export default function AdminSiteCompliancePage() {
       label: copy('发布检查', 'Publish checks'),
       detail: validation?.ready_to_publish
         ? copy('检查通过', 'Ready')
-        : copy(`${validation?.blockers.length ?? 0} 个阻塞项`, `${validation?.blockers.length ?? 0} blockers`),
+        : '',
     },
     {
       id: 'versions',
       label: copy('版本记录', 'Version history'),
-      detail: copy(`${workspace?.history.length ?? 0} 个历史版本`, `${workspace?.history.length ?? 0} historical versions`),
+      detail: (workspace?.history.length ?? 0) > 0
+        ? copy(`${workspace?.history.length} 个历史版本`, `${workspace?.history.length} historical versions`)
+        : '',
     },
   ];
   const publishCheckRows = [
@@ -517,7 +519,7 @@ export default function AdminSiteCompliancePage() {
                   onClick={() => setActiveSection(section.id)}
                 >
                   <span className="block text-sm font-semibold">{section.label}</span>
-                  <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{section.detail}</span>
+                  {section.detail ? <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400">{section.detail}</span> : null}
                 </button>
               );
             })}
@@ -987,9 +989,6 @@ export default function AdminSiteCompliancePage() {
               />
               <AdminDataTableFrame
                 title={copy('合规检查结果', 'Compliance results')}
-                resultLabel={publishCheckRows.length
-                  ? copy(`${publishCheckRows.length} 个结果`, `${publishCheckRows.length} results`)
-                  : copy('全部通过', 'All clear')}
                 dataUi="site-compliance-validation-table"
                 density="compact"
               >
@@ -1126,7 +1125,7 @@ export default function AdminSiteCompliancePage() {
               />
               <AdminDataTableFrame
                 title={copy('合规资料版本', 'Compliance versions')}
-                resultLabel={copy(`${versionRows.length} 个版本`, `${versionRows.length} versions`)}
+                resultLabel={versionRows.length ? copy(`${versionRows.length} 个版本`, `${versionRows.length} versions`) : undefined}
                 dataUi="site-compliance-version-table"
                 density="compact"
               >

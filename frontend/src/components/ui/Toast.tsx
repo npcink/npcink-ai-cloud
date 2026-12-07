@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useCallback, ReactNode } from 'react';
+import { usePathname } from 'next/navigation';
 import { cn } from '@/lib/utils';
 
 export type ToastType = 'success' | 'error' | 'warning' | 'info';
@@ -88,10 +89,18 @@ export function useToast() {
 
 export function ToastContainer() {
   const { toasts, removeToast } = useContext(ToastContext)!;
+  const pathname = usePathname() || '';
+  // Admin-only: top-right so toasts do not cover in-dialog/drawer alerts.
+  // Public/site placement stays centered (unchanged).
+  const isAdminSurface = pathname === '/admin' || pathname.startsWith('/admin/');
+  const placementClass = isAdminSurface
+    ? 'pointer-events-none fixed right-4 top-16 z-[70] w-auto max-w-sm space-y-2 sm:left-auto sm:right-4 sm:translate-x-0'
+    : 'pointer-events-none fixed inset-x-4 top-16 z-[70] w-auto space-y-2 sm:left-1/2 sm:right-auto sm:w-full sm:max-w-sm sm:-translate-x-1/2';
 
   return (
     <div
-      className="pointer-events-none fixed inset-x-4 top-16 z-[70] w-auto space-y-2 sm:left-1/2 sm:right-auto sm:w-full sm:max-w-sm sm:-translate-x-1/2"
+      className={placementClass}
+      data-ui={isAdminSurface ? 'toast-container-admin' : 'toast-container-public'}
       aria-label="Notifications"
     >
       {toasts.map((toast) => (

@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils';
 
 export const ADMIN_ICON_VIEWBOX = '0 0 24 24';
 export const ADMIN_ICON_STROKE_WIDTH = 1.75;
-export type AdminIconName = 'refresh' | 'close' | 'more' | 'search' | 'filter';
+export type AdminIconName = 'refresh' | 'close' | 'more' | 'search' | 'filter' | 'eye' | 'eyeOff';
 export type AdminIconSize = 16 | 20;
 
 const PATHS: Record<AdminIconName, ReactNode> = {
@@ -28,6 +28,20 @@ const PATHS: Record<AdminIconName, ReactNode> = {
   ),
   filter: (
     <path d="M4.75 5.5h14.5L14 12.25v5.1L10 19.5v-7.25Z" />
+  ),
+  eye: (
+    <>
+      <path d="M2.75 12S5.9 6.5 12 6.5 21.25 12 21.25 12 18.1 17.5 12 17.5 2.75 12 2.75 12Z" />
+      <circle cx="12" cy="12" r="2.6" />
+    </>
+  ),
+  eyeOff: (
+    <>
+      <path d="m4 4 16 16" />
+      <path d="M10.05 6.05A9.7 9.7 0 0 1 12 5.75c5.5 0 8.9 5.25 8.9 5.25a14.2 14.2 0 0 1-2.5 3.05" />
+      <path d="M6.55 6.95A13.8 13.8 0 0 0 3.1 11S6.5 16.25 12 16.25a8.7 8.7 0 0 0 3.75-.8" />
+      <path d="M9.85 9.95a2.6 2.6 0 0 0 3.2 3.2" />
+    </>
   ),
 };
 

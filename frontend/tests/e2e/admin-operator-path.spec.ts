@@ -92,7 +92,7 @@ test('admin coverage page keeps service queue primary and package catalog separa
   await installAdminMocks(page);
 
   await page.goto('/admin/coverage');
-  await expect(page.getByRole('heading', { name: /^Service status$|^服务状态$|^服務狀態$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^(Service status|服务状态|服務狀態) · 3$/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /^(?:Service status|Follow-up queue|服务状态|跟进队列|服務狀態|跟進隊列)$/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Packages|^Package overview|^套餐|^方案/i })).toHaveCount(0);
   await expect(page.getByRole('table', { name: /Customer service status|客户服务状态|客戶服務狀態/i })).toBeVisible();
@@ -138,7 +138,7 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await expect(page.locator('a[href="/admin/troubleshooting"]').first()).toBeVisible();
 
   await page.goto('/admin/coverage');
-  await expect(page.getByRole('heading', { name: /^Service status$|^服务状态$|^服務狀態$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^(Service status|服务状态|服務狀態) · 3$/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /^(?:Service status|Follow-up queue|服务状态|跟进队列|服務狀態|跟進隊列)$/i })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /^Packages|^Package overview|^套餐|^方案/i })).toHaveCount(0);
   await expect(page.getByRole('table', { name: /Customer service status|客户服务状态|客戶服務狀態/i })).toBeVisible();
@@ -290,8 +290,9 @@ test('admin queue pages keep one primary header action and shared identifier tre
   await installAdminMocks(page);
 
   await page.goto('/admin/subscriptions');
-  await expect(page.getByRole('heading', { name: /MVP Account/i }).first()).toBeVisible();
-  await expect(page.locator('[data-ui="subscription-queue-item"] a[href^="/admin/subscriptions/sub_mvp?"]')).toBeVisible();
+  const subscriptionRow = page.getByRole('row').filter({ has: page.getByRole('cell', { name: /MVP Account/i }) });
+  await expect(subscriptionRow).toBeVisible();
+  await expect(subscriptionRow.locator('a[href^="/admin/subscriptions/sub_mvp?"]')).toBeVisible();
 
   await page.goto('/admin/accounts');
   await expect(page.locator(`a[href^="/admin/accounts/${LONG_ACCOUNT_ID}?"]`).first()).toBeVisible();

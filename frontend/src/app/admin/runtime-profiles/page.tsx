@@ -12,6 +12,7 @@ import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import {
   BackofficeConfigurationHeader,
   BackofficeEmptyState,
+  BackofficeInfoHint,
   BackofficePageStack,
 } from '@/components/backoffice/BackofficeScaffold';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
@@ -1246,7 +1247,6 @@ export default function RuntimeProfilesPage() {
       const response = await requestCapabilityProbe(instance, capability, timeoutMs);
       applyCapabilityEvidence(instance.instance_id, normalizeCapabilityProbeEvidence(response.data));
       await loadProbeSummary();
-      toast.success(copy('probe_success', '能力验证成功，可以保存配置。'), t('common.success'));
     } catch (cause) {
       const failedEvidence = capabilityProbeEvidenceFromError(cause);
       if (failedEvidence?.capability) {
@@ -1473,7 +1473,7 @@ export default function RuntimeProfilesPage() {
   return (
     <BackofficePageStack className="space-y-3" data-page-model="configuration">
       <BackofficeConfigurationHeader
-        title={copy('title', 'Runtime Profiles')}
+        title={`${copy('title', 'Runtime Profiles')}${data ? ` · ${drafts.length}` : ''}`}
         description={copy('description', 'Configure the Cloud-hosted candidate chain for WordPress connector tasks. This is runtime routing metadata, not local ability or workflow truth.') + ' ' + copy('boundary_notice', 'The local plugin still owns abilities, workflows, prompts, profile adoption, approvals, audit, and final WordPress writes.')}
         secondaryAction={(
           <div className="flex flex-col items-end gap-1 self-start">
@@ -1549,7 +1549,6 @@ export default function RuntimeProfilesPage() {
         </div> : null}
         <AdminDataTableFrame
           title={copy('directory_title', 'Hosted profile directory')}
-          resultLabel={copy('usage_count', '{{count}} usages', { count: String(drafts.length) })}
           dataUi="runtime-profile-table"
           headerActions={<div className="flex flex-wrap items-center justify-end gap-2">
             {probeSummaryError ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_unavailable', 'History unavailable')}</span> : probeSummary?.totals.failed ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_failed_count', '{{count}} failed verifications', { count: String(probeSummary.totals.failed) })}</span> : null}
@@ -1571,10 +1570,10 @@ export default function RuntimeProfilesPage() {
                 const tone = profileTone(profile, instancesById);
                 const paused = profile.availability_state === 'paused';
                 return <tr key={profile.profile_id} data-profile-id={profile.profile_id} data-selected={profile.profile_id === activeProfileId ? 'true' : 'false'}>
-                  <th className="px-3 py-3 text-left align-top" scope="row"><span className="block font-semibold">{profileName(profile)}</span><span className="mt-1 block text-xs font-normal text-slate-500">{copy(`${profileLabelKey(profile)}_tasks`, profile.description)}</span>{profile.profile_id === 'wp-ai.editorial' ? <span className="mt-1 block text-xs font-normal text-slate-500">{copy('smart_ask_shared_model', 'Also used by Smart Ask.')}</span> : null}</th>
-                  <td className="break-words px-3 py-3 align-top">{configuredModel(profile, 0)}{profile.profile_id === 'wp-ai.editorial' && !profile.candidate_instance_ids.length ? <span className="mt-1 block text-xs text-amber-700 dark:text-amber-300">{copy('smart_ask_needs_model', 'Select a model to enable Smart Ask.')}</span> : null}</td>
+                  <th className="px-3 py-3 text-left align-top" scope="row"><span className="block font-semibold">{profileName(profile)}</span><span className="mt-1 block text-xs font-normal text-slate-500">{copy(`${profileLabelKey(profile)}_tasks`, profile.description)}</span>{profile.profile_id === 'wp-ai.editorial' && profile.candidate_instance_ids.length ? <span className="mt-1 block text-xs font-normal text-slate-500">{copy('smart_ask_shared_model', 'Also used by Smart Ask.')}</span> : null}</th>
+                  <td className="break-words px-3 py-3 align-top">{configuredModel(profile, 0)}</td>
                   <td className="break-words px-3 py-3 align-top">{profile.candidate_instance_ids[1] ? configuredModel(profile, 1) : instanceLabel(undefined)}</td>
-                  <td className="px-3 py-3 align-top"><BackofficeStatusBadge status={paused ? 'disabled' : tone} label={paused ? copy('status_paused', 'Paused') : !profile.candidate_instance_ids.length ? copy('summary_unconfigured', 'Unconfigured') : tone === 'error' ? copy('summary_configuration_error', 'Configuration error') : copy('status_configured', 'Usage configured')} />{usageRunEvidence(profile)}</td>
+                  <td className="px-3 py-3 align-top"><span className="inline-flex items-center gap-1"><BackofficeStatusBadge status={paused ? 'disabled' : tone} label={paused ? copy('status_paused', 'Paused') : !profile.candidate_instance_ids.length ? copy('summary_unconfigured', 'Unconfigured') : tone === 'error' ? copy('summary_configuration_error', 'Configuration error') : copy('status_configured', 'Usage configured')} />{profile.profile_id === 'wp-ai.editorial' && !profile.candidate_instance_ids.length ? <span data-ui="runtime-profile-state-hint"><BackofficeInfoHint detail={`${copy('smart_ask_needs_model', 'Select a model to enable Smart Ask.')} ${copy('smart_ask_shared_model', 'Also used by Smart Ask.')}`} /></span> : null}</span>{usageRunEvidence(profile)}</td>
                   <td className="px-3 py-3 text-right align-top"><button type="button" className="btn btn-secondary btn-sm whitespace-nowrap" disabled={saving || mediaRecognitionSaving || Boolean(probingInstanceId)} onClick={() => openProfile(profile)}>{copy('action_configure', 'Configure')}</button></td>
                 </tr>;
               })}

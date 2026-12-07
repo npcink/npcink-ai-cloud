@@ -25,7 +25,7 @@ test('service status table keeps filters and direct customer actions on PC', asy
   await installAdminMocks(page);
 
   await page.goto('/admin/coverage');
-  await expect(page.getByRole('heading', { name: /^Service status$|^服务状态$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^(Service status|服务状态) · 3$/i })).toBeVisible();
   const primaryNav = page.locator('[data-ui="admin-primary-nav"]');
   const workspaceTabs = page.locator('[data-ui="admin-workspace-navigation"]');
   await expect(primaryNav.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
@@ -202,7 +202,7 @@ test('service status pilot emits the risk-tiered Admin visual receipt', async ({
     pageModel: 'queue',
     testedStates: ['ready', 'filtered', 'paginated', 'selected', 'refresh_error'],
     humanAcceptance: 'not_required',
-    pageTitle: page.locator('main h1').filter({ hasText: /^Service status$|^服务状态$/i }),
+    pageTitle: page.locator('main h1').filter({ hasText: /^(Service status|服务状态) · 3$/i }),
     workingSurface: workspace,
     browserEvidence,
     expectedConsoleErrors: [
@@ -546,7 +546,7 @@ test('Quiet service status PC preview preserves six columns, quiet rows and exac
     if (locale === 'en') {
       await page.getByRole('button', { name: '语言', exact: true }).click();
       await page.getByRole('option', { name: 'English', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Service status', exact: true })).toBeVisible();
+      await expect(page.getByRole('heading', { level: 1, name: /^Service status · 21$/ })).toBeVisible();
     }
     for (const theme of ['light', 'dark']) {
       if ((await page.locator('html').evaluate(el => el.classList.contains('dark'))) !== (theme === 'dark')) await page.getByRole('button', { name: locale === 'zh' ? '切换主题' : 'Toggle theme', exact: true }).click();

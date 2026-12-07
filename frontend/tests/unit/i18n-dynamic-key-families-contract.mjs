@@ -93,8 +93,6 @@ export const FAMILY_SOURCES = {
     'src/app/admin/plugin-observability/page.tsx; item.severity from backend attention items',
   'admin.plugin_obs_workflow_':
     'src/app/admin/plugin-observability/page.tsx; item.workflowStatus from backend attention items',
-  'admin.subscriptions.risk_filter_':
-    'src/app/admin/subscriptions/page.tsx; ALLOWED_RISK_FILTERS values',
   'admin.subscriptions.risk_':
     'src/app/admin/subscriptions/page.tsx; ALLOWED_RISK_LEVELS values from backend operator risk levels',
   'admin.subscription_detail.site_issue_':

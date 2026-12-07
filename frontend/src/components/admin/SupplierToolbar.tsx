@@ -20,8 +20,8 @@ export function SupplierToolbar({
   translate,
 }: SupplierToolbarProps) {
   return (
-    <div data-ui="supplier-directory-toolbar" className="flex flex-wrap items-center justify-end gap-2">
-        <label className="w-full min-w-[18rem] sm:w-[30rem] xl:w-[34rem]">
+    <div data-ui="supplier-directory-toolbar" className="flex flex-wrap items-center justify-start gap-2">
+        <label className="w-72 min-w-[16rem] max-w-full">
           <span className="sr-only">{translate('field_search_connections', 'Search suppliers')}</span>
           <input
             className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"

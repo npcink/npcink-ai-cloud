@@ -845,6 +845,7 @@ function AiResourcesContent() {
       return;
     }
 
+    setDeletingConnection((current) => current.status === 'failed' ? IDLE_ASYNC_OPERATION : current);
     setPreflightingDelete(startAsyncOperation(connection.connection_id));
     setError('');
     try {
@@ -872,7 +873,6 @@ function AiResourcesContent() {
       );
       setPreflightingDelete(failAsyncOperation(preflightMessage, connection.connection_id));
       setError(preflightMessage);
-      toast.error(preflightMessage, t('common.error'));
 
     }
   }
@@ -945,7 +945,6 @@ function AiResourcesContent() {
           );
       setError(deleteMessage);
       setDeletingConnection(failAsyncOperation(deleteMessage, connection.connection_id));
-      toast.error(deleteMessage, t('common.error'));
 
     }
   }
@@ -1696,9 +1695,6 @@ function AiResourcesContent() {
       && connection.status === 'ready'
       && !connection.attention_required
   ).length;
-  const modelSupplierCount = data.connections.filter(
-    (connection) => supplierCategory(connection) === 'ai'
-  ).length;
   const attentionSupplierCount = data.connections.filter(
     (connection) => supplierCategory(connection) === 'ai'
       && connection.enabled
@@ -1726,10 +1722,6 @@ function AiResourcesContent() {
             value: directoryStale ? '—' : attentionSupplierCount,
             toneClassName: directoryStale ? 'text-slate-500 dark:text-slate-400' : 'text-amber-600 dark:text-amber-400',
           }] : []),
-          {
-            label: aiText('overview_supplier_total', 'Total suppliers'),
-            value: directoryStale ? '—' : modelSupplierCount,
-          },
         ]}
         summaryAside={(
           <Link

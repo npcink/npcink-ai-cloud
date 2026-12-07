@@ -21,11 +21,12 @@ assert.match(source, /isShowingRetainedResults = Boolean\(error && hasLoaded\)[\
 
 assert.match(source, /operator_risk[\s\S]*reason_code[\s\S]*readSubscriptionQueue\(payload, requestKey\)[\s\S]*validated\.summary/, 'the queue must validate and consume backend-owned risk reasons and full-filter summary counts');
 assert.match(source, /normalizeRiskFilter[\s\S]*'needs_action'[\s\S]*params\.set\('risk', appliedRisk\)/, 'the queue must default to the server-owned needs-action risk view');
-assert.match(source, /subscription-enumerated-filters[\s\S]*role="group"[\s\S]*risk_filter_label[\s\S]*role="group"[\s\S]*status_filter_label[\s\S]*subscription-filter-toolbar[\s\S]*customer_filter_placeholder[\s\S]*sort_label[\s\S]*plan_filter_placeholder[\s\S]*admin\.expires_before/, 'independent named risk and lifecycle groups stay with the Quiet search toolbar');
-assert.match(source, /primaryRiskFilters[\s\S]*needs_action[\s\S]*critical[\s\S]*warning[\s\S]*all[\s\S]*moreRiskFilters[\s\S]*monitor[\s\S]*stable/, 'risk pills keep primary action states visible and fold monitor/stable behind more');
-assert.match(source, /subscription-more-risk-filters[\s\S]*more_risk_filters[\s\S]*subscription-more-status-filters[\s\S]*more_status_filters/, 'risk and lifecycle groups expose compact more-state disclosures');
-assert.match(source, /subscription-more-filters[\s\S]*more_filters[\s\S]*plan_filter_placeholder[\s\S]*expires_before/, 'plan id and expiry drafts live under a more-filters disclosure');
-assert.match(source, /subscription-row-metrics[\s\S]*common\.sites[\s\S]*snapshot_status_metric[\s\S]*days_until_end/, 'queue rows keep a compact inline metrics line instead of stretched label/value rows');
+assert.match(source, /AdminDataTableFrame[\s\S]*subscription-queue-table[\s\S]*subscription-status-filter[\s\S]*subscription-risk-filter[\s\S]*subscription-plan-filter[\s\S]*subscription-expiry-filter/, 'named risk, lifecycle, plan, and expiry filters live on the table column headers');
+assert.match(source, /subscription-filter-toolbar[\s\S]*customer_filter_placeholder[\s\S]*common\.clear_filters/, 'the Quiet search toolbar keeps customer search and Clear');
+assert.match(source, /defaultValue="needs_action"/, 'the follow-up-state header filter defaults to needs-action');
+assert.match(source, /value: 'active_set'/, 'Active set remains a grouped subscription-status option');
+assert.match(source, /subscription-row-metrics[\s\S]*common\.sites[\s\S]*sites_usage_stale/, 'queue rows keep a compact mid-dot sites-and-usage line');
+assert.match(source, /expires_column[\s\S]*days_until_end|days_until_end[\s\S]*expires_column/, 'days until expiry stay on the expiry column');
 assert.doesNotMatch(
   source,
   /data-ui="subscription-row-metrics"[\s\S]{0,500}?justify-between/,
@@ -37,7 +38,7 @@ assert.doesNotMatch(
   'queue rows must not keep the old stretched Sites/Usage/Billing definition list'
 );
 assert.match(source, /const PAGE_SIZE = 10;/, 'subscription pages have a fixed ten-row limit');
-assert.match(source, /BackofficeFilterPill[\s\S]*aria-pressed=\{appliedRisk === risk\}[\s\S]*aria-pressed=\{!appliedStatusGroup && appliedStatus === status\}/, 'each named filter group preserves its independent selected state');
+assert.match(source, /applyStatusFilter[\s\S]*status_group: 'active'[\s\S]*status: null/, 'Active set and raw statuses keep independent URL-backed selected state');
 assert.match(source, /setLoadedRequestKey\(requestKey\)[\s\S]*new URLSearchParams\(loadedRequestKey\)\.get\('offset'\)/, 'displayed range belongs to the last successful request');
 assert.match(source, /loadedQuery\.delete\('offset'\)[\s\S]*requestedQuery\.delete\('offset'\)[\s\S]*const isRetainingDifferentQuery = hasLoaded && loadedQuery\.toString\(\) !== requestedQuery\.toString\(\)/, 'retained pagination must distinguish offset-only navigation from changed query dimensions');
 assert.match(source, /if \(isRetainingDifferentQuery\) return;/, 'old result offsets must never paginate a different requested query');
@@ -58,17 +59,19 @@ assert.doesNotMatch(
 );
 assert.match(source, /loadedAt[\s\S]*common\.updated_at/, 'successful read freshness must remain visible');
 assert.match(source, /setTimeout\([\s\S]*updateQueueUrl\([\s\S]*customer:/, 'customer/plan/expiry drafts also apply through a short debounce');
-assert.match(source, /onSubmit=\{applyFilters\}[\s\S]*onChange=\{\(event\) => setDraftFilters/, 'search keeps a local draft with Enter submit');
+assert.match(source, /onSubmit=\{applyFilters\}[\s\S]*onChange=\{\(event\) => setDraftCustomer/, 'search keeps a local draft with Enter submit');
 assert.match(source, /button type="submit" className="sr-only"/, 'primary Apply control is demoted from a blue button');
 assert.match(source, /underline-offset-2[\s\S]*common\.clear_filters/, 'clear filters is a text link, not an icon or secondary button');
+assert.doesNotMatch(source, /subscription-table-toolbar[\s\S]*result_count/, 'the toolbar must not repeat the page count already shown in the title and footer');
+assert.match(source, /flex flex-nowrap items-center justify-end gap-2/, 'Inspect and detail stay on one horizontal row');
+
 assert.match(source, /queue_list_title[\s\S]*className="sr-only"|className="sr-only"[\s\S]*queue_list_title/, 'nested queue title is sr-only when it would stack with the page h1');
 
 assert.doesNotMatch(source, /function subscriptionRiskLevel|function subscriptionPriority|subscriptions\]\.sort|subscriptions\)\.sort/, 'the browser must not rebuild subscription risk or global ordering');
-assert.match(source, /role="list"[\s\S]*data-ui="subscription-queue-item"/, 'subscriptions must render as a responsive task list');
-assert.doesNotMatch(source, /<table/, 'the primary subscription queue must not depend on a desktop table');
-assert.doesNotMatch(source, /<BackofficeIdentifier value=\{subscription\.account_id\}/, 'internal account IDs must not occupy the default queue row');
+assert.match(source, /<table[\s\S]*data-ui="subscription-queue-item"/, 'subscriptions render as a data table with marked rows');
+assert.match(source, /BackofficeIdentifier[\s\S]*reveal="column"[\s\S]*admin\.account_id[\s\S]*value=\{subscription\.account_id\}/, 'customer cells show a labeled, shortened account ID beside the human name');
 assert.match(source, /customerDisplayName[\s\S]*normalizedName === accountId[\s\S]*startsWith\('acct_'\)[\s\S]*unnamedLabel/, 'technical account identifiers must not be promoted into customer-facing row titles');
-assert.match(source, /riskLevel === 'stable'[\s\S]*'hidden'/, 'normal rows must not render an explanatory risk block when explicitly included');
+assert.doesNotMatch(source, /riskCopy\.body/, 'the Follow-up state cell must not render the next-step sentence');
 assert.match(source, /AdminInspectorDrawer[\s\S]*aria-controls="subscription-inspector"[\s\S]*id="subscription-inspector"/, 'row inspection must open the shared accessible drawer');
 assert.match(source, /onClick=\{\(\) => inspect\(subscription\.subscription_id\)\}/, 'row inspection must select its exact subscription through the shared hook');
 assert.match(source, /onFocus: \(subscriptionId\) => updateQueueUrl\(\{ focus: subscriptionId \}\)/, 'the shared hook selection must persist subscription focus in the URL');

@@ -481,7 +481,10 @@ test('stale provider deletion refreshes the row and clears confirmation', async 
   const feedbackRow = page.locator('[data-feedback-for="model_ready"]');
   await feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i }).click();
 
-  await expect(page.getByText(/changed after the deletion check|删除检查后.*发生变化/i).first()).toBeVisible();
+  const deleteError = feedbackRow.locator('[data-ui="provider-delete-error"]');
+  await expect(deleteError).toHaveRole('alert');
+  await expect(deleteError).toContainText(/changed after the deletion check|删除检查后.*发生变化/i);
+  await expect(page.locator('[data-ui="toast-container-admin"]')).not.toContainText(/changed after the deletion check|删除检查后.*发生变化/i);
   await expect(feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i })).toHaveCount(0);
   await expect(supplierRow).toBeVisible();
   expect(harness.getRequestCount()).toBeGreaterThan(1);
@@ -1964,7 +1967,7 @@ for (const width of [1440, 1056]) {
     await expect(stale).toContainText(/Supplier saved;.*could not be confirmed|供应商已保存，目录回读尚未确认/);
     await expect(page.getByRole('button', { name: /Add model supplier|添加模型供应商/ })).toBeDisabled();
     await expect(page.locator('[data-connection-id="model_ready"]').getByRole('button', { name: /^Configure$|^配置$/ })).toBeDisabled();
-    await expect(page.locator('[data-ui="backoffice-page-header"]').getByText('—', { exact: true })).toHaveCount(3);
+    await expect(page.locator('[data-ui="backoffice-page-header"]').getByText('—', { exact: true })).toHaveCount(2);
     await page.screenshot({ path: testInfo.outputPath(`supplier-readback-stale-${width}.png`) });
     unreadable = false;
     await stale.getByRole('button', { name: /Retry directory read|重试读取目录/ }).click();

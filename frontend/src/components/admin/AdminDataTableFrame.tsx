@@ -12,6 +12,7 @@ type AdminDataTableFrameProps = {
   headerVisibility?: 'visible' | 'sr-only';
   placement?: 'stack' | 'adjacent';
   framed?: boolean;
+  headerPack?: 'between' | 'start';
 };
 
 export function AdminDataTableFrame({
@@ -26,6 +27,7 @@ export function AdminDataTableFrame({
   headerVisibility = 'visible',
   placement = 'stack',
   framed = true,
+  headerPack = 'between',
 }: AdminDataTableFrameProps) {
   return (
     <section
@@ -50,10 +52,10 @@ export function AdminDataTableFrame({
       ) : (
         <div className={`flex ${
           density === 'compact'
-            ? `${placement === 'adjacent' ? 'min-h-[var(--admin-compact-row-height)]' : 'min-h-9'} items-center justify-between gap-2 bg-white px-3 py-1.5 dark:bg-slate-950`
+            ? `${placement === 'adjacent' ? 'min-h-[var(--admin-compact-row-height)]' : 'min-h-9'} items-center ${headerPack === 'start' ? 'justify-start flex-wrap' : 'justify-between'} gap-2 bg-white px-3 py-1.5 dark:bg-slate-950`
             : headerActions
-              ? 'flex-col gap-3 bg-slate-50/80 px-4 py-3 dark:bg-slate-900/40 xl:flex-row xl:items-center xl:justify-between'
-              : 'items-center justify-between gap-3 bg-slate-50/80 px-4 py-3 dark:bg-slate-900/40'
+              ? `flex-col gap-3 bg-slate-50/80 px-4 py-3 dark:bg-slate-900/40 xl:flex-row xl:items-center ${headerPack === 'start' ? 'xl:justify-start xl:flex-wrap' : 'xl:justify-between'}`
+              : `items-center ${headerPack === 'start' ? 'justify-start flex-wrap' : 'justify-between'} gap-3 bg-slate-50/80 px-4 py-3 dark:bg-slate-900/40`
         }`}>
           <div className={density === 'compact' ? 'flex min-w-0 items-baseline gap-3' : undefined}>
             <h2 className="shrink-0 text-sm font-semibold text-slate-950 dark:text-white">{title}</h2>

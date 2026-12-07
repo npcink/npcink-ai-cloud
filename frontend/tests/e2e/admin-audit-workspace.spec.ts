@@ -54,13 +54,13 @@ test('audit workspace keeps exact evidence URL-backed and excludes raw payloads'
   });
 
   await page.goto('/admin/audit?event_id=101&focus=101');
-  await expect(page.getByRole('heading', { name: /^Audit evidence$|^审计证据$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^(Audit evidence|审计证据)( · [\d,]+)?$/i })).toBeVisible();
   const directory = page.locator('[data-ui="admin-audit-directory"]');
   const queryEvidence = page.locator('[data-ui="admin-audit-query-evidence"]');
   await expect(directory).toBeVisible();
   await expect(directory.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('[data-ui="backoffice-page-freshness"]')).toContainText(/Evidence generated|证据生成时间/i);
-  await expect(queryEvidence).toContainText(/1 records returned|返回 1 条记录/i);
+  await expect(queryEvidence).not.toContainText(/records returned|返回 \d+ 条记录/i);
   await expect(queryEvidence).toContainText(/Query duration:\s+4\.3 ms|查询耗时:\s+4\.3 ms/i);
   await expect(directory).toContainText(/Link subscription|订阅/i);
   await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toBeVisible();
@@ -114,7 +114,7 @@ test('audit workspace keeps exact evidence URL-backed and excludes raw payloads'
     testedStates: ['ready', 'filtered', 'selected', 'refresh_error'],
     dataMode: 'mocked',
     humanAcceptance: 'pending',
-    pageTitle: page.getByRole('heading', { name: /^Audit evidence$|^审计证据$/i }),
+    pageTitle: page.getByRole('heading', { name: /^(Audit evidence|审计证据)( · [\d,]+)?$/i }),
     workingSurface: directory,
     browserEvidence,
     expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/],
@@ -490,7 +490,7 @@ test('audit Quiet PC workspace keeps filters outside table scrolling in both lan
   await expect(directory.locator('tbody tr')).toHaveCount(10);
   await expect(page.getByText(/No matching audit evidence|没有匹配的审计证据/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('audit-refresh-error.png'), fullPage: true, animations: 'disabled' });
-  await writeAdminVisualReceipt({ page, testInfo, route: '/admin/audit', pageModel: 'diagnostic', dataMode: 'mocked', testedStates: ['ready', 'filtered', 'selected', 'refresh_error'], humanAcceptance: 'pending', pageTitle: page.getByRole('heading', { name: /^Audit evidence$|^审计证据$/ }), workingSurface: page.locator(directorySelector), browserEvidence: evidence, expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/],
+  await writeAdminVisualReceipt({ page, testInfo, route: '/admin/audit', pageModel: 'diagnostic', dataMode: 'mocked', testedStates: ['ready', 'filtered', 'selected', 'refresh_error'], humanAcceptance: 'pending', pageTitle: page.getByRole('heading', { name: /^(Audit evidence|审计证据)( · [\d,]+)?$/ }), workingSurface: page.locator(directorySelector), browserEvidence: evidence, expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/],
     routeRuleResults: [
       { id: 'single-primary-action', status: 'pass', evidence: 'one explicit Apply in directory filters; refresh/clear/inspect secondary' },
       { id: 'textual-status', status: 'pass', evidence: 'outcome badge includes text and range describes actual returned rows' },

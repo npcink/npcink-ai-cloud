@@ -168,7 +168,9 @@ test('package subscription drilldown labels its total separately from the active
   expect(activeQuery.get('plan_id')).toBe('free');
   expect(activeQuery.get('risk')).toBe('all');
   expect(activeQuery.has('status')).toBe(false);
-  await expect(page.locator('[data-ui="subscription-status-group-scope"]')).toBeVisible();
+  await expect(page).toHaveURL(/status_group=active/);
+  await expect(page.locator('[data-ui="subscription-status-filter-trigger"]')).toHaveAttribute('data-active', 'true');
+
 });
 
 test('package initialization reports mixed results and retries only failed tiers', async ({ page }, testInfo) => {

@@ -15,7 +15,7 @@ const serviceSource = readFileSync(
 
 assert.match(
   coverageSource,
-  /title=\{t\('admin\.coverage_surface_title'[\s\S]*Service status/,
+  /admin\.coverage_surface_title[\s\S]*Service status/,
   'Coverage surface must use the direct service-status title'
 );
 
@@ -183,7 +183,12 @@ assert.match(coverageSource, /if \(isRefreshing \|\| isRetainingDifferentQuery\)
 assert.match(coverageSource, /nextOffset === offset\) void loadCoverage\(true\)/, 'same target offset retries a real GET');
 assert.match(coverageSource, /queueRequestKey === coverageRequestKey &&[\s\S]*!isDebouncingSearch &&[\s\S]*!isRefreshing &&[\s\S]*pagination.total <= offset/, 'automatic recovery consumes only current successful evidence');
 assert.match(coverageSource, /rangeStart = visibleItems.length[\s\S]*rangeEnd = visibleItems.length[\s\S]*data-ui="coverage-pagination"/, 'zero and single-page ranges stay visible and use actual returned rows');
-for (const key of ['summary_total', 'filter_needs_action', 'common.updated_at', 'visibleSummary.error', 'visibleSummary.warning', 'activeQueue.generated_at']) assert.ok(coverageSource.includes(key), `preserve summary/freshness ${key}`);
+for (const key of ['filter_needs_action', 'common.updated_at', 'visibleSummary.error', 'visibleSummary.warning', 'activeQueue.generated_at']) assert.ok(coverageSource.includes(key), `preserve summary/freshness ${key}`);
+assert.doesNotMatch(coverageSource, /admin\.coverage\.summary_total/, 'the header must not keep a Total chip that repeats the footer range');
+assert.equal((coverageSource.match(/admin\.coverage\.pagination_range/g) || []).length, 1, 'the customer range must appear only in the footer');
+assert.match(coverageSource, /coverage_surface_title[\s\S]*formatInteger\(visibleSummary\.total\)/, 'the Service status title may use a total suffix');
+assert.match(coverageSource, /flex-wrap items-center justify-start gap-3/, 'the status-pill row must not open a mid-gap for a duplicate range');
+assert.match(coverageSource, /role="group" aria-label=\{t\('admin\.coverage\.status_filter_label'\)\}/, 'coverage status pills stay visible and are not converted to column funnels');
 assert.match(coverageSource, /disabled=\{isRefreshing \|\| isRetainingDifferentQuery \|\| pagination.offset <= 0\}/, 'previous obeys the query boundary');
 assert.match(coverageSource, /disabled=\{isRefreshing \|\| isRetainingDifferentQuery \|\| !pagination.hasMore\}/, 'next keeps backend has_more and the query boundary');
 

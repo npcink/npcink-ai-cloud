@@ -82,8 +82,8 @@ assert.match(
 
 assert.match(
   suppliers,
-  /overview_configured_suppliers[\s\S]*directoryStale \|\| attentionSupplierCount > 0[\s\S]*overview_attention_suppliers[\s\S]*overview_supplier_total/,
-  'model-supplier header must hide needs-attention when the count is 0, keep configured and total chips, and retain a stale placeholder',
+  /overview_configured_suppliers[\s\S]*directoryStale \|\| attentionSupplierCount > 0[\s\S]*overview_attention_suppliers/,
+  'model-supplier header must hide needs-attention when the count is 0, keep the configured chip, and retain a stale placeholder',
 );
 assert.match(
   suppliers,
@@ -95,8 +95,8 @@ const supportHeader = support.match(/<BackofficePageHeader[\s\S]*?\n      \/>/)?
 assert(supportHeader.includes('summaryItems={['), 'support tickets must still project summaryItems through the shared slot');
 assert.match(
   supportHeader,
-  /waitingForOperatorCount > 0[\s\S]*waiting_for_operator[\s\S]*overdueCount > 0[\s\S]*support_requests_overdue[\s\S]*waitingForCustomerCount > 0[\s\S]*waiting_for_customer[\s\S]*support_requests_total[\s\S]*common\.updated_at/,
-  'support header must hide waiting-for-support, overdue, and waiting-for-customer when the count is 0, and keep filtered total and updated',
+  /waitingForOperatorCount > 0[\s\S]*waiting_for_operator[\s\S]*overdueCount > 0[\s\S]*support_requests_overdue[\s\S]*waitingForCustomerCount > 0[\s\S]*waiting_for_customer[\s\S]*common\.updated_at/,
+  'support header must hide waiting-for-support, overdue, and waiting-for-customer when the count is 0, and keep updated',
 );
 assert.match(support, /data-ui="support-request-view-pills"/, 'support view pills must remain');
 assert.match(support, /t\('common\.apply', \{\}, 'Apply'\)/, 'support Apply must remain a visible action');

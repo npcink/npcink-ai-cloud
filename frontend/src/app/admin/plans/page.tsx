@@ -588,12 +588,16 @@ function PlansContent() {
                           <p className="font-semibold text-slate-950 dark:text-white">{packageAlias}</p>
                         </td>
                         <td className="px-3 py-2.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-1.5">
                             <span className={cn('inline-flex shrink-0 rounded-full border px-2 py-0.5 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] font-semibold', catalogStateToneClassName(state))}>
                               {t(`admin.plans.state_${state}`, {}, state)}
                             </span>
+                            {attentionReason ? (
+                              <span data-ui="plan-catalog-state-hint">
+                                <BackofficeInfoHint detail={attentionReason} />
+                              </span>
+                            ) : null}
                           </div>
-                          {attentionReason ? <p className="mt-1 line-clamp-2 leading-4 text-slate-600 dark:text-slate-300">{attentionReason}</p> : null}
                         </td>
                         <td className="px-3 py-2.5 text-right font-semibold text-slate-950 dark:text-white">
                           <div className="flex flex-wrap items-baseline justify-end gap-x-1.5 gap-y-0.5" data-ui="plan-active-subscriptions-cell">

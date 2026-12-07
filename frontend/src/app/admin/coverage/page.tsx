@@ -401,7 +401,7 @@ function AdminCoverageContent() {
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
         density="compact"
-        title={t('admin.coverage_surface_title', {}, 'Service status')}
+        title={`${t('admin.coverage_surface_title', {}, 'Service status')} · ${formatInteger(visibleSummary.total)}`}
         description={t(
           'admin.coverage_surface_desc',
           {},
@@ -416,9 +416,6 @@ function AdminCoverageContent() {
             onClick={() => void loadCoverage(true)}
           />
         )}
-        summaryItems={[
-          { label: t('admin.coverage.summary_total', {}, 'Total'), value: formatInteger(visibleSummary.total) },
-        ]}
         freshness={
           activeQueue.generated_at
             ? `${t('common.updated_at', {}, 'Updated')} ${formatDate(activeQueue.generated_at)}`
@@ -450,7 +447,7 @@ function AdminCoverageContent() {
         aria-busy={isQueueTransition || isRefreshing}
       >
           <div className="space-y-3 border-b border-slate-200/80 px-4 py-4 dark:border-slate-800">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-start gap-3">
               <div role="group" aria-label={t('admin.coverage.status_filter_label')} className="flex flex-wrap items-center gap-2">
                 {filters.filter((filter) => filter.value === 'needs_action' || filter.value === 'all' || filter.count > 0 || view === filter.value).map((filter) => (
                   <BackofficeFilterPill
@@ -502,13 +499,6 @@ function AdminCoverageContent() {
                   </details>
                 ) : null}
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400" role="status">
-                {t('admin.coverage.pagination_range', {
-                  start: formatInteger(rangeStart),
-                  end: formatInteger(rangeEnd),
-                  total: formatInteger(pagination.total),
-                })}{isQueueTransition || isRefreshing ? ` · ${t('common.loading', {}, 'Loading...')}` : ''}
-              </p>
             </div>
 
             <div

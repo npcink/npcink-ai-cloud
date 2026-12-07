@@ -242,7 +242,7 @@ export function SupportRequestsWorkspace() {
     <BackofficePageStack className="space-y-5">
       <BackofficePageHeader
         density="compact"
-        title={t('admin.support_requests_title', {}, 'Tickets')}
+        title={`${t('admin.support_requests_title', {}, 'Tickets')}${hasLoaded ? ` · ${formatInteger(total)}` : ''}`}
         description={t('admin.support_requests_workspace_desc', {}, 'Prioritize unanswered customer issues, inspect one ticket, then continue the full conversation in its detail view.')}
         secondaryAction={(
           <AdminRefreshButton
@@ -257,7 +257,6 @@ export function SupportRequestsWorkspace() {
           ...(waitingForOperatorCount > 0 ? [{ label: t('admin.support_requests_waiting_for_operator', {}, 'Waiting for support'), value: formatInteger(waitingForOperatorCount), toneClassName: 'text-amber-600 dark:text-amber-300' }] : []),
           ...(overdueCount > 0 ? [{ label: t('admin.support_requests_overdue', {}, 'Overdue'), value: formatInteger(overdueCount), toneClassName: 'text-rose-600 dark:text-rose-300' }] : []),
           ...(waitingForCustomerCount > 0 ? [{ label: t('admin.support_requests_waiting_for_customer', {}, 'Waiting for customer'), value: formatInteger(waitingForCustomerCount) }] : []),
-          { label: t('admin.support_requests_total', {}, 'Filtered total'), value: formatInteger(total) },
           { label: t('common.updated_at', {}, 'Updated'), value: loadedAt ? formatDate(loadedAt.toISOString()) : t('common.unknown', {}, 'Unknown') },
         ]}
       />
@@ -286,7 +285,6 @@ export function SupportRequestsWorkspace() {
 
       <AdminDataTableFrame
         title={t('admin.support_requests_queue_title', {}, 'Customer ticket queue')}
-        resultLabel={t('admin.support_requests_result_count', { visible: formatInteger(items.length), total: formatInteger(total) }, `${formatInteger(items.length)} on this page · ${formatInteger(total)} total`)}
         dataUi="support-request-table"
         density="compact"
         bodyClassName="overflow-hidden"

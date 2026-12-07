@@ -232,9 +232,9 @@ export function ModelSupplierTable({
   return (
     <AdminDataTableFrame
       dataUi="model-supplier-directory"
-      title={translate('model_directory_title', 'Supplier directory')}
-      resultLabel={translate('directory_result_count', '{{count}} suppliers', { count: String(connections.length) })}
+      title={`${translate('model_directory_title', 'Supplier directory')} · ${connections.length}`}
       headerActions={toolbar}
+      headerPack="start"
       footer={(
         <details data-ui="supplier-boundary" className="border-t border-slate-200 px-4 py-3 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
           <summary className="cursor-pointer font-medium text-slate-600 dark:text-slate-300">
@@ -268,6 +268,9 @@ export function ModelSupplierTable({
               const isDeleting = asyncOperationRunning(deletingConnection, connection.connection_id);
               const isPreflightingDelete = asyncOperationRunning(preflightingDelete, connection.connection_id);
               const isConfirmingDelete = confirmingDeleteConnectionId === connection.connection_id;
+              const deleteFailure = [deletingConnection, preflightingDelete].find(
+                (operation) => operation.status === 'failed' && operation.key === connection.connection_id
+              )?.error;
               const matchingDeletePreflight = deletePreflight?.connection.connection_id === connection.connection_id
                 ? deletePreflight
                 : null;
@@ -285,6 +288,7 @@ export function ModelSupplierTable({
                 connection.last_error_code ||
                 isPreflightingDelete ||
                 isConfirmingDelete ||
+                deleteFailure ||
                 hasPendingImageHostRepair
               );
               const selectConnection = () => onSelectConnection(connection.connection_id);
@@ -395,6 +399,9 @@ export function ModelSupplierTable({
                                 : translate('image_host_repair_action', 'Approve this exact host')}
                             </button>
                           </div>
+                        ) : null}
+                        {deleteFailure ? (
+                          <p role="alert" data-ui="provider-delete-error" className="text-xs leading-5 text-amber-800 dark:text-amber-200">{deleteFailure}</p>
                         ) : null}
                         {isPreflightingDelete ? (
                           <p role="status" data-ui="provider-delete-preflight-loading" className="text-xs leading-5 text-slate-600 dark:text-slate-300">
