@@ -519,14 +519,15 @@ function AdminPluginObservabilityContent() {
     focus?: string | null;
     activity?: string | null;
   }) => {
-    const params = new URLSearchParams(searchParams.toString());
+    // The time control writes to history before this render's search params catch up.
+    const params = new URLSearchParams(window.location.search);
     Object.entries(updates).forEach(([key, value]) => {
       if (value && !(key === 'window' && value === 24) && !(key === 'plugin' && value === 'all')) params.set(key, String(value));
       else params.delete(key);
     });
     const query = params.toString();
     window.history.replaceState(null, '', query ? `${pathname}?${query}` : pathname);
-  }, [pathname, searchParams]);
+  }, [pathname]);
 
   const loadData = useCallback(async (refresh = false) => {
     requestAbortRef.current?.abort();
@@ -703,7 +704,7 @@ function AdminPluginObservabilityContent() {
   return (
     <BackofficePageStack spacing="compact">
       <BackofficePageHeader density="compact" descriptionDisplay="hint" title={t('admin.plugin_observability_title')} description={`${t('admin.plugin_obs_intro')}${data && data.totals.eventsTotal !== 0 && data.totals.errorTotal === 0 ? ` ${t('admin.plugin_obs_no_errors')}` : ''}`}
-        toolbarControls={<AdminObservationWindow />}
+        toolbarControls={<AdminObservationWindow defaultHours={24} />}
         freshness={data?.generatedAt ? `${t('common.updated_at')}: ${formatDate(data.generatedAt)}` : undefined}
         secondaryAction={<div className="flex gap-2"><button className="btn btn-secondary btn-sm" onClick={() => setMoreOpen(true)}>{t('admin.plugin_obs_more')}{data ? ` · ${data.attentionWorkflow.needsAttention}` : ''}</button><AdminRefreshButton label={t('common.refresh')} loading={loading} disabled={loading} onClick={() => void loadData(true)} /></div>}
         summaryItems={data ? [

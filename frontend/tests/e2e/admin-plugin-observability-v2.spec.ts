@@ -85,6 +85,8 @@ test('administrator investigates errors and sites, preserves filters and manages
   const harness = await installPluginObservabilityHarness(page);
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/admin/plugin-observability');
+  const windowControl = page.locator('[data-ui="admin-observation-window"]');
+  await expect(windowControl.getByRole('button', { name: /^1 day(s)?$|^1 天$/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('[data-ui="plugin-problems"]')).toContainText(/Model service timed out|模型服务响应超时/);
   await expect(page.locator('[data-ui="plugin-sites"]')).toContainText('site_mvp');
@@ -111,7 +113,13 @@ test('administrator investigates errors and sites, preserves filters and manages
   await expect(applySite).toBeFocused();
   await applySite.press('Enter');
   await expect(page).toHaveURL(/(?:\?|&)site=site_mvp(?:&|$)/);
-  await expect.poll(() => harness.getUrls().some(url => url.includes('site_id=site_mvp') && url.includes('window_hours=72'))).toBe(true);
+  const scope = new URL(page.url()).searchParams;
+  expect(scope.get('window')).toBe('72');
+  expect(scope.get('plugin')).toBe('npcink-cloud-addon');
+  await expect(windowControl.getByRole('button', { name: /^3 days$|^3 天$/ })).toHaveAttribute('aria-pressed', 'true');
+  await expect.poll(() => harness.getUrls().map(url => new URL(url).searchParams).some(params => (
+    params.get('site_id') === 'site_mvp' && params.get('plugin_slug') === 'npcink-cloud-addon' && params.get('window_hours') === '72'
+  ))).toBe(true);
   await page.getByRole('button', {name: /Alerts and more records|提醒与更多记录/}).click();
   await page.locator('[data-ui="plugin-attention-item"]').click();
   await expect(page).toHaveURL(/focus=attention-plugin-errors/);

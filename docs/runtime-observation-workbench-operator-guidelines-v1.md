@@ -146,6 +146,13 @@ range and scope as well as HTTP success. Mocked browser tests prove rendered
 behavior; focused M4 backend tests prove container integration, and neither
 claims real customer usage or human acceptance.
 
+On Plugin Observability, the default time control and the summary request both
+use 24 hours. When an operator applies a site or plugin filter after choosing a
+time range, merge the change into the current browser URL, not a render-time
+snapshot that can lag a history update. The focused browser case checks the
+selected time control, URL and request together, including the combined 72-hour,
+plugin and site scope. No table or disclosure changes were needed.
+
 Retained data may remain visible after a refresh fails in the same scope, with
 an explicit stale notice. A new site/time scope clears old data while loading;
 a failure must not label the old scope as the newly selected scope. Missing

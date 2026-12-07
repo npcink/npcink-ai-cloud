@@ -47,7 +47,7 @@ assert.doesNotMatch(layout, /admin-route-breadcrumb|AdminParentNavigationLink/, 
 assert.match(read('src/components/admin/AdminWorkspaceNavigation.tsx'), /observationNavigation[\s\S]*diagnosticNavigation[\s\S]*data-admin-secondary-navigation/, 'one shell navigation must own all six route families');
 assert.equal(layout.match(/<AdminWorkspaceNavigation/g)?.length, 1, 'shell must render one secondary navigation, without hidden duplicate menus');
 const pluginInvestigation = read('src/app/admin/plugin-observability/page.tsx');
-assert.match(pluginInvestigation, /toolbarControls=\{<AdminObservationWindow\s*\/>\}/, 'plugin investigation must use the shared window control in the page header');
+assert.match(pluginInvestigation, /toolbarControls=\{<AdminObservationWindow\s+defaultHours=\{24\}\s*\/>\}/, 'plugin investigation must use the shared window control in the page header with the summary default of 24 hours');
 assert.equal((pluginInvestigation.match(/<AdminObservationWindow\b/g) || []).length, 1, 'plugin investigation must have exactly one time control');
 assert.doesNotMatch(pluginInvestigation, /<AdminObservabilityTabs\b|WINDOW_OPTIONS\.map/, 'shell navigation owns the tabs; plugin investigation must not duplicate navigation or time controls');
 console.log(`admin_navigation_contract: ok (${Object.keys(manifest.routes).length} routes; no orphan business page)`);
