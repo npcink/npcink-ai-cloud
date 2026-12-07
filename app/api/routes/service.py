@@ -1666,7 +1666,10 @@ def _build_hosted_runtime_profile_projection(
             latest_run = None
             if binding is not None and candidate_instance_ids:
                 started_since_binding = RunRecord.started_at >= binding.updated_at
-                if session.get_bind().dialect.name == "sqlite" and not binding.updated_at.microsecond:
+                if (
+                    session.get_bind().dialect.name == "sqlite"
+                    and not binding.updated_at.microsecond
+                ):
                     # SQLite's server default omits fractional seconds; an ORM datetime bind
                     # adds .000000 and would sort an equal whole-second run before the cutoff.
                     started_since_binding = RunRecord.started_at >= literal(

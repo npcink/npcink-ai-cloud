@@ -6641,6 +6641,7 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
     editorial = WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
     now = datetime.now(UTC)
     saved = (now - timedelta(days=1)).replace(microsecond=0)
+    fallback_started_at = saved if same_second else now - timedelta(hours=2)
     with get_session(database_url) as session:
         for profile_id in (short, editorial):
             binding = session.get(RoutingBinding, profile_id)
@@ -6651,7 +6652,7 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
             ]
         for run_id, profile, started_at, status in (
             ("old-binding", short, saved - timedelta(minutes=1), "succeeded"),
-            ("use-fallback", short, saved if same_second else now - timedelta(hours=2), "succeeded"),
+            ("use-fallback", short, fallback_started_at, "succeeded"),
             ("still-running", short, now - timedelta(hours=1), "running"),
             ("another-route", "text.ai", now - timedelta(minutes=1), "succeeded"),
         ):
