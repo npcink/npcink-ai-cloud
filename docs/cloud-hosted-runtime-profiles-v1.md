@@ -93,11 +93,28 @@ The read projection contains:
 
 - explicit platform and connector identity;
 - available runtime instances grouped by execution kind;
-- six supported WordPress profiles, ordered candidate instance IDs, and
-  `availability_state` (`active` or `paused`);
+- WordPress profiles with ordered `configured_candidate_instance_ids` (saved
+  slots), `candidate_instance_ids` (the existing catalog-eligible projection),
+  `blocked_candidates` (reason and known identity), and `availability_state`
+  (`active` or `paused`), plus `latest_run` (metadata only) for the exact profile:
+  latest completed run started at or after the current binding's recorded
+  save time and within the last 14 days, or `null` if not observed. This is not capability evidence
+  or a claim that every task works; `text.ai` and admin probes do not count;
+- `unavailable_models` with known eligibility or sync blockers, separate from
+  selectable instances. This is not the supplier's complete upstream catalog;
 - `read_only_profiles` containing the effective `text.ai` candidate chain,
   source profile and readiness; this is not historical call evidence;
 - the Cloud/local ownership boundary.
+
+The model-supplier directory reports catalog handoff separately from the saved
+connection: pending/failed synchronization is recoverable on the supplier row;
+the count is of selectable models for active hosted uses, not proof of a paid
+capability or a successful run. A supplier update that would remove the last
+executable candidate of an active hosted use returns
+`provider_connection.last_runtime_candidate` with the affected profile IDs.
+A subsequent intentional save must acknowledge those exact IDs. A change that
+merely removes a redundant candidate does not require that acknowledgement.
+Neither supplier updates nor the acknowledgement rewrite candidate bindings.
 
 The write request must repeat `contract_version`, `platform_kind`,
 `connector_id`, `operation_contract_version`, and a profile set. `PUT` requires the complete catalog; `PATCH` accepts a
@@ -123,13 +140,39 @@ and translates JSON object/schema output formats; the WordPress task and
 prompt ownership remain unchanged. This configuration is development evidence,
 not production model acceptance or proof of editorial quality.
 
-Candidate instances, when present, must be available, enabled by the provider
-model allowlist, compatible with the profile execution kind, and limited to a
-primary plus one fallback. An empty candidate chain is an explicit fail-closed `needs_candidates` state, so a
+New or moved candidates must be available, enabled by the provider model
+allowlist, compatible with the execution kind, and limited to a primary plus
+one fallback. Text PATCH may retain an already saved instance in the same slot
+when health, catalog eligibility or compatibility changes; retaining that slot
+never bypasses eligibility for a new selection or changes runtime routing.
+Full replacement and media capability validation stay strict. An empty running
+candidate chain is a fail-closed `needs_candidates` state, so a
 missing media provider does not block unrelated profile configuration. Writes
 require an idempotency key and return an auditable operator receipt. Existing
 Cloud operator notes must round-trip unchanged when the page does not edit
 them.
+
+In the Admin candidate editor, the candidate rows show the selected primary
+and fallback. The toolbar clears the chain or fallback in the draft only;
+**Save usage** applies the change. A selected model filtered out of the table
+or blocked remains visible in a short slot summary. Confirmed blockers are
+marked **Not selectable** with a reason, without primary/fallback controls.
+There is no default exclusion count: search matches and scopes with no
+selectable candidate surface available exclusion reasons directly. An already
+selected blocker appears once, in its slot summary. Health blockers link to
+the filtered provider/model evidence; supplier, enablement and sync issues link
+to Model suppliers, filtered by known supplier. Those links open in a new tab to preserve the
+current draft. Incompatible results provide a one-click return to compatible
+candidates. Unknown or degraded text health remains a warning, not a new
+selection gate. Pending health evidence is labeled **Health unconfirmed · selectable**.
+For both unconfirmed and degraded text candidates, **View recent calls** opens
+the existing Model suppliers health panel in a new tab, scoped to the exact
+supplier and catalog model ID. It shows the bounded
+24-hour or 7-day sample across uses; an empty sample is not a failure. The
+panel lets operators change suppliers, search model IDs by substring, or clear
+its own filters independently of the supplier directory. The link and filters
+only read evidence and never send a provider test. The existing media
+verification gate still applies.
 
 ## Direct Cutover
 
@@ -199,14 +242,21 @@ independent of the saved connection. Manual checks describe the stage proved,
 without implying verified model generation. Persistent next-step content offers
 an action rather than repeating the save receipt.
 
-Usage candidate tables default to current compatible catalog models. Unselected
-catalog-missing or unavailable models are retained under a closed “Unconfirmed
-or unavailable models” disclosure, with counts and a supplier-management link.
-Selected problematic primary/fallback models remain in the main table with
-reasons so they can be replaced. Filters apply to both groups, with a separate
-bounded visible count per group. This changes visibility only: text models with
-missing catalog evidence retain their existing selection eligibility, and media
-capability verification requirements remain unchanged.
+Usage candidate tables default to current compatible catalog models. Previously
+enabled catalog entries whose supplier no longer confirms them may remain
+eligible; they are presented separately from confirmed catalog models and
+from known blockers.
+Saved primary/fallback slots remain in the directory and dialog with blockers
+and next steps, without promoting the displayed fallback into the primary slot.
+Ineligible known models appear under “Models excluded from selection” with no
+selection action; search can also show known candidates incompatible with the
+current use. A search with no evidence links to supplier account catalog,
+enabled selection and sync checks without claiming why the model is absent.
+Filters and bounded visible counts apply to both the candidate and diagnostic
+lists. If the latest health snapshot reports zero recent calls, the Admin text
+view shows unconfirmed health, not verified recovery. This is a read-only
+observation and does not change routing, health thresholds, deployment
+readiness, or media capability verification.
 
 The next action configures usages with a supplier filter, or enables models
 first when none are selected.

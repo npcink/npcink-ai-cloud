@@ -689,12 +689,23 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     )
     assert create_response.status_code == 200, create_response.text
 
+    def handoff() -> dict[str, Any]:
+        response = client.get(
+            "/internal/service/admin/ai-resources", headers=build_internal_headers(),
+        )
+        assert response.status_code == 200, response.text
+        return next(item["catalog_handoff"] for item in response.json()["data"]["connections"]
+                    if item["connection_id"] == "deepseek")
+
+    assert handoff() == {"state": "pending", "configurable_model_count": 0}
+
     test_response = client.post(
         "/internal/service/admin/provider-connections/deepseek/test",
         headers=build_internal_headers(idempotency_key="provider-connection-deepseek-test"),
     )
 
     assert test_response.status_code == 200, test_response.text
+    assert handoff() == {"state": "synced", "configurable_model_count": 1}
     test_data = test_response.json()["data"]
     assert test_data["catalog"]["provider_id"] == "deepseek"
     assert test_data["catalog"]["display_name"] == "DeepSeek"

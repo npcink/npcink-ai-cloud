@@ -29,6 +29,10 @@ export type SupplierConnection = {
   runtime_profile_ids: string[];
   model_ids?: string[];
   model_namespace_prefix?: string;
+  catalog_handoff?: {
+    state: 'disabled' | 'connection_required' | 'failed' | 'pending' | 'synced';
+    configurable_model_count: number;
+  };
   model_usage_references?: Array<{ model_id: string; profile_id: string; role: string }>;
   config?: {
     image_response_format?: string;

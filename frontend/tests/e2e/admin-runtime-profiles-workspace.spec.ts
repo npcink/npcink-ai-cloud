@@ -139,13 +139,20 @@ function projection(profiles: typeof initialProfiles, receipt?: Record<string, u
   };
 }
 
-async function installRuntimeProfilesHarness(page: Page, options: { profiles?: typeof initialProfiles; additionalInstances?: typeof primaryInstance[] } = {}) {
+type RuntimeProjection = ReturnType<typeof projection> & { unavailable_models?: unknown[] };
+
+async function installRuntimeProfilesHarness(page: Page, options: {
+  profiles?: typeof initialProfiles;
+  additionalInstances?: typeof primaryInstance[];
+  decorateProjection?: (result: RuntimeProjection) => void;
+} = {}) {
   await installAdminMocks(page);
   const writes: CapturedWrite[] = [];
   let profiles = structuredClone(options.profiles || initialProfiles);
   const currentProjection = (receipt?: Record<string, unknown>) => {
     const result = projection(profiles, receipt);
     result.available_instances.text.push(...(options.additionalInstances || []));
+    options.decorateProjection?.(result);
     return result;
   };
 
@@ -815,7 +822,7 @@ test('candidate editing saves only the current usage with an auditable PATCH rec
   await expect(backupRow).toContainText('Text Backup');
   await expect(backupRow).toContainText('text-model-v2');
   await backupRow.getByRole('radio', { name: /Use text-model-v2 as fallback|将 text-model-v2 设为兜底模型/i }).check();
-  await expect(dialog.getByText('Text Backup · text-model-v2')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: /Clear fallback|清除兜底/ })).toBeVisible();
   await expect(backupRow.getByRole('radio', { name: /Use text-model-v2 as fallback|将 text-model-v2 设为兜底模型/i })).toBeChecked();
 
   await dialog.getByRole('button', { name: /Save usage|保存用途/i }).click();
@@ -864,6 +871,7 @@ test('candidate editing can save an explicit empty fail-closed chain', async ({ 
   await profileRow(page, 'route.classification').getByRole('button', { name: /^Configure$|^配置$/i }).click();
   const dialog = page.getByRole('dialog', { name: /Configure candidate chain|配置候选链/i });
   await dialog.getByRole('button', { name: /Clear candidate chain|清空候选链/i }).click();
+  expect(writes).toHaveLength(0);
   await dialog.getByRole('button', { name: /Save usage|保存用途/i }).click();
 
   await expect.poll(() => writes.length).toBe(1);
@@ -872,6 +880,48 @@ test('candidate editing can save an explicit empty fail-closed chain', async ({ 
     candidate_instance_ids: [],
   });
   await expect(profileRow(page, 'route.classification')).toContainText(/Unconfigured|未配置/i);
+});
+
+test('candidate toolbar keeps filtered selections visible and clearing fallback changes only the draft', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1056, height: 800 });
+  const profiles = structuredClone(initialProfiles);
+  profiles[0].candidate_instance_ids = [primaryInstance.instance_id, fallbackInstance.instance_id];
+  const writes = await installRuntimeProfilesHarness(page, { profiles });
+  await page.goto('/admin/runtime-profiles');
+  const row = profileRow(page, 'route.short_text');
+  const configure = row.getByRole('button', { name: /^Configure$|^配置$/ });
+  await configure.click();
+  const dialog = page.getByRole('dialog');
+  const toolbar = dialog.locator('[data-ui="runtime-profile-model-toolbar"]');
+  const notes = dialog.locator('[data-ui="runtime-profile-selected-notes"]');
+  const search = toolbar.getByRole('searchbox');
+  const supplier = toolbar.getByRole('combobox');
+  await expect(notes).toHaveCount(0);
+  await search.fill(fallbackInstance.model_id);
+  await expect(notes).toContainText(/Primary model|主模型/);
+  await expect(notes).toContainText(primaryInstance.model_id);
+  await expect(notes).toContainText(/Hidden by current filters|当前筛选未显示/);
+  await expect(candidateRow(page, fallbackInstance.instance_id).getByRole('radio').last()).toBeChecked();
+  await search.clear();
+  await supplier.selectOption(primaryInstance.provider_id);
+  await expect(notes).toContainText(/Fallback model|兜底模型/);
+  await expect(notes).toContainText(fallbackInstance.model_id);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await dialog.screenshot({ path: testInfo.outputPath('runtime-candidate-filtered-1056.png') });
+  await toolbar.getByRole('button', { name: /Clear fallback|清除兜底/ }).click();
+  await expect(notes).toHaveCount(0);
+  await expect(candidateRow(page, primaryInstance.instance_id).getByRole('radio').first()).toBeChecked();
+  expect(writes).toHaveLength(0);
+  await page.keyboard.press('Escape');
+  await configure.click();
+  await expect(candidateRow(page, fallbackInstance.instance_id).getByRole('radio').last()).toBeChecked();
+  await toolbar.getByRole('button', { name: /Clear fallback|清除兜底/ }).click();
+  await dialog.getByRole('button', { name: /Save usage|保存用途/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body.profiles).toEqual([expect.objectContaining({
+    candidate_instance_ids: [primaryInstance.instance_id],
+  })]);
 });
 
 test('an invalid hosted runtime contract fails closed instead of rendering an empty workspace', async ({ page }) => {
@@ -971,7 +1021,8 @@ test('runtime profile table and workbench keep the accepted PC density', async (
 
   await profileRow(page, 'route.classification').getByRole('button', { name: /^Configure$|^配置$/i }).click();
   const workbench = page.getByRole('dialog', { name: /Configure candidate chain|配置候选链/i });
-  await expect(workbench.locator('[data-ui="admin-configuration-table"]').first()).toBeVisible();
+  await expect(workbench.locator('[data-ui="admin-configuration-table"]')).toHaveCount(0);
+  await expect(workbench.locator('[data-ui="runtime-profile-selected-notes"]')).toHaveCount(0);
   await expect(workbench.locator('[data-ui="runtime-profile-candidate-table"]')).toBeVisible();
   await expect(workbench).toHaveCSS('overflow-y', 'hidden');
   await expect(workbench.locator('[data-content-mode="contained"]')).toBeVisible();
@@ -1004,6 +1055,7 @@ test('runtime profile table and workbench keep the accepted PC density', async (
   expect(runtimeScrollOwners.length).toBeLessThanOrEqual(1);
   await expect(workbench.getByRole('radio')).toHaveCount(4);
   await expect(candidateRow(page, 'text.unavailable')).not.toBeVisible();
+  await workbench.locator('.admin-workbench-dialog').screenshot({ path: testInfo.outputPath('runtime-candidate-normal-1440.png') });
   await workbench.locator('[data-ui="runtime-profile-other-candidates"] > summary').click();
   await expect(workbench.getByRole('radio')).toHaveCount(6);
   await expect(candidateRow(page, 'text.unavailable')).toContainText(/Unavailable|不可用/i);
@@ -1397,6 +1449,8 @@ test('policy recovery only reads, retains its draft, and validates each required
   await page.goto('/admin/runtime-profiles');
   await page.locator('[data-ui="media-recognition-policy"]').getByRole('button', { name: /^Configure$|^配置$/ }).click();
   const section = page.getByRole('dialog', { name: /Site media recognition|站内媒体识别/ });
+  // Wait for the dialog's initial focus before asserting validation during editing.
+  await expect(section.locator('[data-ui="admin-workbench-close"]')).toBeFocused();
   const start = section.getByLabel(/Window start|开始时间/);
   const end = section.getByLabel(/Window end|结束时间/);
   const save = section.getByRole('button', { name: /Save recognition policy|保存识别策略/ });
@@ -1742,3 +1796,223 @@ for (const failure of [
     expect(probes).toBe(1);
   });
 }
+
+test('blocked text slots stay visible and survive a settings-only save', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  const profiles = structuredClone(initialProfiles);
+  profiles[0].candidate_instance_ids = [primaryInstance.instance_id, fallbackInstance.instance_id];
+  const blocked = {
+    instance_id: primaryInstance.instance_id,
+    provider_id: primaryInstance.provider_id,
+    provider_display_name: primaryInstance.provider_display_name,
+    model_id: 'gpt-6.2-sol',
+    reason: 'unhealthy',
+  };
+  const writes = await installRuntimeProfilesHarness(page, {
+    profiles,
+    additionalInstances: [
+      { ...fallbackInstance, instance_id: 'text.degraded', model_id: 'degraded-model', health_status: 'degraded' },
+      { ...fallbackInstance, instance_id: 'text.unknown', model_id: 'gateway/xai/model', upstream_model_id: 'xai/model', health_status: 'unknown' },
+    ],
+    decorateProjection(result) {
+      const profile = result.profiles[0];
+      result.profiles = [Object.assign({ ...profile }, {
+        configured_candidate_instance_ids: profile.candidate_instance_ids,
+        candidate_instance_ids: profile.candidate_instance_ids.filter((id) => id !== blocked.instance_id),
+        blocked_candidates: [blocked],
+      }), ...result.profiles.slice(1)];
+      result.available_instances.text = result.available_instances.text
+        .filter((instance) => instance.instance_id !== blocked.instance_id)
+        .map((instance) => instance.instance_id === fallbackInstance.instance_id
+          ? { ...instance, health_observation: 'no_recent_calls' } : instance);
+      result.unavailable_models = [blocked, {
+        ...blocked,
+        instance_id: '',
+        model_id: 'gpt-6.1-sol',
+        reason: 'not_in_runtime_catalog',
+      }];
+    },
+  });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/admin/runtime-profiles');
+  const row = profileRow(page, 'route.short_text');
+  await expect(row.getByRole('cell').nth(0)).toContainText('gpt-6.2-sol');
+  await expect(row.getByRole('cell').nth(0)).toContainText(/Skipped at runtime|运行时暂时跳过/i);
+  await expect(row.getByRole('cell').nth(1)).toContainText(/Health unconfirmed · selectable|待验证 · 仍可选/i);
+  await page.screenshot({ path: testInfo.outputPath('runtime-blocked-1440.png') });
+  await row.getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-ui="runtime-profile-model-block"]')).toBeVisible();
+  await expect(dialog.locator('[data-ui="runtime-profile-excluded-models"]')).toHaveCount(0);
+  await expect(dialog.getByRole('link', { name: /Runtime diagnostics|运行排障/i })).toHaveAttribute('href', `/admin/ai-resources?${new URLSearchParams({ evidence_provider: blocked.provider_id, evidence_model: blocked.model_id })}#provider-model-health`);
+  const search = dialog.getByRole('searchbox', { name: /Search models|搜索模型/i });
+  const fallback = candidateRow(page, fallbackInstance.instance_id);
+  await expect(fallback.getByText('待验证 · 仍可选', { exact: true })).toBeVisible();
+  await expect(fallback.getByRole('radio').first()).toBeEnabled();
+  await expect(fallback.getByRole('radio').last()).toBeChecked();
+  await expect(fallback.getByRole('link', { name: /查看近期调用/ })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('runtime-health-pending-1440.png') });
+  await page.setViewportSize({ width: 1056, height: 800 });
+  await search.fill('xai/model');
+  const unknown = candidateRow(page, 'text.unknown');
+  const recentCalls = unknown.getByRole('link', { name: /查看近期调用/ });
+  await expect(unknown.getByText('待验证 · 仍可选', { exact: true })).toBeVisible();
+  await expect(unknown.getByRole('radio').first()).toBeEnabled();
+  const evidencePath = '/admin/ai-resources?evidence_provider=provider_backup&evidence_model=gateway%2Fxai%2Fmodel';
+  await expect(recentCalls).toHaveAttribute('href', `${evidencePath}#provider-model-health`);
+  await expect(recentCalls).toHaveAttribute('target', '_blank');
+  const evidenceRoute = `**${evidencePath}`;
+  await page.context().route(evidenceRoute, (route) => route.fulfill({ contentType: 'text/html', body: '<title>Evidence target</title>' }));
+  const [evidenceTab] = await Promise.all([page.waitForEvent('popup'), recentCalls.click()]);
+  await expect(evidenceTab).toHaveURL((url) => `${url.pathname}${url.search}${url.hash}` === `${evidencePath}#provider-model-health`);
+  await evidenceTab.close();
+  await page.context().unroute(evidenceRoute);
+  await expect(dialog).toBeVisible();
+  await expect(search).toHaveValue('xai/model');
+  expect(writes).toHaveLength(0);
+  await page.screenshot({ path: testInfo.outputPath('runtime-health-pending-1056.png') });
+  await search.fill('degraded-model');
+  const degraded = candidateRow(page, 'text.degraded');
+  await expect(degraded.getByText(/Degraded health.*selectable|健康度下降.*仍可选/i)).toBeVisible();
+  await expect(degraded.getByRole('radio').first()).toBeEnabled();
+  const degradedCalls = degraded.getByRole('link', { name: /查看近期调用/ });
+  await expect(degradedCalls).toBeVisible();
+  await expect(degradedCalls).toHaveAttribute('href', '/admin/ai-resources?evidence_provider=provider_backup&evidence_model=degraded-model#provider-model-health');
+  await expect(degradedCalls).toHaveAttribute('target', '_blank');
+  await page.screenshot({ path: testInfo.outputPath('runtime-health-degraded-1056.png') });
+  await search.fill('gpt-6.1-sol');
+  const excluded = dialog.locator('[data-ui="runtime-profile-excluded-models"]');
+  await expect(excluded.getByText('gpt-6.1-sol', { exact: false })).toBeVisible();
+  await expect(excluded.getByText(/No synced runtime instance|没有对应实例/i)).toBeVisible();
+  await expect(excluded.getByText(/Not selectable|^不可选$/i)).toBeVisible();
+  const supplierLink = excluded.getByRole('link', { name: /Manage suppliers|管理供应商/i });
+  const supplierPath = `/admin/ai-resources?${new URLSearchParams({ q: blocked.provider_id, supplier: blocked.provider_id, model: 'gpt-6.1-sol' })}`;
+  await expect(supplierLink).toHaveAttribute('href', supplierPath);
+  await expect(supplierLink).toHaveAttribute('target', '_blank');
+  const supplierRoute = `**${supplierPath}`;
+  await page.context().route(supplierRoute, (route) => route.fulfill({ body: 'Filtered supplier destination' }));
+  const [supplierTab] = await Promise.all([page.waitForEvent('popup'), supplierLink.click()]);
+  await expect(supplierTab).toHaveURL(url => `${url.pathname}${url.search}` === supplierPath);
+  await supplierTab.close();
+  await page.context().unroute(supplierRoute);
+  await expect(search).toHaveValue('gpt-6.1-sol');
+  expect(writes).toHaveLength(0);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('runtime-model-diagnostic-1056.png') });
+  await search.fill('gpt-6.2-sol');
+  await expect(excluded).toHaveCount(0);
+  await expect(dialog.locator('[data-ui="runtime-profile-model-block"]').getByText(/Not selectable|^不可选$/i)).toBeVisible();
+  const diagnostics = dialog.getByRole('link', { name: /Runtime diagnostics|运行排障/i });
+  await expect(diagnostics).toHaveCount(1);
+  await expect(diagnostics).toHaveAttribute('target', '_blank');
+  await expect(dialog.getByText(/No matching candidate or exclusion record|没有匹配的候选或排除记录/i)).toHaveCount(0);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  await search.fill('gpt-6.1-sol-not-in-any-record');
+  await expect(dialog.getByText(/No matching candidate or exclusion record|没有匹配的候选或排除记录/i)).toBeVisible();
+  await dialog.getByRole('button', { name: /Advanced settings|高级设置/i }).click();
+  await dialog.getByRole('spinbutton', { name: /Timeout|超时/i }).fill('35');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveAccessibleName(/Configure candidate chain|配置候选链/i);
+  await dialog.getByRole('button', { name: /Save usage|保存用途/i }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toHaveLength(1);
+  expect(writes[0].body.profiles).toEqual([expect.objectContaining({
+    candidate_instance_ids: [primaryInstance.instance_id, fallbackInstance.instance_id],
+    timeout_ms: 35000,
+  })]);
+  await expect(row.getByRole('cell').nth(0)).toContainText('gpt-6.2-sol');
+});
+
+
+test('an incompatible saved model never becomes selectable and offers a route back to compatible models', async ({ page }) => {
+  const writes = await installRuntimeProfilesHarness(page, {
+    decorateProjection(result) {
+      const profile = result.profiles[0];
+      Object.assign(profile, {
+        configured_candidate_instance_ids: [primaryInstance.instance_id],
+        candidate_instance_ids: [],
+        blocked_candidates: [{ ...primaryInstance, reason: 'incompatible_use' }],
+      });
+      result.available_instances.text = [fallbackInstance];
+      result.available_instances.audio_generation = [{ ...primaryInstance, model_feature: 'audio_generation' }];
+    },
+  });
+  await page.goto('/admin/runtime-profiles');
+  await profileRow(page, 'route.short_text').getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  const dialog = page.getByRole('dialog');
+  const savedBlock = dialog.locator('[data-ui="runtime-profile-model-block"]');
+  await expect(savedBlock.getByText(/Not selectable|^不可选$/i)).toBeVisible();
+  await expect(dialog.locator(`[data-instance-id="${primaryInstance.instance_id}"]`)).toHaveCount(0);
+  const search = dialog.getByRole('searchbox');
+  await search.fill(primaryInstance.model_id);
+  await expect(savedBlock.getByText(/does not support this use|不支持当前用途/i)).toBeVisible();
+  await expect(dialog.locator('[data-ui="runtime-profile-excluded-models"]')).toHaveCount(0);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  await savedBlock.getByRole('button', { name: /Show compatible models|查看兼容候选/i }).click();
+  await expect(search).toBeFocused();
+  await expect(search).toHaveValue('');
+  await expect(dialog.locator(`[data-instance-id="${fallbackInstance.instance_id}"]`).getByRole('radio').first()).toBeEnabled();
+  await expect(savedBlock).toBeVisible();
+  expect(writes).toHaveLength(0);
+});
+
+test('supplier scope with no selectable model shows exclusion evidence without a search', async ({ page }) => {
+  const writes = await installRuntimeProfilesHarness(page, {
+    decorateProjection(result) {
+      result.unavailable_models = [{ ...unavailableInstance, instance_id: '', reason: 'not_in_runtime_catalog' }];
+    },
+  });
+  await page.goto('/admin/runtime-profiles');
+  await profileRow(page, 'route.short_text').getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  const dialog = page.getByRole('dialog');
+  const excluded = dialog.locator('[data-ui="runtime-profile-excluded-models"]');
+  await expect(excluded).toHaveCount(0);
+  await dialog.getByRole('combobox').selectOption(unavailableInstance.provider_id);
+  await expect(dialog.getByRole('searchbox')).toHaveValue('');
+  await expect(excluded.getByText(/No synced runtime instance|没有对应实例/i)).toBeVisible();
+  await expect(excluded.getByRole('link', { name: /Manage suppliers|管理供应商/ })).toBeVisible();
+  await expect(excluded.getByRole('radio')).toHaveCount(0);
+  expect(writes).toHaveLength(0);
+});
+
+test('linked supplier model opens the exact candidate and reports incompatible use', async ({ page }, testInfo) => {
+  const writes = await installRuntimeProfilesHarness(page, {
+    additionalInstances: [{ ...primaryInstance, instance_id: 'text.neighbor', model_id: `${primaryInstance.model_id}-neighbor` }],
+    profiles: [...initialProfiles, { ...initialProfiles[0], profile_id: 'wp-ai.image-generation',
+      execution_kind: 'image_generation', tasks: ['image_generation'], candidate_instance_ids: [] }],
+  });
+  const params = new URLSearchParams({ provider: primaryInstance.provider_id, model: primaryInstance.model_id });
+  await page.setViewportSize({ width: 1056, height: 900 });
+  await page.goto(`/admin/runtime-profiles?${params}`);
+  const scope = page.locator('[data-ui="runtime-linked-model"]');
+  await expect(scope).toContainText(primaryInstance.model_id);
+  await scope.getByRole('button', { name: /Short text|短文本/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('searchbox')).toHaveValue(primaryInstance.model_id);
+  await expect(candidateRow(page, primaryInstance.instance_id)).toBeVisible();
+  await expect(candidateRow(page, 'text.neighbor')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await profileRow(page, 'wp-ai.image-generation').getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  await expect(dialog.locator('[data-ui="runtime-profile-excluded-models"]')).toContainText(/does not support this use|不支持当前用途/);
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('runtime-linked-model-incompatible-1056.png') });
+  expect(writes).toHaveLength(0);
+});
+
+test('runtime row separates current saved usage evidence from no sample and links an exact run', async ({ page }, testInfo) => {
+  await installRuntimeProfilesHarness(page, { decorateProjection(result) {
+    result.profiles = [Object.assign({ ...result.profiles[0] }, { latest_run: {
+      run_id: 'run-fallback', site_id: 'site-alpha', status: 'succeeded',
+      finished_at: '2026-12-04T09:30:00Z', model_id: 'fallback-result-model', fallback_used: true,
+    } }), Object.assign({ ...result.profiles[1] }, { latest_run: null })];
+  } });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/admin/runtime-profiles');
+  const evidence = profileRow(page, initialProfiles[0].profile_id).locator('[data-ui="profile-recent-run"]');
+  await expect(evidence).toContainText('fallback-result-model');
+  await expect(evidence).toContainText(/Fallback used|使用了兜底/);
+  await expect(evidence.getByRole('link')).toHaveAttribute('href', '/admin/troubleshooting?window=336&site=site-alpha&run_id=run-fallback');
+  await expect(profileRow(page, initialProfiles[1].profile_id).locator('[data-ui="profile-recent-run"]')).toContainText(/No completed run since save|保存后未观测到已完成的运行/);
+  await page.screenshot({ path: testInfo.outputPath('runtime-usage-evidence-1440.png') });
+});

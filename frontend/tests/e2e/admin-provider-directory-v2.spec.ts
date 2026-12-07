@@ -1277,6 +1277,82 @@ test('provider model health stays a collapsed read-only evidence panel', async (
   await expect(healthPanel.locator('table')).toBeVisible();
 });
 
+test('a model evidence link keeps the exact supplier and model scope across windows', async ({ page }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  await installProviderDirectoryHarness(page);
+  await page.goto('/admin/ai-resources?evidence_provider=openai&evidence_model=gpt-5.4-mini#provider-model-health');
+
+  const healthPanel = page.locator('[data-ui="provider-model-health"]');
+  await expect(healthPanel).toHaveAttribute('open', '');
+  await expect(healthPanel.getByRole('combobox', { name: '供应商' })).toHaveValue('openai');
+  await expect(healthPanel.getByRole('searchbox', { name: '搜索模型' })).toHaveValue('gpt-5.4-mini');
+  await expect(healthPanel.getByText('精确匹配：gpt-5.4-mini')).toBeVisible();
+  await expect(healthPanel.getByText(/最多 200 条近期供应商调用/)).toBeVisible();
+  await expect(healthPanel.getByText('当前样本没有该模型的调用记录，不代表调用失败。')).toBeVisible();
+  await expect(healthPanel.locator('tbody tr')).toHaveCount(0);
+
+  await healthPanel.getByRole('button', { name: /最近 7 天|近 7 天/i }).click();
+  await expect(healthPanel.locator('tbody tr')).toHaveCount(1);
+  await expect(healthPanel.locator('tbody tr')).toContainText('gpt-5.4-mini');
+  await expect(healthPanel.getByText('gpt-5.5', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('provider-health-scoped-1440.png') });
+
+  await page.goto('/admin/ai-resources?evidence_provider=minimax&evidence_model=gpt-5.4-mini#provider-model-health');
+  await healthPanel.getByRole('button', { name: /最近 7 天|近 7 天/i }).click();
+  await expect(healthPanel.getByText('当前样本没有该模型的调用记录，不代表调用失败。')).toBeVisible();
+});
+
+test('model health filters can be changed and cleared without changing the supplier directory', async ({ page }, testInfo) => {
+  const evidence = observeAdminBrowserEvidence(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.setViewportSize({ width: 1056, height: 800 });
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  await installProviderDirectoryHarness(page);
+  await page.goto('/admin/ai-resources?q=MQZJ&evidence_provider=openai&evidence_model=gpt-5.4-mini#provider-model-health');
+  const panel = page.locator('[data-ui="provider-model-health"]');
+  const supplier = panel.getByRole('combobox', { name: '供应商' });
+  const model = panel.getByRole('searchbox', { name: '搜索模型' });
+  const rows = panel.locator('tbody tr');
+  const empty = '当前样本没有符合筛选条件的调用记录，不代表调用失败。';
+
+  await model.fill('  GPT-5  ');
+  await model.press('Enter');
+  await expect(model).toHaveValue('GPT-5');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('gpt-5.5');
+  await expect(page).toHaveURL((url) => url.searchParams.get('evidence_q') === 'GPT-5' && !url.searchParams.has('evidence_model'));
+  await page.reload();
+  await expect(panel).toHaveAttribute('open', '');
+  await expect(model).toHaveValue('GPT-5');
+  await expect(supplier).toHaveValue('openai');
+
+  await supplier.selectOption('minimax');
+  await expect(panel.getByText(empty)).toBeVisible();
+  await expect(rows).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('provider-health-filters-empty-1056.png'), animations: 'disabled' });
+  await model.fill('M2.1');
+  await panel.getByRole('button', { name: '搜索', exact: true }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('MiniMax-M2.1');
+  await page.screenshot({ path: testInfo.outputPath('provider-health-filters-result-1056.png'), animations: 'disabled' });
+
+  const sevenDays = panel.getByRole('button', { name: '近 7 天' });
+  await sevenDays.click();
+  await panel.getByRole('button', { name: '清除筛选' }).click();
+  await expect(supplier).toHaveValue('');
+  await expect(model).toHaveValue('');
+  await expect(sevenDays).toHaveAttribute('aria-pressed', 'true');
+  await expect(rows).toHaveCount(3);
+  await expect(page).toHaveURL((url) => url.search === '?q=MQZJ' && url.hash === '#provider-model-health');
+  await expect(page.locator('[data-ui="supplier-directory-toolbar"] input')).toHaveValue('MQZJ');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(evidence.consoleErrors).toEqual([]);
+  expect(evidence.networkFailures.filter((failure) => !failure.endsWith(' - net::ERR_ABORTED'))).toEqual([]);
+});
+
 test('provider failures show one localized reason near the affected row', async ({ page }, testInfo) => {
   const pageErrors: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -1494,7 +1570,8 @@ test('a delayed reference failure does not leak into another supplier workbench'
 });
 
 test('existing supplier uses PATCH without replacing the Key and keeps the next action visible at 1056px', async ({ page }) => {
-  await installProviderDirectoryHarness(page);
+  await installProviderDirectoryHarness(page, { connections: connections.map((connection) => connection.connection_id === 'model_ready'
+    ? { ...connection, catalog_handoff: { state: 'synced', configurable_model_count: 2 } } : connection) });
   let submitted: Record<string, unknown> | undefined;
   await page.route('**/api/admin/provider-connections/model_ready', async (route) => {
     expect(route.request().method()).toBe('PATCH');
@@ -1928,6 +2005,58 @@ test('M02 saving locks the supplier draft until the submitted result is confirme
   await expect(page.getByRole('dialog').getByLabel(/Display name|显示名称/)).toHaveValue('Submitted name');
 });
 
+test('existing supplier fetches account models without sending an empty key or saving the supplier', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1056, height: 850 });
+  await installProviderDirectoryHarness(page);
+  await page.route('**/api/admin/model-references?**', (route) => route.fulfill({ json: buildAdminApiEnvelope({
+    items: [], total: 0, source_summary: [{ source_id: 'models.dev', status: 'active', last_synced_at: new Date().toISOString() }],
+  }) }));
+  let requestBody: Record<string, unknown> | undefined;
+  let supplierWrites = 0;
+  await page.route('**/api/admin/provider-connections/model_ready', (route) => {
+    supplierWrites += 1;
+    return route.fulfill({ status: 500, json: buildAdminApiErrorEnvelope('Unexpected supplier write') });
+  });
+  await page.route('**/api/admin/provider-connections/preview-catalog', (route) => {
+    requestBody = route.request().postDataJSON();
+    if (Object.hasOwn(requestBody!, 'credential')) {
+      return route.fulfill({ status: 400, json: buildAdminApiErrorEnvelope('No credential supplied', 'provider_connection.preview_credential_required') });
+    }
+    const modelIds = ['gpt-5.5', 'gpt-5.4-mini', 'fixture-new-account-model'];
+    return route.fulfill({ json: buildAdminApiEnvelope({
+      provider_id: 'openai', model_count: modelIds.length, model_ids: modelIds,
+      models: modelIds.map(model_id => ({ model_id, family: 'text', feature: 'text', status: 'active', verified: true, runtime_supported: true })),
+    }) });
+  });
+  await page.goto('/admin/ai-resources');
+  const dialog = await openReadySupplier(page);
+  await dialog.getByRole('tab', { name: /Model management|模型管理/ }).click();
+  await dialog.getByRole('button', { name: /Get account models|获取账户模型/ }).click();
+  await expect(dialog).toContainText(/Fetched 3 account models|已获取 3 个账户型号/);
+  await expect(dialog).toContainText(/Enabled 2.*Account catalog 3|已启用 2.*账户目录 3/);
+  expect(requestBody).toMatchObject({ connection_id: 'model_ready', base_url: connections[1].base_url });
+  expect(requestBody).not.toHaveProperty('credential');
+  expect(supplierWrites).toBe(0);
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('supplier-saved-credential-preview-1056.png'), animations: 'disabled' });
+});
+
+test('changing a saved supplier address requires an explicit key for catalog preview', async ({ page }) => {
+  await installProviderDirectoryHarness(page);
+  let previews = 0;
+  await page.route('**/api/admin/provider-connections/preview-catalog', (route) => {
+    previews += 1;
+    return route.fulfill({ status: 500 });
+  });
+  await page.goto('/admin/ai-resources');
+  const dialog = await openReadySupplier(page);
+  await dialog.getByLabel(/Base URL|基础 URL|基础地址|接口地址/).fill('https://changed.example.test/v1');
+  await dialog.getByRole('tab', { name: /Model management|模型管理/ }).click();
+  await dialog.getByRole('button', { name: /Enter API Key first|先填写 API Key/ }).click();
+  await expect(dialog.getByRole('tab', { name: /Connection settings|连接设置/ })).toHaveAttribute('aria-selected', 'true');
+  expect(previews).toBe(0);
+});
+
 for (const outcome of ['success', 'failure', 'credential-change'] as const) {
   test(`M03 late catalog ${outcome} stays bound to its originating draft`, async ({ page }) => {
     await installProviderDirectoryHarness(page);
@@ -2189,3 +2318,75 @@ for (const locale of ['en', 'zh'] as const) {
     });
   });
 }
+
+test('supplier catalog handoff survives reload and retries sync without another save', async ({ page }, testInfo) => {
+  await installProviderDirectoryHarness(page);
+  let synced = false;
+  let count = 0;
+  const connection = connections.find(item => item.connection_id === 'model_ready')!;
+  await page.route('**/api/admin/ai-resources', route => route.fulfill({ json: buildAdminApiEnvelope({
+    connections: [{ ...connection, verification_status: synced ? 'passed' : 'failed',
+      catalog_handoff: { state: synced ? 'synced' : 'failed', configurable_model_count: synced ? 2 : 0 } }],
+  }) }));
+  await page.route('**/api/admin/provider-connections/model_ready/test', async route => {
+    expect(route.request().method()).toBe('POST');
+    synced = true;
+    count += 1;
+    await route.fallback();
+  });
+  await page.route('**/api/admin/provider-connections/model_ready', () => {
+    throw new Error('Catalog recovery must not save the supplier again');
+  });
+  await page.setViewportSize({ width: 1056, height: 900 });
+  await page.goto('/admin/ai-resources');
+  await page.reload();
+  const row = page.locator('[data-connection-id="model_ready"]');
+  await expect(row.locator('[data-ui="supplier-catalog-handoff"]')).toContainText(/Catalog sync failed|目录同步失败/);
+  await expect(row.locator('[data-ui="supplier-configurable-count"]')).toContainText('0');
+  await expect(row.locator('[data-ui="supplier-configurable-count"] a')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('supplier-persistent-sync-failure-1056.png') });
+  await row.getByRole('button', { name: /Sync catalog|同步目录/ }).click();
+  await expect(row.locator('[data-ui="supplier-configurable-count"] a')).toHaveAttribute('href', '/admin/runtime-profiles?provider=openai');
+  await expect(row.locator('[data-ui="supplier-catalog-handoff"]')).toHaveCount(0);
+  expect(count).toBe(1);
+});
+
+test('exact supplier model link and last model interruption preserve the draft', async ({ page }, testInfo) => {
+  const target = connections.find(item => item.connection_id === 'model_ready')!;
+  await installProviderDirectoryHarness(page, { connections: [{ ...target,
+    model_ids: ['gpt-5.5', 'gpt-5.5-extra'],
+    metadata: { model_catalog_preview: { provider_id: 'openai', model_ids: ['gpt-5.5', 'gpt-5.5-extra'],
+      model_count: 2, models: ['gpt-5.5', 'gpt-5.5-extra'].map(model_id => ({ model_id, feature: 'text', runtime_supported: true })) } },
+    model_usage_references: [
+      { model_id: 'gpt-5.5', profile_id: 'wp-ai.short-text', role: 'primary' },
+    ],
+  }] });
+  const requests: Record<string, unknown>[] = [];
+  await page.route('**/api/admin/provider-connections/model_ready', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await route.fulfill({ status: 409, json: buildAdminApiErrorEnvelope('candidate interruption',
+        'provider_connection.last_runtime_candidate', { interrupted_profile_ids: ['wp-ai.short-text'] }) });
+    } else {
+      await route.fulfill({ json: buildAdminApiEnvelope({ connection_id: 'model_ready' }) });
+    }
+  });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/admin/ai-resources?q=openai&supplier=openai&model=gpt-5.5');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByPlaceholder(/model, family, provider|模型、系列、供应商/i)).toHaveValue('gpt-5.5');
+  await expect(dialog.getByText('gpt-5.5-extra', { exact: true })).toHaveCount(0);
+  const model = dialog.getByRole('row').filter({ hasText: 'gpt-5.5' });
+  await expect(model.getByRole('link')).toHaveAttribute('href', '/admin/runtime-profiles?provider=openai&model=gpt-5.5');
+  await model.getByRole('switch').uncheck();
+  await dialog.getByRole('button', { name: /Save supplier|保存供应商/i }).click();
+  const notice = dialog.locator('[data-ui="supplier-interrupted-usages"]');
+  await expect(notice).toBeVisible();
+  await expect(notice.getByRole('link')).toHaveAttribute('href', '/admin/runtime-profiles?profile=wp-ai.short-text');
+  await expect(model.getByRole('switch')).not.toBeChecked();
+  expect(requests[0]).not.toHaveProperty('confirm_interrupted_profile_ids');
+  await page.screenshot({ path: testInfo.outputPath('supplier-runtime-interruption-1440.png') });
+  await notice.getByRole('button', { name: /Confirm interruption and save|确认中断并保存/ }).click();
+  await expect(dialog).toBeHidden();
+  expect(requests[1].confirm_interrupted_profile_ids).toEqual(['wp-ai.short-text']);
+});

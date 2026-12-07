@@ -224,15 +224,37 @@ function formatProviderModelLatency(value: number | null): string {
 
 type ProviderModelHealthPanelProps = {
   health: ProviderModelHealth;
+  connections: Connection[];
   translate: AiResourcesTranslate;
 };
 
-function ProviderModelHealthPanel({ health, translate }: ProviderModelHealthPanelProps) {
+function ProviderModelHealthPanel({ health, connections, translate }: ProviderModelHealthPanelProps) {
+  const { t } = useLocale();
+  const searchParams = useSearchParams();
+  const providerId = searchParams.get('evidence_provider') || '';
+  const exactModelId = searchParams.get('evidence_model') || '';
+  const modelQuery = searchParams.get('evidence_q') || '';
+  const appliedModel = exactModelId || modelQuery;
+  const modelInputRef = useRef<HTMLInputElement>(null);
   const [windowId, setWindowId] = useState(health.default_window_id);
   const evidenceRef = useFragmentDisclosure('provider-model-health');
   const activeWindow = health.windows.find((entry) => entry.window_id === windowId)
     || health.windows[0];
-  const rows = activeWindow ? activeWindow.rows : [];
+  const suppliers = new Map<string, string>();
+  for (const { rows } of health.windows) {
+    for (const row of rows) suppliers.set(row.provider_id, row.provider_id);
+  }
+  for (const connection of connections) {
+    if (connection.provider_id && supplierCategory(connection) === 'ai') {
+      suppliers.set(connection.provider_id, connection.display_name || connection.provider_id);
+    }
+  }
+  if (providerId && !suppliers.has(providerId)) suppliers.set(providerId, providerId);
+  const needle = modelQuery.toLowerCase();
+  const rows = (activeWindow?.rows ?? []).filter((row) => (
+    (!providerId || row.provider_id === providerId)
+    && (exactModelId ? row.model_id === exactModelId : row.model_id.toLowerCase().includes(needle))
+  ));
   const totalCalls = rows.reduce((sum, row) => sum + row.call_count, 0);
   const activeWindowLabel = activeWindow
     ? translate(
@@ -240,6 +262,20 @@ function ProviderModelHealthPanel({ health, translate }: ProviderModelHealthPane
       activeWindow.label
     )
     : '';
+
+  useEffect(() => {
+    if (modelInputRef.current) modelInputRef.current.value = appliedModel;
+  }, [appliedModel]);
+
+  function updateEvidenceFilters(updates: Record<string, string>) {
+    const url = new URL(window.location.href);
+    for (const [key, value] of Object.entries(updates)) {
+      if (value) url.searchParams.set(key, value);
+      else url.searchParams.delete(key);
+    }
+    url.hash = 'provider-model-health';
+    window.history.replaceState(null, '', url);
+  }
 
   return (
     <details data-ui="provider-model-health" ref={evidenceRef} className="mt-4 rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950">
@@ -253,26 +289,68 @@ function ProviderModelHealthPanel({ health, translate }: ProviderModelHealthPane
         </span>
       </summary>
       <div className="border-t border-slate-200 px-4 py-3 dark:border-slate-800">
-        <div className="flex flex-wrap items-center gap-2" id="provider-model-health" data-ui="provider-model-health-window">
-          {health.windows.map((entry) => (
-            <button
-              key={entry.window_id}
-              type="button"
-              aria-pressed={activeWindow?.window_id === entry.window_id}
-              className={`h-8 rounded-md border px-3 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
-                activeWindow?.window_id === entry.window_id
-                  ? 'border-slate-200 bg-slate-100 text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-white'
-                  : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-900 dark:hover:text-white'
-              }`}
-              onClick={() => setWindowId(entry.window_id)}
-            >
-              {translate(`provider_health_window_${entry.window_id}`, entry.label)}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-3" id="provider-model-health">
+          <div className="flex shrink-0 flex-wrap items-center gap-2" data-ui="provider-model-health-window">
+            {health.windows.map((entry) => (
+              <button
+                key={entry.window_id}
+                type="button"
+                aria-pressed={activeWindow?.window_id === entry.window_id}
+                className={`h-8 rounded-md border px-3 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  activeWindow?.window_id === entry.window_id
+                    ? 'border-slate-200 bg-slate-100 text-slate-950 dark:border-slate-700 dark:bg-slate-900 dark:text-white'
+                    : 'border-transparent text-slate-600 hover:bg-slate-100 hover:text-slate-950 dark:text-slate-300 dark:hover:bg-slate-900 dark:hover:text-white'
+                }`}
+                onClick={() => setWindowId(entry.window_id)}
+              >
+                {translate(`provider_health_window_${entry.window_id}`, entry.label)}
+              </button>
+            ))}
+          </div>
+          <form className="flex min-w-0 flex-wrap items-center gap-2" role="search" aria-label={translate('health_title', 'Model health')} onSubmit={(event) => {
+            event.preventDefault();
+            const input = modelInputRef.current;
+            if (!input) return;
+            const query = input.value.trim();
+            input.value = query;
+            updateEvidenceFilters({ evidence_model: '', evidence_q: query });
+          }}>
+            <label className="flex min-w-0 items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200">
+              <span className="shrink-0">{translate('provider_health_supplier', 'Supplier')}</span>
+              <select className="input h-8 w-36 text-xs" value={providerId} onChange={(event) => updateEvidenceFilters({ evidence_provider: event.target.value })}>
+                <option value="">{translate('provider_health_all_suppliers', 'All suppliers')}</option>
+                {Array.from(suppliers).sort(([a], [b]) => a.localeCompare(b)).map(([id, name]) => (
+                  <option key={id} value={id}>{name.toLowerCase() === id.toLowerCase() ? name : `${name} (${id})`}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex min-w-0 items-center gap-1.5 text-xs text-slate-700 dark:text-slate-200">
+              <span className="shrink-0">{translate('field_search_models', 'Search models')}</span>
+              <input ref={modelInputRef} type="search" className="input h-8 w-44 text-xs"
+                name="model" defaultValue={appliedModel} placeholder={translate('provider_health_col_model', 'Model')} />
+            </label>
+            <button type="submit" className="btn btn-secondary h-8 whitespace-nowrap px-2 text-xs">{t('common.search')}</button>
+            <button type="button" className="btn btn-ghost h-8 whitespace-nowrap px-2 text-xs" onClick={() => {
+              if (modelInputRef.current) modelInputRef.current.value = '';
+              updateEvidenceFilters({ evidence_provider: '', evidence_model: '', evidence_q: '' });
+            }}>{t('common.clear_filters')}</button>
+          </form>
         </div>
+        <p className="mt-2 text-xs text-slate-600 dark:text-slate-300">
+          {translate('provider_health_scope_note', 'Across all uses, from up to {{limit}} recent provider calls in this window.', {
+            limit: String(health.recent_call_limit),
+          })}
+          {appliedModel ? <span className="ml-2 break-all font-medium">{exactModelId
+            ? translate('provider_health_exact_model', 'Exact model: {{model}}', { model: exactModelId })
+            : translate('provider_health_applied_search', 'Model search: {{model}}', { model: modelQuery })}</span> : null}
+        </p>
         {rows.length === 0 ? (
           <p className="py-6 text-center text-sm text-slate-500 dark:text-slate-400">
-            {translate('provider_health_empty', 'No provider call evidence in this window yet.')}
+            {exactModelId
+              ? translate('provider_health_scope_empty', 'No calls for this model in the current sample. This does not indicate a failure.')
+              : (providerId || modelQuery)
+                ? translate('provider_health_filter_empty', 'No calls match these filters in the current sample. This does not indicate a failure.')
+                : translate('provider_health_empty', 'No provider call evidence in this window yet.')}
           </p>
         ) : (
           <div className="mt-3 overflow-x-auto">
@@ -394,6 +472,8 @@ function AiResourcesContent() {
   const [loadingModelReferences, setLoadingModelReferences] = useState<AsyncOperationState>(IDLE_ASYNC_OPERATION);
   const [syncingModelReferences, setSyncingModelReferences] = useState<AsyncOperationState>(IDLE_ASYNC_OPERATION);
   const [savedSupplier, setSavedSupplier] = useState<SavedSupplier | null>(null);
+  const [interruption, setInterruption] = useState<{ form: ProviderConnectionForm; profiles: string[] } | null>(null);
+  const handledSupplierModel = useRef('');
   const [modelReferenceError, setModelReferenceError] = useState('');
   const [modelReferences, setModelReferences] = useState<ModelReferenceEntry[]>([]);
   const [modelReferenceTotal, setModelReferenceTotal] = useState(0);
@@ -423,8 +503,16 @@ function AiResourcesContent() {
     ? String(savedProviderConnection.config.model_namespace_prefix || '')
     : ['openai', 'openai_compatible', 'openai-compatible'].includes(providerConnectionForm.kind) && providerConnectionForm.providerId !== 'openai'
       ? providerConnectionForm.providerId : '');
-  const catalogCredentialMissing = !providerConnectionForm.credential.trim()
-    && !(providerFormMode === 'edit' && (savedProviderConnection?.configured || savedProviderConnection?.config?.secretless));
+  const catalogCredential = providerConnectionForm.credential.trim() || undefined;
+  // Never implicitly reuse a saved key for a different destination in this draft.
+  const canReuseSavedCatalogCredential = providerFormMode === 'edit'
+    && savedProviderConnection?.configured
+    && savedProviderConnection.provider_id === providerConnectionForm.providerId
+    && savedProviderConnection.kind === providerConnectionForm.kind
+    && savedProviderConnection.base_url.trim() === providerConnectionForm.baseUrl.trim();
+  const catalogCredentialMissing = !catalogCredential
+    && !canReuseSavedCatalogCredential
+    && !(providerFormMode === 'edit' && savedProviderConnection?.config?.secretless);
   const providerDraftDirty = hasProviderWorkbenchDraftChanges(providerWorkbench);
   const saveInFlight = useRef(false);
   const catalogRequestRevision = useRef(0);
@@ -470,7 +558,7 @@ function AiResourcesContent() {
       else params.delete(key);
     });
     const query = params.toString();
-    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+    router.replace(`${pathname}${query ? `?${query}` : ''}${window.location.hash}`, { scroll: false });
   }, [pathname, router, searchParams]);
 
   const handleConnectionSearchChange = useCallback((value: string) => {
@@ -602,7 +690,28 @@ function AiResourcesContent() {
     setConnectionSearch(searchParams.get('q') || '');
   }, [searchParams]);
 
-  async function saveProviderConnection() {
+  const confirmedSupplier = savedSupplier ? data?.connections.find((item) => item.connection_id === savedSupplier.connectionId) : undefined;
+  const savedSupplierHandoff = confirmedSupplier?.catalog_handoff;
+  const savedSupplierCanConfigure = Boolean(savedSupplierHandoff?.configurable_model_count);
+
+  useEffect(() => {
+    const provider = searchParams.get('supplier');
+    const model = searchParams.get('model');
+    if (!provider || !model || directoryStale || providerDraftDirty || providerFormOpen) return;
+    const target = data?.connections.find((item) => item.provider_id === provider && item.managed_by === 'cloud_provider_connections');
+    const key = `${provider}/${model}`;
+    if (!target || handledSupplierModel.current === key) return;
+    handledSupplierModel.current = key;
+    setProviderAdvancedPanel('');
+    setProviderWorkbenchSection('models');
+    dispatchProviderWorkbench({
+      type: 'open_edit', form: buildProviderConnectionForm(target, inferProviderPreset(target)),
+      catalogPreview: catalogPreviewFromConnection(target), referenceProviderId: referenceProviderForConnection(target),
+    });
+    dispatchProviderWorkbench({ type: 'set_reference_search', search: upstreamModelId(model, target.model_namespace_prefix || '') });
+  }, [data, directoryStale, providerDraftDirty, providerFormOpen, searchParams]);
+
+  async function saveProviderConnection(confirmedProfileIds: string[] = []) {
     if (saveInFlight.current || directoryStale) return;
     const normalizedConnectionId = providerConnectionForm.connectionId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.providerId);
     const normalizedProviderId = providerConnectionForm.providerId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.connectionId);
@@ -630,6 +739,7 @@ function AiResourcesContent() {
     invalidateCatalogRequest();
     setPendingNavigationHref('');
     setSavingConnection(startAsyncOperation(normalizedConnectionId));
+    setInterruption(null);
     setError('');
     setMessage('');
     try {
@@ -660,6 +770,7 @@ function AiResourcesContent() {
             model_catalog_preview: catalogPreviewForMetadata(providerCatalogPreview),
           },
           credential: providerConnectionForm.credential || undefined,
+          ...(confirmedProfileIds.length ? { confirm_interrupted_profile_ids: confirmedProfileIds } : {}),
         },
       });
       const savedConnectionId = String(response.data.connection_id || normalizedConnectionId);
@@ -697,6 +808,14 @@ function AiResourcesContent() {
       if (confirmed) toast.success(aiText('message_supplier_saved', 'Supplier saved.'), t('common.success'));
       setSavingConnection(succeedAsyncOperation(normalizedConnectionId));
     } catch (saveError) {
+      if (saveError instanceof ApiError && saveError.errorCode === 'provider_connection.last_runtime_candidate') {
+        const profiles = (saveError.details as { interrupted_profile_ids?: unknown } | undefined)?.interrupted_profile_ids;
+        if (Array.isArray(profiles) && profiles.length && profiles.every((id) => typeof id === 'string')) {
+          setInterruption({ form: providerConnectionForm, profiles });
+          setSavingConnection(IDLE_ASYNC_OPERATION);
+          return;
+        }
+      }
       const saveMessage = providerErrorMessage(saveError, aiText('error_save_connection', 'Failed to save provider connection.'));
       setSavingConnection(failAsyncOperation(saveMessage, normalizedConnectionId));
       setError(saveMessage);
@@ -971,7 +1090,8 @@ function AiResourcesContent() {
             status_url: statusUrl || undefined,
             docs_url: docsUrl || undefined,
           },
-          credential: providerConnectionForm.credential,
+          // Omission reuses the saved key; an empty string explicitly requests no key.
+          credential: catalogCredential,
         },
       });
       if (requestRevision !== catalogRequestRevision.current) return;
@@ -1415,14 +1535,14 @@ function AiResourcesContent() {
   const usageLabelKeys: Record<string, string> = {
       'wp-ai.short-text': 'profile_short_text', 'wp-ai.editorial': 'profile_editorial',
       'wp-ai.classification': 'profile_classification', 'vision.ai': 'profile_vision_understanding',
-      'wp-ai.image-generation': 'profile_image_generation', 'wp-ai.audio-generation': 'profile_audio_generation',
+      'wp-ai.image-generation': 'profile_image_generation', 'wp-ai.image-editing': 'profile_image_editing', 'wp-ai.audio-generation': 'profile_audio_generation',
       'text.ai': 'automatic_title',
   };
   const usageName = (profileId: string) => usageLabelKeys[profileId]
     ? t('admin.runtime_profiles.' + usageLabelKeys[profileId]) : aiText('model_internal_route', 'Internal runtime route');
   const disabledModelUsages = modelUsages.filter((usage) => {
     const matches = (id: string) => [...modelIdentityKeys(id, modelNamespacePrefix)].some((key) => modelIdentityKeys(usage.model_id, modelNamespacePrefix).has(key));
-    return (activeProviderConnection?.model_ids || []).some(matches) && !selectedProviderModelIds.some(matches);
+    return (activeProviderConnection?.model_ids || []).some(matches) && (!providerConnectionForm.enabled || !selectedProviderModelIds.some(matches));
   });
   const isSavingConnection = asyncOperationRunning(savingConnection);
   const isLoadingModelReferences = asyncOperationRunning(loadingModelReferences);
@@ -1463,6 +1583,8 @@ function AiResourcesContent() {
     modelReferenceError || modelsDevReferenceSource?.status === 'error'
   );
 
+  const linkedModelId = searchParams.get('supplier') === providerConnectionForm.providerId
+    ? upstreamModelId(searchParams.get('model') || '', modelNamespacePrefix) : '';
   const modelVisibilityRows = useMemo(() => buildModelVisibilityRows({
     references: modelReferenceError ? [] : modelReferences.filter(reference => modelReferenceFreshness(reference,
       modelReferenceSources.find(source => source.source_id === reference.source_id) || null, referenceNow) === 'current'),
@@ -1480,7 +1602,13 @@ function AiResourcesContent() {
     namespacePrefix: modelNamespacePrefix,
     metadataOverrides: providerConnectionForm.modelMetadataOverrides,
     enabledOnlyLabel: aiText('model_source_enabled_only', 'Saved model ID only'),
-  }).filter((row) => !showUnconfirmedModels || (row.selected && !row.catalog)), [
+  }).filter((row) => {
+    if (showUnconfirmedModels && !(row.selected && !row.catalog)) return false;
+    if (!linkedModelId || linkedModelId !== modelReferenceSearch) return true;
+    return [upstreamModelId(row.modelId, modelNamespacePrefix), row.catalog?.upstream_model_id]
+      .some((value) => value?.toLowerCase() === linkedModelId.toLowerCase());
+  }), [
+    linkedModelId,
     showUnconfirmedModels,
     aiText,
     modelReferenceFeatureFilter,
@@ -1623,10 +1751,10 @@ function AiResourcesContent() {
         />
       </div> : null}
       {savedSupplier && !savedSupplier.awaitingConfirmation ? <section data-ui="supplier-next-step" className="flex flex-wrap items-center justify-between gap-3 border-y border-slate-200 px-4 py-3 dark:border-slate-800">
-        <div className="min-w-0 text-sm">{savedSupplier.directoryError ? <p role="alert">{savedSupplier.directoryError}</p> : <p>{!savedSupplier.enabled ? aiText('supplier_saved_disabled', 'Supplier saved and disabled. Automatic catalog testing was skipped.') : savedSupplier.hasModels ? aiText('next_configure_usage', 'Choose where to use the enabled models.') : aiText('next_enable_models', 'Enable an account model before configuring usage.')}</p>}</div>
+        <div className="min-w-0 text-sm">{savedSupplier.directoryError ? <p role="alert">{savedSupplier.directoryError}</p> : <p>{!savedSupplier.enabled ? aiText('supplier_saved_disabled', 'Supplier saved and disabled. Automatic catalog testing was skipped.') : savedSupplierCanConfigure ? aiText('next_configure_usage', 'Choose where to use the enabled models.') : !savedSupplier.hasModels ? aiText('next_enable_models', 'Enable an account model before configuring usage.') : aiText('next_no_configurable_model', 'No enabled model is available for an active use yet. Check the supplier row and catalog status.')}</p>}</div>
         {savedSupplier.enabled ? <div className="flex shrink-0 gap-2">
-          {savedSupplier.directoryError ? <button type="button" className="btn btn-secondary btn-sm" disabled={directoryStale || asyncOperationRunning(testingConnection, savedSupplier.connectionId)} onClick={() => void retrySavedSupplierCatalog()}>{aiText('action_retry_catalog', 'Retry catalog sync')}</button> : null}
-          {!directoryStale && (savedSupplier.hasModels ? <Link className="btn btn-primary btn-sm" href={`/admin/runtime-profiles?provider=${encodeURIComponent(savedSupplier.providerId)}`}>{aiText('action_configure_usage', 'Configure usage')}</Link> : <button type="button" className="btn btn-primary btn-sm" onClick={() => { const connection = data.connections.find((item) => item.connection_id === savedSupplier.connectionId); if (connection) { editProviderConnection(connection); setProviderWorkbenchSection('models'); } }}>{aiText('action_enable_models', 'Enable models first')}</button>)}
+          {savedSupplier.directoryError && savedSupplierHandoff?.state !== 'failed' && savedSupplierHandoff?.state !== 'pending' ? <button type="button" className="btn btn-secondary btn-sm" disabled={directoryStale || asyncOperationRunning(testingConnection, savedSupplier.connectionId)} onClick={() => void retrySavedSupplierCatalog()}>{aiText('action_retry_catalog', 'Retry catalog sync')}</button> : null}
+          {!directoryStale && (savedSupplierCanConfigure ? <Link className="btn btn-primary btn-sm" href={`/admin/runtime-profiles?provider=${encodeURIComponent(savedSupplier.providerId)}`}>{aiText('action_configure_usage', 'Configure usage')}</Link> : !savedSupplier.hasModels && confirmedSupplier ? <button type="button" className="btn btn-primary btn-sm" onClick={() => { editProviderConnection(confirmedSupplier); setProviderWorkbenchSection('models'); }}>{aiText('action_enable_models', 'Enable models first')}</button> : null)}
         </div> : null}
       </section> : null}
 
@@ -1658,7 +1786,14 @@ function AiResourcesContent() {
           onSubmit={() => { if (!providerAdvancedPanel && providerWorkbenchSection !== 'references') void saveProviderConnection(); }}
         >
           <fieldset disabled={isSavingConnection || directoryStale} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col gap-2 border-0 p-0">
-                {disabledModelUsages.length ? <div role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">{aiText('model_disable_impact', 'Saving will make models unavailable to: {{profiles}}. Update these usages to avoid interruption.', { profiles: [...new Set(disabledModelUsages.map((usage) => usageName(usage.profile_id)))].join(', ') })} <Link className="font-semibold underline" href={`/admin/runtime-profiles?provider=${encodeURIComponent(providerConnectionForm.providerId)}`}>{aiText('action_configure_usage', 'Configure usage')}</Link></div> : null}
+                {interruption?.form === providerConnectionForm ? <div role="alert" data-ui="supplier-interrupted-usages" className="mb-2 rounded border border-amber-300 p-2 text-sm text-amber-800 dark:text-amber-200">
+                  <p>{aiText('last_runtime_candidate', 'Saving would leave these active uses without an executable model: {{profiles}}. Replace their models first, or explicitly confirm the interruption.', { profiles: interruption.profiles.map(usageName).join(', ') })}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    {interruption.profiles.map((id) => <Link key={id} target="_blank" rel="noopener" className="font-semibold underline" href={`/admin/runtime-profiles?${new URLSearchParams({ profile: id })}`}>{usageName(id)}</Link>)}
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => void saveProviderConnection(interruption.profiles)}>{aiText('confirm_runtime_interruption', 'Confirm interruption and save')}</button>
+                  </div>
+                </div> : null}
+                {disabledModelUsages.length && interruption?.form !== providerConnectionForm ? <div role="alert" className="mb-2 text-sm text-amber-800 dark:text-amber-200">{aiText('model_disable_impact', 'Saving will make models unavailable to: {{profiles}}. Update these usages to avoid interruption.', { profiles: [...new Set(disabledModelUsages.map((usage) => usageName(usage.profile_id)))].join(', ') })} <Link className="font-semibold underline" href={`/admin/runtime-profiles?provider=${encodeURIComponent(providerConnectionForm.providerId)}`}>{aiText('action_configure_usage', 'Configure usage')}</Link></div> : null}
                 {!providerAdvancedPanel ? <div className="flex items-center gap-1 border-b border-slate-200 pb-2 dark:border-slate-800">
                 <div
                   role="tablist"
@@ -2230,7 +2365,7 @@ function AiResourcesContent() {
                                         {row.selected && !row.catalog && providerCatalogPreview ? aiText('model_saved_not_returned', 'Saved; not returned in current catalog') : row.sourceKind === 'catalog' ? aiText('model_source_account', 'Account returned') : row.selected ? aiText('model_source_enabled_only', 'Saved model ID only') : aiText('model_source_reference', 'Reference only')}
                                         {row.reference?.override_present ? ` · ${aiText('model_reference_override', 'manual override')}` : ''}
                                       </div>
-                                      {visibleUsageNames.length ? <Link className="block text-xs text-blue-700 underline dark:text-blue-300" href={`/admin/runtime-profiles?provider=${encodeURIComponent(providerConnectionForm.providerId)}`}>{aiText('model_used_by', 'Candidate for {{profiles}}', { profiles: visibleUsageNames.join(', ') })}</Link> : null}
+                                      {row.selected ? <Link className="block text-xs text-blue-700 underline dark:text-blue-300" href={`/admin/runtime-profiles?${new URLSearchParams({ provider: providerConnectionForm.providerId, model: displayModelId })}`}>{visibleUsageNames.length ? aiText('model_used_by', 'Candidate for {{profiles}}', { profiles: visibleUsageNames.join(', ') }) : aiText('model_find_usages', 'Find uses for this model')}</Link> : null}
                                       {row.deprecated && row.selected ? (
                                         <div className="mt-1 text-xs text-amber-700 dark:text-amber-300">
                                           {aiText('deprecated_selected_model_hint', 'Deprecated model is kept only because it is already saved. Remove it before saving new model visibility choices.')}
@@ -2381,7 +2516,8 @@ function AiResourcesContent() {
           providerTestMessage={providerTestMessage}
           referenceLinksForConnection={connectionExternalLinkItems}
           onConfigure={editProviderConnection}
-          onTest={(connectionId) => void runProviderConnectionTest(connectionId).catch(() => undefined)}
+          onTest={(connectionId) => void (savedSupplier?.connectionId === connectionId && savedSupplier.directoryError
+            ? retrySavedSupplierCatalog() : runProviderConnectionTest(connectionId).catch(() => undefined))}
           onApproveImageHost={(connection) => void approveDetectedImageHost(connection)}
           onDelete={(connection) => void deleteProviderConnection(connection)}
           onRequestDelete={(connection) => void requestProviderConnectionDelete(connection)}
@@ -2396,6 +2532,7 @@ function AiResourcesContent() {
         {data.providerModelHealth ? (
           <ProviderModelHealthPanel
             health={data.providerModelHealth}
+            connections={data.connections}
             translate={aiText}
           />
         ) : null}

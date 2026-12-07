@@ -36,8 +36,13 @@ from app.domain.site_ops_analysis.contracts import (
     SITE_OPS_ANALYSIS_PROFILE_ID,
     SITE_OPS_ANALYSIS_REQUEST_CONTRACT,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+)
 
-PAUSED_RUNTIME_FEATURES = frozenset({"cloud_inspection", "audio_generation", "advanced_media"})
+PAUSED_RUNTIME_FEATURES = frozenset({
+    "cloud_inspection", "audio_generation", "advanced_media", "wordpress_image_editing",
+})
 
 
 def is_save_as_new_media_job(payload: dict[str, Any]) -> bool:
@@ -56,6 +61,8 @@ def require_media_job_available(payload: dict[str, Any]) -> None:
         require_runtime_available(ability_name="", execution_kind="media_derivative")
 
 _FEATURE_MARKERS = {
+    # Image generation shares the execution kind; only pause the editing profile.
+    "wordpress_image_editing": frozenset({WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID}),
     "advanced_media": frozenset(
         {
             *MEDIA_BATCH_PLAN_ABILITIES,

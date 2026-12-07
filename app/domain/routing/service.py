@@ -13,7 +13,10 @@ from app.domain.model_capabilities.probes import (
     image_generation_probe_fingerprint,
     vision_probe_fingerprint,
 )
-from app.domain.provider_connections.model_allowlist import build_provider_model_allowlist
+from app.domain.provider_connections.model_allowlist import (
+    ProviderModelAllowlist,
+    build_provider_model_allowlist,
+)
 from app.domain.routing.errors import (
     RoutingExecutionKindMismatchError,
     RoutingNoCandidatesError,
@@ -41,8 +44,9 @@ class RoutingService:
         *,
         profile_id: str,
         execution_kind: str,
+        proposed_allowlist: ProviderModelAllowlist | None = None,
     ) -> RoutingResolution:
-        provider_model_allowlist = build_provider_model_allowlist(
+        provider_model_allowlist = proposed_allowlist or build_provider_model_allowlist(
             self.database_url,
             settings=self.settings,
             execution_provider_ids=self.execution_provider_ids,

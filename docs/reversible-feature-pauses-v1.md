@@ -88,6 +88,7 @@ Verified smoke baselines (Asia/Shanghai 2026-10-20, read-only, **no unpause**):
 
 | Item | Notes |
 | --- | --- |
+| `wordpress_image_editing` | Operator decision 2026-12-04: reserve the Cloud single-reference `wp-ai.image-editing` profile without execution. Resolve/execute/worker return `runtime.feature_paused` (409 for new requests); the image-edit capability probe is also blocked. Keep the binding and prior artifacts. The separate image generation profile remains active. This is a Cloud source pause, not a supplier or cross-repo settings change. |
 | Operations Advisor | Cloud-only (`OPERATIONS_ADVISOR_PAUSED`); Addon/Toolbox have no matching key |
 | `wordpress_ai_generation_tests` | Addon `$paused_admin_surfaces` cleared (P0 restored 2026-10-20); unrelated to SEO pause |
 | Toolbox specialist granularity | Whole-surface `DISCOVERABILITY_PAUSED` closes the gap vs Cloud’s 10 task ids |

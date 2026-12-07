@@ -43,6 +43,7 @@ from app.core.models import (
     CatalogModel,
     ProviderConnection,
     RoutingBinding,
+    RoutingProfile,
     RunRecord,
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
@@ -56,7 +57,12 @@ from app.domain.image_generation.provider_fetch import (
     ProviderImageFetchError,
     fetch_provider_image_url,
 )
-from app.domain.provider_connections.model_allowlist import connection_model_ids
+from app.domain.model_capabilities.contracts import model_supports_execution_kind
+from app.domain.provider_connections.model_allowlist import (
+    connection_model_ids,
+    hosted_candidate_catalog_block,
+    provider_model_allowlist_from_connections,
+)
 from app.domain.provider_connections.projection import (
     public_config,
     public_image_evidence,
@@ -65,12 +71,20 @@ from app.domain.provider_connections.projection import (
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
+from app.domain.routing.errors import RoutingError
+from app.domain.routing.service import RoutingService
+from app.domain.runtime.availability import paused_runtime_feature
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS,
 )
 from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT
 from app.domain.web_search.service import WebSearchService
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_PROFILE_SPECS,
+    WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
+    wordpress_ai_profile_supports_endpoint,
+)
 
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,63}$")
 _ALLOWED_SOURCE_ROLES = frozenset({"execution_source", "runtime_metadata", "diagnostic_source"})
@@ -153,6 +167,30 @@ class ProviderConnectionAdminService:
             instances = {
                 item.instance_id: item for item in session.scalars(select(CatalogInstance))
             }
+            allowlist = provider_model_allowlist_from_connections(
+                row for row in rows if row.enabled
+            )
+            models = {item.model_id: item for item in session.scalars(select(CatalogModel))}
+            synced: dict[str, set[str]] = {}
+            configurable: dict[str, set[str]] = {}
+            active_specs = [
+                spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS
+                if not paused_runtime_feature(
+                    ability_name="", profile_id=spec.profile_id, execution_kind=spec.execution_kind,
+                )
+            ]
+            for instance in instances.values():
+                synced.setdefault(instance.provider_id, set()).add(instance.model_id)
+                model = models.get(instance.model_id)
+                blocked = hosted_candidate_catalog_block(instance, model, allowlist)
+                if model and not blocked and any(
+                    model_supports_execution_kind(model.feature, spec.execution_kind)
+                    and wordpress_ai_profile_supports_endpoint(
+                        spec.profile_id, instance.endpoint_variant,
+                    )
+                    for spec in active_specs
+                ):
+                    configurable.setdefault(instance.provider_id, set()).add(instance.model_id)
             usages: dict[str, list[dict[str, str]]] = {}
             for binding in session.scalars(select(RoutingBinding)):
                 for position, instance_id in enumerate(binding.candidate_instance_ids or []):
@@ -172,7 +210,22 @@ class ProviderConnectionAdminService:
             for row in rows
         ]
         for connection in connections:
-            connection["model_usage_references"] = usages.get(str(connection["provider_id"]), [])
+            provider_id = str(connection["provider_id"])
+            connection["model_usage_references"] = usages.get(provider_id, [])
+            if str(connection["kind"]).lower() not in _RUNTIME_CONFIG_CONNECTION_KINDS:
+                selected = allowlist.allowed_model_ids_by_provider.get(provider_id, set())
+                connection["catalog_handoff"] = {
+                    "state": (
+                        "disabled" if not connection["enabled"] else
+                        "connection_required" if not connection["configured"] else
+                        "failed" if connection["verification_status"] == "failed" else
+                        "pending" if (selected - synced.get(provider_id, set())
+                                      or connection["verification_status"] != "passed") else
+                        "synced"
+                    ),
+                    "configurable_model_count": len(configurable.get(provider_id, set()) & selected)
+                    if connection["enabled"] and connection["configured"] else 0,
+                }
         connections.sort(
             key=lambda item: (
                 not bool(item.get("enabled")),
@@ -234,6 +287,11 @@ class ProviderConnectionAdminService:
                     {"material": lock_material},
                 )
                 _reject_duplicate_model_provider(session, normalized)
+            if operation == "update" and row is not None:
+                self._guard_last_runtime_candidate(
+                    session, row, normalized,
+                    confirmed_profile_ids=set(payload.get("confirm_interrupted_profile_ids") or []),
+                )
             credential = normalized["credential"]
             if row is None:
                 row = ProviderConnection(
@@ -789,6 +847,94 @@ class ProviderConnectionAdminService:
             session.refresh(row)
             result["connection"] = self._serialize(row)
             return result
+
+    def _guard_last_runtime_candidate(
+        self, session: Session, existing: ProviderConnection, draft: dict[str, Any],
+        *, confirmed_profile_ids: set[str],
+    ) -> None:
+        """Guard removals from saved hosted chains, not transient supplier health."""
+        if not existing.enabled:
+            return
+        before = provider_model_allowlist_from_connections([existing])
+        if not any(before.allowed_model_ids_by_provider.values()):
+            return
+        proposed = ProviderConnection(
+            connection_id=existing.connection_id, enabled=draft["enabled"],
+            config_json=draft["config_json"], metadata_json=draft["metadata_json"],
+            source_role=draft["source_role"],
+            secret_ciphertext=(existing.secret_ciphertext if draft["credential"] is None
+                               else draft["credential"]),
+        )
+        after = provider_model_allowlist_from_connections([proposed] if proposed.enabled else [])
+        removed = {
+            (provider_id, model_id)
+            for provider_id, ids in before.allowed_model_ids_by_provider.items()
+            for model_id in ids
+            if not after.allows(provider_id=provider_id, model_id=model_id)
+        }
+        if not removed:
+            return
+        removed_instances = {
+            instance.instance_id for instance in session.scalars(select(CatalogInstance).where(
+                CatalogInstance.provider_id.in_({provider_id for provider_id, _ in removed})
+            )) if (instance.provider_id, instance.model_id) in removed
+        }
+        if not removed_instances:
+            return
+        bindings = [binding for binding in session.scalars(select(RoutingBinding).where(
+            RoutingBinding.profile_id.in_(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
+        )) if removed_instances.intersection(binding.candidate_instance_ids or [])]
+        if not bindings:
+            return
+        other_connections = list(session.scalars(select(ProviderConnection).where(
+            ProviderConnection.enabled.is_(True),
+            ProviderConnection.connection_id != existing.connection_id,
+        )))
+        proposed_allowlist = provider_model_allowlist_from_connections([
+            *other_connections, *([proposed] if proposed.enabled else []),
+        ])
+        routing = RoutingService(self.database_url, settings=self.settings)
+        interrupted: set[str] = set()
+        for binding in bindings:
+            profile = session.get(RoutingProfile, binding.profile_id)
+            if profile is None or paused_runtime_feature(
+                ability_name="", execution_kind=profile.execution_kind,
+                profile_id=profile.profile_id,
+            ):
+                continue
+            try:
+                resolution = routing.resolve(
+                    profile_id=profile.profile_id, execution_kind=profile.execution_kind,
+                )
+            except RoutingError:
+                continue  # An already non-routable profile is not newly interrupted.
+            routes = [candidate for candidate in resolution.candidates
+                      if wordpress_ai_profile_supports_endpoint(
+                          profile.profile_id, candidate.endpoint_variant,
+                      )]
+            if not routes or any(proposed_allowlist.allows(
+                provider_id=candidate.provider_id, model_id=candidate.model_id,
+            ) for candidate in routes):
+                continue
+            # A draft can also re-enable another already-synced slot in the same save.
+            try:
+                proposed_resolution = routing.resolve(
+                    profile_id=profile.profile_id, execution_kind=profile.execution_kind,
+                    proposed_allowlist=proposed_allowlist,
+                )
+            except RoutingError:
+                interrupted.add(profile.profile_id)
+            else:
+                if not any(wordpress_ai_profile_supports_endpoint(
+                    profile.profile_id, candidate.endpoint_variant,
+                ) for candidate in proposed_resolution.candidates):
+                    interrupted.add(profile.profile_id)
+        if interrupted and confirmed_profile_ids != interrupted:
+            raise ProviderConnectionAdminError(
+                "provider_connection.last_runtime_candidate",
+                "Saving would leave active usages without an executable model.",
+                status_code=409, details={"interrupted_profile_ids": sorted(interrupted)},
+            )
 
     def _validate_account_model_additions(
         self,
