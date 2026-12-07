@@ -329,6 +329,7 @@ def _build_runtime_request(
         storage_mode=payload.storage_mode,
         timeout_seconds=max(0, payload.timeout_seconds),
         retry_max=max(0, payload.retry_max),
+        explicit_zero_retries="retry_max" in payload.model_fields_set and payload.retry_max == 0,
         retention_ttl=max(0, payload.retention_ttl),
         callback_url=payload.callback_url or "",
         task_backend=_resolve_task_backend(payload),

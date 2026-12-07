@@ -586,6 +586,21 @@ def test_commercial_overrides_cannot_widen_execution_contract(
     assert caught.value.message == message
 
 
+def test_commercial_policy_does_not_reopen_a_single_provider_attempt() -> None:
+    validator, _ = _validator()
+    policy = validator.enforce_policy_within_execution_contract(
+        {
+            "allow_fallback": True,
+            "retry_max": 0,
+            "max_retries": 1,
+            "execution_contract": {"retry_max": 0, "single_provider_attempt": True},
+        }
+    )
+
+    assert policy["allow_fallback"] is False
+    assert policy["max_retries"] == 0
+
+
 def test_commercial_overrides_cannot_replace_backend_mode_or_callback_mode() -> None:
     validator, _ = _validator()
     execution_contract = {
