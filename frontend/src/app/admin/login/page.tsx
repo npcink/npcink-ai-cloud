@@ -3,6 +3,8 @@
 import { Suspense, useEffect, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { AdminIcon } from '@/components/admin/AdminIcon';
+import { BackofficeInfoHint } from '@/components/backoffice/BackofficeScaffold';
 import { useLocale } from '@/contexts/LocaleContext';
 import { LoadingFallback } from '@/components/ui/LoadingFallback';
 import { createApiClient } from '@/lib/api-client';
@@ -35,6 +37,10 @@ function AdminLoginPageContent() {
   const error = isSubmitting || loginSucceeded ? null : submissionError?.code || searchParams.get('error');
   const traceId = submissionError?.traceId || searchParams.get('trace_id');
   const redirectTo = resolveAdminLoginRedirect(searchParams.get('redirect'));
+  const tokenHelp = t('admin.login_token_help', {}, 'The key is used only to establish the current admin session.');
+  const keyVisibilityLabel = isKeyVisible
+    ? t('admin.login_hide_key', {}, 'Hide key')
+    : t('admin.login_show_key', {}, 'Show key');
   const errorMessage = (() => {
     switch (error) {
       case 'auth.admin_key_invalid':
@@ -118,13 +124,19 @@ function AdminLoginPageContent() {
       <section
         className="w-full rounded-2xl border border-slate-200/90 bg-white p-6 shadow-[0_20px_55px_rgba(37,69,125,0.10)] dark:border-slate-800 dark:bg-slate-950 dark:shadow-[0_20px_55px_rgba(2,6,23,0.38)] sm:p-8"
         aria-labelledby="admin-login-title"
+        data-ui="admin-login-card"
       >
         <div className="mb-7">
-          <h1 id="admin-login-title" className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
-            {t('admin.login_title', {}, 'Sign in to admin')}
-          </h1>
+          <div className="flex items-center gap-1">
+            <h1 id="admin-login-title" className="font-semibold tracking-tight text-slate-950 dark:text-white text-[length:var(--admin-font-title)]">
+              {t('admin.login_title', {}, 'Sign in to admin')}
+            </h1>
+            <span data-ui="admin-login-title-hint">
+              <BackofficeInfoHint detail={tokenHelp} />
+            </span>
+          </div>
           <p className="mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300">
-            {t('admin.login_desc', {}, 'For platform administrators only. Enter the current Cloud admin key.')}
+            {t('admin.login_desc', {}, 'For platform administrators only.')}
           </p>
         </div>
 
@@ -166,21 +178,24 @@ function AdminLoginPageContent() {
                   required
                   aria-invalid={error ? true : undefined}
                   aria-describedby={error ? 'admin-login-token-help admin-login-error' : 'admin-login-token-help'}
-                  className="input h-12 rounded-xl pr-20 font-mono"
+                  className="input h-12 rounded-xl pr-12 font-mono"
                   placeholder={t('admin.admin_key_placeholder')}
                 />
                 <button
                   type="button"
-                  className="absolute inset-y-1.5 right-1.5 rounded-lg px-3 text-xs font-semibold text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                  data-ui="admin-login-key-visibility"
+                  className="absolute inset-y-1.5 right-1.5 inline-flex w-9 items-center justify-center rounded-lg text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
                   aria-pressed={isKeyVisible}
+                  aria-label={keyVisibilityLabel}
+                  title={keyVisibilityLabel}
                   onClick={() => setIsKeyVisible((current) => !current)}
                 >
-                  {isKeyVisible ? t('admin.login_hide_key') : t('admin.login_show_key')}
+                  <AdminIcon name={isKeyVisible ? 'eyeOff' : 'eye'} size={16} />
                 </button>
               </div>
-              <p id="admin-login-token-help" className="mt-2 text-xs leading-5 text-slate-500 dark:text-slate-400">
-                {t('admin.login_token_help')}
-              </p>
+              <span id="admin-login-token-help" className="sr-only">
+                {tokenHelp}
+              </span>
             </div>
 
             <button

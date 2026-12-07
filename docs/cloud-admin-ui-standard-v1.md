@@ -1064,6 +1064,15 @@ This section constrains only the same-class Quiet cleanup the operator authorize
 3. **Site compliance (`/admin/site-compliance`)**: Keep the blocker count only in the header chip “发布门槛 n 个阻塞项”. Keep the left-nav label “发布检查”, but do not attach “n 个阻塞项” to it. Do not show the publish-checks table resultLabel “n 个结果”. When both version zeros (“n 个历史版本” and “n 个版本”) would be visible at 0, hide-zero or keep only one.
 4. **Customer detail Sites tab (`/admin/accounts/[accountId]`)**: Keep the header “站点 n”. The left-nav numeral may stay as section chrome. Do not show the in-card “活跃站点 n” metric. Do not change the product wording of “活跃站点” versus “已移除” in this section.
 
+### 2.39 Admin Login Copy and Key Visibility (operator-authorized 2026-12-07, batch 41)
+
+This section constrains only `/admin/login` Quiet packing and supersedes the leftover-subtitle exception in §2.20 for the two sentences below: drop the field-label duplicate under the title, and move the session-purpose sentence into a title-adjacent ⓘ.
+
+1. **Title and description**: Keep “登录管理后台” / “Sign in to admin”. The title stays on `--admin-font-title` at semibold. Keep one short visible description only: “仅限平台管理员。” / “For platform administrators only.” Do not show “请输入当前 Cloud 管理员密钥。” / “Enter the current Cloud admin key.”
+2. **Title-adjacent ⓘ**: Put `admin.login_token_help` (“管理员密钥只用于建立当前后台会话。” / “The key is used only to establish the current admin session.”) in a title-adjacent ⓘ (`BackofficeInfoHint` / equivalent titleAccessory). Do not leave that sentence visible under the field. Keep a programmatic `aria-describedby` relationship for the former `#admin-login-token-help` content (for example a sr-only element with that id).
+3. **Field and primary action**: Keep the field label “管理员密钥”, placeholder “粘贴当前 Cloud 管理员密钥”, primary button “进入后台”, and footer “需要访问客户工作区？前往用户中心”. Error alerts stay visible when present.
+4. **Show/hide control**: Replace the in-field text button “显示” / “隐藏” with a shared `AdminIcon` outline eye / eye-off (24-grid, strokeWidth 1.75–2, default 16 or 20px, `currentColor`). Do not leave a visible text label on that control; use `aria-label` / `title` “显示密钥” / “隐藏密钥” (EN “Show key” / “Hide key”). Keep `aria-pressed` (or equivalent). Tighten the input right padding for the icon button (do not keep `pr-20` for a text button). The primary action stays a labeled text button.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in
