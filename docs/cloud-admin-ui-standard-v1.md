@@ -1073,6 +1073,16 @@ This section constrains only `/admin/login` Quiet packing and supersedes the lef
 3. **Field and primary action**: Keep the field label “管理员密钥”, placeholder “粘贴当前 Cloud 管理员密钥”, primary button “进入后台”, and footer “需要访问客户工作区？前往用户中心”. Error alerts stay visible when present.
 4. **Show/hide control**: Replace the in-field text button “显示” / “隐藏” with a shared `AdminIcon` outline eye / eye-off (24-grid, strokeWidth 1.75–2, default 16 or 20px, `currentColor`). Do not leave a visible text label on that control; use `aria-label` / `title` “显示密钥” / “隐藏密钥” (EN “Show key” / “Hide key”). Keep `aria-pressed` (or equivalent). Tighten the input right padding for the icon button (do not keep `pr-20` for a text button). The primary action stays a labeled text button.
 
+### 2.40 Toast and In-Dialog Alert Stacking (operator-authorized 2026-12-07, batch 42)
+
+This section keeps admin toasts from covering in-dialog/drawer alerts and stops duplicate error toasts on paths that already have an in-flow error slot. English numbering stays one behind the Chinese Spec (§2.41).
+
+1. **Runtime profile capability probe**: After a successful `verifyInstance()`, do not fire `toast.success` (the row already shows “能力已验证”). Blocked “保存用途” and failed probes use only the in-dialog `probeError` alert (`data-ui="runtime-profile-probe-error"`); failed probes must not use an error toast. The `admin.runtime_profiles.probe_success` i18n key may remain.
+2. **Admin toast placement**: `ToastProvider` stays in the root layout. Only under `/admin` paths, place `ToastContainer` top-right (`data-ui="toast-container-admin"`) so toasts do not cover dialog/drawer headers or in-dialog alerts. Portal/public (non-`/admin`) keeps the centered placement (`data-ui="toast-container-public"`). Keep z-index as needed for visibility; change position only.
+3. **AI resources delete failures**: On `requestProviderConnectionDelete` preflight failure and `deleteProviderConnection` delete failure, keep the error beside the affected row (`data-ui="provider-delete-error"`), including when a conflict clears confirmation, and drop the duplicate `toast.error`. Keep success toasts that fire after the dialog/confirm closes.
+4. **Plugin observability attention failures**: On mute / attention-state POST failure, keep the page error banner (`setError`) and drop the duplicate `toast.error`. Leave the success toast after reload alone (placement covers stacking).
+5. **Out of scope**: other success toasts; 保存用途 validation; probe API behavior; `explicit_verification_required` copy; typography/icon/density drive-bys; previously deferred density leftovers.
+
 ## 3. Page Models
 
 Every admin route declares exactly one model in

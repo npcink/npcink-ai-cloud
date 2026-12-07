@@ -46,6 +46,7 @@ Status: current contract index; #1292（壳层 workspace tab + 账号 Quiet）�
 2026-12-03 操作者授权第三十九批：按订阅运营已验收的计数与密度口径，收紧工单、审计证据、模型供应商目录条与服务状态的重复计数/中缝，并把套餐目录缺失/未发布状态改为徽章 + 口径 ⓘ（§2.38）。
 2026-12-03 操作者授权第四十批：按同一计数与密度口径，收紧运行配置、订阅详情、网站合规资料与客户站点页的重复计数，并把运行配置「长文编辑」未配置说明改为徽章 + 口径 ⓘ（§2.39）。
 2026-12-07 操作者授权第四十一批：收紧管理后台登录页可见文案，把会话说明改到标题旁 ⓘ，并把密钥显示/隐藏改为 outline 图标按钮（§2.40）。
+2026-12-07 操作者授权第四十二批：配置候选链去掉能力验证成功 toast、管理后台全局 toast 改右上以免盖住对话框内告警，AI 资源删除预检/删除失败与插件观测 attention 失败只保留页内错误（§2.41）。
 
 2026-10-30 对账基线：`92a736d236bb94c53c7bbbbfedbbad2d2c439a2a`（含 #1292 `57bf8827`）。
 本文补齐旧 #1215 的文档入口，记录已合入的路由契约与旧提案处置；
@@ -571,6 +572,16 @@ Admin 使用共享 `AdminIcon`：24 格点、outline、`strokeWidth` 1.75–2，
 2. **标题旁 ⓘ**：把 `admin.login_token_help`（「管理员密钥只用于建立当前后台会话。」/ “The key is used only to establish the current admin session.”）放在标题旁 ⓘ（`BackofficeInfoHint` / 同类 titleAccessory）。不得再在字段下显示该句。字段的 `aria-describedby` 仍需指向该帮助内容或其等价物（例如 `#admin-login-token-help` 的 sr-only）。
 3. **字段与主操作**：保留字段标签「管理员密钥」、占位符「粘贴当前 Cloud 管理员密钥」、主按钮「进入后台」，以及页脚「需要访问客户工作区？前往用户中心」。错误告警保持可见。
 4. **显示/隐藏控制**：把字段内文本按钮「显示」/「隐藏」换成共享 `AdminIcon` 的 outline eye / eye-off（24 格点、strokeWidth 1.75–2、默认 16 或 20px、`currentColor`）。控件不得再有可见文本标签；`aria-label` / `title` 使用「显示密钥」/「隐藏密钥」（EN “Show key” / “Hide key”）。保留 `aria-pressed`（或等价状态）。输入框右侧内边距随图标按钮收紧（不再为文本按钮预留 `pr-20`）。主操作保持带标签的文本按钮。
+
+## 2.41 Toast 与对话框告警分层（2026-12-07 操作者授权，第四十二批）
+
+本条约束管理后台 toast 与对话框/抽屉内告警的叠层，避免同一失败路径双写，也不让全局 toast 盖住对话框内告警。
+
+1. **配置候选链能力验证**：`verifyInstance()` 成功后不得再发 `toast.success`（行上已有「能力已验证」）。阻塞「保存用途」与失败 probe 的唯一文案槽是对话框内 `probeError` 告警（`data-ui="runtime-profile-probe-error"`）；失败 probe 不得改走 error toast。可保留 `admin.runtime_profiles.probe_success` i18n 键，不做顺手清理。
+2. **管理后台 toast 位**：`ToastProvider` 仍挂在根 layout；仅在 `/admin` 路径下把 `ToastContainer` 放到右上（`data-ui="toast-container-admin"`），避免盖住对话框/抽屉标题与内告警。门户/站点（非 `/admin`）保持原居中位（`data-ui="toast-container-public"`），不得静默改公共位。z-index 可维持可见，只改位置。
+3. **AI 资源删除失败单槽**：`requestProviderConnectionDelete` 预检失败与 `deleteProviderConnection` 删除失败保留行内告警（`data-ui="provider-delete-error"`），冲突关闭确认后也在对应行告知重试；去掉重复的 `toast.error`。对话框/确认关闭后的成功 toast 保留。
+4. **插件观测 attention 失败单槽**：mute / attention-state POST 失败保留页内错误条（`setError`），去掉重复的 `toast.error`。reload 后的成功 toast 保留（由右上位解决盖住问题）。
+5. **不在本批**：其他成功 toast、保存用途校验、probe API、`explicit_verification_required` 文案、排版/图标/密度顺手改，以及此前搁置的密度残留。
 
 ## 3. 旧提案与后续实现
 

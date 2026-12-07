@@ -481,7 +481,10 @@ test('stale provider deletion refreshes the row and clears confirmation', async 
   const feedbackRow = page.locator('[data-feedback-for="model_ready"]');
   await feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i }).click();
 
-  await expect(page.getByText(/changed after the deletion check|删除检查后.*发生变化/i).first()).toBeVisible();
+  const deleteError = feedbackRow.locator('[data-ui="provider-delete-error"]');
+  await expect(deleteError).toHaveRole('alert');
+  await expect(deleteError).toContainText(/changed after the deletion check|删除检查后.*发生变化/i);
+  await expect(page.locator('[data-ui="toast-container-admin"]')).not.toContainText(/changed after the deletion check|删除检查后.*发生变化/i);
   await expect(feedbackRow.getByRole('button', { name: /Confirm delete|确认删除/i })).toHaveCount(0);
   await expect(supplierRow).toBeVisible();
   expect(harness.getRequestCount()).toBeGreaterThan(1);

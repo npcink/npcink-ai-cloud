@@ -845,6 +845,7 @@ function AiResourcesContent() {
       return;
     }
 
+    setDeletingConnection((current) => current.status === 'failed' ? IDLE_ASYNC_OPERATION : current);
     setPreflightingDelete(startAsyncOperation(connection.connection_id));
     setError('');
     try {
@@ -872,7 +873,6 @@ function AiResourcesContent() {
       );
       setPreflightingDelete(failAsyncOperation(preflightMessage, connection.connection_id));
       setError(preflightMessage);
-      toast.error(preflightMessage, t('common.error'));
 
     }
   }
@@ -945,7 +945,6 @@ function AiResourcesContent() {
           );
       setError(deleteMessage);
       setDeletingConnection(failAsyncOperation(deleteMessage, connection.connection_id));
-      toast.error(deleteMessage, t('common.error'));
 
     }
   }

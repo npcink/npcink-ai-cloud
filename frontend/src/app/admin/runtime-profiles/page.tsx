@@ -1247,7 +1247,6 @@ export default function RuntimeProfilesPage() {
       const response = await requestCapabilityProbe(instance, capability, timeoutMs);
       applyCapabilityEvidence(instance.instance_id, normalizeCapabilityProbeEvidence(response.data));
       await loadProbeSummary();
-      toast.success(copy('probe_success', '能力验证成功，可以保存配置。'), t('common.success'));
     } catch (cause) {
       const failedEvidence = capabilityProbeEvidenceFromError(cause);
       if (failedEvidence?.capability) {
