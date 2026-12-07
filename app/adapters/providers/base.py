@@ -74,6 +74,7 @@ class ProviderExecutionRequest:
     price_cache_read: float | None = None
     price_cache_write: float | None = None
     retry_count: int = 0
+    single_provider_attempt: bool = False
 
 
 @dataclass(frozen=True, slots=True)

@@ -468,6 +468,16 @@ class RuntimeContractValidator:
         ability_contract = self._wordpress_ai_contract_provenance(request)
         if ability_contract:
             execution_contract["ability_contract"] = ability_contract
+        # The schema's default zero only controls runtime retries. Toolbox's
+        # explicit opt-out also forbids provider compatibility resends.
+        if (
+            request.ability_name == "npcink-toolbox/ai-content-support"
+            and request.contract_version == "hosted_ai_content_support.v1"
+            and request.explicit_zero_retries
+            and request.retry_max == 0
+            and request.policy.get("allow_fallback") is False
+        ):
+            execution_contract["single_provider_attempt"] = True
         return execution_contract
 
     @staticmethod
@@ -552,6 +562,8 @@ class RuntimeContractValidator:
             "task_backend": task_backend if isinstance(task_backend, dict) else {},
         }
         policy["execution_contract"] = execution_policy_contract
+        if execution_contract.get("single_provider_attempt") is True:
+            execution_policy_contract["single_provider_attempt"] = True
         ability_contract = execution_contract.get("ability_contract")
         if isinstance(ability_contract, dict) and ability_contract:
             execution_policy_contract["ability_contract"] = {
@@ -598,6 +610,8 @@ class RuntimeContractValidator:
                 "runtime.contract_override_out_of_range",
                 "commercial override may not increase retry_max beyond the execution contract",
             )
+        if execution_contract.get("single_provider_attempt") is True:
+            policy = {**policy, "allow_fallback": False, "max_retries": 0}
 
         retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
         contract_retention_ttl = max(

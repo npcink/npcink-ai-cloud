@@ -336,6 +336,11 @@ class RuntimeProviderExecutionService:
             return
         allow_fallback = bool(policy.get("allow_fallback", True))
         max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
+        execution_contract = policy.get("execution_contract")
+        single_provider_attempt = (
+            isinstance(execution_contract, dict)
+            and execution_contract.get("single_provider_attempt") is True
+        )
         timeout_ms = max(1, self._coerce_int(policy.get("timeout_ms"), default=30_000))
         last_error_code = "runtime.execute_failed"
         last_error_message = "runtime execution failed"
@@ -397,6 +402,7 @@ class RuntimeProviderExecutionService:
                     price_cache_read=getattr(candidate, "price_cache_read", None),
                     price_cache_write=getattr(candidate, "price_cache_write", None),
                     retry_count=retry_count,
+                    single_provider_attempt=single_provider_attempt,
                 )
                 budget_claim: ProviderBudgetClaimReceipt | None = None
                 if self.budget_guard is not None:

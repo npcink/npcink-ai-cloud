@@ -589,12 +589,13 @@ class OpenAIProviderAdapter:
 
         try:
             with self._build_client(request.timeout_ms, request.endpoint_variant) as client:
-                # Probes and multipart image edits use one upstream attempt.
-                # The chat compatibility rewrites do not apply to image edits.
+                # A strict budget includes compatibility resends. The chat
+                # rewrites also do not apply to probes or multipart image edits.
                 response = (
                     self._post_provider_request(client, endpoint_path, payload)
                     if (
-                        request.policy.get("capability_probe")
+                        request.single_provider_attempt
+                        or request.policy.get("capability_probe")
                         or request.endpoint_variant == "image_edits"
                     )
                     else self._post_with_compatibility_retry(client, endpoint_path, payload)

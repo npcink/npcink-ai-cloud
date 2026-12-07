@@ -4637,7 +4637,30 @@ def test_run_route_is_scoped_to_authenticated_site(tmp_path: Path) -> None:
     dispose_engine(database_url)
 
 
-def test_execute_route_can_use_http_provider_transport(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("toolbox_contract", "controls", "upstream_error", "expected_temperatures"),
+    [
+        (False, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400, [0.2, 1]),
+        (True, {"policy": {"allow_fallback": False}}, 400, [0.2, 1]),
+        (True, {"retry_max": 0}, 400, [0.2, 1]),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400, [0.2]),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 429, [0.2]),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, None, [0.2]),
+    ],
+    ids=[
+        "other-contract", "default-zero", "fallback-default",
+        "strict-400", "strict-429", "strict-success",
+    ],
+)
+def test_execute_route_honors_single_attempt_at_provider_http_transport(
+    tmp_path: Path,
+    toolbox_contract: bool,
+    controls: dict[str, object],
+    upstream_error: int | None,
+    expected_temperatures: list[float],
+) -> None:
+    seen_temperatures: list[object] = []
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/models"):
             return httpx.Response(
@@ -4653,8 +4676,15 @@ def test_execute_route_can_use_http_provider_transport(tmp_path: Path) -> None:
             )
 
         payload = json.loads(request.content.decode("utf-8"))
+        assert request.method == "POST"
         assert request.url.path.endswith("/chat/completions")
         assert payload["messages"][0]["content"] == "real http path"
+        seen_temperatures.append(payload.get("temperature"))
+        if upstream_error is not None and len(seen_temperatures) == 1:
+            return httpx.Response(
+                upstream_error,
+                json={"error": {"message": "invalid temperature: only 1 is allowed"}},
+            )
         return httpx.Response(
             200,
             json={
@@ -4689,8 +4719,15 @@ def test_execute_route_can_use_http_provider_transport(tmp_path: Path) -> None:
         "execution_kind": "text",
         "profile_id": "text.balanced",
         "idempotency_key": "idem-http-provider-001",
-        "input": {"messages": [{"role": "user", "content": "real http path"}]},
+        "input": {
+            "messages": [{"role": "user", "content": "real http path"}],
+            "params": {"temperature": 0.2},
+        },
+        **controls,
     }
+    if toolbox_contract:
+        payload["ability_name"] = "npcink-toolbox/ai-content-support"
+        payload["contract_version"] = "hosted_ai_content_support.v1"
     body = json.dumps(payload).encode("utf-8")
     headers = merge_json_headers(
         build_auth_headers(
@@ -4707,8 +4744,12 @@ def test_execute_route_can_use_http_provider_transport(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     result = response.json()["data"]
-    assert result["status"] == "succeeded"
-    assert result["result"]["output_text"] == "transport-backed response"
+    assert seen_temperatures == expected_temperatures
+    if upstream_error is not None and len(expected_temperatures) == 1:
+        assert result["status"] == "failed"
+    else:
+        assert result["status"] == "succeeded"
+        assert result["result"]["output_text"] == "transport-backed response"
 
     dispose_engine(database_url)
 

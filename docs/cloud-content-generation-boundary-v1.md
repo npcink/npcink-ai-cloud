@@ -233,6 +233,15 @@ Required posture:
   truth.
 - Any WordPress write continues through local Core approval/preflight/audit.
 
+For `npcink-toolbox/ai-content-support` with `hosted_ai_content_support.v1`,
+an explicit `retry_max: 0` together with `policy.allow_fallback: false`
+limits a new run to one provider dispatch. The OpenAI-compatible adapter sends
+at most one upstream HTTP POST for that dispatch, even if a 400 response could
+otherwise trigger a compatibility rewrite. The original error is surfaced;
+Cloud does not silently change the parameters or model. Omitting either control
+does not opt in. Other contracts and replays of already-recorded runs are not
+changed. This bounds Cloud's requests, not retries inside a supplier's service.
+
 ## 9. Product Copy Guidance
 
 Use:
