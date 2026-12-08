@@ -14,8 +14,11 @@ Keep only usage, error, provider, and quality evidence needed for that loop.
 The operator-approved 2026-10-27
 [value-first development decision](docs/engineering/phase-1-scope.md#value-first-development-decision-2026-10-27)
 freezes further ecosystem, workflow, adaptive-routing, analytics and platform expansion.
-Prioritize title/summary/selected-text rewrite value; retain existing services,
-security/correctness maintenance and the approved sales/trial exception.
+Prioritize title and summary value through existing WordPress workflows.
+Do not duplicate or schedule new work for WordPress Content Resizing; see the
+[reuse decision](docs/engineering/phase-1-scope.md#wordpress-content-resizing).
+Retain existing services, security/correctness maintenance and the approved
+sales/trial exception.
 Details: [phase-1-scope.md](docs/engineering/phase-1-scope.md),
 [README Current Focus](README.md#current-focus),
 [early-product-validation-and-minimal-telemetry-standard-v1.md](docs/early-product-validation-and-minimal-telemetry-standard-v1.md),
