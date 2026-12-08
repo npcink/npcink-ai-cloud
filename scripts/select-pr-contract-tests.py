@@ -28,6 +28,7 @@ GLOBAL_APP_SCAN_CONTRACTS = {
     "tests/contract/test_legacy_media_delivery_removal.py",
     "tests/contract/test_media_delivery_observability_contract.py",
     "tests/contract/test_portal_account_authorization_contract.py",
+    "tests/contract/test_select_pr_backend_tests.py",
 }
 
 

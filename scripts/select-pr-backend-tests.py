@@ -48,6 +48,9 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
     "app/api/routes/customer_journey.py": (
         "tests/api/test_customer_journey_routes.py",
     ),
+    "app/api/routes/customer_notifications_admin.py": (
+        "tests/api/test_customer_notifications_admin.py",
+    ),
     "app/api/routes/entitlements.py": ("tests/api/test_entitlement_routes.py",),
     "app/api/routes/economics_admin.py": ("tests/api/test_economics_admin_routes.py",),
     "app/api/routes/health.py": ("tests/api/test_health.py",),
