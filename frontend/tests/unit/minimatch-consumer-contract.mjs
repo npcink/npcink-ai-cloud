@@ -16,13 +16,16 @@ assert.equal(legacyMinimatch('src/page.ts', '**/*.ts'), true,
   'ESLint still requires the callable minimatch 3.x CommonJS API');
 assert.ok(legacyMinimatch.makeRe('**/*.ts') instanceof RegExp);
 
-// Resolve through the consumer: a separate top-level safe copy would hide a
-// vulnerable parser dependency. Keep the counterexample small even on 10.x.
-const amplified = new Minimatch(Array(8).fill('**/../a/b').join('/'), {
-  optimizationLevel: 2,
-  braceExpandMax: 64,
-});
-assert.equal(amplified.set.length, 64, 'glob preprocessing must respect its expansion limit');
+// Resolve through the consumer; patched minimatch rejects excess expansions
+// instead of silently returning a partial set of matches.
+assert.throws(
+  () => new Minimatch(Array(8).fill('**/../a/b').join('/'), {
+    optimizationLevel: 2,
+    braceExpandMax: 64,
+  }),
+  { name: 'RangeError', message: /optimizationLevel 2: too many patterns/ },
+  'glob preprocessing must reject patterns that exceed its expansion limit',
+);
 
 for (const [file, pattern, expected] of [
   ['src/page.ts', '**/*.ts', true],

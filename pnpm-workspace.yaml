@@ -2,9 +2,11 @@ packages:
   - 'frontend'
 
 overrides:
-  # GHSA-g3hv-75wg-m249: remove when this consumer admits a fixed release.
+  # GHSA-c859-jr93-m5j4 and GHSA-3924-r96c-gp9w: remove when the consumer admits a fixed release.
   # Other ESLint consumers use the incompatible minimatch 3.x API.
-  '@typescript-eslint/typescript-estree>minimatch': '11.0.1'
+  '@typescript-eslint/typescript-estree>minimatch': '11.0.10'
+  # GHSA-w3gc-668g-rf8f: pin ESLint's resolved copy to the patched release.
+  'eslint>cross-spawn': '7.1.1'
   '@babel/core': '7.29.6'
   browserslist: '>=4.28.9'
   postcss-selector-parser: '>=6.1.3'
