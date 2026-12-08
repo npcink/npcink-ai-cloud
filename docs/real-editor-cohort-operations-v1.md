@@ -17,8 +17,14 @@ immediately before that dispatch.
 Use at least `2` independent WordPress sites to exercise:
 
 - title generation;
-- content summary;
-- selected-text rewrite.
+- content summary.
+
+WordPress Content Resizing is not required for human-value observation. See
+the [Phase 1 reuse decision](engineering/phase-1-scope.md#wordpress-content-resizing).
+The three-task examples and checks below describe the existing Addon technical
+smoke, including its `content_rewrite` case. Keep that regression coverage
+when running the smoke; it does not require a new rewrite pilot or establish
+compatibility with the upstream Content Resizing experiment.
 
 The session declares one evidence mode before any real dispatch:
 
@@ -60,8 +66,9 @@ service contract changes. The 2026-08-15 technical receipt observed `2 / 3`
 active sites and `3 / 9` bound sites; this is dated evidence, not a permanent
 pricing or entitlement promise.
 
-The maximum Provider budget for the named experiment is 30 calls. Reserve it
-across the two sites and three tasks:
+For the existing three-task technical smoke, the named experiment below has
+a maximum Provider budget of 30 calls across two sites. This example is not a
+call allocation for a new rewrite pilot:
 
 ```bash
 pnpm run provider:call-ledger init \
@@ -257,10 +264,12 @@ Both sites must satisfy all conditions:
 - connector verified;
 - metadata-only monitoring explicitly enabled by the local administrator;
 - current Addon includes the Provider-quality fail-closed gate;
-- title, summary, and rewrite independently enabled;
+- title and summary independently enabled; the existing three-task technical
+  smoke also requires its rewrite case enabled;
 - Cloud monitoring-state projection is fresh;
 - Addon buffer and quality pending counts are zero;
-- Fake Provider quality validation passed for all three tasks;
+- Fake Provider quality validation passed for the tasks under observation (all
+  three cases when running the existing three-task technical smoke);
 - no unexpected WordPress write occurred;
 - the shared ledger is open with 30 or fewer remaining calls;
 - a foreground, disposable connector path is available when using M4;

@@ -34,7 +34,9 @@ error, provider, and quality evidence needed to prove that loop.
 
 The operator confirmed the
 [value-first development decision on 2026-10-27](docs/engineering/phase-1-scope.md#value-first-development-decision-2026-10-27):
-focus new improvements on title, summary and selected-text rewrite usefulness.
+focus on title and summary usefulness through existing WordPress workflows.
+[WordPress Content Resizing](docs/engineering/phase-1-scope.md#wordpress-content-resizing)
+is a candidate for future reuse, not a separate implementation priority.
 Freeze further ecosystem, workflow, adaptive-routing, analytics and platform
 expansion while preserving existing services and necessary maintenance.
 Technical acceptance does not establish human value or activate the full backlog.

@@ -51,9 +51,11 @@ journey easier to try and diagnose rather than expand product breadth.
 ### 2.1 Prove one core task before expanding
 
 Prefer a small number of representative WordPress tasks, currently title
-generation, summary generation, and selected-text rewrite. Do not add another
-CMS, broad workflow family, commercial surface, or infrastructure layer merely
-because the current implementation makes it technically possible.
+generation and summary generation. WordPress Content Resizing is not a separate
+validation requirement; see the [Phase 1 reuse decision](engineering/phase-1-scope.md#wordpress-content-resizing).
+Do not add another CMS, broad workflow family, commercial surface, or
+infrastructure layer merely because the current implementation makes it
+technically possible.
 
 ### 2.2 Non-technical users report outcomes, not diagnoses
 
