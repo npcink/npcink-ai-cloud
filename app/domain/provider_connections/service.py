@@ -194,10 +194,10 @@ class ProviderConnectionAdminService:
             usages: dict[str, list[dict[str, str]]] = {}
             for binding in session.scalars(select(RoutingBinding)):
                 for position, instance_id in enumerate(binding.candidate_instance_ids or []):
-                    instance = instances.get(instance_id)
-                    if instance is not None:
-                        usages.setdefault(instance.provider_id, []).append({
-                            "model_id": instance.model_id,
+                    bound_instance = instances.get(instance_id)
+                    if bound_instance is not None:
+                        usages.setdefault(bound_instance.provider_id, []).append({
+                            "model_id": bound_instance.model_id,
                             "profile_id": binding.profile_id,
                             "role": "primary" if position == 0 else "fallback",
                         })
