@@ -14,7 +14,10 @@ from sqlalchemy import func, select
 from starlette.types import Message, Receive, Scope, Send
 
 from app.api.main import create_app
-from app.api.portal_idempotency_middleware import PortalIdempotencyMiddleware
+from app.api.portal_idempotency_middleware import (
+    PORTAL_IDEMPOTENCY_CLAIM_STATE_KEY,
+    PortalIdempotencyMiddleware,
+)
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
@@ -473,6 +476,30 @@ def _domain_claim(
         ttl_seconds=3600,
         settings=_idempotency_settings(database_url),
     )
+
+
+def test_invalid_portal_response_persists_and_replays_fallback(
+    portal_client: tuple[str, TestClient],
+) -> None:
+    database_url, _ = portal_client
+    now = datetime.now(UTC)
+    claim = _domain_claim(database_url, now=now)
+    assert isinstance(claim, PortalIdempotencyClaim)
+
+    async def invalid_response(scope: Scope, receive: Receive, send: Send) -> None:
+        scope.setdefault("state", {})[PORTAL_IDEMPOTENCY_CLAIM_STATE_KEY] = claim
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"not JSON"})
+
+    middleware = PortalIdempotencyMiddleware(
+        invalid_response, settings=_idempotency_settings(database_url)
+    )
+    response = TestClient(middleware).post(PORTAL_PATH)
+
+    assert response.status_code == 500
+    assert response.json()["error_code"] == "portal.idempotency_response_invalid"
+    replay = _domain_claim(database_url, now=now + timedelta(seconds=1))
+    assert replay == PortalIdempotencyReplay(status_code=500, body=response.content)
 
 
 def test_processing_receipt_returns_conflict_until_lease_expires(

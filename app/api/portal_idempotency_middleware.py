@@ -115,7 +115,7 @@ class PortalIdempotencyMiddleware:
                     database_url=self.settings.database_url,
                     claim=claim,
                     response_status=500,
-                    response_body_bytes=fallback_response.body,
+                    response_body_bytes=bytes(fallback_response.body),
                     max_response_bytes=self.settings.portal_idempotency_max_response_bytes,
                     settings=self.settings,
                 )
