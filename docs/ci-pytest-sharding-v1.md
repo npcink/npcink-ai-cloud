@@ -236,7 +236,7 @@ For changes to this mechanism, run:
 ```bash
 .venv/bin/python -m pytest -q \
   tests/dev/test_select_pytest_shard.py \
-  tests/dev/test_select_pr_backend_tests.py \
+  tests/contract/test_select_pr_backend_tests.py \
   tests/dev/test_wait_pr_readiness.py \
   tests/dev/test_report_changed_code_coverage.py \
   tests/contract/test_ci_efficiency_contract.py

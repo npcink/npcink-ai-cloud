@@ -46,6 +46,15 @@ def test_customer_journey_route_selects_its_bounded_api_tests() -> None:
     assert _relative(selected) == ["tests/api/test_customer_journey_routes.py"]
 
 
+def test_customer_notifications_admin_selects_its_bounded_api_tests() -> None:
+    selected, fallback = selector.select_impacted_tests(
+        ["app/api/routes/customer_notifications_admin.py"]
+    )
+
+    assert fallback == []
+    assert _relative(selected) == ["tests/api/test_customer_notifications_admin.py"]
+
+
 def test_service_route_changes_select_the_bounded_service_family() -> None:
     selected, fallback = selector.select_impacted_tests(["app/api/routes/service.py"])
     selected_paths = _relative(selected)
