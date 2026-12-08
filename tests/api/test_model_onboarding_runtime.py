@@ -11,6 +11,8 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, ProviderConnection, RoutingBinding, Site
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
 from tests.api.service_routes_test_support import _build_client
@@ -126,7 +128,26 @@ def test_replacement_key_proves_retained_models_before_switching_accounts(
     unverified_addition = {**clear, "config": {"model_ids": ["zeta", "alpha"]}}
     rejected = mutate(client, "PATCH", "/first-gateway", "clear-add", unverified_addition)
     assert rejected.json()["error_code"] == "provider_connection.preview_credential_required"
-    assert mutate(client, "PATCH", "/first-gateway", "clear-key", clear).is_success
+
+    rejected = mutate(client, "PATCH", "/first-gateway", "clear-key", clear)
+    assert rejected.status_code == 409
+    assert rejected.json()["error_code"] == "provider_connection.last_runtime_candidate"
+    interrupted = [
+        WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+        WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+        SHORT_TEXT,
+    ]
+    assert rejected.json()["data"] == {"interrupted_profile_ids": interrupted}
+    with get_session(db) as session:
+        connection = session.get(ProviderConnection, "first-gateway")
+        assert connection is not None and connection.secret_ciphertext
+
+    confirmed = {**clear, "confirm_interrupted_profile_ids": interrupted}
+    cleared = mutate(client, "PATCH", "/first-gateway", "clear-confirmed", confirmed)
+    assert cleared.is_success, cleared.text
+    with get_session(db) as session:
+        connection = session.get(ProviderConnection, "first-gateway")
+        assert connection is not None and not connection.secret_ciphertext
     assert calls == []
 
 
