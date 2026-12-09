@@ -3,8 +3,8 @@
   "areas": {
     "writing": {
       "cloud": [
-        "tests/api/test_wordpress_ai_connector_runtime.py::test_wordpress_ai_connector_runtime_executes_scene_bound_text",
-        "tests/api/test_wordpress_ai_connector_runtime.py::test_wordpress_ai_connector_runtime_normalizes_rewrite_variant_bundle",
+        "tests/api/test_wordpress_ai_connector_runtime.py::test_wordpress_ai_connector_runtime_executes_standard_text",
+        "tests/api/test_wordpress_ai_connector_runtime.py::test_standard_text_uses_signed_runtime_and_fixed_profile",
         "tests/api/test_wordpress_ai_connector_runtime.py::test_connector_runtime_replay_returns_identical_persisted_result"
       ],
       "addon": ["tests/behavior-wordpress-ai-connector-runtime.php", "tests/behavior-wordpress-ai-failure-projection.php", "tests/behavior-editor-assist-quality.php"],

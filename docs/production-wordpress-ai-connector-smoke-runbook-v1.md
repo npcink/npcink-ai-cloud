@@ -46,7 +46,7 @@ Allowed:
 
 - `GET /health/live`
 - `POST /v1/runtime/resolve` for `wp-ai.image-generation`
-- optional `POST /v1/runtime/execute` for `title_generation`
+- optional `POST /v1/runtime/execute` for `text_generation`
 - durable Cloud run/provider evidence review
 
 Forbidden:
@@ -202,7 +202,7 @@ title_execute.error_stage=<empty>
 title_execute.result_contract=cloud_connector_result.v1
 title_execute.suggestion_only=true
 title_execute.operation_contract_version=wordpress_operation.v1
-title_execute.operation_task=title_generation
+title_execute.operation_task=text_generation
 title_execute.output_text_preview=<non-empty>
 ```
 
@@ -229,7 +229,7 @@ policy_json.execution_contract.routing_intent=content.short_text
 result.contract_version=cloud_connector_result.v1
 result.suggestion_only=true
 result.operation_contract.contract_version=wordpress_operation.v1
-result.operation_contract.task=title_generation
+result.operation_contract.task=text_generation
 result.output.output_text=<non-empty reviewable suggestion>
 ```
 

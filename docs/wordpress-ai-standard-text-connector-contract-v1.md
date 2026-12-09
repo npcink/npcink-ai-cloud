@@ -57,8 +57,8 @@ fallback, which is recorded as fallback. After dispatch only a missing endpoint
 or explicitly recorded upstream HTTP 503 qualifies. Timeout, network failure,
 ambiguous gateway responses, auth, rate/credit/budget limits, content refusal
 and invalid output do not redispatch. Failed attempts and the resulting model
-and usage use existing records. Toolbox image calls and legacy connector tasks
-keep their execution behavior.
+and usage use existing records. Toolbox image calls and still-supported
+registered capabilities keep their own routing and write boundaries.
 
 Isolated WordPress 7.1.4 / AI 1.5.0 exercised seven native Abilities with
 synthetic replies and no flag. The
@@ -103,6 +103,8 @@ implementation at `8417ed184b4a45dac42c47d1334e228fc3e7920b`.
 
 | Disposition | Previous path | Replacement or reason to restore |
 | --- | --- | --- |
-| Stopped for native text; retained for registered callers | Editor Ability → Addon task projection → `app/domain/wordpress_ai_connector/routing_profiles.py` → `runtime.py` prompt preparation, style reference lookup, translation structure and output checks. | Use the native prompt and schema with `text_generation`; do not add another task when upstream adds a text button. Revisit only for repeated editor failures with measured improvement in correction effort or adoption. |
+| Retired, with no redispatch or version gate | Editor Ability → Addon task projection → `app/domain/wordpress_ai_connector/routing_profiles.py` → `runtime.py` prompt preparation, style reference lookup, translation structure and output checks. The retired identifiers remain only to reject old requests, including requests with a valid task projection. | With no external consumers of these development routes, use the native prompt and schema with `text_generation`. Do not add another Cloud task when upstream adds a text button. |
+| Removed style-context runtime | Cloud `generation_context.py` built task-bound references and applied relevance, dedupe and context budgets. Addon supplied an opt-in hint and a paired evaluator compared variants. | The prompt belongs to WordPress. Keep historical evidence and public Site Knowledge delivery; neither requires injecting writing style into native model calls. |
+| Kept explicit registered capabilities | Toolbox site content answer uses `site_answer` with `site_knowledge_evidence` through the registered Ability helper. Editorial Notes, artifact-backed ALT, Smart Ask and media paths have separate contracts. | Preserve factual retrieval and citation validation, existing model bindings, run history and pauses. These are not aliases for old native text. |
 | Moved out of the default view; not deleted | `frontend/src/app/admin/runtime-profiles/page.tsx` displayed all uses in one table. | Open **Compatibility profiles** or use the existing `?profile=…` URL for editorial (including Smart Ask), classification, Vision, image editing and paused audio. Keep existing settings, evidence and pauses. Promote a profile only when the operator needs it regularly. |
 | Replaced retry behavior for two native capabilities | `app/domain/runtime/provider_execution.py` applied the generic candidate retry and fallback taxonomy. | Use fixed slots and the bounded rule above. Restore other behavior only with evidence of improved recovery and no duplicate work or charges. |

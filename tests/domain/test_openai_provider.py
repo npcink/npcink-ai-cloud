@@ -10,118 +10,28 @@ import pytest
 from app.adapters.providers import openai as openai_provider
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.core.config import Settings
 from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
-from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
 
-@pytest.mark.parametrize("endpoint_variant", ["responses", "chat_completions"])
-@pytest.mark.parametrize(
-    "model_id", ["deepseek/deepseek-v4-flash", "deepseek-v4-pro", "deepseek-flash"]
-)
-@pytest.mark.parametrize("task,budget", [("title_generation", 256), ("excerpt_generation", 140)])
-def test_deepseek_editor_has_visible_output_without_spending_budget_on_reasoning(
-    endpoint_variant: str, model_id: str, task: str, budget: int
-) -> None:
-    calls = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content)
-        calls.append(payload)
-        if endpoint_variant == "responses":
-            complete = payload.get("reasoning") == {"effort": "none"}
-            return httpx.Response(
-                200,
-                json={
-                    "status": "completed" if complete else "incomplete",
-                    "incomplete_details": None if complete else {"reason": "max_output_tokens"},
-                    "output": (
-                        [
-                            {
-                                "type": "message",
-                                "content": [{"type": "output_text", "text": "AI时代的写作困境"}],
-                            }
-                        ]
-                        if complete
-                        else []
-                    ),
-                    "usage": {
-                        "input_tokens": 925,
-                        "output_tokens": 12 if complete else 48,
-                        "output_tokens_details": {"reasoning_tokens": 0 if complete else 48},
-                    },
-                },
-            )
-        complete = payload.get("thinking") == {"type": "disabled"}
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "finish_reason": "stop" if complete else "length",
-                        "message": {
-                            "role": "assistant",
-                            "content": "AI时代的写作困境" if complete else "",
-                        },
-                    }
-                ],
-                "usage": {"prompt_tokens": 925, "completion_tokens": 12 if complete else 48},
-            },
-        )
-
-    provider_input = WordPressOperationRuntime(
-        settings=Settings(_env_file=None), providers={}
-    ).build_provider_input(
-        {
-            "operation_contract": {
-                "task": task,
-                "request": {"source_text": "文章正文。" * 60},
-            }
-        }
-    )
-    adapter = OpenAIProviderAdapter(api_key="mock-key", transport=httpx.MockTransport(handler))
-    request = _build_request(
-        execution_kind="text",
-        endpoint_variant=endpoint_variant,
-        model_id=model_id,
-        input_payload=provider_input,
-    )
-    request.ability_name = "npcink-cloud/connector-runtime"
-    result = adapter.execute(request)
-
-    assert result.output["output_text"] == "AI时代的写作困境"
-    assert len(calls) == 1
-    budget_key = "max_output_tokens" if endpoint_variant == "responses" else "max_tokens"
-    assert calls[0][budget_key] == budget
-
-
-@pytest.mark.parametrize("endpoint_variant", ["responses", "chat_completions"])
 @pytest.mark.parametrize("effort", ["none", "high"])
-@pytest.mark.parametrize("task", ["title_generation", "excerpt_generation"])
-def test_deepseek_editor_preserves_explicit_provider_reasoning_effort(
-    endpoint_variant: str, effort: str, task: str
-) -> None:
+def test_deepseek_chat_preserves_explicit_provider_reasoning_effort(effort: str) -> None:
     adapter = OpenAIProviderAdapter(default_reasoning_effort=effort)
     request = _build_request(
         execution_kind="text",
-        endpoint_variant=endpoint_variant,
+        endpoint_variant="chat_completions",
         model_id="deepseek-v4-flash",
         input_payload={
             "input": "标题",
             "metadata": {
                 "source_surface": "wordpress_ai_connector",
-                "task": task,
+                "task": "text_generation",
             },
         },
     )
     request.ability_name = "npcink-cloud/connector-runtime"
     _, payload = adapter._build_http_request(request)
-    if endpoint_variant == "responses":
-        assert payload["reasoning"] == {"effort": effort}
-        assert "reasoning_effort" not in payload
-    else:
-        assert payload["reasoning_effort"] == effort
-        assert "thinking" not in payload
+    assert payload["reasoning_effort"] == effort
+    assert "thinking" not in payload
 
 
 @pytest.mark.parametrize(
@@ -131,9 +41,8 @@ def test_deepseek_editor_preserves_explicit_provider_reasoning_effort(
         ("chat_completions", {"thinking": {"type": "enabled"}}),
     ],
 )
-@pytest.mark.parametrize("task", ["title_generation", "excerpt_generation"])
-def test_deepseek_editor_preserves_explicit_request_reasoning(
-    endpoint_variant: str, explicit: dict[str, object], task: str
+def test_deepseek_preserves_explicit_request_reasoning(
+    endpoint_variant: str, explicit: dict[str, object]
 ) -> None:
     request = _build_request(
         execution_kind="text",
@@ -142,11 +51,11 @@ def test_deepseek_editor_preserves_explicit_request_reasoning(
         input_payload={
             "input": "标题",
             "extra": explicit,
-            "metadata": {"source_surface": "wordpress_ai_connector", "task": task},
+            "metadata": {"source_surface": "wordpress_ai_connector", "task": "text_generation"},
         },
     )
     request.ability_name = "npcink-cloud/connector-runtime"
-    _, payload = OpenAIProviderAdapter(default_reasoning_effort="none")._build_http_request(request)
+    _, payload = OpenAIProviderAdapter()._build_http_request(request)
     for key, value in explicit.items():
         assert payload[key] == value
     assert ("thinking" in payload) == ("thinking" in explicit)
@@ -154,43 +63,24 @@ def test_deepseek_editor_preserves_explicit_request_reasoning(
     assert "reasoning_effort" not in payload
 
 
-@pytest.mark.parametrize(
-    "model_id,task,ability_name",
-    [
-        ("gpt-5.4", "title_generation", "npcink-cloud/connector-runtime"),
-        ("gpt-5.4", "excerpt_generation", "npcink-cloud/connector-runtime"),
-        ("deepseek-reasoner", "title_generation", "npcink-cloud/connector-runtime"),
-        ("deepseek-reasoner", "excerpt_generation", "npcink-cloud/connector-runtime"),
-        ("deepseek-v4-flash", "content_rewrite", "npcink-cloud/connector-runtime"),
-        ("deepseek-v4-flash", "title_generation", "other/ability"),
-        ("deepseek-v4-flash", "excerpt_generation", "other/ability"),
-    ],
-)
 @pytest.mark.parametrize("endpoint_variant", ["responses", "chat_completions"])
-def test_deepseek_editor_reasoning_default_is_scoped(
-    model_id: str, task: str, ability_name: str, endpoint_variant: str
-) -> None:
+def test_standard_wordpress_text_does_not_impose_deepseek_reasoning(endpoint_variant: str) -> None:
     request = _build_request(
         execution_kind="text",
         endpoint_variant=endpoint_variant,
-        model_id=model_id,
+        model_id="deepseek-v4-flash",
         input_payload={
-            "input": "正文",
-            "metadata": {
-                "source_surface": "wordpress_ai_connector",
-                "task": task,
-            },
+            "input": "Host-owned prompt",
+            "metadata": {"source_surface": "wordpress_ai_connector", "task": "text_generation"},
         },
     )
-    request.ability_name = ability_name
+    request.ability_name = "npcink-cloud/connector-runtime"
     _, payload = OpenAIProviderAdapter()._build_http_request(request)
     assert not {"reasoning", "thinking", "reasoning_effort"} & payload.keys()
 
 
-@pytest.mark.parametrize("task,budget", [("title_generation", 48), ("excerpt_generation", 140)])
-def test_deepseek_editor_incomplete_keeps_reasoning_usage_and_fails_closed(
-    task: str, budget: int
-) -> None:
+@pytest.mark.parametrize("budget", [48, 140])
+def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int) -> None:
     adapter = OpenAIProviderAdapter(
         api_key="mock-key",
         transport=httpx.MockTransport(
@@ -217,7 +107,7 @@ def test_deepseek_editor_incomplete_keeps_reasoning_usage_and_fails_closed(
             "input": "标题",
             "max_output_tokens": budget,
             "extra": {"reasoning": {"effort": "high"}},
-            "metadata": {"source_surface": "wordpress_ai_connector", "task": task},
+            "metadata": {"source_surface": "wordpress_ai_connector", "task": "text_generation"},
         },
     )
     request.ability_name = "npcink-cloud/connector-runtime"

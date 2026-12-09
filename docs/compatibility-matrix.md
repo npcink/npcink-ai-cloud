@@ -93,9 +93,13 @@ This is not a production deployment or a new Addon version floor.
 
 ### WordPress AI standard text (source candidate)
 
-Cloud adds `text_generation` without removing the old operation forms. Local
-Addon source uses it by default for native text. An old Cloud rejects it; there
-is no automatic legacy redispatch. The local candidate code pair is Cloud
+Cloud first added `text_generation` alongside the old operation forms. The
+operator approved removal of those old native forms on 2026-12-09 while there
+were no external consumers of the development paths. The paired retirement
+does not add a version gate or retire the explicit `ai_task_contract.v1`
+used by Toolbox factual answers. Use matched source builds for development.
+An old Cloud rejects `text_generation`; there is no automatic legacy
+redispatch. The initial local candidate code pair was Cloud
 `6879c063` and Addon `e459406`; see [the development evidence](history/engineering/2026/wordpress-ai-capability-connector-closeout-2026-12-09.md)
 for the exact tested source identities. No released version floor or production
 posture changed.

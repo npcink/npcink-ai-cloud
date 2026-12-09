@@ -76,7 +76,7 @@ def _connector_request(**overrides: Any) -> RuntimeRequest:
             "suggestion_only": True,
             "operation_contract": {
                 "contract_version": "wordpress_operation.v1",
-                "task": "title_generation",
+                "task": "text_generation",
                 "request": {
                     "source_text": "<content>Current WordPress article content.</content>"
                 },
@@ -346,7 +346,7 @@ def test_connector_validation_delegates_neutral_and_wordpress_contracts() -> Non
     assert envelope["site_url"] == "https://example.com"
     assert envelope["operation_contract"] == {
         "contract_version": "wordpress_operation.v1",
-        "task": "title_generation",
+        "task": "text_generation",
         "request": {"source_text": "<content>Current WordPress article content.</content>"},
     }
 

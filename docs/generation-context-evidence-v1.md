@@ -1,7 +1,10 @@
 # Generation Context Evidence v1
 
-Status: active additive contract, merged in Cloud PR #929 and accepted on M4;
+Status: historical. Originally merged in Cloud PR #929 and accepted on M4;
 see [dated validation and closeout evidence](background-evidence-and-cron-handoff-2026-09-09.md).
+The [native text retirement](wordpress-ai-standard-text-connector-contract-v1.md#retirement-record)
+removes the style lookup and this result field for new runs. Existing stored
+results are not rewritten; the text below describes the prior behavior.
 
 ## Scope and Meaning
 

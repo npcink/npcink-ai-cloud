@@ -22,16 +22,8 @@ WP_AI_STANDARD_TEXT_FIELDS = frozenset({
     "source_text", "system_instruction", "output_schema", "output_mime_type",
     "max_tokens", "temperature",
 })
-WP_AI_CONNECTOR_MAX_EXISTING_TITLE_CHARS = 160
 WP_AI_CONNECTOR_MAX_TIMEOUT_SECONDS = 60
 WP_AI_CONNECTOR_SOURCE_ARTIFACT_ID_CHARS = 36
-WP_AI_CONNECTOR_SITE_KNOWLEDGE_REFERENCE_MODES_BY_TASK = {
-    "title_generation": "site_title_style",
-    "excerpt_generation": "site_excerpt_style",
-    "meta_description": "site_meta_style",
-    "content_summary": "site_summary_style",
-    "content_classification": "site_taxonomy_history",
-}
 WP_AI_CONNECTOR_SOURCE_ARTIFACT_ID_PATTERN = re.compile(r"^art_[0-9a-f]{32}$")
 WP_AI_CONNECTOR_ALT_TEXT_REQUEST_FIELDS = frozenset(
     {
@@ -73,34 +65,24 @@ WP_AI_CONNECTOR_IMAGE_BASE64_MAGIC_PATTERN = re.compile(
 )
 
 WP_AI_CONNECTOR_ALLOWED_TASKS = frozenset(
+    {"alt_text_suggest", "text_generation", "editorial_notes", "image_editing"}
+)
+# A projected Ability must not reopen any of the old native editor routes.
+RETIRED_NATIVE_TEXT_TASKS = frozenset(
     {
-        "alt_text_suggest",
         "audio_summary_script",
+        "block_container_label_generation",
         "comment_moderation",
         "comment_reply_suggest",
         "content_translation",
-        "text_generation",
         "content_classification",
         "content_rewrite",
         "content_summary",
-        "editorial_notes",
         "editorial_updates",
         "excerpt_generation",
-        "meta_description",
+        "image_prompt_generation",
+        "revision_change_summary",
         "slug_generation",
-        "title_generation",
-        "image_editing",
-    }
-)
-WP_AI_CONNECTOR_SOURCE_TEXT_TASKS = frozenset(
-    {
-        "content_rewrite",
-        "text_generation",
-        "content_summary",
-        "content_translation",
-        "editorial_updates",
-        "excerpt_generation",
-        "meta_description",
         "title_generation",
     }
 )
@@ -252,6 +234,11 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
             "wordpress_operation.feature_paused",
             "SEO/AEO/GEO specialist assistance is paused",
         )
+    if task in RETIRED_NATIVE_TEXT_TASKS:
+        raise WordPressOperationContractViolation(
+            "wordpress_operation.task_not_allowed",
+            "This WordPress editor task uses text_generation",
+        )
     if task == "editorial_notes" and isinstance(request.get("review_types"), list):
         review_types = request["review_types"]
         if review_types and all(
@@ -303,59 +290,24 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
     if task == "text_generation":
         return {**value, "task": task, "request": validate_standard_text_request(request)}
 
-    normalized_request = dict(request)
-    if "rewrite_action" in request:
-        action = request["rewrite_action"]
-        if (
-            task != "content_rewrite"
-            or not isinstance(action, str)
-            or action not in {"shorten", "expand", "rephrase"}
-        ):
-            raise WordPressOperationContractViolation(
-                "wordpress_operation.rewrite_action_invalid",
-                "rewrite_action requires content_rewrite and shorten, expand, or rephrase",
-            )
-    if task in WP_AI_CONNECTOR_SOURCE_TEXT_TASKS:
-        normalized_request["source_text"] = validate_source_text_request(request)
-        if "existing_title" in request:
-            if task != "title_generation":
-                raise WordPressOperationContractViolation(
-                    "wordpress_operation.existing_title_invalid",
-                    "existing_title context is supported only for title_generation",
-                )
-            if not isinstance(request["existing_title"], str):
-                raise WordPressOperationContractViolation(
-                    "wordpress_operation.existing_title_invalid",
-                    "existing_title context must be a string",
-                )
-            existing_title = request["existing_title"].strip()
-            if len(existing_title) > WP_AI_CONNECTOR_MAX_EXISTING_TITLE_CHARS:
-                raise WordPressOperationContractViolation(
-                    "wordpress_operation.existing_title_too_large",
-                    "existing_title context exceeds the "
-                    f"{WP_AI_CONNECTOR_MAX_EXISTING_TITLE_CHARS} character limit",
-                )
-            normalized_request["existing_title"] = existing_title
-        if "system_instruction" in request:
-            normalized_request["system_instruction"] = validate_system_instruction(
-                request
-            )
-    else:
-        prompt = str(request.get("prompt") or "")
-        if len(prompt) > WP_AI_CONNECTOR_MAX_PROMPT_CHARS:
-            raise WordPressOperationContractViolation(
-                "wordpress_operation.prompt_too_large",
-                "WordPress operation prompt exceeds the scene runtime size limit",
-            )
+    if {"existing_title", "rewrite_action", "target_language"} & request.keys():
+        raise WordPressOperationContractViolation(
+            "wordpress_operation.control_field_forbidden",
+            "WordPress operation does not accept retired editor context fields",
+        )
+    if len(str(request.get("prompt") or "")) > WP_AI_CONNECTOR_MAX_PROMPT_CHARS:
+        raise WordPressOperationContractViolation(
+            "wordpress_operation.prompt_too_large",
+            "WordPress operation prompt exceeds the scene runtime size limit",
+        )
     validate_site_knowledge_reference(
-        normalized_request,
-        task=task,
+        request,
         task_contract=task_contract if isinstance(task_contract, dict) else {},
     )
     return {
         "contract_version": WORDPRESS_OPERATION_CONTRACT,
         "task": task,
-        "request": normalized_request,
+        "request": request,
     }
 
 
@@ -687,37 +639,16 @@ def _canonicalize_schema(value: Any) -> Any:
     return value
 
 
-def resolve_site_knowledge_reference_mode(
-    *,
-    task: str,
-    task_contract: dict[str, Any] | None = None,
-) -> str:
-    if task_contract and "site_knowledge_evidence" in task_contract.get("context_requirements", []):
-        return "site_factual_evidence"
-    expected_mode = WP_AI_CONNECTOR_SITE_KNOWLEDGE_REFERENCE_MODES_BY_TASK.get(task, "")
-    if expected_mode or not task_contract:
-        return expected_mode
-    contexts = task_contract.get("context_requirements")
-    contexts = contexts if isinstance(contexts, list) else []
-    if "taxonomy_candidates" in contexts:
-        return "site_taxonomy_history"
-    if "site_style_profile" in contexts:
-        return (
-            "site_title_style"
-            if str(task_contract.get("task_family") or "") == "generation"
-            else "site_excerpt_style"
-        )
-    return ""
-
-
 def validate_site_knowledge_reference(
     request: dict[str, Any],
     *,
-    task: str,
     task_contract: dict[str, Any] | None = None,
 ) -> None:
     reference = request.get("site_knowledge_reference")
-    if task_contract and "site_knowledge_evidence" in task_contract.get("context_requirements", []):
+    evidence_required = bool(
+        task_contract and "site_knowledge_evidence" in task_contract.get("context_requirements", [])
+    )
+    if evidence_required and task_contract:
         schema = task_contract.get("output_schema", {})
         schema = schema if isinstance(schema, dict) else {}
         properties = schema.get("properties", {})
@@ -733,8 +664,7 @@ def validate_site_knowledge_reference(
             for key in ("id", "quote")
         )
         if (
-            task in WP_AI_CONNECTOR_SOURCE_TEXT_TASKS
-            or not {"json_object", "source_grounded"}.issubset(task_contract.get("constraints", []))
+            not {"json_object", "source_grounded"}.issubset(task_contract.get("constraints", []))
             or schema.get("type") != "object"
             or not isinstance(answer, dict) or answer.get("type") != "string"
             or not isinstance(citations, dict) or citations.get("type") != "array"
@@ -768,22 +698,15 @@ def validate_site_knowledge_reference(
             "wordpress_operation.site_knowledge_reference_enabled_invalid",
             "WordPress AI connector site_knowledge_reference.enabled must be boolean",
         )
-    expected_mode = resolve_site_knowledge_reference_mode(
-        task=task,
-        task_contract=task_contract,
-    )
-    mode = str(reference.get("mode") or expected_mode or "site_title_style")
-    if enabled and not expected_mode:
+    if not evidence_required:
         raise WordPressOperationContractViolation(
             "wordpress_operation.site_knowledge_reference_task_not_allowed",
-            "WordPress AI connector Site Knowledge reference is not supported for this task",
+            "Only grounded answers accept Site Knowledge references",
         )
-    if (expected_mode and mode != expected_mode) or (
-        not expected_mode and mode != "site_title_style"
-    ):
+    if reference.get("mode") != "site_factual_evidence":
         raise WordPressOperationContractViolation(
             "wordpress_operation.site_knowledge_reference_mode_invalid",
-            "WordPress AI connector site_knowledge_reference.mode is not supported",
+            "WordPress AI connector requires site_factual_evidence for grounded answers",
         )
 
 
