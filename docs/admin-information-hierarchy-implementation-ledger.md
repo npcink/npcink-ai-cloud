@@ -1,6 +1,21 @@
 # Admin 信息层级逐页落实台账
 
-Status: active implementation ledger, updated 2026-12-04.
+Status: active implementation ledger, updated 2026-12-09.
+
+## 2026-12-09 运行配置：文本与生图默认目录
+
+| 层级 | 处置 |
+| --- | --- |
+| 常显 | 「文本模型」「生图模型」各保留主模型、兜底模型、已配置/未配置/异常和配置动作。站内媒体识别的状态、时段、限额与配置入口不变。 |
+| 按需 | 「兼容配置」展开长文编辑（含 Smart Ask）、分类、视觉理解、图片编辑及已暂停的音频。保留 `?profile=…` 直达和原编辑工作台。 |
+| 技术证据 | 「验证记录」「技术信息」、已有运行证据、异常写入的只读恢复和草稿保护均保留。 |
+| 删除重复 | 保留页标题的总配置数作为状态提示；移除主视图里的全用途列表，改由「兼容配置」按需展开，不删除服务或候选绑定。 |
+
+本地 Chromium 使用模拟 Admin API，通过 `admin-runtime-profiles-workspace.spec.ts`。
+新用例按 1440/1056 PC 宽度截图，检查文字状态、横向溢出、兼容入口、Escape
+焦点恢复、深链和零写入；现有用例覆盖实际交互分支的保存、失败与草稿恢复。
+不更新截图基线，不代表共享 M4、生产或人工验收。见
+[执行契约和退役记录](wordpress-ai-standard-text-connector-contract-v1.md#retirement-record)。
 
 ## 2026-12-03 Admin PC 走查：客户状态与套餐初始化
 

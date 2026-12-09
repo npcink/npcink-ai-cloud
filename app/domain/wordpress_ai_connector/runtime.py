@@ -31,6 +31,7 @@ from app.domain.site_knowledge.service import SiteKnowledgeService
 from app.domain.wordpress_ai_connector.contracts import (
     WORDPRESS_OPERATION_CONTRACT,
     WP_AI_CONNECTOR_SOURCE_TEXT_TASKS,
+    WP_AI_STANDARD_TEXT_MAX_TOKENS,
     contains_inline_media_transport,
     resolve_site_knowledge_reference_mode,
 )
@@ -167,6 +168,10 @@ _TRANSFORMATION_GENERIC_SOURCE_TERMS = frozenset(
 )
 
 
+def _reject_non_json_constant(value: str) -> None:
+    raise ValueError(f"Invalid JSON constant: {value}")
+
+
 class WordPressOperationRuntime:
     """Executes WordPress-specific provider preparation and result normalization."""
 
@@ -232,6 +237,11 @@ class WordPressOperationRuntime:
                     "suggestion_only": True,
                 },
             }
+
+        if task == "text_generation":
+            return self._build_standard_text_generation_provider_input(
+                scene_request=scene_request,
+            )
 
         scene_text = str(
             scene_request.get(
@@ -638,6 +648,61 @@ class WordPressOperationRuntime:
 
         return provider_input
 
+    def _build_standard_text_generation_provider_input(
+        self,
+        *,
+        scene_request: dict[str, Any],
+    ) -> dict[str, Any]:
+        """Forward the WordPress AI text model contract without task semantics.
+
+        WordPress owns the Ability prompt, system instruction, output schema, and
+        review/write flow. Cloud only supplies the provider-facing transport shape
+        and bounded runtime metadata; it must not infer title, summary, rewrite,
+        translation, or site-style semantics from the caller.
+        """
+        source_text = str(scene_request.get("source_text") or "").strip()
+        system_instruction = str(scene_request.get("system_instruction") or "").strip()
+        output_schema = self._dict_or_empty(scene_request.get("output_schema"))
+        output_mime_type = str(scene_request.get("output_mime_type") or "").strip().lower()
+        provider_input: dict[str, Any] = {
+            "input": source_text,
+            "text": source_text,
+            "metadata": {
+                "source_surface": "wordpress_ai_connector",
+                "task": "text_generation",
+                "suggestion_only": True,
+            },
+        }
+        if system_instruction:
+            # Internal provider input only; clients cannot submit messages or roles.
+            messages = [
+                {"role": "system", "content": system_instruction},
+                {"role": "user", "content": source_text},
+            ]
+            provider_input["messages"] = messages
+            provider_input["input"] = messages
+        max_tokens = scene_request.get("max_tokens") or min(
+            WP_AI_STANDARD_TEXT_MAX_TOKENS, transformation_token_budget(source_text),
+        )
+        provider_input.update(max_tokens=max_tokens, max_output_tokens=max_tokens)
+        if "temperature" in scene_request:
+            provider_input["temperature"] = scene_request["temperature"]
+        if output_schema:
+            provider_input["metadata"]["ability_output_schema"] = output_schema
+            provider_input["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "wordpress_ai_text_generation_output",
+                    "schema": output_schema,
+                    "strict": False,
+                },
+            }
+        elif output_mime_type == "application/json":
+            provider_input["response_format"] = {"type": "json_object"}
+        if output_mime_type:
+            provider_input["metadata"]["output_mime_type"] = output_mime_type
+        return provider_input
+
     def apply_site_knowledge_reference(
         self,
         *,
@@ -652,6 +717,8 @@ class WordPressOperationRuntime:
         scene_request = self._dict_or_empty(operation_contract.get("request"))
         reference = self._dict_or_empty(scene_request.get("site_knowledge_reference"))
         task = str(operation_contract.get("task") or "").strip()
+        if task == "text_generation":
+            return provider_input
         task_contract = self._dict_or_empty(scene_request.get("task_contract"))
         if requires_evidence(task_contract):
             return self._apply_factual_evidence(
@@ -879,6 +946,17 @@ class WordPressOperationRuntime:
             provider_output,
             input_payload=normalization_input,
         )
+        task = self._dict_or_empty(input_payload.get("metadata")).get("task")
+        if task == "text_generation":
+            if not normalized_output:
+                return ProviderOutputDecision(
+                    accepted=False,
+                    output=normalized_output,
+                    error_code="provider.output_quality_rejected",
+                    error_message="provider returned no usable WordPress AI connector text",
+                    usage_context={"output_quality_reason": "normalized_text_empty"},
+                )
+            return ProviderOutputDecision(accepted=True, output=normalized_output)
         title_quality_reasons = self.title_quality_reasons(
             input_payload=input_payload,
             provider_output=provider_output,
@@ -936,6 +1014,27 @@ class WordPressOperationRuntime:
             schema = self._dict_or_empty(metadata.get("ability_output_schema"))
             normalized_json = self._normalize_json_schema_output(output_text, output_schema=schema)
             return normalize_grounded_output(output, normalized_json, pack)
+        if task == "text_generation":
+            schema = self._dict_or_empty(metadata.get("ability_output_schema"))
+            if schema or metadata.get("output_mime_type") == "application/json":
+                try:
+                    parsed = json.loads(output_text, parse_constant=_reject_non_json_constant)
+                except (ValueError, RecursionError):
+                    return {}
+                if schema:
+                    if not self._json_value_matches_schema(parsed, schema):
+                        return {}
+                elif not isinstance(parsed, dict):
+                    return {}
+            normalized_text = output_text.strip()
+            if not normalized_text:
+                return {}
+            normalized = dict(output)
+            normalized["output_text"] = normalized_text
+            normalized["messages"] = [{"role": "assistant", "content": normalized_text}]
+            normalized.pop("output", None)
+            normalized.pop("response_status", None)
+            return normalized
         if task == "alt_text_suggest":
             return self._normalize_alt_text_provider_output(
                 output_text=output_text,

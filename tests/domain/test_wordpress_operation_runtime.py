@@ -47,6 +47,7 @@ def _operation_payload(
             "content_summary",
             "content_rewrite",
             "content_translation",
+            "text_generation",
             "editorial_updates",
             "excerpt_generation",
             "meta_description",
@@ -165,6 +166,112 @@ def test_editorial_updates_provider_input_forbids_process_explanations() -> None
     assert "Return only the final revised content" in provider_input["input"]
     assert "never say that the task is impossible" in provider_input["input"]
     assert "Editorial notes to apply: Make the paragraph clearer." in provider_input["input"]
+
+
+def test_standard_text_forwards_wordpress_contract_without_cloud_task_semantics() -> None:
+    runtime = _runtime()
+    provider_input = runtime.build_provider_input(
+        _operation_payload(
+            task="text_generation",
+            request={
+                "source_text": "  Native Ability content.  ",
+                "system_instruction": "  Follow the WordPress Ability instruction.  ",
+                "output_schema": {
+                    "type": "object",
+                    "properties": {"value": {"type": "string"}},
+                    "required": ["value"],
+                },
+                "output_mime_type": "application/json",
+            },
+        )
+    )
+
+    messages = [
+        {"role": "system", "content": "Follow the WordPress Ability instruction."},
+        {"role": "user", "content": "Native Ability content."},
+    ]
+    assert provider_input["input"] == provider_input["messages"] == messages
+    assert provider_input["text"] == "Native Ability content."
+    assert provider_input["metadata"]["task"] == "text_generation"
+    assert provider_input["metadata"]["suggestion_only"] is True
+    assert provider_input["response_format"]["type"] == "json_schema"
+    assert provider_input["response_format"]["json_schema"]["schema"]["properties"]["value"] == {
+        "type": "string"
+    }
+    assert "ability_name" not in provider_input["metadata"]
+    assert "site_knowledge" not in json.dumps(provider_input)
+
+
+def test_standard_text_generation_normalizes_only_transport_and_validates_schema() -> None:
+    runtime = _runtime()
+    input_payload = {
+        "metadata": {
+            "task": "text_generation",
+            "ability_output_schema": {
+                "type": "object",
+                "properties": {"value": {"type": "string"}},
+                "required": ["value"],
+            },
+        },
+        "text": "Ability source",
+    }
+
+    normalized = runtime.normalize_provider_output(
+        {"output_text": '{"value":"  Native result  "}'},
+        input_payload=input_payload,
+    )
+    assert normalized["output_text"] == '{"value":"  Native result  "}'
+
+    rejected = runtime.normalize_provider_output(
+        {"output_text": '{"wrong":true}'},
+        input_payload=input_payload,
+    )
+    assert rejected == {}
+
+
+@pytest.mark.parametrize(
+    ("scene", "code"),
+    [
+        ({"source_text": " "}, "source_text_required"),
+        ({"system_instruction": "x" * 12001}, "system_instruction_too_large"),
+        ({"output_schema": ["object"]}, "output_schema_invalid"),
+        ({"output_schema": {"description": "x" * 12001}}, "output_schema_too_large"),
+        ({"output_mime_type": "image/png"}, "output_mime_type_invalid"),
+        ({"max_tokens": True}, "max_tokens_invalid"),
+        ({"temperature": 3}, "temperature_invalid"),
+        ({"scene_gate": {"task": "meta_description"}}, "text_fields_forbidden"),
+        ({"site_knowledge_reference": {"enabled": True}}, "text_fields_forbidden"),
+        ({"review_types": ["seo"]}, "text_fields_forbidden"),
+        ({"messages": []}, "chat_or_secret_field_forbidden"),
+        ({"tools": []}, "chat_or_secret_field_forbidden"),
+        ({"credentials": {}}, "chat_or_secret_field_forbidden"),
+        ({"direct_wordpress_write": True}, "control_field_forbidden"),
+    ],
+)
+def test_standard_text_enforces_bounded_contract(scene: dict[str, Any], code: str) -> None:
+    with pytest.raises(WordPressOperationContractViolation) as error:
+        validate_wordpress_operation_contract({
+            "contract_version": "wordpress_operation.v1", "task": "text_generation",
+            "request": {"source_text": "WordPress prompt", **scene},
+        })
+    assert error.value.error_code == f"wordpress_operation.{code}"
+
+
+def test_standard_text_json_mime_rejects_malformed_and_nonobject_output() -> None:
+    runtime = _runtime()
+    input_payload = {
+        "metadata": {"task": "text_generation", "output_mime_type": "application/json"},
+    }
+    for invalid in ("invalid", "[]", '{"value":NaN}', '```json\n{"value":1}\n```'):
+        decision = runtime.prepare_provider_output(
+            input_payload=input_payload, provider_output={"output_text": invalid},
+        )
+        assert not decision.accepted
+    output = '{ "value": 1 }'
+    decision = runtime.prepare_provider_output(
+        input_payload=input_payload, provider_output={"output_text": output},
+    )
+    assert decision.accepted and decision.output["output_text"] == output
 
 
 @pytest.mark.parametrize("task", ["excerpt_generation", "meta_description"])

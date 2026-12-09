@@ -31,6 +31,7 @@ const MAX_VISIBLE_CANDIDATES = 80;
 const SUPPORTED_EXECUTION_KINDS = new Set(['text', 'vision', 'image_generation', 'audio_generation']);
 const SUPERSEDED_CONNECTOR_CONTRACT_FIELD = ['connector', 'contract', 'version'].join('_');
 const MEDIA_RECOGNITION_PROFILE_UNAVAILABLE_ERROR = 'service_settings.media_recognition_profile_unavailable';
+const DEFAULT_MODEL_PROFILE_IDS = ['wp-ai.short-text', 'wp-ai.image-generation'];
 
 type CapabilityEvidence = {
   state: string;
@@ -595,11 +596,11 @@ function instanceTone(instance: RuntimeInstance, executionKind = ''): 'success' 
 
 function profileLabelKey(profile: RuntimeProfile): string {
   const keys: Record<string, string> = {
-    'wp-ai.short-text': 'profile_short_text',
+    'wp-ai.short-text': 'profile_default_text',
     'wp-ai.editorial': 'profile_editorial',
     'wp-ai.classification': 'profile_classification',
     'vision.ai': 'profile_vision_understanding',
-    'wp-ai.image-generation': 'profile_image_generation',
+    'wp-ai.image-generation': 'profile_default_image',
     'wp-ai.image-editing': 'profile_image_editing',
     'wp-ai.audio-generation': 'profile_audio_generation',
   };
@@ -671,6 +672,7 @@ export default function RuntimeProfilesPage() {
   const drafts = data?.profiles || [];
   const [editingProfile, setEditingProfile] = useState<RuntimeProfile | null>(null);
   const [activeProfileId, setActiveProfileId] = useState('');
+  const [showCompatibility, setShowCompatibility] = useState(false);
   const [advancedValidationAttempted, setAdvancedValidationAttempted] = useState(false);
   const [mediaEditingField, setMediaEditingField] = useState('');
   const [advancedEditingField, setAdvancedEditingField] = useState('');
@@ -830,10 +832,14 @@ export default function RuntimeProfilesPage() {
     : advancedValidationField === 'retries' ? copy('advanced_retries_invalid', 'Enter 0 or 1 retry.') : '';
   const mediaRecognitionDirty = mediaRecognitionPolicySnapshot(mediaRecognitionForm) !== mediaRecognitionBaseline;
   const dirty = profileDirty || mediaRecognitionDirty;
-  const activeProfiles = drafts.filter((profile) => profile.availability_state !== 'paused');
+  const defaultProfiles = DEFAULT_MODEL_PROFILE_IDS.flatMap((id) => drafts.filter((profile) => profile.profile_id === id));
+  const compatibilityProfiles = drafts.filter((profile) => !DEFAULT_MODEL_PROFILE_IDS.includes(profile.profile_id));
+  const hasDefaultModelGroups = defaultProfiles.length === DEFAULT_MODEL_PROFILE_IDS.length;
+  const visibleProfiles = hasDefaultModelGroups && !showCompatibility ? defaultProfiles : drafts;
+  const activeProfiles = visibleProfiles.filter((profile) => profile.availability_state !== 'paused');
   const configuredCount = activeProfiles.filter((profile) => profile.candidate_instance_ids.length > 0 && profileTone(profile, instancesById) !== 'error').length;
   const unconfiguredCount = activeProfiles.filter((profile) => !profile.candidate_instance_ids.length).length;
-  const pausedCount = drafts.length - activeProfiles.length;
+  const pausedCount = visibleProfiles.length - activeProfiles.length;
   const attentionCount = activeProfiles.filter((profile) => profile.candidate_instance_ids.length > 0 && profileTone(profile, instancesById) === 'error').length;
   const mediaRecognitionProfile = data?.profiles.find((profile) => profile.profile_id === 'vision.ai') || null;
   const mediaRecognitionPrimary = mediaRecognitionProfile
@@ -899,11 +905,15 @@ export default function RuntimeProfilesPage() {
 
   useEffect(() => {
     const requested = searchParams.get('profile');
-    if (requested && data?.profiles.some((profile) => profile.profile_id === requested)) setActiveProfileId(requested);
+    if (requested && data?.profiles.some((profile) => profile.profile_id === requested)) {
+      setActiveProfileId(requested);
+      if (!DEFAULT_MODEL_PROFILE_IDS.includes(requested)) setShowCompatibility(true);
+    }
   }, [searchParams, data]);
 
   function openProfile(profile: RuntimeProfile) {
     if (operationRef.current) return;
+    if (!DEFAULT_MODEL_PROFILE_IDS.includes(profile.profile_id)) setShowCompatibility(true);
     selectProfile(profile.profile_id);
     setProviderFilter(linkedProvider);
     setModelSearch(linkedModel);
@@ -1414,6 +1424,7 @@ export default function RuntimeProfilesPage() {
 
   function taskLabel(task: string): string {
     const labels: Record<string, string> = {
+      text_generation: copy('task_text_generation', 'Generate text'),
       content_translation: copy('task_content_translation', 'Translate content'),
       excerpt_generation: copy('task_excerpt_generation', 'Generate an article excerpt'),
       image_prompt_generation: copy('task_image_prompt_generation', 'Generate an image prompt'),
@@ -1551,6 +1562,7 @@ export default function RuntimeProfilesPage() {
           title={copy('directory_title', 'Hosted profile directory')}
           dataUi="runtime-profile-table"
           headerActions={<div className="flex flex-wrap items-center justify-end gap-2">
+            {hasDefaultModelGroups && compatibilityProfiles.length ? <button type="button" className="btn btn-ghost btn-sm" aria-expanded={showCompatibility} aria-controls="runtime-profile-rows" onClick={() => setShowCompatibility(!showCompatibility)}>{copy('compatibility_profiles', 'Compatibility profiles')}</button> : null}
             {probeSummaryError ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_unavailable', 'History unavailable')}</span> : probeSummary?.totals.failed ? <span className="text-xs text-rose-700 dark:text-rose-300">{copy('probe_summary_failed_count', '{{count}} failed verifications', { count: String(probeSummary.totals.failed) })}</span> : null}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => setReferenceView('probes')}>{copy('action_verification_records', 'Verification records')}</button>
           </div>}
@@ -1565,8 +1577,8 @@ export default function RuntimeProfilesPage() {
             <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800">
               <tr><th className="px-3 py-2">{copy('column_profile', 'Usage')}</th><th className="px-3 py-2">{copy('primary_model', 'Primary model')}</th><th className="px-3 py-2">{copy('fallback_model', 'Fallback model')}</th><th className="px-3 py-2">{t('common.status')}</th><th className="px-3 py-2 text-right">{copy('column_action', 'Action')}</th></tr>
             </thead>
-            <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
-              {drafts.map((profile) => {
+            <tbody id="runtime-profile-rows" className="divide-y divide-slate-200 dark:divide-slate-800">
+              {visibleProfiles.map((profile) => {
                 const tone = profileTone(profile, instancesById);
                 const paused = profile.availability_state === 'paused';
                 return <tr key={profile.profile_id} data-profile-id={profile.profile_id} data-selected={profile.profile_id === activeProfileId ? 'true' : 'false'}>

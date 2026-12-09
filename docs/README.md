@@ -79,6 +79,7 @@ product work or override the current Phase 1 expansion freeze.
 | 查 Cloud/Addon/Toolbox 最低配与发版地板（内测） | [最低配兼容表](compatibility-matrix.md) — 内测文档台账；契约精确匹配仍是唯一硬门；发版改一行；不做运行时硬拒（见 ADR-053） |
 | 实现文章中文检查只读提示 | [语言检查 runtime v1](article-review-language-runtime-v1.md) — 后端候选；精确引文定位、pii/no_store、作者修改；Addon/Toolbox 接入待后续 |
 | 查 WordPress AI 能力兼容矩阵与验证状态 | [WordPress AI 能力兼容矩阵](wordpress-ai-capability-compatibility-matrix-v1.md) — 官方 Ability、Cloud task、Addon 投影、M4 与自动验收状态 |
+| 查 WordPress AI 标准文本、旧实现退役与联调记录 | [连接契约和最小回归清单](wordpress-ai-standard-text-connector-contract-v1.md#development-smoke-checklist)、[开发验收与复盘](history/engineering/2026/wordpress-ai-capability-connector-closeout-2026-12-09.md) — 正常授权、官方摘要显示、Kolors 预览与显式入库 |
 | 查后续提交、翻译与功能族验证 | [2026-11-18 后续落实](history/engineering/2026/wordpress-translation-and-feature-followthrough-2026-11-18.md) — 语言冲突、确定性验证与当前交付状态 |
 | 查编辑更新保存与 Notes 失败修复 | [第二批保存正确性](history/engineering/2026/wordpress-editorial-save-correctness-2026-11-17.md) — 上游本地补丁、重建/回滚与浏览器证据 |
 | 查编辑器功能清单、首批修复及待办 | [2026-11-17 功能审计](history/engineering/2026/wordpress-editor-feature-audit-2026-11-17.md) — AI 1.5 适配、测试和质量证据分开记录 |
@@ -173,6 +174,7 @@ deleting the old decision history.
 - [ADR-054: Responses Output Boundary and No Silent Endpoint Downgrade](decisions/054-responses-output-boundary-and-no-silent-downgrade.md) — accepted; keeps upstream Responses parsing endpoint-specific, fail-closed, and explicit about model evidence
 - [ADR-055: Provider Account-Level Spend Budget Kill Switch](decisions/055-provider-account-level-spend-budget.md) — accepted design record; single dispatch choke point reusing existing cost estimates, atomic per-account daily/monthly claims, warn at 80 percent, fail closed at 100 percent; implementation and paid-provider authorization remain separate operator decisions
 - [ADR-057: Keep WordPress AI Quality Evidence Payload-Free](decisions/057-wordpress-ai-quality-evidence.md) — accepted; keeps structure-sensitive output diagnostics bounded and payload-free while preserving the official WordPress AI result and write boundaries
+- [ADR-061: Use a capability-level WordPress AI text connector](decisions/061-wordpress-ai-capability-level-connector.md) — local default and retirement of editor-only mappings.
 
 - [Site Knowledge Recommendation Development Record](site-knowledge-recommendation-development-record-v1.md) — cross-repository lessons for vector evidence, coverage comparison, consumer debugging, and validation; implementation authority remains with the active runtime and connector contracts.
 - [Site Knowledge Recommendation Quality Improvement Standard](site-knowledge-recommendation-quality-improvement-standard-v1.md) — consolidated quality loop for bounded hybrid ranking, natural-anchor safety, metadata-only behavior feedback, multi-AI offline review, open-source references, and single-operator evidence gates.

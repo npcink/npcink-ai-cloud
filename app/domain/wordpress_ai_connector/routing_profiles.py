@@ -57,6 +57,7 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         execution_kind="text",
         tasks=(
             "content_translation",
+            "text_generation",
             "excerpt_generation",
             "image_prompt_generation",
             "meta_description",

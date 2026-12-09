@@ -335,6 +335,7 @@ class RuntimeProviderExecutionService:
         if run.status == "failed":
             return
         allow_fallback = bool(policy.get("allow_fallback", True))
+        connector_primary = policy.get("connector_primary_instance_id")
         max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
         execution_contract = policy.get("execution_contract")
         single_provider_attempt = (
@@ -353,7 +354,10 @@ class RuntimeProviderExecutionService:
             return
 
         for candidate_index, candidate in enumerate(candidates):
-            fallback_used = candidate_index > 0
+            fallback_used = (
+                candidate.instance_id != connector_primary
+                if connector_primary else candidate_index > 0
+            )
             for retry_count in range(max_retries + 1):
                 if self.run_controller.cancel_if_requested(repository=repository, run=run):
                     return
@@ -402,7 +406,7 @@ class RuntimeProviderExecutionService:
                     price_cache_read=getattr(candidate, "price_cache_read", None),
                     price_cache_write=getattr(candidate, "price_cache_write", None),
                     retry_count=retry_count,
-                    single_provider_attempt=single_provider_attempt,
+                    single_provider_attempt=single_provider_attempt or bool(connector_primary),
                 )
                 budget_claim: ProviderBudgetClaimReceipt | None = None
                 if self.budget_guard is not None:
@@ -420,7 +424,7 @@ class RuntimeProviderExecutionService:
                         last_error_code = error.error_code
                         last_error_message = self._safe_error_message(run, error.message)
                         taxonomy = get_error_taxonomy(error.error_code)
-                        if allow_fallback and taxonomy.fallback_eligible:
+                        if allow_fallback and not connector_primary and taxonomy.fallback_eligible:
                             break
                         self.run_controller.fail_run(
                             repository,
@@ -501,7 +505,14 @@ class RuntimeProviderExecutionService:
                     taxonomy = get_error_taxonomy(error.error_code)
                     if retry_count < max_retries and error.retryable and taxonomy.retryable:
                         continue
-                    if allow_fallback and taxonomy.fallback_eligible:
+                    can_fallback = (
+                        error.error_code == "provider.endpoint_not_found"
+                        or (
+                            error.error_code == "provider.upstream_unavailable"
+                            and (error.usage_context or {}).get("upstream_http_status") == 503
+                        )
+                    ) if connector_primary else taxonomy.fallback_eligible
+                    if allow_fallback and can_fallback:
                         break
                     self.run_controller.fail_run(
                         repository,
@@ -542,7 +553,7 @@ class RuntimeProviderExecutionService:
                         "provider.output_too_large",
                     }:
                         continue
-                    if allow_fallback and decision.error_code not in {
+                    if allow_fallback and not connector_primary and decision.error_code not in {
                         "provider.output_incomplete",
                         "provider.output_too_large",
                     }:
