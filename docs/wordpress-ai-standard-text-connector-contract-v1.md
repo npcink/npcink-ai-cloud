@@ -52,10 +52,13 @@ synthetic replies and no flag. The
 [2026-12-09 real local model check](history/engineering/2026/wordpress-ai-standard-connector-local-2026-12-09.md)
 then verified native title, excerpt and body-summary buttons on the same text
 route, and ALT on the existing vision route. Image generation had no eligible
-local model. Older prompt variants, broader model quality, credit settlement,
-shared M4 and human adoption are separate gates. Use matched builds in
-development. If a release is separately approved, deploy Cloud first and roll
-back Addon first. Do not retry a request whose original dispatch is unknown.
+local model. A later [development closeout](history/engineering/2026/wordpress-ai-capability-connector-closeout-2026-12-09.md)
+verified Portal authorization and native Kolors preview and explicit save with
+the M4 candidate; three editorial samples ran separately with local Ollama.
+Neither establishes human adoption, paid settlement or production readiness.
+Use matched builds in development. If a release is separately approved, deploy
+Cloud first and roll back Addon first. Do not retry a request whose original
+dispatch is unknown.
 
 ## Retirement record
 

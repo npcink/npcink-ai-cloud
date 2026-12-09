@@ -95,6 +95,7 @@ This is not a production deployment or a new Addon version floor.
 
 Cloud adds `text_generation` without removing the old operation forms. Local
 Addon source uses it by default for native text. An old Cloud rejects it; there
-is no automatic legacy redispatch. Use [matched builds](wordpress-ai-standard-text-connector-contract-v1.md).
-No change to a
-released version floor or production posture is recorded here.
+is no automatic legacy redispatch. The local candidate code pair is Cloud
+`6879c063` and Addon `e459406`; see [the development evidence](history/engineering/2026/wordpress-ai-capability-connector-closeout-2026-12-09.md)
+for the exact tested source identities. No released version floor or production
+posture changed.
