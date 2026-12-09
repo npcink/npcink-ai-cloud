@@ -126,6 +126,7 @@ class RoutingService:
             selection_policy=binding.selection_policy_json or {},
             candidates=candidates,
             router_version=ROUTER_VERSION,
+            configured_candidate_ids=tuple(binding.candidate_instance_ids),
         )
 
     @staticmethod

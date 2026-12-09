@@ -22,6 +22,7 @@ from app.adapters.providers.base import (
     CatalogInstanceSeed,
     CatalogModelSeed,
     ProviderCatalogSnapshot,
+    ProviderExecutionError,
     ProviderExecutionRequest,
     ProviderExecutionResult,
     ProviderMediaCandidate,
@@ -1662,6 +1663,173 @@ def test_connector_runtime_requires_and_binds_explicit_site_id(tmp_path: Path) -
     assert mismatch_response.status_code == 400
     assert mismatch_response.json()["error_code"] == "auth.site_mismatch"
     assert provider.requests == []
+
+
+@pytest.mark.parametrize("site_id", ["site_alpha", "site_other"])
+def test_standard_text_uses_signed_runtime_and_fixed_profile(tmp_path: Path, site_id: str) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    payload = _payload({"task": "text_generation", "request": {
+        "source_text": "A WordPress-owned prompt with no mapped task.",
+        "system_instruction": "Use the local instruction.",
+        "max_tokens": 240,
+        "temperature": 0.1,
+    }})
+    response = _execute(client, {**payload, "site_id": site_id},
+                        idempotency_key="standard-text-test")
+    if site_id != "site_alpha":
+        assert response.json()["error_code"] == "auth.site_mismatch"
+        assert not provider.requests
+        return
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    assert data["run_id"]
+    assert data["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    result = data["result"]
+    assert result["operation_contract"]["task"] == "text_generation"
+    assert result["suggestion_only"] is True
+    assert result["output"]["output_text"].endswith("short title rationale")
+    assert len(provider.requests) == 1
+    sent = provider.requests[0].input_payload
+    assert sent["messages"] == [
+        {"role": "system", "content": "Use the local instruction."},
+        {"role": "user", "content": "A WordPress-owned prompt with no mapped task."},
+    ]
+    assert sent["max_tokens"] == 240
+    assert sent["temperature"] == 0.1
+    assert result["usage"] == {"tokens_in": 24, "tokens_out": 8, "total_tokens": 32}
+    path = "/v1/runs/by-idempotency/standard-text-test"
+    receipt = client.get(path, headers=build_auth_headers(
+        "GET", path, site_id="site_alpha", key_id=TEST_KEY_ID, secret=TEST_SECRET,
+        trace_id="tracewpaiidempotency00000000001",
+    ))
+    assert receipt.status_code == 200, receipt.json()
+    assert receipt.json()["data"]["run_id"] == data["run_id"]
+    assert receipt.json()["data"]["idempotency_key"] == "standard-text-test"
+    retained = _get_result(client, data["run_id"])
+    assert retained.status_code == 200, retained.json()
+    assert retained.json()["data"]["result"]["output"] == result["output"]
+    assert len(provider.requests) == 1
+    with get_session(database_url) as session:
+        run = session.get(RunRecord, data["run_id"])
+        assert run is not None
+        assert run.profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+
+
+@pytest.mark.parametrize(
+    ("kind", "error_code", "http_status", "primary_health", "enabled", "expected_slots"),
+    [
+        ("text", None, None, "healthy", True, [0]),
+        ("text", "provider.upstream_unavailable", 503, "healthy", True, [0, 1]),
+        ("text", "provider.upstream_unavailable", 504, "healthy", True, [0]),
+        ("text", "provider.timeout", None, "healthy", True, [0]),
+        ("text", "provider.network_error", None, "healthy", True, [0]),
+        ("text", "provider.auth_invalid", 401, "healthy", True, [0]),
+        ("text", "provider.rate_limited", 429, "healthy", True, [0]),
+        ("text", "provider.output_contract_invalid", None, "healthy", True, [0]),
+        ("text", "bad_json", None, "healthy", True, [0]),
+        ("text", None, None, "unhealthy", True, [1]),
+        ("text", None, None, "unhealthy", False, []),
+        ("image_generation", "provider.endpoint_not_found", 404, "healthy", True, [0, 1]),
+        ("image_generation", "provider.timeout", None, "healthy", True, [0]),
+    ],
+)
+def test_connector_model_slots_bound_dispatch_and_usage(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    error_code: str | None,
+    http_status: int | None,
+    primary_health: str,
+    enabled: bool,
+    expected_slots: list[int],
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    image = kind == "image_generation"
+    profile_id = (
+        WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
+        if image else WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    )
+    primary_id = "openai-wp-ai-image-test" if image else "openai-wp-ai-connector-test"
+    backup_id = "image-backup-fixture" if image else "zz-openai-wp-ai-connector-fallback-test"
+    slots = [primary_id, backup_id]
+    with get_session(database_url) as session:
+        profile = session.get(RoutingProfile, profile_id)
+        binding = session.get(RoutingBinding, profile_id)
+        primary = session.get(CatalogInstance, primary_id)
+        assert profile is not None and binding is not None and primary is not None
+        profile.default_policy_json = {
+            **(profile.default_policy_json or {}), "allow_fallback": enabled, "max_retries": 1,
+        }
+        primary.health_status = primary_health
+        if image:
+            session.add(CatalogInstance(
+                instance_id=backup_id, provider_id=primary.provider_id, model_id=primary.model_id,
+                endpoint_variant=primary.endpoint_variant, region=primary.region,
+                capability_tags=primary.capability_tags,
+            ))
+            session.flush()
+            session.add(CatalogCapabilityEvidence(
+                instance_id=backup_id, capability=kind, state="verified", source="test_probe",
+                route_fingerprint=image_generation_probe_fingerprint(
+                    provider_connection_id=primary.provider_id, model_id=primary.model_id,
+                    endpoint_variant=primary.endpoint_variant,
+                ), revision="backup-fixture", checked_at=datetime.now(UTC),
+            ))
+        binding.candidate_instance_ids = slots
+        session.commit()
+
+    real_execute = provider.execute
+
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        assert request.single_provider_attempt is True
+        if request.instance_id == primary_id and error_code:
+            provider.requests.append(request)
+            if error_code == "bad_json":
+                return ProviderExecutionResult(
+                    output={"output_text": "not JSON"}, latency_ms=1, tokens_in=4, tokens_out=2,
+                    cost=0.0,
+                )
+            raise ProviderExecutionError(
+                error_code, "synthetic failure", retryable=True,
+                usage_context={"upstream_http_status": http_status},
+            )
+        return real_execute(request)
+
+    monkeypatch.setattr(provider, "execute", execute)
+    request_data = {"source_text": "A fixture prompt."}
+    if error_code == "bad_json":
+        request_data["output_mime_type"] = "application/json"
+    payload = _image_payload() if image else _payload({
+        "task": "text_generation", "request": request_data,
+    })
+    payload["policy"] = {"allow_fallback": not enabled}
+    response = _execute(client, payload, idempotency_key="connector-two-slots")
+    body = response.json()
+    actual_instances = [item.instance_id for item in provider.requests]
+    assert actual_instances == [slots[i] for i in expected_slots], body
+    if not expected_slots:
+        assert body["error_code"] == "routing.no_candidates"
+        return
+    run_id = body["data"]["run_id"]
+    with get_session(database_url) as session:
+        run = session.get(RunRecord, run_id)
+        assert run is not None
+        assert run.fallback_used is (expected_slots[-1] == 1)
+        calls = session.scalars(select(ProviderCallRecord).where(
+            ProviderCallRecord.run_id == run_id,
+        ).order_by(ProviderCallRecord.id)).all()
+        assert [(c.instance_id, c.retry_count, c.fallback_used) for c in calls] == [
+            (slots[i], 0, i == 1) for i in expected_slots
+        ]
+        if error_code and expected_slots == [0]:
+            assert run.status == "failed"
+            assert calls[0].error_code
+        else:
+            assert run.status == "succeeded"
+        meter = session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.run_id == run_id, UsageMeterEvent.provider_call_id.is_not(None),
+        )).all()
+        assert {event.provider_call_id for event in meter} == {call.id for call in calls}
 
 
 def test_connector_runtime_rejects_unknown_public_payload_field(tmp_path: Path) -> None:
@@ -4632,6 +4800,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert short_text["note"] == ""
     assert short_text["tasks"] == [
         "content_translation",
+        "text_generation",
         "excerpt_generation",
         "image_prompt_generation",
         "meta_description",

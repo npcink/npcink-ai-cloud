@@ -1,5 +1,11 @@
 # WordPress AI Provider Compatibility Matrix v1
 
+> This matrix preserves the legacy Ability/task mappings and their evidence.
+> Those mappings still describe the default legacy path until the
+> [standard text candidate](wordpress-ai-standard-text-connector-contract-v1.md)
+> is accepted and switched; do not use this table to require a new mapping for
+> each future WordPress AI text feature.
+
 This matrix records the current projection between the local WordPress AI
 Abilities, the Cloud task family, and the expected result shape. It is a
 verification ledger, not a second Ability registry: WordPress remains the

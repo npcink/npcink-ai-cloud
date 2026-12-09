@@ -117,7 +117,7 @@ from app.domain.media_governance.contracts import (
     MediaGovernanceAuditContractViolation,
 )
 from app.domain.media_governance.service import MediaGovernanceAuditService
-from app.domain.routing.errors import RoutingError
+from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
 from app.domain.routing.models import RoutingCandidate, RoutingResolution
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
@@ -374,6 +374,9 @@ class RuntimeService:
             profile_id=request.profile_id,
             execution_kind=request.execution_kind,
         )
+        fixed_slots = self._uses_connector_model_slots(request, connector_envelope)
+        if fixed_slots:
+            self._limit_connector_model_slots(resolution)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -423,7 +426,9 @@ class RuntimeService:
                 default_policy=resolution.default_policy,
                 profile_id=resolution.profile_id,
             )
-        merged_policy = self._apply_routing_snapshot(merged_policy, resolution)
+        merged_policy = self._apply_routing_snapshot(
+            merged_policy, resolution, fixed_slots=fixed_slots,
+        )
         merged_policy = self._apply_commercial_policy_overrides(
             merged_policy,
             commercial_decision=commercial_decision,
@@ -531,8 +536,11 @@ class RuntimeService:
                 execution_kind=request.execution_kind,
             )
             merged_policy = self._merge_policy(resolution.default_policy, request.policy)
-            resolution = self._prefer_routing_candidate(resolution, merged_policy)
-            merged_policy = self._apply_routing_snapshot(merged_policy, resolution)
+            fixed_slots = self._uses_connector_model_slots(request, connector_envelope)
+            if fixed_slots:
+                self._limit_connector_model_slots(resolution)
+            else:
+                resolution = self._prefer_routing_candidate(resolution, merged_policy)
             execution_contract = self.contract_validator.build_execution_contract(
                 request=request,
                 resolution=resolution,
@@ -548,6 +556,9 @@ class RuntimeService:
                     default_policy=resolution.default_policy,
                     profile_id=resolution.profile_id,
                 )
+            merged_policy = self._apply_routing_snapshot(
+                merged_policy, resolution, fixed_slots=fixed_slots,
+            )
             merged_policy["request_identity_version"] = 2
             selected_candidate = resolution.selected_candidate
 
@@ -6651,6 +6662,8 @@ class RuntimeService:
         self,
         merged_policy: dict[str, object],
         resolution: RoutingResolution,
+        *,
+        fixed_slots: bool = False,
     ) -> dict[str, object]:
         policy = dict(merged_policy)
         policy["routing_revision"] = resolution.revision
@@ -6666,7 +6679,33 @@ class RuntimeService:
             "candidate_order": [candidate.instance_id for candidate in resolution.candidates],
             "selection_basis": "resolved_candidate_order",
         }
+        if fixed_slots:
+            policy["connector_primary_instance_id"] = resolution.configured_candidate_ids[0]
+            policy["allow_fallback"] = resolution.default_policy.get("allow_fallback") is True
+            policy["max_retries"] = 0
+            policy["retry_max"] = 0
+        else:
+            policy.pop("connector_primary_instance_id", None)
         return policy
+
+    def _uses_connector_model_slots(
+        self, request: RuntimeRequest, connector_envelope: dict[str, Any] | None,
+    ) -> bool:
+        if connector_envelope is not None:
+            return connector_envelope["operation_contract"]["task"] == "text_generation"
+        return self._is_wordpress_ai_connector_managed_request(request)
+
+    @staticmethod
+    def _limit_connector_model_slots(resolution: RoutingResolution) -> None:
+        limit = 2 if resolution.default_policy.get("allow_fallback") is True else 1
+        by_id = {candidate.instance_id: candidate for candidate in resolution.candidates}
+        resolution.candidates = [
+            by_id[instance_id]
+            for instance_id in resolution.configured_candidate_ids[:limit]
+            if instance_id in by_id
+        ]
+        if not resolution.candidates:
+            raise RoutingNoCandidatesError(resolution.profile_id)
 
     def _prefer_routing_candidate(
         self,

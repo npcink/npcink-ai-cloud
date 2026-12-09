@@ -627,6 +627,7 @@ class OpenAIProviderAdapter:
                 error_code,
                 error_message,
                 retryable=error.response.status_code >= 500 or error.response.status_code == 429,
+                usage_context={"upstream_http_status": error.response.status_code},
             ) from error
         except httpx.RequestError as error:
             raise ProviderExecutionError(

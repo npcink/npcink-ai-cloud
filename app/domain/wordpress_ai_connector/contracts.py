@@ -16,6 +16,12 @@ WP_AI_CONNECTOR_VISION_DATA_CLASSIFICATION = "internal"
 WP_AI_CONNECTOR_MAX_PROMPT_CHARS = 12000
 WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS = 50000
 WP_AI_CONNECTOR_MAX_SYSTEM_INSTRUCTION_CHARS = WP_AI_CONNECTOR_MAX_PROMPT_CHARS
+WP_AI_CONNECTOR_MAX_OUTPUT_SCHEMA_BYTES = 12_000
+WP_AI_STANDARD_TEXT_MAX_TOKENS = 16_384
+WP_AI_STANDARD_TEXT_FIELDS = frozenset({
+    "source_text", "system_instruction", "output_schema", "output_mime_type",
+    "max_tokens", "temperature",
+})
 WP_AI_CONNECTOR_MAX_EXISTING_TITLE_CHARS = 160
 WP_AI_CONNECTOR_MAX_TIMEOUT_SECONDS = 60
 WP_AI_CONNECTOR_SOURCE_ARTIFACT_ID_CHARS = 36
@@ -73,6 +79,7 @@ WP_AI_CONNECTOR_ALLOWED_TASKS = frozenset(
         "comment_moderation",
         "comment_reply_suggest",
         "content_translation",
+        "text_generation",
         "content_classification",
         "content_rewrite",
         "content_summary",
@@ -88,6 +95,7 @@ WP_AI_CONNECTOR_ALLOWED_TASKS = frozenset(
 WP_AI_CONNECTOR_SOURCE_TEXT_TASKS = frozenset(
     {
         "content_rewrite",
+        "text_generation",
         "content_summary",
         "content_translation",
         "editorial_updates",
@@ -292,6 +300,9 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
             f"credential, or signed-header field '{forbidden_path}'",
         )
 
+    if task == "text_generation":
+        return {**value, "task": task, "request": validate_standard_text_request(request)}
+
     normalized_request = dict(request)
     if "rewrite_action" in request:
         action = request["rewrite_action"]
@@ -346,6 +357,61 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
         "task": task,
         "request": normalized_request,
     }
+
+
+def validate_standard_text_request(request: dict[str, Any]) -> dict[str, Any]:
+    if set(request) - WP_AI_STANDARD_TEXT_FIELDS:
+        raise WordPressOperationContractViolation(
+            "wordpress_operation.text_fields_forbidden",
+            "Standard text generation accepts only text, output format and model settings",
+        )
+    normalized = {**request, "source_text": validate_source_text_request(request)}
+    if "system_instruction" in request:
+        normalized["system_instruction"] = validate_system_instruction(request)
+    if "output_mime_type" in request:
+        mime = request["output_mime_type"]
+        if not isinstance(mime, str) or mime.strip().lower() not in {
+            "text/plain", "application/json",
+        }:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.output_mime_type_invalid",
+                "Standard text generation accepts text/plain or application/json",
+            )
+        normalized["output_mime_type"] = mime.strip().lower()
+    if "output_schema" in request:
+        schema = request["output_schema"]
+        if (
+            not isinstance(schema, dict) or not schema
+            or normalized.get("output_mime_type") == "text/plain"
+        ):
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.output_schema_invalid",
+                "Standard text generation requires a nonempty JSON schema object for JSON output",
+            )
+        try:
+            size = len(json.dumps(schema, ensure_ascii=False, separators=(",", ":"),
+                                  allow_nan=False).encode("utf-8"))
+        except (TypeError, ValueError, RecursionError) as error:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.output_schema_invalid", "Output schema must be JSON",
+            ) from error
+        if size > WP_AI_CONNECTOR_MAX_OUTPUT_SCHEMA_BYTES:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.output_schema_too_large", "Output schema exceeds 12000 bytes",
+            )
+    if "max_tokens" in request:
+        tokens = request["max_tokens"]
+        if type(tokens) is not int or not 1 <= tokens <= WP_AI_STANDARD_TEXT_MAX_TOKENS:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.max_tokens_invalid", "max_tokens must be in [1, 16384]",
+            )
+    if "temperature" in request:
+        temperature = request["temperature"]
+        if type(temperature) not in (int, float) or not 0 <= temperature <= 2:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.temperature_invalid", "temperature must be in [0, 2]",
+            )
+    return normalized
 
 
 def validate_source_text_request(request: dict[str, Any]) -> str:

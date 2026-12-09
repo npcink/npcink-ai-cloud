@@ -261,6 +261,61 @@ function profileRow(page: Page, profileId: string) {
   return page.locator(`[data-profile-id="${profileId}"]`);
 }
 
+test('default model groups show only text and image generation on PC', async ({ page }, testInfo) => {
+  const evidence = observeAdminBrowserEvidence(page);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const writes = await installRuntimeProfilesHarness(page, {
+    profiles: [
+      { ...initialProfiles[0], profile_id: 'wp-ai.short-text', tasks: ['text_generation'] },
+      { ...initialProfiles[0], profile_id: 'wp-ai.image-generation', execution_kind: 'image_generation', tasks: ['image_generation'], candidate_instance_ids: [] },
+      { ...initialProfiles[1], profile_id: 'wp-ai.classification' },
+    ],
+  });
+  await page.goto('/admin/runtime-profiles');
+  const table = page.locator('[data-ui="runtime-profile-table"]');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1);
+  await expect(table.getByRole('row')).toHaveCount(3);
+  await expect(profileRow(page, 'wp-ai.short-text')).toContainText(/Text model|文本模型/);
+  await expect(profileRow(page, 'wp-ai.image-generation')).toContainText(/Unconfigured|未配置/);
+  const compatibility = table.getByRole('button', { name: /Compatibility profiles|兼容配置/ });
+  await expect(compatibility).toHaveAttribute('aria-expanded', 'false');
+  const screenshotPaths = [];
+  for (const width of [1440, 1056]) {
+    await page.setViewportSize({ width, height: 1200 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect((await table.boundingBox())!.y).toBeLessThan(1200);
+    const path = testInfo.outputPath(`default-model-groups-${width}.png`);
+    await table.screenshot({ path, animations: 'disabled' });
+    screenshotPaths.push(path);
+  }
+  await compatibility.focus();
+  await page.keyboard.press('Enter');
+  await expect(profileRow(page, 'wp-ai.classification')).toBeVisible();
+  const configure = profileRow(page, 'wp-ai.classification').getByRole('button', { name: /^Configure$|^配置$/ });
+  await configure.click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(configure).toBeFocused();
+  await page.reload();
+  await expect(profileRow(page, 'wp-ai.classification')).toHaveAttribute('data-selected', 'true');
+  expect(writes).toHaveLength(0);
+  const networkFailures = evidence.networkFailures.filter((failure) => !(
+    failure.startsWith('GET ') && failure.includes('_rsc=') && failure.endsWith(' - net::ERR_ABORTED')
+  ));
+  expect(evidence.consoleErrors).toEqual([]);
+  expect(networkFailures).toEqual([]);
+  writeFileSync(testInfo.outputPath('default-model-groups-receipt.json'), JSON.stringify({
+    route: '/admin/runtime-profiles', page_model: 'configuration', environment: 'local-fixture',
+    source_revision: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
+    source_status: execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8' }).trimEnd(),
+    viewports: ['1440x1200', '1056x1200'], screenshot_paths: screenshotPaths,
+    tested_states: ['default', 'unconfigured image', 'expanded compatibility', 'dialog', 'linked profile'],
+    interaction_results: ['Enter opens compatibility', 'Escape restores trigger', 'reload honors profile link', 'no writes'],
+    console_errors: evidence.consoleErrors, network_failures: networkFailures,
+    review_required_items: ['operator scan and real account configuration'], human_acceptance: 'pending',
+  }, null, 2));
+});
+
 function candidateRow(page: Page, instanceId: string) {
   return page.locator(`[data-instance-id="${instanceId}"]`);
 }

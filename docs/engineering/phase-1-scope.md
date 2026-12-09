@@ -97,6 +97,12 @@ availability change.
 - Keep ordinary blog users simple; SEO users get stronger **general** editorial
   help in this phase — not the paused SEO/AEO/GEO specialist pack.
 
+For native text features, use the existing WordPress Connectors entry and move
+from per-feature mappings to one bounded text operation, as recorded in
+[ADR-061](../decisions/061-wordpress-ai-capability-level-connector.md). The
+local Addon replaces its native per-feature path; it does not enable paused
+features, retire the shared registered-task API or authorize a release.
+
 ## WordPress Content Resizing
 
 操作者于 2026-12-08 确认：现阶段不重复开发，保留以后复用的选项。
