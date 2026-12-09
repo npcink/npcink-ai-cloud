@@ -103,6 +103,13 @@ from per-feature mappings to one bounded text operation, as recorded in
 local Addon replaces its native per-feature path; it does not enable paused
 features, retire the shared registered-task API or authorize a release.
 
+**2026-12-09 专题验收口径：** WordPress 官方 AI 连接器本轮只验收模型
+调用是否可用：正常授权，所需能力在官方入口可用，Cloud 调用真实模型，且
+WordPress 能解析并显示或按原生流程使用结果。按能力抽样，同走通用文本能力
+的按钮不逐个重复验收。不评估稿件是否采用、修改量或编辑耗时，不要求编辑者
+审阅历史稿件样本。这是连接器开发验收口径，不改写上面的总体范围、已有暂停
+或发版规则。操作与证据见[连接契约](../wordpress-ai-standard-text-connector-contract-v1.md#execution-and-verification)。
+
 ## WordPress Content Resizing
 
 操作者于 2026-12-08 确认：现阶段不重复开发，保留以后复用的选项。
