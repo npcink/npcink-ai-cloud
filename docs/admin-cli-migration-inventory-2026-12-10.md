@@ -31,14 +31,16 @@ Status: 已评审并用于 P1a/P1b（2026-12-11）。本文件是 P0 只读盘�
 
 ## 2. 结论摘要
 
+> 时间边界：本盘点以 2026-12-10 的 27 个页面为基线。P1a 后 master 已新增 CLI Token 页面；当前页面数量和可用 CLI 范围以当前 master 与 `docs/admin-cli-execution-prompts-2026-12-11.md` 为准。P0 的候选映射不等于 P1b 的实现承诺。
+
 1. 27 个页面中：纯 A 类页面 12 个（含工单列表、订阅列表两个纯读列表页），
    A/C 混合页面 10 个，B 类秘钥页 4 个，登录壳 1 个。
 2. 所有秘钥字段在 GET 投影中均已脱敏（状态位或直接剔除），CLI 读取不会泄露秘钥，
    前提是 P1a 令牌体系复用现有投影而不新开查询面。
 3. 6 个高风险写域全部已有两阶段确认（operation_id + 显式 confirm + 审计回执），
    后端天然支持"CLI 出草案、Web 做确认"的 P3 形态。
-4. 阻断项唯一且明确：**当前不存在可供远程 CLI 使用的凭证**。浏览器走 admin key 换
-   cookie JWT，后端 admin 端点只认静态内部 token（仅 Next.js 代理持有）。P1a 是硬前置。
+4. P0 时的阻断项是：**当时不存在可供远程 CLI 使用的凭证**。该阻断已由 PR #1493 的 P1a 令牌体系解决；当前剩余工作是 G1/G2 验收证据，不是重新实现令牌。浏览器走 admin key 换
+   cookie JWT，后端 admin 端点只认静态内部 token（仅 Next.js 代理持有）。
 5. 另有 9 个后端只读 GET 端点当前未对浏览器开放（含 6 个 advisor），CLI 可直接复用，
    无需前端改动。
 
@@ -58,7 +60,7 @@ Status: 已评审并用于 P1a/P1b（2026-12-11）。本文件是 P0 只读盘�
 | 8 | `economics/page.tsx` | A | — | can_manage_billing | 可下线 | 单位经济，纯 GET |
 | 9 | `coverage/page.tsx` | A | — | can_manage_billing | 可下线 | 覆盖工作队列，纯 GET |
 | 10 | `subscriptions/page.tsx` 列表 | A | — | can_manage_billing | 可下线 | 列表纯 GET |
-| 11 | `ai-advisor/page.tsx` | A | — | can_review_diagnostics | 先行下线候选 | UI 已暂停（`features/admin/ai-advisor/availability.ts` 常量为 true） |
+| 11 | `ai-advisor/page.tsx` | A | — | can_review_diagnostics | 暂缓 | 当前 CLI 不含 advisor；扩展需单独评审 |
 | 12 | `plugin-observability/page.tsx` | A | C（attention-state） | can_review_diagnostics | 读取先迁，写入口保留 | 仅 1 个 POST 标记关注状态 |
 | 13 | `accounts/page.tsx` 客户列表 | A | C（创建客户） | can_manage_accounts | 读取先迁 | 创建走两阶段确认 |
 | 14 | `accounts/[accountId]/page.tsx` | A | C（暂停/恢复/额度/订阅/退款） | 多能力 | 长期保留精简页 | 写操作最密集的页面 |
@@ -240,11 +242,12 @@ Status: 已评审并用于 P1a/P1b（2026-12-11）。本文件是 P0 只读盘�
 
 ## 8. 建议实施顺序与每页下线前置条件
 
-### Wave 1｜纯只读页（P1b 就绪后首批，风险最低）
+### Wave 1｜纯只读页（G2 通过后首批，风险最低）
 
-1. `ai-advisor`（UI 本就暂停，适合作为下线流程演练试点）
-2. `economics`、`audit`、`agent-feedback`、`media-observability`、`vector-observability`
-3. `coverage`、`usage-statistics`、`troubleshooting`、`page.tsx` 总览
+1. `audit`（当前 CLI 已有 `audit events` / `audit summary`，适合作为下线流程演练试点）
+2. 总览 `page.tsx`（当前 CLI 已有 `overview`）
+3. `economics`、`agent-feedback`、`media-observability`、`vector-observability`（需先补对应 CLI 对等范围）
+4. `coverage`、`usage-statistics`、`troubleshooting`（需先补对应 CLI 对等范围）
 
 每页前置条件：对应 CLI 命令合入 → 人工抽样比对 CLI 与 Web 数据一致 →
 删除页面并同步清理 `admin-ui-manifest.json`、Playwright 配置、i18n 键、
@@ -252,32 +255,32 @@ Status: 已评审并用于 P1a/P1b（2026-12-11）。本文件是 P0 只读盘�
 
 ### Wave 2｜列表页（读取迁移、写入口暂留）
 
-4. `subscriptions` 列表、`support-requests` 列表、`accounts` 列表
-5. `plugin-observability`（attention-state 写入口并入精简壳或客户详情域）
+5. `subscriptions` 列表、`support-requests` 列表、`accounts` 列表
+6. `plugin-observability`（attention-state 写入口并入精简壳或客户详情域）
 
 ### Wave 3｜长期保留的精简 TAB 工作台（不追求全删）
 
-6. 客户详情、站点详情、订阅详情、工单详情、plans、credit-packs、
+7. 客户详情、站点详情、订阅详情、工单详情、plans、credit-packs、
    runtime-profiles、site-compliance：保留为"一张表格分 TAB + 两阶段确认对话框"。
-7. 永久保留：login、service-settings、ai-resources、external-services、vector-settings。
+8. 永久保留：login、service-settings、ai-resources、external-services、vector-settings。
 
 后端端点在整个过程中一律保留（CLI 与精简 Web 共用），不得随页面删除；
 如某端点确认无任何调用方，需在独立 PR 中列证据后单独处理。
 
 ## 9. 风险与待评审决策点
 
-1. **P1a 是唯一硬阻断**：令牌表、scope 模型、签发/吊销入口、审计与限速需先评审，
-   建议令牌签发页挂在永久保留的 login/秘钥域内。
-2. **CLI 输出 schema 冻结时机**：本清单只锁定命令与端点，字段级最小集在 P1b
-   逐个命令实现时与本地 AI 消费方式共同确认，避免提前过度设计。
+1. **P1a 已由 PR #1493 合入**：令牌表、scope 模型、签发/吊销入口、审计与限速已有实现；
+   当前应补当前 master 的 G1 candidate 证据，不应复制主工作区的旧 0092 草稿。
+2. **CLI 输出 schema 当前只冻结五条诊断命令**：overview、runtime、runs、audit events、audit summary。
+   其余候选命令的字段级最小集需另行确认，不能因本清单存在就自动进入 P1b。
 3. **代理白名单 vs CLI 白名单是两套清单**：CLI 直连后端，需维护独立的只读端点
-   白名单（本文件第 4 节可作为初始底稿），禁止通配。
+   白名单（本文件第 4 节只是候选底稿），禁止通配。当前已批准的 CLI 白名单只有 5 条路径；advisor 等扩展另行评审。
 4. **附件类二进制端点**（support attachment）CLI 只落盘、不向本地 AI 回显正文，
    避免客户私密内容进入本地模型上下文。
 5. **商业冻结约束**：plans/credit-packs/退款相关 CLI 在 P3 之前只读；
    任何提案能力启动前需重新批准，且不得提供 `--yes/--force` 类跳过确认参数。
 6. **未挂载端点核实**：第 6 节末的站点 Key 管理端点、audio-jobs 等后端-only 端点，
-   P1a 需先确认调用方再决定是否纳入令牌范围。
+   后续扩展需先确认调用方再决定是否纳入令牌范围。
 7. **测试资产规模**：现有 17 个 admin 相关测试文件与 4 套 Playwright 配置
    （critical/isolated-channels/navigation 等）随 Wave 推进逐页清理，
    后端契约测试不动。

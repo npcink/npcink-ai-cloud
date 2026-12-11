@@ -251,17 +251,17 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
     <h1>管理后台 CLI 化：分阶段落实流程<br>（供二次确认）</h1>
     <p class="sub" style="margin-top:14px">
       云端只保留<mark class="key">设置选项与数据访问接口</mark>，不含 AI 对话；管理员在本地通过 CLI 取数、交给本地 AI 分析；
-      所有写变更保留人工确认；秘钥类内容永久保留 Web 表单。本页把 P0–P3 的执行顺序、交付物、验收标准与评审闸门全部展开。
+      所有写变更保留人工确认；秘钥类内容永久保留 Web 表单。本页现在用于展示已合入阶段、G1/G2 补验收和 P2/P3 放行边界。
     </p>
     <div class="hero-meta">
-      <span class="chip"><span class="pulse"></span>状态：P0 已完成，待您确认后启动 P1a</span>
-      <span class="chip">页面资产：27 个 page.tsx · 约 3.66 万行前端</span>
+      <span class="chip"><span class="pulse"></span>状态：P1a/P1b 已合入，待 G1/G2 补验收</span>
+      <span class="chip">页面资产：P0 基线 27 个；当前 master 已含 29 个 page.tsx</span>
       <span class="chip">后端：service.py 142 个处理器 + 5 个 admin 子路由</span>
       <span class="chip">策略：冻结增量 → 读层先行 → 逐页收缩 → 写提案最后评估</span>
     </div>
     <div class="hero-grid">
       <div class="stat green"><b>12</b><span>A 类纯只读页面（CLI 就绪后可下线）</span></div>
-      <div class="stat accent"><b>40+</b><span>待实现的只读 CLI 命令（映射表已就绪）</span></div>
+      <div class="stat accent"><b>5</b><span>当前批准的只读 CLI 路径（其余为候选范围）</span></div>
       <div class="stat amber"><b>6 套</b><span>两阶段确认写域（Web 确认入口长期保留）</span></div>
       <div class="stat"><b>5</b><span>个评审闸门，每个闸门由您手动放行</span></div>
     </div>
@@ -308,7 +308,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
   <section id="phases">
     <div class="eyebrow">Roadmap</div>
     <h2><span class="num">B</span>五阶段落实路线（点击卡片可折叠）</h2>
-    <p class="sub">P0→P1a→P1b 严格串行（CLI 依赖令牌契约）；P2 在 P1b 之后按页并行；P3 默认不启动，需重新批准。</p>
+    <p class="sub">P0 盘点已形成基线；P1a/P1b 已合入；当前先补 G1/G2 证据，P2 之后按页推进；P3 默认不启动，需重新批准。</p>
 
     <div class="timeline">
 
@@ -327,8 +327,8 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
               <div class="kv-box">
                 <h4>工作项</h4>
                 <ul>
-                  <li>27 个页面 100% 归类：A 只读 12 / A·C 混合 10 / B 秘钥 4 / 登录壳 1</li>
-                  <li>40+ 条端点→CLI 命令映射，附后端文件行号证据</li>
+                  <li>2026-12-10 基线：27 个页面归类；当前 master 增量需单独核对</li>
+                  <li>40+ 条候选端点→CLI 映射，附后端文件行号证据；不等于当前实现范围</li>
                   <li>识别 6 套两阶段确认写域与现有脱敏投影</li>
                   <li>标注 9 个后端-only 只读端点（含 6 个 advisor）可直接复用</li>
                 </ul>
@@ -353,9 +353,9 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
           <div class="phase-head" onclick="togglePhase(this)">
             <div>
               <h3>P1a · 只读令牌体系（后端认证基础） <span class="chev">▼</span></h3>
-              <div class="goal">建立远程 CLI 可用的独立凭证，不动现有 cookie 登录与 301 个既有路由行为</div>
+              <div class="goal">已建立远程 CLI 只读凭证；当前只补当前 master 精确提交的 G1 候选证据，不复制旧草稿</div>
             </div>
-            <div class="badges"><span class="badge next">下一个执行</span><span class="badge danger">唯一硬阻断</span></div>
+            <div class="badges"><span class="badge done">已合入</span><span class="badge wait">G1 补验收</span></div>
           </div>
           <div class="phase-body">
             <div class="kv-grid">
@@ -379,8 +379,8 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
                 </ul>
               </div>
             </div>
-            <div class="gate"><b>评审闸门 G1：</b>重点审写端点拒绝矩阵、token 存储方式、审计字段与限速参数；不通过则 P1b 不得开工。</div>
-            <div class="dep">前置依赖：P0 已完成 · 目录约束：新代码独立新文件，禁止改 <code>frontend/src/app/admin</code> 与 <code>features/admin</code></div>
+            <div class="gate"><b>评审闸门 G1（补验收）：</b>补当前 master 的迁移、M4 candidate、签发/吊销、拒绝矩阵、限速与审计证据；历史 M4 证据不得替代当前精确提交。</div>
+            <div class="dep">当前状态：PR #1493 已合入 · 不重新实现、不复制主工作区 0092 草稿</div>
           </div>
         </div>
       </div>
@@ -391,26 +391,26 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
           <div class="phase-head" onclick="togglePhase(this)">
             <div>
               <h3>P1b · CLI 只读客户端 <span class="chev">▼</span></h3>
-              <div class="goal">新建顶层 cli/ 包，把 A 类页面的数据能力搬到命令行，成为本地 AI 的取数工具</div>
+              <div class="goal">已合入五条诊断/审计只读命令；当前补 G2 数据比对，不扩展 P0 候选映射</div>
             </div>
-            <div class="badges"><span class="badge wait">等待 G1</span><span class="badge wait">只读硬保证</span></div>
+            <div class="badges"><span class="badge done">已合入</span><span class="badge wait">G2 补验收</span></div>
           </div>
           <div class="phase-body">
             <div class="kv-grid">
               <div class="kv-box">
                 <h4>工作项</h4>
                 <ul>
-                  <li>按 P0 映射表实现 accounts / sites / subscriptions / plans / usage / observability / audit / economics / support / advisor 等命令</li>
+                  <li>当前批准范围仅为 overview、runtime、runs、audit events、audit summary 五条命令</li>
                   <li>统一 <code>--format json</code>（默认，供 AI 消费）与表格视图、分页过滤透传、稳定退出码</li>
                   <li>凭证读取：环境变量 → macOS 钥匙串；base URL 显式配置</li>
                   <li>HTTP 封装层只允许 GET，代码中不得存在任何写方法</li>
-                  <li>附件类二进制只落盘、不回显正文，避免客户私密内容进入本地模型上下文</li>
+                  <li>accounts、billing、support、advisor、附件与写操作不在当前范围，扩展需单独评审</li>
                 </ul>
               </div>
               <div class="kv-box warn">
                 <h4>验收标准</h4>
                 <ul>
-                  <li>命令与 P0 映射表 1:1，每个命令有 mock transport 单测，禁止真实网络请求</li>
+                  <li>五条命令有 mock transport 单测；P0 候选映射不作为本阶段遗漏清单</li>
                   <li>抽 3–5 个命令与 Web 实际数据人工比对一致</li>
                   <li>凭证不落盘、不出现在进程参数与日志中</li>
                   <li>不改动 app/ 后端与 frontend/ 任何文件</li>
@@ -418,7 +418,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
               </div>
             </div>
             <div class="gate"><b>评审闸门 G2：</b>数据比对结果 + JSON schema 抽查；确认字段边界（本地 AI 能看到什么）后才允许动 Web 页面。</div>
-            <div class="dep">前置依赖：P1a 合入并产出接口契约 · 新增依赖须先提方案评审，优先复用 pyproject.toml 现有依赖</div>
+            <div class="dep">当前状态：PR #1494 已合入 · 等 G2 完成 CLI 与 Web/M4 数据比对后才可动 Web 页面</div>
           </div>
         </div>
       </div>
@@ -431,7 +431,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
               <h3>P2 · Web admin 逐页收缩 <span class="chev">▼</span></h3>
               <div class="goal">一次下线一页、一页一个 PR；后端端点一律保留（CLI 与精简 Web 共用）</div>
             </div>
-            <div class="badges"><span class="badge wait">等待 G2</span><span class="badge wait">可按页并行</span></div>
+            <div class="badges"><span class="badge wait">等待 G2</span><span class="badge wait">首个试点 audit/overview</span></div>
           </div>
           <div class="phase-body">
             <div class="kv-grid">
@@ -454,7 +454,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
               </div>
             </div>
             <div class="gate"><b>评审闸门 G3（每个 PR 一次）：</b>PR 描述必须含 CLI 对等命令、数据比对证据、删除文件清单、测试结果；范围超出单页直接驳回。</div>
-            <div class="dep">前置依赖：P1b 合入 · Wave 明细见下方 <a href="#waves" style="color:var(--accent)">「页面下线波次」</a></div>
+            <div class="dep">前置依赖：G2 明确通过 · 首个试点优先 audit 或 overview；ai-advisor 暂缓</div>
           </div>
         </div>
       </div>
@@ -552,15 +552,15 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
     <div class="wave-grid">
       <div class="wave">
         <h3><span class="w">1</span>Wave 1 · 纯只读页</h3>
-        <div class="when">P1b 就绪后首批，风险最低（10 页）</div>
+        <div class="when">G2 通过后首批，先做低风险试点</div>
         <ul>
-          <li>ai-advisor（UI 本就暂停，作下线流程演练试点）</li>
-          <li>economics、audit、agent-feedback</li>
-          <li>media-observability、vector-observability</li>
-          <li>coverage、usage-statistics、troubleshooting</li>
-          <li>page.tsx 总览</li>
+          <li>audit（当前已有 audit events / audit summary）</li>
+          <li>page.tsx 总览（当前已有 overview）</li>
+          <li>troubleshooting 或 usage-statistics（先确认对等字段）</li>
+          <li>economics、agent-feedback、media-observability、vector-observability：需另补 CLI 对等范围</li>
+          <li>ai-advisor 暂缓：当前 CLI 不含 advisor，PR #1498 另行评审</li>
         </ul>
-        <div class="pre">前置：对应 CLI 命令合入 + 人工抽样数据比对 + 契约/Playwright/i18n 同步清理</div>
+        <div class="pre">前置：G2 通过 + 对应 CLI 命令合入 + 人工抽样数据比对 + 契约/Playwright/i18n 同步清理</div>
       </div>
       <div class="wave">
         <h3><span class="w">2</span>Wave 2 · 列表页</h3>
@@ -623,16 +623,16 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
   <section id="confirm">
     <div class="eyebrow">Your Decision</div>
     <h2><span class="num">F</span>请二次确认</h2>
-    <p class="sub">勾选表示您认可该条目；全部确认后，下一步即把 P1a 提示词细化到可直接交给执行会话的程度。</p>
+    <p class="sub">勾选表示您确认当前状态与后续边界；本页不再授权重做已合入的 P1a/P1b。</p>
     <div class="confirm-box">
       <h3>确认清单（点击条目可标记）</h3>
       <ul class="confirm-list" id="confirmList">
         <li onclick="this.classList.toggle('checked')">认可目标架构：云端只做数据接口 + 极简 Web 壳，AI 分析全部在本地，云端不提供 AI 对话</li>
-        <li onclick="this.classList.toggle('checked')">认可阶段顺序：P1a → P1b 串行，P2 按页并行，P3 默认不启动</li>
+        <li onclick="this.classList.toggle('checked')">认可当前顺序：P1a/P1b 已合入，先补 G1/G2，再按页推进 P2，P3 默认不启动</li>
         <li onclick="this.classList.toggle('checked')">认可 G1–G4 评审闸门设置，未过闸门不进入下一阶段</li>
         <li onclick="this.classList.toggle('checked')">认可三波下线范围与 5 个永久保留面（login + 4 个秘钥/确认域）</li>
         <li onclick="this.classList.toggle('checked')">认可红线：秘钥不进 CLI、只读令牌拒绝写、冻结期双层保护、目录隔离</li>
-        <li onclick="this.classList.toggle('checked')">授权下一步：细化 P1a（只读令牌体系）执行提示词</li>
+        <li onclick="this.classList.toggle('checked')">授权下一步：补齐 G1/G2 证据后，再单独决定是否启动 P2</li>
       </ul>
       <p class="confirm-note">注：本页勾选状态仅保存在当前浏览器页面中，不写回任何系统；您也可以直接在对话中告知调整意见。</p>
     </div>
