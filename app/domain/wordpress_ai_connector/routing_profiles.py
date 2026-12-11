@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID
 
 WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
 WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
@@ -11,6 +11,21 @@ WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID = "wp-ai.classification"
 WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
 WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID = "wp-ai.image-editing"
 WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID = "wp-ai.audio-generation"
+
+# These profiles retain distinct execution contracts but use one candidate chain.
+TEXT_MODEL_CONSUMER_PROFILE_IDS = frozenset({
+    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+    TEXT_AI_PROFILE_ID,
+    VISION_AI_PROFILE_ID,
+})
+TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID}
+
+
+def runtime_candidate_source_profile_id(profile_id: str) -> str:
+    if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+        return WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    return profile_id
 
 
 def wordpress_ai_profile_supports_endpoint(profile_id: str, endpoint_variant: str) -> bool:
@@ -55,25 +70,13 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         routing_intent="content.short_text",
         label="Short text",
         execution_kind="text",
-        tasks=(
-            "content_translation",
-            "text_generation",
-            "excerpt_generation",
-            "image_prompt_generation",
-            "meta_description",
-            "slug_generation",
-            "title_generation",
-            "audio_summary_script",
-        ),
-        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy"),
+        tasks=("text_generation",),
+        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy", "quality"),
         timeout_ms=45_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
         max_retries=1,
-        description=(
-            "Low-latency WordPress AI suggestions for titles, SEO text, excerpts, "
-            "and audio summary scripts."
-        ),
+        description="Text generation with WordPress-owned prompts and output formats.",
     ),
     WordPressAIConnectorProfileSpec(
         profile_id=WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
@@ -81,21 +84,13 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         routing_intent="content.editorial",
         label="Editorial text",
         execution_kind="text",
-        tasks=(
-            "comment_reply_suggest",
-            "content_rewrite",
-            "content_summary",
-            "editorial_updates",
-        ),
+        tasks=(),
         ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy", "quality"),
         timeout_ms=60_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
         max_retries=1,
-        description=(
-            "Bounded editorial suggestions for summaries, rewrites, and reviewable "
-            "replies."
-        ),
+        description="Managed editorial model usage, including Toolbox Smart Ask.",
     ),
     WordPressAIConnectorProfileSpec(
         profile_id=WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
@@ -103,17 +98,13 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         routing_intent="content.classification",
         label="Classification",
         execution_kind="text",
-        tasks=(
-            "comment_moderation",
-            "content_classification",
-            "editorial_notes",
-        ),
+        tasks=("editorial_notes",),
         ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy"),
         timeout_ms=25_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
         max_retries=1,
-        description="Structured taxonomy and moderation suggestions for WordPress AI tasks.",
+        description="Structured Editorial Notes for WordPress AI.",
     ),
     WordPressAIConnectorProfileSpec(
         profile_id=VISION_AI_PROFILE_ID,

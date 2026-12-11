@@ -39,6 +39,7 @@ from tests.conftest import (
     seed_provider_model_allowlist,
     seed_site_auth,
     seed_verified_capability_evidence_for_catalog,
+    seed_verified_text_model_evidence,
 )
 
 
@@ -601,6 +602,7 @@ def test_admin_audio_workbench_builds_summary_script_before_audio_job(
     )
     _seed_minimax_audio_model_allowlist(database_url)
     _seed_openai_text_model_allowlist(database_url, model_ids=["gpt-hosted-free-next"])
+    seed_verified_text_model_evidence(database_url)
     seed_site_auth(
         database_url,
         site_id="site_audio_admin",
@@ -668,6 +670,7 @@ def test_admin_audio_workbench_retries_transient_summary_script_failure(
     )
     _seed_minimax_audio_model_allowlist(database_url)
     _seed_openai_text_model_allowlist(database_url, model_ids=["gpt-hosted-free-next"])
+    seed_verified_text_model_evidence(database_url)
     seed_site_auth(
         database_url,
         site_id="site_audio_admin",
@@ -720,6 +723,7 @@ def test_admin_audio_workbench_returns_friendly_empty_summary_script_error(
     )
     _seed_minimax_audio_model_allowlist(database_url)
     _seed_openai_text_model_allowlist(database_url, model_ids=["gpt-hosted-free-next"])
+    seed_verified_text_model_evidence(database_url)
     seed_site_auth(
         database_url,
         site_id="site_audio_admin",

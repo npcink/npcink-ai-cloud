@@ -178,12 +178,16 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
         "text.economy",
         "text.balanced",
         "text.quality",
+        "vision.ai",
     ]
     assert balanced_models["items"][0]["recommended_rank"] == 1
     assert all_models["recommended_sets"][GROK_IMAGINE_IMAGE_PROFILE_ID]["model_ids"] == [
         GROK_IMAGINE_IMAGE_MODEL_ID
     ]
-    assert all_models["recommended_sets"][VISION_AI_PROFILE_ID]["model_ids"] == ["gpt-4.1"]
+    assert all_models["recommended_sets"][VISION_AI_PROFILE_ID] == {
+        **all_models["recommended_sets"][TEXT_AI_PROFILE_ID],
+        "profile_id": VISION_AI_PROFILE_ID,
+    }
 
     dispose_engine(database_url)
 
@@ -318,7 +322,7 @@ def test_wordpress_text_profile_ignores_embedding_only_provider_candidates(
     dispose_engine(database_url)
 
 
-def test_text_ai_recommendations_follow_editorial_without_free_model_tags(
+def test_text_ai_recommendations_follow_text_model_without_free_model_tags(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -500,7 +504,7 @@ def test_audio_narration_profile_filters_to_minimax_audio_model(tmp_path: Path) 
     dispose_engine(database_url)
 
 
-def test_vision_ai_profile_filters_to_vision_model(tmp_path: Path) -> None:
+def test_vision_ai_recommendations_follow_text_model(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
 
@@ -510,10 +514,13 @@ def test_vision_ai_profile_filters_to_vision_model(tmp_path: Path) -> None:
     models = service.list_models(recommended_for=VISION_AI_PROFILE_ID)
 
     recommended_set = models["recommended_sets"][VISION_AI_PROFILE_ID]
-    assert recommended_set["model_ids"] == ["gpt-4.1"]
-    assert recommended_set["instance_ids"] == ["openai-us-east-vision-default"]
+    assert recommended_set == {
+        **models["recommended_sets"][TEXT_AI_PROFILE_ID],
+        "profile_id": VISION_AI_PROFILE_ID,
+    }
+    assert recommended_set["model_ids"] == ["gpt-4.1-mini"]
     assert models["total"] == 1
-    assert models["items"][0]["model_id"] == "gpt-4.1"
+    assert models["items"][0]["model_id"] == "gpt-4.1-mini"
     assert VISION_AI_PROFILE_ID in models["items"][0]["recommended_profiles"]
 
     dispose_engine(database_url)

@@ -11,7 +11,6 @@ from scripts.configure_m4_ollama_preview import (
     CLASSIFICATION_TIMEOUT_MS,
     MODEL_ID,
     PROFILE_IDS,
-    VISION_MODEL_ID,
     _apply_classification_timeout,
     _connection_payload,
     _embedding_connection_payload,
@@ -30,24 +29,18 @@ def test_m4_ollama_preview_connection_is_secretless_and_non_reasoning() -> None:
     assert payload["provider_id"] == "ollama-m4"
     assert payload["secretless"] is True
     assert payload["runtime_profile_ids"] == list(PROFILE_IDS)
-    # Since #1037 the same secretless route also serves the bounded vision model.
+    # Both catalog models may remain available; only the Text model is bound.
     assert payload["capability_ids"] == ["text_generation", "vision"]
-    assert VISION_MODEL_ID == "qwen3-vl:2b"
     assert payload["config"] == {
-        "model_ids": [MODEL_ID, VISION_MODEL_ID],
+        "model_ids": [MODEL_ID],
         "model_metadata_overrides": {
             MODEL_ID: {
-                "endpoint_variant": "ollama_chat",
-                "source": "m4_preview_operator_config",
-                "revision": "ollama-native-chat-v1",
-            },
-            VISION_MODEL_ID: {
                 "feature": "vision",
                 "endpoint_variant": "ollama_chat",
                 "context_window": 262144,
                 "source": "m4_preview_operator_config",
-                "revision": "qwen3-vl-2b-context-v1",
-            }
+                "revision": "qwen3-vl-2b-text-model-v1",
+            },
         },
         "timeout_seconds": 60,
         "default_reasoning_effort": "none",
@@ -134,7 +127,7 @@ def test_embedding_replacement_preserves_other_models_and_settings() -> None:
     original = {
         "model_ids": ["qwen3.5:9b", "qwen3-vl:2b", "qwen3-embedding:0.6b"],
         "site_knowledge_model_id": "qwen3-embedding:0.6b",
-        "model_metadata_overrides": {"qwen3.5:9b": {"endpoint_variant": "ollama_chat"}},
+        "model_metadata_overrides": {"qwen3-vl:2b": {"endpoint_variant": "ollama_chat"}},
         "capability_ids": ["text_generation", "vision", "embedding"],
         "runtime_profile_ids": ["embed.default"], "secretless": True,
     }

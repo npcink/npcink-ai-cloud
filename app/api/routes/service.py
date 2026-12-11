@@ -73,7 +73,9 @@ from app.domain.model_capabilities.probes import (
     probe_audio_generation,
     probe_embedding,
     probe_image_generation,
+    probe_text_model,
     probe_vision,
+    text_model_probe_fingerprint,
     vision_probe_fingerprint,
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
@@ -115,10 +117,12 @@ from app.domain.site_knowledge.vector_profile_contract import (
 )
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
+    TEXT_MODEL_PROFILE_IDS,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
     wordpress_ai_profile_supports_endpoint,
 )
 from app.workers.ops_cadence import build_cadence_summary
@@ -898,7 +902,7 @@ class HostedRuntimeProfileSettingsPayload(BaseModel):
 class HostedRuntimeCapabilityProbePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    capability: Literal["vision", "embedding", "image_generation", "audio_generation"]
+    capability: Literal["text", "vision", "embedding", "image_generation", "audio_generation"]
     instance_id: str = Field(min_length=1, max_length=191)
     timeout_ms: int = Field(default=30000, ge=1000, le=120000)
 
@@ -1432,6 +1436,7 @@ def _capability_route_fingerprint(
     *, capability: str, instance: Any, provider_route_identity: str
 ) -> str | None:
     fingerprint_builder = {
+        "text": text_model_probe_fingerprint,
         "vision": vision_probe_fingerprint,
         "embedding": embedding_probe_fingerprint,
         "image_generation": image_generation_probe_fingerprint,
@@ -1503,6 +1508,9 @@ def _build_hosted_runtime_profile_projection(
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         route_identities = repository.provider_route_identities()
+        text_probe_route_identities = repository.provider_route_identities(
+            include_connection_config=True
+        )
         image_host_repairs = {
             repair["instance_id"]: (connection, repair)
             for connection in repository.list_enabled_provider_connections()
@@ -1588,7 +1596,10 @@ def _build_hosted_runtime_profile_projection(
                             capability=capability,
                             instance=instance,
                             now=evidence_now,
-                            provider_route_identity=route_identities.get(
+                            provider_route_identity=(
+                                text_probe_route_identities if capability == "text"
+                                else route_identities
+                            ).get(
                                 instance.provider_id, instance.provider_id
                             ),
                         )
@@ -1623,14 +1634,16 @@ def _build_hosted_runtime_profile_projection(
         profiles: list[dict[str, Any]] = []
         for spec in WP_AI_CONNECTOR_PROFILE_SPECS:
             profile = repository.get_routing_profile(spec.profile_id)
-            binding = repository.get_routing_binding(spec.profile_id)
+            own_binding = repository.get_routing_binding(spec.profile_id)
+            uses_text_model = spec.profile_id in TEXT_MODEL_PROFILE_IDS
+            binding = repository.get_runtime_routing_binding(spec.profile_id)
             policy = profile.default_policy_json if profile is not None else {}
             if not isinstance(policy, dict):
                 policy = {}
-            selection_policy = binding.selection_policy_json if binding is not None else {}
+            selection_policy = own_binding.selection_policy_json if own_binding is not None else {}
             if not isinstance(selection_policy, dict):
                 selection_policy = {}
-            note = str(selection_policy.get("operator_note") or policy.get("operator_note") or "")
+            note = str(policy.get("operator_note", selection_policy.get("operator_note", "")))
             candidate_instance_ids = (
                 list(binding.candidate_instance_ids or [])[:2] if binding is not None else []
             )
@@ -1651,6 +1664,22 @@ def _build_hosted_runtime_profile_projection(
                     models_by_id[saved_instance.model_id].feature, spec.execution_kind
                 ):
                     reason = "incompatible_use"
+                elif uses_text_model:
+                    route_identity = text_probe_route_identities.get(saved_instance.provider_id)
+                    fingerprint = _capability_route_fingerprint(
+                        capability="text", instance=saved_instance,
+                        provider_route_identity=route_identity or "",
+                    )
+                    if not route_identity or not fingerprint or not capability_evidence_is_current(
+                        repository.get_capability_evidence(
+                            instance_id=instance_id,
+                            capability="text",
+                            route_fingerprint=fingerprint,
+                        ),
+                        route_fingerprint=fingerprint,
+                        now=evidence_now,
+                    ):
+                        reason = "capability_unverified"
                 if reason:
                     blocked_candidates.append(_hosted_runtime_model_diagnostic(
                         instance_id=instance_id,
@@ -1742,16 +1771,13 @@ def _build_hosted_runtime_profile_projection(
             )
 
         # Same effective chain as runtime; reading never seeds or changes it.
-        text_binding = repository.get_runtime_routing_binding(TEXT_AI_PROFILE_ID)
+        text_source_id = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        text_source = next(item for item in profiles if item["profile_id"] == text_source_id)
         read_only_profiles = [{
             "profile_id": TEXT_AI_PROFILE_ID,
             "selection_mode": "automatic",
-            "source_profile_id": WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-            "status": next(
-                item["status"]
-                for item in profiles
-                if item["profile_id"] == WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
-            ),
+            "source_profile_id": text_source_id,
+            "status": text_source["status"],
             "candidates": [
                 {
                     "instance_id": read_only_instance.instance_id,
@@ -1773,7 +1799,7 @@ def _build_hosted_runtime_profile_projection(
                         else read_only_instance.model_id
                     ),
                 }
-                for instance_id in (text_binding.candidate_instance_ids if text_binding else [])
+                for instance_id in text_source["candidate_instance_ids"]
                 if (read_only_instance := instances_by_id.get(instance_id)) is not None
                 and _hosted_runtime_instance_is_routing_eligible(
                     read_only_instance, models_by_id.get(read_only_instance.model_id)
@@ -1831,6 +1857,7 @@ def _validate_hosted_runtime_profile_payload(
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         route_identities = repository.provider_route_identities()
+        text_route_identities = repository.provider_route_identities(include_connection_config=True)
         for profile_payload in payload.profiles:
             profile_id = profile_payload.profile_id.strip()
             if profile_id not in known_profile_ids:
@@ -1856,36 +1883,28 @@ def _validate_hosted_runtime_profile_payload(
                     f"{WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id].max_timeout_ms}"
                 )
 
-            # A text PATCH may retain an existing slot after eligibility changes.
-            # New/moved slots, full replacements, and media capability gates stay strict.
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
-            preserved_text_ids: set[str] = set()
-            if not require_complete and spec.execution_kind == "text":
-                binding = repository.get_routing_binding(profile_id)
-                saved_ids = list(binding.candidate_instance_ids or []) if binding else []
-                preserved_text_ids = {
-                    instance_id
-                    for instance_id, saved_id in zip(
-                        candidate_instance_ids, saved_ids, strict=False
-                    )
-                    if instance_id == saved_id
-                }
+            is_text_source = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+                # A technical policy update can omit candidates; consumers never own slots.
+                if candidate_instance_ids:
+                    return [], f"profile {profile_id} uses the canonical text model chain"
+                continue
 
             instances = repository.list_instances_by_ids(candidate_instance_ids)
-            instances_by_id = {instance.instance_id: instance for instance in instances}
-            missing = [
-                instance_id
-                for instance_id in candidate_instance_ids
-                if instance_id not in instances_by_id and instance_id not in preserved_text_ids
-            ]
-            if missing:
-                return [], f"profile {profile_id} references unknown instance: {missing[0]}"
+            if len(instances) != len(candidate_instance_ids):
+                found_ids = {instance.instance_id for instance in instances}
+                missing = next(
+                    instance_id for instance_id in candidate_instance_ids
+                    if instance_id not in found_ids
+                )
+                return [], f"profile {profile_id} references unknown instance: {missing}"
 
             models = repository.list_models_by_ids([instance.model_id for instance in instances])
             models_by_id = {model.model_id: model for model in models}
+            evidence_capability = spec.execution_kind
+            evidence_route_ids = text_route_identities if is_text_source else route_identities
             for instance in instances:
-                if instance.instance_id in preserved_text_ids:
-                    continue
                 model = models_by_id.get(instance.model_id)
                 if model is None:
                     return [], f"profile {profile_id} references an instance without a model"
@@ -1902,44 +1921,31 @@ def _validate_hosted_runtime_profile_payload(
                     return [], (
                         f"profile {profile_id} may only use {spec.execution_kind} instances"
                     )
-                if spec.execution_kind in {
-                    "vision",
-                    "image_generation",
-                    "audio_generation",
+                if evidence_capability in {
+                    "text", "vision", "image_generation", "audio_generation",
                 }:
-                    fingerprint_builder = {
-                        "vision": vision_probe_fingerprint,
-                        "image_generation": image_generation_probe_fingerprint,
-                        "audio_generation": audio_generation_probe_fingerprint,
-                    }[spec.execution_kind]
-                    fingerprint = fingerprint_builder(
-                        provider_connection_id=route_identities.get(
-                            instance.provider_id, instance.provider_id
-                        ),
-                        model_id=instance.model_id,
-                        endpoint_variant=instance.endpoint_variant,
+                    route_identity = evidence_route_ids.get(instance.provider_id)
+                    fingerprint = _capability_route_fingerprint(
+                        capability=evidence_capability,
+                        instance=instance,
+                        provider_route_identity=route_identity or instance.provider_id,
                     )
+                    assert fingerprint is not None
                     evidence = repository.get_capability_evidence(
                         instance_id=instance.instance_id,
-                        capability=spec.execution_kind,
+                        capability=evidence_capability,
                         route_fingerprint=fingerprint,
                     )
                     if (
-                        evidence is None
-                        or evidence.state != "verified"
-                        or not _capability_evidence_is_fresh_for_route(
-                            evidence,
-                            capability=spec.execution_kind,
-                            instance=instance,
+                        (is_text_source and not route_identity)
+                        or not capability_evidence_is_current(
+                            evidence, route_fingerprint=fingerprint,
                             now=datetime.now(UTC),
-                            provider_route_identity=route_identities.get(
-                                instance.provider_id, instance.provider_id
-                            ),
                         )
                     ):
                         return [], (
                             f"profile {profile_id} requires current verified "
-                            f"{spec.execution_kind} evidence "
+                            f"{evidence_capability} evidence "
                             f"for instance {instance.instance_id}"
                         )
                 if not _hosted_runtime_instance_is_routing_eligible(instance, model):
@@ -6410,10 +6416,7 @@ async def probe_admin_hosted_runtime_capability(
                 ),
             )
         model = session.get(CatalogModel, instance.model_id)
-        if model is None or (
-            model.feature != payload.capability
-            and not (payload.capability == "vision" and model.feature == "text")
-        ):
+        if model is None or not model_supports_execution_kind(model.feature, payload.capability):
             return JSONResponse(
                 status_code=400,
                 content=build_envelope(
@@ -6480,19 +6483,15 @@ async def probe_admin_hosted_runtime_capability(
             existing_image_repair is not None
             and existing_image_repair["instance_id"] == payload.instance_id
         )
-        fingerprint_builder = {
-            "vision": vision_probe_fingerprint,
-            "embedding": embedding_probe_fingerprint,
-            "image_generation": image_generation_probe_fingerprint,
-            "audio_generation": audio_generation_probe_fingerprint,
-        }[payload.capability]
-        fingerprint = fingerprint_builder(
-            provider_connection_id=repository.provider_route_identities().get(
-                provider_id, provider_id
-            ),
-            model_id=model_id,
-            endpoint_variant=endpoint_variant,
+        route_identities = repository.provider_route_identities(
+            include_connection_config=payload.capability == "text"
         )
+        fingerprint = _capability_route_fingerprint(
+            capability=payload.capability,
+            instance=instance,
+            provider_route_identity=route_identities.get(provider_id, provider_id),
+        )
+        assert fingerprint is not None
         cached_evidence = repository.get_capability_evidence(
             instance_id=payload.instance_id,
             capability=payload.capability,
@@ -6564,6 +6563,7 @@ async def probe_admin_hosted_runtime_capability(
         ),
     }
     probe_function = {
+        "text": probe_text_model,
         "vision": probe_vision,
         "embedding": probe_embedding,
         "image_generation": probe_image_generation,
@@ -6574,6 +6574,29 @@ async def probe_admin_hosted_runtime_capability(
     image_host_repair = None
     with get_session(services.settings.database_url) as session:
         repository = CatalogRepository(session)
+        if payload.capability == "text":
+            current_instance = session.get(CatalogInstance, payload.instance_id)
+            current_identities = repository.provider_route_identities(
+                include_connection_config=True
+            )
+            if (
+                current_instance is None
+                or current_instance.provider_id != provider_id
+                or _capability_route_fingerprint(
+                    capability="text",
+                    instance=current_instance,
+                    provider_route_identity=current_identities.get(provider_id, provider_id),
+                ) != fingerprint
+            ):
+                return JSONResponse(
+                    status_code=409,
+                    content=build_envelope(
+                        status="error",
+                        error_code="runtime_profiles.capability_probe_stale",
+                        message="The text route changed during verification. Verify it again.",
+                        revision="m6",
+                    ),
+                )
         if image_connection_id:
             connection = session.get(ProviderConnection, image_connection_id, with_for_update=True)
             current_instance = session.get(CatalogInstance, payload.instance_id)
@@ -6724,6 +6747,9 @@ async def update_admin_hosted_runtime_profiles(
                     "operator_note": profile_payload.note.strip(),
                 },
             )
+            # Technical policy saves keep an empty binding receipt, never another chain.
+            if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+                candidate_instance_ids = []
             repository.upsert_routing_binding(
                 profile_id=profile_id,
                 candidate_instance_ids=candidate_instance_ids,

@@ -15,6 +15,7 @@ from app.domain.model_capabilities.probes import (
     probe_audio_generation,
     probe_embedding,
     probe_image_generation,
+    probe_text_model,
     probe_vision,
 )
 
@@ -115,6 +116,57 @@ def test_vision_probe_keeps_transient_provider_failures_retryable() -> None:
 
     assert result.state == "verification_failed"
     assert result.error_code == "provider.timeout"
+
+
+@pytest.mark.parametrize(
+    "responses,expected_error,expected_calls",
+    [
+        (["READY", '{"status":"ready"}', "circle", "square"], None, 4),
+        (["READY", "ready"], "capability_probe.schema_output_mismatch", 2),
+        (["READY", '{"status":"ready"}', "circle", "circle"],
+         "capability_probe.vision_output_mismatch", 4),
+    ],
+)
+def test_text_model_probe_requires_structured_output_and_two_distinct_images(
+    responses: list[str], expected_error: str | None, expected_calls: int,
+) -> None:
+    class Provider:
+        def __init__(self) -> None:
+            self.requests = []
+
+        def execute(self, request):
+            response = responses[len(self.requests)]
+            self.requests.append(request)
+            return ProviderExecutionResult(
+                output={"output_text": response}, latency_ms=1, tokens_in=1, tokens_out=1, cost=0,
+            )
+
+    provider = Provider()
+    result = probe_text_model(
+        provider=provider,
+        run_id="run_probe",
+        site_id="site_probe",
+        model_id="multimodal-model",
+        instance_id="multimodal-instance",
+        endpoint_variant="responses",
+        trace_id="trace_probe",
+    )
+
+    assert result.error_code == expected_error
+    assert result.state == ("verified" if expected_error is None else "verification_failed")
+    assert len(provider.requests) == expected_calls
+    assert len({request.run_id for request in provider.requests}) == expected_calls
+    assert all(request.single_provider_attempt for request in provider.requests)
+    assert {request.instance_id for request in provider.requests} == {"multimodal-instance"}
+    plain, structured = provider.requests[:2]
+    assert "response_format" not in plain.input_payload
+    assert structured.input_payload["response_format"]["type"] == "json_schema"
+    if expected_calls == 4:
+        first, second = (
+            request.input_payload["input"][0]["content"] for request in provider.requests[2:]
+        )
+        assert first[0] == second[0]
+        assert first[1]["image_url"] != second[1]["image_url"]
 
 
 @pytest.mark.parametrize(

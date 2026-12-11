@@ -45,6 +45,7 @@ from tests.conftest import (
     TEST_PORTAL_JWT_SECRET,
     build_auth_headers,
     merge_json_headers,
+    seed_provider_model_allowlist,
     seed_site_auth,
     seed_verified_capability_evidence_for_catalog,
 )
@@ -141,6 +142,13 @@ def _build_client(
     init_schema(database_url)
     selected_provider = provider or FakeVisionProvider()
     providers = {selected_provider.provider_id: selected_provider}
+    seed_provider_model_allowlist(
+        database_url,
+        provider_id=selected_provider.provider_id,
+        kind="test_provider",
+        model_ids=["fake-vision-model"],
+        capability_ids=["text_generation"],
+    )
     CatalogService(database_url, providers=providers).refresh_catalog()
     seed_verified_capability_evidence_for_catalog(database_url)
     seed_site_auth(

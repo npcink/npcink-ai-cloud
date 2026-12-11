@@ -32,7 +32,7 @@ def _policy() -> dict[str, Any]:
     }
 
 
-def test_snapshot_resolves_every_profile_without_executing_or_mutating_policy() -> None:
+def test_snapshot_resolves_only_native_routes_without_executing_or_mutating_policy() -> None:
     routing = Mock(spec=RoutingService)
     policy = _policy()
     before = deepcopy(policy)
@@ -48,19 +48,32 @@ def test_snapshot_resolves_every_profile_without_executing_or_mutating_policy() 
     assert snapshot["checked_at"] == "2026-09-08T00:00:00Z"
     assert snapshot["max_age_seconds"] == 300
     assert all(item["state"] == "configured" for item in snapshot["capabilities"].values())
-    assert routing.resolve.call_count == 5
-    assert {call.kwargs["profile_id"] for call in routing.resolve.call_args_list} >= {
+    assert routing.resolve.call_count == 3
+    assert {call.kwargs["profile_id"] for call in routing.resolve.call_args_list} == {
         "wp-ai.short-text",
-        "wp-ai.editorial",
-        "wp-ai.classification",
+        "wp-ai.image-generation",
+        "vision.ai",
     }
 
 
-def test_one_missing_editorial_route_prevents_advertising_whole_text_model() -> None:
+@pytest.mark.parametrize(
+    "missing_profile,unavailable_capability",
+    [
+        ("wp-ai.short-text", "text_generation"),
+        ("wp-ai.image-generation", "image_generation"),
+        ("vision.ai", "vision"),
+        ("wp-ai.editorial", None),
+        ("wp-ai.classification", None),
+        ("wp-ai.image-editing", None),
+    ],
+)
+def test_missing_route_only_blocks_its_native_capability(
+    missing_profile: str, unavailable_capability: str | None
+) -> None:
     routing = Mock(spec=RoutingService)
 
     def resolve(*, profile_id: str, execution_kind: str) -> None:
-        if profile_id == "wp-ai.editorial":
+        if profile_id == missing_profile:
             raise RoutingNoCandidatesError(profile_id)
 
     routing.resolve.side_effect = resolve
@@ -71,10 +84,12 @@ def test_one_missing_editorial_route_prevents_advertising_whole_text_model() -> 
         now=NOW,
     )
     capabilities = snapshot["capabilities"]
-    assert capabilities["text_generation"]["state"] == "unavailable"
-    assert capabilities["text_generation"]["reason_code"] == "no_eligible_model"
-    assert capabilities["image_generation"]["state"] == "configured"
-    assert capabilities["vision"]["state"] == "configured"
+    for name, capability in capabilities.items():
+        if name == unavailable_capability:
+            assert capability["state"] == "unavailable"
+            assert capability["reason_code"] == "no_eligible_model"
+        else:
+            assert capability["state"] == "configured"
 
 
 def test_empty_provider_registry_never_uses_routing_services_unrestricted_default() -> None:

@@ -65,7 +65,7 @@ def _title_execute_response() -> dict[str, object]:
                 "suggestion_only": True,
                 "operation_contract": {
                     "contract_version": "wordpress_operation.v1",
-                    "task": "title_generation",
+                    "task": "text_generation",
                 },
                 "output": {"output_text": "Production title"},
             },
@@ -134,9 +134,10 @@ def test_payloads_preserve_wordpress_ai_connector_boundary() -> None:
     assert isinstance(operation, dict)
     request = operation["request"]
     assert isinstance(request, dict)
-    assert request["source_text"].startswith("<content>")  # type: ignore[union-attr]
-    assert request["source_text"].endswith("</content>")  # type: ignore[union-attr]
-    assert len(request["source_text"]) <= 12_000  # type: ignore[arg-type]
+    assert operation["task"] == "text_generation"
+    assert request["source_text"] == "Reply with the words WordPress connector smoke."
+    assert request["system_instruction"] == "Return a short plain-text response only."
+    assert request["output_mime_type"] == "text/plain"
     for removed_field in ("prompt", "post_title", "post_excerpt"):
         assert removed_field not in request
 
@@ -258,7 +259,7 @@ def test_execute_title_summarizes_run_without_leaking_secret(tmp_path: Path) -> 
     assert report["title_execute"]["operation_contract_version"] == (  # type: ignore[index]
         "wordpress_operation.v1"
     )
-    assert report["title_execute"]["operation_task"] == "title_generation"  # type: ignore[index]
+    assert report["title_execute"]["operation_task"] == "text_generation"  # type: ignore[index]
     assert report["title_execute"]["output_text_preview"] == "Production title"  # type: ignore[index]
     title_check = next(
         check

@@ -231,7 +231,6 @@ from app.domain.web_search.contracts import (
     WebSearchContractViolation,
 )
 from app.domain.web_search.service import WebSearchProviderError, WebSearchService
-from app.domain.wordpress_ai_connector.generation_context import GenerationContextEvidence
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
 __all__ = [
@@ -3301,12 +3300,6 @@ class RuntimeService:
                 usage=connector_usage,
             )
         )
-        evidence = getattr(run, "_wordpress_generation_context_evidence", None)
-        if connector_envelope is not None and isinstance(evidence, GenerationContextEvidence):
-            if self._get_storage_mode(policy) != "no_store":
-                normalized_result.durable_result["generation_context"] = evidence.to_payload()
-            if normalized_result.transient_result is not None:
-                normalized_result.transient_result["generation_context"] = evidence.to_payload()
         if normalized_result.transient_result is not None:
             set_transient_runtime_result(run, normalized_result.transient_result)
         return normalized_result.durable_result
@@ -6295,12 +6288,6 @@ class RuntimeService:
         setattr(  # noqa: B010 - per-execution evidence, never an ORM column.
             run, "_wordpress_grounded_context",
             deepcopy(prepared_input.pop("_grounded_context", None)),
-        )
-        # Snapshot Cloud-owned evidence before the provider receives mutable input.
-        setattr(  # noqa: B010 - transient evidence is not an ORM column.
-            run,
-            "_wordpress_generation_context_evidence",
-            GenerationContextEvidence.from_runtime_metadata(prepared_input.get("metadata")),
         )
         return prepared_input
 

@@ -12,7 +12,7 @@ Status: active operator runbook。安装与实测基线为 **2026-10-28**；使�
 
 | 模型 / 服务 | 独立调用证据 | Cloud 接入状态（本次未更改） |
 | --- | --- | --- |
-| Ollama `qwen3.5:9b`、`qwen3-vl:2b`、`qwen3-embedding:0.6b` | 原有模型 | 操作者截图中的“Ollama M4”保存了这三个 ID；截图本身不证明执行成功 |
+| Ollama Text model `qwen3-vl:2b`、embedding `qwen3-embedding:0.6b` | 原有模型 | 当前开发脚本以一个多模态 Text model 覆盖文本与图片理解；截图本身不证明执行成功 |
 | Ollama `laya:322m-multilingual-mlx-fp16` | `/v1/systemone` 中文请求分类成功 | 未接入 Cloud；专用分类模型，不是通用聊天替代品 |
 | Ollama `npcink-qwen3-reranker:0.6b-int8` | `/api/generate` 官方提示模板，相关/无关中文文档分别得到 yes/no | 未接入 Site Knowledge；现有适配只支持 Jina，安装时 M4 重排开关关闭 |
 | Draw Things：FLUX.2 [klein] 4B，6-bit 蒸馏版 | CLI 与 HTTP 均已生成有效 PNG | 未接入 Cloud Provider，不能直接添加到“Ollama M4”使用 |
@@ -24,7 +24,7 @@ Status: active operator runbook。安装与实测基线为 **2026-10-28**；使�
 
 这份手册不改变 Cloud/WordPress 责任边界，不启用暂停的产品入口，不代表 CI、M4 candidate/accepted、生产或 WordPress 采用验收。
 
-2026-10-29 视觉接入补充：`qwen3-vl:2b` 在当前 `ollama-m4-embedding` 目录身份下完成真实能力验证及 WordPress ALT 调用；此前 `no_eligible_model` 是当前连接的验证缺口，不能据此推断宿主机缺模型。连接别名的验证/运行标识修复及分层证据见[视觉 ALT 排障记录](history/engineering/2026/m4-vision-alt-verification-2026-10-29.md)，复发检查见[开发生图手册](development-image-api-runbook-v1.md#视觉能力不可用时的必查步骤)。这不代表本会话接入 Laya、重排或替换嵌入模型。
+2026-10-29 视觉接入记录：`qwen3-vl:2b` 曾在独立视觉目录身份下完成验证及 WordPress ALT 调用；该记录保留作为历史排障证据。自 2026-12-10 起，当前开发配置不再建立独立视觉候选链：同一多模态 Text model 通过 `wp-ai.short-text` 服务普通文本、结构化输出和图片理解。旧记录不代表当前仍存在独立视觉用户配置，也不代表本会话接入 Laya、重排或替换嵌入模型。
 
 ## 2. 已安装配置
 
@@ -137,7 +137,7 @@ SSH 生成、取图不需要控制图形界面。模型缺失时 `--no-download-
 
 ## 6. Laya 与重排的使用边界
 
-Laya 的最小探针使用 `/v1/systemone`，请求包含 `model`、`state.request` 与 `questions.task`（`type: choice`、`instructions`、`criteria`）。中文润色请求在 rewrite/image/search 三选一中返回 `answers.task.choice: rewrite`，概率约 0.99985。这个结果只证明单条分类可用，不证明可替换 `qwen3.5:9b`，也没有授权启用自适应路由。
+历史 Laya 探针使用 `/v1/systemone`，请求包含 `model`、`state.request` 与 `questions.task`（`type: choice`、`instructions`、`criteria`）。中文润色请求在 rewrite/image/search 三选一中返回 `answers.task.choice: rewrite`，概率约 0.99985。这个结果只证明单条分类可用，不证明可替换 `qwen3.5:9b`，也没有授权启用自适应路由。
 
 Qwen3 Reranker 来自官方 `Qwen/Qwen3-Reranker-0.6B`，revision `e61197ed45024b0ed8a2d74b80b4d909f1255473`，经校验后由 Ollama 原生 `create --quantize int8` 导入。调用使用 `/api/generate`、`raw: true`、官方 Instruct/Query/Document 提示模板与 yes/no 输出，不是聊天模型或 Jina `/v1/rerank` 的直接替代接口。
 

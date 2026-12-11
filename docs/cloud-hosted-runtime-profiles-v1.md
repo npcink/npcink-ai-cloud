@@ -38,12 +38,14 @@ Cloud owns:
 
 - the hosted profile namespace and the task-to-profile-id mapping inside it:
   resolving a task to one of the `wp-ai.*` hosted profiles, whether it arrives
-  as a WordPress operation-contract task name (text scenes) or as the runtime
+  as a WordPress operation-contract task name (`text_generation` or an explicit
+  specialty task) or as the runtime
   input's `task` (the image-generation envelope). The table and the resolver
   live in `app/domain/wordpress_ai_connector/routing_profiles.py` and are applied
   on the connector runtime path in `app/api/routes/runtime.py`, so a connector
   request does not select its own hosted profile;
-- the hosted candidate instance chain for each supported runtime profile;
+- the hosted candidate instance chains, including one canonical chain for
+  text/vision consumers and an independent image-generation chain;
 - runtime timeout, fallback, and bounded retry settings;
 - provider/model availability and health evidence;
 - the configuration revision and service-plane audit receipt.
@@ -129,16 +131,18 @@ second save exists. Ordinary saves never trigger capability probes, including
 for the edited media usage: explicit **Verify capability** supplies existing
 required evidence before saving. Media recognition policy saves independently.
 `read_only_profiles` is never accepted by the write interface; the six-profile
-whitelist remain unchanged. `text.ai` follows the editorial chain as specified below.
+whitelist remain unchanged. `text.ai` follows the canonical Text model chain (`wp-ai.short-text`).
 
-For the development M4 Ollama connection, text and vision model declarations
-persist `endpoint_variant: ollama_chat` in the existing per-model operator
-metadata overrides, with a nonempty `source` and `revision`. Catalog refreshes
-must preserve that declared native transport. Upstream `/models` fields and
-model names cannot select it. The native request explicitly disables thinking
-and translates JSON object/schema output formats; the WordPress task and
-prompt ownership remain unchanged. This configuration is development evidence,
-not production model acceptance or proof of editorial quality.
+For the development M4 Ollama connection, the configured **Text model**
+persists `endpoint_variant: ollama_chat` in the existing per-model operator
+metadata override, with a nonempty `source` and `revision`. The same Text model
+chain handles plain text, structured JSON, and image-input understanding; it is
+not duplicated into a user-visible vision model. Catalog refreshes must preserve
+that declared native transport. Upstream `/models` fields and model names cannot
+select it. The native request explicitly disables thinking and translates JSON
+object/schema output formats; the WordPress task and prompt ownership remain
+unchanged. This configuration is development evidence, not production model
+acceptance or proof of editorial quality.
 
 New or moved candidates must be available, enabled by the provider model
 allowlist, compatible with the execution kind, and limited to a primary plus
@@ -290,8 +294,9 @@ pnpm run lint
 - 仅归一化连接明确使用的系统 namespace；保留上游型号的大小写和斜杠路径，
   不按名称相似度合并、替换型号，不把 `vendorA/foo` 与 `vendorB/foo` 当成一个型号。
 - `vision` 是已有目录主分类，文本用途也可选择这类文本输出模型；界面显示
-  “文本 · 支持图片输入”。目录声明不代表能力验证，视觉用途继续要求当前路由的
-  独立验证证据。普通文本保存不发起媒体验证。
+  “文本 · 支持图片输入”。目录声明不代表能力验证；Text model 保存前须通过
+  同一份复合 `text` 证据（纯文本、JSON/结构化输出、图片输入），因此视觉理解
+  不再拥有独立的用户模型或候选链。普通保存不发起新的 Provider 探测。
 - 此兼容修正不修改 `text.ai` 自动候选的规则、标签或顺序。
 - 已保存但最新目录未返回的型号标为“已保存，目录未返回”，保留现有选择，
   不显示成参考资料自动启用。停用前展示存储用途引用与保存影响，提供用途配置入口。
@@ -313,7 +318,13 @@ pnpm run lint
 以上规则同时约束预设、参考入口、写接口和空列表语义，不能仅删除单个型号。
 
 
-## General Text Configuration Repair — 2026-11-10
+## Historical: General Text Configuration Repair — 2026-11-10
+
+The candidate-source and Admin UI behavior below describes the November design.
+It is superseded by the [unified Text model configuration](wordpress-ai-standard-text-connector-contract-v1.md#unified-text-model-configuration):
+`text.ai`, `vision.ai`, editorial and classification now use `wp-ai.short-text`.
+The shared executor timeout and request-specific budgets below are unaffected.
+
 
 Toolbox Smart Ask and existing generic text consumers retain the public
 `text.ai` profile. Its candidate chain and binding revision now come directly

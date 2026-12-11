@@ -81,6 +81,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
 from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT
 from app.domain.web_search.service import WebSearchService
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     wordpress_ai_profile_supports_endpoint,
@@ -192,7 +193,9 @@ class ProviderConnectionAdminService:
                 ):
                     configurable.setdefault(instance.provider_id, set()).add(instance.model_id)
             usages: dict[str, list[dict[str, str]]] = {}
-            for binding in session.scalars(select(RoutingBinding)):
+            for binding in session.scalars(select(RoutingBinding).where(
+                RoutingBinding.profile_id.not_in(TEXT_MODEL_CONSUMER_PROFILE_IDS)
+            )):
                 for position, instance_id in enumerate(binding.candidate_instance_ids or []):
                     bound_instance = instances.get(instance_id)
                     if bound_instance is not None:
@@ -882,7 +885,9 @@ class ProviderConnectionAdminService:
         if not removed_instances:
             return
         bindings = [binding for binding in session.scalars(select(RoutingBinding).where(
-            RoutingBinding.profile_id.in_(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
+            RoutingBinding.profile_id.in_(
+                set(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID) - TEXT_MODEL_CONSUMER_PROFILE_IDS
+            )
         )) if removed_instances.intersection(binding.candidate_instance_ids or [])]
         if not bindings:
             return

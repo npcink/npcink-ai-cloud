@@ -27,6 +27,7 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_engine, get_session, init_schema
@@ -65,12 +66,10 @@ from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import SiteKnowledgeService
 from app.domain.wordpress_ai_connector.contracts import (
-    WP_AI_CONNECTOR_ALLOWED_TASKS,
     WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS,
-    WordPressOperationContractViolation,
-    validate_wordpress_operation_contract,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_PROFILE_IDS,
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
     WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
@@ -87,45 +86,13 @@ from tests.conftest import (
     build_internal_headers,
     merge_json_headers,
     seed_site_auth,
+    seed_verified_text_model_evidence,
 )
 
 CONNECTOR_SITE_URL = "https://alpha.example.test"
 CONNECTOR_VERSION = "1.0.0-test"
 ALT_TEXT_SOURCE_ARTIFACT_ID = "art_0123456789abcdef0123456789abcdef"
 ALT_TEXT_PROVIDER_ECHO_MARKER = "c2Vuc2l0aXZlLXByb3ZpZGVyLWVjaG8="
-
-
-def test_wordpress_ai_connector_requires_local_contract_for_image_prompt_generation() -> None:
-    assert "image_prompt_generation" not in WP_AI_CONNECTOR_ALLOWED_TASKS
-
-    request = {
-        "contract_version": "wordpress_operation.v1",
-        "task": "image_prompt_generation",
-        "request": {
-            "prompt": "Generate one reviewable image prompt.",
-            "task_contract": {
-                "contract_version": "ai_task_contract.v1",
-                "ability_name": "ai/image-prompt-generation",
-                "task": "image_prompt_generation",
-                "task_family": "generation",
-                "context_requirements": ["current_content", "site_style_profile"],
-                "constraints": ["single_value", "source_grounded"],
-                "output_schema": {"type": "string"},
-                "write_posture": "suggestion_only",
-            },
-        },
-    }
-
-    assert validate_wordpress_operation_contract(request)["task"] == ("image_prompt_generation")
-
-    request_without_local_contract = {
-        **request,
-        "request": {"prompt": "Generate one uncontracted image prompt."},
-    }
-    with pytest.raises(WordPressOperationContractViolation) as error:
-        validate_wordpress_operation_contract(request_without_local_contract)
-
-    assert error.value.error_code == "wordpress_operation.task_not_allowed"
 
 
 LONG_REWRITE_SOURCE_TEXT = (
@@ -332,68 +299,7 @@ class WordPressAIConnectorTextProvider:
             task = str(metadata.get("task") or "")
         source_text = str(request.input_payload.get("text") or "")
         output_text = "Npcink Cloud Addon: WordPress AI scene helper 说明：short title rationale"
-        if task == "title_generation" and "reasoning leakage" in source_text:
-            output_text = (
-                "<think>The user wants one concise title. I should not expose "
-                "reasoning.</think>\n\nCloud Runtime Connector Verified"
-            )
-        elif task == "title_generation" and "reasoning only" in source_text:
-            if request.model_id == "gpt-wp-ai-connector-fallback-test":
-                output_text = "Hosted Runtime Connector Verified"
-            else:
-                output_text = (
-                    "<think> The user wants a concise WordPress post title about "
-                    "verifying a hosted AI runtime connector."
-                )
-        elif task == "title_generation" and "title fragment" in source_text:
-            if request.model_id == "gpt-wp-ai-connector-fallback-test":
-                output_text = "Hosted Runtime Connector Verified"
-            else:
-                output_text = '"Verifying Your'
-        elif task == "title_generation" and "title explanation" in source_text:
-            output_text = (
-                "How to Verify a Hosted AI Runtime Connector: Essential Steps "
-                "This title balances clarity and search intent."
-            )
-        elif task == "title_generation" and "title bundle" in source_text:
-            output_text = (
-                "下面是基于内容整理的标题建议：\n"
-                "## 标题建议\n"
-                "1. WordPress AI 连接器测试：云端生成，本地审核\n"
-                "2. 用云端运行时增强 WordPress 内容工作流"
-            )
-        elif task == "title_generation" and "title article boilerplate" in source_text:
-            output_text = (
-                "下面是我根据你提供的内容，整理润色后的文章版本，适合直接作为 "
-                "WordPress 文章发布：\n---\n# WordPress - 流行的建站程序介绍与下载\n正文"
-            )
-        elif task == "title_generation" and "title summary tail" in source_text:
-            output_text = (
-                "WordPress - 流行的建站程序介绍与下载 摘要： "
-                "WordPress是一款能让您建立出色网站、博客或应用的开源软件"
-            )
-        elif task == "title_generation" and "title generic boilerplate" in source_text:
-            output_text = "基于提供的信息构建的回答："
-        elif task == "title_generation" and "title schema mismatch" in source_text:
-            output_text = '{"headline":"This must not pass the title Ability schema"}'
-        elif task == "title_generation" and "cjk reasoning title" in source_text:
-            output_text = "小团队如何验证人工智能写作能力"
-        if task == "content_classification":
-            if "taxonomy spacing" in source_text:
-                output_text = '{"suggestions":[{"term":"WP插件","confidence":0.8,"is_new":true}]}'
-            elif "taxonomy prose fallback" in source_text:
-                output_text = "建议标签：WP 插件。"
-            elif "taxonomy empty pool" in source_text:
-                output_text = "建议标签：WordPress。"
-            elif "taxonomy fallback" in source_text:
-                output_text = '{"suggestions":[]}'
-            else:
-                output_text = (
-                    '{"suggestions":[{"term":"经验教程","confidence":0.8,"is_new":false}]}'
-                    if "<available-terms>" in source_text
-                    else "- WordPress AI\n- Cloud connector\n- Scene runtime"
-                )
-        elif task == "slug_generation":
+        if task == "example_slug_list":
             output_text = (
                 '{"slugs":["%e4%b8%ad%e6%96%87%e6%a0%87%e9%a2%98", "中文标题"]}'
                 if "invalid slug" in source_text
@@ -409,73 +315,6 @@ class WordPressAIConnectorTextProvider:
                 else '{"suggestions":[{"review_type":"seo","text":"Clarify the '
                 'primary topic.","priority":1}]}'
             )
-        elif task == "content_rewrite" and "rewrite variants" in source_text:
-            output_text = (
-                "可以优化为更自然、专业一点的表达，例如：\n\n"
-                "**这个插件非常实用，能够帮助站长高效完成大量内容相关工作。**\n\n"
-                "如果你愿意，我还可以继续帮你调整风格。"
-            )
-        elif task == "content_rewrite" and "rewrite alternatives concise" in source_text:
-            output_text = (
-                "The selected whole paragraph block is identified clearly. OR "
-                "This is the chosen whole paragraph block. Both preserve the core "
-                "meaning while explaining the alternatives."
-            )
-        elif task == "content_rewrite" and "rewrite alternatives" in source_text:
-            output_text = (
-                "The selected whole paragraph block is identified clearly. OR "
-                "This is the chosen whole paragraph block. Both rephrasings preserve "
-                "the original meaning while explaining the alternatives."
-            )
-        elif task == "content_rewrite" and "rewrite legitimate multi sentence" in source_text:
-            output_text = (
-                "The API supports v1 and v2. Both versions remain available during the "
-                "documented migration window."
-            )
-        elif task == "content_rewrite" and "rewrite legitimate this rewrite" in source_text:
-            output_text = (
-                "The editor keeps the reviewed paragraph intact. This rewrite also "
-                "preserves the second operational requirement."
-            )
-        elif task == "content_rewrite" and "rewrite legitimate both preserve review" in source_text:
-            output_text = (
-                "Use the local execution path. OR use the hosted runtime path. "
-                "Both preserve review before applying changes."
-            )
-        elif task == "content_rewrite" and "rewrite legitimate bullet list" in source_text:
-            output_text = (
-                "- Keep the first editorial requirement intact.\n"
-                "- Keep the second editorial requirement intact."
-            )
-        elif task == "content_rewrite" and "rewrite legitimate numbered list" in source_text:
-            output_text = (
-                "1. Keep the first migration step intact.\n"
-                "2. Keep the second migration step intact."
-            )
-        elif task == "content_rewrite" and "rewrite legitimate inline bold" in source_text:
-            output_text = (
-                "Keep the local review step and preserve the **canonical audit trail**. "
-                "Apply only after explicit approval."
-            )
-        elif task == "content_rewrite" and "long rewrite output" in source_text:
-            output_text = LONG_REWRITE_OUTPUT_TEXT
-        elif task == "content_summary":
-            output_text = (
-                "### **1. Fast editing support**\n"
-                "Npcink Cloud Addon helps WordPress administrators generate useful "
-                "scene-specific AI suggestions for titles, excerpts, summaries, SEO "
-                "descriptions, and taxonomy classification without exposing chat or "
-                "direct WordPress writes.\n\n### **2. Safe operations**"
-            )
-        elif task == "meta_description":
-            if "meta boilerplate" in source_text:
-                output_text = "以下是基于你提供的文章内容生成的结果："
-            else:
-                output_text = (
-                    "**Npcink Cloud AI Connector: WordPress AI plugin scene runtime** "
-                    "Npcink Cloud Addon connects verified Cloud settings to fixed WordPress "
-                    "AI editing scenes without exposing chat or direct writes. ### Details"
-                )
         if request.execution_kind == "vision":
             if "provider inline echo" in source_text:
                 return ProviderExecutionResult(
@@ -550,7 +389,7 @@ class WordPressAIConnectorTextProvider:
             )
         response_format = request.input_payload.get("response_format")
         if (
-            task == "title_generation"
+            task == "text_generation"
             and isinstance(response_format, dict)
             and response_format.get("type") == "json_schema"
             and "title schema mismatch" not in source_text
@@ -565,9 +404,9 @@ class WordPressAIConnectorTextProvider:
                     "completion_tokens_details": {
                         "reasoning_tokens": (
                             128
-                            if task == "title_generation" and "cjk reasoning title" in source_text
+                            if task == "text_generation" and "cjk reasoning title" in source_text
                             else 42
-                            if task == "title_generation" and "title fragment" in source_text
+                            if task == "text_generation" and "title fragment" in source_text
                             else 0
                         )
                     }
@@ -584,7 +423,9 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'wp-ai-connector.sqlite3'}"
 
 
-def _build_client(tmp_path: Path) -> tuple[str, TestClient, WordPressAIConnectorTextProvider]:
+def _build_client(
+    tmp_path: Path, *, qualify_text: bool = True,
+) -> tuple[str, TestClient, WordPressAIConnectorTextProvider]:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     seed_site_auth(
@@ -681,6 +522,8 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, WordPressAIConnector
             ]
         )
         session.commit()
+    if qualify_text:
+        seed_verified_text_model_evidence(database_url)
     settings = Settings(
         _env_file=None,
         project_name="Npcink AI Cloud WordPress AI Connector Test",
@@ -705,7 +548,7 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, WordPressAIConnector
 def _payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     operation_contract: dict[str, Any] = {
         "contract_version": "wordpress_operation.v1",
-        "task": "title_generation",
+        "task": "text_generation",
         "request": {
             "source_text": (
                 "<content>Npcink Cloud Addon provides reviewable WordPress AI "
@@ -948,30 +791,7 @@ def _get_result(
     return client.get(path, headers=headers)
 
 
-@pytest.mark.parametrize("max_tokens", [32, 512])
-def test_wordpress_ai_connector_title_preserves_explicit_output_limit(
-    tmp_path: Path, max_tokens: int
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    response = _execute(
-        client,
-        _payload(
-            {
-                "request": {
-                    "source_text": "A source article for a short title.",
-                    "max_tokens": max_tokens,
-                }
-            }
-        ),
-    )
-    assert response.status_code == 200
-    assert response.json()["data"]["status"] == "succeeded"
-    assert len(provider.requests) == 1
-    assert provider.requests[0].input_payload["max_tokens"] == max_tokens
-    assert provider.requests[0].input_payload["max_output_tokens"] == max_tokens
-
-
-def test_wordpress_ai_connector_runtime_executes_scene_bound_text(tmp_path: Path) -> None:
+def test_wordpress_ai_connector_runtime_executes_standard_text(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
 
     response = _execute(client, _payload())
@@ -990,7 +810,6 @@ def test_wordpress_ai_connector_runtime_executes_scene_bound_text(tmp_path: Path
         "suggestion_only",
         "operation_contract",
         "output",
-        "generation_context",
         "usage",
     }
     assert result["contract_version"] == "cloud_connector_result.v1"
@@ -1010,10 +829,12 @@ def test_wordpress_ai_connector_runtime_executes_scene_bound_text(tmp_path: Path
     assert result["suggestion_only"] is True
     assert result["operation_contract"] == {
         "contract_version": "wordpress_operation.v1",
-        "task": "title_generation",
+        "task": "text_generation",
     }
     assert "request" not in result["operation_contract"]
-    assert result["output"]["output_text"] == ("Npcink Cloud Addon: WordPress AI scene helper")
+    assert result["output"]["output_text"] == (
+        "Npcink Cloud Addon: WordPress AI scene helper 说明：short title rationale"
+    )
     assert data["execution_context"]["contract_version"] == "cloud_connector_runtime.v1"
     assert data["execution_context"]["ability_family"] == "text"
     assert data["execution_context"]["data_classification"] == "internal"
@@ -1024,14 +845,14 @@ def test_wordpress_ai_connector_runtime_executes_scene_bound_text(tmp_path: Path
     provider_input = provider.requests[0].input_payload
     assert "messages" not in provider_input
     assert "tools" not in provider_input
-    assert "Generate exactly one concise title" in provider_input["input"]
+    assert provider_input["input"] == provider_input["text"]
     assert provider_input["text"] == (
         "<content>Npcink Cloud Addon provides reviewable WordPress AI suggestions "
         "through a hosted runtime.</content>"
     )
     assert provider_input["input"].count(provider_input["text"]) == 1
-    assert provider_input["max_tokens"] == 256
-    assert provider_input["max_output_tokens"] == 256
+    assert provider_input["max_tokens"] == 512
+    assert provider_input["max_output_tokens"] == 512
     assert provider_input["metadata"]["source_surface"] == "wordpress_ai_connector"
     assert provider_input["metadata"]["suggestion_only"] is True
     assert "site_url" not in provider_input
@@ -1067,369 +888,6 @@ def test_wordpress_ai_connector_runtime_executes_scene_bound_text(tmp_path: Path
         assert run.result_json == result
 
 
-def test_wordpress_ai_connector_title_generation_enforces_its_ability_output_schema(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    title_schema = {
-        "type": "object",
-        "properties": {"title": {"type": "string"}},
-    }
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>Generate one schema-bound title.</content>",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value", "source_grounded", "no_new_numbers"],
-                    "output_schema": title_schema,
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-title-schema-success")
-
-    assert response.status_code == 200
-    assert response.json()["data"]["result"]["output"]["output_text"] == (
-        "Npcink Cloud Addon: WordPress AI scene helper"
-    )
-    provider_input = provider.requests[0].input_payload
-    assert provider_input["response_format"] == {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "wordpress_title_generation_output",
-            "schema": {
-                "type": "object",
-                "properties": {"title": {"type": "string"}},
-                "required": ["title"],
-                "additionalProperties": False,
-            },
-            "strict": True,
-        },
-    }
-    assert provider_input["metadata"]["ability_output_schema"] == title_schema
-    assert "strict JSON object" in provider_input["input"]
-    assert "Do not return bare title text" in provider_input["input"]
-
-
-def test_wordpress_ai_connector_title_generation_rejects_a_parseable_wrong_schema(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>title schema mismatch must fail closed</content>",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value", "source_grounded", "no_new_numbers"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {"title": {"type": "string"}},
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-title-schema-mismatch")
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "error"
-    assert response.json()["error_code"] == "provider.output_quality_rejected"
-    assert len(provider.requests) == 4
-
-
-def test_wordpress_ai_connector_translation_rejects_wrong_language_output(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_translation",
-            "request": {
-                "source_text": "<content>translation target language must be enforced</content>",
-                "target_language": "en-us",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/content-translation",
-                    "task": "content_translation",
-                    "task_family": "transformation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value", "source_grounded"],
-                    "output_schema": {"type": "string"},
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-translation-language")
-
-    assert response.status_code == 200
-    data = response.json()
-    assert data["status"] == "error"
-    assert data["error_code"] == "provider.output_quality_rejected"
-    provider_input = provider.requests[0].input_payload
-    assert provider_input["metadata"]["target_language"] == "en-us"
-    assert "Translate into this language" in provider_input["input"]
-
-
-def test_wordpress_ai_connector_rejects_schema_hash_drift(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "slug_generation",
-            "request": {
-                "prompt": "Generate a slug.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/slug-generation",
-                    "task": "slug_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["json_object", "source_grounded"],
-                    "input_schema": {"type": "object"},
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {"slugs": {"type": "array"}},
-                    },
-                    "schema_hash": "sha256:" + ("0" * 64),
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-schema-hash-drift")
-
-    assert response.status_code == 400
-    assert response.json()["error_code"] == (
-        "wordpress_operation.ai_task_contract_schema_hash_mismatch"
-    )
-    assert provider.requests == []
-
-
-def test_wordpress_ai_connector_rejects_non_current_contract_before_provider(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "title_generation",
-            "request": {
-                "source_text": "Generate a title.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_id": "ai/title-generation",
-                    "contract_source": "wordpress_abilities_api",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value"],
-                    "output_schema": {"type": "string"},
-                    "verification_state": "contract_drift",
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-contract-drift")
-
-    assert response.status_code == 400
-    assert response.json()["error_code"] == ("wordpress_operation.ai_task_contract_not_current")
-    assert provider.requests == []
-
-
-def test_wordpress_ai_connector_accepts_php_compatible_schema_hash(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "title_generation",
-            "request": {
-                "source_text": "Generate a title.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["json_object", "source_grounded"],
-                    "input_schema": {"description": "中文/路径"},
-                    "output_schema": {"type": "string"},
-                    "schema_hash": (
-                        "sha256:1d8d58420ee02ff26a208c24a2fd5024f47357b2e460af7f735df9e72f7c732b"
-                    ),
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-schema-hash-compatible")
-
-    assert response.status_code == 200, response.text
-    assert (
-        response.json().get("error_code")
-        != "wordpress_operation.ai_task_contract_schema_hash_mismatch"
-    )
-    assert len(provider.requests) >= 1
-
-
-def test_wordpress_ai_connector_accepts_order_independent_schema_hash(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    schema = {
-        "input_schema": {
-            "properties": {
-                "body": {"type": "string"},
-                "title": {"type": "string"},
-            },
-            "type": "object",
-        },
-        "output_schema": {"minLength": 1, "type": "string"},
-    }
-    canonical = json.dumps(
-        schema, ensure_ascii=True, separators=(",", ":"), sort_keys=True
-    ).replace("/", "\\/")
-    schema["input_schema"] = {
-        "type": "object",
-        "properties": {
-            "title": {"type": "string"},
-            "body": {"type": "string"},
-        },
-    }
-    schema["output_schema"] = {"type": "string", "minLength": 1}
-    payload = _payload(
-        {
-            "task": "title_generation",
-            "request": {
-                "source_text": "Generate a title.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value"],
-                    "input_schema": schema["input_schema"],
-                    "output_schema": schema["output_schema"],
-                    "schema_hash": "sha256:" + hashlib.sha256(canonical.encode()).hexdigest(),
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-schema-hash-order")
-
-    assert response.status_code == 200, response.text
-    assert len(provider.requests) >= 1
-
-
-def test_wordpress_ai_connector_title_generation_accepts_cjk_with_reasoning_usage(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>cjk reasoning title production regression</content>",
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-title-cjk-reasoning")
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["result"]["output"]["output_text"] == ("小团队如何验证人工智能写作能力")
-    assert len(provider.requests) == 1
-
-
-@pytest.mark.parametrize(
-    ("task", "raw_source_text", "expected_source_text", "expected_profile_id"),
-    [
-        (
-            "title_generation",
-            "  <content>Current article content for a title.</content>  ",
-            "<content>Current article content for a title.</content>",
-            WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-        ),
-        (
-            "content_summary",
-            "<content>Current article content that needs a concise summary.</content>",
-            "<content>Current article content that needs a concise summary.</content>",
-            WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-        ),
-        (
-            "content_rewrite",
-            "<block-content>rewrite variants selected paragraph.</block-content>",
-            "<block-content>rewrite variants selected paragraph.</block-content>",
-            WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-        ),
-    ],
-)
-def test_p2_text_tasks_project_source_text_once_with_runtime_evidence(
-    tmp_path: Path,
-    task: str,
-    raw_source_text: str,
-    expected_source_text: str,
-    expected_profile_id: str,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": task,
-            "request": {
-                "source_text": raw_source_text,
-                "system_instruction": "  Apply the local Ability instruction.  \n",
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key=f"p2-source-text-{task}")
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["profile_id"] == expected_profile_id
-    assert data["provider_id"] == "openai"
-    assert data["model_id"] == "gpt-wp-ai-connector-test"
-    assert data["instance_id"] == "openai-wp-ai-connector-test"
-    assert data["run_id"].startswith("run_")
-    assert data["result"]["suggestion_only"] is True
-    assert data["result"]["operation_contract"]["task"] == task
-    provider_input = provider.requests[0].input_payload
-    assert provider_input["text"] == expected_source_text
-    assert provider_input["input"].count(expected_source_text) == 1
-    assert provider_input["input"].count("Apply the local Ability instruction.") == 1
-    assert "prompt" not in provider_input
-
-
-@pytest.mark.parametrize(
-    "task",
-    ["title_generation", "content_summary", "content_rewrite"],
-)
 @pytest.mark.parametrize(
     ("request_payload", "expected_error"),
     [
@@ -1440,7 +898,7 @@ def test_p2_text_tasks_project_source_text_once_with_runtime_evidence(
         ({"source_text": "文" * 50001}, "wordpress_operation.source_text_too_large"),
         (
             {"source_text": "valid source", "prompt": "legacy prompt"},
-            "wordpress_operation.prompt_forbidden",
+            "wordpress_operation.text_fields_forbidden",
         ),
         (
             {"source_text": "valid source", "system_instruction": 42},
@@ -1454,17 +912,16 @@ def test_p2_text_tasks_project_source_text_once_with_runtime_evidence(
 )
 def test_p2_text_source_contract_fails_closed_before_provider(
     tmp_path: Path,
-    task: str,
     request_payload: dict[str, object],
     expected_error: str,
 ) -> None:
     _, client, provider = _build_client(tmp_path)
-    payload = _payload({"task": task, "request": dict(request_payload)})
+    payload = _payload({"request": dict(request_payload)})
 
     response = _execute(
         client,
         payload,
-        idempotency_key=f"p2-source-contract-{task}-{expected_error}",
+        idempotency_key=f"p2-source-contract-{expected_error}",
     )
 
     assert response.status_code == 400
@@ -1472,35 +929,37 @@ def test_p2_text_source_contract_fails_closed_before_provider(
     assert provider.requests == []
 
 
-@pytest.mark.parametrize("task", ["title_generation", "content_summary", "content_rewrite"])
 @pytest.mark.parametrize("source", ["文" * 4200, "文" * 50000, "<p>" + "文😀" * 24996 + "文</p>"])
 def test_long_source_preserved_through_fake_provider(
-    tmp_path: Path, task: str, source: str,
+    tmp_path: Path, source: str,
 ) -> None:
     # Includes markup and supplementary Unicode; no paid provider is used.
     assert len(source) in {4200, WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS}
     _, client, provider = _build_client(tmp_path)
     response = _execute(
         client,
-        _payload({"task": task, "request": {
+        _payload({"request": {
             "source_text": source,
             "system_instruction": "Keep the local instruction.",
         }}),
-        idempotency_key=f"long-source-{task}",
+        idempotency_key="long-source-standard-text",
     )
     assert response.status_code == 200
     assert response.json()["data"]["status"] == "succeeded"
     assert len(provider.requests) == 1
     provider_input = provider.requests[0].input_payload
     assert provider_input["text"] == source
-    assert provider_input["input"].count(source) == 1
+    assert provider_input["input"] == [
+        {"role": "system", "content": "Keep the local instruction."},
+        {"role": "user", "content": source},
+    ]
 
 
 def test_p2_text_task_allows_trimmed_empty_system_instruction(tmp_path: Path) -> None:
     _, client, provider = _build_client(tmp_path)
     payload = _payload(
         {
-            "task": "content_summary",
+            "task": "text_generation",
             "request": {
                 "source_text": "<content>Current article content.</content>",
                 "system_instruction": "  \n\t ",
@@ -1527,7 +986,7 @@ def test_connector_runtime_uses_only_normalized_envelope_values(tmp_path: Path) 
         {
             "site_url": f"  {CONNECTOR_SITE_URL}  ",
             "connector_version": "  1.2.3-test  ",
-            "task": "  title_generation  ",
+            "task": "  text_generation  ",
             "object_ref": {
                 "object_type": "  post  ",
                 "object_id": "  42  ",
@@ -1553,10 +1012,10 @@ def test_connector_runtime_uses_only_normalized_envelope_values(tmp_path: Path) 
     }
     assert result["operation_contract"] == {
         "contract_version": "wordpress_operation.v1",
-        "task": "title_generation",
+        "task": "text_generation",
     }
     assert provider.requests[0].profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    assert provider.requests[0].input_payload["metadata"]["task"] == "title_generation"
+    assert provider.requests[0].input_payload["metadata"]["task"] == "text_generation"
     assert "site_url" not in provider.requests[0].input_payload
     assert "connector_version" not in provider.requests[0].input_payload
     with get_session(database_url) as session:
@@ -1598,7 +1057,7 @@ def test_connector_runtime_contract_fails_closed(
         input_payload["unexpected"] = True
     elif case == "old_outer_shape":
         input_payload.pop("operation_contract")
-        input_payload["task"] = "title_generation"
+        input_payload["task"] = "text_generation"
         input_payload["request"] = {"prompt": "Suggest a title."}
     elif case == "connector_id":
         input_payload["connector_id"] = "unknown-connector"
@@ -1856,7 +1315,7 @@ def test_connector_runtime_rejects_unknown_public_payload_field(tmp_path: Path) 
         ("site_url", CONNECTOR_SITE_URL),
         ("platform_kind", "wordpress"),
         ("object_ref", {"object_type": "post"}),
-        ("operation_contract", {"task": "title_generation"}),
+        ("operation_contract", {"task": "text_generation"}),
         ("expected_response_contract", "cloud_connector_result.v1"),
         ("suggestion_only", False),
         ("write_posture", "suggestion_only"),
@@ -1984,67 +1443,6 @@ def test_connector_runtime_replay_returns_identical_persisted_result(
     assert len(provider.requests) == 1
 
 
-def test_connector_context_evidence_ignores_caller_and_provider_metadata(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    original_execute = provider.execute
-    forged = {
-        "generation_context_contract": "generation_context.v1",
-        "generation_context_status": "applied",
-        "generation_context_mode": "site_title_style",
-        "generation_context_reason": "references_applied",
-        "generation_context_reference_count": 1,
-        "generation_context_chars": 100,
-    }
-
-    def mutate_input(request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        assert request.input_payload["metadata"]["generation_context_status"] == "not_requested"
-        request.input_payload["metadata"].update(forged)
-        return original_execute(request)
-
-    monkeypatch.setattr(provider, "execute", mutate_input)
-    response = _execute(client, _payload({"metadata": forged}), idempotency_key="context-spoof")
-    assert response.status_code == 400
-    assert provider.requests == []
-    response = _execute(
-        client,
-        _payload(),
-        idempotency_key="context-provider-mutation",
-        trace_id="tracecontextmutation000000000001",
-    )
-    assert response.status_code == 200
-    result = response.json()["data"]["result"]
-    assert result["generation_context"]["status"] == "not_requested"
-    assert result["generation_context"]["reference_count"] == 0
-    assert _get_result(client, response.json()["data"]["run_id"]).json()["data"]["result"] == result
-
-
-def test_connector_context_evidence_is_not_backfilled_and_obeys_retention(tmp_path: Path) -> None:
-    database_url, client, _ = _build_client(tmp_path)
-    response = _execute(client, _payload(), idempotency_key="context-retention")
-    assert response.status_code == 200
-    run_id = response.json()["data"]["run_id"]
-    assert "generation_context" in response.json()["data"]["result"]
-    with get_session(database_url) as session:
-        run = session.get(RunRecord, run_id)
-        assert run is not None
-        historical_result = dict(run.result_json)
-        historical_result.pop("generation_context")
-        run.result_json = historical_result
-        session.commit()
-    assert "generation_context" not in _get_result(client, run_id).json()["data"]["result"]
-    with get_session(database_url) as session:
-        run = session.get(RunRecord, run_id)
-        assert run is not None
-        run.retention_expires_at = datetime.now(UTC) - timedelta(minutes=1)
-        session.commit()
-    expired = _get_result(client, run_id)
-    assert expired.status_code == 410
-    assert expired.json()["error_code"] == "runtime.result_expired"
-
-
 def test_connector_runtime_no_store_uses_normalized_transient_and_durable_envelopes(
     tmp_path: Path,
 ) -> None:
@@ -2052,7 +1450,7 @@ def test_connector_runtime_no_store_uses_normalized_transient_and_durable_envelo
     payload = _payload(
         {
             "connector_version": "  3.0.0-no-store  ",
-            "task": "  title_generation  ",
+            "task": "  text_generation  ",
         }
     )
     payload["storage_mode"] = "no_store"
@@ -2066,11 +1464,11 @@ def test_connector_runtime_no_store_uses_normalized_transient_and_durable_envelo
 
     assert first.status_code == 200
     transient_result = first.json()["data"]["result"]
-    assert transient_result["generation_context"]["status"] == "not_requested"
+    assert "generation_context" not in transient_result
     assert transient_result["connector_version"] == "3.0.0-no-store"
-    assert transient_result["operation_contract"]["task"] == "title_generation"
+    assert transient_result["operation_contract"]["task"] == "text_generation"
     assert transient_result["output"]["output_text"] == (
-        "Npcink Cloud Addon: WordPress AI scene helper"
+        "Npcink Cloud Addon: WordPress AI scene helper 说明：short title rationale"
     )
     assert transient_result["usage"] == {
         "tokens_in": 24,
@@ -2084,7 +1482,7 @@ def test_connector_runtime_no_store_uses_normalized_transient_and_durable_envelo
     durable_result = polled.json()["data"]["result"]
     assert "generation_context" not in durable_result
     assert durable_result["connector_version"] == "3.0.0-no-store"
-    assert durable_result["operation_contract"]["task"] == "title_generation"
+    assert durable_result["operation_contract"]["task"] == "text_generation"
     assert durable_result["output"] == {"stored": False, "status": "omitted"}
     assert durable_result["usage"] == {
         "tokens_in": 24,
@@ -2114,7 +1512,7 @@ def test_connector_runtime_queued_worker_persists_pollable_result(tmp_path: Path
         {
             "site_url": f"  {CONNECTOR_SITE_URL}  ",
             "connector_version": "  2.0.0-worker  ",
-            "task": "  title_generation  ",
+            "task": "  text_generation  ",
             "object_ref": {
                 "object_type": "  post  ",
                 "object_id": "  84  ",
@@ -2172,7 +1570,7 @@ def test_connector_runtime_queued_worker_persists_pollable_result(tmp_path: Path
     assert result["site_id"] == "site_alpha"
     assert result["site_url"] == CONNECTOR_SITE_URL
     assert result["connector_version"] == "2.0.0-worker"
-    assert result["generation_context"]["status"] == "not_requested"
+    assert "generation_context" not in result
     assert result["object_ref"] == {
         "object_type": "post",
         "object_id": "84",
@@ -2180,11 +1578,13 @@ def test_connector_runtime_queued_worker_persists_pollable_result(tmp_path: Path
     }
     assert result["operation_contract"] == {
         "contract_version": "wordpress_operation.v1",
-        "task": "title_generation",
+        "task": "text_generation",
     }
-    assert result["output"]["output_text"] == ("Npcink Cloud Addon: WordPress AI scene helper")
+    assert result["output"]["output_text"] == (
+        "Npcink Cloud Addon: WordPress AI scene helper 说明：short title rationale"
+    )
     assert provider.requests[0].profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    assert provider.requests[0].input_payload["metadata"]["task"] == "title_generation"
+    assert provider.requests[0].input_payload["metadata"]["task"] == "text_generation"
     assert "site_url" not in provider.requests[0].input_payload
     with get_session(database_url) as session:
         run = session.get(RunRecord, queued_data["run_id"])
@@ -2285,16 +1685,12 @@ def test_wordpress_ai_connector_runtime_accepts_registered_task_projection(
             "task": "article_headline",
             "request": {
                 "prompt": "Write one accurate headline for this article.",
-                "site_knowledge_reference": {
-                    "enabled": True,
-                    "mode": "site_title_style",
-                },
                 "task_contract": {
                     "contract_version": "ai_task_contract.v1",
                     "ability_name": "example/article-headline",
                     "task": "article_headline",
                     "task_family": "generation",
-                    "context_requirements": ["current_content", "site_style_profile"],
+                    "context_requirements": ["current_content"],
                     "constraints": ["single_value", "source_grounded", "no_new_numbers"],
                     "output_schema": {"type": "string"},
                     "write_posture": "suggestion_only",
@@ -2317,7 +1713,32 @@ def test_wordpress_ai_connector_runtime_accepts_registered_task_projection(
     assert "Generate the requested value" in provider_input["input"]
     assert "Return exactly one value" in provider_input["input"]
     assert provider_input["max_tokens"] == 160
-    assert provider_input["metadata"]["generation_context_reason"] != ("task_policy_unavailable")
+    assert "generation_context_reason" not in provider_input["metadata"]
+
+
+@pytest.mark.parametrize("with_projection", [False, True])
+@pytest.mark.parametrize("task", ["title_generation", "content_translation", "slug_generation"])
+def test_retired_native_text_task_cannot_dispatch(tmp_path, with_projection, task):
+    database_url, client, provider = _build_client(tmp_path)
+    request = {"source_text": "Synthetic old request"}
+    if with_projection:
+        request["task_contract"] = {
+            "contract_version": "ai_task_contract.v1",
+            "ability_name": "example/retired-native-text",
+            "task": task,
+            "task_family": "generation",
+            "output_schema": {"type": "string"},
+            "write_posture": "suggestion_only",
+        }
+
+    payload = _payload({"task": task, "request": request})
+    response = _execute(client, payload, idempotency_key="retired-native-text")
+
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.task_not_allowed"
+    assert not provider.requests
+    with get_session(database_url) as session:
+        assert session.execute(select(RunRecord)).scalars().all() == []
 
 
 def test_wordpress_ai_connector_runtime_rejects_open_ended_task_projection(
@@ -2347,416 +1768,6 @@ def test_wordpress_ai_connector_runtime_rejects_open_ended_task_projection(
 
     assert response.status_code == 400
     assert response.json()["error_code"] == "wordpress_operation.ai_task_contract_identity_invalid"
-    assert provider.requests == []
-
-
-def test_wordpress_ai_connector_title_generation_uses_hidden_site_title_style(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    captured_input: dict[str, Any] = {}
-
-    def fake_site_knowledge_execute(
-        self: SiteKnowledgeService,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        del self
-        captured_input.update(kwargs["input_payload"])
-        return {
-            "status": "ready",
-            "intent": "writing_context",
-            "evidence_gate": {"status": "passed"},
-            "results": [
-                {
-                    "post_id": 11,
-                    "title": "用云端能力增强 WordPress 编辑体验",
-                    "chunk": "This chunk must not be sent to the title model.",
-                    "score": 0.82,
-                },
-                {
-                    "post_id": 11,
-                    "title": "用云端能力增强 WordPress 编辑体验",
-                    "chunk": "Duplicate chunk.",
-                    "score": 0.8,
-                },
-                {
-                    "post_id": 12,
-                    "title": "让 AI 更懂你的网站内容",
-                    "chunk": "Another private reference chunk.",
-                    "score": 0.76,
-                },
-            ],
-        }
-
-    monkeypatch.setattr(SiteKnowledgeService, "execute", fake_site_knowledge_execute)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": (
-                    "<content>An article about using site-aware AI in WordPress.</content>"
-                ),
-                "site_knowledge_reference": {
-                    "enabled": True,
-                    "mode": "site_title_style",
-                },
-            }
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-title-site-style")
-
-    assert response.status_code == 200
-    assert response.json()["data"]["result"]["output"]["output_text"] == (
-        "Npcink Cloud Addon: WordPress AI scene helper"
-    )
-    assert captured_input["intent"] == "writing_context"
-    assert captured_input["max_results"] == 12
-    provider_input = provider.requests[0].input_payload
-    assert "用云端能力增强 WordPress 编辑体验" not in provider_input["input"]
-    assert "让 AI 更懂你的网站内容" not in provider_input["input"]
-    assert "Aggregate style profile" in provider_input["input"]
-    assert '"length_preference"' in provider_input["input"]
-    assert '"sample_count"' not in provider_input["input"]
-    assert "This chunk must not be sent" not in provider_input["input"]
-    assert "generation_context.v1" in provider_input["input"]
-    assert provider_input["input"].index("generation_context.v1") < provider_input["input"].index(
-        "Scene input:"
-    )
-    assert "Never add a name, number, claim, or event" in provider_input["input"]
-    assert provider_input["metadata"]["site_knowledge_reference"] == "applied"
-    assert provider_input["metadata"]["site_knowledge_reference_count"] == 1
-    assert provider_input["metadata"]["generation_context_status"] == "applied"
-    assert provider_input["metadata"]["generation_context_reason"] == "references_applied"
-    evidence = response.json()["data"]["result"]["generation_context"]
-    assert evidence == {
-        "contract_version": "generation_context_evidence.v1",
-        "status": "applied",
-        "mode": "site_title_style",
-        "reason": "references_applied",
-        "reference_count": 1,
-        "context_chars": provider_input["metadata"]["generation_context_chars"],
-    }
-    assert evidence["context_chars"] > 0
-    assert (
-        _get_result(client, response.json()["data"]["run_id"]).json()["data"]["result"][
-            "generation_context"
-        ]
-        == evidence
-    )
-
-
-def test_wordpress_ai_connector_title_generation_silently_falls_back_when_site_knowledge_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-
-    def fail_site_knowledge_execute(
-        self: SiteKnowledgeService,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        del self, kwargs
-        raise RuntimeError("Unexpected Site Knowledge failure.")
-
-    monkeypatch.setattr(SiteKnowledgeService, "execute", fail_site_knowledge_execute)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>Current WordPress post content.</content>",
-                "site_knowledge_reference": {
-                    "enabled": True,
-                    "mode": "site_title_style",
-                },
-            }
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-title-site-style-fallback")
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "Generation context" not in provider_input["input"]
-    assert "site_knowledge_reference" not in provider_input["metadata"]
-    assert provider_input["metadata"]["generation_context_status"] == "unavailable"
-    assert provider_input["metadata"]["generation_context_reason"] == "retrieval_failed"
-    assert response.json()["data"]["result"]["generation_context"] == {
-        "contract_version": "generation_context_evidence.v1",
-        "status": "unavailable",
-        "mode": "site_title_style",
-        "reason": "retrieval_failed",
-        "reference_count": 0,
-        "context_chars": 0,
-    }
-
-
-@pytest.mark.parametrize(
-    ("task", "mode", "expected_marker"),
-    [
-        ("excerpt_generation", "site_excerpt_style", "Aggregate style profile"),
-        ("meta_description", "site_meta_style", "Aggregate style profile"),
-        ("content_summary", "site_summary_style", "Aggregate style profile"),
-        (
-            "content_classification",
-            "site_taxonomy_history",
-            "Existing taxonomy candidates",
-        ),
-    ],
-)
-def test_wordpress_ai_connector_uses_task_bound_hidden_site_reference(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    task: str,
-    mode: str,
-    expected_marker: str,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-
-    def fake_site_knowledge_execute(
-        self: SiteKnowledgeService,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        del self, kwargs
-        return {
-            "status": "ready",
-            "evidence_gate": {"status": "passed"},
-            "results": [
-                {
-                    "post_id": 11,
-                    "title": "Historical title",
-                    "chunk": "Historical facts must remain hidden.",
-                    "score": 0.91,
-                }
-            ],
-        }
-
-    def fake_reference_metadata(
-        self: SiteKnowledgeRepository,
-        *,
-        site_id: str,
-        post_ids: list[int],
-    ) -> dict[int, dict[str, Any]]:
-        del self
-        assert site_id == "site_alpha"
-        assert post_ids == [11]
-        return {
-            11: {
-                "excerpt": "A concise site excerpt with the established editorial rhythm.",
-                "taxonomies": {
-                    "category": ["WordPress AI"],
-                    "post_tag": ["Site Knowledge", "Cloud Runtime"],
-                },
-            }
-        }
-
-    monkeypatch.setattr(SiteKnowledgeService, "execute", fake_site_knowledge_execute)
-    monkeypatch.setattr(
-        SiteKnowledgeRepository,
-        "reference_metadata_for_post_ids",
-        fake_reference_metadata,
-    )
-    scene_field = (
-        "source_text"
-        if task
-        in {
-            "title_generation",
-            "content_summary",
-            "content_rewrite",
-            "excerpt_generation",
-            "meta_description",
-        }
-        else "prompt"
-    )
-    payload = _payload(
-        {
-            "task": task,
-            "request": {
-                scene_field: "Run the current WordPress editor task.",
-                "site_knowledge_reference": {"enabled": True, "mode": mode},
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key=f"wp-ai-{mode}")
-
-    if task == "meta_description":
-        assert response.status_code == 400
-        assert response.json()["error_code"] == "wordpress_operation.feature_paused"
-        assert not provider.requests
-        return
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert expected_marker in provider_input["input"]
-    assert "Historical facts must remain hidden." not in provider_input["input"]
-    assert "0.91" not in provider_input["input"]
-    assert provider_input["metadata"]["site_knowledge_reference"] == "applied"
-    assert provider_input["metadata"]["site_knowledge_reference_mode"] == mode
-    assert provider_input["metadata"]["generation_context_contract"] == "generation_context.v1"
-    if task == "content_classification":
-        assert "WordPress AI" in provider_input["input"]
-        assert "Site Knowledge" in provider_input["input"]
-        assert "term IDs" in provider_input["input"]
-
-
-@pytest.mark.parametrize(
-    ("task", "mode"),
-    [
-        ("meta_description", "site_meta_style"),
-        ("content_summary", "site_summary_style"),
-    ],
-)
-def test_wordpress_ai_connector_new_style_tasks_fall_back_when_retrieval_fails(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    task: str,
-    mode: str,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-
-    def fail_site_knowledge_retrieval(
-        self: SiteKnowledgeService,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        del self, kwargs
-        raise RuntimeError("Site Knowledge retrieval unavailable")
-
-    monkeypatch.setattr(SiteKnowledgeService, "execute", fail_site_knowledge_retrieval)
-    scene_field = (
-        "source_text"
-        if task
-        in {
-            "title_generation",
-            "content_summary",
-            "content_rewrite",
-            "excerpt_generation",
-            "meta_description",
-        }
-        else "prompt"
-    )
-    response = _execute(
-        client,
-        _payload(
-            {
-                "task": task,
-                "request": {
-                    scene_field: "Run the current WordPress editor task.",
-                    "site_knowledge_reference": {"enabled": True, "mode": mode},
-                },
-            }
-        ),
-        idempotency_key=f"wp-ai-{mode}-deferred",
-    )
-
-    if task == "meta_description":
-        assert response.status_code == 400
-        assert response.json()["error_code"] == "wordpress_operation.feature_paused"
-        assert not provider.requests
-        return
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "Generation context" not in provider_input["input"]
-    assert provider_input["metadata"]["generation_context_status"] == "unavailable"
-    assert provider_input["metadata"]["generation_context_reason"] == "retrieval_failed"
-
-
-def test_wordpress_ai_connector_title_generation_ignores_non_list_site_knowledge_results(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-
-    def return_invalid_results(
-        self: SiteKnowledgeService,
-        **kwargs: Any,
-    ) -> dict[str, Any]:
-        del self, kwargs
-        return {
-            "status": "ready",
-            "evidence_gate": {"status": "passed"},
-            "results": {"title": "This object must not be treated as search results."},
-        }
-
-    monkeypatch.setattr(SiteKnowledgeService, "execute", return_invalid_results)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>Current WordPress post content.</content>",
-                "site_knowledge_reference": {
-                    "enabled": True,
-                    "mode": "site_title_style",
-                },
-            }
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-title-site-style-non-list-results",
-    )
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "Generation context" not in provider_input["input"]
-    assert "site_knowledge_reference" not in provider_input["metadata"]
-    assert provider_input["metadata"]["generation_context_reason"] == "no_usable_references"
-    assert (
-        response.json()["data"]["result"]["generation_context"]["reason"] == "no_usable_references"
-    )
-
-
-@pytest.mark.parametrize(
-    ("task", "reference", "expected_error"),
-    [
-        (
-            "title_generation",
-            {"enabled": True, "mode": "site_title_style", "titles": ["Injected"]},
-            "wordpress_operation.site_knowledge_reference_fields_forbidden",
-        ),
-        (
-            "content_summary",
-            {"enabled": True, "mode": "site_title_style"},
-            "wordpress_operation.site_knowledge_reference_mode_invalid",
-        ),
-        (
-            "content_rewrite",
-            {"enabled": True, "mode": "site_title_style"},
-            "wordpress_operation.site_knowledge_reference_task_not_allowed",
-        ),
-        (
-            "title_generation",
-            {"enabled": "yes", "mode": "site_title_style"},
-            "wordpress_operation.site_knowledge_reference_enabled_invalid",
-        ),
-    ],
-)
-def test_wordpress_ai_connector_site_knowledge_reference_contract_fails_closed(
-    tmp_path: Path,
-    task: str,
-    reference: dict[str, Any],
-    expected_error: str,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": task,
-            "request": {
-                "source_text": "Run the WordPress AI scene.",
-                "site_knowledge_reference": reference,
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key=f"wp-ai-site-reference-invalid-{expected_error}",
-    )
-
-    assert response.status_code == 400
-    assert response.json()["error_code"] == expected_error
     assert provider.requests == []
 
 
@@ -2823,6 +1834,11 @@ def test_alt_text_provider_success_inline_echo_is_never_persisted(
     tmp_path: Path,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
+    # This test checks a single response's sanitization, not retry/fallback behavior.
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding.candidate_instance_ids = binding.candidate_instance_ids[:1]
+        session.commit()
     _seed_alt_text_artifact(tmp_path, database_url)
     payload = _alt_text_payload(
         {
@@ -3490,713 +2506,6 @@ def test_queued_alt_text_worker_revalidates_artifact_before_provider(
         assert run.error_code == expected_error
 
 
-def test_wordpress_ai_connector_runtime_strips_reasoning_noise_from_title(
-    tmp_path: Path,
-) -> None:
-    _, client, _ = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": ("<content>reasoning leakage verification content.</content>"),
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-think-strip")
-
-    assert response.status_code == 200
-    result_text = response.json()["data"]["result"]["output"]["output_text"]
-    assert result_text == "Cloud Runtime Connector Verified"
-    assert "<think>" not in result_text
-    assert "reasoning" not in result_text.lower()
-
-
-def test_wordpress_ai_connector_runtime_falls_back_on_reasoning_only_title(
-    tmp_path: Path,
-) -> None:
-    database_url, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>reasoning only response content.</content>",
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-think-only",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["fallback_used"] is True
-    assert data["result"]["output"]["output_text"] == "Hosted Runtime Connector Verified"
-    assert len(provider.requests) == 3
-    assert provider.requests[0].model_id == "gpt-wp-ai-connector-test"
-    assert provider.requests[1].model_id == "gpt-wp-ai-connector-test"
-    assert provider.requests[2].model_id == "gpt-wp-ai-connector-fallback-test"
-
-    with get_session(database_url) as session:
-        run = session.execute(select(RunRecord)).scalar_one()
-        assert run.fallback_used is True
-        assert run.selected_model_id == "gpt-wp-ai-connector-fallback-test"
-
-
-def test_wordpress_ai_connector_runtime_falls_back_on_incomplete_title_fragment(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>title fragment response content.</content>",
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-title-fragment",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["fallback_used"] is True
-    assert data["result"]["output"]["output_text"] == "Hosted Runtime Connector Verified"
-    assert len(provider.requests) == 3
-    assert provider.requests[0].model_id == "gpt-wp-ai-connector-test"
-    assert provider.requests[1].model_id == "gpt-wp-ai-connector-test"
-    assert provider.requests[2].model_id == "gpt-wp-ai-connector-fallback-test"
-
-
-def test_wordpress_ai_connector_runtime_strips_title_explanation_tail(
-    tmp_path: Path,
-) -> None:
-    _, client, _ = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>title explanation response content.</content>",
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-title-explanation",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert (
-        data["result"]["output"]["output_text"]
-        == "How to Verify a Hosted AI Runtime Connector: Essential Steps"
-    )
-
-
-def test_wordpress_ai_connector_runtime_rejects_generic_title_boilerplate(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>title generic boilerplate response content.</content>",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value", "source_grounded", "no_new_numbers"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {"title": {"type": "string"}},
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-title-generic-boilerplate",
-    )
-
-    assert response.status_code == 200
-    assert response.json()["status"] == "error"
-    assert response.json()["error_code"] == "provider.output_quality_rejected"
-    assert len(provider.requests) == 4
-
-
-def test_wordpress_ai_connector_runtime_extracts_single_title_from_title_bundle(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "<content>title bundle response content.</content>",
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-title-bundle")
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "multiple options" in provider_input["input"]
-    assert "numbered lists" in provider_input["input"]
-    assert (
-        response.json()["data"]["result"]["output"]["output_text"]
-        == "WordPress AI 连接器测试：云端生成，本地审核"
-    )
-
-
-@pytest.mark.parametrize(
-    ("marker", "expected"),
-    [
-        ("title article boilerplate", "WordPress - 流行的建站程序介绍与下载"),
-        ("title summary tail", "WordPress - 流行的建站程序介绍与下载"),
-    ],
-)
-def test_wordpress_ai_connector_runtime_extracts_title_from_article_shaped_output(
-    tmp_path: Path,
-    marker: str,
-    expected: str,
-) -> None:
-    _, client, _ = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "request": {
-                "source_text": f"<content>{marker}</content>",
-            }
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key=f"wp-ai-{marker.replace(' ', '-')}",
-    )
-
-    assert response.status_code == 200
-    assert response.json()["data"]["result"]["output"]["output_text"] == expected
-
-
-def test_wordpress_ai_connector_runtime_normalizes_rewrite_variant_bundle(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_rewrite",
-            "request": {
-                "source_text": (
-                    "<block-content>rewrite variants response paragraph.</block-content>"
-                ),
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-rewrite-bundle")
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "Return exactly one rewritten version" in provider_input["input"]
-    result_text = response.json()["data"]["result"]["output"]["output_text"]
-    assert result_text == "这个插件非常实用，能够帮助站长高效完成大量内容相关工作。"
-    assert "如果你愿意" not in result_text
-
-
-def test_wordpress_ai_connector_runtime_extracts_one_rewrite_from_alternative_explanation(
-    tmp_path: Path,
-) -> None:
-    _, client, _ = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_rewrite",
-            "request": {
-                "source_text": (
-                    "<block-content>rewrite alternatives response paragraph.</block-content>"
-                ),
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-rewrite-alternative-explanation",
-    )
-
-    assert response.status_code == 200
-    result_text = response.json()["data"]["result"]["output"]["output_text"]
-    assert result_text == "The selected whole paragraph block is identified clearly."
-    assert " OR " not in result_text
-    assert "Both rephrasings" not in result_text
-
-
-def test_wordpress_ai_connector_runtime_extracts_one_rewrite_from_concise_alternative_explanation(
-    tmp_path: Path,
-) -> None:
-    _, client, _ = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_rewrite",
-            "request": {
-                "source_text": (
-                    "<block-content>rewrite alternatives concise response paragraph."
-                    "</block-content>"
-                ),
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-rewrite-alternative-concise-explanation",
-    )
-
-    assert response.status_code == 200
-    result_text = response.json()["data"]["result"]["output"]["output_text"]
-    assert result_text == "The selected whole paragraph block is identified clearly."
-    assert " OR " not in result_text
-    assert "Both preserve" not in result_text
-
-
-@pytest.mark.parametrize(
-    ("marker", "expected"),
-    [
-        (
-            "rewrite legitimate multi sentence",
-            "The API supports v1 and v2. Both versions remain available during the "
-            "documented migration window.",
-        ),
-        (
-            "rewrite legitimate this rewrite",
-            "The editor keeps the reviewed paragraph intact. This rewrite also "
-            "preserves the second operational requirement.",
-        ),
-        (
-            "rewrite legitimate both preserve review",
-            "Use the local execution path. OR use the hosted runtime path. "
-            "Both preserve review before applying changes.",
-        ),
-        (
-            "rewrite legitimate bullet list",
-            "- Keep the first editorial requirement intact. "
-            "- Keep the second editorial requirement intact.",
-        ),
-        (
-            "rewrite legitimate numbered list",
-            "1. Keep the first migration step intact. 2. Keep the second migration step intact.",
-        ),
-        (
-            "rewrite legitimate inline bold",
-            "Keep the local review step and preserve the canonical audit trail. "
-            "Apply only after explicit approval.",
-        ),
-    ],
-)
-def test_wordpress_ai_connector_runtime_preserves_legitimate_rewrite_structure(
-    tmp_path: Path,
-    marker: str,
-    expected: str,
-) -> None:
-    _, client, _ = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_rewrite",
-            "request": {
-                "source_text": f"<block-content>{marker}.</block-content>",
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key=f"wp-ai-connector-{marker.replace(' ', '-')}",
-    )
-
-    assert response.status_code == 200
-    assert response.json()["data"]["result"]["output"]["output_text"] == expected
-
-
-def test_wordpress_ai_connector_runtime_preserves_long_rewrite_result_contract(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    assert 320 < len(LONG_REWRITE_SOURCE_TEXT) < WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS
-    assert 320 < len(LONG_REWRITE_OUTPUT_TEXT) < WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS
-    payload = _payload(
-        {
-            "task": "content_rewrite",
-            "request": {"source_text": LONG_REWRITE_SOURCE_TEXT},
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-long-rewrite")
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["profile_id"] == WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
-    result = data["result"]
-    assert result["contract_version"] == "cloud_connector_result.v1"
-    assert result["suggestion_only"] is True
-    assert result["operation_contract"] == {
-        "contract_version": "wordpress_operation.v1",
-        "task": "content_rewrite",
-    }
-    assert result["output"]["output_text"] == LONG_REWRITE_OUTPUT_TEXT
-    provider_input = provider.requests[0].input_payload
-    assert provider_input["text"] == LONG_REWRITE_SOURCE_TEXT
-    assert provider_input["input"].count(LONG_REWRITE_SOURCE_TEXT) == 1
-
-
-def test_wordpress_ai_connector_runtime_projects_classification_json_scene(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_classification",
-            "request": {
-                "prompt": "Classify this post into WordPress taxonomy suggestions.",
-                "response_format": "json",
-                "taxonomy": "post_tag",
-                "strategy": "allow_new",
-                "max_suggestions": 3,
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/content-classification",
-                    "task": "content_classification",
-                    "task_family": "classification",
-                    "context_requirements": ["none"],
-                    "constraints": ["json_object"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {
-                            "suggestions": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "properties": {"term": {"type": "string"}},
-                                },
-                            }
-                        },
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-classification",
-    )
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert provider_input["metadata"]["taxonomy"] == "post_tag"
-    assert provider_input["metadata"]["taxonomy_strategy"] == "allow_new"
-    assert provider_input["metadata"]["taxonomy_max_suggestions"] == 3
-    assert "Return strict JSON only" in provider_input["input"]
-    assert '"suggestions"' in provider_input["input"]
-    assert provider_input["response_format"]["json_schema"]["strict"] is False
-    assert (
-        provider_input["response_format"]["json_schema"]["schema"]
-        == payload["input"]["operation_contract"]["request"]["task_contract"]["output_schema"]
-    )
-    assert provider_input["max_tokens"] == 220
-    assert provider_input["max_output_tokens"] == 220
-    assert provider.requests[0].profile_id == WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result["suggestions"]
-    assert all("term" in suggestion for suggestion in result["suggestions"])
-    assert any(
-        suggestion["term"] in {"WordPress", "WordPress AI"} for suggestion in result["suggestions"]
-    )
-
-
-def test_wordpress_ai_connector_runtime_normalizes_encoded_slug_suggestions(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "slug_generation",
-            "request": {
-                "prompt": "<title>encoded slug</title><content>微信小程序 WordPress</content>",
-                "response_format": "json",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/slug-generation",
-                    "task": "slug_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["json_object", "source_grounded"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {"slugs": {"type": "array", "items": {"type": "string"}}},
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-encoded-slug")
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "ASCII transport value" in provider_input["input"]
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result["slugs"]
-    assert "wordpress-ai-cloud" in result["slugs"]
-    assert "thebiz" not in result["slugs"]
-    assert all("%" not in slug and slug == slug.lower() for slug in result["slugs"])
-    assert all(re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", slug) for slug in result["slugs"])
-
-
-def test_wordpress_ai_connector_runtime_returns_empty_slug_shape_for_invalid_candidates(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "slug_generation",
-            "request": {
-                "prompt": "invalid slug: <title>中文标题</title>",
-                "response_format": "json",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/slug-generation",
-                    "task": "slug_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["json_object", "source_grounded"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {"slugs": {"type": "array", "items": {"type": "string"}}},
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-invalid-slug")
-
-    assert response.status_code == 200
-    assert provider.requests[0].profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result == {"slugs": []}
-
-
-def test_wordpress_ai_connector_runtime_matches_taxonomy_spacing_to_existing_term(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_classification",
-            "request": {
-                "prompt": (
-                    "taxonomy spacing: <content>WordPress plugin</content>"
-                    "<available-terms>WP 插件, 资源</available-terms>"
-                ),
-                "response_format": "json",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/content-classification",
-                    "task": "content_classification",
-                    "task_family": "classification",
-                    "context_requirements": ["current_content", "taxonomy_candidates"],
-                    "constraints": ["json_object", "existing_terms_only"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {
-                            "suggestions": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "properties": {
-                                        "term": {"type": "string"},
-                                        "confidence": {"type": "number"},
-                                        "is_new": {"type": "boolean"},
-                                    },
-                                },
-                            }
-                        },
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-taxonomy-spacing")
-
-    assert response.status_code == 200
-    assert provider.requests[0].profile_id == WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result["suggestions"] == [{"term": "WP 插件", "confidence": 0.8, "is_new": False}]
-
-
-def test_wordpress_ai_connector_runtime_recovers_exact_term_from_non_json_reply(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_classification",
-            "request": {
-                "prompt": (
-                    "taxonomy prose fallback: <content>WordPress plugin</content>"
-                    "<available-terms>WP 插件, 资源</available-terms>"
-                ),
-                "response_format": "json",
-                "strategy": "existing_only",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/content-classification",
-                    "task": "content_classification",
-                    "task_family": "classification",
-                    "context_requirements": ["current_content", "taxonomy_candidates"],
-                    "constraints": ["json_object", "existing_terms_only"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {
-                            "suggestions": {
-                                "type": "array",
-                                "items": {"type": "object"},
-                            }
-                        },
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-taxonomy-prose-fallback",
-    )
-
-    assert response.status_code == 200
-    assert provider.requests[0].input_payload["metadata"]["taxonomy_strategy"] == "existing_only"
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result == {
-        "suggestions": [
-            {"term": "WP 插件", "confidence": 0.6, "is_new": False},
-        ]
-    }
-
-
-def test_wordpress_ai_connector_runtime_does_not_fabricate_existing_taxonomy_result(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_classification",
-            "request": {
-                "prompt": (
-                    "taxonomy fallback: <content>WordPress 插件可以同步文章。</content>"
-                    "<assigned-terms>资源</assigned-terms>"
-                    "<available-terms>WP 插件, 资源, Uncategorized</available-terms>"
-                ),
-                "response_format": "json",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/content-classification",
-                    "task": "content_classification",
-                    "task_family": "classification",
-                    "context_requirements": ["current_content", "taxonomy_candidates"],
-                    "constraints": ["json_object", "existing_terms_only"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {
-                            "suggestions": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "properties": {"term": {"type": "string"}},
-                                },
-                            }
-                        },
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-taxonomy-fallback")
-
-    assert response.status_code == 200
-    assert provider.requests[0].profile_id == WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result == {"suggestions": []}
-
-
-def test_wordpress_ai_connector_runtime_does_not_infer_new_term_without_pool(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_classification",
-            "request": {
-                "prompt": "taxonomy empty pool: <content>WordPress plugin</content>",
-                "response_format": "json",
-                "strategy": "existing_only",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/content-classification",
-                    "task": "content_classification",
-                    "task_family": "classification",
-                    "context_requirements": ["current_content", "taxonomy_candidates"],
-                    "constraints": ["json_object", "existing_terms_only"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {"suggestions": {"type": "array"}},
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-taxonomy-empty-pool",
-    )
-
-    assert response.status_code == 200
-    assert provider.requests[0].input_payload["metadata"]["taxonomy_strategy"] == "existing_only"
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result == {"suggestions": []}
-
-
 def test_wordpress_ai_connector_runtime_accepts_empty_editorial_notes(
     tmp_path: Path,
 ) -> None:
@@ -4253,13 +2562,13 @@ def test_wordpress_ai_connector_runtime_projects_generic_ability_json_schema(
     _, client, provider = _build_client(tmp_path)
     payload = _payload(
         {
-            "task": "slug_generation",
+            "task": "example_slug_list",
             "request": {
                 "prompt": "Generate SEO-friendly slugs for a WordPress AI article.",
                 "task_contract": {
                     "contract_version": "ai_task_contract.v1",
                     "ability_name": "ai/slug-generation",
-                    "task": "slug_generation",
+                    "task": "example_slug_list",
                     "task_family": "generation",
                     "context_requirements": ["current_content"],
                     "constraints": ["json_object", "source_grounded"],
@@ -4280,105 +2589,6 @@ def test_wordpress_ai_connector_runtime_projects_generic_ability_json_schema(
     assert provider.requests[0].profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
     assert result["slugs"] == ["wordpress-ai-cloud", "cloud-provider"]
-
-
-def test_wordpress_ai_connector_runtime_enforces_ability_output_schema_for_comment_moderation(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "comment_moderation",
-            "request": {
-                "prompt": (
-                    'Comment by Local diagnostic:\n"""Thank you for the useful explanation."""'
-                ),
-                "response_format": "json",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/comment-analysis",
-                    "task": "comment_moderation",
-                    "task_family": "classification",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["source_grounded", "json_object"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {
-                            "toxicity_score": {"type": "number", "minimum": 0, "maximum": 1},
-                            "sentiment": {
-                                "type": "string",
-                                "enum": ["positive", "neutral", "negative"],
-                            },
-                        },
-                        "required": ["toxicity_score", "sentiment"],
-                        "additionalProperties": False,
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-comment-moderation-json")
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert provider_input["response_format"] == {
-        "type": "json_schema",
-        "json_schema": {
-            "name": "wordpress_ability_output",
-            "strict": False,
-            "schema": {
-                "type": "object",
-                "properties": {
-                    "toxicity_score": {"type": "number", "minimum": 0, "maximum": 1},
-                    "sentiment": {
-                        "type": "string",
-                        "enum": ["positive", "neutral", "negative"],
-                    },
-                },
-                "required": ["toxicity_score", "sentiment"],
-                "additionalProperties": False,
-            },
-        },
-    }
-    assert "Ability output schema" in provider_input["input"]
-    assert '"toxicity_score"' in provider_input["input"]
-
-
-def test_wordpress_ai_connector_runtime_preserves_existing_only_taxonomy_terms(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_classification",
-            "request": {
-                "prompt": (
-                    "<taxonomy>category</taxonomy>\n"
-                    "<content>介绍 WordPress AI 写作辅助。</content>\n"
-                    "<available-terms>经验教程, 资源</available-terms>"
-                ),
-                "response_format": "json",
-            },
-        }
-    )
-
-    response = _execute(
-        client,
-        payload,
-        idempotency_key="wp-ai-connector-classification-existing-only",
-    )
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "Choose only exact term names" in provider_input["input"]
-    result = json.loads(response.json()["data"]["result"]["output"]["output_text"])
-    assert result == {
-        "suggestions": [
-            {"term": "经验教程", "confidence": 0.8, "is_new": False},
-        ]
-    }
 
 
 @pytest.mark.parametrize("paused_task", ["meta_description", "seo_headline"])
@@ -4443,36 +2653,6 @@ def test_wordpress_ai_connector_paused_meta_has_no_fallback(
 
     assert response.status_code == 400
     assert response.json()["error_code"] == "wordpress_operation.feature_paused"
-
-
-def test_wordpress_ai_connector_runtime_normalizes_summary_text_scene(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "content_summary",
-            "request": {
-                "source_text": (
-                    "<content>Npcink Cloud Addon connects WordPress to a hosted runtime "
-                    "while local review retains final write authority.</content>"
-                ),
-            },
-        }
-    )
-
-    response = _execute(client, payload, idempotency_key="wp-ai-connector-summary")
-
-    assert response.status_code == 200
-    provider_input = provider.requests[0].input_payload
-    assert "Return only the summary" in provider_input["input"]
-    assert provider_input["max_tokens"] == 512
-    assert provider.requests[0].profile_id == WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
-    result_text = response.json()["data"]["result"]["output"]["output_text"]
-    assert "**" not in result_text
-    assert "###" not in result_text
-    assert not result_text.endswith("2.")
-    assert len(result_text) <= 2000
 
 
 def test_wordpress_ai_connector_image_generation_uses_managed_image_profile(
@@ -4672,7 +2852,11 @@ def _runtime_profile_replacement_from_projection(
     return [
         {
             "profile_id": profile["profile_id"],
-            "candidate_instance_ids": profile["candidate_instance_ids"],
+            "candidate_instance_ids": (
+                [] if profile["profile_id"] in TEXT_MODEL_PROFILE_IDS
+                and profile["profile_id"] != WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+                else profile["candidate_instance_ids"]
+            ),
             "timeout_ms": profile["timeout_ms"],
             "allow_fallback": profile["allow_fallback"],
             "max_retries": profile["max_retries"],
@@ -4683,13 +2867,13 @@ def _runtime_profile_replacement_from_projection(
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_smart_ask_projection_uses_live_editorial_readiness_without_writes(
+def test_smart_ask_projection_uses_live_text_readiness_without_writes(
     tmp_path: Path,
     enabled: bool,
 ) -> None:
     database_url, client, _provider = _build_client(tmp_path)
     with get_session(database_url) as session:
-        binding = session.get(RoutingBinding, "wp-ai.editorial")
+        binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
         assert binding is not None
         binding.candidate_instance_ids = ["openai-wp-ai-connector-test"] if enabled else []
         binding.revision = "runtime-profiles-admin-smart-ask"
@@ -4709,10 +2893,13 @@ def test_smart_ask_projection_uses_live_editorial_readiness_without_writes(
     assert response.status_code == 200
     data = response.json()["data"]
     automatic = data["read_only_profiles"][0]
-    editorial = next(item for item in data["profiles"] if item["profile_id"] == "wp-ai.editorial")
-    assert automatic["status"] == editorial["status"]
+    source = next(
+        item for item in data["profiles"]
+        if item["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    )
+    assert automatic["status"] == source["status"]
     assert automatic["status"] == ("configured" if enabled else "needs_candidates")
-    assert [item["instance_id"] for item in automatic["candidates"]] == editorial[
+    assert [item["instance_id"] for item in automatic["candidates"]] == source[
         "candidate_instance_ids"
     ]
     with get_session(database_url) as session:
@@ -4762,11 +2949,13 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     )
     assert audio_profile["availability_state"] == "paused"
     with get_session(database_url) as session:
-        binding = session.get(RoutingBinding, "wp-ai.editorial")
+        binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
         expected_candidates = list(binding.candidate_instance_ids) if binding else []
     assert data["read_only_profiles"][0]["profile_id"] == "text.ai"
     assert data["read_only_profiles"][0]["selection_mode"] == "automatic"
-    assert data["read_only_profiles"][0]["source_profile_id"] == "wp-ai.editorial"
+    assert (
+        data["read_only_profiles"][0]["source_profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    )
     assert data["read_only_profiles"][0]["status"] == "configured"
     assert [
         candidate["instance_id"] for candidate in data["read_only_profiles"][0]["candidates"]
@@ -4798,16 +2987,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert "candidates" not in short_text
     assert "selection_policy" not in short_text
     assert short_text["note"] == ""
-    assert short_text["tasks"] == [
-        "content_translation",
-        "text_generation",
-        "excerpt_generation",
-        "image_prompt_generation",
-        "meta_description",
-        "slug_generation",
-        "title_generation",
-        "audio_summary_script",
-    ]
+    assert short_text["tasks"] == ["text_generation"]
     assert short_text["routing_intent"] == "content.short_text"
     alt_text_vision = next(
         profile for profile in data["profiles"] if profile["profile_id"] == VISION_AI_PROFILE_ID
@@ -4815,7 +2995,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert alt_text_vision["execution_kind"] == "vision"
     assert alt_text_vision["routing_intent"] == "media.alt_text_vision"
     assert alt_text_vision["tasks"] == ["alt_text_suggest"]
-    assert alt_text_vision["candidate_instance_ids"] == ["openai-wp-ai-vision-test"]
+    assert alt_text_vision["candidate_instance_ids"] == short_text["candidate_instance_ids"]
     image_generation = next(
         profile
         for profile in data["profiles"]
@@ -4963,7 +3143,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         ).scalar_one()
         assert run.profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
         assert run.policy_json["timeout_ms"] == 12000
-        assert run.policy_json["max_retries"] == 1
+        assert run.policy_json["max_retries"] == 0
         assert run.policy_json["routing_intent"] == "content.short_text"
         assert run.policy_json["managed_surface"] == "hosted_runtime_profiles"
         assert run.policy_json["platform_kind"] == "wordpress"
@@ -5134,6 +3314,175 @@ def test_capability_probe_records_metadata_only_audit_event(tmp_path: Path) -> N
             "error_code": "",
             "provider_payload_retained": False,
         }
+
+
+def test_text_model_probe_records_composite_evidence_without_changing_bindings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+    calls = []
+
+    def qualify(**kwargs: Any) -> CapabilityProbeResult:
+        calls.append(kwargs)
+        return CapabilityProbeResult(state="verified")
+
+    monkeypatch.setattr("app.api.routes.service.probe_text_model", qualify)
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, "wp-ai.short-text")
+        before = (binding.revision, list(binding.candidate_instance_ids))
+
+    for index in range(2):
+        response = client.post(
+            "/internal/service/admin/runtime-profiles/capability-probe",
+            headers=merge_json_headers(build_internal_headers(idempotency_key=f"text-model-{index}")),
+            json={"capability": "text", "instance_id": "openai-wp-ai-vision-test"},
+        )
+        assert response.status_code == 200
+        assert response.json()["data"]["state"] == "verified"
+        assert response.json()["data"]["cache_hit"] is bool(index)
+
+    assert len(calls) == 1
+    assert calls[0]["provider"] is provider
+    assert calls[0]["budget_guard"] is not None
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, "wp-ai.short-text")
+        assert (binding.revision, list(binding.candidate_instance_ids)) == before
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == "openai-wp-ai-vision-test",
+            CatalogCapabilityEvidence.capability == "text",
+        ))
+        assert evidence is not None
+        assert evidence.state == "verified"
+
+
+def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+    routing = RoutingService(database_url)
+    path = "/internal/service/admin/runtime-profiles"
+    primary = "openai-wp-ai-vision-test"
+    fallback = "openai-wp-ai-connector-test"
+
+    monkeypatch.setattr(
+        "app.api.routes.service.probe_text_model",
+        lambda **kwargs: CapabilityProbeResult(state="verified"),
+    )
+
+    def probe(instance_id: str, key: str) -> None:
+        response = client.post(
+            f"{path}/capability-probe",
+            headers=build_internal_headers(idempotency_key=key),
+            json={"capability": "text", "instance_id": instance_id},
+        )
+        assert response.status_code == 200
+
+    def patch(key: str, profile_id: str, ids: list[str], **extra: Any) -> httpx.Response:
+        return client.patch(
+            path,
+            headers=build_internal_headers(idempotency_key=key),
+            json={
+                "contract_version": "cloud-hosted-runtime-profiles.v1",
+                "platform_kind": "wordpress",
+                "connector_id": "wordpress_ai_connector",
+                "operation_contract_version": "wordpress_operation.v1",
+                "profiles": [{"profile_id": profile_id, "candidate_instance_ids": ids, **extra}],
+            },
+        )
+
+    source = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    ids = [primary, fallback]
+    image_before = routing.resolve(
+        profile_id=WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+        execution_kind="image_generation",
+    )
+    with get_session(database_url) as session:
+        vision_policy = session.get(RoutingProfile, VISION_AI_PROFILE_ID).default_policy_json
+        old_text = session.get(RoutingBinding, source)
+        old_text.selection_policy_json = {
+            **old_text.selection_policy_json, "share_text_candidates": False,
+        }
+        CatalogRepository(session).upsert_routing_binding(
+            profile_id=VISION_AI_PROFILE_ID,
+            candidate_instance_ids=[fallback],
+            selection_policy_json={},
+            revision="retired-consumer-fixture",
+        )
+        session.commit()
+    for index, instance_id in enumerate(ids):
+        invalid = patch(f"unverified-slot-{index}", source, ids)
+        assert invalid.status_code == 400
+        assert f"verified text evidence for instance {instance_id}" in invalid.json()["message"]
+        probe(instance_id, f"text-model-probe-{index}")
+
+    assert patch("retired-mode", source, ids, share_text_candidates=False).status_code == 422
+    saved = patch("text-model-chain-save", source, ids)
+    assert saved.status_code == 200, saved.text
+    assert not provider.requests
+
+    for profile_id, execution_kind in (
+        (WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, "text"),
+        ("wp-ai.editorial", "text"),
+        ("wp-ai.classification", "text"),
+        ("text.ai", "text"),
+        (VISION_AI_PROFILE_ID, "vision"),
+    ):
+        resolution = routing.resolve(profile_id=profile_id, execution_kind=execution_kind)
+        assert resolution.configured_candidate_ids == tuple(ids)
+        assert [item.instance_id for item in resolution.candidates] == ids
+
+    projection = client.get(path, headers=build_internal_headers()).json()["data"]
+    profiles = {profile["profile_id"]: profile for profile in projection["profiles"]}
+    assert "share_text_candidates" not in profiles[source]
+    assert "candidate_source_profile_id" not in profiles[VISION_AI_PROFILE_ID]
+    assert profiles[VISION_AI_PROFILE_ID]["candidate_instance_ids"] == ids
+
+    for consumer in ("wp-ai.editorial", "wp-ai.classification", VISION_AI_PROFILE_ID):
+        rejection = patch(f"reject-chain-{consumer}", consumer, [primary])
+        assert rejection.status_code == 400
+        assert "canonical text model chain" in rejection.json()["message"]
+    with get_session(database_url) as session:
+        rewritten = session.get(RoutingBinding, source)
+        assert "share_text_candidates" not in rewritten.selection_policy_json
+
+    CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
+    vision = routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
+    assert vision.configured_candidate_ids == tuple(ids)
+    assert vision.default_policy == vision_policy
+    assert routing.resolve(
+        profile_id=WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+        execution_kind="image_generation",
+    ).configured_candidate_ids == image_before.configured_candidate_ids
+
+    with get_session(database_url) as session:
+        evidence = session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == primary,
+            CatalogCapabilityEvidence.capability == "text",
+        ))
+        assert evidence is not None
+        evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
+        session.commit()
+    assert patch("stale-primary", source, ids).status_code == 400
+    for profile_id in TEXT_MODEL_PROFILE_IDS:
+        kind = "vision" if profile_id == VISION_AI_PROFILE_ID else "text"
+        resolution = routing.resolve(profile_id=profile_id, execution_kind=kind)
+        assert resolution.selected_candidate.instance_id == fallback
+    assert patch("replace-text-chain", source, [fallback]).status_code == 200
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "openai")
+        assert connection is not None
+        connection.base_url = "https://changed.example.test/v1"
+        session.commit()
+    for profile_id in TEXT_MODEL_PROFILE_IDS:
+        kind = "vision" if profile_id == VISION_AI_PROFILE_ID else "text"
+        with pytest.raises(RoutingNoCandidatesError):
+            routing.resolve(profile_id=profile_id, execution_kind=kind)
+    projection = client.get(path, headers=build_internal_headers()).json()["data"]
+    text = next(item for item in projection["profiles"] if item["profile_id"] == source)
+    assert text["candidate_instance_ids"] == []
+    assert text["configured_candidate_instance_ids"] == [fallback]
+    assert projection["read_only_profiles"][0]["candidates"] == []
+    assert not provider.requests
 
 
 @pytest.mark.parametrize("error_code", ["provider.invalid_request", None])
@@ -5369,7 +3718,9 @@ def test_capability_probe_refreshes_expired_evidence(tmp_path: Path) -> None:
     assert len(provider.requests) == 1
 
 
-def test_aliased_connection_probe_and_runtime_share_route_identity(tmp_path: Path) -> None:
+def test_aliased_connection_probe_and_runtime_share_route_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     database_url, client, provider = _build_client(tmp_path)
     with get_session(database_url) as session:
         connection = session.get(ProviderConnection, "openai")
@@ -5377,6 +3728,13 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(tmp_path: Pat
         connection.connection_id = "openai_local"
         session.commit()
 
+    calls = []
+
+    def qualify(**kwargs: Any) -> CapabilityProbeResult:
+        calls.append(kwargs["instance_id"])
+        return CapabilityProbeResult(state="verified")
+
+    monkeypatch.setattr("app.api.routes.service.probe_text_model", qualify)
     routing = RoutingService(database_url)
     with pytest.raises(RoutingNoCandidatesError):
         routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
@@ -5385,29 +3743,32 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(tmp_path: Pat
         response = client.post(
             "/internal/service/admin/runtime-profiles/capability-probe",
             headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
-            json={"capability": "vision", "instance_id": "openai-wp-ai-vision-test"},
+            json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
         )
         assert response.status_code == 200
         return response.json()["data"]
 
     first = probe("aliased-vision-first")
     assert first["cache_hit"] is False
-    assert len(provider.requests) == 1
+    assert len(calls) == 1
     assert routing.resolve(
         profile_id=VISION_AI_PROFILE_ID, execution_kind="vision"
-    ).selected_candidate.instance_id == "openai-wp-ai-vision-test"
+    ).selected_candidate.instance_id == "openai-wp-ai-connector-test"
     assert probe("aliased-vision-cached")["cache_hit"] is True
-    assert len(provider.requests) == 1
+    assert len(calls) == 1
 
     projection = client.get(
         "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
-        item for item in projection["available_instances"]["vision"]
-        if item["instance_id"] == "openai-wp-ai-vision-test"
+        item for item in projection["available_instances"]["text"]
+        if item["instance_id"] == "openai-wp-ai-connector-test"
     )
-    assert instance["vision_evidence"]["state"] == "verified"
-    profile = next(p for p in projection["profiles"] if p["profile_id"] == VISION_AI_PROFILE_ID)
+    assert instance["capability_evidence"].get("text")["state"] == "verified"
+    profile = next(
+        p for p in projection["profiles"]
+        if p["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    )
     payload = _runtime_profile_replacement_from_projection([profile])
     response = client.patch(
         "/internal/service/admin/runtime-profiles",
@@ -5433,14 +3794,14 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(tmp_path: Pat
         "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
-        item for item in changed["available_instances"]["vision"]
-        if item["instance_id"] == "openai-wp-ai-vision-test"
+        item for item in changed["available_instances"]["text"]
+        if item["instance_id"] == "openai-wp-ai-connector-test"
     )
-    assert instance["vision_evidence"] is None
+    assert instance["capability_evidence"].get("text") is None
     refreshed = probe("aliased-vision-new-route")
     assert refreshed["cache_hit"] is False
     assert refreshed["route_fingerprint"] != first["route_fingerprint"]
-    assert len(provider.requests) == 2
+    assert len(calls) == 2
     assert routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision").candidates
 
 
@@ -5842,9 +4203,7 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
     assert (
         profiles_by_id[WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID]["candidate_instance_ids"] == []
     )
-    assert profiles_by_id[VISION_AI_PROFILE_ID]["candidate_instance_ids"] == [
-        "openai-wp-ai-vision-test"
-    ]
+    assert profiles_by_id[VISION_AI_PROFILE_ID]["candidate_instance_ids"] == []
     assert profiles_by_id[WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID][
         "candidate_instance_ids"
     ] == ["openai-wp-ai-image-test"]
@@ -5912,7 +4271,7 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
 @pytest.mark.parametrize("block_reason", [
     "unhealthy", "not_in_runtime_catalog", "not_enabled_for_execution", "incompatible_use",
 ])
-def test_admin_runtime_profiles_keeps_blocked_text_slot_on_patch(
+def test_admin_runtime_profiles_displays_but_rejects_resaving_blocked_text_slot(
     tmp_path: Path, block_reason: str,
 ) -> None:
     database_url, client, _ = _build_client(tmp_path)
@@ -5980,11 +4339,7 @@ def test_admin_runtime_profiles_keeps_blocked_text_slot_on_patch(
         )
 
     response = patch([primary_id, fallback_id], "retain-blocked-slot")
-    assert response.status_code == 200, response.json()
-    updated = read_profile(response.json()["data"])
-    assert updated["note"] == "Changed note only"
-    assert updated["configured_candidate_instance_ids"] == [primary_id, fallback_id]
-    assert updated["candidate_instance_ids"] == [fallback_id]
+    assert response.status_code == 400, response.json()
     invalid = patch([fallback_id, primary_id], "move-blocked-slot")
     assert invalid.status_code == 400
     assert read_profile(client.get(url, headers=build_internal_headers()).json()["data"])[
@@ -6116,84 +4471,6 @@ def test_admin_runtime_profiles_requires_enabled_provider_model(
     assert "may only use models enabled for provider openai" in payload["message"]
 
 
-def test_wordpress_ai_connector_accepts_additive_ability_contract_metadata(
-    tmp_path: Path,
-) -> None:
-    database_url, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "title_generation",
-            "request": {
-                "source_text": "Generate a title.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_id": "ai/title-generation",
-                    "contract_source": "wordpress_abilities_api",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value"],
-                    "output_schema": {"type": "string"},
-                    "schema_hash": (
-                        "sha256:ccda4ac42a77a063ad891cc4bd82f13679a78a7dd7661054125f60b051f22c6c"
-                    ),
-                    "risk_level": "read",
-                    "requires_approval": False,
-                    "verification_state": "mapping_current",
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-    response = _execute(client, payload, idempotency_key="wp-ai-contract-metadata")
-    assert response.status_code == 200, response.text
-    assert len(provider.requests) >= 1
-    with get_session(database_url) as session:
-        run = session.execute(select(RunRecord)).scalar_one()
-        assert run.policy_json["execution_contract"]["ability_contract"] == {
-            "ability_id": "ai/title-generation",
-            "contract_source": "wordpress_abilities_api",
-            "contract_version": "ai_task_contract.v1",
-            "schema_hash": (
-                "sha256:ccda4ac42a77a063ad891cc4bd82f13679a78a7dd7661054125f60b051f22c6c"
-            ),
-            "verification_state": "mapping_current",
-        }
-
-
-def test_wordpress_ai_connector_rejects_invalid_contract_source_before_provider(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
-        {
-            "task": "title_generation",
-            "request": {
-                "source_text": "Generate a title.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_id": "ai/title-generation",
-                    "contract_source": "cloud_registry",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value"],
-                    "output_schema": {"type": "string"},
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-    response = _execute(client, payload, idempotency_key="wp-ai-contract-source-invalid")
-    assert response.status_code == 400
-    assert response.json()["error_code"] == (
-        "wordpress_operation.ai_task_contract_identity_invalid"
-    )
-    assert provider.requests == []
-
-
 def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: Path) -> None:
     database_url, client, _ = _build_client(tmp_path)
     with get_session(database_url) as session:
@@ -6245,142 +4522,7 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
     )
 
 
-@pytest.mark.parametrize(
-    ("property_constraints", "title", "accepted"),
-    [
-        ({"enum": ["Hosted runtime guide"]}, "Hosted runtime guide", True),
-        ({"enum": ["Another valid title"]}, "Hosted runtime guide", False),
-        ({"minLength": 20, "maxLength": 20}, "Hosted runtime guide", True),
-        ({"minLength": 21}, "Hosted runtime guide", False),
-        ({"minLength": 22}, " Hosted runtime guide ", False),
-        ({"minLength": 23}, "**Hosted runtime guide**", False),
-        ({"maxLength": 19}, "Hosted runtime guide", False),
-        ({"enum": ["**Hosted runtime guide**"]}, "**Hosted runtime guide**", False),
-        ({"minLength": 0}, "**", False),
-    ],
-)
-def test_title_ability_property_constraints_gate_final_connector_result(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    property_constraints: dict[str, Any],
-    title: str,
-    accepted: bool,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    original_execute = provider.execute
-
-    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        result = original_execute(request)
-        result.output["output_text"] = json.dumps({"title": title})
-        return result
-
-    monkeypatch.setattr(provider, "execute", execute)
-    schema = {
-        "type": "object",
-        "properties": {"title": {"type": "string", **property_constraints}},
-    }
-    payload = _payload(
-        {
-            "request": {
-                "source_text": "This article explains hosted runtime validation.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/title-generation",
-                    "task": "title_generation",
-                    "task_family": "generation",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["single_value", "source_grounded"],
-                    "output_schema": schema,
-                    "write_posture": "suggestion_only",
-                },
-            }
-        }
-    )
-    response = _execute(client, payload, idempotency_key="title-property-contract")
-    assert response.status_code == 200
-    data = response.json()
-    if accepted:
-        assert data["data"]["result"]["output"]["output_text"] == title
-        assert len(provider.requests) == 1
-    else:
-        assert data["status"] == "error"
-        assert data["error_code"] == "provider.output_quality_rejected"
-        assert len(provider.requests) == 4
-    assert provider.requests[0].input_payload["metadata"]["ability_output_schema"] == schema
-
-
-@pytest.mark.parametrize(
-    ("score_json", "accepted"),
-    [
-        ("-1", False),
-        ("0", True),
-        ("1", True),
-        ("2", False),
-        ("NaN", False),
-        ("Infinity", False),
-        ("-Infinity", False),
-        ("1e999", False),
-    ],
-)
-def test_comment_analysis_numeric_bounds_gate_final_connector_result(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    score_json: str,
-    accepted: bool,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    original_execute = provider.execute
-
-    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        result = original_execute(request)
-        result.output["output_text"] = (
-            '{"toxicity_score":' + score_json + ',"sentiment":"positive"}'
-        )
-        return result
-
-    monkeypatch.setattr(provider, "execute", execute)
-    payload = _payload(
-        {
-            "task": "comment_moderation",
-            "request": {
-                "prompt": "Please analyze this friendly comment.",
-                "task_contract": {
-                    "contract_version": "ai_task_contract.v1",
-                    "ability_name": "ai/comment-analysis",
-                    "task": "comment_moderation",
-                    "task_family": "classification",
-                    "context_requirements": ["current_content"],
-                    "constraints": ["json_object"],
-                    "output_schema": {
-                        "type": "object",
-                        "properties": {
-                            "toxicity_score": {"type": "number", "minimum": 0, "maximum": 1},
-                            "sentiment": {
-                                "type": "string",
-                                "enum": ["positive", "neutral", "negative"],
-                            },
-                        },
-                        "required": ["toxicity_score", "sentiment"],
-                        "additionalProperties": False,
-                    },
-                    "write_posture": "suggestion_only",
-                },
-            },
-        }
-    )
-    response = _execute(client, payload, idempotency_key="comment-numeric-contract")
-    assert response.status_code == 200
-    data = response.json()
-    if accepted:
-        output = json.loads(data["data"]["result"]["output"]["output_text"])
-        assert output["toxicity_score"] == int(score_json)
-        assert len(provider.requests) == 1
-    else:
-        assert data["status"] == "error"
-        assert data["error_code"] == "provider.output_quality_rejected"
-
-
-def test_admin_text_usage_accepts_image_input_text_model_without_vision_probe(
+def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_vision_probe(
     tmp_path: Path,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
@@ -6392,9 +4534,11 @@ def test_admin_text_usage_accepts_image_input_text_model_without_vision_probe(
         item for item in profiles if item["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     )
     short_text["candidate_instance_ids"] = ["openai-wp-ai-vision-test"]
-    # Text usage must not require, manufacture, or consume image-input evidence.
+    # The composite text evidence replaces separate vision evidence for this chain.
     with get_session(database_url) as session:
-        for evidence in session.scalars(select(CatalogCapabilityEvidence)):
+        for evidence in session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "vision"
+        )):
             session.delete(evidence)
         session.commit()
     response = client.patch(
@@ -6415,7 +4559,9 @@ def test_admin_text_usage_accepts_image_input_text_model_without_vision_probe(
     ] == ["openai-wp-ai-vision-test"]
     assert provider.requests == []
     with get_session(database_url) as session:
-        assert session.scalars(select(CatalogCapabilityEvidence)).all() == []
+        assert session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "vision"
+        )).all() == []
 
 
 def _grounded_payload():
@@ -6553,7 +4699,6 @@ def test_grounded_contract_cannot_downgrade_to_optional_style(tmp_path, mutation
     assert not provider.requests
 
 
-
 def test_grounded_queued_failure_has_same_evidence_semantics(tmp_path, monkeypatch):
     database_url, client, provider = _build_client(tmp_path)
     payload = _grounded_payload()
@@ -6576,43 +4721,6 @@ def test_grounded_queued_failure_has_same_evidence_semantics(tmp_path, monkeypat
     assert not provider.requests
     with get_session(database_url) as session:
         assert session.get(RunRecord, data["run_id"]).error_code == "grounded_answer.no_evidence"
-
-
-@pytest.mark.parametrize(
-    ("text", "finish_reason", "error_code"),
-    [
-        ("A completed first sentence. The essential limitation is", "length",
-         "provider.output_incomplete"),
-        ("A" * 2001, "stop", "provider.output_too_large"),
-    ],
-)
-def test_summary_failure_returns_no_partial_success_or_automatic_retry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-    text: str, finish_reason: str, error_code: str,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-
-    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        provider.requests.append(request)
-        return ProviderExecutionResult(
-            output={"output_text": text}, latency_ms=1, tokens_in=10,
-            tokens_out=160, cost=0, finish_reason=finish_reason,
-        )
-
-    monkeypatch.setattr(provider, "execute", execute)
-    response = _execute(
-        client,
-        _payload({"task": "content_summary", "request": {
-            "source_text": "Connection checks do not prove every task can run.",
-        }}),
-        idempotency_key="summary-completion-rejection",
-    )
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "failed"
-    assert data["result"] == {}
-    assert data["error_code"] == error_code
-    assert len(provider.requests) == 1
 
 
 def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
@@ -6812,7 +4920,7 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
     saved = (now - timedelta(days=1)).replace(microsecond=0)
     fallback_started_at = saved if same_second else now - timedelta(hours=2)
     with get_session(database_url) as session:
-        for profile_id in (short, editorial):
+        for profile_id in (short,):
             binding = session.get(RoutingBinding, profile_id)
             assert binding is not None
             binding.updated_at = saved
