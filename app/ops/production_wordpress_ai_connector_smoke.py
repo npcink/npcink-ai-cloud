@@ -133,13 +133,11 @@ def build_title_execute_payload(
             "suggestion_only": True,
             "operation_contract": {
                 "contract_version": "wordpress_operation.v1",
-                "task": "title_generation",
+                "task": "text_generation",
                 "request": {
-                    "source_text": (
-                        "<content>Production Cloud runtime verification confirms that "
-                        "WordPress title suggestions use the managed hosted route and "
-                        "remain reviewable without a Cloud-side WordPress write.</content>"
-                    ),
+                    "source_text": "Reply with the words WordPress connector smoke.",
+                    "system_instruction": "Return a short plain-text response only.",
+                    "output_mime_type": "text/plain",
                 },
             },
         },
@@ -356,7 +354,7 @@ def _build_title_execute_check(result: dict[str, object]) -> dict[str, object]:
         and result_payload.get("contract_version") == "cloud_connector_result.v1"
         and result_payload.get("suggestion_only") is True
         and operation.get("contract_version") == "wordpress_operation.v1"
-        and operation.get("task") == "title_generation"
+        and operation.get("task") == "text_generation"
         and bool(_text(output.get("output_text")))
     )
     return {

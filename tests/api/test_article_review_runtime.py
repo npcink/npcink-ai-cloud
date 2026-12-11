@@ -17,7 +17,12 @@ from app.core.models import ProviderCallRecord, RunRecord, UsageMeterEvent
 from app.domain.article_review.contract import ABILITY, PROFILE, REQUEST_CONTRACT
 from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 from tests.api.test_runtime_execute import _build_client
-from tests.conftest import build_auth_headers, merge_json_headers
+from tests.conftest import (
+    build_auth_headers,
+    merge_json_headers,
+    seed_openai_model_allowlist,
+    seed_verified_text_model_evidence,
+)
 from tests.domain.test_article_review_contract import finding, snapshot
 from tests.domain.test_article_review_extended import extended_snapshot, logic_finding, model_report
 
@@ -94,6 +99,8 @@ def test_signed_review_returns_verified_hints_without_durable_text(
             }
     provider = ReviewProvider("provider_error" if mode == "provider_error" else json.dumps(output))
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    seed_openai_model_allowlist(database_url)
+    seed_verified_text_model_evidence(database_url)
     body = json.dumps(payload).encode()
     path = "/v1/runtime/execute"
     response = client.post(

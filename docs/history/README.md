@@ -36,6 +36,9 @@ boundaries, engineering standards, runbooks, and plans in the `docs/` root.
 - [Engineering development evidence](engineering/2026/) - dated
   engineering retrospectives, closeouts, and session syntheses migrated
   from the `docs/` root on 2026-09-22.
+  The latest WordPress AI unified text-routing gate is [recorded here](engineering/2026/wordpress-ai-unified-text-routing-gate-2026-12-11.md).
+  The M4 read-only Text route inspection and zero-cost local qualification are [recorded here](engineering/2026/wordpress-ai-text-route-qualification-m4-readonly-2026-12-11.md).
+  The minimal WordPress Ability text/vision/fallback loop closeout is [recorded here](engineering/2026/wordpress-ai-minimal-loop-closeout-2026-12-11.md).
 - [Trial and rehearsal evidence](trials/2026/) - dated external-trial,
   live-site, Nightly Inspection, and real-site rehearsal records from 2026.
 

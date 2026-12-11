@@ -26,8 +26,12 @@ from app.domain.catalog.service import CatalogService
 from app.domain.runtime import provider_execution
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
-from tests.conftest import seed_site_auth
+from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from tests.conftest import (
+    seed_provider_model_allowlist,
+    seed_site_auth,
+    seed_verified_text_model_evidence,
+)
 
 SITE_ID = "site_provider_characterization"
 
@@ -493,9 +497,17 @@ def test_site_qa_candidates_share_the_provider_time_budget(
         outcomes=[answer],
     )
     with runtime_harness(tmp_path, [primary, backup]) as harness:
+        for adapter in (primary, backup):
+            seed_provider_model_allowlist(
+                harness.database_url,
+                provider_id=adapter.provider_id,
+                kind="test_provider",
+                model_ids=[adapter.model_id],
+            )
+        seed_verified_text_model_evidence(harness.database_url)
         with get_session(harness.database_url) as session:
             CatalogRepository(session).upsert_routing_binding(
-                profile_id=WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+                profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
                 candidate_instance_ids=[primary.instance_id, backup.instance_id],
                 selection_policy_json={"mode": "ordered"},
                 revision="site-qa-time-budget",

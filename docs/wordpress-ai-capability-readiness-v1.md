@@ -13,7 +13,7 @@ The snapshot has `contract_version=wordpress-ai-capabilities-v1`, UTC
 Each entry contains `state`, `reason_code`, `configuration_state`, and
 `entitlement_state`.
 
-- `configured`: every required hosted route resolves to eligible models and
+- `configured`: the capability's hosted route resolves to eligible models and
   the normalized site entitlement permits the connector's internal-data request.
 - `unavailable`: configuration or entitlement evidence identifies a blocker.
 - `unknown`: current evidence is insufficient, including an expired trial or
@@ -22,8 +22,12 @@ Each entry contains `state`, `reason_code`, `configuration_state`, and
   the existing runtime renews that period on execution. Hiding their models
   would prevent the request that performs the renewal.
 
-Text covers all three existing text scene profiles. Image and vision reuse
-their existing routing profiles and current capability probe evidence.
+Text and vision use the same Text model candidates from `wp-ai.short-text`.
+Vision keeps its distinct `vision.ai` execution contract, and specialty
+consumers keep their task-level checks without separate candidate settings.
+Each eligible text candidate needs current route-bound evidence covering plain
+text, structured JSON and image-to-text understanding. Image generation follows
+its independent `wp-ai.image-generation` chain and does not advertise editing.
 No new ability, workflow, model, prompt, or routing registry is introduced.
 The API exposes no upstream credentials, internal instance IDs, or probe payloads.
 

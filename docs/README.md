@@ -19,6 +19,7 @@ product work or override the current Phase 1 expansion freeze.
 | 现在要做什么 | 从这里开始 |
 | --- | --- |
 | 回查模型为什么不可选、如何处理，以及真实标题试跑验证了什么 | [模型供应商与运行配置收尾 — 2026-12-05](history/engineering/2026/runtime-profile-visibility-closeout-2026-12-05.md)：状态和证据分层、SQLite 回归、常用模型未验范围 |
+| 记录 WordPress AI 统一文本模型的资格验证、保存门槛和隔离实跑 | [WordPress AI shared-model qualification — 2026-12-10](history/engineering/2026/wordpress-ai-shared-model-qualification-2026-12-10.md)：文本主备统一、官方标题/别名/ALT 回执、图片编辑未完成门槛 |
 | 回查 12 月 3 日 Admin、模型接入、审计与 Portal 四批交付 | [四批交付收尾索引（2026-12-03）](history/engineering/2026/four-pr-closeout-2026-12-03.md)：合并与验收回执、延后项、接续条件及保留的历史分支 |
 | 收尾 12 月 7–8 日 Admin Quiet、Portal 幂等与 mypy 交付 | [Admin Quiet、Portal 幂等与 mypy 收尾记录（2026-12-09）](history/engineering/2026/admin-quiet-portal-mypy-closeout-2026-12-09.md)：PR/M4 证据、清理边界、暂缓项与可复用收尾规则 |
 | 评估 Python 3.15.2 生产镜像候选与安全收口 | [Python 3.15.2 Alpine 镜像候选 — 2026-11-23](history/engineering/2026/python-3-15-2-image-candidate-2026-11-23.md) — 精确 digest、候选改动、未完成构建/扫描与后续门禁；不代表合并、M4 accepted 或生产授权 |

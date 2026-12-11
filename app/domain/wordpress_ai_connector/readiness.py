@@ -5,18 +5,19 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
-    WP_AI_CONNECTOR_PROFILE_SPECS,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
 
 CONTRACT_VERSION = "wordpress-ai-capabilities-v1"
-CAPABILITY_KINDS = {
-    "text_generation": "text",
-    "image_generation": "image_generation",
-    "vision": "vision",
+CAPABILITY_ROUTES = {
+    "text_generation": ("text", WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID),
+    "image_generation": ("image_generation", WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID),
+    "vision": ("vision", VISION_AI_PROFILE_ID),
 }
 
 
@@ -79,35 +80,23 @@ def build_wordpress_ai_capabilities(
 ) -> dict[str, object]:
     checked_at = now or datetime.now(UTC)
     capabilities: dict[str, object] = {}
-    for capability, execution_kind in CAPABILITY_KINDS.items():
+    for capability, (execution_kind, profile_id) in CAPABILITY_ROUTES.items():
         entitlement, entitlement_reason = _entitlement_state(policy, execution_kind, checked_at)
         routing_state, routing_reason = "configured", "configured"
-        profiles = [
-            spec
-            for spec in WP_AI_CONNECTOR_PROFILE_SPECS
-            if spec.execution_kind == execution_kind
-            # Image editing is a separate task/profile that intentionally does
-            # not change the aggregate image-generation capability state while
-            # its Provider route is still unconfigured.
-            and not (
-                capability == "image_generation"
-                and spec.profile_id == WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID
-            )
-        ]
+        # Advertise the native capability's route, not all specialty profiles
+        # that happen to use the same execution kind.
         if not provider_ids:
             routing_state, routing_reason = "unavailable", "provider_unavailable"
         else:
-            for spec in profiles:
-                try:
-                    routing.resolve(profile_id=spec.profile_id, execution_kind=execution_kind)
-                except RoutingError as error:
-                    routing_state = "unavailable"
-                    routing_reason = {
-                        "routing.profile_not_found": "profile_not_configured",
-                        "routing.no_candidates": "no_eligible_model",
-                        "routing.execution_kind_mismatch": "profile_capability_mismatch",
-                    }.get(error.error_code, "routing_unavailable")
-                    break
+            try:
+                routing.resolve(profile_id=profile_id, execution_kind=execution_kind)
+            except RoutingError as error:
+                routing_state = "unavailable"
+                routing_reason = {
+                    "routing.profile_not_found": "profile_not_configured",
+                    "routing.no_candidates": "no_eligible_model",
+                    "routing.execution_kind_mismatch": "profile_capability_mismatch",
+                }.get(error.error_code, "routing_unavailable")
         state, reason = (
             (entitlement, entitlement_reason)
             if entitlement != "configured"

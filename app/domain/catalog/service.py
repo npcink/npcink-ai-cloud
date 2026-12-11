@@ -30,9 +30,11 @@ from app.domain.provider_connections.model_allowlist import (
 )
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
     wordpress_ai_profile_supports_endpoint,
 )
 
@@ -555,6 +557,7 @@ class CatalogService:
             ordered_tiers: list[str],
             *,
             exact_model_id: str | None = None,
+            include_vision_models: bool = False,
             required_provider_capability: str | None = None,
             eligible_instance_ids: set[str] | None = None,
         ) -> list[str]:
@@ -567,7 +570,7 @@ class CatalogService:
                 ):
                     continue
                 tags = set(instance.capability_tags)
-                if execution_kind not in tags:
+                if execution_kind not in tags and not (include_vision_models and "vision" in tags):
                     continue
                 if required_provider_capability and required_provider_capability not in (
                     provider_capabilities.get(instance.provider_id) or set()
@@ -631,6 +634,7 @@ class CatalogService:
             candidate_instance_ids = select_candidates(
                 execution_kind,
                 ordered_tiers,
+                include_vision_models=profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
                 eligible_instance_ids=hosted_instance_ids if wp_ai_spec is not None else None,
                 exact_model_id=(
                     GROK_IMAGINE_IMAGE_MODEL_ID
@@ -706,7 +710,10 @@ class CatalogService:
                     execution_kind=execution_kind,
                     default_policy_json=default_policy_json,
                 )
-            if not preserve_hosted_admin_state and profile_id != TEXT_AI_PROFILE_ID:
+            if (
+                not preserve_hosted_admin_state
+                and profile_id not in TEXT_MODEL_CONSUMER_PROFILE_IDS
+            ):
                 repository.upsert_routing_binding(
                     profile_id=profile_id,
                     candidate_instance_ids=candidate_instance_ids,

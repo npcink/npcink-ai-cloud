@@ -36,8 +36,9 @@ function routeForPage(path) {
 }
 
 const actualRoutes = listPageFiles(adminRoot).map(routeForPage).sort();
-assert.equal(actualRoutes.length, 28, 'admin route inventory must be reviewed when its size changes');
+assert.equal(actualRoutes.length, 29, 'admin route inventory must be reviewed when its size changes');
 assert.ok(actualRoutes.includes('/admin/customer-notifications'), 'the reviewed manual service-notice route must remain inventoried');
+assert.ok(actualRoutes.includes('/admin/cli-tokens'), 'the reviewed read-only CLI token route must remain inventoried');
 
 for (const route of actualRoutes) {
   assert.ok(

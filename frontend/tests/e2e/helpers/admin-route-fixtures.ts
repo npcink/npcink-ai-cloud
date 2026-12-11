@@ -5,6 +5,16 @@ import { buildAdminApiEnvelope } from './admin-operator-fixture';
 export async function installRouteAcceptanceMocks(page: Page, routePattern: string) {
   // Route-owned fixtures use the current default window and projection contract.
   // Missing endpoints still fail through installAdminMocks' strict fallback.
+  if (routePattern === '/admin/cli-tokens') {
+    await page.route('**/api/admin/cli-tokens', async (route) => {
+      if (route.request().method() !== 'GET') {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ json: buildAdminApiEnvelope({ tokens: [] }) });
+    });
+  }
+
   if (routePattern === '/admin/credit-packs') {
     await page.route('**/api/admin/credit-packs', async (route) => {
       if (route.request().method() !== 'GET') {

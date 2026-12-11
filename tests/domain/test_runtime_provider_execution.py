@@ -995,7 +995,7 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
                 "input": "original",
                 "metadata": {
                     "source_surface": "wordpress_ai_connector",
-                    "task": "content_rewrite",
+                    "task": "text_generation",
                 },
             },
         )

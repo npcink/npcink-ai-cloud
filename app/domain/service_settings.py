@@ -245,7 +245,7 @@ class ServiceSettingsAdminService:
             except RoutingError as error:
                 raise ServiceSettingsAdminError(
                     "service_settings.media_recognition_profile_unavailable",
-                    "the vision understanding runtime profile has no verified candidate",
+                    "the text model has no verified image-input candidate",
                     status_code=409,
                 ) from error
         if not window_start or not window_end or window_start == window_end:

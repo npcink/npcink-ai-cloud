@@ -31,6 +31,12 @@ Addon defaults to standard text and removes its native per-feature branch and
 temporary flag. Receipt recovery is generalized, not removed. Use matching
 Cloud and Addon builds; do not retry an uncertain dispatch through legacy.
 Specialty pauses, Editorial Notes, Toolbox and artifact-backed Vision remain.
+The development-only compatibility phase ends with the paired retirement:
+remove dispatch for legacy native text task IDs, including projected forms, and
+remove optional writing-style lookup and its evaluator. This is a scoped
+exception to the normal transition window, not a new version gate. Keep the
+explicit registered Ability path used by Toolbox factual answers and its
+required evidence validation.
 Cloud's default model configuration is text and image generation, each with one
 primary and one optional fallback. See the
 [retirement record](../wordpress-ai-standard-text-connector-contract-v1.md#retirement-record).

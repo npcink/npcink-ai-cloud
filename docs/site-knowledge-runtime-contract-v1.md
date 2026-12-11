@@ -749,6 +749,11 @@ publishing, and final user confirmation.
 
 ## WordPress AI Generation Reference
 
+Historical only: the [native text retirement](wordpress-ai-standard-text-connector-contract-v1.md#retirement-record)
+removes this optional style-context path. Do not send these modes on current
+source. Public-content delivery and required `site_factual_evidence` for
+explicitly registered factual tasks remain supported.
+
 The existing `npcink-cloud/wp-ai-connector` runtime may optionally use Site
 Knowledge as hidden context for title and summary tasks. The local Cloud Addon
 owns this product eligibility and must explicitly send the task-bound mode:

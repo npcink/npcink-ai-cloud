@@ -81,9 +81,11 @@ from app.domain.web_search.service import (
 from tests.conftest import (
     build_auth_headers,
     merge_json_headers,
+    seed_openai_model_allowlist,
     seed_provider_model_allowlist,
     seed_site_auth,
     seed_verified_capability_evidence_for_catalog,
+    seed_verified_text_model_evidence,
 )
 
 
@@ -1098,6 +1100,8 @@ def test_execute_route_defaults_text_requests_to_free_gpt55(tmp_path: Path) -> N
 def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     provider = RecordingProviderAdapter()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    seed_openai_model_allowlist(database_url)
+    seed_verified_text_model_evidence(database_url)
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/content-support",
