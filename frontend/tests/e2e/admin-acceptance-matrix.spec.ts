@@ -70,6 +70,7 @@ async function expectDesktopRouteBaseline(page: Page, route: RouteAcceptance) {
     '/admin/external-services': '/admin/ai-resources',
     '/admin/vector-settings': '/admin/ai-resources',
     '/admin/site-compliance': '/admin/service-settings',
+    '/admin/cli-tokens': '/admin/service-settings',
     '/admin/plugin-observability': '/admin/usage-statistics',
     '/admin/media-observability': '/admin/usage-statistics',
     '/admin/vector-observability': '/admin/usage-statistics',
