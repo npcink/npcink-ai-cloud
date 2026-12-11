@@ -350,6 +350,9 @@ priority. Neither document is reclassified or moved by this cleanup batch.
 - [WordPress–Cloud Integration Diagnostics Retrospective — 2026-08-13](history/engineering/2026/wordpress-cloud-integration-diagnostics-retrospective-2026-08-13.md) — dated synthesis of featured-image scene compatibility, Site Knowledge retrieval acceptance, QQ OAuth projection, site lifecycle, Portal proxy, and timeout diagnostics; not current deployment or production evidence
 - [Admin Information Architecture](cloud-admin-information-architecture-v2.md)
 - [Admin UI Standard](cloud-admin-ui-standard-v1.md)
+- [Admin CLI 迁移盘点清单（P0）](admin-cli-migration-inventory-2026-12-10.md) — 27 个页面三类划分、51 条只读命令映射、脱敏与两阶段确认证据；P1a/P1b 已按此交付
+- [Admin CLI 化执行会话提示词手册（P1a–P3）](admin-cli-execution-prompts-2026-12-11.md) — 各阶段可粘贴提示词、G1–G4 门禁与 M4 预览要求；执行会话的唯一入口
+- [Admin CLI 化落实流程（可视化）](admin-cli-rollout-plan-2026-12-11.html) — 五阶段、闸门、三波下线与红线；单文件离线页
 - [Admin Diagnostics Density Tier Session Retrospective — 2026-09-22](history/admin/2026/records/admin-diagnostics-density-tier-retrospective-2026-09-22.md) — closed session record for the compact density tier rollout (PR #1012): decisions, lessons for future AI sessions, and the densification backlog
 - [Runtime Diagnostics, Navigation and Validation Retrospective — 2026-10-08](history/admin/2026/records/runtime-diagnostics-navigation-and-validation-retrospective-2026-10-08.md) — dated interface and navigation decisions, regression controls, evidence limits and the unresolved historical Portal read failure; current merge/M4 acceptance remains separate
 - [Provider Budget Settings Closeout Retrospective — 2026-10-11](history/admin/2026/records/provider-budget-settings-closeout-retrospective-2026-10-11.md) — PR #1092 delivery record with the reusable Linux-golden regeneration recipe (loopback-origin container render + footprint calibration), M4 host recovery over 蒲公英, and protected-merge mechanics for bot-reviewed PRs; the guard ships disabled
