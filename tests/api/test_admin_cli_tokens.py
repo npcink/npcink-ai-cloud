@@ -137,6 +137,48 @@ def test_readonly_token_can_call_whitelisted_get_and_is_audited(tmp_path: Path) 
         dispose_engine(database_url)
 
 
+def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path) -> None:
+    database_url, client = _build_admin_client(tmp_path)
+    try:
+        headers = _cli_headers(str(_issue_token(client)["token"]))
+        for path in (
+            "/admin/overview",
+            "/admin/runtime-telemetry",
+            "/admin/runtime-telemetry/runs",
+            "/audit-events",
+            "/audit-events/summary",
+        ):
+            response = client.get(f"/internal/service{path}", headers=headers)
+            assert response.status_code == 200, (path, response.text)
+
+        for path in (
+            "/admin/accounts",
+            "/admin/accounts/acc_1/credit-ledger",
+            "/admin/accounts/acc_1/payment-orders",
+            "/admin/support-requests/req_1/attachments/attachment_1",
+            "/admin/provider-connections",
+            "/advisor/ops-summary",
+            "/advisor/ops-summary-preview",
+        ):
+            response = client.get(f"/internal/service{path}", headers=headers)
+            assert response.status_code == 403, (path, response.text)
+            assert response.json()["error_code"] == "auth.admin_cli_token_route_forbidden"
+
+        response = client.get(
+            "/internal/service/audit-events?include_payload=true",
+            headers=headers,
+        )
+        assert response.status_code == 403
+        assert response.json()["error_code"] == "auth.admin_cli_token_audit_payload_forbidden"
+        legacy = client.get(
+            "/internal/service/audit-events?include_payload=true",
+            headers=build_internal_headers(),
+        )
+        assert legacy.status_code == 200, legacy.text
+    finally:
+        dispose_engine(database_url)
+
+
 def test_readonly_token_is_rejected_on_every_write_method(tmp_path: Path) -> None:
     database_url, client = _build_admin_client(tmp_path)
     try:

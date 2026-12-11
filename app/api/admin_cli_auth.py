@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import hashlib
-import re
 import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Final
@@ -51,71 +50,15 @@ ADMIN_CLI_AUDIT_SCOPE_KIND: Final = "admin_cli_token"
 ADMIN_CLI_SERVICE_PATH_PREFIX: Final = "/internal/service"
 ADMIN_CLI_LABEL_MAX_LENGTH: Final = 64
 
-# 显式只读白名单：仅 GET，且不含任何 operations/parameter-operations 确认回执。
-_ADMIN_CLI_READONLY_PATTERNS: Final[tuple[re.Pattern[str], ...]] = tuple(
-    re.compile(pattern)
-    for pattern in (
-        # 总览与诊断域
-        r"^/admin/overview$",
-        r"^/admin/runtime-telemetry$",
-        r"^/admin/runtime-telemetry/runs$",
-        r"^/admin/editor-assist-quality$",
-        r"^/admin/plugin-observability$",
-        r"^/admin/plugin-observability/history$",
-        r"^/admin/media-observability$",
-        r"^/admin/vector-observability$",
-        r"^/admin/agent-feedback$",
-        r"^/admin/agent-workflow-metadata$",
-        r"^/audit-events$",
-        r"^/audit-events/summary$",
-        # 客户、访问主体、站点与工单域
-        r"^/admin/accounts$",
-        r"^/admin/accounts/[^/]+$",
-        r"^/admin/accounts/[^/]+/quota-summary$",
-        r"^/admin/accounts/[^/]+/credit-ledger$",
-        r"^/admin/accounts/[^/]+/subscription$",
-        r"^/admin/accounts/[^/]+/payment-orders$",
-        r"^/admin/portal-users$",
-        r"^/admin/portal-users/[^/]+/audit$",
-        r"^/admin/sites$",
-        r"^/admin/sites/[^/]+$",
-        r"^/admin/support-requests$",
-        r"^/admin/support-requests/[^/]+$",
-        r"^/admin/support-requests/[^/]+/attachments/[^/]+$",
-        # 商业与目录域
-        r"^/admin/subscriptions$",
-        r"^/admin/subscriptions/[^/]+$",
-        r"^/admin/coverage-work-queue$",
-        r"^/admin/plans$",
-        r"^/admin/plans/[^/]+$",
-        r"^/admin/credit-packs$",
-        r"^/admin/economics/usage-by-family$",
-        r"^/admin/economics/revenue$",
-        # 云资源配置只读投影（秘钥已脱敏）
-        r"^/admin/ai-resources$",
-        r"^/admin/provider-connections$",
-        r"^/admin/provider-connections/[^/]+/delete-preflight$",
-        r"^/admin/model-references$",
-        r"^/admin/runtime-profiles$",
-        r"^/admin/runtime-profiles/capability-probes/summary$",
-        r"^/admin/site-knowledge-vector-profile$",
-        r"^/admin/service-settings$",
-        r"^/admin/site-compliance$",
-        # 后端-only 只读端点
-        r"^/advisor/runtime$",
-        r"^/advisor/commercial$",
-        r"^/advisor/routing$",
-        r"^/advisor/site-diagnostics$",
-        r"^/advisor/operations$",
-        r"^/advisor/ops-summary$",
-        r"^/advisor/ops-summary-preview$",
-        r"^/advisor/ops-summary-history$",
-        r"^/advisor/ops-summary-value$",
-        r"^/admin/audio-jobs/recent$",
-        r"^/admin/audio-jobs/[^/]+$",
-        r"^/admin/image-source-metrics$",
-    )
-)
+# First CLI slice: read existing diagnostics and audit metadata only. An HTTP
+# GET is not enough: advisor summary routes can dispatch a model when enabled.
+_ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset({
+    "/admin/overview",
+    "/admin/runtime-telemetry",
+    "/admin/runtime-telemetry/runs",
+    "/audit-events",
+    "/audit-events/summary",
+})
 
 
 class AdminCliCredentialAbsent:
@@ -161,9 +104,7 @@ def _resolve_service_path(path: str) -> str | None:
 
 def is_admin_cli_readonly_path(path: str) -> bool:
     service_path = _resolve_service_path(path)
-    if service_path is None:
-        return False
-    return any(pattern.fullmatch(service_path) for pattern in _ADMIN_CLI_READONLY_PATTERNS)
+    return service_path in _ADMIN_CLI_READONLY_PATHS
 
 
 def _error_response(
@@ -399,6 +340,17 @@ def authorize_admin_cli_readonly_request(
             status_code=403,
             error_code="auth.admin_cli_token_route_forbidden",
             message="route is not exposed to read-only CLI tokens",
+        )
+
+    if (
+        _resolve_service_path(request.url.path) == "/audit-events"
+        and "include_payload" in request.query_params
+    ):
+        return _error_response(
+            request,
+            status_code=403,
+            error_code="auth.admin_cli_token_audit_payload_forbidden",
+            message="CLI tokens can read audit metadata only; omit include_payload",
         )
 
     services = get_cloud_services(request)
