@@ -49,18 +49,21 @@ def _run(transport: RecordingTransport, argv: list[str]) -> int:
 
 def test_path_placeholders_and_alternate_paths_are_resolved() -> None:
     cases = (
-        (["accounts", "get", "acc_1"], "http://example.test/admin/accounts/acc_1"),
+        (
+            ["accounts", "get", "acc_1"],
+            "http://example.test/internal/service/admin/accounts/acc_1",
+        ),
         (
             ["advisor", "ops-summary", "--view", "history"],
-            "http://example.test/advisor/ops-summary-history",
+            "http://example.test/internal/service/advisor/ops-summary-history",
         ),
         (
             ["media", "audio-jobs", "--run-id", "run_1"],
-            "http://example.test/admin/audio-jobs/run_1",
+            "http://example.test/internal/service/admin/audio-jobs/run_1",
         ),
         (
             ["accounts", "list", "--param", "custom=1"],
-            "http://example.test/admin/accounts?custom=1",
+            "http://example.test/internal/service/admin/accounts?custom=1",
         ),
     )
     for argv, expected_url in cases:
@@ -92,5 +95,5 @@ def test_attachment_is_written_to_disk_and_not_printed(tmp_path: Path) -> None:
     assert target.read_bytes() == b"binary-payload"
     assert "binary-payload" not in output.getvalue()
     assert transport.calls[0][0] == (
-        "http://example.test/admin/support-requests/req_1/attachments/att_1"
+        "http://example.test/internal/service/admin/support-requests/req_1/attachments/att_1"
     )

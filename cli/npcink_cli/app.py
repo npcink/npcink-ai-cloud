@@ -18,6 +18,7 @@ from .output import Format, render
 from .specs import CommandSpec, path_placeholder_order, path_placeholders
 
 KeychainLookup = Callable[[str], str] | None
+SERVICE_PATH_PREFIX = "/internal/service"
 
 
 @dataclass(slots=True)
@@ -118,6 +119,7 @@ def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespac
     placeholders = path_placeholders(path)
     for name in placeholders:
         path = path.replace(f"{{{name}}}", str(getattr(args, name)))
+    path = f"{SERVICE_PATH_PREFIX}{path}"
     params = _query_params(spec, args, placeholders)
     if spec.binary:
         return _download(client, path, params, args)

@@ -55,7 +55,7 @@ def test_cli_talks_only_get_to_a_local_fake_server() -> None:
         assert exit_code == 0
         assert json.loads(output.getvalue())["source"] == "fake-server"
         assert _Handler.seen["method"] == "GET"
-        assert _Handler.seen["path"] == "/admin/overview"
+        assert _Handler.seen["path"] == "/internal/service/admin/overview"
         assert _Handler.seen["authorization"] == f"Bearer {TOKEN}"
     finally:
         server.shutdown()

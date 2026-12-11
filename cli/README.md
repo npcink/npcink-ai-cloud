@@ -15,10 +15,11 @@ The package has no third-party runtime dependencies.
 
 ## Configuration
 
-Set the API base URL explicitly:
+Set the API base URL explicitly. The CLI appends `/internal/service` to every
+command path, so point the base URL at the API root (not the Next.js frontend):
 
 ```bash
-export NPCINK_CLOUD_API_BASE_URL=http://127.0.0.1:18010
+export NPCINK_CLOUD_API_BASE_URL=http://127.0.0.1:8000
 # or pass --base-url on every command
 ```
 
