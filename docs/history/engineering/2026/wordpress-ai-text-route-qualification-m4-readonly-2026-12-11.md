@@ -92,9 +92,9 @@ paid OpenAI primary or fallback solely to manufacture composite evidence.
 The evidence supports only these bounded conclusions:
 
 - Cloud's composite qualification rule is behaving as intended;
-- one local multimodal model currently passes the probe;
-- a second local model may pass only after a separately reviewed adapter
-  option, which is not part of this qualification checkpoint;
+- both `qwen3-vl:2b-instruct` and `qwen3.5:9b` passed via the existing native
+  Cloud `ollama_chat` adapter; raw `qwen3.5:9b` without `think=false` is not the
+  Cloud route and does not imply a new adapter feature is needed;
 - the current M4 paid primary/fallback chain remains unqualified for the new
   composite rule;
 - no M4 deployment should be requested yet.
@@ -109,9 +109,82 @@ Before M4 candidate deployment, choose one of these explicit paths:
 
 1. obtain authorized composite evidence for the existing paid primary and
    fallback through a real acceptance budget; or
-2. explicitly select two free/local Text candidates and implement only the
-   minimal adapter option needed for their exact route, then qualify both in an
-   isolated Cloud fixture and validate WordPress official Abilities.
+2. explicitly select two free/local Text candidates and qualify both through
+   the existing native adapter and the actual Cloud binding API in an isolated
+   fixture. WordPress official Ability acceptance on shared M4 is a separate
+   step after approval. See the [follow-up](#follow-up-two-slot-qualification-on-merged-cloud).
 
 The project must not silently mix these paths or treat a direct Ollama probe as
 Cloud adapter, M4, or production acceptance.
+
+## Follow-up: two-slot qualification on merged Cloud
+
+Status on 2026-12-11: **isolated route qualification and save/readback passed**;
+shared M4 Cloud was not changed or accepted. Cloud source `eb468584` on
+`origin/master` contains the WordPress AI simplification (`#1496`, `840ca9eb`).
+No Addon, application code, or deployment configuration changed in this step.
+
+Use one temporary local SQLite database and the existing M4 Ollama listener
+through a temporary loopback-only SSH tunnel. No model pull, paid provider
+call, or shared Cloud database access is needed to repeat this check. Set a
+secretless `openai_compatible` connection with just the two explicit model IDs,
+`vision` model metadata (text and image-input support), and native
+`endpoint_variant=ollama_chat`. Keep the normal adapter's `think=false` and
+JSON schema mapping. Use the current Cloud admin API:
+
+1. Sync the connection catalog. Attempt to save `wp-ai.short-text` with both
+   candidates before qualification: the save must fail for an unverified slot.
+2. `POST /internal/service/admin/runtime-profiles/capability-probe` for each
+   instance with `capability=text`. Check non-cached `verified` evidence against
+   the exact connection identity, model, and endpoint variant. The first
+   probe must not edit the existing binding; an incomplete pair must still
+   be rejected on save.
+3. `PATCH /internal/service/admin/runtime-profiles` with both slots in order,
+   then `GET` it back. Do not save separate vision or editor-use model lists.
+   The saved Text route was set to `timeout_ms=60000`, `allow_fallback=true`;
+   probe timeout was `120000`. A first dry attempt that used the probe timeout
+   for the saved route was correctly rejected by the profile's 60-second cap.
+
+| Slot | Model | Composite probe | Elapsed for all four checks |
+| --- | --- | --- | --- |
+| Primary | `qwen3.5:9b` | HTTP 200, `verified`, not cached | 15.08 s |
+| Fallback | `qwen3-vl:2b-instruct` | HTTP 200, `verified`, not cached | 10.42 s |
+
+The four checks are plain text, structured JSON, and two distinct synthetic
+image-input cases. Both save and GET returned HTTP 200. Resolution preserved
+primary and fallback order for `wp-ai.short-text`, `wp-ai.editorial`,
+`wp-ai.classification`, `text.ai`, and `vision.ai`. The image-generation binding
+was unchanged in the fixture. No model response text, images, credentials, or
+private target addresses are retained in this record. This was not a load test
+or a new fallback failure-path test; both models share the same Ollama host.
+The temporary tunnel was closed after the check.
+
+### Shared M4 handoff (approval required)
+
+A read-only post-check still showed a healthy API (HTTP 200) running
+`acceptance_state=candidate`, `source_revision=9b56974df123`, the Admin CLI
+candidate, not the merged WordPress AI revision. The local `magick-ai.local`
+Addon mount still points at the older `screenshot.Qdjsz8` snapshot. Addon `#393`
+is merged as `2d2e913`; use matched source for the WordPress smoke instead of
+assuming the runtime is loading it. Restore the original mount after the smoke
+unless separately asked to keep the new one.
+
+- Confirm handoff of the current M4 candidate before replacing it. Record the
+  source, runtime fingerprints, and recoverable backup of existing bindings and
+  database. `pyproject.toml` and `uv.lock` differ across the observed revisions;
+  **do not assume source-only sync**. Use the documented M4 preview gates and
+  the deploy path only if the runtime fingerprints require it. Do not start a
+  second long-lived Cloud stack or deploy production.
+- During the approved window, use the live Cloud admin API to qualify only the
+  two selected native routes and save the Text binding; isolated evidence is
+  not transferable to the shared connection's route fingerprint. Do not run
+  the generic Ollama bootstrap to set this pair: it has a different default
+  model and also touches embedding configuration. Leave Kolors and Site
+  Knowledge unchanged. If the exact pair cannot become eligible or the smoke
+  fails, stop and restore the prior source/bindings rather than leaving an
+  unusable Text route.
+- Run one official WordPress title/ALT/image-preview sample each: title and ALT
+  use the Text group, image preview uses Kolors, and neither article changes
+  nor new media are saved. Do not fault-inject the shared provider or add an
+  image-editing or per-feature test matrix. Record the actual Cloud and Addon
+  revisions after this step; promotion and production remain separate states.
