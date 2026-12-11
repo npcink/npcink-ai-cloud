@@ -299,6 +299,13 @@
       "focusedSpecs": [
         "tests/e2e/admin-customer-notifications.spec.ts"
       ]
+    },
+    {
+      "routePattern": "/admin/cli-tokens",
+      "smokePath": "/admin/cli-tokens",
+      "pageModel": "configuration",
+      "evidenceTier": "route_smoke",
+      "focusedSpecs": []
     }
   ]
 }

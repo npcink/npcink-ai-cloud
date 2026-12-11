@@ -60,6 +60,9 @@ PORTAL_OAUTH_STATE_STATUS_EXPIRED = "expired"
 
 PRINCIPAL_STATUS_ACTIVE = "active"
 PRINCIPAL_STATUS_DISABLED = "disabled"
+ADMIN_API_TOKEN_SCOPE_READ_ONLY = "read_only"
+ADMIN_API_TOKEN_STATUS_ACTIVE = "active"
+ADMIN_API_TOKEN_STATUS_REVOKED = "revoked"
 PORTAL_IDEMPOTENCY_STATE_PROCESSING = "processing"
 PORTAL_IDEMPOTENCY_STATE_COMPLETED = "completed"
 ACCOUNT_USER_MEMBERSHIP_STATUS_ACTIVE = "active"
@@ -2574,3 +2577,42 @@ class CustomerNotificationDispatch(Base):
     recipients_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class AdminApiToken(Base):
+    """远程 CLI 只读凭证。
+
+    仅保存令牌哈希；明文只在签发响应中出现一次。首期 scope 固定为 read_only，
+    写端点必须拒绝该凭证，白名单在 app/api/admin_cli_auth.py 中显式登记。
+    """
+
+    __tablename__ = "admin_api_tokens"
+    __table_args__ = (
+        UniqueConstraint("token_hash", name="uq_admin_api_tokens_token_hash"),
+        Index("ix_admin_api_tokens_status_expires", "status", "expires_at"),
+        CheckConstraint("scope = 'read_only'", name="ck_admin_api_tokens_scope_read_only"),
+        CheckConstraint(
+            "status IN ('active', 'revoked')",
+            name="ck_admin_api_tokens_status",
+        ),
+    )
+
+    token_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(64), default="")
+    scope: Mapped[str] = mapped_column(
+        String(32), default=ADMIN_API_TOKEN_SCOPE_READ_ONLY
+    )
+    status: Mapped[str] = mapped_column(
+        String(16), default=ADMIN_API_TOKEN_STATUS_ACTIVE
+    )
+    created_by: Mapped[str] = mapped_column(String(191), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+    )
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoked_by: Mapped[str | None] = mapped_column(String(191))
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_used_ip: Mapped[str | None] = mapped_column(String(64))

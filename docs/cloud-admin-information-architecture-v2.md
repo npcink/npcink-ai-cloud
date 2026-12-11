@@ -304,6 +304,7 @@ consolidation.
 | `/admin/ai-advisor` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Current conclusion first; AI evaluation advanced |
 | `/admin/service-settings` | Configuration | `configuration` | Service settings (Service settings tab) | Keep; one active configuration group at a time |
 | `/admin/site-compliance` | Configuration | `configuration` | Service settings (Site compliance tab) | One versioned Cloud disclosure document with fact-derived defaults, save/validate, and explicit publication; never expose drafts or credentials |
+| `/admin/cli-tokens` | Configuration | `configuration` | Service settings (CLI tokens tab) | Issue, list, and revoke read-only remote CLI tokens; plaintext appears once and only hashes are stored |
 
 ## 7. State Model
 

@@ -269,7 +269,8 @@
     "/admin/site-compliance": "configuration",
     "/admin/usage-statistics": "diagnostic",
     "/admin/economics": "diagnostic",
-    "/admin/customer-notifications": "configuration"
+    "/admin/customer-notifications": "configuration",
+    "/admin/cli-tokens": "configuration"
   },
   "legacyRouteLocalDialogs": [],
   "legacyRouteLocalCredentials": []

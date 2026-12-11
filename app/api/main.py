@@ -14,6 +14,7 @@ from starlette.types import Receive, Scope, Send
 from app import __version__
 from app.api.envelope import build_envelope
 from app.api.portal_idempotency_middleware import PortalIdempotencyMiddleware
+from app.api.routes.admin_cli_auth import router as admin_cli_auth_router
 from app.api.routes.agent_feedback import router as agent_feedback_router
 from app.api.routes.auth import router as auth_router
 from app.api.routes.catalog import router as catalog_router
@@ -216,6 +217,7 @@ def create_app(
     app.include_router(portal_totp_router)
     app.include_router(portal_totp_setup_router)
     app.include_router(service_router)
+    app.include_router(admin_cli_auth_router)
     app.include_router(economics_admin_router, prefix="/internal/service")
     app.include_router(observability_router)
     app.include_router(customer_journey_router)
