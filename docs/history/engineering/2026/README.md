@@ -8,6 +8,7 @@ session syntheses, and stage summaries that do not belong to a more
 specific history collection. Migrated from the `docs/` root on
 2026-09-22 so dated evidence lives in the history namespace.
 
+- [PyMilvus / orjson 依赖审计修复（2026-12-11）](pymilvus-orjson-audit-remediation-2026-12-11.md)
 - [本地开发生图与 WordPress 闭环验证（2026-10-28）](development-image-wordpress-loop-2026-10-28.md)
 - [M4 视觉 ALT 接入修正（2026-10-29）](m4-vision-alt-verification-2026-10-29.md)
 - [A01–E01五会话综合对账、开发经验与接续建议（2026-10-30）](five-chat-synthesis-and-next-stage-2026-10-30.md)
