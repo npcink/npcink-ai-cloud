@@ -137,7 +137,7 @@ def test_readonly_token_can_call_whitelisted_get_and_is_audited(tmp_path: Path) 
         dispose_engine(database_url)
 
 
-def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path) -> None:
+def test_readonly_token_allowlist_is_explicit_and_bounded(tmp_path: Path) -> None:
     database_url, client = _build_admin_client(tmp_path)
     try:
         headers = _cli_headers(str(_issue_token(client)["token"]))
@@ -152,17 +152,38 @@ def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path)
             assert response.status_code == 200, (path, response.text)
 
         for path in (
+            "/advisor/runtime",
+            "/advisor/commercial",
+            "/advisor/operations",
+            "/advisor/ops-summary",
+            "/advisor/ops-summary-preview",
+            "/advisor/ops-summary-history",
+            "/advisor/ops-summary-value",
+            "/advisor/routing?site_id=site_cli_test",
+            "/advisor/site-diagnostics?site_id=site_cli_test",
+        ):
+            response = client.get(f"/internal/service{path}", headers=headers)
+            assert response.status_code in {200, 409}, (path, response.text)
+            if response.status_code == 409:
+                assert response.json()["error_code"] == "advisor.feature_paused"
+
+        for path in (
             "/admin/accounts",
             "/admin/accounts/acc_1/credit-ledger",
             "/admin/accounts/acc_1/payment-orders",
             "/admin/support-requests/req_1/attachments/attachment_1",
             "/admin/provider-connections",
-            "/advisor/ops-summary",
-            "/advisor/ops-summary-preview",
         ):
             response = client.get(f"/internal/service{path}", headers=headers)
             assert response.status_code == 403, (path, response.text)
             assert response.json()["error_code"] == "auth.admin_cli_token_route_forbidden"
+
+        review = client.post(
+            "/internal/service/advisor/ops-summary-review",
+            headers={**headers, "Idempotency-Key": "cli-review-forbidden"},
+            json={},
+        )
+        assert review.status_code in {403, 422}
 
         response = client.get(
             "/internal/service/audit-events?include_payload=true",
@@ -175,6 +196,21 @@ def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path)
             headers=build_internal_headers(),
         )
         assert legacy.status_code == 200, legacy.text
+    finally:
+        dispose_engine(database_url)
+
+
+def test_advisor_reads_fail_closed_when_advisor_resumes(tmp_path: Path, monkeypatch) -> None:
+    database_url, client = _build_admin_client(tmp_path)
+    try:
+        headers = _cli_headers(str(_issue_token(client)["token"]))
+        monkeypatch.setattr(
+            "app.api.admin_cli_auth.advisor_availability.OPERATIONS_ADVISOR_PAUSED",
+            False,
+        )
+        response = client.get("/internal/service/advisor/ops-summary", headers=headers)
+        assert response.status_code == 403
+        assert response.json()["error_code"] == "auth.admin_cli_token_route_forbidden"
     finally:
         dispose_engine(database_url)
 
