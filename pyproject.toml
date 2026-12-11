@@ -36,7 +36,8 @@ dev = [
   "ruff>=0.11,<1.0",
 ]
 zilliz = [
-  "pymilvus>=2.4,<3.0",
+  # Temporary: 2.6.2 avoids orjson while preserving the 2.6 remote SDK API.
+  "pymilvus==2.6.2",
 ]
 
 [tool.setuptools.packages.find]
