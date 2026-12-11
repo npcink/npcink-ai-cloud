@@ -170,6 +170,9 @@ class Settings(BaseSettings):
     trusted_host_allowlist: str = Field(default="")
     allow_dev_admin_internal_token_fallback: bool = Field(default=False)
     admin_session_ttl_seconds: int = Field(default=8 * 60 * 60)
+    admin_cli_token_ttl_seconds: int = Field(default=30 * 24 * 60 * 60, ge=300)
+    admin_cli_token_rate_limit_per_minute: int = Field(default=120, ge=1, le=6000)
+    admin_cli_token_max_active: int = Field(default=10, ge=1, le=100)
     admin_principal_id: str = Field(
         default="platform:internal_root",
         validation_alias="NPCINK_CLOUD_ADMIN_PRINCIPAL_ID",

@@ -18,6 +18,11 @@ ALL_API_PATHS = {
 FULL_BACKEND_API_PATHS = {"app/api/auth.py"}
 
 API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
+    "app/api/admin_cli_auth.py": (
+        "tests/api/test_admin_cli_tokens.py",
+        "tests/api/test_auth.py",
+        "tests/api/test_internal_auth_replay.py",
+    ),
     "app/api/admin_ops.py": ("tests/api/test_service_routes.py",),
     "app/api/browser_security.py": (
         "tests/api/test_auth.py",
@@ -40,6 +45,7 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
         "tests/api/test_web_routes.py",
     ),
     "app/api/routes/catalog.py": ("tests/api/test_catalog_routes.py",),
+    "app/api/routes/admin_cli_auth.py": ("tests/api/test_admin_cli_tokens.py",),
     "app/api/routes/admin_model_tests.py": ("tests/api/test_admin_model_tests.py",),
     "app/api/routes/commercial_payments_admin.py": ("tests/api/test_admin_payment_refunds.py",),
     "app/api/routes/commercial_subscriptions_admin.py": (

@@ -353,6 +353,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           { href: '/admin/external-services', labelKey: 'admin.workspace_tab_external_services', fallback: 'Search & images', collapsedLabel: 'SI' },
           { href: '/admin/vector-settings', labelKey: 'admin.workspace_tab_vector', fallback: 'Site vector service', collapsedLabel: 'VS' },
           { href: '/admin/site-compliance', labelKey: 'admin.workspace_tab_compliance', fallback: 'Site compliance', collapsedLabel: 'SC' },
+          { href: '/admin/cli-tokens', labelKey: 'admin.cli_tokens.title', fallback: 'CLI tokens', collapsedLabel: 'CT' },
         ]),
       ];
       return [...primaryItems, ...contextualItems];

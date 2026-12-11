@@ -392,6 +392,18 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
     pattern: /^site-compliance\/publish$/,
     namespace: 'admin',
   },
+
+  // Remote CLI read-only token management (platform admin cookie session only).
+  {
+    methods: ['GET', 'POST'],
+    pattern: /^cli-tokens$/,
+    namespace: 'admin',
+  },
+  {
+    methods: ['POST'],
+    pattern: /^cli-tokens\/[^/]+\/revoke$/,
+    namespace: 'admin',
+  },
 ];
 
 const ADMIN_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;

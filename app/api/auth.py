@@ -738,6 +738,15 @@ async def authorize_internal_request(
     *,
     require_idempotency: bool,
 ) -> JSONResponse | None:
+    # 只读 CLI 令牌走独立校验；未携带时保持既有内部 token 行为不变。
+    from app.api.admin_cli_auth import (
+        AdminCliCredentialAbsent,
+        authorize_admin_cli_readonly_request,
+    )
+
+    cli_auth = authorize_admin_cli_readonly_request(request)
+    if not isinstance(cli_auth, AdminCliCredentialAbsent):
+        return cli_auth
     return await _authorize_static_token_request(
         request,
         require_idempotency=require_idempotency,

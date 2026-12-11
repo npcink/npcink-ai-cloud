@@ -46,6 +46,7 @@ export const externalCapabilityTabs: readonly AdminNavigationItem[] = [
 export const systemSettingsTabs: readonly AdminNavigationItem[] = [
   { href: '/admin/service-settings', labelKey: 'admin.workspace_tab_service_settings', fallback: 'Service settings' },
   { href: '/admin/site-compliance', labelKey: 'admin.workspace_tab_compliance', fallback: 'Site compliance' },
+  { href: '/admin/cli-tokens', labelKey: 'admin.cli_tokens.title', fallback: 'CLI tokens' },
 ];
 
 export type AdminWorkspaceNavigationGroup = {

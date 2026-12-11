@@ -304,6 +304,17 @@ consolidation.
 | `/admin/ai-advisor` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Current conclusion first; AI evaluation advanced |
 | `/admin/service-settings` | Configuration | `configuration` | Service settings (Service settings tab) | Keep; one active configuration group at a time |
 | `/admin/site-compliance` | Configuration | `configuration` | Service settings (Site compliance tab) | One versioned Cloud disclosure document with fact-derived defaults, save/validate, and explicit publication; never expose drafts or credentials |
+| `/admin/cli-tokens` | Configuration | `configuration` | Service settings (CLI tokens tab) | Issue, list, and revoke read-only remote CLI tokens; plaintext appears once and only hashes are stored |
+
+
+The first CLI token scope allows only five exact operational `GET` paths under
+`/internal/service`: `/admin/overview`, `/admin/runtime-telemetry`,
+`/admin/runtime-telemetry/runs`, `/audit-events`, and `/audit-events/summary`.
+Audit listing returns metadata only; CLI callers must omit `include_payload`.
+Customer, billing, support attachments, and configuration reads are not part
+of this scope. Do not expose a route just because it uses `GET`: advisor summary
+and preview can invoke a model when enabled. New CLI commands need a separate
+scope review; the existing browser admin session and internal token are unchanged.
 
 ## 7. State Model
 
