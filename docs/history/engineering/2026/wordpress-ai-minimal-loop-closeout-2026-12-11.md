@@ -186,3 +186,50 @@ max_meta_id: 43807 -> 43807
    不恢复逐功能模型配置；
 5. 图片生成继续沿现有独立链路维护，图片编辑等到真实输入/输出契约
    有需求且有证据时再单独处理。
+
+## 7. 合并后的 M4 与官方插件复验（2026-12-11，上海时间）
+
+第 1–6 节是隔离 fixture 的历史证据。本节是在操作者授权后对共享 M4
+预览和本地 WordPress 做的最小复验，不是生产部署、人工质量验收或发版授权。
+
+- Cloud #1496 已合入 `master`（`840ca9eb`）；M4 提升回执为
+  `promotion_pr=1496`、`acceptance_state=accepted`，实际干净源版本
+  `eb468584daa9aadb83972938c79a8d9507a58e27`，`/health/live` 返回 200。
+- 变更前保留了 M4 PostgreSQL 自定义格式备份，`pg_restore --list` 可读，
+  并归档 `last-deploy.txt`。备份留在 M4 受限目录，未上传到 Git；未做整库恢复。
+- 使用单独的 `ollama_m4_text` 连接，不改 `ollama_m4_embedding`。对下面
+  两个实际运行实例用 Admin `capability=text` 验证纯文本、结构化 JSON 和
+  两张不同输入图，均返回 `verified`。独立的 `vision` 探测通过，但不是
+  Text 槽位准入证据；不必在后续例行验证里把它再跑一遍。
+
+| Text 槽位 | M4 模型 | 实例 |
+| --- | --- | --- |
+| 主模型 | `qwen3.5:4b-q4_K_M` | `ollama-m4-text-global-ollama-m4-text-qwen3-5-4b-q4-k-m` |
+| 兜底 | `qwen3-vl:2b-instruct` | `ollama-m4-text-global-ollama-m4-text-qwen3-vl-2b-instruct` |
+
+两个实例均为 `chat_completions`。先查 Ollama 实际安装目录和可执行连接，
+不要把旧目录中的 `qwen3.5:9b` 健康标签或先前 `ollama_chat` 探测转用为
+当前连接的能力证据。
+
+- 通过 Admin PATCH 保存主链，读回确认 `wp-ai.short-text`、
+  `wp-ai.editorial`、`wp-ai.classification`、`text.ai` 和 `vision.ai` 的有效
+  主备顺序相同；`text.ai` 是只读投影，不是可写项。以后只 PATCH
+  `wp-ai.short-text`，不要重提交整张配置表：首次成功 PATCH 也重写了图片和
+  音频项，本轮已从备份单独恢复这三组原始策略与绑定，并逐行比对一致。
+  `siliconflow` 和 `ollama_m4_embedding` 连接也与备份逐行一致；生图仍走
+  Kolors，修图和音频仍暂停。
+- 本地站点 `magick-ai.local`、WordPress `7.1.4`、官方 AI 插件 `1.5.0`；
+  临时挂载 Addon `d8bd715`。其运行时代码与已合并的 #393（`2d2e913`）相同，
+  差异仅为验收脚本、测试和文档。结束后已恢复 `screenshot.Qdjsz8` 原挂载。
+
+| 官方 WordPress 入口 | 本次结果 | M4 实际模型与运行凭据 |
+| --- | --- | --- |
+| `ai/title-generation`（官方 Ability，经 WP-CLI 调用） | HTTP 200，标题建议非空；未保存文章 | `qwen3.5:4b-q4_K_M` · `run_5bbf1ebd167d40eabb6ed5ca01143641` |
+| `ai/alt-text-generation`（官方 Ability，经 WP-CLI 调用） | HTTP 200，返回 ALT 建议；仅使用已有测试附件 `283420`，未应用建议 | `qwen3.5:4b-q4_K_M` · `run_224a76d2addb4ed088cbccf84557f3cc` |
+| 媒体 → 生成图片（官方页面，一次真实点击） | 浏览器显示已解码的 `1024×1024` 预览；未点击保存到媒体库。Cloud 收到交付 ACK，字节数 `1700527` 和校验和均通过 | `SiliconFlow / Kwai-Kolors/Kolors` · `run_02ac3b91f9ef46989f2f146da9467712` |
+
+标题/ALT 的 WP-CLI 运行前后内容状态相同（`write_detected=false`）；生图前后
+可见的最近附件 ID 不变。三个 Cloud 运行均 `succeeded`，均未走兜底。M4 兜底
+只验证了资格与顺序，故障切换证据仍来自第 3 节的隔离 fixture。无需为了记录
+再调用 Provider；复验仅在实际挂载、关键契约、模型连接变化或真实故障时触发。
+生产未部署。
