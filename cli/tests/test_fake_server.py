@@ -7,6 +7,7 @@ from contextlib import redirect_stdout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+import pytest
 from npcink_cli.app import run
 
 TOKEN = "npcink_cli_ro_fake_server"
@@ -21,6 +22,11 @@ class _Handler(BaseHTTPRequestHandler):
             "path": self.path,
             "authorization": self.headers.get("Authorization", ""),
         }
+        if self.path.startswith("/redirect/"):
+            self.send_response(302)
+            self.send_header("Location", "/unconfigured")
+            self.end_headers()
+            return
         body = json.dumps(
             {
                 "status": "ok",
@@ -57,6 +63,20 @@ def test_cli_talks_only_get_to_a_local_fake_server() -> None:
         assert _Handler.seen["method"] == "GET"
         assert _Handler.seen["path"] == "/internal/service/admin/overview"
         assert _Handler.seen["authorization"] == f"Bearer {TOKEN}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_cli_requires_the_final_api_url(capsys: pytest.CaptureFixture[str]) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        base_url = f"http://127.0.0.1:{server.server_address[1]}/redirect"
+        assert run(["overview", "--base-url", base_url], environ={"NPCINK_CLOUD_TOKEN": TOKEN}) == 5
+        assert json.loads(capsys.readouterr().err)["error_code"] == "cli.redirect_refused"
+        assert _Handler.seen["path"] == "/redirect/internal/service/admin/overview"
     finally:
         server.shutdown()
         server.server_close()

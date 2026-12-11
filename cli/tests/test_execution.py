@@ -1,21 +1,18 @@
 from __future__ import annotations
 
-import io
-import json
 from collections.abc import Mapping
-from contextlib import redirect_stdout
-from pathlib import Path
 
+import pytest
 from npcink_cli.app import run
 from npcink_cli.http import ApiResponse
 
 TOKEN = "npcink_cli_ro_execution_test"
+BASE_URL = "http://example.test"
 
 
 class RecordingTransport:
-    def __init__(self, body: bytes = b"") -> None:
-        self.body = body
-        self.calls: list[tuple[str, str]] = []
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, float]] = []
 
     def get(
         self,
@@ -23,77 +20,72 @@ class RecordingTransport:
         headers: Mapping[str, str],
         timeout: float,
     ) -> ApiResponse:
-        self.calls.append((url, headers["Authorization"]))
-        if self.body:
-            return ApiResponse(200, {"Content-Type": "application/octet-stream"}, self.body)
-        envelope = json.dumps(
-            {
-                "status": "ok",
-                "message": "",
-                "error_code": "",
-                "data": {"ok": True},
-                "meta": {"trace_id": "", "revision": "m6"},
-            }
-        ).encode()
-        return ApiResponse(200, {"Content-Type": "application/json"}, envelope)
-
-
-def _run(transport: RecordingTransport, argv: list[str]) -> int:
-    with redirect_stdout(io.StringIO()):
-        return run(
-            [*argv, "--base-url", "http://example.test"],
-            environ={"NPCINK_CLOUD_TOKEN": TOKEN},
-            transport=transport,
+        self.calls.append((url, headers["Authorization"], timeout))
+        return ApiResponse(
+            200,
+            {"Content-Type": "application/json"},
+            b'{"status":"ok","data":{"ok":true}}',
         )
 
 
-def test_path_placeholders_and_alternate_paths_are_resolved() -> None:
-    cases = (
+@pytest.mark.parametrize(
+    ("argv", "path"),
+    [
+        (["overview"], "/admin/overview"),
+        (["diagnostics", "runtime"], "/admin/runtime-telemetry"),
         (
-            ["accounts", "get", "acc_1"],
-            "http://example.test/internal/service/admin/accounts/acc_1",
+            ["diagnostics", "runs", "--site-id", "site_1", "--limit", "5"],
+            "/admin/runtime-telemetry/runs?limit=5&site_id=site_1",
         ),
         (
-            ["advisor", "ops-summary", "--view", "history"],
-            "http://example.test/internal/service/advisor/ops-summary-history",
+            ["audit", "events", "--event-kind", "runtime.called"],
+            "/audit-events?event_kind=runtime.called",
         ),
-        (
-            ["media", "audio-jobs", "--run-id", "run_1"],
-            "http://example.test/internal/service/admin/audio-jobs/run_1",
-        ),
-        (
-            ["accounts", "list", "--param", "custom=1"],
-            "http://example.test/internal/service/admin/accounts?custom=1",
-        ),
-    )
-    for argv, expected_url in cases:
-        transport = RecordingTransport()
-        assert _run(transport, argv) == 0, argv
-        assert transport.calls[0][0] == expected_url, argv
-
-
-def test_attachment_is_written_to_disk_and_not_printed(tmp_path: Path) -> None:
-    transport = RecordingTransport(body=b"binary-payload")
-    target = tmp_path / "attachment.bin"
-    output = io.StringIO()
-    with redirect_stdout(output):
-        exit_code = run(
-            [
-                "support",
-                "attachment",
-                "req_1",
-                "att_1",
-                "--output-file",
-                str(target),
-                "--base-url",
-                "http://example.test",
-            ],
+        (["audit", "summary", "--window-minutes", "60"], "/audit-events/summary?window_minutes=60"),
+    ],
+)
+def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) -> None:
+    transport = RecordingTransport()
+    assert (
+        run(
+            [*argv, "--base-url", BASE_URL],
             environ={"NPCINK_CLOUD_TOKEN": TOKEN},
             transport=transport,
         )
-    assert exit_code == 0
-    assert target.read_bytes() == b"binary-payload"
-    assert "binary-payload" not in output.getvalue()
-    assert transport.calls[0][0] == (
-        "http://example.test/internal/service/admin/support-requests/req_1/attachments/att_1"
+        == 0
     )
+    assert transport.calls == [(f"{BASE_URL}/internal/service{path}", f"Bearer {TOKEN}", 30.0)]
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["accounts", "list"],
+        ["usage", "runtime"],
+        ["audit", "events", "--include-payload"],
+        ["audit", "events", "--param", "include_payload=true"],
+        ["audit", "summary", "--event-id", "1"],
+    ],
+)
+def test_unavailable_commands_and_filters_are_rejected_before_http(argv: list[str]) -> None:
+    transport = RecordingTransport()
+    assert run(argv, environ={"NPCINK_CLOUD_TOKEN": TOKEN}, transport=transport) == 2
+    assert transport.calls == []
+
+
+def test_global_options_are_preserved_before_the_command(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    transport = RecordingTransport()
+    assert (
+        run(
+            ["--base-url", BASE_URL, "--format", "raw", "--timeout", "7", "audit", "summary"],
+            environ={"NPCINK_CLOUD_TOKEN": TOKEN},
+            transport=transport,
+        )
+        == 0
+    )
+    assert '"status": "ok"' in capsys.readouterr().out
+    assert transport.calls == [
+        (f"{BASE_URL}/internal/service/audit-events/summary", f"Bearer {TOKEN}", 7),
+    ]

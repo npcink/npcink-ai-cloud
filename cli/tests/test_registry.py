@@ -1,113 +1,61 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import ast
+from pathlib import Path
 
-from npcink_cli.app import RuntimeContext, build_parser
+import pytest
+from npcink_cli.app import run
 from npcink_cli.commands import DOMAINS
-from npcink_cli.http import ApiResponse
-from npcink_cli.specs import CommandSpec
 
-EXPECTED_COMMANDS = {
-    "overview",
-    "diagnostics runtime",
-    "diagnostics runs",
-    "usage runtime",
-    "usage quality",
-    "observability plugin",
-    "observability plugin-history",
-    "observability media",
-    "observability vector",
-    "feedback agent",
-    "feedback workflow-metadata",
-    "audit events",
-    "audit summary",
-    "accounts list",
-    "accounts get",
-    "accounts quota",
-    "accounts credit-ledger",
-    "accounts subscription",
-    "accounts payment-orders",
-    "access list",
-    "access audit",
-    "sites list",
-    "sites get",
-    "support list",
-    "support get",
-    "support attachment",
-    "subscriptions list",
-    "subscriptions get",
-    "coverage queue",
-    "plans list",
-    "plans get",
-    "credit-packs list",
-    "economics usage",
-    "economics revenue",
-    "ai-resources status",
-    "providers list",
-    "providers preflight",
-    "models references",
-    "runtime-profiles list",
-    "runtime-profiles probes",
-    "vector profile",
-    "settings get",
-    "compliance get",
-    "advisor runtime",
-    "advisor commercial",
-    "advisor routing",
-    "advisor site-diagnostics",
-    "advisor operations",
-    "advisor ops-summary",
-    "media audio-jobs",
-    "media image-source-metrics",
+REPO_ROOT = Path(__file__).resolve().parents[2]
+EXPECTED_PATHS = {
+    "overview": "/admin/overview",
+    "diagnostics runtime": "/admin/runtime-telemetry",
+    "diagnostics runs": "/admin/runtime-telemetry/runs",
+    "audit events": "/audit-events",
+    "audit summary": "/audit-events/summary",
 }
 
 
-class _Transport:
-    def get(
-        self,
-        url: str,
-        headers: Mapping[str, str],
-        timeout: float,
-    ) -> ApiResponse:
-        raise AssertionError("registry tests must not issue requests")
+def test_commands_match_the_server_allowlist_and_actual_filters() -> None:
+    specs = {
+        f"{module.DOMAIN} {spec.name}".rstrip(): spec
+        for module in DOMAINS
+        for spec in module.SPECS
+    }
+    assert {name: spec.path for name, spec in specs.items()} == EXPECTED_PATHS
 
-
-def _specs() -> list[tuple[str, CommandSpec]]:
-    entries: list[tuple[str, CommandSpec]] = []
-    for module in DOMAINS:
-        for spec in module.SPECS:
-            name = module.DOMAIN if not spec.name else f"{module.DOMAIN} {spec.name}"
-            entries.append((name, spec))
-    return entries
-
-
-def test_commands_match_the_inventory_mapping() -> None:
-    names = {name for name, _spec in _specs()}
-    assert names == EXPECTED_COMMANDS
-    assert len(names) == 51
-
-
-def test_every_command_is_reachable_from_the_parser() -> None:
-    context = RuntimeContext(
-        environ={},
-        transport=_Transport(),
-        keychain_lookup=None,
+    auth = ast.parse((REPO_ROOT / "app/api/admin_cli_auth.py").read_text(encoding="utf-8"))
+    allowlist = next(
+        node.value
+        for node in auth.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == "_ADMIN_CLI_READONLY_PATHS"
     )
-    parser = build_parser(context)
-    for name, _spec in _specs():
-        parts = name.split()
-        with_help = [*parts, "--help"]
-        try:
-            parser.parse_args(with_help)
-        except SystemExit as error:  # argparse help exits cleanly
-            assert error.code == 0, name
+    assert isinstance(allowlist, ast.Call)
+    assert set(EXPECTED_PATHS.values()) == ast.literal_eval(allowlist.args[0])
+
+    service = ast.parse((REPO_ROOT / "app/api/routes/service.py").read_text(encoding="utf-8"))
+    get_args: dict[str, set[str]] = {}
+    for handler in service.body:
+        if isinstance(handler, ast.AsyncFunctionDef):
+            for route in handler.decorator_list:
+                if (
+                    isinstance(route, ast.Call)
+                    and isinstance(route.func, ast.Attribute)
+                    and route.func.attr == "get"
+                    and isinstance(route.args[0], ast.Constant)
+                    and isinstance(route.args[0].value, str)
+                ):
+                    get_args[route.args[0].value] = {arg.arg for arg in handler.args.args}
+    for name, spec in specs.items():
+        filters = {arg.name for arg in spec.args}
+        assert filters <= get_args[spec.path], name
+        assert "include_payload" not in filters, name
 
 
-def test_every_path_is_read_only_and_inside_the_admin_surface() -> None:
-    allowed_prefixes = ("/admin/", "/advisor/", "/audit-events")
-    for name, spec in _specs():
-        assert spec.path.startswith(allowed_prefixes), name
-        for method in ("POST", "PUT", "PATCH", "DELETE"):
-            assert method not in spec.path, name
-        assert "operations/" not in spec.path, name
-        assert "/adjustments/" not in spec.path, name
+def test_every_command_has_help_without_a_token(capsys: pytest.CaptureFixture[str]) -> None:
+    for name in EXPECTED_PATHS:
+        assert run([*name.split(), "--help"], environ={}) == 0
+        assert f"usage: npcink {name}" in capsys.readouterr().out

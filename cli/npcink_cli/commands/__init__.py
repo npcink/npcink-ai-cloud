@@ -1,56 +1,6 @@
 from __future__ import annotations
 
 from ..specs import CommandModule
-from . import (
-    access,
-    accounts,
-    advisor,
-    ai_resources,
-    audit,
-    compliance,
-    coverage,
-    credit_packs,
-    diagnostics,
-    economics,
-    feedback,
-    media,
-    models,
-    observability,
-    overview,
-    plans,
-    providers,
-    runtime_profiles,
-    settings,
-    sites,
-    subscriptions,
-    support,
-    usage,
-    vector,
-)
+from . import audit, diagnostics, overview
 
-DOMAINS: tuple[CommandModule, ...] = (
-    overview,
-    diagnostics,
-    usage,
-    observability,
-    feedback,
-    audit,
-    accounts,
-    access,
-    sites,
-    support,
-    subscriptions,
-    coverage,
-    plans,
-    credit_packs,
-    economics,
-    ai_resources,
-    providers,
-    models,
-    runtime_profiles,
-    vector,
-    settings,
-    compliance,
-    advisor,
-    media,
-)
+DOMAINS: tuple[CommandModule, ...] = (overview, diagnostics, audit)

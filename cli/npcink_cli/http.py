@@ -22,24 +22,34 @@ class Transport(Protocol):
     def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse: ...
 
 
+class _NoRedirects(urllib.request.HTTPRedirectHandler):
+    # The token is scoped to the explicitly configured API and fixed service path.
+    def redirect_request(self, *args: object, **kwargs: object) -> None:
+        return None
+
+
 class UrllibTransport:
     """The only transport shipped with the CLI; every request is a GET."""
+
+    def __init__(self) -> None:
+        self._opener = urllib.request.build_opener(_NoRedirects())
 
     def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
         request = urllib.request.Request(url, headers=dict(headers), method="GET")
         try:
-            with urllib.request.urlopen(request, timeout=timeout) as response:
+            with self._opener.open(request, timeout=timeout) as response:
                 return ApiResponse(
                     status=int(response.status),
                     headers=dict(response.headers),
                     body=response.read(),
                 )
         except urllib.error.HTTPError as error:
-            return ApiResponse(
-                status=int(error.code),
-                headers=dict(error.headers or {}),
-                body=error.read(),
-            )
+            with error:
+                return ApiResponse(
+                    status=int(error.code),
+                    headers=dict(error.headers or {}),
+                    body=error.read(),
+                )
         except (urllib.error.URLError, TimeoutError, OSError) as error:
             raise CliError(EXIT_UPSTREAM, "cli.network_error", str(error)) from error
 
@@ -52,9 +62,20 @@ class ApiClient:
     timeout: float = 30.0
 
     def get(self, path: str, params: Mapping[str, str]) -> dict[str, object]:
-        body, _headers = self.get_raw(path, params)
+        url = f"{self.base_url}{path}"
+        if params:
+            url = f"{url}?{urllib.parse.urlencode(sorted(params.items()))}"
+        response = self.transport.get(
+            url,
+            {"Authorization": f"Bearer {self.token}", "Accept": "application/json"},
+            self.timeout,
+        )
+        if 300 <= response.status < 400:
+            raise CliError(EXIT_UPSTREAM, "cli.redirect_refused", "set the final API base URL")
+        if response.status >= 400:
+            raise _error_from_response(response)
         try:
-            envelope = json.loads(body)
+            envelope = json.loads(response.body)
         except (json.JSONDecodeError, UnicodeDecodeError) as error:
             raise CliError(
                 EXIT_UPSTREAM,
@@ -68,19 +89,6 @@ class ApiClient:
             message = str(envelope.get("message") or "upstream request failed")
             raise _error_for_status(200, code, message)
         return envelope
-
-    def get_raw(self, path: str, params: Mapping[str, str]) -> tuple[bytes, Mapping[str, str]]:
-        url = f"{self.base_url}{path}"
-        if params:
-            url = f"{url}?{urllib.parse.urlencode(sorted(params.items()))}"
-        response = self.transport.get(
-            url,
-            {"Authorization": f"Bearer {self.token}", "Accept": "application/json"},
-            self.timeout,
-        )
-        if response.status >= 400:
-            raise _error_from_response(response)
-        return response.body, response.headers
 
 
 def _error_from_response(response: ApiResponse) -> CliError:

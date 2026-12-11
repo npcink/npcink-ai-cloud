@@ -3,9 +3,9 @@ from __future__ import annotations
 from ..specs import ArgSpec, CommandSpec
 
 DOMAIN = "audit"
-SUMMARY = "Service audit evidence"
+SUMMARY = "Service audit metadata"
 
-_AUDIT_ARGS = (
+_EVENT_ARGS = (
     ArgSpec("event_id", "int", help="exact audit event id"),
     ArgSpec("site_id", help="site id filter"),
     ArgSpec("account_id", help="account id filter"),
@@ -17,7 +17,6 @@ _AUDIT_ARGS = (
     ArgSpec("created_to", help="RFC3339 upper bound with timezone"),
     ArgSpec("limit", "int", help="maximum records (<=200)"),
     ArgSpec("offset", "int", help="pagination offset"),
-    ArgSpec("include_payload", "bool", help="include stored payload evidence"),
 )
 
 SPECS: tuple[CommandSpec, ...] = (
@@ -25,12 +24,17 @@ SPECS: tuple[CommandSpec, ...] = (
         "events",
         "/audit-events",
         "List exact service audit events",
-        _AUDIT_ARGS,
+        _EVENT_ARGS,
     ),
     CommandSpec(
         "summary",
         "/audit-events/summary",
         "Aggregated audit event counts",
-        _AUDIT_ARGS,
+        (
+            ArgSpec("site_id", help="site id filter"),
+            ArgSpec("account_id", help="account id filter"),
+            ArgSpec("window_minutes", "int", help="audit window in minutes (1-10080)"),
+            ArgSpec("limit", "int", help="maximum records (<=100)"),
+        ),
     ),
 )

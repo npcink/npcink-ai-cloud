@@ -16,4 +16,4 @@ def test_cli_source_contains_no_write_methods() -> None:
 def test_transport_hardcodes_get() -> None:
     source = (PACKAGE_ROOT / "http.py").read_text(encoding="utf-8")
     assert 'method="GET"' in source
-    assert "urlopen(" in source
+    assert "self._opener.open(request, timeout=timeout)" in source
