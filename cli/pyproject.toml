@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "npcink-cli"
+version = "0.1.0"
+description = "Read-only CLI for the Npcink AI Cloud admin API."
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+npcink = "npcink_cli.app:main"
+
+[tool.setuptools.packages.find]
+include = ["npcink_cli*"]
+
+[tool.mypy]
+python_version = "3.12"
+check_untyped_defs = true
+disallow_untyped_defs = true
+warn_redundant_casts = true
+warn_unused_ignores = true
