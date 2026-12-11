@@ -103,3 +103,13 @@ redispatch. The initial local candidate code pair was Cloud
 `6879c063` and Addon `e459406`; see [the development evidence](history/engineering/2026/wordpress-ai-capability-connector-closeout-2026-12-09.md)
 for the exact tested source identities. No released version floor or production
 posture changed.
+
+### WordPress AI two model groups (development only, 2026-12-11)
+
+| Scope | Matched evidence | Integration gate |
+| --- | --- | --- |
+| Canonical Text (primary/optional fallback) for text and image understanding; independent Image generation chain. `text_generation` and `image_generation_request.v1` keep their identities; image editing is deferred. | WordPress 7.1.4 / AI 1.5.0, installed Addon 0.4.5 snapshot, and existing M4 Preview `628747e474ba` passed native image preview on SiliconFlow/Kolors. This is not a test of the full source candidate pair. | Use matched source in development. Before moving the unified-model candidate to a shared runtime, qualify and verify the effective Text slots in an isolated candidate environment. At this checkpoint, the two M4 short-text slots lacked composite text evidence and would be rejected by the new runtime. |
+
+The local Addon acceptance tooling is checkpointed at `d8bd715`; it is not the
+installed 0.4.5 snapshot. See [observed runtimes and verification](history/engineering/2026/wordpress-ai-shared-model-qualification-2026-12-10.md#follow-up-native-image-generation-evidence--2026-12-11).
+No change to published version floors, release order, or production status.

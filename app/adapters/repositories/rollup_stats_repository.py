@@ -15,6 +15,7 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
 
 
 class RollupStatsRepository(StatsRepository):
@@ -130,7 +131,7 @@ class RollupStatsRepository(StatsRepository):
         return self.profiles_by_id.get(profile_id)
 
     def get_routing_binding(self, profile_id: str) -> RoutingBinding | None:
-        return self.bindings_by_id.get(profile_id)
+        return self.bindings_by_id.get(runtime_candidate_source_profile_id(profile_id))
 
     def list_instances(self) -> list[CatalogInstance]:
         return self.instances

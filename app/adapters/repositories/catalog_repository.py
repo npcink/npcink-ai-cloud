@@ -19,9 +19,17 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    runtime_candidate_source_profile_id,
+)
+
+# Only connection settings that can change the text request itself. Model lists,
+# capability labels and image-delivery settings must not expire text evidence.
+_TEXT_ROUTE_CONFIG_KEYS = frozenset({
+    "kind", "organization", "group_id", "api_version", "model_namespace_prefix",
+    "model_metadata_overrides", "default_reasoning_effort", "supports_prompt_cache_key",
+})
 
 
 class CatalogRepository:
@@ -121,7 +129,9 @@ class CatalogRepository:
         )
         return list(self.session.scalars(statement))
 
-    def provider_route_identities(self) -> dict[str, str]:
+    def provider_route_identities(
+        self, *, include_connection_config: bool = False
+    ) -> dict[str, str]:
         """Use the same exact connection identity for probes and runtime admission."""
         identities: dict[str, str] = {}
         for connection in self.list_enabled_provider_connections():
@@ -132,9 +142,15 @@ class CatalogRepository:
                     build_provider_connection_route_identity(
                         connection_id=connection.connection_id,
                         base_url=str(connection.base_url or ""),
-                        config=config,
+                        config=(
+                            {"kind": connection.provider_type, **{
+                                key: value for key, value in config.items()
+                                if key in _TEXT_ROUTE_CONFIG_KEYS
+                            }}
+                            if include_connection_config else config
+                        ),
                     )
-                    if connection.connection_id != provider_id
+                    if include_connection_config or connection.connection_id != provider_id
                     else provider_id
                 )
                 identities.setdefault(provider_id, identity)
@@ -278,14 +294,7 @@ class CatalogRepository:
         return self.session.get(RoutingBinding, profile_id)
 
     def get_runtime_routing_binding(self, profile_id: str) -> RoutingBinding | None:
-        # General Toolbox text uses the operator's existing editorial model
-        # chain. Never revive an obsolete automatic binding when it is empty.
-        source_profile_id = (
-            WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID
-            if profile_id == TEXT_AI_PROFILE_ID
-            else profile_id
-        )
-        return self.get_routing_binding(source_profile_id)
+        return self.get_routing_binding(runtime_candidate_source_profile_id(profile_id))
 
     def upsert_provider_snapshot(self, snapshot: ProviderCatalogSnapshot, revision: str) -> None:
         incoming_model_ids = [model_seed.model_id for model_seed in snapshot.models]

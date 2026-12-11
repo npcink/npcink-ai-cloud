@@ -53,6 +53,7 @@ os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_EMBEDDING_PROVIDER"] = "deterministic"
 os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND"] = "postgres_json"
 os.environ["NPCINK_CLOUD_OTEL_EXPORTER_OTLP_ENDPOINT"] = ""
 
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.api.auth import build_portal_session_token
 from app.core.config import Settings
 from app.core.db import get_session
@@ -83,6 +84,7 @@ from app.domain.model_capabilities.probes import (
     audio_generation_probe_fingerprint,
     embedding_probe_fingerprint,
     image_generation_probe_fingerprint,
+    text_model_probe_fingerprint,
     vision_probe_fingerprint,
 )
 
@@ -331,6 +333,7 @@ def seed_provider_model_allowlist(
 
 def seed_verified_capability_evidence_for_catalog(database_url: str) -> None:
     """Seed current route evidence for tests exercising runtime execution."""
+    seed_verified_text_model_evidence(database_url)
     fingerprint_builders = {
         "vision": vision_probe_fingerprint,
         "embedding": embedding_probe_fingerprint,
@@ -567,3 +570,29 @@ def build_portal_bearer_headers(
     if idempotency_key:
         headers["Idempotency-Key"] = idempotency_key
     return headers
+
+
+def seed_verified_text_model_evidence(database_url: str) -> None:
+    """Explicit fake composite evidence for tests not exercising qualification itself."""
+    with get_session(database_url) as session:
+        repository = CatalogRepository(session)
+        identities = repository.provider_route_identities(include_connection_config=True)
+        for instance in session.query(CatalogInstance).all():
+            identity = identities.get(instance.provider_id)
+            if not identity or not {"text", "vision"}.intersection(instance.capability_tags):
+                continue
+            repository.upsert_capability_evidence(
+                instance_id=instance.instance_id,
+                capability="text",
+                state="verified",
+                route_fingerprint=text_model_probe_fingerprint(
+                    provider_connection_id=identity,
+                    model_id=instance.model_id,
+                    endpoint_variant=instance.endpoint_variant,
+                ),
+                source="test_fixture",
+                revision="test-fixture",
+                checked_at=datetime.now(UTC),
+                error_code=None,
+            )
+        session.commit()

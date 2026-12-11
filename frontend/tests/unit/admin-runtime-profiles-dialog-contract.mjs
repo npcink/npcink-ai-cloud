@@ -165,7 +165,7 @@ assert.match(
 
 assert.match(
   pageSource,
-  /disabled=\{tone === 'error'\}[\s\S]*disabled=\{tone === 'error' \|\| primary \|\| !editingProfile\.candidate_instance_ids\[0\]\}/,
+  /const selectionBlocked = [^;]*tone === 'error';[\s\S]*disabled=\{selectionBlocked\}[\s\S]*disabled=\{selectionBlocked \|\| primary \|\| !editingProfile\.candidate_instance_ids\[0\]\}/,
   'unavailable models must be disabled and a fallback cannot be selected before the primary candidate exists'
 );
 
@@ -193,7 +193,7 @@ assert.match(
 
 assert.match(
   pageSource,
-  /function profileTone[\s\S]*instanceTone\(instance, profile.execution_kind\)[\s\S]*function instanceTone[\s\S]*modelStatus !== 'available' \|\| healthStatus === 'unhealthy'[\s\S]*requiresCapabilityVerification/,
+  /function profileTone[\s\S]*instanceTone\(instance, requiredProbe\(profile\)\)[\s\S]*function instanceTone[\s\S]*modelStatus !== 'available' \|\| healthStatus === 'unhealthy'[\s\S]*requiresCapabilityVerification/,
   'profile and candidate readiness must share health and capability evidence'
 
 );
@@ -244,7 +244,7 @@ assert.doesNotMatch(
 
 assert.match(
   pageSource,
-  /contentMode=\{profileAdvancedOpen \? 'scroll' : 'contained'\}[\s\S]*section className="flex min-h-0 flex-1 flex-col gap-2\.5 pt-1"[\s\S]*runtime-profile-model-toolbar" className="flex shrink-0 flex-wrap[\s\S]*select[\s\S]*className="input w-40"[\s\S]*aria-label=\{copy\('provider_filter'[\s\S]*input[\s\S]*className="input w-64"[\s\S]*aria-label=\{copy\('model_search'[\s\S]*runtime-profile-candidate-table" className="min-h-0 flex-1 overflow-auto overscroll-contain \[scrollbar-gutter:stable\]"[\s\S]*min-w-\[760px\] table-auto[\s\S]*w-\[18%\][\s\S]*w-\[36%\][\s\S]*w-\[14%\][\s\S]*w-\[10%\][\s\S]*w-\[10%\][\s\S]*w-\[12%\][\s\S]*whitespace-nowrap/,
+  /contentMode=\{profileAdvancedOpen \|\| readOnlyEditingProfile \? 'scroll' : 'contained'\}[\s\S]*section className="flex min-h-0 flex-1 flex-col gap-2\.5 pt-1"[\s\S]*runtime-profile-model-toolbar" className="flex shrink-0 flex-wrap[\s\S]*select[\s\S]*className="input w-40"[\s\S]*aria-label=\{copy\('provider_filter'[\s\S]*input[\s\S]*className="input w-64"[\s\S]*aria-label=\{copy\('model_search'[\s\S]*runtime-profile-candidate-table" className="min-h-0 flex-1 overflow-auto overscroll-contain \[scrollbar-gutter:stable\]"[\s\S]*min-w-\[760px\] table-auto[\s\S]*w-\[18%\][\s\S]*w-\[36%\][\s\S]*w-\[14%\][\s\S]*w-\[10%\][\s\S]*w-\[10%\][\s\S]*w-\[12%\][\s\S]*whitespace-nowrap/,
   'candidate context and self-labelled compact controls must share one balanced toolbar above the workbench sole vertical scroll region'
 );
 

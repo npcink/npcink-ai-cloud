@@ -31,18 +31,18 @@ assert.match(
 );
 assert.match(
   runtime,
-  /data-ui="runtime-profile-state-hint"[\s\S]*BackofficeInfoHint detail=\{`\$\{copy\('smart_ask_needs_model'/,
-  'unconfigured editorial usage must fold Smart Ask copy into a status 口径 hint',
-);
-assert.doesNotMatch(
-  runtime,
-  /text-amber-700[\s\S]{0,160}smart_ask_needs_model/,
-  'the Smart Ask needs-model sentence must not remain as orange body copy in the primary-model cell',
+  /isTextModelUseDetail\(profile\) \?[^\n]*copy\('text_model_usage'/,
+  'text consumers disclose their canonical model source in the row, whether configured or not',
 );
 assert.match(
   runtime,
-  /profile\.profile_id === 'wp-ai\.editorial' && profile\.candidate_instance_ids\.length \?[\s\S]*smart_ask_shared_model/,
-  'the Smart Ask shared-model note under the name stays only when the editorial usage already has a model',
+  /!profile\.candidate_instance_ids\.length \? copy\('summary_unconfigured'/,
+  'the visible status must still distinguish an unconfigured usage',
+);
+assert.doesNotMatch(
+  runtime,
+  /runtime-profile-state-hint|smart_ask_needs_model|smart_ask_shared_model/,
+  'an editorial profile must not suggest configuring a separate model or sharing switch',
 );
 assert.match(
   runtime,

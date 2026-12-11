@@ -32,6 +32,7 @@ from app.core.models import (
     Site,
     UsageRollup,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
 
 
 class StatsRepository:
@@ -86,11 +87,22 @@ class StatsRepository:
         return list(self.session.scalars(statement))
 
     def get_routing_binding(self, profile_id: str) -> RoutingBinding | None:
-        return self.session.get(RoutingBinding, profile_id)
+        return self.session.get(RoutingBinding, runtime_candidate_source_profile_id(profile_id))
 
     def list_routing_bindings(self) -> list[RoutingBinding]:
+        """Return only bindings that can participate in current runtime routing.
+
+        Retired text-consumer rows remain stored for history, but their candidate
+        chains are ignored at runtime in favor of the canonical Text model row.
+        Diagnostics must not count those retained rows as separately routed work.
+        """
         statement = select(RoutingBinding).order_by(RoutingBinding.profile_id.asc())
-        return list(self.session.scalars(statement))
+        bindings: list[RoutingBinding] = []
+        for binding in self.session.scalars(statement):
+            if runtime_candidate_source_profile_id(binding.profile_id) != binding.profile_id:
+                continue
+            bindings.append(binding)
+        return bindings
 
     def list_site_ids(self) -> list[str]:
         statement = select(Site.site_id).order_by(Site.site_id.asc())

@@ -84,6 +84,18 @@ def test_provider_readiness_scope_excludes_unrouted_degraded_instance(tmp_path: 
     init_schema(database_url)
     now = datetime(2026, 8, 5, 8, 0, tzinfo=UTC)
     _seed_provider_health(database_url, routed_instance_ids=["openai-routed"], now=now)
+    with get_session(database_url) as session:
+        # Retained consumer rows are historical only; diagnostics must use the
+        # canonical Text model binding instead of counting them as extra routes.
+        session.add(
+            RoutingBinding(
+                profile_id="wp-ai.editorial",
+                candidate_instance_ids=["openai-optional"],
+                selection_policy_json={"strategy": "ordered"},
+                revision="retired-consumer-row",
+            )
+        )
+        session.commit()
 
     summary = ObservabilityService(
         Settings(

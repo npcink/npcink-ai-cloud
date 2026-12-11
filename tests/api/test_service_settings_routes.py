@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import base64
 import json
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -14,7 +13,6 @@ from app.api.routes import service as service_routes
 from app.api.routes import site_compliance_admin as site_compliance_admin_routes
 from app.core.db import dispose_engine, get_session
 from app.core.models import (
-    CatalogCapabilityEvidence,
     CatalogInstance,
     CatalogModel,
     CatalogProvider,
@@ -26,8 +24,7 @@ from app.core.secrets import (
     decrypt_service_setting_secret,
     encrypt_service_setting_secret,
 )
-from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
-from app.domain.model_capabilities.probes import vision_probe_fingerprint
+from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from app.setup.security import sha256_text
 from tests.api.service_routes_test_support import (
     _build_client,
@@ -36,6 +33,7 @@ from tests.api.service_routes_test_support import (
 from tests.conftest import (
     build_internal_headers,
     seed_provider_model_allowlist,
+    seed_verified_text_model_evidence,
 )
 
 OLD_SERVICE_SETTINGS_ROOT = base64.urlsafe_b64encode(b"O" * 32).decode("ascii")
@@ -66,14 +64,14 @@ def _alipay_test_keys() -> tuple[str, str]:
     return private_pem, public_pem
 
 
-def _seed_verified_vision_model(database_url: str) -> None:
+def _seed_verified_multimodal_text_model(database_url: str) -> None:
     seed_provider_model_allowlist(
         database_url,
         provider_id="vision-provider",
         kind="test_provider",
         model_ids=["vision-model"],
-        capability_ids=["vision"],
-        runtime_profile_ids=[VISION_AI_PROFILE_ID],
+        capability_ids=["text_generation", "vision"],
+        runtime_profile_ids=[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID],
     )
     with get_session(database_url) as session:
         session.add(
@@ -105,37 +103,23 @@ def _seed_verified_vision_model(database_url: str) -> None:
                 health_status="healthy",
             )
         )
-        session.add(
-            CatalogCapabilityEvidence(
-                instance_id="vision-provider-global-vision-model",
-                capability="vision",
-                state="verified",
-                route_fingerprint=vision_probe_fingerprint(
-                    provider_connection_id="vision-provider",
-                    model_id="vision-model",
-                    endpoint_variant="responses",
-                ),
-                source="test_fixture",
-                revision="test",
-                checked_at=datetime.now(UTC),
-            )
-        )
         binding = session.get(
             RoutingBinding,
-            VISION_AI_PROFILE_ID,
+            WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
         )
         assert binding is not None
         binding.candidate_instance_ids = ["vision-provider-global-vision-model"]
         binding.selection_policy_json = {}
         binding.revision = "test"
         session.commit()
+    seed_verified_text_model_evidence(database_url)
 
 
-def test_admin_media_recognition_policy_inherits_alt_text_profile_and_updates_partially(
+def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     tmp_path: Path,
 ) -> None:
     database_url, client = _build_client(tmp_path)
-    _seed_verified_vision_model(database_url)
+    _seed_verified_multimodal_text_model(database_url)
 
     initial = client.get(
         "/internal/service/admin/service-settings",
@@ -312,7 +296,7 @@ def test_admin_media_recognition_policy_inherits_alt_text_profile_and_updates_pa
     dispose_engine(database_url)
 
 
-def test_admin_media_recognition_policy_rejects_enable_without_alt_text_profile(
+def test_admin_media_recognition_policy_rejects_enable_without_text_model(
     tmp_path: Path,
 ) -> None:
     _, client = _build_client(tmp_path)

@@ -2,12 +2,16 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import math
 import re
 from dataclasses import dataclass
 from io import BytesIO
-from typing import TYPE_CHECKING
+from time import monotonic
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
+
+from PIL import Image, ImageDraw
 
 from app.adapters.providers.base import (
     ProviderAdapter,
@@ -17,6 +21,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.openai import normalize_provider_image_output_hosts
 from app.core.db import get_session
+from app.core.models import RunRecord
 from app.domain.audio_generation.artifacts import (
     AUDIO_ARTIFACT_DEFAULT_MAX_BYTES,
     AudioArtifactMaterializationConfig,
@@ -35,7 +40,6 @@ from app.domain.model_capabilities.contracts import (
 )
 
 if TYPE_CHECKING:
-    from app.core.models import RunRecord
     from app.domain.runtime.provider_execution import ProviderBudgetGuard
 
 # A deterministic, non-sensitive fixture. Probe requests must never persist it.
@@ -188,6 +192,146 @@ def vision_probe_fingerprint(
         capability="vision",
         endpoint_variant=endpoint_variant,
         request_format="image_url:data_uri",
+    ).value
+
+
+def _text_probe_image(shape: str) -> str:
+    image = Image.new("RGB", (256, 256), "white")
+    draw = ImageDraw.Draw(image)
+    bounds = (48, 48, 208, 208)
+    if shape == "circle":
+        draw.ellipse(bounds, fill="red")
+    else:
+        draw.rectangle(bounds, fill="blue")
+    buffer = BytesIO()
+    image.save(buffer, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
+def probe_text_model(
+    *,
+    provider: ProviderAdapter,
+    run_id: str,
+    site_id: str,
+    model_id: str,
+    instance_id: str,
+    endpoint_variant: str,
+    trace_id: str,
+    timeout_ms: int = 30_000,
+    budget_guard: ProviderBudgetGuard | None = None,
+    budget_database_url: str | None = None,
+    budget_run: RunRecord | None = None,
+) -> CapabilityProbeResult:
+    """Qualify one exact route for plain text, structured text and image input."""
+    vision_prompt = (
+        "What shape is in the image? Reply with exactly one word: circle or square."
+    )
+    checks = (
+        ("plain", "Reply with exactly the word READY.", "ready"),
+        ("schema", "Return a JSON object saying ready in its status field.", "ready"),
+        ("vision", vision_prompt, "circle"),
+        ("vision", vision_prompt, "square"),
+    )
+    deadline = monotonic() + timeout_ms / 1000
+    for index, (kind, prompt, expected) in enumerate(checks, start=1):
+        remaining_ms = int((deadline - monotonic()) * 1000)
+        if remaining_ms <= 0:
+            return CapabilityProbeResult("verification_failed", "capability_probe.timeout")
+        content: Any = prompt
+        if kind == "vision":
+            image_url = _text_probe_image(expected)
+            content = (
+                [{"type": "input_text", "text": prompt},
+                 {"type": "input_image", "image_url": image_url}]
+                if endpoint_variant == "responses"
+                else [{"type": "text", "text": prompt},
+                      {"type": "image_url", "image_url": {"url": image_url}}]
+            )
+        message = [{"role": "user", "content": content}]
+        payload: dict[str, Any] = {
+            "input" if endpoint_variant == "responses" else "messages": message,
+            "max_tokens": 512,
+            "max_output_tokens": 512,
+            "temperature": 0,
+        }
+        if kind == "schema":
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "text_model_probe",
+                    "schema": {
+                        "type": "object",
+                        "properties": {"status": {"type": "string", "enum": [expected]}},
+                        "required": ["status"],
+                        "additionalProperties": False,
+                    },
+                    "strict": False,
+                },
+            }
+        attempt_id = f"{run_id}_{index}"
+        execution_kind = "vision" if kind == "vision" else "text"
+        request = ProviderExecutionRequest(
+            run_id=attempt_id,
+            site_id=site_id,
+            ability_name="npcink-cloud/capability-probe",
+            profile_id="text.probe",
+            execution_kind=execution_kind,
+            model_id=model_id,
+            instance_id=instance_id,
+            endpoint_variant=endpoint_variant,
+            trace_id=trace_id,
+            input_payload=payload,
+            policy={"capability_probe": True},
+            timeout_ms=remaining_ms,
+            single_provider_attempt=True,
+        )
+        # The budget service keys reservations by run ID. Each actual dispatch
+        # needs its own reservation, even though the admin sees one probe.
+        budget_attempt = (
+            RunRecord(
+                run_id=attempt_id,
+                site_id=budget_run.site_id,
+                ability_name=budget_run.ability_name,
+                profile_id=budget_run.profile_id,
+                execution_kind=execution_kind,
+                policy_json=budget_run.policy_json,
+            )
+            if budget_run is not None else None
+        )
+        try:
+            result = _execute_probe(
+                provider,
+                request,
+                budget_guard=budget_guard,
+                budget_database_url=budget_database_url,
+                budget_run=budget_attempt,
+            )
+        except ProviderExecutionError as error:
+            return CapabilityProbeResult("verification_failed", error.error_code)
+        output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
+        if kind == "schema":
+            try:
+                matched = json.loads(output) == {"status": expected}
+            except ValueError:
+                matched = False
+        else:
+            matched = output.lower().rstrip(".!") == expected
+        if not matched:
+            return CapabilityProbeResult(
+                "verification_failed", f"capability_probe.{kind}_output_mismatch"
+            )
+    return CapabilityProbeResult("verified")
+
+
+def text_model_probe_fingerprint(
+    *, provider_connection_id: str, model_id: str, endpoint_variant: str
+) -> str:
+    return build_route_fingerprint(
+        provider_connection_id=provider_connection_id,
+        model_id=model_id,
+        capability="text",
+        endpoint_variant=endpoint_variant,
+        request_format="plain+json_schema+image_pair:v1",
     ).value
 
 

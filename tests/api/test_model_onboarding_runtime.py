@@ -11,13 +11,15 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, ProviderConnection, RoutingBinding, Site
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
 from tests.api.service_routes_test_support import _build_client
 from tests.api.test_wordpress_ai_connector_runtime import CONNECTOR_SITE_URL, _execute, _payload
-from tests.conftest import build_internal_headers, seed_site_auth
+from tests.conftest import (
+    build_internal_headers,
+    seed_site_auth,
+    seed_verified_text_model_evidence,
+)
 
 CONNECTIONS = "/internal/service/admin/provider-connections"
 RUNTIME_PROFILES = "/internal/service/admin/runtime-profiles"
@@ -124,6 +126,7 @@ def test_replacement_key_proves_retained_models_before_switching_accounts(
     assert mutate(client, "PATCH", "/first-gateway", "replace-good", replacement).is_success
     assert calls[-1] == ("fixture-key-b", "catalog")
     calls.clear()
+    seed_verified_text_model_evidence(db)
     clear = supplier(credential="")
     unverified_addition = {**clear, "config": {"model_ids": ["zeta", "alpha"]}}
     rejected = mutate(client, "PATCH", "/first-gateway", "clear-add", unverified_addition)
@@ -132,11 +135,7 @@ def test_replacement_key_proves_retained_models_before_switching_accounts(
     rejected = mutate(client, "PATCH", "/first-gateway", "clear-key", clear)
     assert rejected.status_code == 409
     assert rejected.json()["error_code"] == "provider_connection.last_runtime_candidate"
-    interrupted = [
-        WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-        WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-        SHORT_TEXT,
-    ]
+    interrupted = [SHORT_TEXT]
     assert rejected.json()["data"] == {"interrupted_profile_ids": interrupted}
     with get_session(db) as session:
         connection = session.get(ProviderConnection, "first-gateway")
@@ -171,6 +170,11 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
     projection = client.get(RUNTIME_PROFILES, headers=build_internal_headers()).json()["data"]
     instances = projection["available_instances"]["text"]
     assert [row["model_id"] for row in instances] == ["fixture-gateway/zeta"]
+    profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
+    assert profile["candidate_instance_ids"] == []
+    assert profile["configured_candidate_instance_ids"] == [instances[0]["instance_id"]]
+    seed_verified_text_model_evidence(db)
+    projection = client.get(RUNTIME_PROFILES, headers=build_internal_headers()).json()["data"]
     profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
     assert profile["candidate_instance_ids"] == [instances[0]["instance_id"]]
 

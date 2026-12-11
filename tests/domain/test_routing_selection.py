@@ -25,6 +25,7 @@ from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
     TEST_PORTAL_JWT_SECRET,
+    seed_verified_text_model_evidence,
 )
 
 
@@ -47,7 +48,7 @@ def _settings(database_url: str) -> Settings:
 @pytest.mark.parametrize(
     "source_state", ["configured", "empty", "missing", "disabled", "unhealthy"]
 )
-def test_text_ai_follows_current_editorial_chain_without_reviving_legacy_binding(
+def test_text_ai_follows_current_text_chain_without_reviving_legacy_binding(
     tmp_path: Path,
     source_state: str,
 ) -> None:
@@ -87,7 +88,7 @@ def test_text_ai_follows_current_editorial_chain_without_reviving_legacy_binding
         profile = session.get(RoutingProfile, "text.ai")
         assert profile is not None
         profile.default_policy_json = {"timeout_ms": 15000, "allow_fallback": False}
-        binding = session.get(RoutingBinding, "wp-ai.editorial")
+        binding = session.get(RoutingBinding, "wp-ai.short-text")
         assert binding is not None
         binding.candidate_instance_ids = (
             [] if source_state == "empty" else ["openai-us-east-text-balanced"]
@@ -105,6 +106,7 @@ def test_text_ai_follows_current_editorial_chain_without_reviving_legacy_binding
             instance.health_status = "unhealthy"
         session.commit()
 
+    seed_verified_text_model_evidence(database_url)
     router = RoutingService(database_url)
     if source_state == "configured":
         resolution = router.resolve(profile_id="text.ai", execution_kind="text")
@@ -114,7 +116,7 @@ def test_text_ai_follows_current_editorial_chain_without_reviving_legacy_binding
         assert resolution.default_policy == {"timeout_ms": 15000, "allow_fallback": False}
         # No catalog refresh or DB repair is needed after an operator switches models.
         with get_session(database_url) as session:
-            binding = session.get(RoutingBinding, "wp-ai.editorial")
+            binding = session.get(RoutingBinding, "wp-ai.short-text")
             assert binding is not None
             binding.candidate_instance_ids = ["openai-us-east-text-economy"]
             session.commit()

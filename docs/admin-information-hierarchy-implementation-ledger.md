@@ -3031,3 +3031,18 @@ PC 回归 `admin-runtime-profiles-workspace.spec.ts`：本地 43/43；M4 开发�
 | 删除重复 | 已有持久化同步状态不再重复渲染同一条连接验证警告；不新增向导或独立健康面板。 |
 
 PC 回归覆盖 1056px 的刷新后同步恢复、型号精确定位/不兼容，及 1440px 的中断确认和使用证据。模拟 API 的浏览器证据与部署、真实调用和人工验收分开。
+
+
+## 2026-12-11 托管配置：统一文本模型入口（本地候选）
+
+| 层级 | 处置与入口 |
+| --- | --- |
+| 常显 | `/admin/runtime-profiles` 默认目录只列文本模型和生图模型，分别保留主模型、兜底模型、状态与配置操作。 |
+| 按需 | 「用途详情」和 `?profile=…` 保留执行策略、用途上下文及暂停状态；文本、ALT 等用途的模型选项统一从「文本模型」进入。 |
+| 技术证据 | 保留验证记录、候选链验证细节与精确运行回执；未配置、未验证、暂停和无运行样本不混用。 |
+| 删除重复 | 取消「共享模型」开关和各文本/视觉用途的重复候选编辑，不删除用途本身或技术契约。 |
+
+本地 PC `admin-runtime-profiles-workspace.spec.ts` 46/46：检查 1440 / 1056px
+默认目录截图 `default-model-groups-1440.png`、`default-model-groups-1056.png`，
+以及用途详情、深链回读、Escape 焦点恢复和未写入保护。截图为本地夹具，
+不是 M4 后台验收；上线前置条件见[开发回执](history/engineering/2026/wordpress-ai-shared-model-qualification-2026-12-10.md#candidate-verification-and-deployment-prerequisite)。
