@@ -4,6 +4,9 @@ Status: read-only development evidence. No M4 source sync, database mutation,
 Provider configuration change, pull request, merge, or production operation was
 performed by this checkpoint.
 
+For the later operator-approved M4 change and official plugin evidence, see
+[the post-merge smoke receipt](wordpress-ai-minimal-loop-closeout-2026-12-11.md).
+
 ## Purpose
 
 The unified Text model design requires every Text primary and fallback route to
