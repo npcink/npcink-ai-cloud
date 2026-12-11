@@ -53,13 +53,36 @@ model output or image base64 was persisted.
 | `qwen3-vl:2b-instruct` | 4/4 passed | Viable local multimodal Text candidate for the current bounded probe. |
 | `qwen3-vl:2b` | failed plain/JSON/circle checks | Not a valid candidate under this probe. |
 | `qwen3.5:9b` with `think=false` | 4/4 passed | Model capability is sufficient when hidden reasoning is disabled. |
-| `qwen3.5:9b` without `think=false` | failed plain/JSON checks, image checks passed | Not eligible through the current adapter behavior without a separate bounded adapter change. |
+| `qwen3.5:9b` without `think=false` in a raw direct call | failed plain/JSON checks, image checks passed | The raw Ollama route needs the provider option. This is not the Cloud adapter path. |
 | `npcink-vision:qwen35-4b-instruct-16k-v1` | non-empty but contract-mismatched plain/vision responses | A specialized image-context route, not a generic unified Text model. |
 
-The `qwen3-vl` adapter path already suppresses hidden reasoning for this model
-family. The current adapter does not apply the same explicit `think=false`
-provider option to `qwen3.5:9b`; this record does not authorize changing that
-adapter behavior.
+The existing Cloud `ollama_chat` adapter path already sends `think=false` for
+native Ollama requests and maps bounded JSON schemas to Ollama `format`. Its
+regression test is `test_ollama_native_text_disables_thinking_and_preserves_structured_output`.
+The raw direct-call result above was therefore not sufficient to judge Cloud
+adapter eligibility.
+
+## Cloud adapter-equivalent qualification
+
+After the read-only inspection, an SSH loopback tunnel was used only to route
+local probe traffic to the M4 Ollama listener. The Cloud adapter and the
+existing `probe_text_model` function were used; no Cloud database or M4
+configuration row was changed.
+
+| Model | Cloud adapter probe | Result |
+| --- | --- | --- |
+| `qwen3-vl:2b-instruct` | `endpoint_variant=ollama_chat`, four checks | `verified` |
+| `qwen3.5:9b` | `endpoint_variant=ollama_chat`, four checks | `verified` |
+
+The focused adapter and qualification tests also passed:
+
+```text
+9 passed, 101 deselected
+12 passed, 311 deselected, 1 warning
+```
+
+This is local-to-M4 provider evidence through the current Cloud adapter, not
+M4 Cloud database evidence, M4 candidate acceptance, or production evidence.
 
 ## Decision and boundary
 
