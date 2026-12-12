@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.callbacks.http import HttpRuntimeCallbackDispatcher
+from app.api.routes import service as service_routes
 from app.core.db import dispose_engine, get_session
 from app.core.models import (
     AccountSubscription,
@@ -415,6 +416,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
 def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
     tmp_path: Path,
     allow_example_callback_dns: None,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client = _build_client(
         tmp_path,
@@ -678,10 +680,17 @@ def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
 
         session.commit()
 
-    runtime_summary_response = client.get(
-        "/internal/service/runtime/diagnostics/summary?site_id=site_diag&recent_minutes=120",
-        headers=build_internal_headers(),
+    summary_url = (
+        "/internal/service/runtime/diagnostics/summary?site_id=site_diag&recent_minutes=120"
     )
+
+    def unexpected_runtime(*args: object, **kwargs: object) -> None:
+        pytest.fail("reading the runtime summary must not construct the execution service")
+
+    with monkeypatch.context() as query_only:
+        query_only.setattr(service_routes, "RuntimeService", unexpected_runtime)
+        assert client.get(summary_url).status_code == 401
+        runtime_summary_response = client.get(summary_url, headers=build_internal_headers())
     callback_runs_response = client.get(
         "/internal/service/runtime/diagnostics/runs?issue_kind=callback_failed&site_id=site_diag&limit=5",
         headers=build_internal_headers(),
