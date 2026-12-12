@@ -59,6 +59,7 @@ from app.api.routes.service import (
 )
 from app.core.db import get_session
 from app.core.models import PLATFORM_KIND_WORDPRESS, SITE_STATUS_ARCHIVED
+from app.domain.advisor.availability import OPERATIONS_ADVISOR_PAUSED
 from app.domain.advisor.service import InternalAIAdvisorService
 from app.domain.agent_workflow_metadata import (
     MEDIA_DERIVATIVE_WORKFLOW_ID,
@@ -5659,9 +5660,10 @@ async def analyze_portal_site_ai_insight(
     same_origin = _portal_same_origin_guard(request)
     if same_origin is not None:
         return same_origin
+    # Keep authorization, but do not claim or replay a mutation while paused.
     auth = await resolve_portal_request_context(
         request,
-        require_idempotency=True,
+        require_idempotency=not OPERATIONS_ADVISOR_PAUSED,
         allow_session_cookies=True,
     )
     if isinstance(auth, JSONResponse):
@@ -5674,6 +5676,14 @@ async def analyze_portal_site_ai_insight(
     )
     if isinstance(access, JSONResponse):
         return access
+    if OPERATIONS_ADVISOR_PAUSED:
+        return portal_json_error(
+            request,
+            status_code=409,
+            error_code="advisor.feature_paused",
+            message="Operations Advisor is temporarily paused",
+            data={"feature": "operations_advisor", "retryable": False},
+        )
     replay = portal_idempotency_replay_response(request)
     if replay is not None:
         return replay

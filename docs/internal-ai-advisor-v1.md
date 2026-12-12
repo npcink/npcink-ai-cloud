@@ -194,7 +194,12 @@ cannot pass `provider_id`, `model_id`, token budgets, prices, prompt templates,
 or cache keys. The service resolves an allowlisted provider internally and
 falls back to deterministic analysis when no provider is configured.
 
-Portal AI analysis is manual-trigger only:
+The legacy Portal analysis POST is currently suspended under the
+[Operations Advisor pause](reversible-feature-pauses-v1.md#ordered-batches).
+Site-scoped deterministic diagnostics and history remain read-only. The behavior
+below is retained for a future reviewed restoration, not currently available.
+
+When enabled, Portal AI analysis is manual-trigger only:
 
 - page load may read cached history
 - `POST /ai-insights/analyze` is the only action that may call a provider

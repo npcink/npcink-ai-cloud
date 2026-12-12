@@ -3193,7 +3193,9 @@ def test_portal_routes_require_portal_auth_configuration(tmp_path: Path) -> None
     dispose_engine(database_url)
 
 
-def test_portal_ai_insights_are_manual_cached_and_redacted(tmp_path: Path) -> None:
+def _build_portal_ai_insights_client(
+    tmp_path: Path,
+) -> tuple[str, TestClient, _PortalDraftProvider, dict[str, object]]:
     provider = _PortalDraftProvider()
     database_url, client = _build_client(
         tmp_path,
@@ -3224,6 +3226,15 @@ def test_portal_ai_insights_are_manual_cached_and_redacted(tmp_path: Path) -> No
         email="portal-admin@example.com",
         idempotency_key="portal-ai-account-members-001",
     )
+    return database_url, client, provider, grant
+
+
+def test_portal_ai_insights_are_manual_cached_and_redacted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, provider, grant = _build_portal_ai_insights_client(tmp_path)
+    # Preserve coverage of retained behavior without reopening the source pause.
+    monkeypatch.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
 
     initial_history = client.get(
         "/portal/v1/sites/site_portal_ai/ai-insights/history",
@@ -3364,6 +3375,65 @@ def test_portal_ai_insights_are_manual_cached_and_redacted(tmp_path: Path) -> No
     assert len(provider.requests) == 2
 
     dispose_engine(database_url)
+
+
+def test_paused_portal_ai_insights_reject_new_requests_and_replay_but_keep_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, provider, grant = _build_portal_ai_insights_client(tmp_path)
+    analyze_url = "/portal/v1/sites/site_portal_ai/ai-insights/analyze"
+    history_url = "/portal/v1/sites/site_portal_ai/ai-insights/history"
+    replay_key = "portal-ai-before-pause"
+    fresh_key = "portal-ai-during-pause"
+
+    try:
+        # Seed a genuine prior receipt and history projection with the fake provider.
+        with monkeypatch.context() as unpaused:
+            unpaused.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
+            before_pause = client.post(
+                analyze_url,
+                json={"force_refresh": False},
+                headers=build_portal_headers(idempotency_key=replay_key),
+            )
+        assert before_pause.status_code == 200, before_pause.text
+        history_before = client.get(history_url, headers=build_portal_headers())
+        assert history_before.status_code == 200
+        assert len(history_before.json()["data"]["items"]) == 1
+        provider.requests.clear()
+
+        def unexpected(*args: object, **kwargs: object) -> None:
+            pytest.fail("paused analysis must not construct the Advisor or consume analysis limits")
+
+        with monkeypatch.context() as paused:
+            paused.setattr(portal_routes, "_get_portal_advisor_service", unexpected)
+            paused.setattr(portal_routes, "enforce_portal_ai_insight_request_rate_limit", unexpected)
+            for key, force_refresh in ((replay_key, False), (fresh_key, True)):
+                response = client.post(
+                    analyze_url,
+                    json={"force_refresh": force_refresh},
+                    headers=build_portal_headers(idempotency_key=key),
+                )
+                assert response.status_code == 409, response.text
+                assert response.json()["error_code"] == "advisor.feature_paused"
+                assert response.json()["data"] == {
+                    "feature": "operations_advisor",
+                    "retryable": False,
+                }
+
+        history_after = client.get(history_url, headers=build_portal_headers())
+        assert history_after.status_code == 200
+        assert history_after.json()["data"] == history_before.json()["data"]
+        assert provider.requests == []
+        with get_session(database_url) as session:
+            assert session.scalar(
+                select(PortalMutationIdempotencyReceipt).where(
+                    PortalMutationIdempotencyReceipt.principal_id == str(grant["principal_id"]),
+                    PortalMutationIdempotencyReceipt.idempotency_key == fresh_key,
+                )
+            ) is None
+    finally:
+        client.close()
+        dispose_engine(database_url)
 
 
 def test_portal_ai_insights_reject_other_site(tmp_path: Path) -> None:

@@ -74,6 +74,7 @@ def portal_auth_mode(request: Request) -> str:
 
 def _safe_portal_error_message(error_code: str) -> str:
     messages = {
+        "advisor.feature_paused": "Operations Advisor is temporarily paused",
         "auth.portal_session_required": "portal session is required",
         "auth.portal_session_revoked": "portal session is no longer valid",
         "auth.portal_session_invalid": "portal session is invalid",
