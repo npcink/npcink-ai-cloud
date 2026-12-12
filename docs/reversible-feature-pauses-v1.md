@@ -30,6 +30,11 @@ restore availability. Retention and artifact cleanup continue normally.
    Remove navigation, diagnostic directory and command-search entries. Old page
    URLs show a pause notice without fetching advisor data. The retained page,
    service implementation and translations remain available for future review.
+   Portal's legacy `POST /sites/{site_id}/ai-insights/analyze` also returns
+   `409 advisor.feature_paused` after site authorization, without claiming or
+   replaying an idempotency receipt, consuming analysis rate limits, or calling
+   a provider. The site-scoped history and deterministic monitoring reads stay
+   available; the deployed state requires separate verification.
 2. Cloud nightly inspection and site-operations analysis: pause new execution
    and retries; preserve WordPress-local deterministic checks and old results.
 3. Article audio: pause generation and regeneration; retain existing playback.
