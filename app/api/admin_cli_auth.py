@@ -37,6 +37,7 @@ from app.core.security import (
     extract_trace_id,
     resolve_client_scope_id,
 )
+from app.domain.advisor import availability as advisor_availability
 
 logger = get_logger(__name__)
 
@@ -50,14 +51,25 @@ ADMIN_CLI_AUDIT_SCOPE_KIND: Final = "admin_cli_token"
 ADMIN_CLI_SERVICE_PATH_PREFIX: Final = "/internal/service"
 ADMIN_CLI_LABEL_MAX_LENGTH: Final = 64
 
-# First CLI slice: read existing diagnostics and audit metadata only. An HTTP
-# GET is not enough: advisor summary routes can dispatch a model when enabled.
+# CLI read allowlist: operational diagnostics and audit metadata, plus advisor
+# read projections while the advisor release pause is active. GET alone is not
+# enough: advisor summary routes can dispatch a model once the pause is lifted,
+# so advisor paths fail closed outside the pause.
 _ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset({
     "/admin/overview",
     "/admin/runtime-telemetry",
     "/admin/runtime-telemetry/runs",
     "/audit-events",
     "/audit-events/summary",
+    "/advisor/runtime",
+    "/advisor/commercial",
+    "/advisor/routing",
+    "/advisor/site-diagnostics",
+    "/advisor/operations",
+    "/advisor/ops-summary",
+    "/advisor/ops-summary-preview",
+    "/advisor/ops-summary-history",
+    "/advisor/ops-summary-value",
 })
 
 
@@ -104,7 +116,11 @@ def _resolve_service_path(path: str) -> str | None:
 
 def is_admin_cli_readonly_path(path: str) -> bool:
     service_path = _resolve_service_path(path)
-    return service_path in _ADMIN_CLI_READONLY_PATHS
+    if service_path not in _ADMIN_CLI_READONLY_PATHS:
+        return False
+    if service_path.startswith("/advisor/") and not advisor_availability.OPERATIONS_ADVISOR_PAUSED:
+        return False
+    return True
 
 
 def _error_response(

@@ -36,11 +36,21 @@ security add-generic-password -U -s npcink-cloud-cli -a "$NPCINK_CLOUD_API_BASE_
 | `npcink diagnostics runs` | Recent runtime evidence |
 | `npcink audit events` | Audit event metadata, never stored payloads |
 | `npcink audit summary` | Aggregated audit counts |
+| `npcink advisor runtime` | Runtime advisor projection |
+| `npcink advisor commercial` | Commercial advisor projection |
+| `npcink advisor routing --site-id <id>` | Routing review candidates |
+| `npcink advisor site-diagnostics --site-id <id>` | Site diagnostics projection |
+| `npcink advisor operations` | Operations attention items |
+| `npcink advisor ops-summary` | On-call operations summary |
+| `npcink advisor ops-summary-preview` | On-call summary preview |
+| `npcink advisor ops-summary-history` | On-call summary history |
+| `npcink advisor ops-summary-value` | On-call value metrics |
 
 ```bash
 npcink --format table diagnostics runs --limit 20
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
+npcink advisor ops-summary --scope runtime
 ```
 
 Use `<command> --help` for supported filters. `--format json` (default) prints
@@ -53,13 +63,13 @@ or authorization, `4` rate limited, `5` upstream or network error.
 The original #1494 prototype mapped a 51-command Admin inventory into a CLI
 registry, including alternate paths, arbitrary query parameters, and attachment
 output. That was a broader design than the five paths explicitly allowed by
-#1493. Do not ship help entries that fail with the intended token, or expand the
-server allowlist to make them work. Customer, billing, settings, attachments,
-and advisor remain outside this slice. A GET method alone does not prove a
-route is appropriate for CLI credentials: some advisor reads can dispatch a
-model. The original registry can be studied at commit `cfb1b4c7` on PR #1494;
-see the [server contract](../docs/cloud-admin-information-architecture-v2.md)
-for the current boundary. Any expansion needs a separate scope review.
+#1493. Customer, billing, settings, and attachments remain outside this slice.
+
+Advisor reads are a controlled expansion added while
+`OPERATIONS_ADVISOR_PAUSED` is active. The server allowlist rejects every
+`/advisor/*` path as soon as the advisor resumes, because those GETs can
+dispatch a model once enabled. Re-enabling the advisor therefore requires a new
+scope review rather than silently keeping CLI access.
 
 Run `python -m pytest cli/tests` from the repository root to check command
 registration against the server's exact route allowlist and supported filters.

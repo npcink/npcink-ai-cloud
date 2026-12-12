@@ -14,6 +14,15 @@ EXPECTED_PATHS = {
     "diagnostics runs": "/admin/runtime-telemetry/runs",
     "audit events": "/audit-events",
     "audit summary": "/audit-events/summary",
+    "advisor runtime": "/advisor/runtime",
+    "advisor commercial": "/advisor/commercial",
+    "advisor routing": "/advisor/routing",
+    "advisor site-diagnostics": "/advisor/site-diagnostics",
+    "advisor operations": "/advisor/operations",
+    "advisor ops-summary": "/advisor/ops-summary",
+    "advisor ops-summary-preview": "/advisor/ops-summary-preview",
+    "advisor ops-summary-history": "/advisor/ops-summary-history",
+    "advisor ops-summary-value": "/advisor/ops-summary-value",
 }
 
 
