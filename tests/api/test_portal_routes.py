@@ -3406,7 +3406,9 @@ def test_paused_portal_ai_insights_reject_new_requests_and_replay_but_keep_histo
 
         with monkeypatch.context() as paused:
             paused.setattr(portal_routes, "_get_portal_advisor_service", unexpected)
-            paused.setattr(portal_routes, "enforce_portal_ai_insight_request_rate_limit", unexpected)
+            paused.setattr(
+                portal_routes, "enforce_portal_ai_insight_request_rate_limit", unexpected
+            )
             for key, force_refresh in ((replay_key, False), (fresh_key, True)):
                 response = client.post(
                     analyze_url,
