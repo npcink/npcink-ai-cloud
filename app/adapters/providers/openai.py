@@ -75,6 +75,12 @@ MAX_PROVIDER_IMAGE_RESPONSE_BYTES = (((MAX_PROVIDER_IMAGE_TOTAL_BYTES + 2) // 3)
 )
 ALLOWED_PROVIDER_IMAGE_RESPONSE_FORMATS = frozenset({"url", "b64_json"})
 ALLOWED_REASONING_EFFORTS = frozenset({"none", "low", "medium", "high", "max"})
+# Chat Completions providers use a small family of compatible terminal reasons.
+# Anything else is treated as an incomplete/unknown provider result so a partial
+# answer cannot be published as a successful runtime result.
+CHAT_COMPLETIONS_COMPLETE_FINISH_REASONS = frozenset(
+    {"stop", "tool_calls", "function_call", "end_turn", "eos_token", "stop_sequence"}
+)
 ALLOWED_MODEL_METADATA_OVERRIDE_FIELDS = frozenset(
     {
         "context_window",
@@ -668,6 +674,8 @@ class OpenAIProviderAdapter:
                     "response_status": result.output.get("response_status", "unknown"),
                 },
             )
+        if result_request.endpoint_variant == "chat_completions":
+            self._validate_chat_completion_finish_reason(result)
         return result
 
     def _post_with_compatibility_retry(
@@ -1248,11 +1256,7 @@ class OpenAIProviderAdapter:
             tokens_in=normalized_usage.total_input_tokens,
             tokens_out=normalized_usage.output_tokens,
             cost=cost_estimate.total_cost,
-            finish_reason=(
-                first_choice.get("finish_reason", "stop")
-                if isinstance(first_choice, dict)
-                else "stop"
-            ),
+            finish_reason=self._extract_chat_completion_finish_reason(first_choice),
             uncached_input_tokens=normalized_usage.uncached_input_tokens,
             cache_read_tokens=normalized_usage.cache_read_tokens,
             cache_write_tokens=normalized_usage.cache_write_tokens,
@@ -2586,6 +2590,31 @@ class OpenAIProviderAdapter:
             return " ".join(fragment for fragment in fragments if fragment).strip()
 
         return ""
+
+    @staticmethod
+    def _extract_chat_completion_finish_reason(choice: Any) -> str:
+        if not isinstance(choice, dict):
+            return ""
+        reason = choice.get("finish_reason")
+        return reason.strip().lower() if isinstance(reason, str) else ""
+
+    @staticmethod
+    def _validate_chat_completion_finish_reason(result: ProviderExecutionResult) -> None:
+        reason = result.finish_reason
+        if reason in CHAT_COMPLETIONS_COMPLETE_FINISH_REASONS:
+            return
+        reason_label = reason or "missing"
+        raise ProviderExecutionError(
+            "provider.output_contract_invalid",
+            f"Chat Completions response ended with {reason_label}",
+            tokens_in=result.tokens_in,
+            tokens_out=result.tokens_out,
+            cost=result.cost,
+            usage_context={
+                **result.usage_context(),
+                "finish_reason": reason_label,
+            },
+        )
 
     def _extract_responses_output_text(self, payload: dict[str, Any]) -> str:
         response_status = self._extract_responses_status(payload)
