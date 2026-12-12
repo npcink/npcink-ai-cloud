@@ -352,6 +352,7 @@ priority. Neither document is reclassified or moved by this cleanup batch.
 - [Admin UI Standard](cloud-admin-ui-standard-v1.md)
 - [Admin CLI 迁移盘点清单（P0）](admin-cli-migration-inventory-2026-12-10.md) — 2026-12-10 页面基线与候选映射；P1a/P1b 已收缩交付，当前范围以执行手册为准
 - [Admin CLI 当前状态与后续执行手册（2026-12-11）](admin-cli-execution-prompts-2026-12-11.md) — P1a/P1b 实际状态、G1/G2 补验收、P2 试点与 P3 边界；后续执行会话入口
+- [Admin CLI G1/G2 证据记录（2026-12-12）](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md) — M4 candidate 核心验证、五条 CLI 对等抽样、未覆盖项与人工接受边界
 - [Admin CLI 化落实流程（可视化）](admin-cli-rollout-plan-2026-12-11.html) — 五阶段、闸门、三波下线与红线；单文件离线页
 - [Admin Diagnostics Density Tier Session Retrospective — 2026-09-22](history/admin/2026/records/admin-diagnostics-density-tier-retrospective-2026-09-22.md) — closed session record for the compact density tier rollout (PR #1012): decisions, lessons for future AI sessions, and the densification backlog
 - [Runtime Diagnostics, Navigation and Validation Retrospective — 2026-10-08](history/admin/2026/records/runtime-diagnostics-navigation-and-validation-retrospective-2026-10-08.md) — dated interface and navigation decisions, regression controls, evidence limits and the unresolved historical Portal read failure; current merge/M4 acceptance remains separate

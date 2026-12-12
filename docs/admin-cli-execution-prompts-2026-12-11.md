@@ -11,10 +11,10 @@ Status: current execution handoff，已根据 2026-12-11 的实际 master、PR �
 | --- | --- | --- |
 | P0 盘点 | 规划产物完成，文档 PR #1497 待合入 | `admin-cli-migration-inventory-2026-12-10.md` 是 2026-12-10 快照，不是当前页面真相 |
 | P1a 令牌体系 | 已合入 | PR #1493，迁移为 `20261211_0093_admin_api_tokens`；CI 与聚焦测试通过 |
-| G1 | 代码/CI 证据已有，当前提交的 M4 精确重测待补 | 历史 M4 证据不是当前精确提交的候选验收 |
+| G1 | 核心 M4 candidate 重测完成，低频故障注入未单独核实 | 见 [G1/G2 证据记录](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)；不代替人工 accepted |
 | P1b CLI | 已合入 | PR #1494；当前只读范围是 5 条诊断/审计路径，CLI 测试与 CI 通过 |
-| G2 | 本地/CI 证据已有，CLI 与 Web/M4 数据比对待补 | 未完成前不得下线 Web 页面 |
-| P2 Web 逐页收缩 | 未开始 | 当前 master 仍保留 Admin 页面；先做 `audit` 或 `overview` 试点，不先做 advisor |
+| G2 | 五条 CLI 完成同窗口 API/CLI 技术对等抽样，人工接受待定 | 空数据/错误抽样与 Web 交互未单独核实；未完成前不得下线 Web 页面 |
+| P2 Web 逐页收缩 | 未开始 | G2 技术证据已具备但尚待人工接受；当前 master 仍保留 Admin 页面，先做 `audit` 或 `overview` 试点，不先做 advisor |
 | P3 CLI 写提案 | 未启动 | 继续默认关闭；需要单独批准 |
 | Advisor 扩展 | 独立候选 | PR #1498 尚未合入；当前不属于 P1b 完成范围 |
 
@@ -54,6 +54,8 @@ npcink audit summary
 - 把 PR 合入、M4 candidate validated、accepted、production 当成同一个状态。
 
 ## 1. 配套文档与证据底稿
+
+最新验证底稿：[`admin-cli-g1-g2-evidence-2026-12-12.md`](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)。它记录 M4 candidate 的核心验证结果、未覆盖项和状态分离。
 
 | 文档/证据 | 用途 |
 | --- | --- |
@@ -218,9 +220,9 @@ P3 只有在 P2 基本完成且人工单独批准后才重新讨论。即使启�
 ## 8. 人工操作顺序备忘
 
 1. 先合入或明确接受 P0 文档 PR #1497；不要再按旧 P1a/P1b 提示词开新实现会话。
-2. 批准 G1 补验收，确认当前 master 的 P1a 候选证据。
-3. 批准 G2 数据比对，确认当前五条 CLI 的字段边界。
-4. G2 通过后，单独批准 P2；首个页面从 `audit` 或总览中选择。
+2. 审阅 [G1/G2 证据记录](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)，确认当前 master 的 P1a 候选证据与五条 CLI 的字段边界。
+3. 明确 G1/G2 是“技术证据通过”还是正式 `accepted`；未明确前不进入 P2。
+4. G2 通过并接受后，单独批准 P2；首个页面从 `audit` 或总览中选择。
 5. PR #1498 的 advisor 扩展另行评审，不作为 P2 前置条件。
 6. P3 继续关闭，除非人工重新提出明确价值和边界。
 7. 主工作区的混合 WIP、旧 0092 草稿和已锁定 worktree 不由执行会话清理。
