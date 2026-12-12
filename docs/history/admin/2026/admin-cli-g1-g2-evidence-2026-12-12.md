@@ -3,8 +3,8 @@
 Status: candidate validation and technical comparison recorded; **not human
 acceptance, production deployment, or permission to start P2**.
 
-本记录对应 [Admin CLI 当前状态与后续执行手册](../../admin-cli-execution-prompts-2026-12-11.md)。
-它只记录当前 `origin/master` 已合入的 P1a/P1b，不重新实现 P1a/P1b，也不扩大
+本记录对应 [Admin CLI 当前状态与后续执行手册](../../../admin-cli-execution-prompts-2026-12-11.md)。
+它只记录已合入 `master` 的 P1a/P1b，不重新实现 P1a/P1b，也不扩大
 CLI 白名单。
 
 ## 1. 候选身份与访问路径
@@ -12,12 +12,12 @@ CLI 白名单。
 | 项目 | 证据 |
 | --- | --- |
 | Cloud source revision | `eb468584daa9aadb83972938c79a8d9507a58e27` |
-| M4 acceptance state | `accepted`；`promotion_pr=1496` |
+| M4 部署状态 | 既有部署标记为 `accepted`（`promotion_pr=1496`）；不是 G1/G2 人工验收 |
 | M4 migration head | `20261211_0093 (head)` |
 | M4 health | `/health/live=200` |
 | M4 runtime | API、frontend、proxy、Postgres、Redis healthy/running；源码 clean |
-| M4 SSH route | 实际选择办公室 LAN `muze@192.168.10.200` |
-| 其他路由观察 | Pgy `172.16.3.35` 本次超时；未切换正在执行的操作 |
+| M4 SSH route | 实际选择办公室 LAN |
+| 其他路由观察 | Pgy 本次超时；未切换正在执行的操作 |
 | 普通 preview HTTP | `proxy` 对 `/internal/` 返回 404；本记录的 CLI 抽样在同一 M4 API 容器 loopback 执行 |
 
 最后一项是重要边界：本记录证明的是 M4 candidate 上的 API/CLI 合同与数据，
@@ -33,7 +33,7 @@ CLI 白名单。
 - 本地验证覆盖令牌明文一次展示、哈希存储、五条白名单 GET、写方法拒绝、
   confirm/operations 路径拒绝、过期、吊销、限速、审计和既有内部 token 兼容。
 - P1a/P1b 已分别合入 PR #1493、PR #1494。文档 PR #1497 的 CI 仍需以最新
-  `600a420f` 的检查结果为准；CI 通过不等于 M4 或人工验收。
+  head 的检查结果为准；CI 通过不等于 M4 或人工验收。
 
 ## 3. G1：P1a 当前候选验证
 
@@ -61,9 +61,9 @@ CLI 白名单。
 
 ### 尚未单独在 M4 复现的项
 
-- 过期 token 的候选环境实测目前由本地 35 个聚焦测试覆盖；本次没有为了等待
+- 过期拒绝由本地测试覆盖，未在共享 M4 单独复验；本次没有为了等待
   过期或直接改写 M4 数据库时钟而扩大共享运行时操作。
-- 审计存储故障时“不阻断主流程”仍以代码旁路实现和本地测试/审查为依据，未在
+- 审计存储故障时“不阻断主流程”仍以代码审查为依据，未在
   M4 人为制造数据库故障。制造故障不属于本次低影响验证范围。
 
 因此 G1 的准确结论是：**P1a 当前 M4 candidate 的核心安全/边界验证通过，
@@ -85,7 +85,7 @@ CLI 白名单。
 另验证：
 
 - CLI token 只从容器内环境变量注入，未出现在命令参数拼接中；CLI 输出未包含
-  token。
+  token；未独立扫描服务日志，也未验证操作者工作机的 Keychain 和持久化路径。
 - 管理员 token 列表不返回 token 明文或 SHA-256 哈希。
 - CLI 的 mock transport、格式化和错误映射仍由本地测试覆盖；M4 抽样只读取
   已批准的五条路径。
@@ -94,11 +94,10 @@ CLI 白名单。
 
 - 空数据窗口、非法过滤值及网络/重定向错误的真实 M4 抽样没有单独形成记录；
   不把“当前有数据窗口返回 200”外推为全部错误/空数据行为。
-- 本次对比是 API/CLI 数据对等，不是 Web 页面逐像素或 PC 交互验收。
+- 本次是 API/CLI 部分字段与形状抽样，不是实际翻页或 Web 任务等价证明。
+- `overview` 不是纯聚合数值：返回内容还含订阅、账户和站点元数据，不应把整段原始输出自动注入 AI 上下文。
 
-因此 G2 的准确结论是：**五条命令在当前 M4 candidate 上完成了技术对等抽样，
-未发现字段、分页、脱敏或动态窗口异常；正式 G2 accepted 仍需人工确认是否接受
-上述未覆盖项。**
+因此 G2 的准确结论是：**五条命令对已抽查字段与响应形状一致，未完成 G2 放行；尚无操作者访问链路、真实异常/空数据或 Web 工作流可替代的证据。**
 
 ## 5. 状态分离
 
@@ -114,10 +113,7 @@ CLI 白名单。
 
 ## 6. 建议
 
-1. 人工先确认本记录是否足以接受 G1/G2；若接受，P2 只启动一个低风险 `audit`
-   试点，不做批量页面删除。
-2. P2 试点前先决定 CLI 的操作员访问面：继续内部 API-only，或增加受控 API
-   访问路径；不要复用普通 Web 预览代理的 `/internal/`。
-3. 在没有真实重复使用/节省时间证据前，不把“CLI 与 Web 数据一致”解释为产品
-   价值已经成立；CLI 当前首先是低风险的诊断读取器和 AI 辅助观察接口。
-4. 不启动 advisor、accounts、billing、support、附件扩展，也不启动 P3 写提案。
+1. 人工审阅本次 G1/G2 部分证据与缺项；不因此放行 P2。
+2. 如有真实复用需求，先单独决定并验证操作者的受控私有访问路径。不放宽普通 Web 预览代理，不为本次验证开放 `/internal/`。
+3. 保留 Web，用 `audit` 做 3–5 次自然排障对照，记录耗时、回退 Web 的原因和缺失信息；只有反复节省时间且必要工作流无缺口，才单独评估单页收缩。
+4. 不启动 advisor、accounts、billing、support、附件扩展或 P3 写提案。

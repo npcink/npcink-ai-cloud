@@ -11,10 +11,10 @@ Status: current execution handoff，已根据 2026-12-11 的实际 master、PR �
 | --- | --- | --- |
 | P0 盘点 | 规划产物完成，文档 PR #1497 待合入 | `admin-cli-migration-inventory-2026-12-10.md` 是 2026-12-10 快照，不是当前页面真相 |
 | P1a 令牌体系 | 已合入 | PR #1493，迁移为 `20261211_0093_admin_api_tokens`；CI 与聚焦测试通过 |
-| G1 | 核心 M4 candidate 重测完成，低频故障注入未单独核实 | 见 [G1/G2 证据记录](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)；不代替人工 accepted |
+| G1 | M4 内部核心复测完成，过期与审计故障未在 M4 单独复现 | 见 [G1/G2 证据记录](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)；不代替人工 accepted |
 | P1b CLI | 已合入 | PR #1494；当前只读范围是 5 条诊断/审计路径，CLI 测试与 CI 通过 |
-| G2 | 五条 CLI 完成同窗口 API/CLI 技术对等抽样，人工接受待定 | 空数据/错误抽样与 Web 交互未单独核实；未完成前不得下线 Web 页面 |
-| P2 Web 逐页收缩 | 未开始 | G2 技术证据已具备但尚待人工接受；当前 master 仍保留 Admin 页面，先做 `audit` 或 `overview` 试点，不先做 advisor |
+| G2 | 五条 CLI 完成 M4 内部 API 字段/形状抽样，未放行 | 操作者访问链路、错误/空数据和 Web 任务等价未验证 |
+| P2 Web 逐页收缩 | 未开始 | 保留 Web；先验证 `audit` 的日常使用价值，不先做 advisor |
 | P3 CLI 写提案 | 未启动 | 继续默认关闭；需要单独批准 |
 | Advisor 扩展 | 独立候选 | PR #1498 尚未合入；当前不属于 P1b 完成范围 |
 
@@ -55,7 +55,7 @@ npcink audit summary
 
 ## 1. 配套文档与证据底稿
 
-最新验证底稿：[`admin-cli-g1-g2-evidence-2026-12-12.md`](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)。它记录 M4 candidate 的核心验证结果、未覆盖项和状态分离。
+2026-12-12 验证底稿：[`admin-cli-g1-g2-evidence-2026-12-12.md`](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)。它记录 M4 精确部署版本、内部 API 抽样及未覆盖项；不等于工作机可用、Web 等价或人工验收。
 
 | 文档/证据 | 用途 |
 | --- | --- |
@@ -135,7 +135,7 @@ merged / accepted / production not changed。任何一项没有证据都写“�
 **启动条件**：G1 补验收完成，或人工明确允许在既有 P1a 证据下独立完成 P1b 对比。
 
 ```text
-【任务】只针对当前 master 已合入的五条 CLI 命令，完成 CLI 与 Web/后端同口径数据比对。
+【任务】只针对当前 master 已合入的五条 CLI 命令，抽样核对 CLI 与对应内部 API 数据。
 不新增命令，不扩展 server allowlist，不修改 app/ 与 frontend/。
 
 【命令】
@@ -147,7 +147,7 @@ npcink audit summary
 
 【验证】
 1. 使用 M4 candidate 或人工批准的同一候选环境；禁止用生产付费调用制造数据。
-2. 抽取 3–5 条命令，记录 CLI JSON、对应 Web/后端响应和时间窗口。
+2. 抽取 3–5 条命令，记录 CLI JSON、对应内部 API 响应和时间窗口。
 3. 比对字段、分页/过滤、错误码、脱敏边界和空数据行为。
 4. 验证 token 不出现在进程参数、日志或落盘配置；Keychain/环境变量读取链符合说明。
 5. 所有测试使用 mock transport；真实环境只做已批准的只读抽样。
@@ -161,15 +161,15 @@ npcink audit summary
 
 ### G2 人工放行条件
 
-- [ ] 五条命令与同一时间窗口的 Web/后端数据一致
+- [ ] 五条命令在同一窗口与对应内部 API 的需比对字段一致
 - [ ] JSON schema、分页过滤、错误码和脱敏边界已确认
-- [ ] CLI 凭证未落盘、未进入日志/进程参数的证据齐全
+- [ ] 在操作者的受控入口实测凭证不进入日志、进程参数或普通配置文件
 - [ ] app/ 与 frontend/ 无非必要改动
 - [ ] G2 结论明确为 accepted 或未通过，不用“代码已合入”替代
 
 ## 5. P2｜Web 逐页收缩（一页一个会话、一个 PR）
 
-**启动条件**：G2 明确通过，并由人工批准启动 P2。当前首选试点是 `audit` 或 `overview`，不是 `ai-advisor`。
+**启动条件**：G2 明确通过并由人工批准；先确认操作者可从工作机经受控私有入口使用 CLI，不放宽 Web 对 `/internal/` 的拦截。保留 Web，用 `audit` 做 3–5 次真实排障对照，记录耗时、是否回退 Web 及原因；只有确有重复收益且必需工作流无缺口，才另行评估单页收缩。`overview` 不自动跟进，`ai-advisor` 不进入试点。
 
 ```text
 【前置】G2 已通过；当前页面有已批准的 CLI 对等命令和数据比对证据。
@@ -222,7 +222,7 @@ P3 只有在 P2 基本完成且人工单独批准后才重新讨论。即使启�
 1. 先合入或明确接受 P0 文档 PR #1497；不要再按旧 P1a/P1b 提示词开新实现会话。
 2. 审阅 [G1/G2 证据记录](history/admin/2026/admin-cli-g1-g2-evidence-2026-12-12.md)，确认当前 master 的 P1a 候选证据与五条 CLI 的字段边界。
 3. 明确 G1/G2 是“技术证据通过”还是正式 `accepted`；未明确前不进入 P2。
-4. G2 通过并接受后，单独批准 P2；首个页面从 `audit` 或总览中选择。
+4. 先用 `audit` 在保留 Web 的前提下验证使用价值；再单独决定是否批准 P2。
 5. PR #1498 的 advisor 扩展另行评审，不作为 P2 前置条件。
 6. P3 继续关闭，除非人工重新提出明确价值和边界。
 7. 主工作区的混合 WIP、旧 0092 草稿和已锁定 worktree 不由执行会话清理。

@@ -254,7 +254,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
       所有写变更保留人工确认；秘钥类内容永久保留 Web 表单。本页现在用于展示已合入阶段、G1/G2 补验收和 P2/P3 放行边界。
     </p>
     <div class="hero-meta">
-      <span class="chip"><span class="pulse"></span>状态：P1a/P1b 已合入，待 G1/G2 补验收</span>
+      <span class="chip"><span class="pulse"></span>状态：P1a/P1b 已合入，待 G1/G2 未放行</span>
       <span class="chip">页面资产：P0 基线 27 个；当前 master 已含 29 个 page.tsx</span>
       <span class="chip">后端：service.py 142 个处理器 + 5 个 admin 子路由</span>
       <span class="chip">策略：冻结增量 → 读层先行 → 逐页收缩 → 写提案最后评估</span>
@@ -353,9 +353,9 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
           <div class="phase-head" onclick="togglePhase(this)">
             <div>
               <h3>P1a · 只读令牌体系（后端认证基础） <span class="chev">▼</span></h3>
-              <div class="goal">已建立远程 CLI 只读凭证；当前只补当前 master 精确提交的 G1 候选证据，不复制旧草稿</div>
+              <div class="goal">已建立远程 CLI 只读凭证；M4 已完成核心边界抽样，未完成 G1 人工验收</div>
             </div>
-            <div class="badges"><span class="badge done">已合入</span><span class="badge wait">G1 补验收</span></div>
+            <div class="badges"><span class="badge done">已合入</span><span class="badge wait">G1 待人工确认</span></div>
           </div>
           <div class="phase-body">
             <div class="kv-grid">
@@ -391,9 +391,9 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
           <div class="phase-head" onclick="togglePhase(this)">
             <div>
               <h3>P1b · CLI 只读客户端 <span class="chev">▼</span></h3>
-              <div class="goal">已合入五条诊断/审计只读命令；当前补 G2 数据比对，不扩展 P0 候选映射</div>
+              <div class="goal">已合入五条诊断/审计只读命令；已抽样比对 M4 内部 API；不是从工作机使用或替代 Web 的证据</div>
             </div>
-            <div class="badges"><span class="badge done">已合入</span><span class="badge wait">G2 补验收</span></div>
+            <div class="badges"><span class="badge done">已合入</span><span class="badge wait">G2 未放行</span></div>
           </div>
           <div class="phase-body">
             <div class="kv-grid">
@@ -418,7 +418,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
               </div>
             </div>
             <div class="gate"><b>评审闸门 G2：</b>数据比对结果 + JSON schema 抽查；确认字段边界（本地 AI 能看到什么）后才允许动 Web 页面。</div>
-            <div class="dep">当前状态：PR #1494 已合入 · 等 G2 完成 CLI 与 Web/M4 数据比对后才可动 Web 页面</div>
+            <div class="dep">当前状态：PR #1494 已合入 · 普通预览不暴露内部 API；先验证操作者受控入口及实际价值</div>
           </div>
         </div>
       </div>
@@ -454,7 +454,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
               </div>
             </div>
             <div class="gate"><b>评审闸门 G3（每个 PR 一次）：</b>PR 描述必须含 CLI 对等命令、数据比对证据、删除文件清单、测试结果；范围超出单页直接驳回。</div>
-            <div class="dep">前置依赖：G2 明确通过 · 首个试点优先 audit 或 overview；ai-advisor 暂缓</div>
+            <div class="dep">前置依赖：G2 人工放行 · 保留 Web，先以 audit 验证实际节省时间 · 页面改动单独授权</div>
           </div>
         </div>
       </div>
@@ -552,7 +552,7 @@ footer{margin-top:64px;border-top:1px solid var(--rule);background:var(--bg2)}
     <div class="wave-grid">
       <div class="wave">
         <h3><span class="w">1</span>Wave 1 · 纯只读页</h3>
-        <div class="when">G2 通过后首批，先做低风险试点</div>
+        <div class="when">G2 放行后先做 audit 并行对照，不自动下线</div>
         <ul>
           <li>audit（当前已有 audit events / audit summary）</li>
           <li>page.tsx 总览（当前已有 overview）</li>
