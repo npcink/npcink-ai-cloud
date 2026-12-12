@@ -112,7 +112,6 @@ for (const name of [
   'PortalSiteSummaryRecord',
   'PortalUsageSummaryPayload',
   'PortalMonitoringOverviewSummary',
-  'PortalDiagnosticAdvisorSummary',
   'PortalPluginObservabilitySummary',
   'PortalMediaObservabilitySummary',
   'PortalVectorObservabilitySummary',
