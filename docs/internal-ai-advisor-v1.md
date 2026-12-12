@@ -184,7 +184,6 @@ Initial API:
 - `POST /internal/service/advisor/ops-summary-review`
 - `GET /internal/service/advisor/ops-summary-history`
 - `GET /internal/service/advisor/ops-summary-value`
-- `GET /portal/v1/sites/{site_id}/diagnostic-advisor`
 - `GET /portal/v1/sites/{site_id}/ai-insights/history`
 - `POST /portal/v1/sites/{site_id}/ai-insights/analyze`
 
@@ -383,14 +382,13 @@ These endpoints are internal/operator read surfaces. They must use existing
 internal service or platform-admin authorization and must not be exposed as
 customer runtime APIs.
 
-Portal exposure is limited to site-scoped, redacted operational explanation.
-`/portal/v1/sites/{site_id}/diagnostic-advisor` may show the current site's top
-diagnostic items, likely causes, next steps, evidence window, generation time,
-and lightweight workflow status (`new`, `acknowledged`, `muted`, `resolved`).
-Status is review context only; it must not grant Cloud a WordPress write path or
-repair authority. Portal diagnostics must not expose internal operator guidance,
-cross-customer comparisons, provider credential details, raw plugin payloads, or
-repair controls.
+Portal uses the site-scoped `GET /portal/v1/sites/{site_id}/monitoring-overview`
+and its `action_required` items for current monitoring. The former Portal
+Advisor GET was retired before external distribution; the internal
+`GET /internal/service/advisor/site-diagnostics` read still uses the shared
+Advisor projection. Portal monitoring remains read-only and must not expose
+internal operator guidance, cross-customer comparisons, provider credential
+details, raw plugin payloads, or repair controls.
 
 ## Frontend Surface
 
