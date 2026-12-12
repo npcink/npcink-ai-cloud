@@ -96,11 +96,13 @@ from app.domain.provider_connections.service import (
 )
 from app.domain.provider_resources import build_admin_ai_resource_projection
 from app.domain.runtime.availability import paused_runtime_feature
+from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.models import (
     RUNTIME_BACKLOG_SCOPE_KIND_PATTERN,
     RUNTIME_DIAGNOSTIC_ISSUE_KIND_PATTERN,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.service import RuntimeRunNotFoundError, RuntimeService
 from app.domain.service_settings import (
     ServiceSettingsAdminError,
@@ -7201,8 +7203,12 @@ async def get_runtime_diagnostics_summary(
     if auth is not None:
         return auth
     services = get_cloud_services(request)
+    diagnostics = RuntimeDiagnosticsQueryService(
+        database_url=services.settings.database_url,
+        run_projector=RuntimeRunProjector(),
+    )
     result = await run_in_threadpool(
-        RuntimeService(services.settings.database_url).get_runtime_diagnostics_summary,
+        diagnostics.get_runtime_diagnostics_summary,
         site_id=site_id,
         recent_minutes=recent_minutes,
     )
