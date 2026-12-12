@@ -79,6 +79,66 @@ def test_standard_wordpress_text_does_not_impose_deepseek_reasoning(endpoint_var
     assert not {"reasoning", "thinking", "reasoning_effort"} & payload.keys()
 
 
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens", "content_filter", None])
+def test_chat_completions_incomplete_or_missing_finish_reason_fails_closed(
+    finish_reason: str | None,
+) -> None:
+    choice = {"message": {"role": "assistant", "content": "partial answer"}}
+    if finish_reason is not None:
+        choice["finish_reason"] = finish_reason
+    adapter = OpenAIProviderAdapter(
+        api_key="mock-key",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "model": "gpt-6.2-sol",
+                    "choices": [choice],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 34},
+                },
+            )
+        ),
+    )
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text",
+            endpoint_variant="chat_completions",
+            model_id="gpt-6.2-sol",
+            input_payload={"messages": [{"role": "user", "content": "Answer"}]},
+        ))
+    assert error.value.error_code == "provider.output_contract_invalid"
+    assert error.value.tokens_in == 12
+    assert error.value.tokens_out == 34
+    assert error.value.usage_context["finish_reason"] == (finish_reason or "missing")
+
+
+def test_chat_completions_complete_finish_reason_returns_result() -> None:
+    adapter = OpenAIProviderAdapter(
+        api_key="mock-key",
+        transport=httpx.MockTransport(
+            lambda _: httpx.Response(
+                200,
+                json={
+                    "model": "gpt-6.2-sol",
+                    "choices": [{
+                        "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "complete"},
+                    }],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 3},
+                },
+            )
+        ),
+    )
+    result = adapter.execute(_build_request(
+        execution_kind="text",
+        endpoint_variant="chat_completions",
+        model_id="gpt-6.2-sol",
+        input_payload={"messages": [{"role": "user", "content": "Answer"}]},
+    ))
+    assert result.finish_reason == "stop"
+    assert result.output["output_text"] == "complete"
+
+
 @pytest.mark.parametrize("budget", [48, 140])
 def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int) -> None:
     adapter = OpenAIProviderAdapter(
@@ -744,7 +804,15 @@ def test_sol_chat_does_not_send_reasoning_without_an_explicit_choice(model_id: s
         body = json.loads(request.content)
         assert body["model"] == model_id
         assert not {"reasoning_effort", "reasoning", "thinking"} & body.keys()
-        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{
+                    "finish_reason": "stop",
+                    "message": {"content": "ok"},
+                }],
+            },
+        )
 
     adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(assert_outbound))
     adapter.execute(_build_request(
