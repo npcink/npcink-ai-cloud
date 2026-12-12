@@ -119,16 +119,16 @@ library checker still provides the narrow structural gate:
 python3 scripts/check_engineering_command_inventory.py
 ```
 
-## 5. Current Baseline
+## 5. Current Inventory and Routine Entry Point
 
-After the reviewed legacy Mini Preview removal on 2026-08-03, the inventory
-contains:
+Read current counts from the executable inventory checker rather than keeping
+another total in this document:
 
-- root package: 110 commands;
-- frontend package: 31 commands;
-- total: 141 commands.
+```bash
+python3 scripts/check_engineering_command_inventory.py
+```
 
-`check:changed` is the single-session local gate router. It classifies the
+`pnpm run check:changed` is the routine single-session local entry point. It classifies the
 current diff, reports its tier and matched domain contracts, runs only focused
 local checks, and reports browser or M4 work as follow-up evidence rather than
 mutating shared or external systems. Domain rules remain declarative and
@@ -148,6 +148,6 @@ current bounded-recovery caller. Governed `m4:preview:*` commands remain the
 supported shared Cloud preview interface. Dated evidence continues to describe
 the historical commands without keeping them executable.
 
-This baseline is an observation and governance gate, not proof that every
+The inventory report is an observation and governance gate, not proof that every
 active command should exist forever. Later cleanup must use the inventory's
 usage, owner, replacement, and evidence fields rather than command-count goals.

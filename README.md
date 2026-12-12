@@ -197,53 +197,27 @@ Every development session starts by:
 5. inspecting shared M4 state before a mutating M4 operation;
 6. declaring a compact change envelope before editing.
 
-Use the narrowest validation lane that answers the changed seam:
-
-| Scope | First useful gate | Runtime expectation |
-| --- | --- | --- |
-| Documentation/policy | links, formatting, focused policy contract | no M4 by default |
-| Backend contract/domain | focused pytest, Ruff, mypy | source-only M4 sync when runtime behavior changes |
-| API/auth/perimeter | focused API tests plus `check:perimeter` | focused M4 consumer proof |
-| Frontend/Admin | type-check, targeted lint, UI contracts | browser gate; M4 only when the declared risk requires it |
-| Dependency/Docker/Compose/deploy | focused contract and release checks | M4 deploy only when fingerprint requires it |
-| CI-only | focused script/contract replay | GitHub Actions is the runtime |
-
-Common commands:
+Start routine local verification with the current-diff router:
 
 ```bash
-pnpm run check:changed -- --plan
-pnpm run check:changed -- --doctor
 pnpm run check:changed
-pnpm run verify:local
-pnpm run worktree:audit
-pnpm run test:contract
-pnpm run test:domain
-pnpm run test:api
-pnpm run check:fast
-pnpm run check:seam
-pnpm run check:perimeter
-pnpm run check:anti-drift
-pnpm run lint
-pnpm run frontend:type-check
-pnpm run frontend:lint
 ```
 
-The complete command catalog and lifecycle metadata live in
-[`config/engineering-command-inventory-v1.json`](config/engineering-command-inventory-v1.json)
-and the [Engineering Command Inventory Standard](docs/engineering-command-inventory-standard-v1.md).
+Use `pnpm run check:changed -- --plan` to see the selected checks without running
+that plan, or `pnpm run check:changed -- --doctor` to check local prerequisites.
+The router runs focused local gates and reports any browser or M4 follow-up
+separately. It does not publish, mutate M4, or touch production.
 
-`pnpm run verify:local` is the explicit development gate. It runs the
-current-diff checks selected by `check:changed` in the `development` lane and
-does not create a PR, invoke GitHub Actions, mutate M4, or touch production.
-Run it before publishing a branch. The merge and release lanes remain separate
-because they answer different questions: repository integration and production
-safety, respectively.
+Use the [verification guide](docs/engineering/verification-commands.md) for
+specialized checks and the [Engineering Command Inventory Standard](docs/engineering-command-inventory-standard-v1.md)
+for the complete catalog, ownership, and retirement rules. The merge and release
+lanes remain separate from routine local verification.
 
 For the fixed zero-paid Provider/Portal regression scope, use
 `pnpm run verify:local -- --critical --plan`, then `--doctor` or execution
 without either flag. The [critical regression runbook](docs/local-critical-regression-v1.md)
 defines the in-process Fake API, loopback Mock browser, fail-on-skip receipts,
-and separate M4/production evidence. The ordinary current-diff mode is unchanged.
+and separate M4/production evidence.
 
 ## M4 Preview and Evidence
 

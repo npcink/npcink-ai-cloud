@@ -8,18 +8,21 @@ If a command’s environment is unclear, open its `owner_doc` via
 [engineering-command-inventory-standard-v1.md](../engineering-command-inventory-standard-v1.md)
 and `config/engineering-command-inventory-v1.json`. Do not invent aliases.
 
-## Router (choose a gate)
+## Routine local verification
 
 ```bash
-pnpm run check:changed -- --plan
-pnpm run check:changed -- --doctor
 pnpm run check:changed
 ```
+
+Add `-- --plan` to preview the selected gates or `-- --doctor` to check local
+prerequisites. Use the commands below directly only when a plan, runbook, or
+specific verification need calls for them. Browser and M4 follow-up is reported
+separately; this command does not publish or mutate a shared environment.
 
 Implementation: `scripts/check_changed.py` (also uses
 `config/ai-development-validation-rules-v1.json`).
 
-## Common local gates (real scripts)
+## Specialized local gates (real scripts)
 
 | Intent | Command | Notes |
 | --- | --- | --- |
@@ -27,7 +30,7 @@ Implementation: `scripts/check_changed.py` (also uses
 | API / perimeter | `pnpm run check:seam` | `test:api` then `check:perimeter` |
 | Perimeter only | `pnpm run check:perimeter` | `make perimeter` |
 | Anti-drift | `pnpm run check:anti-drift` | Node scripts under `scripts/` |
-| Local verify bundle | `pnpm run verify:local` | `scripts/verify-local.sh` |
+| Local verification wrapper | `pnpm run verify:local` | Retained for existing callers; ordinary mode delegates to the same router, and named modes have separate runbooks |
 | Doc links | `pnpm run check:doc-reachability` | `scripts/check_doc_reachability.py` |
 | PR body contract tests | `pnpm run test:pr-body-contract` | `scripts/test-pr-body-contract.py` |
 | Release policy check | `pnpm run check:release-policy` | `scripts/check-release-policy.sh` |
