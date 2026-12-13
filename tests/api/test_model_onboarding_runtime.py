@@ -44,7 +44,10 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[str]], lis
         assert model in available
         return httpx.Response(200, json={
             "model": model,
-            "choices": [{"message": {"content": '{"title":"Reviewable WordPress AI"}'}}],
+            "choices": [{
+                "finish_reason": "stop",
+                "message": {"content": '{"title":"Reviewable WordPress AI"}'},
+            }],
             "usage": {"prompt_tokens": 12, "completion_tokens": 8},
         })
 
