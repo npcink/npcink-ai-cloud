@@ -38,6 +38,10 @@ class RecordingTransport:
             "/admin/runtime-telemetry/runs?limit=5&site_id=site_1",
         ),
         (
+            ["diagnostics", "runs", "--site-id", "site_1", "--run-id", "run_1", "--limit", "1"],
+            "/admin/runtime-telemetry/runs?limit=1&run_id=run_1&site_id=site_1",
+        ),
+        (
             ["audit", "events", "--event-kind", "runtime.called"],
             "/audit-events?event_kind=runtime.called",
         ),
@@ -65,11 +69,19 @@ def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) ->
         ["audit", "events", "--include-payload"],
         ["audit", "events", "--param", "include_payload=true"],
         ["audit", "summary", "--event-id", "1"],
+        ["diagnostics", "runtime", "--run-id", "run_1"],
     ],
 )
 def test_unavailable_commands_and_filters_are_rejected_before_http(argv: list[str]) -> None:
     transport = RecordingTransport()
     assert run(argv, environ={"NPCINK_CLOUD_TOKEN": TOKEN}, transport=transport) == 2
+    assert transport.calls == []
+
+
+def test_exact_run_requires_a_site_before_http(capsys: pytest.CaptureFixture[str]) -> None:
+    transport = RecordingTransport()
+    assert run(["diagnostics", "runs", "--run-id", "run_1"], environ={}, transport=transport) == 2
+    assert "--run-id requires --site-id" in capsys.readouterr().err
     assert transport.calls == []
 
 

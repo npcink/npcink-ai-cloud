@@ -79,6 +79,14 @@ def _add_spec_arguments(parser: argparse.ArgumentParser, spec: CommandSpec) -> N
 
 
 def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespace) -> int:
+    for arg in spec.args:
+        if arg.requires and getattr(args, arg.name, None) is not None:
+            if not getattr(args, arg.requires, ""):
+                raise CliError(
+                    EXIT_USAGE,
+                    "cli.argument_required",
+                    f"--{arg.name.replace('_', '-')} requires --{arg.requires.replace('_', '-')}",
+                )
     base_url = resolve_base_url(getattr(args, "base_url", ""), environ=context.environ)
     token = resolve_token(
         base_url=base_url,

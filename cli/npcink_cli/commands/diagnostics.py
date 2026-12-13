@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from ..specs import CommandSpec
+from ..specs import ArgSpec, CommandSpec
 from ._args import CAPABILITY, LIMIT, RECENT_MINUTES, SINCE, SITE_ID
 
 DOMAIN = "diagnostics"
@@ -19,6 +19,9 @@ SPECS: tuple[CommandSpec, ...] = (
         "runs",
         "/admin/runtime-telemetry/runs",
         "Runtime telemetry runs",
-        _TELEMETRY_ARGS,
+        (
+            *_TELEMETRY_ARGS,
+            ArgSpec("run_id", help="exact run ID (requires --site-id)", requires="site_id"),
+        ),
     ),
 )

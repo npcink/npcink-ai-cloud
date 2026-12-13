@@ -39,9 +39,19 @@ security add-generic-password -U -s npcink-cloud-cli -a "$NPCINK_CLOUD_API_BASE_
 
 ```bash
 npcink --format table diagnostics runs --limit 20
+npcink diagnostics runs --site-id site_example --run-id run_example --recent-minutes 1440
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
+
+On M4 development preview, the existing `http://127.0.0.1:18010` tunnel
+forwards only these five GET routes with a CLI bearer token; other internal
+routes stay blocked. This does not change the production ingress.
+
+For an exact run, use `--run-id` with `--site-id` and a window covering the run.
+It matches on the server before the list limit is applied. Use
+`audit events --site-id … --scope-kind runtime_run --scope-id …` to look for
+recorded audit events for the same run.
 
 Use `<command> --help` for supported filters. `--format json` (default) prints
 `data`, `raw` prints the response envelope, and `table` is for human reading.

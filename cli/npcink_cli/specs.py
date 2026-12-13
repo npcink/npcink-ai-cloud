@@ -11,6 +11,7 @@ class ArgSpec:
     name: str
     kind: ArgKind = "str"
     help: str = ""
+    requires: str = ""
 
 
 @dataclass(frozen=True, slots=True)
