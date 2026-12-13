@@ -17,19 +17,6 @@ ALL_API_PATHS = {
 
 FULL_BACKEND_API_PATHS = {"app/api/auth.py"}
 
-PORTAL_ROUTE_TESTS = (
-    "tests/api/test_portal_idempotency.py",
-    "tests/api/test_portal_routes.py",
-)
-SERVICE_ROUTE_TESTS = (
-    "tests/api/test_service*_routes.py",
-    "tests/api/test_admin_observation_windows.py",
-    "tests/api/test_plugin_event_history.py",
-    "tests/api/test_admin_plan_management.py",
-    "tests/api/test_internal_alpha_onboarding_flow.py",
-    "tests/api/test_payment_routes.py",
-)
-
 API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
     "app/api/admin_cli_auth.py": (
         "tests/api/test_admin_cli_tokens.py",
@@ -41,7 +28,6 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
         "tests/api/test_auth.py",
         "tests/api/test_web_routes.py",
     ),
-    "app/api/commercial_route_support.py": PORTAL_ROUTE_TESTS + SERVICE_ROUTE_TESTS,
     "app/api/media_ingress.py": ("tests/api/test_media_ingress.py",),
     "app/api/portal_idempotency_middleware.py": (
         "tests/api/test_portal_idempotency.py",
@@ -89,7 +75,10 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
         "tests/api/test_removed_surfaces.py",
         "tests/api/test_web_routes.py",
     ),
-    "app/api/routes/portal.py": PORTAL_ROUTE_TESTS,
+    "app/api/routes/portal.py": (
+        "tests/api/test_portal_idempotency.py",
+        "tests/api/test_portal_routes.py",
+    ),
     "app/api/routes/portal_data_export.py": ("tests/api/test_portal_data_export.py",),
     "app/api/routes/portal_sessions.py": ("tests/api/test_portal_sessions_routes.py",),
     "app/api/routes/portal_totp.py": ("tests/api/test_portal_totp.py",),
@@ -106,13 +95,26 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
         "tests/api/test_web_search_runtime.py",
         "tests/api/test_wordpress_ai_connector_runtime.py",
     ),
-    "app/api/routes/service.py": SERVICE_ROUTE_TESTS,
+    "app/api/routes/service.py": (
+        "tests/api/test_service*_routes.py",
+        "tests/api/test_admin_observation_windows.py",
+        "tests/api/test_plugin_event_history.py",
+        "tests/api/test_admin_plan_management.py",
+        "tests/api/test_internal_alpha_onboarding_flow.py",
+        "tests/api/test_payment_routes.py",
+    ),
     "app/api/routes/site_compliance_admin.py": (
         "tests/api/test_service_settings_routes.py",
     ),
     "app/api/routes/setup.py": ("tests/api/test_setup_routes.py",),
     "app/api/routes/stats.py": ("tests/api/test_stats_routes.py",),
 }
+
+# The shared helper affects both route families; keep their coverage in sync.
+API_IMPACT_SPECS["app/api/commercial_route_support.py"] = (
+    API_IMPACT_SPECS["app/api/routes/portal.py"]
+    + API_IMPACT_SPECS["app/api/routes/service.py"]
+)
 
 
 def _expand_specs(specs: Iterable[str]) -> set[Path]:
