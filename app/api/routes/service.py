@@ -18,6 +18,9 @@ from app.adapters.providers.registry import resolve_live_provider_adapters
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.stats_repository import StatsRepository
 from app.api.auth import authorize_internal_request, get_cloud_services
+from app.api.commercial_route_support import build_audit_context as _build_audit_context
+from app.api.commercial_route_support import get_commercial_service as _get_commercial_service
+from app.api.commercial_route_support import service_error_response as _service_error_response
 from app.api.envelope import build_envelope
 from app.api.routes.admin_model_tests import router as admin_model_tests_router
 from app.api.routes.commercial_payments_admin import router as commercial_payments_admin_router
@@ -53,7 +56,6 @@ from app.domain.audio_generation.workbench import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.commercial.errors import CommercialServiceError
-from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID, TEXT_AI_PROFILE_ID
 from app.domain.image_sources.metrics import ImageSourceMetricsService
@@ -921,11 +923,6 @@ class OpsSummaryDisclosureReviewPayload(BaseModel):
     note: str = Field(default="", max_length=512)
 
 
-def _get_commercial_service(request: Request) -> CommercialService:
-    services = get_cloud_services(request)
-    return CommercialService(services.settings.database_url, settings=services.settings)
-
-
 def _get_catalog_service(request: Request) -> CatalogService:
     services = get_cloud_services(request)
     return CatalogService(
@@ -966,39 +963,6 @@ def _advisor_range_to_hours(value: str) -> int:
         except ValueError:
             return 24
     return 24
-
-
-def _service_error_response(
-    error: CommercialServiceError,
-    *,
-    request: Request | None = None,
-) -> JSONResponse:
-    return JSONResponse(
-        status_code=error.status_code,
-        content=build_envelope(
-            status="error",
-            error_code=error.error_code,
-            message=error.message,
-            data=error.data,
-            trace_id=(
-                extract_trace_id(request.headers.get("traceparent", ""))
-                if request is not None
-                else ""
-            ),
-            revision="m6",
-        ),
-    )
-
-
-def _build_audit_context(request: Request) -> ServiceAuditContext:
-    return ServiceAuditContext(
-        trace_id=extract_trace_id(request.headers.get("traceparent", "")),
-        idempotency_key=request.headers.get("Idempotency-Key", "").strip(),
-        method=request.method,
-        path=request.url.path,
-        actor_kind=str(getattr(request.state, "internal_actor_kind", "internal_token")),
-        actor_ref=str(getattr(request.state, "internal_actor_ref", "internal")),
-    )
 
 
 def _build_audit_payload(payload: BaseModel | None = None) -> dict[str, Any]:
