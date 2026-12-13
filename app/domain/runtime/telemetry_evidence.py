@@ -2,10 +2,11 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_
+from sqlalchemy import and_, exists
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.models import RunRecord
+from app.core.models import RunRecord, SiteKnowledgeIndexJobMetric
+from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_SYNC_ABILITY
 
 NON_AI_ZERO_CREDIT_EXECUTION_KINDS = frozenset({"media_upload"})
 NON_AI_ABILITY_NAMES = frozenset({"npcink-cloud/site-knowledge-status"})
@@ -26,6 +27,22 @@ def ai_evidence_condition() -> ColumnElement[bool]:
     )
 
 
+def confirmed_index_cleanup_condition() -> ColumnElement[bool]:
+    """Use durable index metrics, not purgable run payloads, to confirm cleanup."""
+    return and_(
+        RunRecord.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY,
+        RunRecord.status == "succeeded",
+        exists().where(
+            SiteKnowledgeIndexJobMetric.run_id == RunRecord.run_id,
+            SiteKnowledgeIndexJobMetric.site_id == RunRecord.site_id,
+            SiteKnowledgeIndexJobMetric.status == "succeeded",
+            SiteKnowledgeIndexJobMetric.sync_mode == "delete",
+            SiteKnowledgeIndexJobMetric.indexed_documents == 0,
+            SiteKnowledgeIndexJobMetric.indexed_chunks == 0,
+        ),
+    )
+
+
 def observation_since(now: datetime, recent_minutes: int, since: datetime | None) -> datetime:
     lower = now - timedelta(minutes=max(1, recent_minutes))
     if since is None:
@@ -34,11 +51,15 @@ def observation_since(now: datetime, recent_minutes: int, since: datetime | None
     return min(now, max(lower, aware))
 
 
-def provider_evidence_state(run: RunRecord, call_count: int) -> str:
+def provider_evidence_state(
+    run: RunRecord, call_count: int, *, confirmed_index_cleanup: bool = False
+) -> str:
     if not requires_ai_evidence(run):
         return "not_required"
     if call_count:
         return "recorded"
+    if confirmed_index_cleanup:
+        return "not_required"
     if run.status in PENDING_PROVIDER_EVIDENCE_STATUSES:
         return "pending"
     if run.status == "failed":

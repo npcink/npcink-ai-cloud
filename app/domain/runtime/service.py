@@ -184,6 +184,7 @@ from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.telemetry_evidence import (
     PENDING_PROVIDER_EVIDENCE_STATUSES,
     ai_evidence_condition,
+    confirmed_index_cleanup_condition,
     observation_since,
     provider_evidence_state,
     requires_ai_evidence,
@@ -1400,21 +1401,21 @@ class RuntimeService:
             RunRecord.profile_id == capability,
         )
         with get_session(self.database_url) as session:
-            run_statement = select(RunRecord).where(
+            run_statement = select(RunRecord, confirmed_index_cleanup_condition()).where(
                 RunRecord.started_at >= recent_since, RunRecord.started_at <= current_time
             )
             if site_id:
                 run_statement = run_statement.where(RunRecord.site_id == site_id)
             if capability:
                 run_statement = run_statement.where(capability_condition)
-            runs = list(
-                session.scalars(
-                    run_statement.order_by(
-                        RunRecord.started_at.desc(),
-                        RunRecord.run_id.desc(),
-                    ).limit(5000)
-                )
-            )
+            run_rows = session.execute(
+                run_statement.order_by(
+                    RunRecord.started_at.desc(),
+                    RunRecord.run_id.desc(),
+                ).limit(5000)
+            ).all()
+            runs = [run for run, _ in run_rows]
+            index_cleanup_run_ids = {run.run_id for run, is_cleanup in run_rows if is_cleanup}
 
             # Optional display-only projection over this bounded cohort plus the
             # explicit site filter. Names do not establish historical ownership.
@@ -1497,11 +1498,17 @@ class RuntimeService:
             if requires_ai_evidence(run)
         }
         provider_call_run_ids = {str(run_id) for run_id in provider_cohort_run_ids}
-        provider_evidence_required_run_ids = {
+        provider_evidence_pending_run_ids = {
             run.run_id for run in runs
             if run.run_id in ai_evidence_required_run_ids
-            and run.status not in PENDING_PROVIDER_EVIDENCE_STATUSES
+            and run.status in PENDING_PROVIDER_EVIDENCE_STATUSES
         }
+        provider_evidence_exempt_run_ids = ai_evidence_required_run_ids & index_cleanup_run_ids
+        provider_evidence_required_run_ids = (
+            ai_evidence_required_run_ids
+            - provider_evidence_pending_run_ids
+            - provider_evidence_exempt_run_ids
+        )
         meter_run_ids = {str(run_id) for run_id in metered_cohort_run_ids if run_id}
         run_groups: dict[str, dict[str, object]] = {}
         profile_groups: dict[str, dict[str, object]] = {}
@@ -1671,9 +1678,8 @@ class RuntimeService:
                 "runs": len(runs),
                 "ai_evidence_required_runs": len(ai_evidence_required_run_ids),
                 "provider_evidence_required_runs": len(provider_evidence_required_run_ids),
-                "provider_evidence_pending_runs": len(
-                    ai_evidence_required_run_ids - provider_evidence_required_run_ids
-                ),
+                "provider_evidence_pending_runs": len(provider_evidence_pending_run_ids),
+                "provider_evidence_exempt_runs": len(provider_evidence_exempt_run_ids),
                 "non_ai_zero_credit_runs": len(runs) - len(ai_evidence_required_run_ids),
                 "provider_calls": len(provider_call_rows),
                 "usage_meter_events": len(meter_events),
@@ -1735,7 +1741,8 @@ class RuntimeService:
         recent_since = observation_since(current_time, recent_minutes, since)
         max_items = max(1, min(100, limit))
         with get_session(self.database_url) as session:
-            statement = select(RunRecord).where(
+            is_index_cleanup = confirmed_index_cleanup_condition()
+            statement = select(RunRecord, is_index_cleanup).where(
                 RunRecord.started_at >= recent_since, RunRecord.started_at <= current_time
             )
             if site_id:
@@ -1776,22 +1783,21 @@ class RuntimeService:
                 ))
                 statement = statement.where(
                     ai_evidence_condition(),
+                    ~is_index_cleanup,
                     has_call if evidence_scope == "context" else ~has_call,
                 )
                 if evidence_scope != "context":
                     statement = statement.where(
                         RunRecord.status.not_in(PENDING_PROVIDER_EVIDENCE_STATUSES),
                     )
-            runs = list(
-                session.scalars(
-                    statement.order_by(
-                        RunRecord.started_at.desc(), RunRecord.run_id.desc()
-                    ).limit(max_items + 1)
-                )
-            )
-            has_more = len(runs) > max_items
-            runs = runs[:max_items]
-            run_ids = [run.run_id for run in runs]
+            run_rows = session.execute(
+                statement.order_by(
+                    RunRecord.started_at.desc(), RunRecord.run_id.desc()
+                ).limit(max_items + 1)
+            ).all()
+            has_more = len(run_rows) > max_items
+            run_rows = run_rows[:max_items]
+            run_ids = [run.run_id for run, _ in run_rows]
             provider_calls = (
                 list(
                     session.scalars(
@@ -1823,7 +1829,7 @@ class RuntimeService:
             return value.astimezone(UTC).isoformat() if value else None
 
         items: list[dict[str, object]] = []
-        for run in runs:
+        for run, is_cleanup in run_rows:
             duration_ms = None
             if run.started_at and run.finished_at:
                 duration_ms = max(
@@ -1843,7 +1849,7 @@ class RuntimeService:
                     "duration_ms": duration_ms,
                     "provider_call_count": calls_by_run.get(run.run_id, 0),
                     "provider_evidence_state": provider_evidence_state(
-                        run, calls_by_run.get(run.run_id, 0)
+                        run, calls_by_run.get(run.run_id, 0), confirmed_index_cleanup=is_cleanup
                     ),
                     "has_meter_event": run.run_id in metered_run_ids,
                     "selected_provider_id": run.selected_provider_id or None,

@@ -46,7 +46,12 @@ class _Handler(BaseHTTPRequestHandler):
         return
 
 
-def test_cli_talks_only_get_to_a_local_fake_server() -> None:
+def test_cli_talks_only_get_to_a_local_fake_server(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Loopback requests carry the token directly, even with a proxy configured.
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:1")
+    monkeypatch.setenv("no_proxy", "")
     server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()

@@ -24,6 +24,7 @@ const telemetry = z.object({
   totals: z.object({ runs: count, provider_calls: count, usage_meter_events: count,
     ai_evidence_required_runs: count, provider_evidence_required_runs: count,
     provider_evidence_pending_runs: count, non_ai_zero_credit_runs: count,
+    provider_evidence_exempt_runs: count.default(0), // Older Cloud builds did not report this bucket.
     provider_call_run_coverage_rate: rate, metered_run_coverage_rate: rate }),
   governance_gaps: z.object({ unmetered_capabilities: z.array(text), missing_provider_call_capabilities: z.array(text),
     unmetered_run_count: count, runs_without_provider_call_count: count, review_guidance: text }),
@@ -41,7 +42,8 @@ export function readRuntimeTelemetry(value: unknown, requestKey?: string) {
     end - raw.filters.recent_minutes * 60_000, params.get('since') ? Date.parse(params.get('since')!) : 0));
   if (end !== Date.parse(raw.generated_at) || start > end || start !== Date.parse(raw.filters.since)
     || t.ai_evidence_required_runs + t.non_ai_zero_credit_runs !== t.runs
-    || t.provider_evidence_required_runs + t.provider_evidence_pending_runs !== t.ai_evidence_required_runs
+    || t.provider_evidence_required_runs + t.provider_evidence_pending_runs + t.provider_evidence_exempt_runs
+      !== t.ai_evidence_required_runs
     || g.unmetered_run_count > t.ai_evidence_required_runs
     || g.runs_without_provider_call_count > t.provider_evidence_required_runs
     || (t.provider_evidence_required_runs === 0 && t.provider_call_run_coverage_rate !== 1)

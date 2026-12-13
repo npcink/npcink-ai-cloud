@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from app.core.db import get_session
-from app.core.models import ProviderCallRecord, UsageMeterEvent
+from app.core.models import ProviderCallRecord, SiteKnowledgeIndexJobMetric, UsageMeterEvent
 from tests.api import test_agent_feedback_routes as feedback
 from tests.api import test_media_observability_admin as media
 from tests.conftest import build_internal_headers
@@ -42,6 +42,72 @@ def test_status_reads_do_not_create_call_or_meter_gaps(tmp_path: Path) -> None:
     assert (
         next(r for r in rows if r["run_id"] == "status")["provider_evidence_state"]
         == "not_required"
+    )
+
+
+def test_completed_index_cleanup_is_not_a_missing_provider_call(tmp_path: Path) -> None:
+    db, client = media._build_client(tmp_path)
+    now = datetime.now(UTC)
+    site = "site-media-001"
+    with get_session(db) as session:
+        for run_id, status, mode, indexed_chunks in (
+            ("z-delete", "succeeded", "delete", 0),
+            ("refresh", "succeeded", "refresh", 0),
+            ("contradictory-delete", "succeeded", "delete", 1),
+            ("unknown", "succeeded", None, 0),
+            ("failed-delete", "failed", "delete", 0),
+            ("pending", "running", None, 0),
+        ):
+            run = media._run_record(run_id, site, status=status, now=now)
+            run.ability_name = "npcink-cloud/site-knowledge-sync"
+            run.ability_family = "knowledge"
+            run.execution_kind = "knowledge"
+            # Classification must not depend on retained run content.
+            if run_id == "z-delete":
+                run.result_json = None
+                run.result_purged_at = now
+            session.add(run)
+            session.flush()
+            if mode:
+                session.add(SiteKnowledgeIndexJobMetric(
+                    run_id=run_id, site_id=site, status=status, sync_mode=mode,
+                    indexed_documents=indexed_chunks, indexed_chunks=indexed_chunks,
+                    embedding_provider="fixture", embedding_model="fixture",
+                    vector_backend="fixture",
+                ))
+        session.commit()
+
+    def read(path: str = "", **params: str | int) -> dict:
+        response = client.get(
+            f"{BASE}{path}", params={"site_id": site, **params},
+            headers=build_internal_headers(),
+        )
+        assert response.status_code == 200
+        return response.json()["data"]
+
+    issue = "hosted_model.provider_call_gap"
+    summary = read()
+    assert summary["totals"]["runs"] == 6
+    assert summary["totals"]["ai_evidence_required_runs"] == 6
+    assert summary["totals"]["provider_evidence_required_runs"] == 4
+    assert summary["totals"]["provider_evidence_pending_runs"] == 1
+    assert summary["totals"]["provider_evidence_exempt_runs"] == 1
+    assert summary["governance_gaps"]["runs_without_provider_call_count"] == 4
+    assert summary["capability_groups"][0]["provider_call_gap_runs"] == 4
+    assert sum(p["count"] for p in summary["issue_daily_counts"][issue]) == 4
+    assert next(a for a in summary["alert_summary"]["alerts"] if a["code"] == issue)["count"] == 4
+    assert {row["run_id"] for row in read("/runs", issue_code=issue)["items"]} == {
+        "refresh", "unknown", "contradictory-delete", "failed-delete",
+    }
+    assert read("/runs", issue_code=issue, limit=1)["items"][0]["run_id"] != "z-delete"
+
+    # The cleanup remains auditable and this fix does not change metering.
+    cleanup = read("/runs", run_id="z-delete")["items"][0]
+    assert cleanup["status"] == "succeeded" and cleanup["provider_call_count"] == 0
+    assert cleanup["provider_evidence_state"] == "not_required"
+    assert any(
+        row["run_id"] == "z-delete"
+        for row in read("/runs", issue_code="hosted_model.unmetered_runs")["items"]
     )
 
 

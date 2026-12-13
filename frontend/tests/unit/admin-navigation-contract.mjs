@@ -11,6 +11,9 @@ const hrefs = source => [...source.matchAll(/href:\s*'([^']+)'/g)].map(match => 
 const primary = new Set(hrefs(layout.slice(layout.indexOf('const navGroups'), layout.indexOf('const navItems'))));
 const commands = new Set([...primary, ...hrefs(layout.slice(layout.indexOf('const contextualItems'), layout.indexOf('const normalizedCommandQuery')))]);
 const families = new Set(hrefs(catalog));
+assert.ok(primary.has('/admin/cli-tokens'), 'CLI tokens must have a direct sidebar entry');
+assert.ok(!families.has('/admin/cli-tokens'), 'CLI tokens must not also appear as a service-settings tab');
+assert.equal(hrefs(layout).filter(href => href === '/admin/cli-tokens').length, 1, 'the quick switcher must reuse the primary CLI tokens entry');
 const detailParents = {
   '/admin/accounts/[accountId]': '/admin/accounts',
   '/admin/sites/[siteId]': '/admin/accounts',

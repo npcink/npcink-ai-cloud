@@ -445,6 +445,26 @@ test('admin support and detail pages keep bounded operator hierarchy', async ({ 
   await expect(page.getByText(/Recent audit summary for this subscription|此订阅的近期审计摘要/i)).toBeVisible();
 });
 
+const PRIMARY_ADMIN_HREFS = [
+  '/admin',
+  '/admin/accounts',
+  '/admin/subscriptions',
+  '/admin/usage-statistics',
+  '/admin/troubleshooting',
+  '/admin/ai-resources',
+  '/admin/runtime-profiles',
+  '/admin/service-settings',
+  '/admin/cli-tokens',
+];
+
+async function expectPrimaryAdminLinks(nav: Locator) {
+  const links = nav.locator('a.admin-nav-link');
+  await expect(links).toHaveCount(PRIMARY_ADMIN_HREFS.length);
+  for (const [index, href] of PRIMARY_ADMIN_HREFS.entries()) {
+    await expect(links.nth(index)).toHaveAttribute('href', href);
+  }
+}
+
 test('admin navigation stays customer-first', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installAdminMocks(page);
@@ -453,21 +473,7 @@ test('admin navigation stays customer-first', async ({ page }) => {
 
   const adminNav = page.getByRole('navigation', { name: /管理后台|admin/i });
   const adminPrimaryNav = page.locator('[data-ui="admin-primary-nav"]');
-  const primaryLinks = adminPrimaryNav.locator('a.admin-nav-link');
-  await expect(primaryLinks).toHaveCount(8);
-  const primaryHrefs = [
-    '/admin',
-    '/admin/accounts',
-    '/admin/subscriptions',
-    '/admin/usage-statistics',
-    '/admin/troubleshooting',
-    '/admin/ai-resources',
-    '/admin/runtime-profiles',
-    '/admin/service-settings',
-  ];
-  for (const [index, href] of primaryHrefs.entries()) {
-    await expect(primaryLinks.nth(index)).toHaveAttribute('href', href);
-  }
+  await expectPrimaryAdminLinks(adminPrimaryNav);
   await expect(adminPrimaryNav.getByText(/^Workspace$|^工作台$/i)).toHaveCount(0);
   await expect(adminPrimaryNav.getByText(/^Customer Ops$|^客户运营$/i)).toBeVisible();
   await expect(adminPrimaryNav.getByText(/^Runtime & Observability$|^运行与观测$/i)).toBeVisible();
@@ -540,8 +546,8 @@ test('admin navigation stays customer-first', async ({ page }) => {
   await expect(workspaceTabs.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
 
   await page.getByRole('button', { name: /Collapse sidebar|收起侧栏/i }).click();
-  await expect(primaryLinks).toHaveCount(8);
-  await expect(adminPrimaryNav.locator('[data-nav-collapsed-label]')).toHaveCount(8);
+  await expectPrimaryAdminLinks(adminPrimaryNav);
+  await expect(adminPrimaryNav.locator('[data-nav-collapsed-label]')).toHaveCount(PRIMARY_ADMIN_HREFS.length);
 });
 
 test('admin operator path stays usable on mobile viewport', async ({ page }) => {
@@ -553,7 +559,7 @@ test('admin operator path stays usable on mobile viewport', async ({ page }) => 
   await expect(page.getByRole('heading', { name: /Platform state comes first|先看平台概况/i })).toBeVisible();
 
   await page.getByRole('button', { name: /Open menu|打开菜单/i }).click();
-  await expect(page.locator('[data-ui="admin-mobile-primary-nav"] a.admin-nav-link')).toHaveCount(8);
+  await expectPrimaryAdminLinks(page.locator('[data-ui="admin-mobile-primary-nav"]'));
 
   await page.goto('/admin/subscriptions');
   const mobileWorkspaceTabs = page.locator('[data-ui="admin-workspace-navigation"]');

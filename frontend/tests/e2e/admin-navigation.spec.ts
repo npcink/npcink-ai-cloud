@@ -28,6 +28,31 @@ async function expectParent(page: Page, href: string) {
   await expect(page.locator('[data-ui="admin-route-breadcrumb"]')).toHaveCount(0);
 }
 
+test('CLI tokens are directly reachable from the Configuration sidebar', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  await installRouteAcceptanceMocks(page, '/admin/cli-tokens');
+  await page.goto('/admin/service-settings');
+  const link = page.locator('[data-ui="admin-primary-nav"]')
+    .getByRole('link', { name: /^(CLI 令牌|CLI tokens)$/i });
+  await expect(link).toBeVisible();
+  await expect(page.locator('[data-admin-secondary-navigation] a[href="/admin/cli-tokens"]')).toHaveCount(0);
+  for (const width of [1440, 1056]) {
+    await page.setViewportSize({ width, height: 1050 });
+    await link.click();
+    await expect(page).toHaveURL(/\/admin\/cli-tokens$/);
+    await expectParent(page, '/admin/cli-tokens');
+    await expect(page.getByRole('heading', { name: /^(CLI 令牌|CLI tokens)$/i, level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /签发令牌|Issue token/i })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`cli-tokens-sidebar-${width}.png`), animations: 'disabled' });
+    await page.getByRole('button', { name: /打开快速跳转|Open quick switcher/i }).click();
+    await expect(page.getByRole('dialog').locator('a[href="/admin/cli-tokens"]')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await page.goBack();
+    await expectParent(page, '/admin/service-settings');
+  }
+});
+
 test('all observation pages expose one shared family with the correct parent', async ({ page }, testInfo) => {
   await navigationMocks(page);
   const pluginRequests: string[] = [];

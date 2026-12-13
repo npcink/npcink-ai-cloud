@@ -178,6 +178,18 @@ describe('serializer-backed diagnostic evidence', () => {
     pending.governance_gaps.runs_without_provider_call_count = 0;
     expect(normalizeRuntimeTelemetry(pending).totals.providerEvidencePendingRuns).toBe(1);
   });
+  it('accepts a cleanup exemption without counting it as pending or changing the metering denominator', () => {
+    const data = copy(serializers.telemetry);
+    Object.assign(data.totals, {
+      provider_evidence_required_runs: 0, provider_evidence_exempt_runs: 1, provider_call_run_coverage_rate: 1,
+    });
+    data.governance_gaps.runs_without_provider_call_count = 0;
+    expect(normalizeRuntimeTelemetry(data).totals).toMatchObject({
+      aiEvidenceRequiredRuns: 1, providerEvidenceRequiredRuns: 0, providerEvidencePendingRuns: 0,
+    });
+    Object.assign(data.totals, { provider_evidence_exempt_runs: 2 });
+    expect(() => normalizeRuntimeTelemetry(data)).toThrow();
+  });
   it('isolates provider failure and capability rows without discarding totals or claiming healthy', () => {
     const data: any = copy(serializers.telemetry); data.provider_failures = [null]; data.capability_groups.push(null);
     const parsed = normalizeRuntimeTelemetry(data);

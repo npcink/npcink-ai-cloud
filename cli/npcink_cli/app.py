@@ -13,6 +13,7 @@ from .config import resolve_base_url
 from .credentials import resolve_token
 from .errors import EXIT_OK, EXIT_USAGE, CliError
 from .http import ApiClient, Transport, UrllibTransport
+from .login import login
 from .output import Format, render
 from .specs import CommandSpec
 
@@ -43,6 +44,13 @@ def build_parser(context: RuntimeContext) -> argparse.ArgumentParser:
         parents=[common],
     )
     domains = parser.add_subparsers(dest="domain", required=True)
+    login_parser = domains.add_parser(
+        "login", help="Connect this Mac to Cloud", description="Connect this Mac to Cloud."
+    )
+    login_parser.add_argument(
+        "--base-url", default=argparse.SUPPRESS, help="override Cloud API URL"
+    )
+    login_parser.set_defaults(handler=partial(_login, context))
     for module in DOMAINS:
         specs = module.SPECS
         single_root = len(specs) == 1 and specs[0].name == ""
@@ -69,6 +77,14 @@ def build_parser(context: RuntimeContext) -> argparse.ArgumentParser:
     return parser
 
 
+def _login(context: RuntimeContext, args: argparse.Namespace) -> int:
+    return login(
+        base_url=resolve_base_url(getattr(args, "base_url", ""), environ=context.environ),
+        transport=context.transport,
+        environ=context.environ,
+    )
+
+
 def _add_spec_arguments(parser: argparse.ArgumentParser, spec: CommandSpec) -> None:
     for arg in spec.args:
         parser.add_argument(
@@ -79,6 +95,14 @@ def _add_spec_arguments(parser: argparse.ArgumentParser, spec: CommandSpec) -> N
 
 
 def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespace) -> int:
+    for arg in spec.args:
+        if arg.requires and getattr(args, arg.name, None) is not None:
+            if not getattr(args, arg.requires, ""):
+                raise CliError(
+                    EXIT_USAGE,
+                    "cli.argument_required",
+                    f"--{arg.name.replace('_', '-')} requires --{arg.requires.replace('_', '-')}",
+                )
     base_url = resolve_base_url(getattr(args, "base_url", ""), environ=context.environ)
     token = resolve_token(
         base_url=base_url,
@@ -129,6 +153,9 @@ def run(
     try:
         return int(handler(args))
     except CliError as error:
+        if args.domain == "login":
+            print(error.message, file=sys.stderr)
+            return error.exit_code
         print(
             json.dumps(
                 {"error_code": error.error_code, "message": error.message},
