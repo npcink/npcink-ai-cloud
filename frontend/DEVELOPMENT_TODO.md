@@ -81,10 +81,10 @@ Admin 面的页面模型、操作层级与共享 primitive 以 `frontend/admin-u
 
 ### ✅ 通用 UI 组件库（src/components/ui/）
 
-- 骨架屏（Skeleton.tsx）：`Skeleton`、`SkeletonText` 等家族成员
+- 骨架屏（Skeleton.tsx）：`Skeleton`，用于 Admin 路由与通用加载占位
 - 提示（Alert.tsx）：通用提示与错误/加载/空状态展示
 - 图表（Charts.tsx）：条形图、折线图、饼图、统计卡片家族
-- 基础 primitive：Button、Card、Input、Modal、Badge、Dropdown、Toast、ListPagination、MetricTile、Footer、Navbar、LocaleSwitcher、ThemeToggle、LoadingFallback、EmptyState、EChartsWrapper、UsageChart
+- 基础 primitive：Button、Card、Input、Modal、Badge、Dropdown、Toast、ListPagination、MetricTile、Footer、Navbar、LocaleSwitcher、ThemeToggle、LoadingFallback、EChartsWrapper、UsageChart
 - 错误边界（src/components/ErrorBoundary.tsx）：类组件边界与 hook 用法
 
 ---
@@ -197,7 +197,7 @@ frontend/src/
 ├── contexts/
 │   ├── LocaleContext.tsx
 │   └── ThemeContext.tsx
-├── hooks/               # useSession、useTranslation、useTheme、useRetry、
+├── hooks/               # useSession、useTranslation、useTheme、
 │                        # usePortalSiteKnowledge、usePortalSiteMonitoring 等
 ├── lib/                 # i18n.ts、portal-client.ts、api-client.ts、env.ts、
 │                        # safe-response.ts、admin-display.ts 等展示/客户端模块
