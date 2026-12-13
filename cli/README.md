@@ -4,28 +4,16 @@ A read-only diagnostics client for Npcink AI Cloud. It gives a local operator
 or AI a narrowly scoped way to read runtime and audit metadata without an
 internal admin token. It is not part of the WordPress AI connector.
 
-## Install and configure
+## Mac 接入：只做一次
 
-```bash
-python -m pip install -e cli
-```
+1. 在 [M4 CLI 令牌页](http://127.0.0.1:18010/admin/cli-tokens) 签发一个只读令牌。
+2. 在自己的 Mac 终端运行 `npcink login`，看到提示后粘贴令牌（输入不显示）。
+3. 显示「已连接」后，回到有本机终端权限的 AI，直接问「帮我看看 Cloud AI 最近 24 小时有什么异常，哪些值得我处理？」不用再贴令牌、运行 ID 或查询命令。
 
-Requires Python 3.12+ and has no third-party runtime dependencies. Issue a
-read-only token under **Admin → Service settings → CLI tokens**. The token is
-shown once and can be revoked in the same panel.
+登录和查询默认都用现有 M4 地址 `http://127.0.0.1:18010`。CLI 先用只读查询验证令牌，成功后才保存到 Mac 钥匙串。令牌失效后重新登录；不要把它放进对话、命令参数或 Shell 历史。
 
-Set `NPCINK_CLOUD_API_BASE_URL` (or `--base-url`) to the final API base URL,
-not the web UI. Use HTTPS for remote APIs; local loopback can use HTTP. The
-client appends `/internal/service` and does not follow redirects.
-
-The CLI reads `NPCINK_CLOUD_TOKEN` first, then the macOS Keychain. Prefer the
-Keychain on macOS, or inject the environment variable from your secret store;
-do not put tokens in shell history. Example for a local API:
-
-```bash
-export NPCINK_CLOUD_API_BASE_URL=http://127.0.0.1:8000
-security add-generic-password -U -s npcink-cloud-cli -a "$NPCINK_CLOUD_API_BASE_URL" -w
-```
+技术接入：安装使用 Python 3.12+ 的 `python -m pip install ./cli`（无运行时依赖）。
+用其他环境时，AI 可为登录和后续查询一并指定 `--base-url` 或 `NPCINK_CLOUD_API_BASE_URL`（非本机登录要求 HTTPS）。自动化场景仍可由密钥管理器注入 `NPCINK_CLOUD_TOKEN`；它优先于钥匙串。客户端不跟随重定向。
 
 ## Commands
 

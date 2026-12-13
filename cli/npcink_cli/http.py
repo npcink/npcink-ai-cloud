@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol
 
+from .config import is_loopback_host
 from .errors import EXIT_AUTH, EXIT_RATE_LIMIT, EXIT_UPSTREAM, CliError
 
 
@@ -33,11 +34,16 @@ class UrllibTransport:
 
     def __init__(self) -> None:
         self._opener = urllib.request.build_opener(_NoRedirects())
+        self._loopback_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirects()
+        )
 
     def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
         request = urllib.request.Request(url, headers=dict(headers), method="GET")
+        local = is_loopback_host(urllib.parse.urlsplit(url).hostname)
+        opener = self._loopback_opener if local else self._opener
         try:
-            with self._opener.open(request, timeout=timeout) as response:
+            with opener.open(request, timeout=timeout) as response:
                 return ApiResponse(
                     status=int(response.status),
                     headers=dict(response.headers),
