@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from uuid import uuid4
 
 from sqlalchemy import and_, exists, or_, select
@@ -244,6 +245,16 @@ logger = get_logger(__name__)
 
 OPERATOR_REPAIR_REASON_MIN_LENGTH = 12
 OPERATOR_REPAIR_EVIDENCE_MIN_LENGTH = 24
+
+
+class _ManagedLookupExecutor(Protocol):
+    def __call__(
+        self,
+        run: RunRecord,
+        *,
+        repository: RuntimeRepository,
+        input_payload: dict[str, Any],
+    ) -> None: ...
 
 
 class RuntimeService:
@@ -3664,9 +3675,29 @@ class RuntimeService:
         request: RuntimeRequest,
     ) -> RuntimeExecutionResponse:
         self.contract_validator.validate_web_search_contract(request)
+        return self._execute_managed_lookup_request(
+            request,
+            merged_policy=self._build_web_search_policy(request),
+            profile_id=request.profile_id,
+            provider_id="web_search",
+            model_id="web-search-managed",
+            estimate_ai_credits=self._estimate_web_search_ai_credits,
+            execute_run=self._execute_web_search_run,
+        )
+
+    def _execute_managed_lookup_request(
+        self,
+        request: RuntimeRequest,
+        *,
+        merged_policy: dict[str, object],
+        profile_id: str,
+        provider_id: str,
+        model_id: str,
+        estimate_ai_credits: Callable[[RuntimeRequest], float],
+        execute_run: _ManagedLookupExecutor,
+    ) -> RuntimeExecutionResponse:
         trace_id = request.trace_id or uuid4().hex
         run_id = f"run_{uuid4().hex}"
-        merged_policy = self._build_web_search_policy(request)
         request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
             request,
             merged_policy,
@@ -3703,7 +3734,7 @@ class RuntimeService:
                 idempotency_key=request.idempotency_key,
                 request_kind="execute",
                 run_id=run_id,
-                estimated_ai_credits=self._estimate_web_search_ai_credits(request),
+                estimated_ai_credits=estimate_ai_credits(request),
             )
             self._enforce_batch_limits(
                 request=request,
@@ -3732,7 +3763,7 @@ class RuntimeService:
                     execution_tier=request.execution_tier,
                     execution_pattern=request.execution_pattern,
                     data_classification=request.data_classification,
-                    profile_id=request.profile_id,
+                    profile_id=profile_id,
                     canonical_run_id=request.canonical_run_id or None,
                     status="running",
                     idempotency_key=request.idempotency_key,
@@ -3744,13 +3775,13 @@ class RuntimeService:
                     ),
                     execution_input_ciphertext=None,
                     policy_json=merged_policy,
-                    selected_provider_id="web_search",
-                    selected_model_id="web-search-managed",
+                    selected_provider_id=provider_id,
+                    selected_model_id=model_id,
                     selected_instance_id="cloud-runtime",
                 ),
             )
             self.commercial_service.record_run_acceptance(session=session, run=run)
-            self._execute_web_search_run(
+            execute_run(
                 run,
                 repository=repository,
                 input_payload=request.input_payload,
@@ -3995,103 +4026,15 @@ class RuntimeService:
         request: RuntimeRequest,
     ) -> RuntimeExecutionResponse:
         self.contract_validator.validate_image_source_contract(request)
-        trace_id = request.trace_id or uuid4().hex
-        run_id = f"run_{uuid4().hex}"
-        merged_policy = self._build_image_source_policy(request)
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
+        return self._execute_managed_lookup_request(
             request,
-            merged_policy,
+            merged_policy=self._build_image_source_policy(request),
+            profile_id=request.profile_id or IMAGE_SOURCE_PROFILE_ID,
+            provider_id="image_source",
+            model_id="image-source-managed",
+            estimate_ai_credits=self._estimate_runtime_request_ai_credits,
+            execute_run=self._execute_image_source_run,
         )
-
-        with get_session(self.database_url) as session:
-            repository = RuntimeRepository(session)
-            self._require_active_site(repository, request.site_id)
-
-            existing = self.run_lifecycle_service.get_idempotent_replay(
-                repository=repository,
-                site_id=request.site_id,
-                idempotency_key=request.idempotency_key,
-                request_fingerprint=request_fingerprint,
-            )
-            if existing is not None:
-                session.commit()
-                return self._build_execution_response(
-                    existing,
-                    repository=repository,
-                    idempotent_replay=True,
-                )
-
-            commercial_decision = self.commercial_service.authorize_runtime_request(
-                session=session,
-                site_id=request.site_id,
-                ability_family=request.ability_family,
-                channel=request.channel,
-                execution_kind=request.execution_kind,
-                execution_tier=request.execution_tier,
-                execution_pattern=request.execution_pattern,
-                data_classification=request.data_classification,
-                trace_id=trace_id,
-                idempotency_key=request.idempotency_key,
-                request_kind="execute",
-                run_id=run_id,
-                estimated_ai_credits=self._estimate_runtime_request_ai_credits(request),
-            )
-            self._enforce_batch_limits(
-                request=request,
-                commercial_decision=commercial_decision,
-            )
-            merged_policy = self._apply_commercial_policy_overrides(
-                merged_policy,
-                commercial_decision=commercial_decision,
-            )
-            storage_mode = self._get_storage_mode(merged_policy)
-            run = self.run_lifecycle_service.create_durable_run(
-                repository=repository,
-                command=RuntimeRunCreationCommand(
-                    run_id=run_id,
-                    site_id=request.site_id,
-                    account_id=str(commercial_decision.get("account_id") or "") or None,
-                    subscription_id=str(commercial_decision.get("subscription_id") or "") or None,
-                    plan_version_id=str(commercial_decision.get("plan_version_id") or "") or None,
-                    ability_name=request.ability_name,
-                    ability_family=request.ability_family,
-                    skill_id=request.skill_id,
-                    workflow_id=request.workflow_id,
-                    contract_version=request.contract_version,
-                    channel=request.channel,
-                    execution_kind=request.execution_kind,
-                    execution_tier=request.execution_tier,
-                    execution_pattern=request.execution_pattern,
-                    data_classification=request.data_classification,
-                    profile_id=request.profile_id or IMAGE_SOURCE_PROFILE_ID,
-                    canonical_run_id=request.canonical_run_id or None,
-                    status="running",
-                    idempotency_key=request.idempotency_key,
-                    request_fingerprint=request_fingerprint,
-                    trace_id=trace_id,
-                    input_json=self._prepare_input_for_storage(
-                        request.input_payload,
-                        storage_mode=storage_mode,
-                    ),
-                    execution_input_ciphertext=None,
-                    policy_json=merged_policy,
-                    selected_provider_id="image_source",
-                    selected_model_id="image-source-managed",
-                    selected_instance_id="cloud-runtime",
-                ),
-            )
-            self.commercial_service.record_run_acceptance(session=session, run=run)
-            self._execute_image_source_run(
-                run,
-                repository=repository,
-                input_payload=request.input_payload,
-            )
-            session.commit()
-            return self._build_execution_response(
-                run,
-                repository=repository,
-                idempotent_replay=False,
-            )
 
     def _execute_media_batch_plan_request(
         self,
