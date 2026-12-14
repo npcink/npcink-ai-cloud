@@ -1,6 +1,7 @@
 # Media derivative batch pilot v1
 
-Scope (2026-12-14): the two-item Smart Ask Cloud execution pilot. No old-route
+Scope (2026-12-14): the default two-item Smart Ask Cloud execution pilot and
+isolated 20-item scale proof. No old-route
 unpause, capability advertising, production enablement, plan change, WordPress
 writes or separate scheduler. Toolbox should remain presentation-only.
 
@@ -11,12 +12,16 @@ writes or separate scheduler. Toolbox should remain presentation-only.
   storage. The default is off; the runtime also rejects production environments
   and non-PostgreSQL databases even if set. Use a homogeneous API/worker revision
   and setting in the fixture. Do not toggle off with unfinished pilot jobs.
-- First finish both signed existing uploads. `POST /v1/runtime/media/batches`
+- First finish all signed existing uploads. `POST /v1/runtime/media/batches`
   uses the existing site signature, `runtime:execute`, and submission key.
   Body: `{"sources":[{"artifact_id":"art_…","sha256":"sha256:…"}, …],"quality":82}`.
-  Exactly two distinct JPEG/PNG upload references, WebP only, no resizing or
-  WordPress operation; quality defaults to 82. A source must have over 630
-  seconds left at admission, matching the two five-minute worker attempts plus
+  Exactly two distinct JPEG/PNG upload references by default. The disposable
+  scale fixture may set `NPCINK_CLOUD_MEDIA_DERIVATIVE_BATCH_PILOT_MAX_ITEMS`
+  up to 20, without changing the enablement gate, queue/activity caps, or
+  existing 8 KiB manifest cap. This is not the older planning chunk setting.
+  A lower item cap does not invalidate already admitted exact-key replays.
+  WebP only, no resizing or WordPress operation; quality defaults to 82.
+  A source must have over 630 seconds left at admission, matching the two five-minute worker attempts plus
   a buffer, and pass the existing byte limits and checksums. It must still be
   available when the worker reads it. It is not safe to promise completion for
   unuploaded images or a queue that outlasts the upload TTL.
@@ -40,17 +45,21 @@ writes or separate scheduler. Toolbox should remain presentation-only.
 ## Execution and recovery
 
 The existing Cloud queue worker polls the durable parent/child records, with
-Redis as a wake-up hint only. The worker checks the same site execution cap for
-live item leases and ordinary single-image jobs. PostgreSQL transaction locks
-serialize slot checks and admission uses the existing commercial checks on the
-whole bounded candidate. The worker commits its item claim before encoding,
+Redis as a wake-up hint only. Each worker alternates its first choice between
+batch items and ordinary queued runs across polls, even with a one-run drain.
+This is not a global fairness/SLA guarantee. The worker checks the same site
+execution cap for live item leases and ordinary single-image jobs. PostgreSQL
+transaction locks serialize slot checks and admission uses the existing
+commercial checks on the whole bounded candidate. The worker commits its item claim before encoding,
 and fences publication by attempt and lease under the parent lock. An expired
 lease can be reclaimed once, without redoing completed siblings or billing a
 second time; invalid input is terminal. Bytes can be encoded again after a
 worker dies; the contract is one published item result, not exactly-once CPU
-execution. Generic run cancellation/repair of the parent is not exposed in
-this pilot. Future scale tests must cover physical stalls beyond the lease,
-source transfer, storage capacity and multi-worker/multi-site fairness.
+execution. Item completion aggregates statuses without reading siblings'
+artifacts; receipt reads bulk-load the present artifacts owned by the batch. Generic run
+cancellation/repair of the parent is not exposed. Future scale tests must
+cover physical stalls beyond the lease, remote transfer, storage capacity and
+multi-worker/multi-site fairness.
 
 ## Reproduce
 
@@ -66,7 +75,25 @@ migration up/down/up and exercises signed upload, admission, idempotency,
 worker overlap with 1/2 slots, process exit and fenced recovery, cross-site
 isolation, another site's single work, partial failure, expiry and default-off
 behavior. It prints the source identity, executes no provider fixture requests,
-and stops its own cluster on exit. Do not point tests at shared DBs. Passing
-this gate is not a browser acceptance, shared preview, or throughput promise
-for 20, 100 or 1000 images. The next step is Addon/Smart Ask receipt integration
-before a representative staged Cloud load test.
+and stops its own cluster on exit. Do not point tests at shared DBs.
+
+The 20-item gate uses real signed loopback HTTP and mixed synthetic JPEG/PNG
+files, two runtime workers on the disposable PostgreSQL, and filesystem
+artifacts. At both 1 and 2 execution slots it requires one acceptance/ledger
+entry, all 20 WebPs delivered and decoded at their original dimensions, no
+changed-manifest replay, positive source/output validity headroom, and a
+separate site's ordinary small job completing without waiting through most of
+the batch. It emits transfer, SQL, codec, overall processing and small-job
+timings, retained artifact bytes and process high-water RSS. The transfer
+timings are not WAN/object-store timings; RSS is cumulative for the fixture
+process and retained bytes are not temporary-spool peak. The test takes no
+model calls and does not exercise WordPress mutations.
+
+Do not raise the supported batch size from this result. The next (100-item)
+fixture needs a bounded manifest above 8 KiB and planned upload/pull pacing:
+the default per-key guards allow 90 signed POSTs and 90 pulls in their respective
+60-second windows. Preserve the shared quotas and keep separate phase clocks
+so transfer throttling is not mistaken for slow encoding. Run 1/2 slots again
+and increase only after repeated clean results and sufficient storage and TTL
+headroom. There is no evidence yet for 100 or 1000 items, WAN/object-store
+performance, live shared previews, or approval/replacement of this batch.

@@ -104,6 +104,7 @@ class RuntimeRunLifecycleService:
         self.claimed_run_executor = claimed_run_executor
         self.result_projector = result_projector or project_media_artifact_lifecycle
         self.batch_item_executor = batch_item_executor
+        self._prefer_media_batch = True
         self.media_derivative_site_running_limit = max(
             1,
             int(media_derivative_site_running_limit),
@@ -370,15 +371,19 @@ class RuntimeRunLifecycleService:
         processed: list[dict[str, object]] = []
         remaining_timeout = max(0, timeout_seconds)
 
-        for index in range(max(1, max_runs)):
+        for _ in range(max(1, max_runs)):
             batch = self.batch_item_executor
             ordinary = self._process_single_queued_run
             if batch is None:
                 result = ordinary(timeout_seconds=remaining_timeout)
-            elif index % 2 == 0:
-                result = batch() or ordinary(timeout_seconds=0)
             else:
-                result = ordinary(timeout_seconds=0) or batch()
+                # Continue alternating across polling calls, including max_runs=1.
+                prefer_batch = self._prefer_media_batch
+                self._prefer_media_batch = not prefer_batch
+                if prefer_batch:
+                    result = batch() or ordinary(timeout_seconds=0)
+                else:
+                    result = ordinary(timeout_seconds=0) or batch()
             if batch is not None and result is None and remaining_timeout > 0:
                 result = ordinary(timeout_seconds=remaining_timeout) or batch()
             if result is None:

@@ -5,10 +5,10 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -130,6 +130,10 @@ class MediaDerivativeBatchRuntime:
             )
             if replay is not None:
                 return self._view(session, replay, idempotent_replay=True)
+            if len(request.sources) > self.runtime.settings.media_derivative_batch_pilot_max_items:
+                raise RuntimeErrorBase(
+                    422, "media_batch.validation_error", "media batch exceeds the item limit"
+                )
             for source in request.sources:
                 self._source(
                     session,
@@ -170,9 +174,9 @@ class MediaDerivativeBatchRuntime:
                     command=RuntimeRunCreationCommand(
                         run_id=run_id,
                         site_id=site_id,
-                        account_id=commercial.get("account_id"),
-                        subscription_id=commercial.get("subscription_id"),
-                        plan_version_id=commercial.get("plan_version_id"),
+                        account_id=cast(str | None, commercial.get("account_id")),
+                        subscription_id=cast(str | None, commercial.get("subscription_id")),
+                        plan_version_id=cast(str | None, commercial.get("plan_version_id")),
                         ability_name="media_image_batch_transform",
                         ability_family="vision",
                         skill_id="",
@@ -254,11 +258,31 @@ class MediaDerivativeBatchRuntime:
         now = datetime.now(UTC)
         items = []
         counts = dict.fromkeys(("queued", "running", "succeeded", "failed"), 0)
-        for item in session.scalars(
+        records = session.scalars(
             select(MediaDerivativeBatchItem)
             .where(MediaDerivativeBatchItem.run_id == run.run_id)
             .order_by(MediaDerivativeBatchItem.position)
-        ):
+        ).all()
+        artifact_ids = [
+            item.result_json["artifact_id"]
+            for item in records
+            if item.status == "succeeded" and item.result_json
+        ]
+        artifacts = (
+            {
+                artifact.artifact_id: artifact
+                for artifact in session.scalars(
+                    select(MediaArtifact).where(
+                        MediaArtifact.artifact_id.in_(artifact_ids),
+                        MediaArtifact.site_id == run.site_id,
+                        MediaArtifact.run_id == run.run_id,
+                    )
+                )
+            }
+            if artifact_ids
+            else {}
+        )
+        for item in records:
             status = item.status
             if status == "running" and item.lease_until and item.lease_until <= now:
                 status = "queued"
@@ -267,7 +291,7 @@ class MediaDerivativeBatchRuntime:
             if item.error_code:
                 summary["error_code"] = item.error_code
             if status == "succeeded" and item.result_json:
-                artifact = session.get(MediaArtifact, item.result_json["artifact_id"])
+                artifact = artifacts.get(item.result_json["artifact_id"])
                 available = artifact is not None and not is_artifact_expired(artifact, now=now)
                 summary["artifact_available"] = available
                 if available and artifact is not None:
@@ -431,8 +455,15 @@ class MediaDerivativeBatchRuntime:
                 item.result_json = {"artifact_id": artifact.artifact_id}
             item.lease_until = None
             session.flush()
-            view = self._view(session, run)
-            counts = view["counts"]
+            # Finalization needs status counts, not a receipt or any sibling artifact.
+            # An expired lease is still nonterminal and will be reclaimed by a worker.
+            counts = dict.fromkeys(("queued", "running", "succeeded", "failed"), 0)
+            for status, quantity in session.execute(
+                select(MediaDerivativeBatchItem.status, func.count())
+                .where(MediaDerivativeBatchItem.run_id == run.run_id)
+                .group_by(MediaDerivativeBatchItem.status)
+            ):
+                counts[status] = quantity
             if not (counts["queued"] or counts["running"]):
                 repository = RuntimeRepository(session)
                 if counts["succeeded"]:

@@ -1,0 +1,327 @@
+"""Isolated loopback HTTP + PostgreSQL + filesystem scale gate (no provider)."""
+
+import hashlib
+import io
+import json
+import random
+import resource
+import socket
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from threading import Event, Lock, Thread, local
+from time import perf_counter
+from uuid import uuid4
+
+import httpx
+import pytest
+import uvicorn
+from PIL import Image
+from sqlalchemy import event, func, select
+
+from app.adapters.queue.in_memory import InMemoryRuntimeQueue
+from app.api.main import create_app
+from app.core.db import get_engine, get_session
+from app.core.models import CreditLedgerEntry, MediaArtifact, RunRecord, UsageMeterEvent
+from app.core.services import CloudServices
+from app.domain.media_derivatives import batch_runtime
+from app.domain.media_derivatives.batch_contract import BATCH_KIND, MediaDerivativeBatchRequest
+from app.domain.runtime.service import RuntimeService
+from tests.api.test_media_runtime_resources import _download_path, _job_payload, _png, _post_job
+from tests.conftest import TEST_KEY_ID, build_auth_headers
+from tests.integration.test_media_batch_postgres import PATH, _get, _post, _settings
+from tests.integration.test_media_batch_postgres import postgres_database as postgres_database
+
+
+def _images():
+    """Stable, varied photo-like detail and smooth gradients; not a customer workload."""
+    rng = random.Random(8021)
+    for index in range(20):
+        size = (960 + 160 * (index % 6), 720 + 120 * (index % 5))
+        detail = Image.frombytes("RGB", (320, 240), rng.randbytes(320 * 240 * 3))
+        detail = detail.resize(size, Image.Resampling.BICUBIC)
+        background = Image.linear_gradient("L").resize(size).convert("RGB")
+        image = Image.blend(detail, background, 0.33)
+        out = io.BytesIO()
+        fmt = "PNG" if index % 4 == 0 else "JPEG"
+        image.save(out, format=fmt, quality=90)
+        yield size, fmt, out.getvalue()
+
+
+@contextmanager
+def _http(settings):
+    app = create_app(CloudServices(settings=settings, runtime_queue=InMemoryRuntimeQueue()))
+    server = uvicorn.Server(
+        uvicorn.Config(app, lifespan="off", ws="none", access_log=False, log_level="error")
+    )
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            deadline = perf_counter() + 5
+            while not server.started:
+                assert thread.is_alive() and perf_counter() < deadline, "loopback API did not start"
+                Event().wait(0.01)
+            with httpx.Client(
+                base_url=f"http://127.0.0.1:{port}", timeout=8, trust_env=False
+            ) as cli:
+                yield cli
+        finally:
+            server.should_exit = True
+            thread.join(5)
+            assert not thread.is_alive(), "loopback API did not shut down"
+
+
+def _upload_tcp(client, body_bytes, fmt, key, *, other_site=False):
+    path = "/v1/runtime/media/uploads"
+    content_type = f"image/{fmt.lower()}"
+    payload = b"\r\n".join(
+        (
+            b"--scale-fixture",
+            b'Content-Disposition: form-data; name="request"',
+            b"",
+            b'{"request_contract_version":"media_upload_request.v1",'
+            b'"media_kind":"image","ttl_minutes":30}',
+            b"--scale-fixture",
+            (
+                f'Content-Disposition: form-data; name="file"; filename="fixture.{fmt.lower()}"'
+            ).encode(),
+            f"Content-Type: {content_type}".encode(),
+            b"",
+            body_bytes,
+            b"--scale-fixture--",
+            b"",
+        )
+    )
+    headers = build_auth_headers(
+        "POST",
+        path,
+        body=payload,
+        idempotency_key=key,
+        nonce=uuid4().hex,
+        site_id="site_beta" if other_site else "site_alpha",
+        key_id="key_beta" if other_site else TEST_KEY_ID,
+    )
+    headers["content-type"] = "multipart/form-data; boundary=scale-fixture"
+    response = client.post(path, content=payload, headers=headers)
+    assert response.status_code == 200, response.text
+    artifact = response.json()["data"]["result"]["artifact"]
+    assert artifact["checksum"] == "sha256:" + hashlib.sha256(body_bytes).hexdigest()
+    return artifact
+
+
+@pytest.mark.parametrize("slots", [1, 2])
+def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, monkeypatch, slots):
+    settings = _settings(postgres_database, tmp_path, slots, max_items=20)
+    workers = [
+        RuntimeService(postgres_database, settings=settings, runtime_queue=InMemoryRuntimeQueue())
+        for _ in range(2)
+    ]
+    intervals, finished, finish_sql = [], {}, []
+    gate, initial_claims, stop = Event(), Event(), Event()
+    lock = Lock()
+    claimed = 0
+    encoder = batch_runtime.process_media_derivative
+    finish = batch_runtime.MediaDerivativeBatchRuntime.finish
+    stats = local()
+
+    def measure_encode(**kwargs):
+        nonlocal claimed
+        with lock:
+            claimed += 1
+            if claimed == slots:
+                initial_claims.set()
+        assert gate.wait(8), "second-site injection did not complete"
+        start = perf_counter()
+        result = encoder(**kwargs)
+        with lock:
+            intervals.append((start, perf_counter()))
+        return result
+
+    def count_sql(_conn, _cursor, _stmt, _params, _context, _executemany):
+        if getattr(stats, "count", None) is not None:
+            stats.count += 1
+
+    def measure_finish(self, claim, **kwargs):
+        stats.count = 0
+        try:
+            result = finish(self, claim, **kwargs)
+            with lock:
+                finish_sql.append(stats.count)
+            return result
+        finally:
+            stats.count = None
+
+    monkeypatch.setattr(batch_runtime, "process_media_derivative", measure_encode)
+    monkeypatch.setattr(batch_runtime.MediaDerivativeBatchRuntime, "finish", measure_finish)
+
+    def worker(runtime):
+        while not stop.is_set():
+            result = runtime.process_next_queued_run(timeout_seconds=0)
+            if result is None:
+                stop.wait(0.015)
+                continue
+            if result["status"] in {"succeeded", "failed"}:
+                with lock:
+                    finished[result["run_id"]] = perf_counter()
+
+    engine = get_engine(postgres_database)
+    event.listen(engine, "before_cursor_execute", count_sql)
+    try:
+        with _http(settings) as client:
+            sources, sizes, upload_bytes, upload_s = [], [], 0, 0.0
+            source_expiries = []
+            for index, (size, fmt, data) in enumerate(_images()):
+                started = perf_counter()
+                artifact = _upload_tcp(client, data, fmt, f"upload-{index}")
+                upload_s += perf_counter() - started
+                upload_bytes += len(data)
+                sizes.append(size)
+                source_expiries.append(datetime.fromisoformat(artifact["expires_at"]))
+                sources.append(
+                    {"artifact_id": artifact["artifact_id"], "sha256": artifact["checksum"]}
+                )
+            beta = _upload_tcp(client, _png(160, 128), "PNG", "beta-upload", other_site=True)
+            extra = {**sources[-1], "artifact_id": "art_" + uuid4().hex}
+            too_many = _post(client, {"sources": [*sources, extra]}, key="too-many")
+            assert too_many.status_code == 422
+            assert _get(client, "/v1/runs/by-idempotency/too-many").status_code == 404
+            with pytest.raises(ValueError):
+                MediaDerivativeBatchRequest.model_validate({"sources": [*sources, extra]})
+            admit_start = perf_counter()
+            accepted = _post(client, {"sources": sources})
+            admit_end = perf_counter()
+            assert accepted.status_code == 200, accepted.text
+            run_id = accepted.json()["data"]["run_id"]
+            route = f"{PATH}/{run_id}"
+            assert (
+                _get(client, "/v1/runs/by-idempotency/batch-one").json()["data"]["run_id"] == run_id
+            )
+            assert _get(client, route, other_site=True).status_code == 404
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                futures = [pool.submit(worker, runtime) for runtime in workers]
+                try:
+                    assert initial_claims.wait(8), "workers did not fill the configured slots"
+                    active = _get(client, route).json()["data"]
+                    assert active["counts"] == dict(
+                        queued=20 - slots, running=slots, succeeded=0, failed=0
+                    )
+                    payload = _job_payload(beta["artifact_id"])
+                    payload["params"]["resize_mode"] = "preserve"
+                    payload["processing_purpose"] = "save_as_new.v1"
+                    small = _post_job(
+                        client,
+                        payload,
+                        key="small",
+                        nonce=uuid4().hex,
+                        site_id="site_beta",
+                        key_id="key_beta",
+                    )
+                    small_end = perf_counter()
+                    assert small.status_code == 200, small.text
+                    small_id = small.json()["data"]["run_id"]
+                    release_time = perf_counter()
+                    gate.set()
+                    deadline = release_time + 45
+                    while True:
+                        with lock:
+                            if {run_id, small_id} <= finished.keys():
+                                break
+                        assert all(not task.done() for task in futures), [
+                            task.exception() for task in futures if task.done()
+                        ]
+                        assert perf_counter() < deadline, "batch or small job stalled"
+                        stop.wait(0.02)
+                finally:
+                    gate.set()
+                    stop.set()
+                for task in futures:
+                    task.result(timeout=10)
+            status_start = perf_counter()
+            complete = _get(client, route).json()["data"]
+            status_s = perf_counter() - status_start
+            assert complete["outcome"] == "complete" and complete["counts"]["succeeded"] == 20
+            assert [row["position"] for row in complete["items"]] == list(range(1, 21))
+            replay = _post(client, {"sources": sources}).json()["data"]
+            assert replay["run_id"] == run_id and replay["idempotent_replay"] is True
+            assert _post(client, {"sources": sources[::-1]}).status_code == 409
+            beta_status = _get(client, f"/v1/runs/{small_id}", other_site=True).json()["data"]
+            assert beta_status["status"] == "succeeded" and finished[small_id] < finished[run_id]
+            download_start = perf_counter()
+            ids, hashes, expiries, download_bytes = set(), [], [], 0
+            for row, size in zip(complete["items"], sizes, strict=True):
+                artifact = row["result"]["artifact"]
+                ids.add(artifact["artifact_id"])
+                expiries.append(datetime.fromisoformat(artifact["expires_at"]))
+                response = _get(client, _download_path(artifact["artifact_id"]))
+                assert response.status_code == 200, response.text
+                digest = hashlib.sha256(response.content).hexdigest()
+                assert artifact["checksum"] == "sha256:" + digest
+                hashes.append(digest)
+                download_bytes += len(response.content)
+                with Image.open(io.BytesIO(response.content)) as image:
+                    image.load()
+                    assert image.format == "WEBP" and image.size == size
+            download_s = perf_counter() - download_start
+    finally:
+        event.remove(engine, "before_cursor_execute", count_sql)
+    assert len(ids) == len(intervals) == len(finish_sql) == 20
+    assert max(finish_sql) <= 8, "finalization should not reload sibling results"
+    intervals.sort()
+    encodes_before_small_done = sum(start < finished[small_id] for start, _ in intervals)
+    assert encodes_before_small_done <= slots + 4, "bulk items delayed the second site's small job"
+    concurrency = max(sum(a <= start < b for a, b in intervals) for start, _ in intervals)
+    assert concurrency == slots
+    with get_session(postgres_database) as session:
+        batch_count = session.scalar(
+            select(func.count())
+            .select_from(RunRecord)
+            .where(RunRecord.execution_kind == BATCH_KIND)
+        )
+        assert batch_count == 1
+        meter = session.scalars(
+            select(UsageMeterEvent).where(
+                UsageMeterEvent.run_id == run_id,
+                UsageMeterEvent.meter_key == "runs",
+            )
+        ).one()
+        ledger = session.scalars(
+            select(CreditLedgerEntry).where(CreditLedgerEntry.run_id == run_id)
+        ).one()
+        assert meter.quantity == 20 and ledger.ai_credit_delta == -20
+        outputs = session.scalars(select(MediaArtifact).where(MediaArtifact.run_id == run_id)).all()
+        assert {artifact.artifact_id for artifact in outputs} == ids
+    now = datetime.now(UTC)
+    result = {
+        "items": 20,
+        "slots": slots,
+        "observed_overlap": concurrency,
+        "upload_s": upload_s,
+        "upload_bytes": upload_bytes,
+        "admit_s": admit_end - admit_start,
+        "admitted_to_first_encode_s": intervals[0][0] - admit_end,
+        "injection_hold_in_queue_measurement": True,
+        "encode_window_s": max(end for _, end in intervals) - intervals[0][0],
+        "encode_sum_s": sum(end - start for start, end in intervals),
+        "released_to_batch_complete_s": finished[run_id] - release_time,
+        "small_job_after_admit_s": finished[small_id] - small_end,
+        "bulk_encodes_started_before_small_done": encodes_before_small_done,
+        "status_s": status_s,
+        "download_and_verify_s": download_s,
+        "download_bytes": download_bytes,
+        "finish_sql_total": sum(finish_sql),
+        "finish_sql_max": max(finish_sql),
+        "fixture_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        * (1 if sys.platform == "darwin" else 1024),
+        "retained_store_bytes": sum(
+            p.stat().st_size for p in (tmp_path / "artifacts").rglob("*") if p.is_file()
+        ),
+        "min_source_headroom_s": (min(source_expiries) - now).total_seconds(),
+        "min_output_headroom_s": (min(expiries) - now).total_seconds(),
+        "ordered_output_sha256": hashlib.sha256("".join(hashes).encode()).hexdigest(),
+    }
+    assert min(result["min_source_headroom_s"], result["min_output_headroom_s"]) > 630
+    print("media-scale " + json.dumps(result, sort_keys=True), flush=True)

@@ -82,7 +82,13 @@ def postgres_database() -> Iterator[str]:
 
 
 def _settings(
-    database: str, tmp_path: Path, limit: int, *, enabled: bool = True, admission: int = 1
+    database: str,
+    tmp_path: Path,
+    limit: int,
+    *,
+    enabled: bool = True,
+    admission: int = 1,
+    max_items: int = 2,
 ) -> Settings:
     for site, key in (("site_alpha", TEST_KEY_ID), ("site_beta", "key_beta")):
         seed_site_auth(
@@ -99,6 +105,7 @@ def _settings(
         artifact_store_root=str(tmp_path / "artifacts"),
         media_derivative_site_running_limit=limit,
         media_derivative_batch_pilot_enabled=enabled,
+        media_derivative_batch_pilot_max_items=max_items,
     )
 
 
@@ -151,6 +158,11 @@ def test_one_receipt_and_real_worker_overlap(
     client = TestClient(create_app(CloudServices(settings=settings)))
     sources = _sources(client)
     body = {"sources": sources}
+    extra = {**sources[0], "artifact_id": "art_" + uuid4().hex}
+    over_default = _post(client, {"sources": [*sources, extra]}, "over-default")
+    assert over_default.status_code == 422, over_default.json()
+    assert "exceeds the item limit" in over_default.text
+    assert _get(client, "/v1/runs/by-idempotency/over-default").status_code == 404
     # A rejected manifest leaves no partial receipt; the cross-site test is on the exact ID.
     rejected = _post(
         client,
