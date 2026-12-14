@@ -110,6 +110,12 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
     "app/api/routes/stats.py": ("tests/api/test_stats_routes.py",),
 }
 
+# The shared helper affects both route families; keep their coverage in sync.
+API_IMPACT_SPECS["app/api/commercial_route_support.py"] = (
+    API_IMPACT_SPECS["app/api/routes/portal.py"]
+    + API_IMPACT_SPECS["app/api/routes/service.py"]
+)
+
 
 def _expand_specs(specs: Iterable[str]) -> set[Path]:
     selected: set[Path] = set()

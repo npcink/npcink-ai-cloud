@@ -34,6 +34,9 @@ from app.api.auth import (
     resolve_portal_session_ttl_seconds,
 )
 from app.api.browser_security import enforce_browser_same_origin
+from app.api.commercial_route_support import build_audit_context as _build_audit_context
+from app.api.commercial_route_support import get_commercial_service as _get_commercial_service
+from app.api.commercial_route_support import service_error_response as _service_error_response
 from app.api.envelope import build_envelope
 from app.api.portal_locale import resolve_portal_email_locale
 from app.api.portal_session import (
@@ -52,11 +55,6 @@ from app.api.portal_session import (
     set_portal_session_cookies,
 )
 from app.api.routes.portal_totp import restricted_response
-from app.api.routes.service import (
-    _build_audit_context,
-    _get_commercial_service,
-    _service_error_response,
-)
 from app.core.db import get_session
 from app.core.models import PLATFORM_KIND_WORDPRESS, SITE_STATUS_ARCHIVED
 from app.domain.advisor.availability import OPERATIONS_ADVISOR_PAUSED

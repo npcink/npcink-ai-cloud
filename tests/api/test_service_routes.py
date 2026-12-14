@@ -103,9 +103,15 @@ def test_service_routes_manage_account_site_and_keys(tmp_path: Path) -> None:
         "/internal/service/audit-events?site_id=site_service&limit=20&include_payload=true",
         headers=build_internal_headers(),
     )
+    missing_activate_path = "/internal/service/sites/site_missing/activate"
+    missing_activate_key = "svc-site-activate-missing-001"
+    missing_activate_trace = "ca9876543210fedcba9876543210fedb"
     missing_activate_response = client.post(
-        "/internal/service/sites/site_missing/activate",
-        headers=build_internal_headers(idempotency_key="svc-site-activate-missing-001"),
+        missing_activate_path,
+        headers=build_internal_headers(
+            idempotency_key=missing_activate_key,
+            trace_id=missing_activate_trace,
+        ),
     )
     error_audit_response = client.get(
         "/internal/service/audit-events?event_kind=site.activate&outcome=error&limit=5&include_payload=true",
@@ -272,13 +278,19 @@ def test_service_routes_manage_account_site_and_keys(tmp_path: Path) -> None:
     assert out_of_range_audit_data["pagination"]["last_offset"] >= 6
     assert out_of_range_audit_data["diagnostics"]["returned_count"] == 0
     assert missing_activate_response.status_code == 404
+    assert missing_activate_response.json()["error_code"] == "service.site_not_found"
     assert error_audit_response.status_code == 200
     error_items = error_audit_response.json()["data"]["items"]
-    assert any(
-        item["payload"]["error_code"] == "service.site_not_found"
-        and item["payload"]["request"] == {}
-        for item in error_items
+    error_audit = next(
+        item for item in error_items if item["idempotency_key"] == missing_activate_key
     )
+    assert error_audit["trace_id"] == missing_activate_trace
+    assert error_audit["actor_kind"] == "internal_token"
+    assert error_audit["actor_ref"] == "internal"
+    assert error_audit["method"] == "POST"
+    assert error_audit["path"] == missing_activate_path
+    assert error_audit["payload"]["error_code"] == "service.site_not_found"
+    assert error_audit["payload"]["request"] == {}
 
     dispose_engine(database_url)
 

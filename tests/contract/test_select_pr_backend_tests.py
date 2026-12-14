@@ -67,6 +67,16 @@ def test_service_route_changes_select_the_bounded_service_family() -> None:
     assert "tests/api/test_runtime_execute.py" not in selected_paths
 
 
+def test_shared_commercial_support_selects_both_router_test_families() -> None:
+    selected, fallback = selector.select_impacted_tests(["app/api/commercial_route_support.py"])
+    routers, router_fallback = selector.select_impacted_tests(
+        ["app/api/routes/portal.py", "app/api/routes/service.py"]
+    )
+
+    assert fallback == router_fallback == []
+    assert selected == routers
+
+
 def test_auth_route_changes_include_admin_login_and_session_coverage() -> None:
     selected, fallback = selector.select_impacted_tests(["app/api/routes/auth.py"])
 

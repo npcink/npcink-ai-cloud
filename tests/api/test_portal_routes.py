@@ -3794,13 +3794,18 @@ def test_portal_jwt_bearer_request_for_unknown_site_returns_not_found(tmp_path: 
         idempotency_key="portal-unknown-auth-account-members-001",
     )
 
+    trace_id = "ad1234567890fedad1234567890fedab"
     response = client.get(
         "/portal/v1/sites/site_portal/summary",
-        headers=build_portal_headers(),
+        headers=build_portal_headers(trace_id=trace_id),
     )
 
     assert response.status_code == 404
-    assert response.json()["error_code"] == "service.site_not_found"
+    envelope = response.json()
+    assert envelope["status"] == "error"
+    assert envelope["error_code"] == "service.site_not_found"
+    assert envelope["data"] == {}
+    assert envelope["meta"] == {"trace_id": trace_id, "revision": "m6"}
 
     dispose_engine(database_url)
 
