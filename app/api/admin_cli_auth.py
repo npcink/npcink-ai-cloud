@@ -52,14 +52,16 @@ ADMIN_CLI_LABEL_MAX_LENGTH: Final = 64
 
 # Read existing diagnostic summaries and audit metadata only. An HTTP GET is
 # not enough: advisor summary routes can dispatch a model when enabled.
-_ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset({
-    "/admin/overview",
-    "/admin/runtime-telemetry",
-    "/admin/runtime-telemetry/runs",
-    "/admin/agent-feedback",
-    "/audit-events",
-    "/audit-events/summary",
-})
+_ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset(
+    {
+        "/admin/overview",
+        "/admin/runtime-telemetry",
+        "/admin/runtime-telemetry/runs",
+        "/admin/agent-feedback",
+        "/audit-events",
+        "/audit-events/summary",
+    }
+)
 
 
 class AdminCliCredentialAbsent:
@@ -281,12 +283,18 @@ def revoke_admin_cli_token(
 def list_admin_cli_tokens(*, database_url: str) -> list[dict[str, object]]:
     now = datetime.now(UTC)
     # Management must see active credentials even after history reaches the list limit.
-    active = (AdminApiToken.status == ADMIN_API_TOKEN_STATUS_ACTIVE) & (AdminApiToken.expires_at > now)
+    active = (AdminApiToken.status == ADMIN_API_TOKEN_STATUS_ACTIVE) & (
+        AdminApiToken.expires_at > now
+    )
     with get_session(database_url) as session:
         records = list(
             session.scalars(
                 select(AdminApiToken)
-                .order_by(case((active, 0), else_=1), AdminApiToken.created_at.desc(), AdminApiToken.token_id)
+                .order_by(
+                    case((active, 0), else_=1),
+                    AdminApiToken.created_at.desc(),
+                    AdminApiToken.token_id,
+                )
                 .limit(200)
             )
         )

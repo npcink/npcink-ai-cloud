@@ -20,9 +20,7 @@ EXPECTED_PATHS = {
 
 def test_commands_match_the_server_allowlist_and_actual_filters() -> None:
     specs = {
-        f"{module.DOMAIN} {spec.name}".rstrip(): spec
-        for module in DOMAINS
-        for spec in module.SPECS
+        f"{module.DOMAIN} {spec.name}".rstrip(): spec for module in DOMAINS for spec in module.SPECS
     }
     assert {name: spec.path for name, spec in specs.items()} == EXPECTED_PATHS
 

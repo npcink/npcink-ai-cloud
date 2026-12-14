@@ -48,9 +48,20 @@ class RecordingTransport:
         ),
         (
             [
-                "diagnostics", "runs", "--issue-code", "hosted_model.provider_call_gap",
-                "--evidence-scope", "context", "--capability", "text", "--site-id", "site_1",
-                "--recent-minutes", "720", "--since", "2026-12-13T00:00:00Z",
+                "diagnostics",
+                "runs",
+                "--issue-code",
+                "hosted_model.provider_call_gap",
+                "--evidence-scope",
+                "context",
+                "--capability",
+                "text",
+                "--site-id",
+                "site_1",
+                "--recent-minutes",
+                "720",
+                "--since",
+                "2026-12-13T00:00:00Z",
             ],
             "/admin/runtime-telemetry/runs?capability=text&evidence_scope=context"
             "&issue_code=hosted_model.provider_call_gap&recent_minutes=720"
@@ -89,8 +100,12 @@ def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) ->
         ["diagnostics", "runs", "--issue-code", "unknown"],
         ["diagnostics", "runs", "--evidence-scope", "context"],
         [
-            "diagnostics", "runs", "--issue-code", "hosted_model.provider_call_gap",
-            "--evidence-scope", "unknown",
+            "diagnostics",
+            "runs",
+            "--issue-code",
+            "hosted_model.provider_call_gap",
+            "--evidence-scope",
+            "unknown",
         ],
         ["diagnostics", "feedback", "--include-payload"],
         ["diagnostics", "feedback", "--window-hours", "1.5"],

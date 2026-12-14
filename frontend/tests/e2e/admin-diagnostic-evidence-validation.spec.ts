@@ -289,6 +289,9 @@ for (const width of [1440, 1056]) {
     await page.goto('/admin/troubleshooting?site=site_other&run_id=run_contract');
     await expect(exact.locator('[data-ui="runtime-exact-evidence-issues"]')).toBeVisible();
     await expect(exact).not.toContainText('contract/rewrite');
+    // Finish this view's route assets before replacing the document. The
+    // network assertion must report real failures, not the test's navigation.
+    await page.waitForLoadState('networkidle');
     mode = 'empty'; runMode = 'empty'; await page.goto('/admin/troubleshooting?site=site_contract');
     await expect(page.getByText(/No requests in this period|所选时段没有请求/).first()).toBeVisible();
     await picture(page, testInfo, 'runtime-empty', state, 'main'); verifyBrowser(state, { allowRuntimeReadCancellation: true });

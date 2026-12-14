@@ -99,7 +99,9 @@ def test_listing_prioritizes_older_active_tokens_before_bounded_history(tmp_path
                 AdminApiToken(
                     token_id=f"admintok_history_{index}",
                     token_hash=f"{index:064x}",
-                    status=ADMIN_API_TOKEN_STATUS_REVOKED if index else ADMIN_API_TOKEN_STATUS_ACTIVE,
+                    status=ADMIN_API_TOKEN_STATUS_REVOKED
+                    if index
+                    else ADMIN_API_TOKEN_STATUS_ACTIVE,
                     created_by=ADMIN_PRINCIPAL,
                     created_at=now,
                     expires_at=now + timedelta(days=1) if index else now - timedelta(seconds=1),
@@ -108,7 +110,9 @@ def test_listing_prioritizes_older_active_tokens_before_bounded_history(tmp_path
             )
             session.commit()
 
-        response = client.get("/internal/service/admin/cli-tokens", headers=build_internal_headers())
+        response = client.get(
+            "/internal/service/admin/cli-tokens", headers=build_internal_headers()
+        )
         assert response.status_code == 200
         tokens = response.json()["data"]["tokens"]
         assert len(tokens) == 200
@@ -352,11 +356,9 @@ def test_readonly_token_cannot_call_confirm_endpoints_or_unknown_reads(
         for path in (
             "/internal/service/admin/accounts/creation-operations/op_1"
             "?primary_email=operator%40example.com",
-            "/internal/service/admin/plans/plan_1/parameter-operations/op_1"
-            "?source_revision=rev_1",
+            "/internal/service/admin/plans/plan_1/parameter-operations/op_1?source_revision=rev_1",
             "/internal/service/admin/sites/site_1/operations/op_1?action=activate",
-            "/internal/service/admin/credit-packs/operations/op_1"
-            "?expected_revision=rev_1",
+            "/internal/service/admin/credit-packs/operations/op_1?expected_revision=rev_1",
             "/internal/service/admin/accounts/acc_1/credit-ledger/adjustments/op_1",
         ):
             response = client.get(path, headers=_cli_headers(token))
