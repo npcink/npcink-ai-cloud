@@ -19,12 +19,12 @@ from app.api.auth import (
     resolve_portal_session_ttl_seconds,
     validate_portal_principal_session,
 )
+from app.api.commercial_route_support import get_commercial_service
 from app.api.envelope import build_envelope
 from app.core.db import get_session
 from app.core.models import SITE_STATUS_ARCHIVED
 from app.core.security import extract_trace_id
 from app.domain.commercial.errors import CommercialServiceError
-from app.domain.commercial.service import CommercialService
 from app.domain.portal_idempotency import (
     PortalIdempotencyClaim,
     PortalIdempotencyError,
@@ -58,11 +58,6 @@ def _object_list(value: object) -> list[object]:
 
 def _int_value(value: object) -> int:
     return value if isinstance(value, int) and not isinstance(value, bool) else 0
-
-
-def get_commercial_service(request: Request) -> CommercialService:
-    services = get_cloud_services(request)
-    return CommercialService(services.settings.database_url, settings=services.settings)
 
 
 def portal_auth_mode(request: Request) -> str:

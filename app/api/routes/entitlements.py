@@ -7,10 +7,10 @@ from fastapi.responses import JSONResponse
 
 from app.adapters.providers.registry import resolve_live_provider_adapters
 from app.api.auth import authorize_public_request, get_cloud_services
+from app.api.commercial_route_support import get_commercial_service
 from app.api.envelope import build_envelope
 from app.core.security import extract_trace_id
 from app.domain.commercial.errors import CommercialServiceError
-from app.domain.commercial.service import CommercialService
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.availability import PAUSED_RUNTIME_FEATURES
 from app.domain.wordpress_ai_connector.readiness import build_wordpress_ai_capabilities
@@ -23,11 +23,6 @@ PUBLIC_PACKAGE_BY_TIER = {
     "pro": "Pro",
     "agency": "Agency",
 }
-
-
-def _get_commercial_service(request: Request) -> CommercialService:
-    services = get_cloud_services(request)
-    return CommercialService(services.settings.database_url, settings=services.settings)
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -201,7 +196,7 @@ def _resolve_quota_summary(request: Request, account_id: str) -> dict[str, objec
     if not account_id:
         return {"ai_credit_usage_detail": {}, "resource_limits": []}
     try:
-        quota_summary = _get_commercial_service(request).get_portal_account_quota_summary(
+        quota_summary = get_commercial_service(request).get_portal_account_quota_summary(
             account_id
         )
     except CommercialServiceError:
@@ -324,7 +319,7 @@ async def get_current_entitlement(
         )
 
     try:
-        policy = _get_commercial_service(request).inspect_commercial_policy(auth.site_id)
+        policy = get_commercial_service(request).inspect_commercial_policy(auth.site_id)
     except CommercialServiceError as error:
         return _error_response(
             request,

@@ -7,11 +7,11 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
 from app.api.auth import authorize_internal_request
+from app.api.commercial_route_support import get_commercial_service
 from app.api.envelope import build_envelope
 from app.api.routes.commercial_subscriptions_admin import (
     _build_audit_context,
     _build_operator_receipt,
-    _get_commercial_service,
     _record_service_failure,
     _service_error_response,
 )
@@ -40,7 +40,7 @@ async def list_admin_payment_orders(
         return auth
     try:
         result = await run_in_threadpool(
-            list_admin_account_payment_orders, _get_commercial_service(request),
+            list_admin_account_payment_orders, get_commercial_service(request),
             account_id=account_id, limit=limit, offset=offset,
         )
     except CommercialServiceError as error:
@@ -58,7 +58,7 @@ async def request_admin_payment_refund(
         return auth
     try:
         result = await run_in_threadpool(
-            request_admin_full_refund, _get_commercial_service(request),
+            request_admin_full_refund, get_commercial_service(request),
             account_id=account_id, order_id=order_id, reason=payload.reason,
             audit_context=_build_audit_context(request),
         )

@@ -12,7 +12,7 @@ def test_admin_sales_route_withdraws_and_restores_without_changing_price(tmp_pat
     service.list_account_plan_offers(account_id="acct_sales_api")
     path = "/internal/service/admin/plans/plus/sales"
     assert client.patch(path, json={"status": "retired"}).status_code == 401
-    for status in ("retired", "active"):
+    for status, availability in (("retired", "unavailable"), ("active", "available")):
         response = client.patch(
             path, json={"status": status},
             headers=build_internal_headers(idempotency_key=f"sales-api-{status}"),
@@ -28,6 +28,13 @@ def test_admin_sales_route_withdraws_and_restores_without_changing_price(tmp_pat
             "/internal/service/admin/plans/plus", headers=build_internal_headers()
         ).json()["data"]
         assert detail["sales_offer"]["status"] == status
+
+        catalog = client.get("/open/plan-catalog")
+        assert catalog.status_code == 200, catalog.text
+        plus = next(tier for tier in catalog.json()["data"]["tiers"] if tier["tier_id"] == "plus")
+        assert plus["availability"] == availability
+        if status == "active":
+            assert plus["amount"] == 15
 
 
 def test_admin_sales_route_rejects_unknown_states_extra_fields_and_missing_offers(tmp_path: Path):

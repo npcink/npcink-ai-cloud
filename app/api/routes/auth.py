@@ -20,6 +20,7 @@ from app.api.auth import (
     get_cloud_services,
 )
 from app.api.browser_security import enforce_browser_same_origin
+from app.api.commercial_route_support import get_commercial_service
 from app.api.envelope import build_envelope
 from app.api.portal_session import (
     clear_portal_session_cookies as _clear_browser_session_cookies,
@@ -252,10 +253,8 @@ def resolve_current_admin_session(request: Request) -> dict[str, Any]:
     token_is_persisted = claims["is_persisted"]
     allow_bootstrap = not token_is_persisted and principal_id == admin_principal_id
 
-    from app.api.routes.service import _get_commercial_service
-
     try:
-        identity = _get_commercial_service(request).resolve_platform_admin_grant(
+        identity = get_commercial_service(request).resolve_platform_admin_grant(
             principal_id=principal_id,
             bootstrap_role=PLATFORM_ADMIN_ROLE_PLATFORM_ADMIN,
             allow_bootstrap=allow_bootstrap,

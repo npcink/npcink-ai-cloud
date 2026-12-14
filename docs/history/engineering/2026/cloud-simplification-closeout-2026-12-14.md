@@ -31,3 +31,8 @@
 5. **合并、运行验证、工作区清理分开。** Squash 后用整树等同或任务补丁等同确认交付，不凭分支名、锁龄或旧 `origin/*` 推断。权限不明、未提交成果及独有证据先保留，不碰主检出；运行验收和生产授权始终分开。
 
 通用规则以现行 [结构整改规范](../../../structural-remediation-delivery-standard-v1.md)、[仓库清理规范](../../../repository-hygiene-and-documentation-lifecycle-standard-v1.md)、[工作树生命周期](../../../single-session-worktree-lifecycle-v1.md) 和 [验证命令](../../../engineering/verification-commands.md) 为准。本页不新增门禁。
+
+## 后续独立记录
+
+- [Cloud API 商业服务构造入口收敛（2026-12-14）](cloud-commercial-service-factory-convergence-2026-12-14.md)
+  — 三处重复工厂的本地简化、调用方、保留行为与验证边界；不改变上文的合并或环境证据。

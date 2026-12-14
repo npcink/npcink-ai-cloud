@@ -7,9 +7,7 @@ from dataclasses import dataclass
 from fastapi import Request
 
 from app.api.auth import PortalBearerTokenError, get_cloud_services
-from app.api.portal_session import (
-    get_commercial_service,
-)
+from app.api.commercial_route_support import get_commercial_service
 from app.core.models import PLATFORM_ADMIN_ROLE_PLATFORM_ADMIN
 from app.domain.commercial.identity import IDENTITY_TYPE_PLATFORM_ADMIN
 from app.setup.security import sha256_text
