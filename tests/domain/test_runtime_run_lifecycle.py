@@ -689,9 +689,27 @@ def test_lifecycle_dependency_boundary_and_runtime_service_facades() -> None:
     assert ".get_run_by_idempotency(" not in artifact_coordination_source
     service_idempotent_replay_calls = service_source.count(".get_idempotent_replay(")
     artifact_idempotent_replay_calls = artifact_coordination_source.count(".get_idempotent_replay(")
-    assert (service_idempotent_replay_calls, artifact_idempotent_replay_calls) == (9, 4)
-    assert service_idempotent_replay_calls + artifact_idempotent_replay_calls == 13
-    assert service_source.count(".build_request_fingerprint(") == 9
+    assert (service_idempotent_replay_calls, artifact_idempotent_replay_calls) == (8, 4)
+    assert service_source.count(".build_request_fingerprint(") == 8
+
+    def called_functions(method_name: str) -> list[str]:
+        return [
+            ast.unparse(node.func)
+            for node in ast.walk(methods[method_name])
+            if isinstance(node, ast.Call)
+        ]
+
+    lookup_helper = "_execute_managed_lookup_request"
+    fingerprint = "self.run_lifecycle_service.build_request_fingerprint"
+    replay = "self.run_lifecycle_service.get_idempotent_replay"
+    for method_name in ("_execute_web_search_request", "_execute_image_source_request"):
+        calls = called_functions(method_name)
+        assert calls.count(f"self.{lookup_helper}") == 1
+        assert fingerprint not in calls
+        assert replay not in calls
+    lookup_calls = called_functions(lookup_helper)
+    assert lookup_calls.count(fingerprint) == 1
+    assert lookup_calls.count(replay) == 1
     service_media_fingerprint_calls = service_source.count(
         ".build_media_derivative_request_fingerprint("
     )
