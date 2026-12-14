@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     media_derivative_batch_max_chunk_size: int = Field(default=20)
     media_derivative_site_queued_limit: int = Field(default=100)
     media_derivative_site_running_limit: int = Field(default=2)
+    media_derivative_batch_pilot_enabled: bool = Field(default=False)
+    media_derivative_batch_pilot_max_items: int = Field(default=2, ge=2, le=1000)
     artifact_cleanup_interval_seconds: int = Field(default=3600)
     artifact_reconciliation_interval_seconds: int = Field(default=3600, ge=60)
     artifact_reconciliation_safety_window_seconds: int = Field(default=86400, ge=3600)

@@ -2242,6 +2242,25 @@ class CommercialDecisionEvent(Base):
     )
 
 
+class MediaDerivativeBatchItem(Base):
+    __tablename__ = "media_derivative_batch_items"
+    __table_args__ = (
+        Index("ix_media_derivative_batch_items_claim", "status", "lease_until"),
+    )
+
+    run_id: Mapped[str] = mapped_column(
+        ForeignKey("run_records.run_id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(Integer, primary_key=True)
+    source_artifact_id: Mapped[str] = mapped_column(String(191))
+    source_checksum: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(16), default="queued")
+    attempt: Mapped[int] = mapped_column(Integer, default=0)
+    lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(64))
+    result_json: Mapped[dict[str, Any] | None] = mapped_column(JSON)
+
+
 class MediaArtifact(Base):
     __tablename__ = "media_artifacts"
     __table_args__ = (

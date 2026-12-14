@@ -2541,6 +2541,46 @@ def test_purge_claim_wins_before_stream_completion(tmp_path: Path) -> None:
         dispose_engine(database_url)
 
 
+@pytest.mark.parametrize("requested", [False, True])
+def test_signed_batch_does_not_admit_on_unsupported_database(
+    tmp_path: Path, requested: bool
+) -> None:
+    database_url, _, queue, client = _client(
+        tmp_path, settings_overrides={"media_derivative_batch_pilot_enabled": requested}
+    )
+    path = "/v1/runtime/media/batches"
+    run_path = f"{path}/run_{'a' * 32}"
+    body = json.dumps(
+        {
+            "sources": [
+                {"artifact_id": "art_" + digit * 32, "sha256": "sha256:" + digit * 64}
+                for digit in ("1", "2")
+            ]
+        }
+    ).encode()
+    try:
+        refused = client.post(
+            path,
+            content=body,
+            headers=build_auth_headers(
+                "POST", path, site_id="site_alpha", body=body,
+                idempotency_key="unsupported-batch", nonce="batch-admission",
+            ),
+        )
+        hidden = client.get(
+            run_path,
+            headers=build_auth_headers("GET", run_path, site_id="site_alpha", nonce="batch-read"),
+        )
+        for response in (refused, hidden):
+            assert response.status_code == 409, response.json()
+            assert response.json()["error_code"] == "runtime.feature_paused"
+        assert queue.consume(timeout_seconds=0) is None
+        with get_session(database_url) as session:
+            assert session.scalar(select(RunRecord.run_id)) is None
+    finally:
+        dispose_engine(database_url)
+
+
 def test_upload_replay_and_conflict_do_not_duplicate_artifacts(tmp_path: Path) -> None:
     database_url, _, _, client = _client(tmp_path)
     try:

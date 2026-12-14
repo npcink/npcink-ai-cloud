@@ -22,6 +22,7 @@ from app.domain.media_batch_plans.contracts import (
     MEDIA_BATCH_PLAN_PROFILE_ID,
     MEDIA_BATCH_PLAN_REQUEST_CONTRACT,
 )
+from app.domain.media_derivatives.batch_contract import BATCH_CONTRACT, BATCH_KIND, BATCH_PROFILE
 from app.domain.media_derivatives.contracts import MediaJobRequest
 from app.domain.media_governance.contracts import (
     MEDIA_GOVERNANCE_AUDIT_ABILITIES,
@@ -74,6 +75,10 @@ _FEATURE_MARKERS = {
             MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
             MEDIA_GOVERNANCE_AUDIT_REQUEST_CONTRACT,
             "media_derivative",
+            BATCH_KIND,
+            BATCH_CONTRACT,
+            BATCH_PROFILE,
+            "media_image_batch_transform",
         }
     ),
     "audio_generation": frozenset(

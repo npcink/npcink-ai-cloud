@@ -270,7 +270,15 @@ def is_artifact_expired(artifact: MediaArtifact, *, now: datetime | None = None)
     return expires_at <= current_time
 
 
-def build_artifact_result_json(artifact: MediaArtifact) -> dict[str, object]:
+def build_artifact_result_json(
+    artifact: MediaArtifact, *, canonical_utc_expiry: bool = False
+) -> dict[str, object]:
+    expires_at = artifact.expires_at
+    if canonical_utc_expiry and expires_at is not None:
+        expires_at = (
+            expires_at.astimezone(UTC) if expires_at.tzinfo is not None
+            else expires_at.replace(tzinfo=UTC)
+        )
     warnings: list[str] = []
     if isinstance(artifact.processing_warnings_json, dict):
         warnings = artifact.processing_warnings_json.get("warnings", [])
@@ -285,7 +293,7 @@ def build_artifact_result_json(artifact: MediaArtifact) -> dict[str, object]:
         "artifact": {
             "artifact_id": artifact.artifact_id,
             "artifact_reference": {"artifact_id": artifact.artifact_id},
-            "expires_at": artifact.expires_at.isoformat() if artifact.expires_at else None,
+            "expires_at": expires_at.isoformat() if expires_at else None,
             "suggested_filename": suggested_filename,
             "filename_basis": {
                 "owner": "wordpress_write_ability_final",

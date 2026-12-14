@@ -2,14 +2,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from sqlalchemy.orm import Session
 
 from app.adapters.queue.base import RuntimeQueue, RuntimeQueueError
 from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.media_derivative_batch_slots import (
+    count_active_batch_items,
+    try_lock_media_execution,
+)
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.error_taxonomy import get_error_taxonomy
@@ -90,6 +95,7 @@ class RuntimeRunLifecycleService:
         run_projector: RuntimeRunProjector,
         claimed_run_executor: ClaimedRunExecutor,
         media_derivative_site_running_limit: int,
+        batch_item_executor: Callable[[], dict[str, object] | None] | None = None,
         result_projector: RuntimeResultProjector | None = None,
     ) -> None:
         self.database_url = database_url
@@ -97,6 +103,8 @@ class RuntimeRunLifecycleService:
         self.run_projector = run_projector
         self.claimed_run_executor = claimed_run_executor
         self.result_projector = result_projector or project_media_artifact_lifecycle
+        self.batch_item_executor = batch_item_executor
+        self._prefer_media_batch = True
         self.media_derivative_site_running_limit = max(
             1,
             int(media_derivative_site_running_limit),
@@ -364,9 +372,20 @@ class RuntimeRunLifecycleService:
         remaining_timeout = max(0, timeout_seconds)
 
         for _ in range(max(1, max_runs)):
-            result = self._process_single_queued_run(
-                timeout_seconds=remaining_timeout,
-            )
+            batch = self.batch_item_executor
+            ordinary = self._process_single_queued_run
+            if batch is None:
+                result = ordinary(timeout_seconds=remaining_timeout)
+            else:
+                # Continue alternating across polling calls, including max_runs=1.
+                prefer_batch = self._prefer_media_batch
+                self._prefer_media_batch = not prefer_batch
+                if prefer_batch:
+                    result = batch() or ordinary(timeout_seconds=0)
+                else:
+                    result = ordinary(timeout_seconds=0) or batch()
+            if batch is not None and result is None and remaining_timeout > 0:
+                result = ordinary(timeout_seconds=remaining_timeout) or batch()
             if result is None:
                 break
             processed.append(result)
@@ -560,10 +579,31 @@ class RuntimeRunLifecycleService:
                 else:
                     run = repository.claim_run_if_queued(signaled_run_id)
 
-            if run is None:
-                run = repository.claim_next_queued_run(
-                    media_derivative_site_running_limit=(self.media_derivative_site_running_limit),
-                )
+            excluded_sites: set[str] = set()
+            while True:
+                if run is None:
+                    run = repository.claim_next_queued_run(
+                        media_derivative_site_running_limit=self.media_derivative_site_running_limit,
+                        excluded_media_sites=tuple(sorted(excluded_sites)),
+                    )
+                if (
+                    self.batch_item_executor is None or run is None
+                    or run.execution_kind != "media_derivative"
+                ):
+                    break
+                site_id = run.site_id
+                # A single-image run holds this lock until its existing transaction commits.
+                # Batch claims commit before encoding and are counted by their live leases.
+                if (
+                    try_lock_media_execution(session, site_id)
+                    and repository.count_running_media_derivative_runs(site_id)
+                    + count_active_batch_items(session, site_id, datetime.now(UTC))
+                    <= self.media_derivative_site_running_limit
+                ):
+                    break
+                excluded_sites.add(site_id)
+                session.rollback()
+                run = None
 
             if run is None:
                 session.commit()
