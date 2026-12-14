@@ -88,14 +88,15 @@ assert.doesNotMatch(
   'delivery table must not use the raw operation code as the primary row title'
 );
 assert.match(mediaSource, /data-ui="media-failure-table"/, 'recent failures use a compact table');
-assert.match(mediaSource, /\{c\('错误', 'Error'\)\}/, 'failure table has an Error column');
+assert.match(mediaSource, /\{c\('问题', 'Issue'\)\}/, 'failure table has an Issue column');
 assert.match(mediaSource, /\{c\('格式', 'Format'\)\}/, 'failure table has a Format column');
 assert.match(mediaSource, /\{c\('站点', 'Site'\)\}/, 'failure table has a Site column');
-assert.match(mediaSource, /\{c\('大小', 'Size'\)\}/, 'failure table has a Size column');
+assert.match(mediaSource, /\{c\('样本数', 'Samples'\)\}/, 'failure table counts displayed samples');
 assert.match(mediaSource, /\{c\('时间', 'Time'\)\}/, 'failure table has a Time column');
 assert.match(mediaSource, /\{c\('操作', 'Action'\)\}/, 'failure table has an Action column');
 assert.match(mediaSource, /data-ui="media-failure-error-title"/, 'failure rows use a human error title hook');
-assert.match(mediaSource, /data-ui="media-failure-error-kind"/, 'failure rows keep the raw error code secondary');
+assert.match(mediaSource, /id="media-failure-inspector"[\s\S]*data-ui="media-failure-error-kind"/, 'the requested record keeps its raw error code in the inspector');
+assert.doesNotMatch(mediaSource.match(/<table[^>]*data-ui="media-failure-table"[\s\S]*?<\/table>/)?.[0] ?? '', /media-failure-error-kind/, 'failure rows omit raw error codes');
 assert.doesNotMatch(
   mediaSource,
   /<span className="font-semibold text-slate-950 dark:text-white">\{item\.errorCode\}<\/span>/,
@@ -145,7 +146,8 @@ assert.match(
 assert.match(vectorSource, /import \{ vectorErrorDisplay \}/, 'vector page imports the shared display helper');
 assert.match(vectorSource, /data-ui="vector-error-table"/, 'vector error queue uses a compact table');
 assert.match(vectorSource, /data-ui="vector-error-title"/, 'vector queue uses a human title hook');
-assert.match(vectorSource, /data-ui="vector-error-kind"/, 'vector queue keeps the raw error code secondary');
+assert.match(vectorSource, /id="vector-error-inspector"[\s\S]*data-ui="vector-error-kind"/, 'vector inspector retains the raw error code');
+assert.doesNotMatch(vectorSource.match(/<table[^>]*data-ui="vector-error-table"[\s\S]*?<\/table>/)?.[0] ?? '', /vector-error-kind/, 'vector queue omits raw codes');
 assert.match(vectorSource, /\{c\('类型', 'Kind'\)\}/, 'vector queue keeps kind as its own column');
 assert.match(vectorSource, /\{c\('次数', 'Count'\)\}/, 'vector queue keeps count as its own column');
 assert.match(vectorSource, /\{c\('最后发生', 'Last seen'\)\}/, 'vector queue keeps last seen as its own column');
@@ -174,7 +176,7 @@ assert.match(
   'unknown plugin errors use the short 其他运行错误 fallback'
 );
 
-assert.match(pluginSource, /pluginErrorDisplay, pluginErrorLabel/, 'plugin page imports the shared error helpers');
+assert.match(pluginSource, /import \{[^}]*\bpluginErrorLabel\b[^}]*\} from/, 'plugin page imports the shared error label');
 assert.match(
   pluginSource,
   /function errorLabel\(locale: string, code: string\) \{\s*return pluginErrorLabel\(code, locale\);/,
@@ -186,11 +188,14 @@ assert.doesNotMatch(
   'plugin errorLabel must not fall back to the raw errorCode as the title'
 );
 assert.match(pluginSource, /data-ui="plugin-problem-error-title"/, 'problems table uses a human error title hook');
-assert.match(pluginSource, /data-ui="plugin-problem-error-kind"/, 'problems table keeps the raw error code secondary');
+const issueRows = pluginSource.match(/data-ui="plugin-error-group"[\s\S]*?<\/tr>/)?.[0] ?? '';
+assert.ok(issueRows, 'the problems table has identifiable issue rows');
+assert.doesNotMatch(issueRows, /<code|item\.(?:errorCode|eventKind)/, 'problems table never exposes raw error or event identifiers');
+assert.match(pluginSource, /<code>\{selectedIssue\.errorCode\}<\/code>[\s\S]*?<code>\{selectedIssue\.eventKind\}<\/code>/, 'the inspector retains both exact identifiers');
 assert.match(
   pluginSource,
-  /title=\{selectedIssue \? errorLabel\(locale, selectedIssue\.errorCode\) : siteName\(inspectedSite\)\}/,
-  'inspector title uses the shared human error label'
+  /title=\{selectedSummary \? summaryTitle\(selectedSummary\) : siteName\(inspectedSite\)\}/,
+  'inspector uses the same readable issue title as the table'
 );
 
 assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
@@ -202,12 +207,12 @@ assert.match(
 );
 assert.match(
   auditSource,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  /<button\b[^>]*type="submit"[^>]*>\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   'audit Apply filters stays a visible labeled control'
 );
 assert.match(
   auditSource,
-  /<Link href=\{pathname\} className="btn btn-secondary">\s*\{t\('admin\.audit_workspace\.clear_filters'/,
+  /<Link\b[^>]*href=\{pathname\}[^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   'audit 清除筛选 stays a Link'
 );
 

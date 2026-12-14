@@ -64,11 +64,14 @@ test('vector observability keeps scope and selected error URL-backed', async ({ 
   await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/Vector Observability|向量观测/);
 
   await expect(page.locator('[data-ui="vector-handling-guidance"]')).toContainText(/inspect the records first|先核对失败记录/);
-  await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /cannot distinguish|无法区分/);
-  await expect(page.locator('[data-ui="vector-error-item"]')).toHaveCount(1);
-  await expect(page.locator('#vector-error-inspector')).toContainText('vector_search_timeout');
-  await page.locator('[data-ui="vector-error-item"]').click();
+  const row = page.locator('[data-ui="vector-error-item"]');
+  await expect(row).toHaveCount(1);
+  await expect(row).not.toContainText('vector_search_timeout');
+  await expect(page.locator('#vector-error-inspector')).toHaveCount(0);
+  await row.getByRole('button', { name: /排查|Investigate/ }).press('Enter');
   await expect(page).toHaveURL(/focus=search%3Avector_search_timeout/);
+  await expect(page.locator('#vector-error-inspector')).toContainText('vector_search_timeout');
+  await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /cannot distinguish|无法区分/);
 
   await page.getByRole('button', { name: /^14 天$|^14 days$/ }).click();
   await expect(page).toHaveURL(/window=336/);
@@ -80,6 +83,8 @@ test('vector observability keeps scope and selected error URL-backed', async ({ 
   const advanced = page.locator('details').filter({ hasText: /Advanced index snapshots|高级索引快照/i });
   await expect(advanced).not.toHaveAttribute('open', '');
 
+  await row.getByRole('button', { name: /排查|Investigate/ }).click();
+  await expect(page.locator('#vector-error-inspector')).toBeVisible();
   harness.failNextRequest();
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
   await expect(page.locator('[data-ui="vector-handling-guidance"]')).toHaveCount(0);
@@ -104,33 +109,35 @@ test('vector observability exits initial loading with a scoped retry', async ({ 
   await expect(page.getByRole('button', { name: /^Retry$|^重试$/i })).toBeVisible();
 });
 
-test('vector errors lead the PC workspace while methods and distributions are available on demand', async ({ page }) => {
+test('vector errors lead the PC workspace while methods and distributions are available on demand', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installVectorHarness(page);
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.goto('/admin/vector-observability');
   const queue = page.locator('[data-ui="vector-error-workspace"]');
   await expect(queue).toBeVisible();
-  await expect(page.locator('[data-ui="vector-observability-scope-row"]')).toContainText(/Health score: 71|健康分: 71/);
-  await expect(page.locator('[data-ui="vector-signal-scope"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /recovery is unverified|未核实当前恢复状态/);
+  await expect(queue).toContainText(/部分失败没有分组明细|Group details are missing for some failures/);
+  await expect(page.locator('[data-ui="vector-signal-scope"]')).toContainText(/recovery is unverified|当前恢复未核实/);
   const method = page.locator('details').filter({ has: page.locator('summary', { hasText: /Health scoring method|健康评分口径/ }) });
   await expect(method).not.toHaveAttribute('open', '');
   const distributions = page.locator('[data-ui="vector-distributions"]');
   await expect(distributions).not.toHaveAttribute('open', '');
   const trend = page.getByRole('heading', { name: /Searches and no-hit|搜索与无命中/ });
-  for (const width of [1440, 900]) {
-    await page.setViewportSize({ width, height: 1050 });
-    await expect.poll(() => page.locator('[data-ui="vector-error-item"]').first().evaluate(el => el.getBoundingClientRect().bottom)).toBeLessThan(1050);
-    const positions = await page.evaluate(() => ({ queue: document.querySelector('[data-ui="vector-error-workspace"]')!.getBoundingClientRect().top, trend: Array.from(document.querySelectorAll('h3')).find(el => /Searches and no-hit|搜索与无命中/.test(el.textContent || ''))!.getBoundingClientRect().top, overflow: document.documentElement.scrollWidth > innerWidth }));
-    expect(positions.queue).toBeLessThan(positions.trend);
-    expect(positions.overflow).toBe(false);
-    await page.screenshot({ path: `/tmp/admin-hierarchy-vector-${width}.png` });
+  for (const [width, height] of [[1440, 1050], [1056, 640]]) {
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    await expect(queue.getByRole('row').last()).toBeInViewport();
+    await expect(trend).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    await page.screenshot({ path: testInfo.outputPath(`vector-problems-${width}.png`) });
   }
+  await page.locator('[data-ui="vector-trends"] > summary').press('Enter');
   await expect(trend).toBeVisible();
   await distributions.locator('summary').press('Enter');
   await expect(distributions.getByText('site_mvp', { exact: true })).toBeVisible();
   await method.locator('summary').press('Enter');
   await expect(method).toContainText(/Score deductions|评分依据/);
+  await expect(method).toContainText('71');
 });
 
 
@@ -185,6 +192,30 @@ test('incomplete evidence and unknown errors retain uncertainty and a next step'
   await page.unroute('**/api/admin/vector-observability?*');
   await page.route('**/api/admin/vector-observability?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildAdminApiEnvelope({ ...vectorData, errors: [{ error_code: 'future_error', count: 1, last_seen_at: '2026-07-12T11:58:00Z' }] })) }));
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
+  await page.locator('[data-ui="vector-error-item"]').getByRole('button', { name: /排查|Investigate/ }).click();
   await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not establish the root cause|不足以确认根因/);
   await expect(page.locator('[data-ui="vector-failure-guidance"]')).toContainText(/run_id/);
+});
+
+test('vector combines readable issues without mixing index and search or losing exact groups', async ({ page }) => {
+  await installVectorHarness(page, {
+    ...vectorData,
+    failure_groups: [
+      { kind: 'search', error_code: 'unknown-a', count: 2, last_seen_at: '2026-07-12T11:10:00Z' },
+      { kind: 'search', error_code: 'unknown-b', count: 1, last_seen_at: '2026-07-12T11:58:00Z' },
+      { kind: 'index', error_code: 'unknown-a', count: 1, last_seen_at: '2026-07-12T11:30:00Z' },
+    ],
+  });
+  await page.goto('/admin/vector-observability?window=336&site=site_mvp');
+  const rows = page.locator('[data-ui="vector-error-item"]');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.first().getByRole('cell').nth(2)).toHaveText('3');
+  await expect(rows.first()).not.toContainText('unknown-');
+  await rows.first().getByRole('button', { name: /排查|Investigate/ }).click();
+  const original = page.getByLabel(/原始错误分组|Original error group/);
+  await original.selectOption('search:unknown-b');
+  await expect(page).toHaveURL(/focus=search%3Aunknown-b/);
+  await page.reload();
+  await expect(original).toHaveValue('search:unknown-b');
+  await expect(page.locator('[data-ui="vector-error-kind"]')).toHaveText('unknown-b');
 });

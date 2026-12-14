@@ -22,7 +22,12 @@ def test_m4_proxy_only_forwards_cli_bearer_gets_for_the_registered_routes() -> N
         assert not pattern.fullmatch(f"{path}/more"), path
     for path in (
         "/internal/health",
+        "/v1/agent-feedback/events",
+        "/v1/agent-feedback/summary",
         f"{PREFIX}/admin/overview-extra",
+        f"{PREFIX}/admin/agent-feedback-extra",
+        f"{PREFIX}/admin/agent-workflow-metadata",
+        f"{PREFIX}/admin/editor-assist-quality",
         f"{PREFIX}/admin/cli-tokens",
         f"{PREFIX}/admin/accounts",
         f"{PREFIX}/admin/provider-connections",

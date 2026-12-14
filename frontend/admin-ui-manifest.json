@@ -156,12 +156,12 @@
       "/admin/troubleshooting": {
         "pageModel": "diagnostic",
         "riskTier": "material",
-        "workingSurface": "[data-ui=\"runtime-diagnostic-table-frame\"]",
+        "workingSurface": "[data-ui=\"runtime-anomaly-table\"]",
         "requiredStates": [
           "ready",
           "selected",
           "partial_error",
-          "disclosure"
+          "handoff"
         ],
         "browserSpec": "tests/e2e/admin-runtime-diagnostics-v2.spec.ts"
       },

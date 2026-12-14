@@ -12,6 +12,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { formatDate } from '@/lib/utils';
 import type { AdminCliToken } from '@/features/admin/cli-tokens/contracts';
 import { useCliTokens } from '@/features/admin/cli-tokens/use-cli-tokens';
+import { CliAgentSetup } from '@/features/admin/cli-tokens/CliAgentSetup';
 
 const STATUS_STYLES: Record<AdminCliToken['status'], string> = {
   active:
@@ -26,14 +27,75 @@ const STATUS_LABEL_KEYS: Record<AdminCliToken['status'], string> = {
   expired: 'admin.cli_tokens.status_expired',
 };
 
+function TokenTable({ tokens, onRevoke, disabled }: {
+  tokens: AdminCliToken[];
+  onRevoke?: (token: AdminCliToken) => void;
+  disabled?: boolean;
+}) {
+  const { t } = useLocale();
+  const date = (value: string | null) => value ? formatDate(value) : '—';
+
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full text-left text-sm" aria-label={t(onRevoke ? 'admin.cli_tokens.active' : 'admin.cli_tokens.history', { count: String(tokens.length) })}>
+        <thead>
+          <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_label')}</th>
+            {!onRevoke ? <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_status')}</th> : null}
+            <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_expires_at')}</th>
+            <th scope="col" className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_last_used')}</th>
+            {onRevoke ? <th scope="col" className="px-4 py-2.5 font-medium">{t('common.actions')}</th> : null}
+          </tr>
+        </thead>
+        <tbody>
+          {tokens.map((token) => (
+            <tr key={token.token_id} className="border-b border-slate-100 last:border-b-0 dark:border-slate-800" data-ui="admin-cli-token-row">
+              <td className="px-4 py-2.5">
+                <span className="break-all font-medium">{token.label || t('admin.cli_tokens.unnamed')}</span>
+                <details className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+                  <summary className="w-fit cursor-pointer">{t('admin.cli_tokens.token_details')}</summary>
+                  <dl className="mt-1 space-y-0.5">
+                    <div><dt className="inline">{t('admin.cli_tokens.column_token')}: </dt><dd className="inline break-all font-mono">{token.token_id}</dd></div>
+                    <div><dt className="inline">{t('admin.cli_tokens.column_created_by')}: </dt><dd className="inline break-all">{token.created_by || '—'}</dd></div>
+                    <div><dt className="inline">{t('admin.cli_tokens.column_created_at')}: </dt><dd className="inline">{date(token.created_at)}</dd></div>
+                  </dl>
+                </details>
+              </td>
+              {!onRevoke ? (
+                <td className="px-4 py-2.5">
+                  <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[token.status]}`}>
+                    {t(STATUS_LABEL_KEYS[token.status])}
+                  </span>
+                </td>
+              ) : null}
+              <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums">{date(token.expires_at)}</td>
+              <td className="whitespace-nowrap px-4 py-2.5 text-xs tabular-nums">{token.last_used_at ? date(token.last_used_at) : t('admin.cli_tokens.never_used')}</td>
+              {onRevoke ? (
+                <td className="px-4 py-2.5">
+                  <button type="button" className="btn btn-secondary whitespace-nowrap" disabled={disabled} onClick={() => onRevoke(token)}>
+                    {t('admin.cli_tokens.revoke')}
+                  </button>
+                </td>
+              ) : null}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function AdminCliTokensPage() {
   const c = useCliTokens();
   const { t } = useLocale();
   const [composeOpen, setComposeOpen] = useState(false);
   const [label, setLabel] = useState('');
   const [confirmRevoke, setConfirmRevoke] = useState<AdminCliToken | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copyFeedback, setCopyFeedback] = useState<{ tokenId: string; state: 'copied' | 'failed' } | null>(null);
   const [notice, setNotice] = useState('');
+  const copyState = copyFeedback?.tokenId === c.issued?.token_id ? copyFeedback?.state : undefined;
+  const activeTokens = c.tokens.filter((token) => token.status === 'active');
+  const inactiveTokens = c.tokens.filter((token) => token.status !== 'active');
 
   const errorText = useMemo(() => {
     if (!c.errorCode) return '';
@@ -57,6 +119,7 @@ export default function AdminCliTokensPage() {
     if (!nextLabel) return;
     const ok = await c.issue(nextLabel);
     if (ok) {
+      setCopyFeedback(null);
       setNotice('');
       closeCompose();
     }
@@ -66,13 +129,14 @@ export default function AdminCliTokensPage() {
     if (!c.issued) return;
     try {
       await navigator.clipboard.writeText(c.issued.token);
-      setCopied(true);
+      setCopyFeedback({ tokenId: c.issued.token_id, state: 'copied' });
     } catch {
-      setCopied(false);
+      setCopyFeedback({ tokenId: c.issued.token_id, state: 'failed' });
     }
   };
 
   const revokeToken = async (token: AdminCliToken) => {
+    setNotice('');
     const ok = await c.revoke(token.token_id);
     if (ok) setNotice(t('admin.cli_tokens.revoked'));
   };
@@ -86,8 +150,8 @@ export default function AdminCliTokensPage() {
         secondaryAction={
           <button
             type="button"
-            className="btn btn-primary gap-2"
-            disabled={c.busy}
+            className="btn btn-secondary gap-2"
+            disabled={c.loading || c.listError || c.busy || Boolean(c.issued)}
             onClick={() => setComposeOpen(true)}
           >
             <svg
@@ -108,15 +172,14 @@ export default function AdminCliTokensPage() {
         }
       />
 
+      <CliAgentSetup />
+
       {errorText ? (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-200"
         >
           <span>{errorText}</span>
-          <button type="button" className="btn btn-secondary" disabled={c.busy} onClick={() => void c.reload()}>
-            {t('common.retry')}
-          </button>
         </div>
       ) : null}
 
@@ -132,7 +195,7 @@ export default function AdminCliTokensPage() {
             <h2 className="font-semibold">{t('admin.cli_tokens.plaintext_title')}</h2>
             <div className="flex items-center gap-2">
               <button type="button" className="btn btn-secondary" onClick={() => void copyIssuedToken()}>
-                {copied ? t('admin.cli_tokens.copied') : t('common.copy')}
+                {copyState === 'copied' ? t('admin.cli_tokens.copied') : t('common.copy')}
               </button>
               <button type="button" className="btn btn-secondary" onClick={c.clearIssued}>
                 {t('common.close')}
@@ -142,6 +205,7 @@ export default function AdminCliTokensPage() {
           <p className="text-sm text-amber-700 dark:text-amber-300">
             {t('admin.cli_tokens.plaintext_warning')}
           </p>
+          {copyState === 'failed' ? <p role="alert" className="text-sm">{t('admin.cli_tokens.copy_failed')}</p> : null}
           <code
             className="block break-all rounded-md border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
             data-ui="admin-cli-token-plaintext-value"
@@ -151,74 +215,38 @@ export default function AdminCliTokensPage() {
         </BackofficeSectionPanel>
       ) : null}
 
-      <BackofficeSectionPanel className="min-w-0 overflow-hidden !rounded-lg !p-0 !shadow-none">
-        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-          <h2 className="font-semibold">{t('admin.cli_tokens.title')}</h2>
-        </div>
+      <BackofficeSectionPanel className="min-w-0 overflow-hidden !rounded-lg !p-0 !shadow-none" data-ui="admin-cli-active-tokens">
         {c.loading ? (
-          <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
-        ) : !c.tokens.length ? (
-          <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
-            {t('admin.cli_tokens.empty')}
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[56rem] text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_token')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_label')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_status')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_created_by')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_created_at')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_expires_at')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('admin.cli_tokens.column_last_used')}</th>
-                  <th className="px-4 py-2.5 font-medium">{t('common.actions')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {c.tokens.map((token) => (
-                  <tr
-                    key={token.token_id}
-                    className="border-b border-slate-100 last:border-b-0 dark:border-slate-800"
-                    data-ui="admin-cli-token-row"
-                  >
-                    <td className="px-4 py-3 font-mono text-xs">{token.token_id}</td>
-                    <td className="px-4 py-3">{token.label || '—'}</td>
-                    <td className="px-4 py-3">
-                      <span
-                        className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${STATUS_STYLES[token.status]}`}
-                      >
-                        {t(STATUS_LABEL_KEYS[token.status])}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-xs">{token.created_by}</td>
-                    <td className="px-4 py-3 text-xs tabular-nums">
-                      {token.created_at ? formatDate(token.created_at) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-xs tabular-nums">
-                      {token.expires_at ? formatDate(token.expires_at) : '—'}
-                    </td>
-                    <td className="px-4 py-3 text-xs tabular-nums">
-                      {token.last_used_at ? formatDate(token.last_used_at) : '—'}
-                    </td>
-                    <td className="px-4 py-3">
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        disabled={c.busy || token.status !== 'active'}
-                        onClick={() => setConfirmRevoke(token)}
-                      >
-                        {t('admin.cli_tokens.revoke')}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <p role="status" className="px-4 py-4 text-sm text-slate-500 dark:text-slate-400">{t('common.loading')}</p>
+        ) : c.listError ? (
+          <div role="alert" className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-sm">
+            <span>{t('admin.cli_tokens.read_failed')}</span>
+            <button type="button" className="btn btn-secondary" disabled={c.busy} onClick={() => void c.reload()}>
+              {t('common.retry')}
+            </button>
           </div>
+        ) : (
+          <>
+            <h2 className="border-b border-slate-200 px-4 py-2.5 text-sm font-semibold dark:border-slate-800">
+              {t('admin.cli_tokens.active', { count: String(activeTokens.length) })}
+            </h2>
+            {activeTokens.length ? (
+              <TokenTable tokens={activeTokens} onRevoke={setConfirmRevoke} disabled={c.busy} />
+            ) : (
+              <p className="px-4 py-4 text-sm text-slate-500 dark:text-slate-400">{t('admin.cli_tokens.empty')}</p>
+            )}
+          </>
         )}
       </BackofficeSectionPanel>
+
+      {!c.loading && !c.listError && inactiveTokens.length ? (
+        <details data-ui="admin-cli-token-history" className="min-w-0 rounded-lg border border-slate-200 dark:border-slate-800">
+          <summary className="cursor-pointer px-4 py-2.5 text-sm font-medium">
+            {t('admin.cli_tokens.history', { count: String(inactiveTokens.length) })}
+          </summary>
+          <TokenTable tokens={inactiveTokens} />
+        </details>
+      ) : null}
 
       <Modal
         isOpen={composeOpen}
@@ -265,9 +293,7 @@ export default function AdminCliTokensPage() {
         isOpen={Boolean(confirmRevoke)}
         onClose={() => setConfirmRevoke(null)}
         title={t('admin.cli_tokens.revoke_title')}
-        message={t('admin.cli_tokens.revoke_message', {
-          id: confirmRevoke?.token_id || '',
-        })}
+        message={t('admin.cli_tokens.revoke_message')}
         confirmLabel={t('admin.cli_tokens.revoke')}
         cancelLabel={t('common.cancel')}
         closeLabel={t('common.close')}
@@ -275,7 +301,12 @@ export default function AdminCliTokensPage() {
         onConfirm={() => {
           if (confirmRevoke) void revokeToken(confirmRevoke);
         }}
-      />
+      >
+        <div className="space-y-1">
+          <p className="break-all text-sm font-medium">{confirmRevoke?.label || t('admin.cli_tokens.unnamed')}</p>
+          <code className="break-all text-xs">{confirmRevoke?.token_id}</code>
+        </div>
+      </ConfirmModal>
     </BackofficePageStack>
   );
 }

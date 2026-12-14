@@ -72,7 +72,7 @@ assert.match(
   'governance header wording stays intact'
 );
 
-// 1) Vector history caveat is a hint, not a solo always-visible body line.
+// 1) Vector history caveat is inline beside the failure counts.
 assert.doesNotMatch(
   vectorSource,
   /<p data-ui="vector-signal-scope"/,
@@ -80,8 +80,8 @@ assert.doesNotMatch(
 );
 assert.match(
   vectorSource,
-  /data-ui="vector-signal-scope"[\s\S]{0,400}AdminHelpTip[\s\S]{0,200}未核实当前恢复状态/,
-  'vector history caveat lives in a title-adjacent hint beside 所选时段信号'
+  /data-ui="vector-signal-scope"[^>]*>\{c\('历史信号，当前恢复未核实'/,
+  'vector history caveat is visible without a tooltip'
 );
 assert.match(
   vectorSource,
@@ -189,12 +189,12 @@ assert.match(
 );
 assert.match(
   i18nSource,
-  /'admin\.agent_feedback\.desc': '来自本地运营反馈的只读质量信号。这些比例仅描述样本，不代表保存采纳率或质量通过。Cloud 只汇总反馈用于评估；WordPress 审批、预检和最终写入仍留在本地。'/,
+  /'admin\.agent_feedback\.desc': '来自本地运营反馈的只读质量信号，不代表质量通过或已保存采纳。WordPress 审批、预检和最终写入仍留在本地。'/,
   'Chinese feedback hint preserves sample-limit and WordPress-boundary meanings'
 );
 assert.match(
   i18nSource,
-  /'admin\.agent_feedback\.desc': 'Read-only quality signals from local operator feedback\. These ratios describe the sample only; they do not represent saved adoption or a quality pass\. Cloud summarizes feedback for evaluation; WordPress approval, preflight, and final writes stay local\.'/,
+  /'admin\.agent_feedback\.desc': 'Read-only feedback signals, not proof of quality or saved adoption\. WordPress approval, preflight, and final writes stay local\.'/,
   'English feedback hint preserves sample-limit and WordPress-boundary meanings'
 );
 assert.doesNotMatch(
@@ -209,9 +209,10 @@ assert.doesNotMatch(
 );
 assert.match(
   feedbackSource,
-  /summaryItems=\{data \? \[/,
-  'header MetricStrip cluster remains the place for the counts'
+  /data-ui="feedback-scope"[\s\S]*compact_sample/,
+  'the feedback scope reports sample counts once'
 );
+assert.doesNotMatch(feedbackSource, /summaryItems=|BackofficeMetricStrip/, 'the separate feedback KPI cluster is superseded by the compact feedback scope');
 assert.doesNotMatch(
   feedbackSource,
   /10\.88px|0\.18em|tracking-\[0\.18em\]/,
@@ -271,12 +272,12 @@ assert.match(
 );
 assert.match(
   auditSource,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  /<button\b[^>]*type="submit"[^>]*>\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   'audit Apply filters stays a visible labeled control'
 );
 assert.match(
   auditSource,
-  /<Link href=\{pathname\} className="btn btn-secondary">\s*\{t\('admin\.audit_workspace\.clear_filters'/,
+  /<Link\b[^>]*href=\{pathname\}[^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   'audit 清除筛选 stays a Link'
 );
 assert.match(

@@ -54,8 +54,6 @@ assert.doesNotMatch(
 );
 
 const requiredKeys = [
-  'admin.home_support_lookup_title',
-  'admin.home_support_lookup_desc',
   'admin.home_support_lookup_label',
   'admin.home_support_lookup_placeholder',
   'admin.home_support_lookup_accounts',

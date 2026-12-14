@@ -90,33 +90,19 @@ assert.match(
 
 assert.match(
   pluginSource,
-  /admin\.plugin_obs_intro'\)\}\$\{data && data\.totals\.eventsTotal !== 0 && data\.totals\.errorTotal === 0 \? ` \$\{t\('admin\.plugin_obs_no_errors'\)\}/,
-  'the no-errors caveat is folded into the page-title hint'
+  /description=\{t\('admin\.plugin_obs_intro'\)\}/,
+  'plugin title help describes the stable purpose only'
 );
 assert.match(
   pluginSource,
-  /data-ui="plugin-obs-header-disclaimer"[\s\S]*admin\.plugin_obs_has_errors/,
-  'the has-errors next-step may remain visible in the header cluster'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /data-ui="plugin-obs-header-disclaimer"[\s\S]{0,400}admin\.plugin_obs_no_errors/,
-  'the no-errors caveat must not remain the visible header disclaimer'
-);
-assert.match(
-  pluginSource,
-  /t\('admin\.plugin_obs_missing_breakdown'\) : t\('admin\.plugin_obs_problems_empty'\)/,
-  'problems empty state uses the short problems-empty key'
+  /data-ui="plugin-obs-header-disclaimer"[\s\S]*plugin_obs_no_records[\s\S]*data\.totals\.errorTotal === 0 \? <span>\{t\('admin\.plugin_obs_no_errors'\)/,
+  'unobserved and observed-zero states are separately visible, rather than a reassuring tooltip'
 );
 const problemsFrame = pluginSource.match(
   /dataUi="plugin-problems"[\s\S]*?<\/AdminDataTableFrame>/
 )?.[0] ?? '';
-assert.match(problemsFrame, /admin\.plugin_obs_problems_empty/, 'problems frame uses the short empty state');
-assert.doesNotMatch(
-  problemsFrame,
-  /plugin_obs_zero_errors/,
-  'problems empty state must not reuse the longer zero-errors wording'
-);
+assert.match(problemsFrame, /admin\.plugin_obs_missing_breakdown/, 'reported errors with no returned breakdown stay explicit');
+assert.doesNotMatch(problemsFrame, /plugin_obs_(zero_errors|problems_empty)/, 'the table must not duplicate the zero-state summary');
 
 const zhStart = i18nSource.indexOf("'zh-CN': {");
 const enSource = i18nSource.slice(0, zhStart);

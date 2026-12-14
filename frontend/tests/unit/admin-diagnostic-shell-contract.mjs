@@ -16,7 +16,11 @@ assert.match(scaffold, /<details/, 'shared advanced evidence disclosure must use
 
 for (const { path, source } of pages) {
   assert.match(source, /BackofficeDiagnosticNotice/, `${path} must use the shared diagnostic notice`);
-  assert.match(source, /BackofficeDisclosure/, `${path} must use the shared evidence disclosure`);
+  if (path.includes('/agent-feedback/')) {
+    assert.doesNotMatch(source, /BackofficeDisclosure|BackofficeMetricStrip/, 'feedback analysis belongs in the CLI, not a Web disclosure');
+  } else {
+    assert.match(source, /BackofficeDisclosure/, `${path} must use the shared evidence disclosure`);
+  }
   assert.doesNotMatch(source, /role="alert"/, `${path} must not duplicate the diagnostic alert shell`);
   assert.doesNotMatch(source, /<details className="rounded-\[1\.35rem\]/, `${path} must not duplicate the advanced disclosure shell`);
 }

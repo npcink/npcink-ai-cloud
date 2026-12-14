@@ -118,8 +118,8 @@ assert.match(
 );
 assert.match(
   mediaSource,
-  /<BackofficeEmptyState[\s\S]*title=\{t\('admin\.media_obs\.empty_title'/,
-  'media empty-state still uses the shared empty-state primitive'
+  /<h2 id="media-failure-heading"[^>]*>\{isEmpty\s*\? t\('admin\.media_obs\.empty_title'/,
+  'empty derivative history replaces the queue heading without a second panel'
 );
 assert.match(
   pluginSource,

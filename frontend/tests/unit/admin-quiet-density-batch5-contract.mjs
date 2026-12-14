@@ -63,39 +63,8 @@ assert.match(
   'section-header aside is marked inside the same compact group'
 );
 
-assert.match(
-  overviewSource,
-  /admin-meta-label mt-0\.5 shrink-0 rounded-full border px-2 py-0\.5/,
-  'overview 警示 pills use the meta label, not 0.65rem uppercase tracking'
-);
-assert.doesNotMatch(
-  overviewSource,
-  /text-\[0\.65rem\][^\n]*uppercase tracking-\[0\.16em\]/,
-  'overview 警示 pills must drop uppercase wide tracking'
-);
-assert.match(
-  overviewSource,
-  /admin-meta-label mr-1 text-gray-500 dark:text-gray-400/,
-  'overview 直达队列 kicker uses the meta label'
-);
-assert.doesNotMatch(
-  overviewSource,
-  /uppercase tracking-\[0\.16em\]/,
-  'overview first-screen typography must drop uppercase wide tracking'
-);
-
-const evidence = overviewSource.slice(overviewSource.indexOf('runtimeEvidenceRef'));
-for (const marker of [
-  'admin.home_evidence_window_title',
-  'admin.home_section_platform_title',
-  'admin.home_section_commercial_title',
-  'admin.home_section_runtime_title',
-]) {
-  const idx = evidence.indexOf(marker);
-  assert.notEqual(idx, -1, `overview evidence still has ${marker}`);
-  const window = evidence.slice(Math.max(0, idx - 800), idx + 400);
-  assert.match(window, /<BackofficeSectionHeader/, `${marker} must sit in the shared unstretched section header`);
-}
+assert.match(overviewSource, /whitespace-nowrap rounded-full border px-2 py-0\.5 text-xs font-medium/, 'overview renders readable compact severity badges');
+assert.doesNotMatch(overviewSource, /uppercase tracking-\[0\.16em\]|<details|home_section_platform_title/, 'overview avoids kicker and evidence panel chrome');
 
 assert.match(
   accessPanelSource,

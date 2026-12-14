@@ -64,24 +64,8 @@ assert.match(
   'BackofficeLayer eyebrows use the shared section kicker, not wide tracking'
 );
 
-const evidence = overviewSource.slice(overviewSource.indexOf('runtimeEvidenceRef'));
-assert.match(evidence, /admin-section-title/, 'overview extended evidence uses section titles');
-assert.doesNotMatch(evidence, /text-xl font-semibold/, 'overview extended evidence must not keep text-xl hero titles');
-assert.match(
-  evidence,
-  /density="compact" items=\{evidenceWindowMetrics\}/,
-  'the usage snapshot metric strip is compact'
-);
-assert.match(
-  evidence,
-  /density="compact" items=\{commercialPanelMetrics\}/,
-  'the commercial follow-up metric strip is compact'
-);
-assert.match(
-  evidence,
-  /density="compact" items=\{runtimeTelemetryMetrics\}/,
-  'the runtime attention metric strip is compact'
-);
+assert.doesNotMatch(overviewSource, /BackofficeMetricStrip|evidenceWindowMetrics|commercialPanelMetrics|runtimeTelemetryMetrics/, 'overview no longer owns the three evidence metric strips');
+assert.match(overviewSource, /id="overview-attention-title" className="text-sm font-semibold"/, 'overview uses a quiet table heading');
 
 assert.match(accessPanelSource, /admin-section-title/, 'customer access uses a section title');
 assert.doesNotMatch(

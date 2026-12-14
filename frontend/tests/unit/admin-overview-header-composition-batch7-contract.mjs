@@ -89,45 +89,10 @@ assert.match(
 assert.match(context, /data-ui="backoffice-page-scope"/, 'shared scope slot remains');
 assert.match(context, /data-ui="backoffice-page-freshness"/, 'shared freshness/right slot remains');
 
-const headerStart = overviewSource.indexOf('<BackofficePageHeader');
-const readinessAt = overviewSource.indexOf('admin-overview-readiness', headerStart);
-const headerEnd = overviewSource.indexOf('/>', readinessAt);
-const overviewHeader = headerStart >= 0 && headerEnd > headerStart
-  ? overviewSource.slice(headerStart, headerEnd + 2)
-  : '';
-assert.match(
-  overviewHeader,
-  /scope=\{\(\s*<p role="status" data-ui="admin-overview-conclusion"/,
-  'overview conclusion stays in the left scope slot'
-);
-assert.match(
-  overviewHeader,
-  /freshness=\{\([\s\S]*data-ui="admin-overview-readiness" className="space-y-0\.5"/,
-  'overview readiness group is passed in the right-side freshness slot'
-);
-const scopeProp = overviewHeader.match(/scope=\{\([\s\S]*?\)\}/)?.[0] ?? '';
-assert.match(scopeProp, /admin-overview-conclusion/, 'scope prop contains the conclusion');
-assert.doesNotMatch(
-  scopeProp,
-  /admin-overview-readiness/,
-  'overview readiness must not remain stacked inside the left scope'
-);
-assert.match(
-  overviewHeader,
-  /data-ui="admin-overview-readiness"[\s\S]*admin\.hierarchy\.readiness_scope[\s\S]*admin\.overview_metrics_unknown/,
-  'readiness label and the metrics helper stay visible in the same tighter group'
-);
-assert.match(
-  overviewHeader,
-  /secondaryAction=\{<AdminRefreshButton[\s\S]*primaryAction=\{\(/,
-  'overview keeps refresh and the primary runtime action on the title-row right'
-);
-assert.match(overviewHeader, /summaryItems=\{primaryMetrics/, 'overview still uses the shared packed summary counts');
-assert.doesNotMatch(
-  overviewHeader,
-  /justify-between|flex-1|xl:text-right/,
-  'overview header usage must not re-stretch the packed counts'
-);
+const overviewHeader = overviewSource.slice(overviewSource.lastIndexOf('<BackofficePageHeader'), overviewSource.indexOf('{error ? <BackofficeDiagnosticNotice'));
+assert.match(overviewHeader, /scope=\{\([\s\S]*role="status"[\s\S]*admin-overview-readiness[\s\S]*admin-overview-conclusion/, 'status and readiness are grouped inline');
+assert.match(overviewHeader, /freshness=\{Number\.isFinite\(generatedAt\)/, 'freshness remains separate from status');
+assert.doesNotMatch(overviewHeader, /summaryItems=|freshness=.*readinessLabel/, 'old KPI and duplicate readiness strip do not return');
 
 assert.doesNotMatch(
   aiResourcesSource,

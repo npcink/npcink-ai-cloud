@@ -26,20 +26,21 @@ export function useCliTokens() {
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [errorCode, setErrorCode] = useState('');
+  const [listError, setListError] = useState(false);
   const [issued, setIssued] = useState<IssuedAdminCliToken | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
-    setErrorCode('');
+    setListError(false);
     try {
       const response = await adminCliTokensClient.request<unknown>(CREDENTIAL_ENDPOINT, {
         cache: 'no-store',
         signal,
       });
       setTokens(readAdminCliTokens(response.data));
-    } catch (error) {
+    } catch {
       if (signal?.aborted) return;
-      setErrorCode(errorCodeOf(error));
+      setListError(true);
     } finally {
       if (!signal?.aborted) setLoading(false);
     }
@@ -79,6 +80,7 @@ export function useCliTokens() {
         `${CREDENTIAL_ENDPOINT}/${encodeURIComponent(tokenId)}/revoke`,
         { method: 'POST', body: {}, cache: 'no-store' }
       );
+      setIssued((current) => current?.token_id === tokenId ? null : current);
       await load();
       return true;
     } catch (error) {
@@ -91,5 +93,5 @@ export function useCliTokens() {
 
   const clearIssued = useCallback(() => setIssued(null), []);
 
-  return { tokens, loading, busy, errorCode, issued, clearIssued, reload: load, issue, revoke };
+  return { tokens, loading, busy, errorCode, listError, issued, clearIssued, reload: load, issue, revoke };
 }

@@ -25,7 +25,7 @@ assert.match(
   /## 2\.14 审计主筛选同行标签与媒体空状态文案/,
   'admin UI spec must add §2.14 for audit inline filters and media empty copy'
 );
-const specBatch = specSource.slice(specSource.indexOf('## 2.14'), specSource.indexOf('## 3.'));
+const specBatch = specSource.slice(specSource.indexOf('## 2.14'), specSource.indexOf('\n## ', specSource.indexOf('## 2.14') + 1));
 assert.match(specBatch, /标签与控件同一行/, 'spec §2.14 requires inline audit primary filter labels');
 assert.match(specBatch, /「应用筛选」保持可见的带标签按钮/, 'spec §2.14 keeps a visible Apply filters control');
 assert.match(specBatch, /「清除筛选」保持文本链接/, 'spec §2.14 keeps 清除筛选 as a text link');
@@ -38,6 +38,11 @@ assert.match(
   standardSource,
   /### 2\.13 Audit Filter Inline Labels and Media Empty-State Copy/,
   'UI standard must record the audit filter and media empty-copy rules'
+);
+assert.match(
+  standardSource,
+  /This supersedes only the affected Audit evidence instructions in batches 12 and 40\./,
+  'the compact Audit rules supersede affected historical rules without rewriting the media batch'
 );
 assert.match(
   standardSource,
@@ -58,7 +63,6 @@ for (const key of [
   'admin.audit_workspace.event_kind',
   'admin.audit_workspace.outcome',
   'admin.audit_workspace.site_id',
-  'admin.audit_workspace.account_id',
 ]) {
   assert.match(
     primaryFilters,
@@ -77,26 +81,24 @@ assert.doesNotMatch(
   'primary audit filter controls must not keep the stacked mt-1 full-width class'
 );
 
-const applyClear = auditSource.match(
-  /<div className="mt-4 flex flex-wrap items-center gap-3">[\s\S]*?<\/div>/
-)?.[0] ?? '';
+assert.doesNotMatch(primaryFilters, /name="account_id"/, 'Account belongs under More filters');
 assert.match(
-  applyClear,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  primaryFilters,
+  /<button type="submit" className="btn btn-primary(?: [^"\n]+)?">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   '审计 应用筛选 stays a visible labeled submit button'
 );
 assert.doesNotMatch(
-  applyClear,
+  primaryFilters,
   /apply_filters[\s\S]{0,80}sr-only|sr-only[\s\S]{0,80}apply_filters/,
   '审计 应用筛选 must not be sr-only'
 );
 assert.match(
-  applyClear,
-  /<Link href=\{pathname\} className="btn btn-secondary">\s*\{t\('admin\.audit_workspace\.clear_filters'/,
+  primaryFilters,
+  /<Link href=\{pathname\} [^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   '审计 清除筛选 stays a Link text control, not a button'
 );
 assert.doesNotMatch(
-  applyClear,
+  primaryFilters,
   /<button[^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   '审计 清除筛选 must not become a button'
 );
@@ -104,15 +106,16 @@ assert.doesNotMatch(
 const moreFilters = auditSource.match(
   /admin\.audit_workspace\.more_filters[\s\S]*?<\/details>/
 )?.[0] ?? '';
+assert.match(moreFilters, /name="account_id"/, 'Account remains available under More filters');
 assert.match(
   moreFilters,
   /<label className="text-xs font-semibold text-slate-600 dark:text-slate-300">\s*\{t\('admin\.audit_workspace\.event_id'/,
-  'more-filters secondary fields stay out of this batch'
+  'precise Event ID remains available under More filters'
 );
 
 assert.match(
   mediaSource,
-  /title=\{t\('admin\.media_obs\.empty_title'/,
+  /\? t\('admin\.media_obs\.empty_title'/,
   'media empty-state title key stays in place'
 );
 assert.match(
@@ -165,8 +168,8 @@ assert.match(
 );
 assert.match(
   auditSource,
-  /font-mono text-\[0\.68rem\]/,
-  'audit mono IDs stay parked'
+  /admin\.audit_workspace\.technical_detail[\s\S]*?font-mono/,
+  'technical receipt identifiers remain visually distinct'
 );
 
 console.log('admin audit filters and media empty copy batch 12 contract passed');
