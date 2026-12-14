@@ -89,6 +89,7 @@ def _settings(
     enabled: bool = True,
     admission: int = 1,
     max_items: int = 2,
+    queue_items: int = 100,
     credits: int | None = None,
 ) -> Settings:
     for site, key in (("site_alpha", TEST_KEY_ID), ("site_beta", "key_beta")):
@@ -106,6 +107,7 @@ def _settings(
         database_url=database,
         artifact_store_root=str(tmp_path / "artifacts"),
         media_derivative_site_running_limit=limit,
+        media_derivative_site_queued_limit=queue_items,
         media_derivative_batch_pilot_enabled=enabled,
         media_derivative_batch_pilot_max_items=max_items,
     )

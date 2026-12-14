@@ -6,8 +6,8 @@ PG_BIN=${PG_BIN:?set PG_BIN to a PostgreSQL 16+ bin directory}
 PYTHON=${PYTHON:-"$ROOT/.venv/bin/python"}
 SCALE_ITEMS=${NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS:-20}
 case "$SCALE_ITEMS" in
-    20|100) ;;
-    *) echo 'NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS must be 20 or 100' >&2; exit 2 ;;
+    20|100|1000) ;;
+    *) echo 'NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS must be 20, 100 or 1000' >&2; exit 2 ;;
 esac
 WORK=$(mktemp -d /tmp/npcink-media-pg.XXXXXX)
 cleanup() {
@@ -23,6 +23,8 @@ cleanup() {
     exit "$rc"
 }
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cd -- "$ROOT"
 "$PG_BIN/initdb" -D "$WORK/data" -U media_fixture --locale=C --encoding=UTF8 \
     --auth-local=trust --auth-host=reject > "$WORK/initdb.log"
@@ -55,7 +57,7 @@ env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 NPCINK_CLOUD_ENVIRONMENT=test \
 env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TMPDIR="$WORK" \
     NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS="$SCALE_ITEMS" \
     NPCINK_TEST_MEDIA_BATCH_POSTGRES_URL="${URL}_test?host=$WORK" \
-    "$PYTHON" -m pytest -q -rs --capture=tee-sys \
+    "$PYTHON" -m pytest -q -rs -s \
     tests/integration/test_media_batch_postgres.py \
     tests/integration/test_media_batch_scale.py \
     tests/domain/test_runtime_run_lifecycle.py \

@@ -1,8 +1,9 @@
 # Media derivative batch pilot v1
 
 Scope (2026-12-14): the default two-item Smart Ask Cloud execution pilot and
-isolated 20/100-item scale gates. No old-route unpause, capability advertising, production enablement, plan change, WordPress
-writes or separate scheduler. Toolbox should remain presentation-only.
+isolated 20/100/1000-item scale gates. No old-route unpause, capability
+advertising, production enablement, live plan change, WordPress writes or
+separate scheduler. Toolbox should remain presentation-only.
 
 ## Request and read contract
 
@@ -16,15 +17,17 @@ writes or separate scheduler. Toolbox should remain presentation-only.
   Body: `{"sources":[{"artifact_id":"art_…","sha256":"sha256:…"}, …],"quality":82}`.
   Exactly two distinct JPEG/PNG upload references by default. The disposable
   scale fixture may set `NPCINK_CLOUD_MEDIA_DERIVATIVE_BATCH_PILOT_MAX_ITEMS`
-  up to 100 without changing the enablement gate or queue/activity caps.
-  This is not the older planning chunk setting. The signed manifest is capped
-  at 16 KiB (a compact 100-reference manifest is under 14 KiB); uploaded image
-  bytes use the separate existing transport.
-  A lower item cap does not invalidate already admitted exact-key replays.
+  up to 1000. This is not the older planning chunk setting and does not raise
+  the independently enforced queue or commercial quotas. The signed manifest
+  is stream-capped at 16 KiB normally, or 160 KiB for a pilot explicitly sized
+  above 100 in a development/test environment. A compact 1000-reference manifest
+  is about 135 KiB; sources use the existing separate signed upload transport.
+  To recover an already admitted run after a configuration change, prefer the
+  signed GET lookup; an older manifest can exceed the current POST byte cap.
   WebP only, no resizing or WordPress operation; quality defaults to 82.
   A source must have over 630 seconds left at admission, matching the two
-  five-minute worker attempts plus a buffer, and pass the existing byte limits and checksums. It must still be
-  available when the worker reads it. It is not safe to promise completion for
+  five-minute worker attempts plus a buffer, and pass the existing byte limits
+  and checksums. It must still be available when the worker reads it. It is not safe to promise completion for
   unuploaded images or a queue that outlasts the upload TTL.
 - One registered `run_id` occupies one activity slot. The same site and key
   with the exact request returns the same receipt; changing the manifest or
@@ -99,6 +102,16 @@ pair and normally takes several minutes. It deliberately waits one standard
 rate window plus one second after the first 80 source uploads and again after
 the first 80 downloads; the same key and default 90/key/60s guards remain in
 force. Pace metrics are separate from I/O and encoding metrics. This pacing
-lives in the fixture, not a new client workflow. Do not raise the live batch
-size from these results. Neither fixture verifies support for 1000 items,
-WAN/object-store performance, shared previews, or approval/replacement.
+lives in the fixture, not a new client workflow.
+
+`NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS=1000` selects one two-slot experiment
+(the 20/100-item gates compare both slots). It increases the queue ceiling and
+sets a finite, exactly 1000-credit allowance only in its disposable database.
+Rate windows stay unchanged, so allow around 25–30 minutes for segmented
+upload and delivery. The fixture aborts on a low free-disk reserve, staged byte
+budgets, inadequate source validity before admission, expiring outputs, or
+lack of worker completion within its processing deadline. It checks a fresh
+signed observer sees the same run while it is executing, plus exact verified
+files, one charged parent and progress for the other site's small task. The
+scale gate does not establish WAN/object-store performance, shared previews,
+customer limits, or approval/replacement. Do not enable it on a live site.

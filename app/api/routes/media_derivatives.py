@@ -12,7 +12,11 @@ from starlette.concurrency import run_in_threadpool
 from app.adapters.providers.registry import resolve_execution_provider_adapters
 from app.api.auth import authorize_public_request, get_cloud_services
 from app.api.envelope import build_envelope
-from app.api.media_ingress import MediaIngressError, receive_media_ingress
+from app.api.media_ingress import (
+    MediaIngressError,
+    SealedRequestBodyCapture,
+    receive_media_ingress,
+)
 from app.core.db import get_session
 from app.core.logging import get_logger
 from app.core.security import PUBLIC_REPLAY_POLICY_MEDIA_PULL, extract_trace_id
@@ -379,19 +383,39 @@ def _media_batch_paused(trace_id: str) -> JSONResponse:
 
 @router.post("/media/batches")
 async def create_media_batch(request: Request) -> Any:
-    auth = await authorize_public_request(
-        request,
-        require_idempotency=True,
-        required_scope="runtime:execute",
-        max_body_bytes=16 * 1024,
+    settings = get_cloud_services(request).settings
+    large_pilot = (
+        settings.media_derivative_batch_pilot_enabled
+        and settings.environment in {"local", "development", "test"}
+        and settings.media_derivative_batch_pilot_max_items > 100
     )
-    if isinstance(auth, JSONResponse):
-        return auth
-    service = _get_runtime_service(request)
-    if not service.media_batch_pilot_enabled:
-        return _media_batch_paused(auth.trace_id)
+    max_manifest_bytes = (160 if large_pilot else 16) * 1024
+    capture = SealedRequestBodyCapture(request, max_body_bytes=max_manifest_bytes)
     try:
-        payload = MediaDerivativeBatchRequest.model_validate(await request.json())
+        auth = await authorize_public_request(
+            request,
+            require_idempotency=True,
+            required_scope="runtime:execute",
+            max_body_bytes=max_manifest_bytes,
+            body_evidence_loader=capture.load_evidence,
+        )
+        if isinstance(auth, JSONResponse):
+            return auth
+        service = _get_runtime_service(request)
+        if not service.media_batch_pilot_enabled:
+            return _media_batch_paused(auth.trace_id)
+        raw_manifest = await capture.read_once(max_manifest_bytes)
+    except MediaIngressError as error:
+        return _media_error_response(
+            status_code=error.status_code,
+            error_code=error.error_code,
+            message=error.message,
+            trace_id=extract_trace_id(request.headers.get("traceparent", "")),
+        )
+    finally:
+        capture.close()
+    try:
+        payload = MediaDerivativeBatchRequest.model_validate_json(raw_manifest)
     except ValueError:
         return _media_error_response(
             status_code=422, error_code="media_batch.validation_error",

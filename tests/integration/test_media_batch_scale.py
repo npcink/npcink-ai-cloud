@@ -11,6 +11,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from shutil import disk_usage
 from threading import Event, Lock, Thread, local
 from time import perf_counter, sleep
 from uuid import uuid4
@@ -115,22 +116,44 @@ def _upload_tcp(client, body_bytes, fmt, key, *, other_site=False):
     return artifact
 
 
-def _pace(index, phase, window_seconds):
-    # Leave headroom for the admission/replay checks, use the same key, and
-    # expire the first group without triggering the real guard's cooldown.
-    if index != 80:
+_SCALE_ITEMS = int(os.getenv("NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS", "20"))
+
+
+def _remaining_s(expires_at):
+    return (expires_at - datetime.now(UTC)).total_seconds()
+
+
+def _pace(index, phase, window_seconds, expires_at, required_remaining, tmp_path):
+    # Leave headroom for admission/replay and preserve the real same-key guard.
+    if index == 0 or index % 80:
         return 0.0
-    print(f"media-scale-pace {phase} completed 80; waiting {window_seconds + 1}s", flush=True)
+    pause = window_seconds + 1
+    remaining = _remaining_s(expires_at)
+    assert remaining > pause + required_remaining, f"{phase} validity buffer exhausted"
+    assert disk_usage(tmp_path).free > 2 * 1024**3, f"{phase} disk reserve exhausted"
+    print(
+        f"media-scale-pace {phase} completed {index}; waiting {pause}s "
+        f"(minimum validity {remaining:.0f}s)",
+        flush=True,
+    )
     started = perf_counter()
-    sleep(window_seconds + 1)
+    sleep(pause)
     return perf_counter() - started
 
 
-@pytest.mark.parametrize("slots", [1, 2])
+@pytest.mark.parametrize("slots", [2] if _SCALE_ITEMS == 1000 else [1, 2])
 def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeypatch, slots):
-    items = int(os.getenv("NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS", "20"))
-    assert items in (20, 100)
-    settings = _settings(postgres_database, tmp_path, slots, max_items=items)
+    items = _SCALE_ITEMS
+    assert items in (20, 100, 1000)
+    assert disk_usage(tmp_path).free > 4 * 1024**3, "insufficient free fixture storage"
+    settings = _settings(
+        postgres_database,
+        tmp_path,
+        slots,
+        max_items=items,
+        queue_items=max(100, items),
+        credits=items if items == 1000 else None,
+    )
     assert settings.public_post_max_requests_per_key_window == 90
     assert settings.public_pull_max_requests_per_key_window == 90
     workers = [
@@ -207,13 +230,20 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
             source_expiries = []
             upload_pacing = 0.0
             for index, (size, fmt, data) in enumerate(_images(items)):
-                upload_pacing += _pace(
-                    index, "upload", settings.public_post_rate_limit_window_seconds
-                )
+                if source_expiries:
+                    upload_pacing += _pace(
+                        index,
+                        "upload",
+                        settings.public_post_rate_limit_window_seconds,
+                        min(source_expiries),
+                        660,
+                        tmp_path,
+                    )
                 started = perf_counter()
                 artifact = _upload_tcp(client, data, fmt, f"upload-{index}")
                 upload_s += perf_counter() - started
                 upload_bytes += len(data)
+                assert upload_bytes <= 2 * 1024**3, "fixture source budget exhausted"
                 sizes.append(size)
                 source_expiries.append(datetime.fromisoformat(artifact["expires_at"]))
                 sources.append(
@@ -224,9 +254,11 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
             too_many = _post(client, {"sources": [*sources, extra]}, key="too-many")
             assert too_many.status_code == 422
             assert _get(client, "/v1/runs/by-idempotency/too-many").status_code == 404
-            if items == 100:
+            if items == 1000:
                 with pytest.raises(ValueError):
                     MediaDerivativeBatchRequest.model_validate({"sources": [*sources, extra]})
+            source_headroom_at_admit = _remaining_s(min(source_expiries))
+            assert source_headroom_at_admit > 660
             admit_start = perf_counter()
             accepted = _post(client, {"sources": sources})
             admit_end = perf_counter()
@@ -261,7 +293,8 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
                     small_id = small.json()["data"]["run_id"]
                     release_time = perf_counter()
                     gate.set()
-                    deadline = release_time + 45
+                    deadline = release_time + max(45, items * 0.20)
+                    next_progress = release_time + 10
                     while True:
                         with lock:
                             if {run_id, small_id} <= finished.keys():
@@ -270,6 +303,14 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
                             task.exception() for task in futures if task.done()
                         ]
                         assert perf_counter() < deadline, "batch or small job stalled"
+                        if perf_counter() >= next_progress:
+                            with httpx.Client(
+                                base_url=client.base_url, timeout=8, trust_env=False
+                            ) as observer:
+                                progress = _get(observer, route).json()["data"]
+                            assert progress["run_id"] == run_id
+                            print(f"media-scale-progress {progress['counts']}", flush=True)
+                            next_progress += 10
                         stop.wait(0.02)
                 finally:
                     gate.set()
@@ -286,22 +327,32 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
             assert _post(client, {"sources": sources[::-1]}).status_code == 409
             beta_status = _get(client, f"/v1/runs/{small_id}", other_site=True).json()["data"]
             assert beta_status["status"] == "succeeded" and finished[small_id] < finished[run_id]
+            source_headroom_at_completion = _remaining_s(min(source_expiries))
+            expires_at = min(
+                datetime.fromisoformat(row["result"]["artifact"]["expires_at"])
+                for row in complete["items"]
+            )
             download_start = perf_counter()
-            ids, hashes, expiries, download_bytes = set(), [], [], 0
+            ids, hashes, download_bytes = set(), [], 0
             download_pacing = 0.0
             for index, (row, size) in enumerate(zip(complete["items"], sizes, strict=True)):
                 download_pacing += _pace(
-                    index, "download", settings.public_pull_rate_limit_window_seconds
+                    index,
+                    "download",
+                    settings.public_pull_rate_limit_window_seconds,
+                    expires_at,
+                    60,
+                    tmp_path,
                 )
                 artifact = row["result"]["artifact"]
                 ids.add(artifact["artifact_id"])
-                expiries.append(datetime.fromisoformat(artifact["expires_at"]))
                 response = _get(client, _download_path(artifact["artifact_id"]))
                 assert response.status_code == 200, response.text
                 digest = hashlib.sha256(response.content).hexdigest()
                 assert artifact["checksum"] == "sha256:" + digest
                 hashes.append(digest)
                 download_bytes += len(response.content)
+                assert download_bytes <= 1024**3, "fixture output budget exhausted"
                 with Image.open(io.BytesIO(response.content)) as image:
                     image.load()
                     assert image.format == "WEBP" and image.size == size
@@ -335,7 +386,7 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
         assert meter.quantity == items and ledger.ai_credit_delta == -items
         outputs = session.scalars(select(MediaArtifact).where(MediaArtifact.run_id == run_id)).all()
         assert {artifact.artifact_id for artifact in outputs} == ids
-    now = datetime.now(UTC)
+    assert source_headroom_at_completion > 0
     result = {
         "items": items,
         "slots": slots,
@@ -364,9 +415,10 @@ def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeyp
         "retained_store_bytes": sum(
             p.stat().st_size for p in (tmp_path / "artifacts").rglob("*") if p.is_file()
         ),
-        "min_source_headroom_s": (min(source_expiries) - now).total_seconds(),
-        "min_output_headroom_s": (min(expiries) - now).total_seconds(),
+        "min_source_headroom_at_admit_s": source_headroom_at_admit,
+        "min_source_headroom_at_completion_s": source_headroom_at_completion,
+        "min_output_headroom_s": _remaining_s(expires_at),
         "ordered_output_sha256": hashlib.sha256("".join(hashes).encode()).hexdigest(),
     }
-    assert min(result["min_source_headroom_s"], result["min_output_headroom_s"]) > 630
+    assert result["min_output_headroom_s"] > 60
     print("media-scale " + json.dumps(result, sort_keys=True), flush=True)
