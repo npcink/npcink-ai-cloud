@@ -4,6 +4,11 @@ set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "$0")/.." && pwd)
 PG_BIN=${PG_BIN:?set PG_BIN to a PostgreSQL 16+ bin directory}
 PYTHON=${PYTHON:-"$ROOT/.venv/bin/python"}
+SCALE_ITEMS=${NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS:-20}
+case "$SCALE_ITEMS" in
+    20|100) ;;
+    *) echo 'NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS must be 20 or 100' >&2; exit 2 ;;
+esac
 WORK=$(mktemp -d /tmp/npcink-media-pg.XXXXXX)
 cleanup() {
     local rc=$?
@@ -48,6 +53,7 @@ env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 NPCINK_CLOUD_ENVIRONMENT=test \
     NPCINK_CLOUD_DATABASE_URL="${URL}_migration?host=$WORK" \
     "$PYTHON" -m alembic upgrade head
 env -i PATH=/usr/bin:/bin PYTHONNOUSERSITE=1 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 TMPDIR="$WORK" \
+    NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS="$SCALE_ITEMS" \
     NPCINK_TEST_MEDIA_BATCH_POSTGRES_URL="${URL}_test?host=$WORK" \
     "$PYTHON" -m pytest -q -rs --capture=tee-sys \
     tests/integration/test_media_batch_postgres.py \

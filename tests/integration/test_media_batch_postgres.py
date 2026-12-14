@@ -158,6 +158,14 @@ def test_one_receipt_and_real_worker_overlap(
     client = TestClient(create_app(CloudServices(settings=settings)))
     sources = _sources(client)
     body = {"sources": sources}
+    oversized = json.dumps(body).encode().ljust(16 * 1024 + 1, b" ")
+    headers = build_auth_headers(
+        "POST", PATH, site_id="site_alpha", body=oversized,
+        idempotency_key="oversized", nonce=uuid4().hex,
+    )
+    rejected = client.post(PATH, content=oversized, headers=headers)
+    assert rejected.status_code == 413, rejected.json()
+    assert _get(client, "/v1/runs/by-idempotency/oversized").status_code == 404
     extra = {**sources[0], "artifact_id": "art_" + uuid4().hex}
     over_default = _post(client, {"sources": [*sources, extra]}, "over-default")
     assert over_default.status_code == 422, over_default.json()

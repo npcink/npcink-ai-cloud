@@ -380,7 +380,10 @@ def _media_batch_paused(trace_id: str) -> JSONResponse:
 @router.post("/media/batches")
 async def create_media_batch(request: Request) -> Any:
     auth = await authorize_public_request(
-        request, require_idempotency=True, required_scope="runtime:execute",
+        request,
+        require_idempotency=True,
+        required_scope="runtime:execute",
+        max_body_bytes=16 * 1024,
     )
     if isinstance(auth, JSONResponse):
         return auth
@@ -388,8 +391,6 @@ async def create_media_batch(request: Request) -> Any:
     if not service.media_batch_pilot_enabled:
         return _media_batch_paused(auth.trace_id)
     try:
-        if len(await request.body()) > 8192:
-            raise ValueError("oversize media batch")
         payload = MediaDerivativeBatchRequest.model_validate(await request.json())
     except ValueError:
         return _media_error_response(

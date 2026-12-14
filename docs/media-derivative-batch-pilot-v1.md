@@ -1,8 +1,7 @@
 # Media derivative batch pilot v1
 
 Scope (2026-12-14): the default two-item Smart Ask Cloud execution pilot and
-isolated 20-item scale proof. No old-route
-unpause, capability advertising, production enablement, plan change, WordPress
+isolated 20/100-item scale gates. No old-route unpause, capability advertising, production enablement, plan change, WordPress
 writes or separate scheduler. Toolbox should remain presentation-only.
 
 ## Request and read contract
@@ -17,12 +16,14 @@ writes or separate scheduler. Toolbox should remain presentation-only.
   Body: `{"sources":[{"artifact_id":"art_…","sha256":"sha256:…"}, …],"quality":82}`.
   Exactly two distinct JPEG/PNG upload references by default. The disposable
   scale fixture may set `NPCINK_CLOUD_MEDIA_DERIVATIVE_BATCH_PILOT_MAX_ITEMS`
-  up to 20, without changing the enablement gate, queue/activity caps, or
-  existing 8 KiB manifest cap. This is not the older planning chunk setting.
+  up to 100 without changing the enablement gate or queue/activity caps.
+  This is not the older planning chunk setting. The signed manifest is capped
+  at 16 KiB (a compact 100-reference manifest is under 14 KiB); uploaded image
+  bytes use the separate existing transport.
   A lower item cap does not invalidate already admitted exact-key replays.
   WebP only, no resizing or WordPress operation; quality defaults to 82.
-  A source must have over 630 seconds left at admission, matching the two five-minute worker attempts plus
-  a buffer, and pass the existing byte limits and checksums. It must still be
+  A source must have over 630 seconds left at admission, matching the two
+  five-minute worker attempts plus a buffer, and pass the existing byte limits and checksums. It must still be
   available when the worker reads it. It is not safe to promise completion for
   unuploaded images or a queue that outlasts the upload TTL.
 - One registered `run_id` occupies one activity slot. The same site and key
@@ -77,23 +78,25 @@ isolation, another site's single work, partial failure, expiry and default-off
 behavior. It prints the source identity, executes no provider fixture requests,
 and stops its own cluster on exit. Do not point tests at shared DBs.
 
-The 20-item gate uses real signed loopback HTTP and mixed synthetic JPEG/PNG
+The default 20-item gate uses real signed loopback HTTP and mixed synthetic JPEG/PNG
 files, two runtime workers on the disposable PostgreSQL, and filesystem
 artifacts. At both 1 and 2 execution slots it requires one acceptance/ledger
 entry, all 20 WebPs delivered and decoded at their original dimensions, no
 changed-manifest replay, positive source/output validity headroom, and a
 separate site's ordinary small job completing without waiting through most of
 the batch. It emits transfer, SQL, codec, overall processing and small-job
-timings, retained artifact bytes and process high-water RSS. The transfer
-timings are not WAN/object-store timings; RSS is cumulative for the fixture
-process and retained bytes are not temporary-spool peak. The test takes no
+timings, sequential upload spool peak, retained artifact bytes and process
+high-water RSS. The transfer timings are not WAN/object-store timings; RSS is
+cumulative for the fixture process and the spool metric covers media ingress,
+not the peak disk usage of the whole system. The test takes no
 model calls and does not exercise WordPress mutations.
 
-Do not raise the supported batch size from this result. The next (100-item)
-fixture needs a bounded manifest above 8 KiB and planned upload/pull pacing:
-the default per-key guards allow 90 signed POSTs and 90 pulls in their respective
-60-second windows. Preserve the shared quotas and keep separate phase clocks
-so transfer throttling is not mistaken for slow encoding. Run 1/2 slots again
-and increase only after repeated clean results and sufficient storage and TTL
-headroom. There is no evidence yet for 100 or 1000 items, WAN/object-store
-performance, live shared previews, or approval/replacement of this batch.
+Set `NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS=100` when running the same proof
+script for the larger fixture. It replaces the 20-image pair with a 100-image
+pair and normally takes several minutes. It deliberately waits one standard
+rate window plus one second after the first 80 source uploads and again after
+the first 80 downloads; the same key and default 90/key/60s guards remain in
+force. Pace metrics are separate from I/O and encoding metrics. This pacing
+lives in the fixture, not a new client workflow. Do not raise the live batch
+size from these results. Neither fixture verifies support for 1000 items,
+WAN/object-store performance, shared previews, or approval/replacement.

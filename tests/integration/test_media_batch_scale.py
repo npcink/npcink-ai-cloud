@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import random
 import resource
 import socket
@@ -11,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from threading import Event, Lock, Thread, local
-from time import perf_counter
+from time import perf_counter, sleep
 from uuid import uuid4
 
 import httpx
@@ -21,6 +22,7 @@ from PIL import Image
 from sqlalchemy import event, func, select
 
 from app.adapters.queue.in_memory import InMemoryRuntimeQueue
+from app.api import media_ingress
 from app.api.main import create_app
 from app.core.db import get_engine, get_session
 from app.core.models import CreditLedgerEntry, MediaArtifact, RunRecord, UsageMeterEvent
@@ -34,10 +36,10 @@ from tests.integration.test_media_batch_postgres import PATH, _get, _post, _sett
 from tests.integration.test_media_batch_postgres import postgres_database as postgres_database
 
 
-def _images():
+def _images(items):
     """Stable, varied photo-like detail and smooth gradients; not a customer workload."""
     rng = random.Random(8021)
-    for index in range(20):
+    for index in range(items):
         size = (960 + 160 * (index % 6), 720 + 120 * (index % 5))
         detail = Image.frombytes("RGB", (320, 240), rng.randbytes(320 * 240 * 3))
         detail = detail.resize(size, Image.Resampling.BICUBIC)
@@ -113,9 +115,24 @@ def _upload_tcp(client, body_bytes, fmt, key, *, other_site=False):
     return artifact
 
 
+def _pace(index, phase, window_seconds):
+    # Leave headroom for the admission/replay checks, use the same key, and
+    # expire the first group without triggering the real guard's cooldown.
+    if index != 80:
+        return 0.0
+    print(f"media-scale-pace {phase} completed 80; waiting {window_seconds + 1}s", flush=True)
+    started = perf_counter()
+    sleep(window_seconds + 1)
+    return perf_counter() - started
+
+
 @pytest.mark.parametrize("slots", [1, 2])
-def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, monkeypatch, slots):
-    settings = _settings(postgres_database, tmp_path, slots, max_items=20)
+def test_media_batch_signed_loopback_images(postgres_database, tmp_path, monkeypatch, slots):
+    items = int(os.getenv("NPCINK_TEST_MEDIA_BATCH_SCALE_ITEMS", "20"))
+    assert items in (20, 100)
+    settings = _settings(postgres_database, tmp_path, slots, max_items=items)
+    assert settings.public_post_max_requests_per_key_window == 90
+    assert settings.public_pull_max_requests_per_key_window == 90
     workers = [
         RuntimeService(postgres_database, settings=settings, runtime_queue=InMemoryRuntimeQueue())
         for _ in range(2)
@@ -127,6 +144,20 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
     encoder = batch_runtime.process_media_derivative
     finish = batch_runtime.MediaDerivativeBatchRuntime.finish
     stats = local()
+    staged_uploads = []
+    parse_multipart = media_ingress._parse_multipart
+
+    async def measure_upload_spool(request, capture):
+        parsed = await parse_multipart(request, capture)
+        # At parse completion both the sealed body and any rolled file coexist.
+        # Keep fileno() away from in-memory spools: it would itself cause a roll.
+        rolled_bytes = sum(
+            os.fstat(file.fileno()).st_size for file in parsed[3] if getattr(file, "_rolled", False)
+        )
+        staged_uploads.append(capture.evidence.byte_size + rolled_bytes)
+        return parsed
+
+    monkeypatch.setattr(media_ingress, "_parse_multipart", measure_upload_spool)
 
     def measure_encode(**kwargs):
         nonlocal claimed
@@ -174,7 +205,11 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
         with _http(settings) as client:
             sources, sizes, upload_bytes, upload_s = [], [], 0, 0.0
             source_expiries = []
-            for index, (size, fmt, data) in enumerate(_images()):
+            upload_pacing = 0.0
+            for index, (size, fmt, data) in enumerate(_images(items)):
+                upload_pacing += _pace(
+                    index, "upload", settings.public_post_rate_limit_window_seconds
+                )
                 started = perf_counter()
                 artifact = _upload_tcp(client, data, fmt, f"upload-{index}")
                 upload_s += perf_counter() - started
@@ -189,8 +224,9 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
             too_many = _post(client, {"sources": [*sources, extra]}, key="too-many")
             assert too_many.status_code == 422
             assert _get(client, "/v1/runs/by-idempotency/too-many").status_code == 404
-            with pytest.raises(ValueError):
-                MediaDerivativeBatchRequest.model_validate({"sources": [*sources, extra]})
+            if items == 100:
+                with pytest.raises(ValueError):
+                    MediaDerivativeBatchRequest.model_validate({"sources": [*sources, extra]})
             admit_start = perf_counter()
             accepted = _post(client, {"sources": sources})
             admit_end = perf_counter()
@@ -207,7 +243,7 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
                     assert initial_claims.wait(8), "workers did not fill the configured slots"
                     active = _get(client, route).json()["data"]
                     assert active["counts"] == dict(
-                        queued=20 - slots, running=slots, succeeded=0, failed=0
+                        queued=items - slots, running=slots, succeeded=0, failed=0
                     )
                     payload = _job_payload(beta["artifact_id"])
                     payload["params"]["resize_mode"] = "preserve"
@@ -243,8 +279,8 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
             status_start = perf_counter()
             complete = _get(client, route).json()["data"]
             status_s = perf_counter() - status_start
-            assert complete["outcome"] == "complete" and complete["counts"]["succeeded"] == 20
-            assert [row["position"] for row in complete["items"]] == list(range(1, 21))
+            assert complete["outcome"] == "complete" and complete["counts"]["succeeded"] == items
+            assert [row["position"] for row in complete["items"]] == list(range(1, items + 1))
             replay = _post(client, {"sources": sources}).json()["data"]
             assert replay["run_id"] == run_id and replay["idempotent_replay"] is True
             assert _post(client, {"sources": sources[::-1]}).status_code == 409
@@ -252,7 +288,11 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
             assert beta_status["status"] == "succeeded" and finished[small_id] < finished[run_id]
             download_start = perf_counter()
             ids, hashes, expiries, download_bytes = set(), [], [], 0
-            for row, size in zip(complete["items"], sizes, strict=True):
+            download_pacing = 0.0
+            for index, (row, size) in enumerate(zip(complete["items"], sizes, strict=True)):
+                download_pacing += _pace(
+                    index, "download", settings.public_pull_rate_limit_window_seconds
+                )
                 artifact = row["result"]["artifact"]
                 ids.add(artifact["artifact_id"])
                 expiries.append(datetime.fromisoformat(artifact["expires_at"]))
@@ -268,7 +308,8 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
             download_s = perf_counter() - download_start
     finally:
         event.remove(engine, "before_cursor_execute", count_sql)
-    assert len(ids) == len(intervals) == len(finish_sql) == 20
+    assert len(ids) == len(intervals) == len(finish_sql) == items
+    assert len(staged_uploads) == items + 1  # includes the other site's tiny input
     assert max(finish_sql) <= 8, "finalization should not reload sibling results"
     intervals.sort()
     encodes_before_small_done = sum(start < finished[small_id] for start, _ in intervals)
@@ -291,15 +332,18 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
         ledger = session.scalars(
             select(CreditLedgerEntry).where(CreditLedgerEntry.run_id == run_id)
         ).one()
-        assert meter.quantity == 20 and ledger.ai_credit_delta == -20
+        assert meter.quantity == items and ledger.ai_credit_delta == -items
         outputs = session.scalars(select(MediaArtifact).where(MediaArtifact.run_id == run_id)).all()
         assert {artifact.artifact_id for artifact in outputs} == ids
     now = datetime.now(UTC)
     result = {
-        "items": 20,
+        "items": items,
         "slots": slots,
         "observed_overlap": concurrency,
         "upload_s": upload_s,
+        "upload_pacing_s": upload_pacing,
+        "download_pacing_s": download_pacing,
+        "delivery_without_pacing_s": download_s - download_pacing,
         "upload_bytes": upload_bytes,
         "admit_s": admit_end - admit_start,
         "admitted_to_first_encode_s": intervals[0][0] - admit_end,
@@ -316,6 +360,7 @@ def test_media_batch_twenty_signed_loopback_images(postgres_database, tmp_path, 
         "finish_sql_max": max(finish_sql),
         "fixture_peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         * (1 if sys.platform == "darwin" else 1024),
+        "peak_sequential_upload_spool_bytes": max(staged_uploads),
         "retained_store_bytes": sum(
             p.stat().st_size for p in (tmp_path / "artifacts").rglob("*") if p.is_file()
         ),
