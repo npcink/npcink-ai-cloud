@@ -109,8 +109,27 @@ def test_get_engine_supports_sqlite_singleton_pool() -> None:
         db_module.dispose_engine(database_url)
 
 
-def test_postgresql_engine_keeps_frozen_queue_pool_settings(
+@pytest.mark.parametrize(
+    ("options", "expected"),
+    (
+        ({}, (2, 1, 10, 1800, 5)),
+        (
+            {
+                "pool_size": 3,
+                "max_overflow": 2,
+                "pool_timeout_seconds": 11,
+                "pool_recycle_seconds": 1900,
+                "connect_timeout_seconds": 6,
+            },
+            (3, 2, 11, 1900, 6),
+        ),
+    ),
+    ids=("defaults", "explicit-overrides"),
+)
+def test_postgresql_engine_keeps_queue_pool_settings(
     monkeypatch: pytest.MonkeyPatch,
+    options: dict[str, int],
+    expected: tuple[int, int, int, int, int],
 ) -> None:
     database_url = "postgresql+psycopg://db-user:db-password@private-db/cloud"
     sentinel = object()
@@ -124,23 +143,17 @@ def test_postgresql_engine_keeps_frozen_queue_pool_settings(
     monkeypatch.setattr(db_module, "create_engine", capture_engine)
     db_module.get_engine.cache_clear()
     try:
-        assert db_module.get_engine(
-            database_url,
-            pool_size=3,
-            max_overflow=2,
-            pool_timeout_seconds=11,
-            pool_recycle_seconds=1900,
-            connect_timeout_seconds=6,
-        ) is sentinel
+        assert db_module.get_engine(database_url, **options) is sentinel
     finally:
         db_module.get_engine.cache_clear()
 
+    pool_size, max_overflow, pool_timeout, pool_recycle, connect_timeout = expected
     assert captured["url"] == database_url
-    assert captured["pool_size"] == 3
-    assert captured["max_overflow"] == 2
-    assert captured["pool_timeout"] == 11
-    assert captured["pool_recycle"] == 1900
-    assert captured["connect_args"] == {"connect_timeout": 6}
+    assert captured["pool_size"] == pool_size
+    assert captured["max_overflow"] == max_overflow
+    assert captured["pool_timeout"] == pool_timeout
+    assert captured["pool_recycle"] == pool_recycle
+    assert captured["connect_args"] == {"connect_timeout": connect_timeout}
 
 
 def test_engine_creation_type_error_is_not_retried_or_swallowed(

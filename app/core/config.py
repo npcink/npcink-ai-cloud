@@ -9,6 +9,8 @@ from urllib.parse import urlsplit
 from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from app.core import database_defaults
+
 _ENCRYPTION_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CANONICAL_32_BYTE_ROOT_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}=")
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
@@ -74,11 +76,18 @@ class Settings(BaseSettings):
     database_url: str = Field(
         default="postgresql+psycopg://npcink:npcink@postgres:5432/npcink_ai_cloud"
     )
-    database_pool_size: int = Field(default=2, ge=1, le=20)
-    database_max_overflow: int = Field(default=1, ge=0, le=20)
-    database_pool_timeout_seconds: int = Field(default=10, ge=1, le=60)
-    database_pool_recycle_seconds: int = Field(default=1800, ge=60, le=86400)
-    database_connect_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    # Release checks pass these as engine options; application sessions use the shared defaults.
+    database_pool_size: int = Field(default=database_defaults.POOL_SIZE, ge=1, le=20)
+    database_max_overflow: int = Field(default=database_defaults.MAX_OVERFLOW, ge=0, le=20)
+    database_pool_timeout_seconds: int = Field(
+        default=database_defaults.POOL_TIMEOUT_SECONDS, ge=1, le=60
+    )
+    database_pool_recycle_seconds: int = Field(
+        default=database_defaults.POOL_RECYCLE_SECONDS, ge=60, le=86400
+    )
+    database_connect_timeout_seconds: int = Field(
+        default=database_defaults.CONNECT_TIMEOUT_SECONDS, ge=1, le=60
+    )
     redis_url: str = Field(default="redis://redis:6379/0")
     runtime_queue_key: str = Field(default="npcink_ai_cloud:runtime_queue")
     runtime_worker_poll_seconds: int = Field(default=5)

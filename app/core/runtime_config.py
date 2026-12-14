@@ -14,6 +14,8 @@ from urllib.parse import urlsplit
 
 from sqlalchemy.engine import URL
 
+from app.core import database_defaults
+
 DEFAULT_CONFIG_DIR = Path("/run/npcink-config")
 RUNTIME_CONFIG_FILE = "runtime-config.json"
 INSTALL_STATE_FILE = "install-state.json"
@@ -163,7 +165,7 @@ def build_database_url(
     query = {
         "sslmode": "verify-full",
         "sslrootcert": str(ca_path),
-        "connect_timeout": "5",
+        "connect_timeout": str(database_defaults.CONNECT_TIMEOUT_SECONDS),
     }
     if hostaddr:
         query["hostaddr"] = hostaddr
@@ -306,11 +308,11 @@ def load_runtime_settings_values(
         "portal_jwt_secret": _required_string(security, "portal_jwt_secret"),
         "browser_origin_allowlist": public_base_url.rstrip("/"),
         "trusted_host_allowlist": trusted_hosts,
-        "database_pool_size": 2,
-        "database_max_overflow": 1,
-        "database_pool_timeout_seconds": 10,
-        "database_pool_recycle_seconds": 1800,
-        "database_connect_timeout_seconds": 5,
+        "database_pool_size": database_defaults.POOL_SIZE,
+        "database_max_overflow": database_defaults.MAX_OVERFLOW,
+        "database_pool_timeout_seconds": database_defaults.POOL_TIMEOUT_SECONDS,
+        "database_pool_recycle_seconds": database_defaults.POOL_RECYCLE_SECONDS,
+        "database_connect_timeout_seconds": database_defaults.CONNECT_TIMEOUT_SECONDS,
     }
     if admin_principal_id:
         values["admin_principal_id"] = admin_principal_id

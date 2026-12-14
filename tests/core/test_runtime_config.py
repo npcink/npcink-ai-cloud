@@ -101,8 +101,16 @@ def test_completed_runtime_config_loads_structured_rds_and_secret_projection(
     assert database_url.query["sslmode"] == "verify-full"
     assert database_url.query["connect_timeout"] == "5"
     assert database_url.query["hostaddr"] == "10.0.0.10"
-    assert values["database_pool_size"] == 2
-    assert values["database_max_overflow"] == 1
+    pool_defaults = {
+        "database_pool_size": 2,
+        "database_max_overflow": 1,
+        "database_pool_timeout_seconds": 10,
+        "database_pool_recycle_seconds": 1800,
+        "database_connect_timeout_seconds": 5,
+    }
+    for field, expected in pool_defaults.items():
+        assert values[field] == expected
+        assert Settings.model_fields[field].default == expected
     assert Settings(**values).trusted_hosts() == {
         "cloud.example.com",
         "api",
