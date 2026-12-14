@@ -21,7 +21,7 @@ from app.adapters.repositories.media_derivative_batch_slots import (
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.models import MediaArtifact, MediaDerivativeBatchItem, RunRecord, Site
-from app.domain.commercial.credits import estimate_runtime_request_ai_credits
+from app.domain.commercial.credits import run_meter_ai_credits
 from app.domain.media_artifacts import ArtifactStoreError, read_artifact_bytes
 from app.domain.media_derivatives.artifacts import (
     build_artifact_result_json,
@@ -149,10 +149,9 @@ class MediaDerivativeBatchRuntime:
             if queued + len(request.sources) > queue_limit:
                 raise MediaJobQueueFullError()
             run_id = f"run_{uuid4().hex}"
-            cost_per_item = estimate_runtime_request_ai_credits(
-                ability_family="vision",
-                execution_kind="media_derivative",
-            )
+            # The deterministic encoder does not invoke a provider. Budget for
+            # the same run-meter charge that admission records, per image.
+            quantity = float(len(request.sources))
             commercial = self.runtime.commercial_service.authorize_runtime_request(
                 session=session,
                 site_id=site_id,
@@ -166,7 +165,7 @@ class MediaDerivativeBatchRuntime:
                 idempotency_key=idempotency_key,
                 request_kind="execute",
                 run_id=run_id,
-                estimated_ai_credits=len(request.sources) * cost_per_item,
+                estimated_ai_credits=run_meter_ai_credits(quantity),
             )
             try:
                 run = self.lifecycle.create_durable_run(
@@ -235,7 +234,7 @@ class MediaDerivativeBatchRuntime:
             self.runtime.commercial_service.record_run_acceptance(
                 session=session,
                 run=run,
-                quantity=float(len(request.sources)),
+                quantity=quantity,
             )
             session.flush()
             receipt = self._view(session, run)

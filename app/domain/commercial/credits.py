@@ -457,6 +457,11 @@ def is_site_knowledge_status_meter_event(event: object) -> bool:
     return _event_payload(event).get("ability_name") == SITE_KNOWLEDGE_STATUS_ABILITY
 
 
+def run_meter_ai_credits(quantity: float) -> float:
+    """Credits for the acceptance meter only, without any provider component."""
+    return quantity
+
+
 def usage_meter_credit_component(event: object) -> dict[str, object] | None:
     if is_site_knowledge_index_meter_event(event) or is_site_knowledge_status_meter_event(
         event
@@ -468,7 +473,7 @@ def usage_meter_credit_component(event: object) -> dict[str, object] | None:
         return {
             **AI_CREDIT_COMPONENT_POLICY_REGISTRY["runs"],
             "quantity": quantity,
-            "ai_credits": quantity,
+            "ai_credits": run_meter_ai_credits(quantity),
         }
     if meter_key == "tokens_total":
         return {

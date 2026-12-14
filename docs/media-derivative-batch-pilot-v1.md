@@ -29,7 +29,9 @@ writes or separate scheduler. Toolbox should remain presentation-only.
 - One registered `run_id` occupies one activity slot. The same site and key
   with the exact request returns the same receipt; changing the manifest or
   settings with that key returns 409. Accepted items contribute the existing
-  media acceptance charge each, not a third fee for the parent. This includes
+  media acceptance charge each, not a third fee for the parent. Admission
+  reserves this same run-meter amount; the batch never calls a model and
+  does not reserve image-recommendation provider credits. This includes
   items which subsequently fail processing, like existing individually
   accepted media jobs. No second charge on replay, worker retry or lookup.
 - If the submission response is lost, use the existing signed

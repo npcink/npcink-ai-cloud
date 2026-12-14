@@ -89,6 +89,7 @@ def _settings(
     enabled: bool = True,
     admission: int = 1,
     max_items: int = 2,
+    credits: int | None = None,
 ) -> Settings:
     for site, key in (("site_alpha", TEST_KEY_ID), ("site_beta", "key_beta")):
         seed_site_auth(
@@ -97,6 +98,7 @@ def _settings(
             key_id=key,
             scopes=["runtime:execute", "runtime:read"],
             concurrency={"max_active_runs": admission},
+            budgets={"max_ai_credits_per_period": credits} if credits is not None else None,
         )
     return Settings(
         _env_file=None,
@@ -416,3 +418,22 @@ def test_default_and_production_gate_do_not_admit(
         assert blocked.json()["error_code"] == "runtime.feature_paused"
     with get_session(postgres_database) as session:
         assert session.scalar(select(func.count()).select_from(RunRecord)) == 0
+
+
+def test_batch_admission_matches_the_exact_credit_charge(postgres_database, tmp_path):
+    settings = _settings(postgres_database, tmp_path, 2, admission=2, credits=2)
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    payload = {"sources": _sources(client)}
+    accepted = _post(client, payload)
+    assert accepted.status_code == 200, accepted.json()
+    run_id = accepted.json()["data"]["run_id"]
+    replay = _post(client, payload)
+    assert replay.status_code == 200 and replay.json()["data"]["run_id"] == run_id
+    denied = _post(client, payload, "second-batch")
+    assert denied.status_code == 429, denied.json()
+    assert denied.json()["error_code"] == "commercial.quota_exceeded"
+    assert _get(client, "/v1/runs/by-idempotency/second-batch").status_code == 404
+    with get_session(postgres_database) as session:
+        assert session.scalars(
+            select(CreditLedgerEntry).where(CreditLedgerEntry.run_id == run_id)
+        ).one().ai_credit_delta == -2
