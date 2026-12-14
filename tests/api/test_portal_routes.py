@@ -7459,6 +7459,13 @@ def test_portal_account_routes_use_selected_site_account_for_multi_account_sessi
     assert unselected_response.status_code == 409
     assert unselected_response.json()["error_code"] == "portal.account_selection_required"
 
+    audit_summary = "/portal/v1/account/audit-summary"
+    audit_events = "/portal/v1/account/audit-events"
+    for path in (audit_summary, audit_events):
+        unselected_audit = client.get(path)
+        assert unselected_audit.status_code == 409, unselected_audit.text
+        assert unselected_audit.json()["error_code"] == "portal.account_selection_required"
+
     captured_account_ids: list[str] = []
     original_list_account_plan_offers = CommercialService.list_account_plan_offers
 
@@ -7486,6 +7493,68 @@ def test_portal_account_routes_use_selected_site_account_for_multi_account_sessi
 
     assert selected_response.status_code == 200, selected_response.text
     assert captured_account_ids == ["acct_portal_multi_selected"]
+
+    selected_account = "acct_portal_multi_selected"
+    selected_site = "site_portal_multi_selected"
+    other_site = "site_portal_multi_other"
+    with get_session(database_url) as session:
+        for account_id, site_id, event_kind, outcome, trace_id in (
+            (selected_account, None, "fixture.audit_scope", "success", "audit-account"),
+            (selected_account, selected_site, "fixture.audit_scope", "success", "audit-site"),
+            (selected_account, selected_site, "fixture.audit_scope", "error", "audit-error"),
+            (selected_account, selected_site, "fixture.other_kind", "success", "audit-other-kind"),
+            ("acct_portal_multi_other", other_site, "fixture.audit_scope", "success", "audit-other"),
+        ):
+            session.add(
+                ServiceAuditEvent(
+                    account_id=account_id,
+                    site_id=site_id,
+                    event_kind=event_kind,
+                    outcome=outcome,
+                    trace_id=trace_id,
+                )
+            )
+        session.commit()
+
+    for site_filter, expected_successes in (({}, 2), ({"site_id": selected_site}, 1)):
+        summary = client.get(audit_summary, params=site_filter)
+        assert summary.status_code == 200, summary.text
+        summary_data = summary.json()["data"]
+        assert set(summary_data) == {"generated_at", "totals", "groups"}
+        assert [
+            group["count"] for group in summary_data["groups"]
+            if group["event_kind"] == "fixture.audit_scope" and group["outcome"] == "success"
+        ] == [expected_successes]
+
+        filters = {"event_kind": "fixture.audit_scope", "outcome": "success"}
+        events = client.get(audit_events, params={**filters, "limit": 1, **site_filter})
+        assert events.status_code == 200, events.text
+        events_data = events.json()["data"]
+        assert set(events_data) == {"total", "filters", "items"}
+        assert events_data["filters"] == filters
+        assert events_data["total"] == expected_successes
+        assert [item["trace_id"] for item in events_data["items"]] == ["audit-site"]
+
+    for path in (audit_summary, audit_events):
+        cross_account = client.get(path, params={"site_id": other_site})
+        assert cross_account.status_code == 403, cross_account.text
+        assert cross_account.json()["error_code"] == "service.portal_site_account_mismatch"
+
+    with get_session(database_url) as session:
+        membership = session.scalar(
+            select(AccountUserMembership).where(
+                AccountUserMembership.principal_id == principal_id,
+                AccountUserMembership.account_id == selected_account,
+            )
+        )
+        assert membership is not None
+        membership.allowed_actions_json = ["view_sites"]
+        session.commit()
+
+    for path in (audit_summary, audit_events):
+        denied = client.get(path)
+        assert denied.status_code == 403, denied.text
+        assert denied.json()["error_code"] == "service.portal_action_forbidden"
 
     dispose_engine(database_url)
 
