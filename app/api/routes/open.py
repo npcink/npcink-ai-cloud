@@ -7,9 +7,9 @@ from fastapi import APIRouter, Query, Request
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
 from app.api.auth import get_cloud_services
+from app.api.commercial_route_support import get_commercial_service
 from app.api.envelope import build_envelope
 from app.api.routes.portal import finish_qq_login_callback
-from app.api.routes.service import _get_commercial_service
 from app.core.logging import get_logger
 from app.core.redaction import safe_exception_type
 from app.domain.commercial.errors import CommercialServiceError
@@ -93,7 +93,7 @@ async def finish_open_qq_login(
 @router.get("/plan-catalog")
 async def list_open_plan_catalog(request: Request) -> Any:
     try:
-        catalog = _get_commercial_service(request).list_public_plan_catalog()
+        catalog = get_commercial_service(request).list_public_plan_catalog()
     except Exception as error:
         return _public_dependency_error(surface="plan_catalog", error=error)
     return build_envelope(
@@ -162,7 +162,7 @@ async def receive_open_alipay_payment_notify(request: Request) -> Any:
     if not raw_event:
         raw_event = {str(key): str(value) for key, value in request.query_params.items()}
     try:
-        service = _get_commercial_service(request)
+        service = get_commercial_service(request)
         if _is_alipay_refund_notify(raw_event):
             result = service.process_payment_gateway_refund_callback(
                 provider="alipay",

@@ -8,11 +8,12 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict
 from starlette.concurrency import run_in_threadpool
 
-from app.api.auth import authorize_internal_request, get_cloud_services
+from app.api.auth import authorize_internal_request
+from app.api.commercial_route_support import get_commercial_service
 from app.api.envelope import build_envelope
 from app.core.security import extract_trace_id
 from app.domain.commercial.errors import CommercialServiceError
-from app.domain.commercial.service import CommercialService, ServiceAuditContext
+from app.domain.commercial.service import ServiceAuditContext
 
 router = APIRouter(prefix="/admin", tags=["service"])
 
@@ -25,11 +26,6 @@ class PlanSalesStatusPayload(BaseModel):
 
 def _dict_value(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
-
-
-def _get_commercial_service(request: Request) -> CommercialService:
-    services = get_cloud_services(request)
-    return CommercialService(services.settings.database_url, settings=services.settings)
 
 
 def _service_error_response(
@@ -129,7 +125,7 @@ def _record_service_failure(
     scope_id: str | None = None,
 ) -> None:
     try:
-        _get_commercial_service(request).record_service_audit_event(
+        get_commercial_service(request).record_service_audit_event(
             audit_context=_build_audit_context(request),
             event_kind=event_kind,
             outcome="error",
@@ -155,7 +151,7 @@ async def update_admin_plan_sales_status(
         return auth
     try:
         result = await run_in_threadpool(
-            _get_commercial_service(request).update_admin_plan_sales_status,
+            get_commercial_service(request).update_admin_plan_sales_status,
             plan_id=plan_id,
             status=payload.status,
             audit_context=_build_audit_context(request),
@@ -195,7 +191,7 @@ async def list_admin_subscriptions(
     if auth is not None:
         return auth
     try:
-        result = _get_commercial_service(request).list_admin_subscriptions(
+        result = get_commercial_service(request).list_admin_subscriptions(
             status=status,
             status_group=status_group,
             account_id=account_id,
@@ -226,7 +222,7 @@ async def get_admin_subscription(
     if auth is not None:
         return auth
     try:
-        result = _get_commercial_service(request).get_admin_subscription(subscription_id)
+        result = get_commercial_service(request).get_admin_subscription(subscription_id)
     except CommercialServiceError as error:
         return _service_error_response(error, request=request)
     site_id = str(_dict_value(result.get("site")).get("site_id") or "")
@@ -270,7 +266,7 @@ async def rebuild_admin_subscription_billing_snapshots(
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
         return auth
-    service = _get_commercial_service(request)
+    service = get_commercial_service(request)
     audit_context = _build_audit_context(request)
     try:
         result = service.rebuild_subscription_billing_snapshots(
