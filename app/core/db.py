@@ -13,6 +13,7 @@ from sqlalchemy.engine import Engine, make_url
 from sqlalchemy.exc import DBAPIError, OperationalError
 from sqlalchemy.orm import Session, sessionmaker
 
+from app.core import database_defaults
 from app.core.logging import get_logger
 from app.core.models import Base
 from app.core.redaction import safe_exception_type
@@ -81,11 +82,11 @@ def build_postgres_advisory_lock_material(*parts: str) -> str:
 @lru_cache(maxsize=8)
 def get_engine(
     database_url: str,
-    pool_size: int = 2,
-    max_overflow: int = 1,
-    pool_timeout_seconds: int = 10,
-    pool_recycle_seconds: int = 1800,
-    connect_timeout_seconds: int = 5,
+    pool_size: int = database_defaults.POOL_SIZE,
+    max_overflow: int = database_defaults.MAX_OVERFLOW,
+    pool_timeout_seconds: int = database_defaults.POOL_TIMEOUT_SECONDS,
+    pool_recycle_seconds: int = database_defaults.POOL_RECYCLE_SECONDS,
+    connect_timeout_seconds: int = database_defaults.CONNECT_TIMEOUT_SECONDS,
 ) -> Engine:
     backend_name = make_url(database_url).get_backend_name()
     connect_args: dict[str, object] = (
