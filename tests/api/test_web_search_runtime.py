@@ -15,10 +15,12 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
+    SITE_STATUS_INACTIVE,
     AccountEntitlementSnapshot,
     CreditLedgerEntry,
     ProviderCallRecord,
     RunRecord,
+    Site,
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
@@ -282,6 +284,7 @@ def _execute(
     payload: dict[str, Any],
     *,
     idempotency_key: str = "web-search-idem",
+    nonce: str | None = None,
 ) -> Any:
     body = json.dumps(payload).encode("utf-8")
     headers = merge_json_headers(
@@ -291,7 +294,7 @@ def _execute(
             site_id="site_alpha",
             key_id="key_default",
             idempotency_key=idempotency_key,
-            nonce=f"nonce-{idempotency_key}",
+            nonce=nonce or f"nonce-{idempotency_key}",
             trace_id="websearch0000000000000000000000",
             body=body,
         )
@@ -304,6 +307,7 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
     monkeypatch: Any,
 ) -> None:
     database_url, client = _build_client(tmp_path)
+    provider_run_ids: list[str] = []
 
     def fake_search(
         self: TavilyWebSearchProvider,
@@ -313,6 +317,7 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
         site_id: str,
         run_id: str,
     ) -> WebSearchExecutionResult:
+        provider_run_ids.append(run_id)
         assert query == "latest WordPress AI search trends"
         assert options["intent"] == "news"
         return WebSearchExecutionResult(
@@ -383,6 +388,7 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["status"] == "succeeded"
+    assert data["idempotent_replay"] is False
     assert data["provider_id"] == "web_search"
     assert data["provider_call_count"] == 1
     assert data["profile_id"] == "web-search.managed"
@@ -417,16 +423,42 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
     assert result["results"][0]["url"] == "https://example.com/wp-ai-search"
     assert "latest WordPress AI search trends" not in json.dumps(result)
 
+    # Use fresh signed nonces so these hit runtime idempotency, not auth replay protection.
+    replay = _execute(client, _payload(), nonce="nonce-managed-replay")
+    assert replay.status_code == 200
+    replay_data = replay.json()["data"]
+    assert replay_data["idempotent_replay"] is True
+    assert replay_data["run_id"] == data["run_id"]
+    assert replay_data["result"] == result
+
+    conflict = _execute(client, _payload({"query": "Different request"}), nonce="nonce-conflict")
+    assert conflict.status_code == 409
+    assert conflict.json()["error_code"] == "runtime.idempotency_conflict"
+
+    with get_session(database_url) as session:
+        site = session.get(Site, "site_alpha")
+        assert site is not None
+        site.status = SITE_STATUS_INACTIVE
+        session.commit()
+
+    inactive = _execute(client, _payload(), nonce="nonce-inactive")
+    assert inactive.status_code == 403
+    assert inactive.json()["error_code"] == "auth.site_inactive"
+    assert provider_run_ids == [data["run_id"]]
+
     with get_session(database_url) as session:
         run = session.get(RunRecord, data["run_id"])
         assert run is not None
+        assert list(session.scalars(select(RunRecord.run_id))) == [run.run_id]
+        assert run.site_id == "site_alpha"
+        assert run.status == "succeeded"
         assert run.input_json == {}
         provider_calls = list(
             session.scalars(
                 select(ProviderCallRecord).where(ProviderCallRecord.run_id == run.run_id)
             )
         )
-        assert provider_calls[0].provider_id == "tavily"
+        assert [call.provider_id for call in provider_calls] == ["tavily"]
         meter_events = list(
             session.scalars(
                 select(UsageMeterEvent)
@@ -440,6 +472,8 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
             "cost",
             "cost_cny",
         ]
+        assert meter_events[0].dedupe_key == f"run:{run.run_id}:runs"
+        assert meter_events[0].payload_json["status"] == "running"
         assert all(event.ability_family == "knowledge" for event in meter_events)
 
 
