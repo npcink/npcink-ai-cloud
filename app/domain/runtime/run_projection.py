@@ -363,6 +363,9 @@ class RuntimeRunProjector:
         execution_pattern: str,
         policy: dict[str, object],
     ) -> bool:
+        contract = policy.get("execution_contract")
+        if isinstance(contract, dict) and contract.get("public_cancel") is False:
+            return False
         return self.get_queue_mode(execution_pattern, policy) == "queue_backed"
 
     def resolve_cancel_state(self, run: RunRecord, *, supported: bool) -> str:

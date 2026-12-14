@@ -5,6 +5,10 @@ P3-B5 media closeout is also complete with exact-package, fresh-environment,
 performance, security, recovery, matrix, and independent-review evidence.
 Persistent orphan cleanup remains production/default-off.
 
+The separate [two-image derivative batch pilot](media-derivative-batch-pilot-v1.md)
+exercises the existing Cloud worker in disposable development only; it does
+not reactivate advanced-media product entrypoints.
+
 ## 1. Purpose
 
 Define the WordPress-first Media Runtime boundary for temporary, streamed,

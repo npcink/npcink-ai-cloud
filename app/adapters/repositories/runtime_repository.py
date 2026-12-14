@@ -21,6 +21,7 @@ from app.core.models import (
     Site,
     UsageMeterEvent,
 )
+from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.models import (
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_ERROR_CODE,
@@ -169,6 +170,7 @@ class RuntimeRepository:
         return self._claim_queued_run(
             update(RunRecord).where(
                 RunRecord.run_id == run_id,
+                RunRecord.execution_kind != BATCH_KIND,
                 RunRecord.status == "queued",
                 (RunRecord.worker_eligible_at.is_(None))
                 | (RunRecord.worker_eligible_at <= now),
@@ -179,12 +181,13 @@ class RuntimeRepository:
         self,
         *,
         media_derivative_site_running_limit: int | None = None,
+        excluded_media_sites: tuple[str, ...] = (),
     ) -> RunRecord | None:
         now = datetime.now(UTC)
         eligible_filter = (RunRecord.worker_eligible_at.is_(None)) | (
             RunRecord.worker_eligible_at <= now
         )
-        runnable_filter = eligible_filter
+        runnable_filter = eligible_filter & (RunRecord.execution_kind != BATCH_KIND)
         if media_derivative_site_running_limit and media_derivative_site_running_limit > 0:
             saturated_sites = (
                 select(RunRecord.site_id)
@@ -196,9 +199,15 @@ class RuntimeRepository:
             )
             # Filter before choosing the oldest row; a saturated prefix of any
             # length must not hide runnable work for other sites or text runs.
-            runnable_filter = eligible_filter & (
+            runnable_filter = runnable_filter & (
                 (RunRecord.execution_kind != "media_derivative")
                 | RunRecord.site_id.not_in(saturated_sites)
+            )
+
+        if excluded_media_sites:
+            runnable_filter = runnable_filter & (
+                (RunRecord.execution_kind != "media_derivative")
+                | RunRecord.site_id.not_in(excluded_media_sites)
             )
 
         oldest_queued_run_id = (

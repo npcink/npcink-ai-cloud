@@ -111,6 +111,8 @@ from app.domain.media_batch_plans.contracts import (
     MediaBatchPlanContractViolation,
 )
 from app.domain.media_batch_plans.service import MediaBatchPlanService
+from app.domain.media_derivatives.batch_contract import BATCH_KIND
+from app.domain.media_derivatives.batch_runtime import MediaDerivativeBatchRuntime
 from app.domain.media_governance.contracts import (
     MEDIA_GOVERNANCE_AUDIT_ABILITIES,
     MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
@@ -304,12 +306,20 @@ class RuntimeService:
             execution_provider_ids=set(self.providers),
         )
         self.runtime_queue = runtime_queue
+        self.media_batch_pilot_enabled = (
+            self.settings.media_derivative_batch_pilot_enabled
+            and self.settings.environment in {"local", "development", "test"}
+            and self.database_url.startswith(("postgresql://", "postgresql+"))
+        )
         self.run_lifecycle_service = RuntimeRunLifecycleService(
             database_url=self.database_url,
             runtime_queue=self.runtime_queue,
             run_projector=self.run_projector,
             claimed_run_executor=self._execute_existing_run,
             media_derivative_site_running_limit=(self.settings.media_derivative_site_running_limit),
+            batch_item_executor=(
+                self._process_media_batch_item if self.media_batch_pilot_enabled else None
+            ),
         )
         self.artifact_coordination_service = RuntimeArtifactCoordinationService(
             config=RuntimeArtifactCoordinationConfig(
@@ -318,6 +328,7 @@ class RuntimeService:
                 audio_artifact_download_timeout_seconds=(
                     self.settings.audio_generation_artifact_download_timeout_seconds
                 ),
+                media_batch_pilot_enabled=self.media_batch_pilot_enabled,
                 media_derivative_batch_default_chunk_size=(
                     self.settings.media_derivative_batch_default_chunk_size
                 ),
@@ -348,6 +359,7 @@ class RuntimeService:
             execution_input_loader=self._get_execution_input_payload,
             audio_candidate_materializer=materialize_audio_generation_candidates,
         )
+        self.media_derivative_batch = MediaDerivativeBatchRuntime(self)
         self.provider_execution_service = RuntimeProviderExecutionService(
             usage_recorder=self.commercial_service,
             providers=self.providers,
@@ -1037,6 +1049,9 @@ class RuntimeService:
             run,
             repository=repository,
         )
+
+    def _process_media_batch_item(self) -> dict[str, object] | None:
+        return self.media_derivative_batch.process_one()
 
     def process_next_queued_run(self, *, timeout_seconds: int = 1) -> dict[str, object] | None:
         return self.run_lifecycle_service.process_next_queued_run(
@@ -2432,6 +2447,11 @@ class RuntimeService:
             run = repository.get_run(run_id)
             if run is None or (site_id and run.site_id != site_id):
                 raise RuntimeRunNotFoundError(run_id)
+
+            if run.execution_kind == BATCH_KIND:
+                raise RuntimeExecutionContractError(
+                    "runtime.repair_not_allowed", "media batch items use worker lease recovery"
+                )
 
             before = self._serialize_runtime_diagnostic_run(run)
 

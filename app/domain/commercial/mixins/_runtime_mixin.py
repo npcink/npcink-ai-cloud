@@ -726,6 +726,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         *,
         session: Session,
         run: RunRecord,
+        quantity: float = 1.0,
     ) -> None:
         repository = CommercialRepository(session)
         event = repository.record_usage_meter_event(
@@ -737,7 +738,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             provider_call_id=None,
             event_kind="run",
             meter_key="runs",
-            quantity=1.0,
+            quantity=quantity,
             ability_family=run.ability_family,
             channel=run.channel,
             execution_kind=run.execution_kind,

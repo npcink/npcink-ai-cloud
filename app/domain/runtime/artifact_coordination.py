@@ -10,6 +10,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.adapters.repositories.media_derivative_batch_slots import (
+    count_queued_batch_items,
+    lock_media_admission,
+)
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.models import MediaArtifact, RunRecord
@@ -87,6 +91,7 @@ class RuntimeArtifactCoordinationConfig:
     media_derivative_batch_max_chunk_size: int = 20
     media_derivative_site_queued_limit: int = 100
     media_derivative_site_running_limit: int = 2
+    media_batch_pilot_enabled: bool = False
 
 
 class RuntimeArtifactRunController(Protocol):
@@ -520,6 +525,8 @@ class RuntimeArtifactCoordinationService:
 
         with get_session(self.dependencies.database_url) as session:
             repository = RuntimeRepository(session)
+            if self.config.media_batch_pilot_enabled:
+                lock_media_admission(session, site_id)
             self.dependencies.active_site_guard(repository, site_id)
             source = self._find_job_artifact(
                 session,
@@ -587,9 +594,10 @@ class RuntimeArtifactCoordinationService:
                     role="watermark",
                 )
             queue_counts = repository.summarize_media_derivative_queue_pressure(site_id)
-            if int(queue_counts.get("queued") or 0) >= int(
-                self.config.media_derivative_site_queued_limit
-            ):
+            queued = int(queue_counts.get("queued") or 0)
+            if self.config.media_batch_pilot_enabled:
+                queued += count_queued_batch_items(session, site_id)
+            if queued >= int(self.config.media_derivative_site_queued_limit):
                 raise MediaJobQueueFullError()
 
             commercial_decision = self.dependencies.commercial_authorizer(
