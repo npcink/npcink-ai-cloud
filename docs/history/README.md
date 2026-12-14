@@ -35,6 +35,8 @@ boundaries, engineering standards, runbooks, and plans in the `docs/` root.
   acceptance records, and expired exceptions from 2026.
 - [M4 preview evidence](m4/2026/) - dated M4 preview transfer, routing,
   and package-cache validation records.
+- [Cloud 复杂度治理收尾与复盘（2026-12-14）](engineering/2026/cloud-simplification-closeout-2026-12-14.md)
+  — 审计项对账、完成与延后边界，以及下一轮的启动条件。
 - [Engineering development evidence](engineering/2026/) - dated
   engineering retrospectives, closeouts, and session syntheses migrated
   from the `docs/` root on 2026-09-22.
