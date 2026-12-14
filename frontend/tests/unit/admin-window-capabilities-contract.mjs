@@ -12,5 +12,5 @@ for (const [page, capability] of [['media-observability', 'media'], ['vector-obs
 }
 assert.match(read('src/app/admin/usage-statistics/page.tsx'), /observationCapability\(`/);
 assert.match(read('src/features/admin/navigation.ts'), /observationCapability\(href\)/);
-assert.match(read('src/app/admin/troubleshooting/page.tsx'), /adminScopedNavigationHref\(href, navigationScope\)/);
+assert.match(read('src/app/admin/troubleshooting/page.tsx'), /normalizeObservationWindow\(searchParams\.get\('window'\), 336\)/);
 console.log(result.stdout.trim());

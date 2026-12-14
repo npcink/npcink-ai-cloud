@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { PluginHistory } from '@/features/admin/observability/PluginHistory';
 import { pluginEventDisplay, pluginEventLabel } from '@/features/admin/observability/pluginEventLabels';
-import { pluginErrorDisplay, pluginErrorLabel } from '@/features/admin/observability/pluginErrorLabels';
+import { isKnownPluginError, pluginErrorLabel } from '@/features/admin/observability/pluginErrorLabels';
 
 import { normalizeObservationWindow, type ObservationWindow } from '@/features/admin/observability/window';
 
@@ -17,7 +17,6 @@ import { useToast } from '@/components/ui/Toast';
 import { useLocale } from '@/contexts/LocaleContext';
 import {
   BackofficeEmptyState,
-  BackofficeDisclosure,
   BackofficeInfoHint,
   BackofficePageHeader,
   BackofficePageStack,
@@ -453,6 +452,48 @@ function attentionActionLabel(t: TranslationFn, action: AttentionStateAction): s
 }
 
 function errorKey(item: ErrorItem) { return JSON.stringify([item.siteId, item.pluginSlug, item.eventKind, item.errorCode]); }
+type ErrorSummary = {
+  key: string;
+  reason: string | null;
+  count: number;
+  lastSeenAt: string;
+  items: ErrorItem[];
+};
+
+function summarizeErrorGroups(errors: ErrorItem[]) {
+  const scopes = new Map<string, {
+    siteId: string | null;
+    pluginSlug: string;
+    rows: Map<string | null, ErrorSummary>;
+  }>();
+  for (const item of errors) {
+    const scopeKey = JSON.stringify([item.siteId, item.pluginSlug]);
+    let scope = scopes.get(scopeKey);
+    if (!scope) {
+      scope = { siteId: item.siteId, pluginSlug: item.pluginSlug, rows: new Map() };
+      scopes.set(scopeKey, scope);
+    }
+    const code = item.errorCode.trim().toLowerCase();
+    // Legacy spelling of the same rejection. Group for display only; never
+    // rewrite the original group used for requests, copying or inspection.
+    const reason = !isKnownPluginError(code) ? null : code === 'magick_ai_core_proposal_not_approved'
+      ? 'npcink_governance_core_proposal_not_approved' : code;
+    let row = scope.rows.get(reason);
+    if (!row) {
+      row = { key: JSON.stringify([scopeKey, reason]), reason, count: 0, lastSeenAt: '', items: [] };
+      scope.rows.set(reason, row);
+    }
+    // The returned groups are disjoint report counts, not distinct runs.
+    row.items.push(item);
+    row.count += item.count;
+    if (timestampValue(item.lastSeenAt) > timestampValue(row.lastSeenAt)) row.lastSeenAt = item.lastSeenAt;
+  }
+  return Array.from(scopes, ([key, { siteId, pluginSlug, rows }]) => ({
+    key, siteId, pluginSlug,
+    rows: Array.from(rows.values()).sort((a, b) => b.count - a.count || timestampValue(b.lastSeenAt) - timestampValue(a.lastSeenAt)),
+  }));
+}
+
 function pluginLabel(t: TranslationFn, slug: string) {
   const option = PLUGIN_FILTER_OPTIONS.find(item => item.value === slug);
   return option ? t(option.labelKey) : t('admin.plugin_obs_other_plugin');
@@ -498,9 +539,9 @@ function AdminPluginObservabilityContent() {
   const [siteIdInput, setSiteIdInput] = useState(siteIdFilter);
   const [loading, setLoading] = useState(true);
   const [moreOpen, setMoreOpen] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   const [recentExpanded, setRecentExpanded] = useState(false);
-  const [issueKey, setIssueKey] = useState<string | null>(null);
+  const [recentSampleOpen, setRecentSampleOpen] = useState(false);
+  const [issueSelection, setIssueSelection] = useState<{ summaryKey: string; memberKey?: string } | null>(null);
   const [inspectedSite, setInspectedSite] = useState<string | null>(null);
   const [siteSort, setSiteSort] = useState<SiteSortKey>('errors');
   const [attentionWorkflowFilter, setAttentionWorkflowFilter] =
@@ -535,7 +576,7 @@ function AdminPluginObservabilityContent() {
     const controller = new AbortController();
     requestAbortRef.current = controller;
     setLoading(true);
-    if (!refresh) { setData(null); setIssueKey(null); setInspectedSite(null); setRecentExpanded(false); }
+    if (!refresh) { setData(null); setIssueSelection(null); setInspectedSite(null); setRecentExpanded(false); }
     setError('');
     try {
       const params = new URLSearchParams({ window_hours: String(windowHours) });
@@ -682,10 +723,54 @@ function AdminPluginObservabilityContent() {
     });
   }, [data, siteSort]);
 
+  const errors = data?.errors || [];
+  const groupedErrorsBySite = new Map<string, number>();
+  let groupedErrorsTotal = 0;
+  for (const item of errors) {
+    groupedErrorsTotal += item.count;
+    const siteKey = item.siteId || '';
+    groupedErrorsBySite.set(siteKey, (groupedErrorsBySite.get(siteKey) || 0) + item.count);
+  }
+  const siteSignals = (data?.sites || []).flatMap(site => {
+    const grouped = groupedErrorsBySite.get(site.siteId) || 0;
+    const ungrouped = Math.max(0, site.errorTotal - grouped);
+    // Do not list the same failures again as a site signal. Independent clues
+    // (for example delayed reports or high latency) still need a visible row.
+    const reasons = site.health.reasons.filter(reason =>
+      reason !== 'plugin_observability.error_rate_elevated' &&
+      !(grouped > 0 && ungrouped === 0 && reason === 'plugin_observability.error_rate_high')
+    );
+    return ungrouped || reasons.length ? [{ site, ungrouped, reasons }] : [];
+  }).sort((a, b) => b.ungrouped - a.ungrouped);
+  const recordsQuery = new URLSearchParams({ group: 'plugins', window: String(windowHours), records: 'all', from: 'plugin-observability' });
+  if (pluginFilter !== 'all') recordsQuery.set('plugin', pluginFilter);
+  if (siteIdFilter) recordsQuery.set('site', siteIdFilter);
+  const partialErrors = data && errors.length > 0 && groupedErrorsTotal < data.totals.errorTotal;
+
   const extraPlugins = Array.from(new Set([pluginFilter, ...(data?.plugins.map(plugin => plugin.pluginSlug) || [])])).filter(slug => !PLUGIN_FILTER_OPTIONS.some(option => option.value === slug));
-  const selectedIssue = data?.errors.find((item) => errorKey(item) === issueKey);
   const siteName = (id: string | null) => data?.sites.find((site) => site.siteId === id)?.siteName || id || t('admin.plugin_obs_unknown_site');
-  const siteDetails = data?.sites.find((site) => site.siteId === inspectedSite);
+  const scopes = summarizeErrorGroups(errors);
+  const summaryTitle = (summary: ErrorSummary) => summary.reason
+    ? errorLabel(locale, summary.reason)
+    : c('未归类错误', 'Unclassified errors');
+  const selectedScope = scopes.find(scope => scope.rows.some(row => row.key === issueSelection?.summaryKey));
+  const selectedSummary = selectedScope?.rows.find(row => row.key === issueSelection?.summaryKey);
+  const selectedIssue = selectedSummary?.items.length === 1 ? selectedSummary.items[0]
+    : selectedSummary?.items.find(item => errorKey(item) === issueSelection?.memberKey);
+  const scopePlugin = (slug: string) => PLUGIN_FILTER_OPTIONS.some(option => option.value === slug)
+    ? pluginLabel(t, slug) : slug || t('admin.plugin_obs_other_plugin');
+  const siteIdsByName = new Map<string, Set<string | null>>();
+  for (const id of [...scopes.map(scope => scope.siteId), ...siteSignals.map(({site}) => site.siteId)]) {
+    const name = siteName(id);
+    const ids = siteIdsByName.get(name) || new Set();
+    ids.add(id);
+    siteIdsByName.set(name, ids);
+  }
+  const scopeSite = (id: string | null) => {
+    const name = siteName(id);
+    return id && (siteIdsByName.get(name)?.size || 0) > 1 ? `${name} (${id})` : name;
+  };
+  const siteDetails = inspectedSite ? data?.sites.find((site) => site.siteId === inspectedSite) : undefined;
   const recent = (data?.recentErrors || []).filter((item) => selectedIssue
     ? item.siteId === selectedIssue.siteId && item.pluginSlug === selectedIssue.pluginSlug && item.eventKind === selectedIssue.eventKind && item.errorCode === selectedIssue.errorCode
     : item.siteId === inspectedSite);
@@ -696,103 +781,198 @@ function AdminPluginObservabilityContent() {
       toast.success(t('admin.plugin_obs_copied'));
     } catch { toast.error(t('admin.plugin_obs_copy_failed')); }
   };
-  const problemColumns = ['problem', 'site', 'count', 'last', 'action'];
+  const signalCell = 'px-3 py-2 text-left text-sm';
+  const signalAction = 'btn btn-ghost btn-sm sm:whitespace-nowrap';
   const cellClass = 'px-4 py-3 text-left text-sm';
   const closeLabel = t('common.close', {}, 'Close');
 
   return (
     <BackofficePageStack spacing="compact">
-      <BackofficePageHeader density="compact" descriptionDisplay="hint" title={t('admin.plugin_observability_title')} description={`${t('admin.plugin_obs_intro')}${data && data.totals.eventsTotal !== 0 && data.totals.errorTotal === 0 ? ` ${t('admin.plugin_obs_no_errors')}` : ''}`}
+      <BackofficePageHeader density="compact" descriptionDisplay="hint" title={t('admin.plugin_observability_title')} description={t('admin.plugin_obs_intro')}
         toolbarControls={<AdminObservationWindow defaultHours={24} />}
         freshness={data?.generatedAt ? `${t('common.updated_at')}: ${formatDate(data.generatedAt)}` : undefined}
         secondaryAction={<div className="flex gap-2"><button className="btn btn-secondary btn-sm" onClick={() => setMoreOpen(true)}>{t('admin.plugin_obs_more')}{data ? ` · ${data.attentionWorkflow.needsAttention}` : ''}</button><AdminRefreshButton label={t('common.refresh')} loading={loading} disabled={loading} onClick={() => void loadData(true)} /></div>}
-        summaryItems={data ? [
-          { label: t('admin.plugin_obs_reporting_sites'), value: formatInteger(data.totals.activeSiteCount) },
-          { label: t('admin.plugin_obs_error_records'), value: formatInteger(data.totals.errorTotal) },
-          { label: t('admin.plugin_obs_affected_sites'), value: formatInteger(data.sites.filter(site => site.errorTotal > 0).length) },
-          { label: t('admin.plugin_obs_record_count'), value: formatInteger(data.totals.eventsTotal) },
-        ] : []}>
+        scope={data ? <div data-ui="plugin-obs-header-disclaimer" className="space-y-1 text-sm text-slate-700 dark:text-slate-200">
+          {data.totals.eventsTotal === 0 ? <p>{t('admin.plugin_obs_no_records')}</p> : (
+            <p className="flex flex-wrap gap-x-3 gap-y-1">
+              <span className={data.totals.errorTotal > 0 ? 'font-semibold text-amber-700 dark:text-amber-300' : undefined}>
+                {c(`${formatInteger(data.totals.errorTotal)} 条失败上报`, `${formatInteger(data.totals.errorTotal)} failed reports`)}
+              </span>
+              <span>{c(`共 ${formatInteger(data.totals.eventsTotal)} 条上报`, `${formatInteger(data.totals.eventsTotal)} reports total`)}</span>
+              {data.totals.errorTotal === 0 ? <span>{t('admin.plugin_obs_no_errors')}</span> : <span>{c('恢复情况待核对。', 'Recovery not verified.')}</span>}
+            </p>
+          )}
+          {siteIdInput !== siteIdFilter || (siteIdFilter && siteName(siteIdFilter) !== siteIdFilter) ? (
+            <p className="text-xs">{c('当前站点', 'Applied site')}: {siteIdFilter ? siteName(siteIdFilter) : t('admin.plugin_obs_all_sites')}</p>
+          ) : null}
+        </div> : null}>
         <div data-ui="plugin-obs-header-filters" className="flex flex-wrap items-center gap-3">
         <label className="inline-flex items-center gap-2 text-sm">{t('admin.plugin_obs_plugin')}<select className="input w-auto" aria-label={t('admin.plugin_obs_plugin')} value={pluginFilter} onChange={event => updateUrl({plugin: event.target.value as PluginFilter, focus: null})}>{PLUGIN_FILTER_OPTIONS.map(opt => <option key={opt.value} value={opt.value}>{t(opt.labelKey)}</option>)}{extraPlugins.map(slug => <option key={slug} value={slug}>{pluginLabel(t, slug)} · {slug}</option>)}</select></label>
         <label className="inline-flex items-center gap-2 text-sm">{t('admin.plugin_obs_site')}<input list="plugin-sites" className="input w-auto" aria-label={t('admin.plugin_obs_site_filter')} value={siteIdInput} onChange={event => setSiteIdInput(event.target.value)} onKeyDown={handleSiteIdKeyDown} placeholder={t('admin.plugin_obs_all_sites')} /><datalist id="plugin-sites">{data?.sites.map(site => <option key={site.siteId} value={site.siteId}>{site.siteName || site.siteId}</option>)}</datalist></label>
         <button className="btn btn-secondary btn-sm" onClick={handleSiteIdSubmit}>{t('common.apply')}</button>
         {siteIdFilter || pluginFilter !== 'all' ? <button className="btn btn-ghost btn-sm" onClick={() => {setSiteIdInput(''); updateUrl({site: null, plugin: null, focus: null});}}>{t('admin.plugin_obs_reset')}</button> : null}
+        <Link className="whitespace-nowrap py-1 text-sm text-blue-700 underline dark:text-blue-400" href={`/admin/usage-statistics?${recordsQuery}`}>
+          {c('查看完整插件记录', 'View all retained plugin records')}
+        </Link>
         </div>
-        {data && (data.totals.eventsTotal === 0 || data.totals.errorTotal > 0) ? (
-          <p data-ui="plugin-obs-header-disclaimer" className="text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-500 dark:text-slate-400">{data.totals.eventsTotal === 0 ? t('admin.plugin_obs_no_records') : t('admin.plugin_obs_has_errors')}</p>
-        ) : null}
       </BackofficePageHeader>
       {error ? <div role="alert" className="text-sm text-rose-700">{t('error.failed_load')}<details><summary className="cursor-pointer">{t('admin.plugin_obs_raw')}</summary>{error}</details>{data ? <p>{t('admin.plugin_obs_stale_notice')}</p> : null}</div> : null}
       {loading && !data ? <LoadingFallback /> : null}
-      {data ? <>
-        <AdminDataTableFrame title={<span className="inline-flex items-center gap-1.5">{t('admin.plugin_obs_problems')}<BackofficeInfoHint detail={t('admin.plugin_obs_group_note')} /></span>} dataUi="plugin-problems" density="compact">
-          {data.errors.length ? <table className="w-full"><thead><tr>{problemColumns.map(key => <th className={cellClass} key={key}>{t(`admin.plugin_obs_col_${key}`)}</th>)}</tr></thead><tbody>
-            {data.errors.map(item => { const error = pluginErrorDisplay(item.errorCode, locale); const event = pluginEventDisplay(item.eventKind, locale); return <tr key={errorKey(item)} className="border-t border-slate-100 dark:border-slate-800"><td className={cellClass}><p className="break-all font-medium" data-ui="plugin-problem-error-title">{error.title}</p>{error.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="plugin-problem-error-kind">{error.kind}</p> : null}<p className="mt-1 break-all text-xs text-slate-500">{event.title}{!event.known && event.kind ? <> · <code>{event.kind}</code></> : null} · {pluginLabel(t, item.pluginSlug)}</p></td><td className={cellClass}>{siteName(item.siteId)}</td><td className={cellClass}>{item.count}</td><td className={cellClass}>{item.lastSeenAt ? formatDate(item.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setIssueKey(errorKey(item))}>{t('admin.plugin_obs_inspect')}</button></td></tr>; })}
-          </tbody></table> : null}
-          {!data.errors.length ? <p className="p-4 text-sm text-slate-500">{data.totals.errorTotal > 0 ? t('admin.plugin_obs_missing_breakdown') : t('admin.plugin_obs_problems_empty')}</p> : null}
+      {data && (data.totals.errorTotal > 0 || siteSignals.length > 0) ? (
+        <AdminDataTableFrame
+          title={<span className="inline-flex items-center gap-1.5">{c('异常线索', 'Issues to check')}<BackofficeInfoHint detail={t('admin.plugin_obs_group_note')} /></span>}
+          dataUi="plugin-problems"
+          density="compact"
+          placement="adjacent"
+        >
+          {data.totals.errorTotal > 0 && !errors.length ? (
+            <p className="px-3 py-2 text-sm text-amber-700 dark:text-amber-300">{t('admin.plugin_obs_missing_breakdown')}</p>
+          ) : null}
+          {partialErrors ? (
+            <p data-ui="plugin-problems-sample-limit" className="px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
+              {c(`仅 ${formatInteger(groupedErrorsTotal)} / ${formatInteger(data.totals.errorTotal)} 条失败上报有分组明细。`, `Group details cover ${formatInteger(groupedErrorsTotal)} of ${formatInteger(data.totals.errorTotal)} failed reports.`)}
+            </p>
+          ) : null}
+          {errors.length || siteSignals.length ? (
+            <table className="w-full" data-ui="plugin-signal-table">
+              <thead>
+                <tr className="border-t border-slate-100 dark:border-slate-800">
+                  <th scope="col" className={`${signalCell} w-[31%]`}>{c('站点 / 插件', 'Site / plugin')}</th>
+                  <th scope="col" className={`${signalCell} w-[33%]`}>{c('问题', 'Issue')}</th>
+                  <th scope="col" className={`${signalCell} sm:whitespace-nowrap tabular-nums`}>{c('失败上报', 'Failed reports')}</th>
+                  <th scope="col" className={`${signalCell} sm:whitespace-nowrap`}>{t('admin.plugin_obs_col_last_report')}</th>
+                  <th scope="col" className={signalCell}><span className="sr-only">{t('admin.plugin_obs_col_action')}</span></th>
+                </tr>
+              </thead>
+              {scopes.map(scope => (
+                <tbody key={scope.key} data-ui="plugin-error-scope" className="border-t border-slate-200 dark:border-slate-700">
+                  {scope.rows.map((summary, index) => (
+                    <tr key={summary.key} data-ui="plugin-error-group" className={index > 0 ? 'border-t border-slate-100 dark:border-slate-800' : undefined}>
+                      {index === 0 ? (
+                        <th scope="rowgroup" rowSpan={scope.rows.length} className={`${signalCell} align-top font-medium [overflow-wrap:anywhere]`}>
+                          <span className="block">{scopeSite(scope.siteId)}</span>
+                          <span className="block text-xs font-normal text-slate-500 dark:text-slate-400">{scopePlugin(scope.pluginSlug)}</span>
+                        </th>
+                      ) : null}
+                      <td className={`${signalCell} font-medium [overflow-wrap:anywhere]`} data-ui="plugin-problem-error-title">{summaryTitle(summary)}</td>
+                      <td className={`${signalCell} tabular-nums`} data-ui="plugin-error-count">{formatInteger(summary.count)}</td>
+                      <td className={`${signalCell} sm:whitespace-nowrap tabular-nums`} data-ui="plugin-error-last-seen">
+                        {summary.lastSeenAt ? <time dateTime={summary.lastSeenAt}>{formatDate(summary.lastSeenAt)}</time> : '—'}
+                      </td>
+                      <td className={signalCell}><button className={signalAction} aria-haspopup="dialog" onClick={() => setIssueSelection({ summaryKey: summary.key })}>{t('admin.plugin_obs_inspect')}</button></td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+              <tbody>
+                {siteSignals.map(({ site, ungrouped, reasons }) => (
+                  <tr key={`site:${site.siteId}`} data-ui="plugin-site-signal" className="border-t border-slate-200 dark:border-slate-700">
+                    <td className={`${signalCell} font-medium [overflow-wrap:anywhere]`}>{scopeSite(site.siteId)}</td>
+                    <td className={signalCell}>
+                      {reasons.length ? <p className="font-medium">{reasons.map(reason => healthReason(t, reason)).join(' · ')}</p> : null}
+                      {ungrouped > 0 ? <p className={reasons.length ? 'text-xs text-slate-500 dark:text-slate-400' : 'font-medium'}>{c('有失败上报未分组', 'Ungrouped failed reports')}</p> : null}
+                    </td>
+                    <td className={`${signalCell} tabular-nums`}>{ungrouped > 0 ? formatInteger(ungrouped) : '—'}</td>
+                    <td className={`${signalCell} sm:whitespace-nowrap tabular-nums`}>{site.lastSeenAt ? formatDate(site.lastSeenAt) : '—'}</td>
+                    <td className={signalCell}>{site.siteId ? <button className={signalAction} aria-haspopup="dialog" onClick={() => setInspectedSite(site.siteId)}>{t('admin.plugin_obs_view_records')}</button> : null}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : null}
         </AdminDataTableFrame>
-        <AdminDataTableFrame title={t('admin.plugin_obs_site_overview')} resultLabel={t('admin.plugin_obs_site_count', { count: formatInteger(sortedSites.length) }, '{{count}} sites')} dataUi="plugin-sites" density="compact" headerActions={<select aria-label={t('admin.plugin_obs_sort')} className="input w-auto" value={siteSort} onChange={e => setSiteSort(e.target.value as SiteSortKey)}><option value="errors">{t('admin.plugin_obs_sort_errors')}</option><option value="lastSeen">{t('admin.plugin_obs_sort_recent')}</option><option value="events">{t('admin.plugin_obs_record_count')}</option></select>}>
-          <table className="w-full"><thead><tr>{['site','clue','records','errors','last_report','action'].map(key => <th className={cellClass} key={key}>{t(`admin.plugin_obs_col_${key}`)}</th>)}</tr></thead><tbody>{sortedSites.map(site => <tr className="border-t border-slate-100 dark:border-slate-800" key={site.siteId}><td className={cellClass}>{siteName(site.siteId)}<p className="mt-1 break-all text-xs text-slate-500">{site.siteUrl}</p></td><td className={cellClass}>{site.health.reasons.length ? site.health.reasons.map(reason => healthReason(t, reason)).join(' · ') : site.errorTotal > 0 ? t('admin.plugin_obs_has_errors') : t('admin.plugin_obs_zero_errors')}</td><td className={cellClass}>{site.eventsTotal}</td><td className={cellClass}>{site.errorTotal}</td><td className={cellClass}>{site.lastSeenAt ? formatDate(site.lastSeenAt) : '—'}</td><td className={cellClass}><button className="btn btn-ghost btn-sm" aria-haspopup="dialog" onClick={() => setInspectedSite(site.siteId)}>{t('admin.plugin_obs_view_records')}</button></td></tr>)}</tbody></table>
-          {!sortedSites.length ? <p className="p-4 text-sm text-slate-500">{t('admin.plugin_obs_no_sites')}</p> : null}
-        </AdminDataTableFrame>
-        <AdminDataTableFrame dataUi="plugin-recent-activity" title={<span className="inline-flex items-center gap-1.5">{c('近期上报', 'Recent reports')}<span data-ui="plugin-recent-meta"><span data-ui="plugin-unlinked-note"><BackofficeInfoHint detail={`${c('按收到上报的时间排列，非实际运行时间', 'Ordered by report receipt, not execution time')} · ${c('时区', 'Timezone')} ${Intl.DateTimeFormat().resolvedOptions().timeZone}${data.recentActivity.some(item => !item.run) ? ` · ${c('未关联运行不代表调用失败，部分事件只是状态上报。', 'An unlinked run does not imply failure; some events only report state.')}` : ''}`} /></span></span></span>} resultLabel={`${Math.min(data.recentActivity.length, recentExpanded ? 50 : 5)} / ${data.recentActivity.length}`} density="compact" headerActions={<select aria-label={c('近期事件类别', 'Recent event category')} className="input w-auto" value={activityCategory} onChange={e => updateUrl({ activity: e.target.value === 'all' ? null : e.target.value })}><option value="all">{c('全部事件', 'All events')}</option><option value="activity">{c('任务与反馈等事件', 'Activity and feedback')}</option><option value="status">{c('连接与状态上报', 'Connection and status')}</option></select>}>
-          {data.recentActivity.length ? (
-          <div id="plugin-recent-records" className="overflow-x-auto">
-          <table className="w-full" data-ui="plugin-recent-table">
-            <thead>
-              <tr>
-                <th className={cellClass} scope="col">{c('结果', 'Result')}</th>
-                <th className={cellClass} scope="col">{c('事件', 'Event')}</th>
-                <th className={cellClass} scope="col">{c('插件', 'Plugin')}</th>
-                <th className={cellClass} scope="col">{c('站点', 'Site')}</th>
-                <th className={cellClass} scope="col">{c('收到上报', 'Report received')}</th>
-                <th className={cellClass} scope="col">{c('操作', 'Action')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.recentActivity.slice(0, recentExpanded ? 50 : 5).map((item, index) => {
-                const event = pluginEventDisplay(item.eventKind, locale);
-                return (
-              <tr data-ui="plugin-recent-record" key={`${item.eventId}-${index}`} className="border-t border-slate-100 dark:border-slate-800">
-                <td className={cellClass}>{activityStatus(item.status)}</td>
-                <td className={cellClass}>
-                  <p className="font-medium" data-ui="plugin-recent-event-title">{event.title}</p>
-                  {event.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="plugin-recent-event-kind">{event.kind}</p> : null}
-                </td>
-                <td className={cellClass}>{pluginLabel(t, item.pluginSlug)}</td>
-                <td className={cellClass}>{siteName(item.siteId)}</td>
-                <td className={cellClass}>{item.receivedAt ? formatDate(item.receivedAt) : '—'}</td>
-                <td className={cellClass}>
-                  {item.run ? <div data-ui="linked-run">
-                    <p className="flex flex-wrap items-center gap-3"><span>{c('运行状态', 'Run status')}: {activityStatus(item.run.status)}</span><Link className="text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(item.siteId || '')}&run_id=${encodeURIComponent(item.run.runId)}`}>{c('查看此运行', 'Inspect this run')}</Link></p>
-                    <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">{c('运行详情', 'Run details')}</summary>
-                    <dl className="space-y-1 py-2">
-                      <dt>{c('实际开始', 'Execution started')}</dt><dd>{formatDate(item.run.startedAt) || '—'}</dd>
-                      <dt>{c('实际完成', 'Execution finished')}</dt><dd>{formatDate(item.run.finishedAt) || '—'}</dd>
-                      <dt>{c('运行编号', 'Run ID')}</dt><dd className="break-all"><code>{item.run.runId}</code></dd>
-                      {item.run.errorCode ? <><dt>{c('错误代码', 'Error code')}</dt><dd>{item.run.errorCode}</dd></> : null}
-                    </dl></details>
-                  </div> : null}
-                </td>
-              </tr>
-                );
-              })}
-            </tbody>
-          </table>
-          </div>
-          ) : <p className="p-3 text-sm">{c('所选范围暂无近期上报。', 'No recent reports in this scope.')}</p>}
-          <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 p-3 dark:border-slate-800">
-            {data.recentActivity.length > 5 ? <button type="button" className="btn btn-ghost btn-sm" aria-expanded={recentExpanded} aria-controls="plugin-recent-records" onClick={() => setRecentExpanded(expanded => !expanded)}>{recentExpanded ? c('收起为最近 5 条', 'Show latest 5') : `${c('展开本次返回的全部记录', 'Show all returned reports')} (${data.recentActivity.length})`}</button> : null}
-            <details><summary className="cursor-pointer text-xs text-slate-500 dark:text-slate-400">{c('上报时间说明', 'About report timing')}</summary><p className="mt-2 max-w-2xl text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_receipt_time_note')}</p></details>
-          </div>
-        </AdminDataTableFrame>
-        <BackofficeDisclosure summary={c('完整留存上报记录', 'All retained reports')} onToggle={event => setHistoryOpen(event.currentTarget.open)}>{historyOpen ? <PluginHistory key={`${windowHours}:${siteIdFilter}:${pluginFilter}`} hours={windowHours} site={siteIdFilter} plugin={pluginFilter === 'all' ? '' : pluginFilter} recordScope="all" /> : null}</BackofficeDisclosure>
-        <details className="border-t border-slate-200 py-3 dark:border-slate-800"><summary className="cursor-pointer text-sm">{t('admin.plugin_obs_trend')}</summary><p className="my-3 text-xs text-slate-500">{t('admin.plugin_obs_count_note')} {t('admin.plugin_obs_receipt_time_note')} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>{data.timeline.length ? <AnalyticsLineChart data={timelineData} height={240} primarySeriesName={t('admin.plugin_obs_record_count')} secondarySeriesName={t('admin.plugin_obs_error_records')} /> : <p>{t('admin.plugin_obs_no_trend')}</p>}</details>
-      </> : null}
-      <AdminInspectorDrawer open={Boolean(selectedIssue || siteDetails)} title={selectedIssue ? errorLabel(locale, selectedIssue.errorCode) : siteName(inspectedSite)} titleId="plugin-problem-title" closeLabel={closeLabel} onClose={() => {setIssueKey(null);setInspectedSite(null);}}>
+      ) : null}
+      {data ? <div className="flex flex-wrap gap-x-5 gap-y-1 px-1 text-sm">
+        {sortedSites.length ? (
+          <details className="py-1 open:w-full">
+            <summary className="cursor-pointer text-slate-600 dark:text-slate-300">{c('全部上报站点', 'All reporting sites')}</summary>
+            <AdminDataTableFrame title={t('admin.plugin_obs_site_overview')} resultLabel={t('admin.plugin_obs_site_count', { count: formatInteger(sortedSites.length) }, '{{count}} sites')} dataUi="plugin-sites" density="compact" headerActions={<select aria-label={t('admin.plugin_obs_sort')} className="input w-auto" value={siteSort} onChange={e => setSiteSort(e.target.value as SiteSortKey)}><option value="errors">{t('admin.plugin_obs_sort_errors')}</option><option value="lastSeen">{t('admin.plugin_obs_sort_recent')}</option><option value="events">{t('admin.plugin_obs_record_count')}</option></select>}>
+              <table className="w-full"><thead><tr>{['site','clue','records','errors','last_report','action'].map(key => <th scope="col" className={signalCell} key={key}>{t(`admin.plugin_obs_col_${key}`)}</th>)}</tr></thead><tbody>{sortedSites.map(site => <tr className="border-t border-slate-100 dark:border-slate-800" key={site.siteId}><td className={`${signalCell} [overflow-wrap:anywhere]`}>{siteName(site.siteId)}</td><td className={signalCell}>{site.health.reasons.length ? site.health.reasons.map(reason => healthReason(t, reason)).join(' · ') : site.errorTotal > 0 ? t('admin.plugin_obs_has_errors') : t('admin.plugin_obs_zero_errors')}</td><td className={signalCell}>{site.eventsTotal}</td><td className={signalCell}>{site.errorTotal}</td><td className={signalCell}>{site.lastSeenAt ? formatDate(site.lastSeenAt) : '—'}</td><td className={signalCell}>{site.siteId ? <button className={signalAction} aria-haspopup="dialog" onClick={() => setInspectedSite(site.siteId)}>{t('admin.plugin_obs_view_records')}</button> : null}</td></tr>)}</tbody></table>
+            </AdminDataTableFrame>
+          </details>
+        ) : null}
+        <details data-ui="plugin-recent-sample" open={recentSampleOpen} onToggle={event => setRecentSampleOpen(event.currentTarget.open)} className="py-1 open:w-full">
+          <summary className="cursor-pointer text-slate-600 dark:text-slate-300">{c('近期上报样本与关联运行', 'Recent report sample and linked runs')}</summary>
+          <AdminDataTableFrame dataUi="plugin-recent-activity" title={<span className="inline-flex items-center gap-1.5">{c('近期上报', 'Recent reports')}<span data-ui="plugin-recent-meta"><span data-ui="plugin-unlinked-note"><BackofficeInfoHint detail={`${c('按收到上报的时间排列，非实际运行时间', 'Ordered by report receipt, not execution time')} · ${c('时区', 'Timezone')} ${Intl.DateTimeFormat().resolvedOptions().timeZone}${data.recentActivity.some(item => !item.run) ? ` · ${c('未关联运行不代表调用失败，部分事件只是状态上报。', 'An unlinked run does not imply failure; some events only report state.')}` : ''}`} /></span></span></span>} resultLabel={`${Math.min(data.recentActivity.length, recentExpanded ? 50 : 5)} / ${data.recentActivity.length}`} density="compact" headerActions={<select aria-label={c('近期事件类别', 'Recent event category')} className="input w-auto" value={activityCategory} onChange={e => updateUrl({ activity: e.target.value === 'all' ? null : e.target.value })}><option value="all">{c('全部事件', 'All events')}</option><option value="activity">{c('任务与反馈等事件', 'Activity and feedback')}</option><option value="status">{c('连接与状态上报', 'Connection and status')}</option></select>}>
+            {data.recentActivity.length ? (
+            <div id="plugin-recent-records" className="overflow-x-auto">
+            <table className="w-full" data-ui="plugin-recent-table">
+              <thead>
+                <tr>
+                  <th className={cellClass} scope="col">{c('结果', 'Result')}</th>
+                  <th className={cellClass} scope="col">{c('事件', 'Event')}</th>
+                  <th className={cellClass} scope="col">{c('插件', 'Plugin')}</th>
+                  <th className={cellClass} scope="col">{c('站点', 'Site')}</th>
+                  <th className={cellClass} scope="col">{c('收到上报', 'Report received')}</th>
+                  <th className={cellClass} scope="col">{c('操作', 'Action')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.recentActivity.slice(0, recentExpanded ? 50 : 5).map((item, index) => {
+                  const event = pluginEventDisplay(item.eventKind, locale);
+                  return (
+                <tr data-ui="plugin-recent-record" key={`${item.eventId}-${index}`} className="border-t border-slate-100 dark:border-slate-800">
+                  <td className={cellClass}>{activityStatus(item.status)}</td>
+                  <td className={cellClass}>
+                    <p className="font-medium" data-ui="plugin-recent-event-title">{event.title}</p>
+                    {event.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="plugin-recent-event-kind">{event.kind}</p> : null}
+                  </td>
+                  <td className={cellClass}>{pluginLabel(t, item.pluginSlug)}</td>
+                  <td className={cellClass}>{siteName(item.siteId)}</td>
+                  <td className={cellClass}>{item.receivedAt ? formatDate(item.receivedAt) : '—'}</td>
+                  <td className={cellClass}>
+                    {item.run ? <div data-ui="linked-run">
+                      <p className="flex flex-wrap items-center gap-3"><span>{c('运行状态', 'Run status')}: {activityStatus(item.run.status)}</span><Link className="text-blue-700 underline dark:text-blue-300" href={`/admin/troubleshooting?window=${windowHours}&site=${encodeURIComponent(item.siteId || '')}&run_id=${encodeURIComponent(item.run.runId)}`}>{c('查看此运行', 'Inspect this run')}</Link></p>
+                      <details className="mt-1 text-xs text-slate-500"><summary className="cursor-pointer">{c('运行详情', 'Run details')}</summary>
+                      <dl className="space-y-1 py-2">
+                        <dt>{c('实际开始', 'Execution started')}</dt><dd>{formatDate(item.run.startedAt) || '—'}</dd>
+                        <dt>{c('实际完成', 'Execution finished')}</dt><dd>{formatDate(item.run.finishedAt) || '—'}</dd>
+                        <dt>{c('运行编号', 'Run ID')}</dt><dd className="break-all"><code>{item.run.runId}</code></dd>
+                        {item.run.errorCode ? <><dt>{c('错误代码', 'Error code')}</dt><dd>{item.run.errorCode}</dd></> : null}
+                      </dl></details>
+                    </div> : null}
+                  </td>
+                </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+            </div>
+            ) : <p className="p-3 text-sm">{c('所选范围暂无近期上报。', 'No recent reports in this scope.')}</p>}
+            <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 p-3 dark:border-slate-800">
+              {data.recentActivity.length > 5 ? <button type="button" className="btn btn-ghost btn-sm" aria-expanded={recentExpanded} aria-controls="plugin-recent-records" onClick={() => setRecentExpanded(expanded => !expanded)}>{recentExpanded ? c('收起为最近 5 条', 'Show latest 5') : `${c('展开本次返回的全部记录', 'Show all returned reports')} (${data.recentActivity.length})`}</button> : null}
+              <details><summary className="cursor-pointer text-xs text-slate-500 dark:text-slate-400">{c('上报时间说明', 'About report timing')}</summary><p className="mt-2 max-w-2xl text-xs text-slate-500 dark:text-slate-400">{t('admin.plugin_obs_receipt_time_note')}</p></details>
+            </div>
+          </AdminDataTableFrame>
+        </details>
+        <details className="py-1 open:w-full"><summary className="cursor-pointer text-slate-600 dark:text-slate-300">{t('admin.plugin_obs_trend')}</summary><p className="my-3 text-xs text-slate-500">{t('admin.plugin_obs_count_note')} {t('admin.plugin_obs_receipt_time_note')} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p>{data.timeline.length ? <AnalyticsLineChart data={timelineData} height={240} primarySeriesName={t('admin.plugin_obs_record_count')} secondarySeriesName={t('admin.plugin_obs_error_records')} /> : <p>{t('admin.plugin_obs_no_trend')}</p>}</details>
+      </div> : null}
+      <AdminInspectorDrawer open={Boolean(selectedSummary || siteDetails)} title={selectedSummary ? summaryTitle(selectedSummary) : siteName(inspectedSite)} titleId="plugin-problem-title" closeLabel={closeLabel} onClose={() => {setIssueSelection(null);setInspectedSite(null);}}>
         <div className="space-y-5 text-sm">
-          {selectedIssue ? <><p>{siteName(selectedIssue.siteId)} · {eventLabel(locale, selectedIssue.eventKind)} · {selectedIssue.count} {t('admin.plugin_obs_occurrences')}</p><h3 className="font-semibold">{t('admin.plugin_obs_known')}</h3><p>{t('admin.plugin_obs_unknown_cause')}</p><h3 className="font-semibold">{t('admin.plugin_obs_next')}</h3><ol className="list-decimal space-y-2 pl-5"><li>{t('admin.plugin_obs_step_records')}</li><li>{t('admin.plugin_obs_step_logs')}</li></ol><button className="btn btn-ghost btn-sm" onClick={() => void copyEvidence()}>{t('admin.plugin_obs_copy')}</button></> : null}
-          {siteDetails ? <p>{t('admin.plugin_obs_site_summary', {records: String(siteDetails.eventsTotal), errors: String(siteDetails.errorTotal)})}</p> : null}
+          {selectedSummary && selectedScope ? (
+            <div className="space-y-2">
+              <p>{scopeSite(selectedScope.siteId)} · {scopePlugin(selectedScope.pluginSlug)}</p>
+              {selectedSummary.items.length > 1 ? (
+                <label className="block space-y-1">
+                  <span>{c('选择原始分组', 'Original error group')}</span>
+                  <select className="input w-full" value={selectedIssue ? errorKey(selectedIssue) : ''} onChange={event => setIssueSelection({ summaryKey: selectedSummary.key, memberKey: event.target.value })}>
+                    <option value="">{c('选择后查看该组记录', 'Choose a group to view its records')}</option>
+                    {selectedSummary.items.map((item, index) => (
+                      <option key={errorKey(item)} value={errorKey(item)}>
+                        {`${index + 1}. ${eventLabel(locale, item.eventKind)} · ${c(`${formatInteger(item.count)} 条失败上报`, `${formatInteger(item.count)} failed reports`)}`}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </div>
+          ) : null}
+          {selectedIssue ? <>{selectedSummary?.items.length === 1 ? <p>{eventLabel(locale, selectedIssue.eventKind)} · {c(`${formatInteger(selectedIssue.count)} 条失败上报`, `${formatInteger(selectedIssue.count)} failed reports`)}</p> : null}<h3 className="font-semibold">{t('admin.plugin_obs_known')}</h3><p>{t('admin.plugin_obs_unknown_cause')}</p><h3 className="font-semibold">{t('admin.plugin_obs_next')}</h3><ol className="list-decimal space-y-2 pl-5"><li>{t('admin.plugin_obs_step_records')}</li><li>{t('admin.plugin_obs_step_logs')}</li></ol><button className="btn btn-ghost btn-sm" onClick={() => void copyEvidence()}>{t('admin.plugin_obs_copy')}</button></> : null}
+          {siteDetails ? <div className="space-y-1">
+            <p>{t('admin.plugin_obs_site_summary', {records: String(siteDetails.eventsTotal), errors: String(siteDetails.errorTotal)})}</p>
+            {siteDetails.health.reasons.length ? <p>{siteDetails.health.reasons.map(reason => healthReason(t, reason)).join(' · ')}</p> : null}
+            {siteDetails.siteUrl ? <p className="break-all text-xs text-slate-500 dark:text-slate-400">{siteDetails.siteUrl}</p> : null}
+          </div> : null}
           {selectedIssue ? <PluginHistory key={errorKey(selectedIssue)} hours={windowHours} site={selectedIssue.siteId || ''} recordScope="all" problem={{ plugin: selectedIssue.pluginSlug, event: selectedIssue.eventKind, error: selectedIssue.errorCode, unassignedSite: !selectedIssue.siteId }} /> : siteDetails ? <PluginHistory key={siteDetails.siteId} hours={windowHours} site={siteDetails.siteId} recordScope="all" /> : null}
           {selectedIssue ? <details><summary className="cursor-pointer">{t('admin.plugin_obs_raw')}</summary><dl className="space-y-2 break-all py-3"><dt>{t('admin.plugin_obs_error_id')}</dt><dd><code>{selectedIssue.errorCode}</code></dd><dt>{t('admin.plugin_obs_event_id')}</dt><dd><code>{selectedIssue.eventKind}</code></dd><dt>{t('admin.plugin_obs_plugin_id')}</dt><dd><code>{selectedIssue.pluginSlug}</code></dd><dt>{t('admin.plugin_obs_site_id')}</dt><dd><code>{selectedIssue.siteId || '—'}</code></dd></dl></details> : null}
           {siteDetails ? <><button className="btn btn-secondary btn-sm" onClick={() => {updateUrl({site: siteDetails.siteId, focus: null});setInspectedSite(null);}}>{t('admin.plugin_obs_filter_site')}</button><details><summary className="cursor-pointer">{t('admin.plugin_obs_statistics')}</summary><p className="py-3">{t('admin.plugin_obs_record_stats', {rate: formatSuccessRate(siteDetails.successRate), seconds: (siteDetails.avgLatencyMs / 1000).toFixed(1)})}</p><p>{t('admin.plugin_obs_count_note')} {t('admin.plugin_obs_receipt_time_note')} ({Intl.DateTimeFormat().resolvedOptions().timeZone})</p><code className="break-all">{siteDetails.siteId}</code></details></> : null}

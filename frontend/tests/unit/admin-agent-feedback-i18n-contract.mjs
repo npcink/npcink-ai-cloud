@@ -22,7 +22,8 @@ const agentFeedbackKeys = Array.from(
   .sort();
 
 assert.ok(
-  agentFeedbackKeys.length > 50,
+  agentFeedbackKeys.includes('admin.agent_feedback.compact_signal') &&
+    agentFeedbackKeys.includes('admin.agent_feedback.compact_ai_prompt'),
   'Agent Feedback page must route visible copy through agent_feedback i18n keys'
 );
 
@@ -47,7 +48,7 @@ assert.match(
 
 assert.match(
   i18nSource,
-  /'admin\.agent_feedback\.boundary_desc': '此页面只汇总元数据反馈/,
+  /'admin\.agent_feedback\.desc': '来自本地运营反馈的只读质量信号/,
   'Agent Feedback boundary copy must be localized'
 );
 

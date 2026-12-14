@@ -15,9 +15,13 @@ from app.core.db import dispose_engine, get_session
 from app.core.models import (
     ADMIN_API_TOKEN_SCOPE_READ_ONLY,
     ADMIN_API_TOKEN_STATUS_ACTIVE,
+    ADMIN_API_TOKEN_STATUS_REVOKED,
     AdminApiToken,
     ServiceAuditEvent,
+    Site,
+    UsageMeterEvent,
 )
+from app.domain.agent_feedback.contracts import AGENT_FEEDBACK_EVENT_KIND
 from app.setup.security import sha256_text
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import TEST_ADMIN_SESSION_SECRET, build_internal_headers
@@ -82,6 +86,45 @@ def _audit_rows(
         )
 
 
+def test_listing_prioritizes_older_active_tokens_before_bounded_history(tmp_path: Path) -> None:
+    database_url, client = _build_admin_client(tmp_path)
+    try:
+        issued = _issue_token(client)
+        now = datetime.now(UTC)
+        with get_session(database_url) as session:
+            record = session.get(AdminApiToken, issued["token_id"])
+            assert record is not None
+            record.created_at = now - timedelta(days=1)
+            session.add_all(
+                AdminApiToken(
+                    token_id=f"admintok_history_{index}",
+                    token_hash=f"{index:064x}",
+                    status=ADMIN_API_TOKEN_STATUS_REVOKED
+                    if index
+                    else ADMIN_API_TOKEN_STATUS_ACTIVE,
+                    created_by=ADMIN_PRINCIPAL,
+                    created_at=now,
+                    expires_at=now + timedelta(days=1) if index else now - timedelta(seconds=1),
+                )
+                for index in range(201)
+            )
+            session.commit()
+
+        response = client.get(
+            "/internal/service/admin/cli-tokens", headers=build_internal_headers()
+        )
+        assert response.status_code == 200
+        tokens = response.json()["data"]["tokens"]
+        assert len(tokens) == 200
+        assert tokens[0]["token_id"] == issued["token_id"]
+        assert tokens[0]["status"] == "active"
+        assert any(token["status"] == "expired" for token in tokens[1:])
+        assert all(token["status"] in {"revoked", "expired"} for token in tokens[1:])
+    finally:
+        client.close()
+        dispose_engine(database_url)
+
+
 def test_issue_returns_plaintext_once_and_stores_only_hash(tmp_path: Path) -> None:
     database_url, client = _build_admin_client(tmp_path)
     try:
@@ -137,7 +180,7 @@ def test_readonly_token_can_call_whitelisted_get_and_is_audited(tmp_path: Path) 
         dispose_engine(database_url)
 
 
-def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path) -> None:
+def test_readonly_token_allowlist_is_operational_metadata_only(tmp_path: Path) -> None:
     database_url, client = _build_admin_client(tmp_path)
     try:
         headers = _cli_headers(str(_issue_token(client)["token"]))
@@ -145,6 +188,7 @@ def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path)
             "/admin/overview",
             "/admin/runtime-telemetry",
             "/admin/runtime-telemetry/runs",
+            "/admin/agent-feedback",
             "/audit-events",
             "/audit-events/summary",
         ):
@@ -157,6 +201,8 @@ def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path)
             "/admin/accounts/acc_1/payment-orders",
             "/admin/support-requests/req_1/attachments/attachment_1",
             "/admin/provider-connections",
+            "/admin/agent-workflow-metadata",
+            "/admin/editor-assist-quality",
             "/advisor/ops-summary",
             "/advisor/ops-summary-preview",
         ):
@@ -175,6 +221,72 @@ def test_readonly_token_first_slice_is_operational_metadata_only(tmp_path: Path)
             headers=build_internal_headers(),
         )
         assert legacy.status_code == 200, legacy.text
+    finally:
+        dispose_engine(database_url)
+
+
+def test_readonly_token_reads_only_bounded_feedback_summary(tmp_path: Path) -> None:
+    database_url, client = _build_admin_client(tmp_path)
+    path = "/internal/service/admin/agent-feedback"
+    note = "private note not part of the feedback summary"
+    try:
+        token = str(_issue_token(client)["token"])
+        client.cookies.clear()
+        headers = _cli_headers(token)
+        recent = datetime.now(UTC) - timedelta(minutes=5)
+        with get_session(database_url) as session:
+            session.add_all([Site(site_id=site, name=site) for site in ("site_alpha", "site_beta")])
+            session.flush()
+            for site, age, outcome in (
+                ("site_alpha", 0, "accepted"),
+                ("site_alpha", 2, "rejected"),
+                ("site_beta", 0, "rejected"),
+            ):
+                session.add(
+                    UsageMeterEvent(
+                        site_id=site,
+                        event_kind=AGENT_FEEDBACK_EVENT_KIND,
+                        meter_key="agent_feedback.editor",
+                        dedupe_key=f"cli-feedback-{site}-{age}",
+                        created_at=recent - timedelta(hours=age),
+                        payload_json={"local_outcome": outcome, "operator_note": note},
+                    )
+                )
+            session.commit()
+
+        params = {"site_id": " site_alpha ", "window_hours": 1}
+        response = client.get(path, params=params, headers=headers)
+        assert response.status_code == 200, response.text
+        data = response.json()["data"]
+        assert (data["scope"], data["site_id"], data["window_hours"]) == ("site", "site_alpha", 1)
+        assert data["events_total"] == 1
+        assert data["quality_outcomes"] == {"accepted": 1}
+        assert data["read_only"] is True
+        assert data["boundary"]["production_mutation"] is False
+        assert note not in response.text
+
+        default = client.get(path, headers=headers)
+        assert default.status_code == 200
+        assert default.json()["data"]["window_hours"] == 24
+        assert default.json()["data"]["events_total"] == 3
+        maximum = client.get(path, params={"window_hours": 168}, headers=headers)
+        assert maximum.status_code == 200
+        assert maximum.json()["data"]["window_hours"] == 168
+        for invalid_window in (0, 169):
+            invalid = client.get(path, params={"window_hours": invalid_window}, headers=headers)
+            assert invalid.status_code == 422
+
+        for extra in ({"include_payload": "true"}, {"dimension": "outcomes"}):
+            forbidden = client.get(path, params={**params, **extra}, headers=headers)
+            assert forbidden.status_code == 403
+            assert forbidden.json()["error_code"] == "auth.admin_cli_token_feedback_query_forbidden"
+            assert forbidden.json()["data"] == {}
+        assert client.get(path, params=params).status_code == 401
+        assert client.post(path, headers=headers).status_code == 405
+        assert client.get("/v1/agent-feedback/summary", headers=headers).status_code == 401
+
+        with get_session(database_url) as session:
+            assert len(session.scalars(select(UsageMeterEvent)).all()) == 3
     finally:
         dispose_engine(database_url)
 
@@ -244,11 +356,9 @@ def test_readonly_token_cannot_call_confirm_endpoints_or_unknown_reads(
         for path in (
             "/internal/service/admin/accounts/creation-operations/op_1"
             "?primary_email=operator%40example.com",
-            "/internal/service/admin/plans/plan_1/parameter-operations/op_1"
-            "?source_revision=rev_1",
+            "/internal/service/admin/plans/plan_1/parameter-operations/op_1?source_revision=rev_1",
             "/internal/service/admin/sites/site_1/operations/op_1?action=activate",
-            "/internal/service/admin/credit-packs/operations/op_1"
-            "?expected_revision=rev_1",
+            "/internal/service/admin/credit-packs/operations/op_1?expected_revision=rev_1",
             "/internal/service/admin/accounts/acc_1/credit-ledger/adjustments/op_1",
         ):
             response = client.get(path, headers=_cli_headers(token))

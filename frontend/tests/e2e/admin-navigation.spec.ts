@@ -1,4 +1,6 @@
+import { createHash } from 'node:crypto';
 import { test, expect, type Page } from '@playwright/test';
+import installer from '../../src/features/admin/cli-tokens/macos-installer.json' with { type: 'json' };
 import { installRouteAcceptanceMocks } from './helpers/admin-route-fixtures';
 import { buildAdminApiEnvelope, installAdminMocks } from './helpers/admin-operator-fixture';
 
@@ -27,6 +29,169 @@ async function expectParent(page: Page, href: string) {
   await expect(active).toHaveAttribute('href', href);
   await expect(page.locator('[data-ui="admin-route-breadcrumb"]')).toHaveCount(0);
 }
+
+test('CLI tokens are directly reachable from the Configuration sidebar', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  await installRouteAcceptanceMocks(page, '/admin/cli-tokens');
+  await page.goto('/admin/service-settings');
+  const link = page.locator('[data-ui="admin-primary-nav"]')
+    .getByRole('link', { name: /^(CLI 令牌|CLI tokens)$/i });
+  await expect(link).toBeVisible();
+  await expect(page.locator('[data-admin-secondary-navigation] a[href="/admin/cli-tokens"]')).toHaveCount(0);
+  for (const width of [1440, 1056]) {
+    await page.setViewportSize({ width, height: 1050 });
+    await link.click();
+    await expect(page).toHaveURL(/\/admin\/cli-tokens$/);
+    await expectParent(page, '/admin/cli-tokens');
+    await expect(page.getByRole('heading', { name: /^(CLI 令牌|CLI tokens)$/i, level: 1 })).toBeVisible();
+    await expect(page.getByRole('button', { name: /签发令牌|Issue token/i })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`cli-tokens-sidebar-${width}.png`), animations: 'disabled' });
+    await page.getByRole('button', { name: /打开快速跳转|Open quick switcher/i }).click();
+    await expect(page.getByRole('dialog').locator('a[href="/admin/cli-tokens"]')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await page.goBack();
+    await expectParent(page, '/admin/service-settings');
+  }
+});
+
+test('CLI tokens guide setup and upgrades and hide inactive history until requested', async ({ page }, testInfo) => {
+  await installAdminMocks(page);
+  await page.addInitScript(() => {
+    const attempts = { token: 0, setup: 0 };
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (value: string) => {
+        const kind = value === 'fixture-only-plaintext' ? 'token' : 'setup';
+        if (++attempts[kind] === 1) throw new Error('test clipboard denial');
+        sessionStorage.setItem(`test-clipboard-${kind}`, value);
+      } },
+    });
+  });
+  const row = {
+    token_id: 'admintok_existing', label: 'Mac read-only', status: 'active', scope: 'read_only',
+    created_at: '2026-12-01T10:00:00Z', expires_at: '2026-12-31T10:00:00Z', created_by: 'platform:fixture',
+    last_used_at: null, last_used_ip: null, revoked_at: null, revoked_by: null,
+  };
+  const issued = { ...row, token_id: 'admintok_new', label: 'New Mac CLI' };
+  let tokens = [row, { ...row, token_id: 'admintok_old', label: 'Old revoked Mac', status: 'revoked' },
+    { ...row, token_id: 'admintok_expired', label: 'Expired Mac', status: 'expired' }];
+  let failList = false;
+  await page.route('**/api/admin/cli-tokens', async (route) => {
+    if (route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ label: issued.label });
+      tokens = [issued, ...tokens];
+      await route.fulfill({ status: 201, json: buildAdminApiEnvelope({ ...issued, token: 'fixture-only-plaintext' }) });
+    } else if (failList) {
+      await route.fulfill({ status: 503, body: 'fixture unavailable' });
+    } else {
+      await route.fulfill({ json: buildAdminApiEnvelope({ tokens }) });
+    }
+  });
+  await page.route('**/api/admin/cli-tokens/admintok_existing/revoke', async (route) => {
+    expect(route.request().method()).toBe('POST');
+    tokens = tokens.map((token) => token.token_id === row.token_id ? { ...token, status: 'revoked' } : token);
+    failList = true;
+    await route.fulfill({ json: buildAdminApiEnvelope({ token_id: row.token_id, status: 'revoked' }) });
+  });
+
+  await page.goto('/admin/cli-tokens');
+  const setup = page.locator('[data-ui="admin-cli-agent-setup"]');
+  const copySetup = setup.getByRole('button', { name: /^(Copy for local AI|复制给本地 AI)$/i });
+  await expect(copySetup).toBeEnabled();
+  await expect(setup.getByText(/Enter the token only in Terminal|只在 Mac 终端输入令牌/i)).toBeVisible();
+  const active = page.locator('[data-ui="admin-cli-active-tokens"]');
+  const history = page.locator('[data-ui="admin-cli-token-history"]');
+  await expect(active.getByRole('row')).toHaveCount(2);
+  await expect(history.getByText('Old revoked Mac')).toBeHidden();
+  await expect(active.getByText(row.token_id)).toBeHidden();
+  await active.locator('summary').click();
+  await expect(active.getByText(row.token_id)).toBeVisible();
+  await active.locator('summary').click();
+  for (const width of [1440, 1056]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.reload();
+    await expect(active.getByRole('heading')).toHaveText(/^(Active tokens \(1\)|有效令牌（1）)$/i);
+    await expect(history.locator(':scope > summary')).toHaveText(/\(2\)|（2）/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`cli-tokens-active-${width}.png`), animations: 'disabled' });
+  }
+  const installGuide = page.locator('[data-ui="admin-cli-install-guide"]');
+  const installCommand = installGuide.locator('pre').filter({ hasText: installer.sha256 });
+  await expect(installGuide.locator('summary')).toBeVisible();
+  await expect(installCommand).toBeHidden();
+  await installGuide.locator('summary').focus();
+  await page.keyboard.press('Enter');
+  await expect(installCommand).toBeVisible();
+  await expect(installGuide.locator('pre').filter({ hasText: /npcink" login --base-url/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('cli-tokens-install-guide-1056.png'), animations: 'disabled' });
+  await installGuide.locator('summary').click();
+  await expect(installCommand).toBeHidden();
+  await history.locator(':scope > summary').click();
+  await expect(history.getByText('Old revoked Mac')).toBeVisible();
+  await expect(history.getByText('Expired Mac')).toBeVisible();
+  await expect(history.getByRole('button', { name: /^(Revoke|吊销)$/i })).toHaveCount(0);
+  await history.locator(':scope > summary').click();
+
+  const issue = page.getByRole('button', { name: /^(Issue token|签发令牌)$/i });
+  await issue.click();
+  const issueDialog = page.getByRole('dialog');
+  await issueDialog.getByRole('textbox').fill(issued.label);
+  await issueDialog.getByRole('button', { name: /^(Issue token|签发令牌)$/i }).click();
+  await expect(issueDialog).toBeHidden();
+  const plaintext = page.locator('[data-ui="admin-cli-token-plaintext"]');
+  await expect(plaintext.getByText('fixture-only-plaintext')).toBeVisible();
+  await expect(issue).toBeDisabled();
+  await copySetup.click();
+  const promptFallback = setup.getByRole('textbox');
+  await expect(promptFallback).toBeVisible();
+  await expect(promptFallback).not.toHaveValue(/fixture-only-plaintext/);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await copySetup.click();
+  await expect(promptFallback).toBeHidden();
+  await expect(setup.getByRole('status')).toHaveText(/No token was included|不含令牌/i);
+  const prompt = await page.evaluate(() => sessionStorage.getItem('test-clipboard-setup'));
+  expect(prompt).toContain(`${new URL(page.url()).origin}${installer.path}`);
+  expect(prompt).toContain(installer.sha256);
+  expect(prompt).toContain('if supports_diagnostics "$managed"; then');
+  expect(prompt).toContain('path_cli=$(type -P npcink) && supports_diagnostics "$path_cli"');
+  expect(prompt).toContain('diagnostics runs --help');
+  expect(prompt).toContain('diagnostics feedback --help');
+  expect(prompt).toContain('diagnostics runtime --recent-minutes 1440');
+  expect(prompt).toContain(`diagnostics runs --issue-code 'ISSUE_CODE' --recent-minutes 1440 --base-url '${new URL(page.url()).origin}'`);
+  expect(prompt).not.toContain('fixture-only-plaintext');
+  expect(prompt).not.toContain('admintok_new');
+  await plaintext.getByRole('button', { name: /^(Copy|复制)$/i }).click();
+  await expect(plaintext.getByRole('alert')).toBeVisible();
+  await plaintext.getByRole('button', { name: /^(Copy|复制)$/i }).click();
+  await expect(plaintext.getByRole('button', { name: /^(Copied|已复制)$/i })).toBeVisible();
+  await plaintext.getByRole('button', { name: /^(Close|关闭)$/i }).click();
+  await expect(plaintext).toHaveCount(0);
+
+  await active.getByRole('row', { name: /Mac read-only/ }).getByRole('button', { name: /^(Revoke|吊销)$/i }).click();
+  const confirmation = page.getByRole('dialog');
+  await expect(confirmation.getByText(row.token_id)).toBeVisible();
+  await expect(confirmation.getByText(/Mac read-only/)).toBeVisible();
+  await confirmation.getByRole('button', { name: /^(Revoke|吊销)$/i }).click();
+  await expect(active.getByRole('alert')).toBeVisible();
+  await expect(active.getByRole('table')).toHaveCount(0);
+  failList = false;
+  await active.getByRole('button', { name: /Retry|重试/i }).click();
+  await expect(active.getByText(issued.label)).toBeVisible();
+  await expect(active.getByText(row.label)).toHaveCount(0);
+  await expect(history.getByText(row.label)).toBeHidden();
+  await history.locator(':scope > summary').click();
+  await expect(history.getByText(row.label)).toBeVisible();
+});
+
+test('CLI tokens ship the advertised installer without an Admin session', async ({ request }) => {
+  const download = await request.get(installer.path, { maxRedirects: 0 });
+  expect(download.status()).toBe(200);
+  expect(download.headers()['content-disposition']).toContain('attachment;');
+  expect(createHash('sha256').update(await download.body()).digest('hex')).toBe(installer.sha256);
+  const unknown = await request.get('/downloads/npcink/unknown.sh', { maxRedirects: 0 });
+  expect(unknown.status()).toBe(404);
+});
 
 test('all observation pages expose one shared family with the correct parent', async ({ page }, testInfo) => {
   await navigationMocks(page);
@@ -214,16 +379,18 @@ test('paused advisor stays readable on narrow screens without any advisor calls'
   expect(requests).toEqual([]);
 });
 
-test('diagnostic tool footer uses destination capabilities for every direct entrance', async ({ page }) => {
+test('diagnostics returns to runtime observation without dropping the supported scope', async ({ page }) => {
   await navigationMocks(page);
-  await page.goto('/admin/troubleshooting?window=2160&site=site_mvp');
-  const footer = page.locator('[data-ui="runtime-evidence-lane-list"]');
+  await page.goto('/admin/troubleshooting?window=2160&site=site_mvp&function=text');
+  const observation = page.getByRole('main').getByRole('link', { name: /^(Runtime observation|运行观测)$/ });
+  await expect(observation).toHaveAttribute('href', '/admin/usage-statistics?window=2160&from=troubleshooting&group=sites&site=site_mvp&function=text');
+  await observation.click();
+  await expect(page).toHaveURL(/\/admin\/usage-statistics\?window=2160.*site=site_mvp&function=text/);
+  const nav = page.locator('[data-ui="admin-observability-tabs"]');
   for (const route of ['/admin/plugin-observability', '/admin/media-observability', '/admin/vector-observability']) {
-    await expect(footer.locator(`a[href^="${route}"]`)).toHaveAttribute('href', `${route}?window=720&site=site_mvp`);
-    await expect(footer.locator(`a[href^="${route}"]`)).toHaveAttribute('title', /近 30 天|last 30 days/);
+    await expect(nav.locator(`a[href^="${route}"]`)).toHaveAttribute('href', `${route}?window=720&site=site_mvp`);
   }
-  await expect(footer.locator('a[href^="/admin/agent-feedback"]')).toHaveAttribute('href', '/admin/agent-feedback?window=168&site=site_mvp');
-  await expect(page.locator('[data-ui="runtime-quality-link"]')).toHaveAttribute('href', '/admin/usage-statistics?view=quality&window=720&site=site_mvp');
+  await expect(nav.locator('a[href*="view=quality"]')).toHaveAttribute('href', '/admin/usage-statistics?view=quality&window=720&site=site_mvp');
 });
 
 

@@ -9,8 +9,8 @@ export const PLUGIN_ERROR_FALLBACK: PluginErrorLabel = {
  * Human-readable labels for plugin observability error codes.
  * Shared by the problems table, inspector title, and attention copy so those
  * surfaces do not fall back to a raw or dotted code as the primary title.
- * Unknown codes use PLUGIN_ERROR_FALLBACK; callers should keep the raw code
- * as secondary meta. Lookup is case-insensitive.
+ * Unknown codes use PLUGIN_ERROR_FALLBACK. Keep raw codes in evidence views.
+ * Lookup is case-insensitive.
  */
 export const PLUGIN_ERROR_LABELS: Record<string, PluginErrorLabel> = {
   runtimecanceled: { zh: '运行被取消', en: 'Run cancelled' },
@@ -18,6 +18,9 @@ export const PLUGIN_ERROR_LABELS: Record<string, PluginErrorLabel> = {
   timeout: { zh: '请求超时', en: 'Request timed out' },
   'abilities.callback_timeout': { zh: '能力回调超时', en: 'Ability callback timed out' },
   'abilities.callback_error': { zh: '能力回调出错', en: 'Ability callback error' },
+  npcink_openclaw_adapter_core_read_authorization_required: { zh: '读取需授权', en: 'Read authorization required' },
+  npcink_governance_core_proposal_not_approved: { zh: '提案尚未批准', en: 'Proposal not yet approved' },
+  rest_invalid_param: { zh: '请求参数无效', en: 'Invalid request parameters' },
   magick_ai_core_proposal_not_approved: { zh: '提案尚未批准', en: 'Proposal not yet approved' },
   magick_ai_core_proposal_items_blocked: { zh: '提案项被阻止', en: 'Proposal items blocked' },
   magick_ai_core_commit_preflight_already_issued: { zh: '提交预检已发出', en: 'Commit preflight already issued' },

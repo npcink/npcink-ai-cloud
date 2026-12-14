@@ -97,7 +97,8 @@ test('administrator investigates errors and sites, preserves filters and manages
   await expect(drawer).toContainText('provider_timeout');
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('[data-ui="plugin-problems"]').getByRole('button')).toBeFocused();
+  await expect(page.locator('[data-ui="plugin-error-group"]').getByRole('button', {name: /Inspect|排查/})).toBeFocused();
+  await page.getByText(/All reporting sites|全部上报站点/, {exact:true}).click();
   await page.locator('[data-ui="plugin-sites"]').getByRole('button', {name: /View.*records|查看.*记录/}).click();
   await expect(drawer).toContainText(/24 reported records|24 条上报记录/);
   await page.keyboard.press('Escape');
@@ -144,7 +145,7 @@ test('plugin workspace is mobile safe and errors stay inspectable', async ({page
   await page.goto('/admin/plugin-observability');
   await expect(page.locator('[data-ui="plugin-problems"]')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
-  await page.locator('[data-ui="plugin-problems"]').getByRole('button').click();
+  await page.locator('[data-ui="plugin-error-group"]').getByRole('button', {name: /Inspect|排查/}).click();
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).toHaveCount(0);
@@ -158,15 +159,88 @@ test('zero records keep monitoring alerts accessible and never claim health', as
   await expect(page.locator('[data-ui="plugin-attention-item"]')).toHaveCount(1);
 });
 
-test('unknown error and event codes remain visible in the problem list', async ({page}) => {
-  await installPluginObservabilityHarness(page, {...pluginObservabilityData, errors:[{...pluginObservabilityData.errors[0],error_code:'new_vendor_failure',event_kind:'new.event'}],recent_errors:[]});
+test('problem list summarizes recurring reports by site and plugin with exact drilldown', async ({page}, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  const base = { ...pluginObservabilityData.errors[0], count: 2, plugin_slug: 'npcink-ai-client-adapter' };
+  const proposal = { ...base, error_code: 'npcink_governance_core_proposal_not_approved', event_kind: 'adapter.core.request' };
+  const latest = '2026-07-12T11:59:00Z';
+  const errors = [
+    proposal,
+    { ...proposal, event_kind: 'adapter.openclaw.dispatch.failed', count: 3, last_seen_at: latest },
+    { ...proposal, error_code: 'magick_ai_core_proposal_not_approved', event_kind: 'adapter.proposal.execute', count: 1 },
+    { ...base, error_code: 'npcink_openclaw_adapter_core_read_authorization_required', event_kind: 'adapter.ability.run_read' },
+    { ...base, error_code: 'npcink_openclaw_adapter_core_read_authorization_required', event_kind: 'adapter.openclaw.dispatch.failed', count: 1 },
+    { ...base, error_code: 'rest_invalid_param', event_kind: 'adapter.openclaw.dispatch.failed' },
+    { ...base, error_code: 'new_vendor_failure', event_kind: 'new.event', count: 1 },
+    { ...base, error_code: 'another_vendor_failure', event_kind: 'another.new.event', count: 1 },
+    { ...proposal, plugin_slug: 'npcink-governance-core', count: 1 },
+    { ...proposal, site_id: 'secondary-site' },
+  ];
+  const site = pluginObservabilityData.sites[0];
+  const sites = [
+    { ...site, site_name: '主要站点', error_total: 14, health: { ...site.health, reasons: [] } },
+    { ...site, site_id: 'secondary-site', site_name: '第二站点', error_total: 2, health: { ...site.health, reasons: [] } },
+  ];
+  await installPluginObservabilityHarness(page, {
+    ...pluginObservabilityData, totals: { ...pluginObservabilityData.totals, error_total: 16 },
+    sites, errors, recent_errors: [],
+  });
+  const historyRequests: URL[] = [];
+  await page.route('**/api/admin/plugin-observability/history?*', route => {
+    historyRequests.push(new URL(route.request().url()));
+    return route.fulfill({ json: buildAdminApiEnvelope({
+      items: [], page: 1, total: 0, pages: 1, totals: { events: 0, failed: 0, succeeded: 0 },
+      snapshot: { at: pluginObservabilityData.generated_at, id: 8 },
+    }) });
+  });
+  await page.setViewportSize({width: 1056, height: 640});
   await page.goto('/admin/plugin-observability');
-  await expect(page.locator('[data-ui="plugin-problems"]')).toContainText('new_vendor_failure');
-  await expect(page.locator('[data-ui="plugin-problems"]')).toContainText('new.event');
-  await page.locator('[data-ui="plugin-problems"]').getByRole('button').click();
-  await page.getByRole('dialog').getByText(/Original identifiers and fields|原始编号与字段/).click();
-  await expect(page.getByRole('dialog')).toContainText('new_vendor_failure');
-  await expect(page.getByRole('dialog').locator('details code').filter({ hasText: /^new\.event$/ })).toBeVisible();
+  const scopes = page.locator('[data-ui="plugin-error-scope"]');
+  await expect(scopes).toHaveCount(3);
+  const mainScope = scopes.first();
+  const rows = mainScope.locator('[data-ui="plugin-error-group"]');
+  await expect(rows).toHaveCount(4);
+  await expect(mainScope.getByText('主要站点', {exact:true})).toHaveCount(1);
+  await expect(mainScope.getByText('AI 连接插件', {exact:true})).toHaveCount(1);
+  await expect(mainScope.locator('th[scope="rowgroup"]')).toHaveAttribute('rowspan', '4');
+  const named = (label: string) => rows.filter({ has: page.getByText(label, { exact: true }) });
+  const proposalRow = named('提案尚未批准');
+  await expect(proposalRow.locator('[data-ui="plugin-error-count"]')).toHaveText('6');
+  await expect(proposalRow.locator('time')).toHaveAttribute('datetime', latest);
+  await expect(named('读取需授权').locator('[data-ui="plugin-error-count"]')).toHaveText('3');
+  await expect(named('请求参数无效').locator('[data-ui="plugin-error-count"]')).toHaveText('2');
+  const unknownRow = named('未归类错误');
+  await expect(unknownRow.locator('[data-ui="plugin-error-count"]')).toHaveText('2');
+  await expect(scopes.nth(1).locator('[data-ui="plugin-error-count"]')).toHaveText('1');
+  await expect(scopes.nth(2).getByText('第二站点', {exact:true})).toBeVisible();
+  await expect(scopes.nth(2).locator('[data-ui="plugin-error-count"]')).toHaveText('2');
+  await expect(mainScope).not.toContainText(/分组 [1-9]|读取能力数据|OpenClaw 分发失败|npcink_governance_core_proposal_not_approved|another_vendor_failure/);
+  await expect(scopes.locator('code')).toHaveCount(0);
+  await expect(page.locator('[data-ui="plugin-signal-table"]')).toBeInViewport({ratio: 1});
+  await page.screenshot({path: testInfo.outputPath('plugin-summary-1056.png'), animations: 'disabled'});
+  await page.setViewportSize({width: 1440, height: 900});
+  await page.screenshot({path: testInfo.outputPath('plugin-summary-1440.png'), animations: 'disabled'});
+
+  const inspect = proposalRow.getByRole('button', {name: '排查'});
+  await inspect.click();
+  const dialog = page.getByRole('dialog');
+  const picker = dialog.getByRole('combobox', {name: '选择原始分组'});
+  await expect(picker.locator('option')).toHaveCount(4);
+  expect(historyRequests).toHaveLength(0);
+  await picker.selectOption({label: '3. 执行提案 · 1 条失败上报'});
+  await expect.poll(() => historyRequests.at(-1)?.searchParams.get('event_kind')).toBe('adapter.proposal.execute');
+  expect(historyRequests.at(-1)?.searchParams.get('error_code')).toBe('magick_ai_core_proposal_not_approved');
+  expect(historyRequests.at(-1)?.searchParams.get('site_id')).toBe('site_mvp');
+  expect(historyRequests.at(-1)?.searchParams.get('plugin_slug')).toBe('npcink-ai-client-adapter');
+  await dialog.getByText('原始编号与字段', {exact:true}).click();
+  await expect(dialog.locator('details code').filter({hasText: /^magick_ai_core_proposal_not_approved$/})).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(inspect).toBeFocused();
+
+  await unknownRow.getByRole('button', {name: '排查'}).click();
+  await picker.selectOption({index: 2});
+  await expect.poll(() => historyRequests.at(-1)?.searchParams.get('error_code')).toBe('another_vendor_failure');
+  expect(historyRequests.at(-1)?.searchParams.get('event_kind')).toBe('another.new.event');
 });
 
 test('failed scope change clears obsolete data and retry loads requested scope', async ({page}) => {
@@ -189,8 +263,11 @@ test('Chinese labels explain known events and retain original identifiers', asyn
   await page.goto('/admin/plugin-observability?window=168');
   await expect(page.getByRole('heading',{name:'插件观测',exact:true})).toBeVisible();
   await expect(page.locator('[data-ui="plugin-problems"]')).toContainText('运行被取消');
-  await expect(page.locator('[data-ui="plugin-problems"]')).toContainText('媒体识别失败');
-  await expect(page.locator('[data-ui="plugin-problems"]')).toContainText('云端增强插件');
+  const problems = page.locator('[data-ui="plugin-problems"]');
+  await expect(problems).not.toContainText('媒体识别失败');
+  await expect(problems).toContainText('云端增强插件');
+  await problems.getByRole('button', { name: '排查' }).click();
+  await expect(page.getByRole('dialog')).toContainText('媒体识别失败');
 });
 
 test('successful report exposes linked execution separately from receipt time', async ({ page }, testInfo) => {
@@ -205,6 +282,8 @@ test('successful report exposes linked execution separately from receipt time', 
   });
   await page.goto('/admin/plugin-observability');
   const activity = page.locator('[data-ui="plugin-recent-activity"]');
+  await expect(activity).toBeHidden();
+  await page.getByText(/Recent report sample and linked runs|近期上报样本与关联运行/, { exact: true }).click();
   await expect(activity).toContainText(/Succeeded|成功/);
   await expect(activity.getByText('run-linked', { exact: true })).not.toBeVisible();
   await expect(activity.getByRole('link', { name: /Inspect this run|查看此运行/ })).toBeVisible();
@@ -248,6 +327,8 @@ test('recent reports preview five without reordering and expand without fetching
   await page.goto('/admin/plugin-observability');
   const recent = page.locator('[data-ui="plugin-recent-activity"]');
   const records = recent.locator('[data-ui="plugin-recent-record"]');
+  await expect(recent).toBeHidden();
+  await page.getByText(/Recent report sample and linked runs|近期上报样本与关联运行/, { exact: true }).click();
   await expect(records).toHaveCount(5);
   await expect(records.first()).toContainText('preview_event_0');
   await expect(records.last()).toContainText('preview_event_4');
@@ -266,10 +347,115 @@ test('recent reports preview five without reordering and expand without fetching
   await recent.getByRole('combobox', { name: /Recent event category|近期事件类别/ }).selectOption('status');
   await expect(records).toHaveCount(5);
   await expect.poll(() => harness.getUrls().at(-1)).toContain('activity_category=status');
+  await expect(recent).toBeVisible();
   expect(historyRequests).toBe(0);
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 1050 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `/tmp/admin-hierarchy-plugin-${width}.png`, fullPage: true });
   }
+});
+
+
+test('plugin obs keeps site signals visible and sends the exact scope to the one retained records destination', async ({page}, testInfo) => {
+  const fixtureSite = pluginObservabilityData.sites[0];
+  const failedSite = { ...fixtureSite, health: { ...fixtureSite.health, reasons: ['plugin_observability.error_rate_elevated'] } };
+  const quietSite = { ...failedSite, site_id: 'site-quiet', events_total: 3, ok_total: 3, error_total: 0, health: { ...failedSite.health, reasons: [] } };
+  const staleSite = { ...quietSite, site_id: 'site-stale', last_seen_at: '2026-07-10T09:00:00Z', health: { ...quietSite.health, reasons: ['plugin_observability.reporting_stale'] } };
+  const ungroupedSite = { ...failedSite, site_id: 'site-ungrouped', events_total: 10, ok_total: 6, error_total: 4 };
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  await installPluginObservabilityHarness(page, {
+    ...pluginObservabilityData,
+    totals: { ...pluginObservabilityData.totals, ok_total: 32, error_total: 8, success_rate: 0.8, active_site_count: 4 },
+    sites: [failedSite, quietSite, staleSite, ungroupedSite],
+  });
+  const historyRequests: URL[] = [];
+  await page.route('**/api/admin/plugin-observability/history?*', route => {
+    historyRequests.push(new URL(route.request().url()));
+    return route.fulfill({ json: buildAdminApiEnvelope({
+      items: [{ site_id: 'site_mvp', plugin_slug: 'npcink-cloud-addon', event_kind: 'runtime_request', received_at: '2026-07-12T11:58:00Z', events: 4, failed: 4 }],
+      page: 1, total: 1, pages: 1, totals: { events: 4, failed: 4, succeeded: 0 }, snapshot: { at: '2026-07-12T12:00:00Z', id: 8 },
+    }) });
+  });
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await page.goto('/admin/plugin-observability?window=72&plugin=npcink-cloud-addon');
+  const problems = page.locator('[data-ui="plugin-problems"]');
+  const sites = page.locator('[data-ui="plugin-sites"]');
+  const groups = problems.locator('[data-ui="plugin-error-group"]');
+  const siteSignals = problems.locator('[data-ui="plugin-site-signal"]');
+  await expect(groups).toHaveCount(1);
+  await expect(groups).not.toContainText('provider_timeout');
+  await expect(problems.locator('[data-ui="plugin-problems-sample-limit"]')).toHaveText(/4 \/ 8/);
+  await expect(siteSignals).toHaveCount(2);
+  await expect(siteSignals.filter({ hasText: 'site-stale' })).toContainText('较久没有收到上报');
+  await expect(siteSignals.filter({ hasText: 'site-ungrouped' })).toContainText('有失败上报未分组');
+  await expect(problems.getByText('site_mvp', {exact:true})).toHaveCount(1);
+  await expect(problems).not.toContainText('site-quiet');
+  await expect(sites).toBeHidden();
+  await expect(page.locator('[data-ui="plugin-recent-activity"]')).toBeHidden();
+  expect(historyRequests).toHaveLength(0);
+  await page.screenshot({path: testInfo.outputPath('plugin-default-1440.png')});
+  await page.setViewportSize({ width: 1056, height: 640 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await expect(problems.locator('table')).toBeInViewport({ ratio: 1 });
+  await expect(siteSignals.last().getByRole('button')).toBeInViewport({ ratio: 1 });
+  const recordsLink = page.getByRole('link', {name:'查看完整插件记录'});
+  await expect(recordsLink).toBeInViewport();
+  await page.screenshot({path: testInfo.outputPath('plugin-default-1056.png')});
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await page.screenshot({path: testInfo.outputPath('plugin-default-dark.png')});
+  const allSites = page.getByText('全部上报站点', {exact:true});
+  await allSites.press('Enter');
+  await expect(sites.getByText('site-quiet', {exact:true})).toBeVisible();
+  await allSites.click();
+  await expect(sites).toBeHidden();
+  const filter = page.getByRole('combobox', { name: '按站点筛选' });
+  await filter.fill('site_mvp');
+  await expect(page.locator('[data-ui="plugin-obs-header-disclaimer"]')).toContainText('当前站点:');
+  await filter.press('Enter');
+  await expect(page).toHaveURL(/site=site_mvp/);
+
+  await recordsLink.click();
+  await expect(page).toHaveURL(url => url.pathname === '/admin/usage-statistics' && url.searchParams.get('group') === 'plugins');
+  await expect(page.getByRole('button', {name:'3 天', exact:true})).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-ui="usage-all-plugin-records"]')).toContainText('含技术验证记录');
+  await expect(page.locator('[data-ui="usage-recent-activity"] tbody tr')).toHaveCount(1);
+  const request = historyRequests.at(-1)!.searchParams;
+  expect([request.get('window_hours'), request.get('site_id'), request.get('plugin_slug'), request.get('record_scope')]).toEqual(['72', 'site_mvp', 'npcink-cloud-addon', 'all']);
+  await page.reload();
+  await expect(page.locator('[data-ui="usage-all-plugin-records"]')).toBeVisible();
+  await page.getByRole('link', {name:'返回插件观测'}).click();
+  await expect(page).toHaveURL(url => url.pathname === '/admin/plugin-observability' && url.searchParams.get('window') === '72' && url.searchParams.get('site') === 'site_mvp' && url.searchParams.get('plugin') === 'npcink-cloud-addon');
+  await expect(groups).toHaveCount(1);
+});
+
+test('reported-zero keeps the verification caveat visible without an empty problem table', async ({page}) => {
+  await installPluginObservabilityHarness(page, { ...pluginObservabilityData, totals: {...pluginObservabilityData.totals,error_total:0}, sites:[], errors:[] });
+  await page.goto('/admin/plugin-observability');
+  const scope = page.locator('[data-ui="plugin-obs-header-disclaimer"]');
+  await expect(scope).toContainText(/0 条失败上报|0 failed reports/);
+  await expect(scope).toContainText(/没有上报错误不代表|does not mean all features are verified/);
+  await expect(page.locator('[data-ui="plugin-problems"]')).toHaveCount(0);
+});
+
+
+test('zero failures still shows independent site clues and missing error breakdown stays explicit', async ({page}) => {
+  const site = pluginObservabilityData.sites[0];
+  const stale = { ...site, error_total: 0, health: { ...site.health, reasons: ['plugin_observability.reporting_stale'] } };
+  const zero = { ...pluginObservabilityData, totals: { ...pluginObservabilityData.totals, error_total: 0 }, sites: [stale], errors: [] };
+  await installPluginObservabilityHarness(page, zero);
+  await page.route('**/api/admin/plugin-observability?*', route => route.fulfill({ json: buildAdminApiEnvelope(
+    new URL(route.request().url()).searchParams.get('window_hours') === '72'
+      ? { ...zero, totals: {...zero.totals, error_total: 4}, sites: [site] }
+      : zero,
+  ) }));
+  await page.goto('/admin/plugin-observability');
+  await expect(page.locator('[data-ui="plugin-obs-header-disclaimer"]')).toContainText(/0 条失败上报|0 failed reports/);
+  const signal = page.locator('[data-ui="plugin-site-signal"]');
+  await expect(signal).toContainText(/较久没有收到上报|No recent reports/);
+  await expect(signal.getByRole('cell').nth(2)).toHaveText('—');
+  await page.getByRole('button', {name:/^3 days$|^3 天$/}).click();
+  await expect(page.locator('[data-ui="plugin-problems"]')).toContainText(/当前没有对应明细|no breakdown was returned/);
+  await expect(signal.getByRole('cell').nth(2)).toHaveText('4');
 });

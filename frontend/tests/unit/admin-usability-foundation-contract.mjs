@@ -43,7 +43,7 @@ assert.match(supportSource, /window\.history\.replaceState/, 'ticket queue URL u
 assert.match(supportSource, /support_requests_topic_filter_label/, 'ticket topic filter must have an accessible name');
 assert.match(supportSource, /support_requests_search_label/, 'ticket search must have an accessible name');
 
-assert.match(overviewSource, /home_extended_evidence_title/, 'overview secondary evidence must be disclosed explicitly');
+assert.doesNotMatch(overviewSource, /home_extended_evidence_title|<details/, 'overview routes to owner pages instead of retaining a second evidence view');
 assert.ok(
   advisorSource.indexOf('<AdvisorEvaluationDetails>') < advisorSource.indexOf('<SignalPanel branch={data.ai} />'),
   'advisor signal detail must stay inside the advanced evaluation disclosure'

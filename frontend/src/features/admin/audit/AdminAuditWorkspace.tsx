@@ -16,6 +16,7 @@ import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusB
 import { useLocale } from '@/contexts/LocaleContext';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
+import { AuditEventHandoff } from './AuditEventHandoff';
 import { localDateTimeValue, serializeDateTimeFilter } from './datetime-filters';
 import { resolveAuditLoadedRange, resolveAuditPaginationRecovery } from './pagination';
 import { useAdminAuditWorkspace } from './queries';
@@ -100,12 +101,11 @@ export function AdminAuditWorkspace() {
   const focusedEventId = positiveInteger(searchParams.get('focus'));
   const selectedEventId = focusedEventId === dismissedFocus ? 0 : focusedEventId;
   const selectedEvent = items.find((item) => Number(item.event_id || 0) === selectedEventId);
-  const filterCount = FILTER_KEYS.filter((key) => searchParams.get(key)?.trim()).length;
+  const activeFilters = FILTER_KEYS.flatMap(key => {
+    const value = requestedScope.get(key);
+    return value ? [{ key, value }] : [];
+  });
   const generatedAt = String(data?.generated_at || '');
-  const queryDurationValue = Number(data?.diagnostics?.query_duration_ms);
-  const queryDurationMs = Number.isFinite(queryDurationValue) && queryDurationValue >= 0
-    ? queryDurationValue
-    : null;
   const recoveryOffset = hasCurrentData
     ? resolveAuditPaginationRecovery(pagination, offset)
     : null;
@@ -172,22 +172,8 @@ export function AdminAuditWorkspace() {
       <BackofficePageHeader
         density="compact" descriptionDisplay="hint"
         freshness={data ? `${t('admin.audit_workspace.generated_at')}: ${formatDate(generatedAt) || notAvailable}` : undefined}
-        title={`${t('admin.audit_workspace.title', {}, 'Audit evidence')}${data ? ` · ${formatNumber(total)}` : ''}`}
-        description={`${t(
-          'admin.audit_workspace.description',
-          {},
-          'Find one service-plane operation, then inspect its bounded metadata without opening the raw API.'
-        )} ${t(
-          'admin.audit_workspace.boundary',
-          {},
-          'Read-only Cloud service evidence. WordPress approval, final audit truth, and writes remain local.'
-        )}`}
-        summaryItems={[
-          ...((filterCount > 0) ? [{
-            label: t('admin.audit_workspace.filters', {}, 'Active filters'),
-            value: formatNumber(filterCount),
-          }] : []),
-        ]}
+        title={t('admin.audit_workspace.title', {}, 'Audit evidence')}
+        description={t('admin.audit_workspace.boundary')}
         secondaryAction={(
           <AdminRefreshButton
             label={t('common.refresh', {}, 'Refresh')}
@@ -212,21 +198,8 @@ export function AdminAuditWorkspace() {
 
       {data?.issues?.length ? <div role="alert" data-ui="admin-audit-evidence-issues" className="rounded-lg border border-amber-200 p-3 text-sm dark:border-amber-800">
         <p>{t(data.issues.includes('pagination.items') ? 'admin.evidence.invalid_page' : 'admin.evidence.invalid_rows', { count: String(data.issues.length) })}</p>
-        <p className="mt-1 break-all text-xs">{data.issues.join(', ')}</p>
         <button className="btn btn-secondary btn-sm mt-2" onClick={() => void query.refetch()}>{t('common.retry')}</button>
       </div> : null}
-
-      {data ? (
-        <div
-          className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-500 dark:text-slate-400"
-          data-ui="admin-audit-query-evidence"
-        >
-          <span>
-            {t('admin.audit_workspace.query_duration', {}, 'Query duration')}: {' '}
-            {queryDurationMs === null ? notAvailable : `${queryDurationMs.toFixed(1)} ms`}
-          </span>
-        </div>
-      ) : null}
 
       {data && selectedEventId > 0 && !selectedEvent ? <div role="status" className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-800" data-ui="admin-audit-focus-absent">
         <p>{t('admin.audit_workspace.focus_absent', { id: String(selectedEventId) })}</p>
@@ -237,7 +210,7 @@ export function AdminAuditWorkspace() {
         dataUi="admin-audit-directory"
         density="compact"
         title={t('admin.audit_workspace.directory_title', {}, 'Audit records')}
-        bodyClassName=""
+        bodyClassName="" headerVisibility="sr-only"
         footer={paginationData ? (
           <div data-ui="admin-audit-pagination" className="flex items-center justify-between px-3 py-2">
             <span className="text-xs text-slate-500 dark:text-slate-400">
@@ -262,7 +235,7 @@ export function AdminAuditWorkspace() {
           </div>
         ) : undefined}
       >
-        <form key={requestKey} data-ui="admin-audit-filter-workbench" className="p-3" onSubmit={applyFilters}>
+        <form key={requestKey} data-ui="admin-audit-filter-workbench" className="space-y-2 border-b border-slate-200 px-3 py-2 dark:border-slate-800" onSubmit={applyFilters}>
           <div data-ui="admin-audit-primary-filters" className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {t('admin.audit_workspace.event_kind', {}, 'Event type')}
@@ -285,16 +258,22 @@ export function AdminAuditWorkspace() {
                 {t('admin.audit_workspace.site_id', {}, 'Site ID')}
                 <input name="site_id" defaultValue={searchParams.get('site_id') || ''} className="input min-w-0 w-44" />
               </label>
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {t('admin.audit_workspace.account_id', {}, 'Account ID')}
-                <input name="account_id" defaultValue={searchParams.get('account_id') || ''} className="input min-w-0 w-44" />
-              </label>
+            <button type="submit" className="btn btn-primary btn-sm">
+              {t('admin.audit_workspace.apply_filters', {}, 'Apply filters')}
+            </button>
+            {activeFilters.length || offset ? <Link href={pathname} className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300">
+              {t('admin.audit_workspace.clear_filters', {}, 'Clear filters')}
+            </Link> : null}
           </div>
-          <details className="mt-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+          <details>
             <summary className="cursor-pointer text-xs font-semibold text-slate-700 dark:text-slate-200">
               {t('admin.audit_workspace.more_filters', {}, 'More filters')}
             </summary>
-            <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <div className="mt-2 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {t('admin.audit_workspace.account_id', {}, 'Account ID')}
+              <input name="account_id" defaultValue={searchParams.get('account_id') || ''} className="input mt-1 w-full" />
+            </label>
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               {t('admin.audit_workspace.event_id', {}, 'Event ID')}
               <input
@@ -346,17 +325,12 @@ export function AdminAuditWorkspace() {
               </label>
             </div>
           </details>
-          {FILTER_KEYS.some(key => searchParams.get(key)) ? <dl data-ui="admin-audit-active-filters" className="mt-3 flex flex-wrap gap-x-4 gap-y-2 text-xs text-slate-600 dark:text-slate-300">
-            {FILTER_KEYS.filter(key => searchParams.get(key)).map(key => <div key={key} className="min-w-0 max-w-full"><dt className="inline font-medium">{t(FILTER_LABELS[key])}: </dt><dd className="inline break-all">{searchParams.get(key)}</dd></div>)}
+          {activeFilters.length ? <dl data-ui="admin-audit-active-filters" aria-label={t('admin.audit_workspace.filters')} className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-300">
+            {activeFilters.map(({ key, value }) => <div key={key} className="min-w-0 max-w-full">
+              <dt className="inline font-medium">{t(FILTER_LABELS[key])}: </dt>
+              <dd className="inline break-all">{key === 'outcome' ? auditOutcomeLabel(value, t) : key === 'event_kind' ? auditEventLabel(value, t) : value}</dd>
+            </div>)}
           </dl> : null}
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <button type="submit" className="btn btn-primary">
-              {t('admin.audit_workspace.apply_filters', {}, 'Apply filters')}
-            </button>
-            <Link href={pathname} className="btn btn-secondary">
-              {t('admin.audit_workspace.clear_filters', {}, 'Clear filters')}
-            </Link>
-          </div>
         </form>
 
         <div
@@ -372,14 +346,13 @@ export function AdminAuditWorkspace() {
             {t('admin.audit_workspace.loading', {}, 'Loading audit evidence...')}
           </p>
         ) : items.length ? (
-          <table className="w-full min-w-[58rem] table-fixed text-left text-sm" aria-label={t('admin.audit_workspace.directory_title', {}, 'Audit records')}>
+          <table className="w-full min-w-[43rem] table-fixed text-left text-sm" aria-label={t('admin.audit_workspace.directory_title', {}, 'Audit records')}>
             <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 text-xs text-slate-500 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-400">
               <tr>
                 <th className="w-[10rem] px-3 py-2" scope="col">{t('admin.audit_workspace.time', {}, 'Time')}</th>
-                <th className="w-[17rem] px-3 py-2" scope="col">{t('admin.audit_workspace.event_kind', {}, 'Event type')}</th>
+                <th className="w-[16rem] px-3 py-2" scope="col">{t('admin.audit_workspace.event_kind', {}, 'Event type')}</th>
                 <th className="w-[8rem] px-3 py-2" scope="col">{t('admin.audit_workspace.outcome', {}, 'Outcome')}</th>
                 <th className="px-3 py-2" scope="col">{t('admin.audit_workspace.scope', {}, 'Scope')}</th>
-                <th className="w-[10rem] px-3 py-2" scope="col">{t('admin.audit_workspace.actor', {}, 'Operator')}</th>
                 <th className="w-[5rem] px-3 py-2 text-right" scope="col">{t('admin.troubleshooting.column_action', {}, 'Action')}</th>
               </tr>
             </thead>
@@ -391,10 +364,9 @@ export function AdminAuditWorkspace() {
                 return (
                   <tr key={eventId || `${item.event_kind}-${item.created_at}`} aria-selected={selected} className={selected ? 'bg-blue-50/80 dark:bg-blue-950/25' : 'hover:bg-slate-50/70 dark:hover:bg-slate-900/30'}>
                     <td className="px-3 py-2.5 align-top text-xs text-slate-500 dark:text-slate-400">{item.created_at ? formatDate(item.created_at) : notAvailable}</td>
-                    <td className="px-3 py-2.5 align-top"><p className="truncate font-semibold text-slate-950 dark:text-white">{auditEventLabel(item.event_kind, t)}</p><p className="mt-1 font-mono text-[0.68rem] text-slate-500 dark:text-slate-400">#{eventId || notAvailable}</p></td>
+                    <td className="px-3 py-2.5 align-top"><div className="flex min-w-0 items-baseline gap-2"><span className="truncate font-semibold text-slate-950 dark:text-white">{auditEventLabel(item.event_kind, t)}</span><span className="shrink-0 text-xs tabular-nums text-slate-500 dark:text-slate-400">#{eventId || notAvailable}</span></div></td>
                     <td className="px-3 py-2.5 align-top"><BackofficeStatusBadge label={auditOutcomeLabel(item.outcome, t)} status={routineSuccess ? 'read_only' : identifier(item.outcome, 'unknown')} /></td>
                     <td className="px-3 py-2.5 align-top"><p className="truncate font-mono text-xs text-slate-700 dark:text-slate-200">{auditScopeLabel(item.scope_kind, item.scope_id, t)}</p></td>
-                    <td className="px-3 py-2.5 align-top text-xs text-slate-600 dark:text-slate-300">{auditActorLabel(item.actor_kind, item.actor_ref, t)}</td>
                     <td className="px-3 py-2.5 text-right align-top">
                       <button
                         type="button"
@@ -461,13 +433,13 @@ export function AdminAuditWorkspace() {
         title={selectedEvent ? auditEventLabel(selectedEvent.event_kind, t) : t('admin.audit_workspace.event_detail', {}, 'Audit event detail')}
         titleId="admin-audit-event-title"
         eyebrow={selectedEvent ? `#${selectedEvent.event_id}` : undefined}
-        description={t('admin.audit_workspace.detail_description', {}, 'Bounded service-plane metadata for support and operation verification.')}
         closeLabel={t('common.close', {}, 'Close')}
         headerAccessory={selectedEvent ? <BackofficeStatusBadge label={auditOutcomeLabel(selectedEvent.outcome, t)} status={identifier(selectedEvent.outcome, 'unknown')} /> : undefined}
         onClose={closeInspector}
       >
         {selectedEvent ? (
-          <div className="space-y-5">
+          <div className="space-y-4">
+            <AuditEventHandoff key={selectedEventId} eventId={selectedEventId} />
             <dl className="grid gap-4 text-sm">
               {[
                 [t('admin.audit_workspace.scope', {}, 'Scope'), auditScopeLabel(selectedEvent.scope_kind, selectedEvent.scope_id, t)],

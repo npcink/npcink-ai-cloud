@@ -70,11 +70,16 @@ test('media observability keeps scoped filters and failure evidence URL-backed',
   await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/Media Processing Observability|媒体处理观测/);
 
   await expect(page.locator('[data-ui="media-failure-item"]')).toHaveCount(1);
+  await expect(page.locator('#media-failure-inspector')).toHaveCount(0);
+  const investigate = page.getByRole('button', { name: /^排查$|^Investigate$/ });
+  await investigate.focus();
+  await page.keyboard.press('Enter');
+  await expect(page).toHaveURL(/focus=media_run_1/);
   await expect(page.locator('#media-failure-inspector')).toContainText('media_run_1');
   await expect(page.locator('#media-failure-inspector')).toContainText('image_decode_failed');
-
-  await page.locator('[data-ui="media-failure-item"]').click();
-  await expect(page).toHaveURL(/focus=media_run_1/);
+  await expect(page.getByRole('link', { name: /查看此运行|Inspect this run/ })).toHaveAttribute('href', /site=site_mvp&run_id=media_run_1/);
+  await page.getByRole('button', { name: /^收起$|^Close$/ }).click();
+  await expect(page.locator('#media-failure-inspector')).toHaveCount(0);
   await page.getByRole('button', { name: /^14 天$|^14 days$/ }).click();
   await expect(page).toHaveURL(/window=336/);
   await expect.poll(() => harness.urls().some((url) => url.includes('window_hours=336'))).toBe(true);
@@ -114,4 +119,69 @@ test('media observability exits initial loading with a scoped retry when the API
   await expect(page.locator('[role="alert"]').filter({ hasText: /media diagnostics unavailable|Failed to load media processing diagnostics|加载媒体处理诊断失败/i })).toBeVisible();
   await expect(page.getByRole('button', { name: /^Retry$|^重试$/i })).toBeVisible();
   await expect(page.locator('[data-ui="media-failure-item"]')).toHaveCount(0);
+});
+
+
+test('media surfaces evidence gaps and combines only matching failure samples', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  await installAdminMocks(page);
+  const first = { ...mediaData.recent_failures[0], error_code: 'media_derivative.source_decode_failed' };
+  const earlier = { ...first, run_id: 'media_run_2', finished_at: '2026-07-12T11:50:00Z' };
+  const crossSite = { ...earlier, run_id: 'media_run_3', site_id: 'site_other' };
+  const crossFormat = { ...earlier, run_id: 'media_run_4', target_format: 'png' };
+  const otherCode = { ...earlier, run_id: 'media_run_5', error_code: 'unknown-error' };
+  const anotherUnknown = { ...earlier, run_id: 'media_run_6', error_code: 'another-unknown-error' };
+  const browserErrors: string[] = [];
+  page.on('pageerror', (error) => browserErrors.push(error.message));
+  page.on('console', (message) => { if (message.type() === 'error') browserErrors.push(message.text()); });
+  await page.route('**/api/admin/media-observability?*', (route) => route.fulfill({ json: buildAdminApiEnvelope({
+    ...mediaData, totals: { ...mediaData.totals, failed_total: 7 }, recent_failures: [first, earlier, crossSite, crossFormat, otherCode, anotherUnknown],
+  }) }));
+  await page.goto('/admin/media-observability');
+  const summary = page.locator('[data-ui="media-delivery-summary"]');
+  await expect(summary).toContainText(/未判定失败|failure is not established/);
+  await expect(page.locator('[data-ui="media-problems"]')).toContainText(/最近 6 条失败样本|6 most recent failure samples/);
+  const rows = page.locator('[data-ui="media-failure-item"]');
+  await expect(rows).toHaveCount(4);
+  await expect(rows.first().getByRole('cell').nth(3)).toHaveText('2');
+  await expect(rows.last().getByRole('cell').nth(3)).toHaveText('2');
+  await expect(rows.first()).not.toContainText('media_derivative.source_decode_failed');
+  await expect(rows.first()).toBeInViewport();
+  await expect(page.locator('[data-ui="media-delivery-evidence"]')).toBeHidden();
+  await expect(page.locator('[data-ui="media-observability-metrics"]')).toBeHidden();
+  await page.screenshot({ path: testInfo.outputPath('media-problems-1440.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 1056, height: 640 });
+  await page.reload();
+  await expect(rows.first()).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(1056);
+  await page.screenshot({ path: testInfo.outputPath('media-problems-1056.png'), animations: 'disabled' });
+  await rows.first().getByRole('button', { name: /排查|Investigate/ }).click();
+  await page.getByLabel(/失败样本|Failure sample/).selectOption('media_run_2');
+  await expect(page).toHaveURL(/focus=media_run_2/);
+  const inspectRun = page.getByRole('link', { name: /查看此运行|Inspect this run/ });
+  await expect(inspectRun).toHaveAttribute('href', /site=site_mvp&run_id=media_run_2$/);
+  await page.reload();
+  await expect(page.getByLabel(/失败样本|Failure sample/)).toHaveValue('media_run_2');
+  await expect(inspectRun).toHaveAttribute('href', /site=site_mvp&run_id=media_run_2$/);
+  await rows.last().getByRole('button', { name: /排查|Investigate/ }).click();
+  await page.getByLabel(/失败样本|Failure sample/).selectOption('media_run_6');
+  await expect(page.locator('[data-ui="media-failure-error-kind"]')).toHaveText('another-unknown-error');
+  expect(browserErrors).toEqual([]);
+});
+
+test('media distinguishes no delivery records from missing delivery evidence', async ({ page }) => {
+  await installAdminMocks(page);
+  let missing = false;
+  await page.route('**/api/admin/media-observability?*', (route) => route.fulfill({ json: buildAdminApiEnvelope({
+    ...mediaData,
+    totals: { jobs_total: 0, failed_total: 0, ...(missing ? {} : { delivery_started_count: 0, delivery_stream_completed_count: 0, delivery_acknowledged_count: 0 }) },
+    recent_failures: [],
+  }) }));
+  await page.goto('/admin/media-observability');
+  const summary = page.locator('[data-ui="media-delivery-summary"]');
+  await expect(summary).toContainText(/无交付记录|No delivery records/);
+  missing = true;
+  await page.getByRole('button', { name: /^刷新$|^Refresh$/ }).click();
+  await expect(summary).toContainText(/交付数据缺失|Delivery data unavailable/);
+  await expect(summary).not.toContainText(/无交付记录|No delivery records/);
 });

@@ -16,7 +16,7 @@ from typing import Final
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.api.auth import get_cloud_services
@@ -50,15 +50,18 @@ ADMIN_CLI_AUDIT_SCOPE_KIND: Final = "admin_cli_token"
 ADMIN_CLI_SERVICE_PATH_PREFIX: Final = "/internal/service"
 ADMIN_CLI_LABEL_MAX_LENGTH: Final = 64
 
-# First CLI slice: read existing diagnostics and audit metadata only. An HTTP
-# GET is not enough: advisor summary routes can dispatch a model when enabled.
-_ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset({
-    "/admin/overview",
-    "/admin/runtime-telemetry",
-    "/admin/runtime-telemetry/runs",
-    "/audit-events",
-    "/audit-events/summary",
-})
+# Read existing diagnostic summaries and audit metadata only. An HTTP GET is
+# not enough: advisor summary routes can dispatch a model when enabled.
+_ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset(
+    {
+        "/admin/overview",
+        "/admin/runtime-telemetry",
+        "/admin/runtime-telemetry/runs",
+        "/admin/agent-feedback",
+        "/audit-events",
+        "/audit-events/summary",
+    }
+)
 
 
 class AdminCliCredentialAbsent:
@@ -279,10 +282,20 @@ def revoke_admin_cli_token(
 
 def list_admin_cli_tokens(*, database_url: str) -> list[dict[str, object]]:
     now = datetime.now(UTC)
+    # Management must see active credentials even after history reaches the list limit.
+    active = (AdminApiToken.status == ADMIN_API_TOKEN_STATUS_ACTIVE) & (
+        AdminApiToken.expires_at > now
+    )
     with get_session(database_url) as session:
         records = list(
             session.scalars(
-                select(AdminApiToken).order_by(AdminApiToken.created_at.desc()).limit(200)
+                select(AdminApiToken)
+                .order_by(
+                    case((active, 0), else_=1),
+                    AdminApiToken.created_at.desc(),
+                    AdminApiToken.token_id,
+                )
+                .limit(200)
             )
         )
         return [
@@ -342,15 +355,22 @@ def authorize_admin_cli_readonly_request(
             message="route is not exposed to read-only CLI tokens",
         )
 
-    if (
-        _resolve_service_path(request.url.path) == "/audit-events"
-        and "include_payload" in request.query_params
-    ):
+    service_path = _resolve_service_path(request.url.path)
+    if service_path == "/audit-events" and "include_payload" in request.query_params:
         return _error_response(
             request,
             status_code=403,
             error_code="auth.admin_cli_token_audit_payload_forbidden",
             message="CLI tokens can read audit metadata only; omit include_payload",
+        )
+    if service_path == "/admin/agent-feedback" and (
+        set(request.query_params) - {"window_hours", "site_id"}
+    ):
+        return _error_response(
+            request,
+            status_code=403,
+            error_code="auth.admin_cli_token_feedback_query_forbidden",
+            message="CLI tokens can read feedback summaries with window_hours and site_id only",
         )
 
     services = get_cloud_services(request)

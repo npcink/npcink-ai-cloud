@@ -83,7 +83,7 @@ assert.match(payments, /external_order_no && order\.external_order_no !== order\
 assert.doesNotMatch(payments, /<p className="break-words font-medium">\{order\.subject\}<\/p>\s*<BackofficeIdentifier value=\{order\.order_id\} \/>/, 'payment rows must not show a raw pay_ id under the title');
 assert.doesNotMatch(payments, /<summary[\s\S]*order_evidence[\s\S]*<p className="mt-1 break-all">\{order\.order_id\}<\/p>/, 'voucher disclosure must not repeat an unlabeled pay_ id');
 
-assert.match(audit, /data-ui="admin-audit-filter-workbench" className="p-3"/, 'audit filter workbench must drop the extra toolbar rule');
+assert.match(audit, /<form\b[^>]*data-ui="admin-audit-filter-workbench"/, 'the compact audit workbench stays a single form');
 assert.match(audit, /data-ui="admin-audit-pagination" className="flex items-center justify-between px-3 py-2"/, 'audit footer must drop the extra footer rule');
 assert.match(audit, /admin\.audit_workspace\.apply_filters[\s\S]*admin\.audit_workspace\.clear_filters/, 'audit Apply filters and Clear filters stay visible');
 

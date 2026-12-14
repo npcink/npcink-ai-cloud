@@ -101,6 +101,7 @@ assert.doesNotMatch(
 const recentFrame = pluginSource.match(
   /dataUi="plugin-recent-activity"[\s\S]*?<\/AdminDataTableFrame>/
 )?.[0] ?? '';
+assert.match(pluginSource, /<details data-ui="plugin-recent-sample"[\s\S]*dataUi="plugin-recent-activity"/, 'the recent sample with unique linked-run metadata is opt-in');
 assert.match(recentFrame, /data-ui="plugin-recent-table"/, 'recent reports use a compact table');
 assert.match(recentFrame, /c\('结果', 'Result'\)/, 'table has 结果 column');
 assert.match(recentFrame, /c\('事件', 'Event'\)/, 'table has 事件 column');
@@ -183,12 +184,12 @@ assert.match(
 );
 assert.match(
   auditSource,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  /<button\b[^>]*type="submit"[^>]*>\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   'audit Apply filters stays a visible labeled control'
 );
 assert.match(
   auditSource,
-  /<Link href=\{pathname\} className="btn btn-secondary">\s*\{t\('admin\.audit_workspace\.clear_filters'/,
+  /<Link\b[^>]*href=\{pathname\}[^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   'audit 清除筛选 stays a Link'
 );
 

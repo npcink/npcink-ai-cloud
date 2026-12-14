@@ -4,28 +4,29 @@ A read-only diagnostics client for Npcink AI Cloud. It gives a local operator
 or AI a narrowly scoped way to read runtime and audit metadata without an
 internal admin token. It is not part of the WordPress AI connector.
 
-## Install and configure
+## Mac 接入：只做一次
 
-```bash
-python -m pip install -e cli
-```
+1. 打开 [M4 CLI 令牌页](http://127.0.0.1:18010/admin/cli-tokens)，点「复制给本地 AI」，把指令发给有本机终端权限的 AI。不要把令牌发过去。
+2. AI 会复用已安装的 CLI；在新 Mac 上会先下载并校验安装器，再装到当前用户目录，不需要仓库、预装 `uv`、手动改 PATH 或 `sudo`。
+3. 如果还没登录，在令牌页签发一个只读令牌，按 AI 提示在自己的 Mac 终端运行登录命令，看到隐藏输入提示再粘贴。显示「已连接」后，就可以问 AI「帮我看看 Cloud AI 最近 24 小时有什么异常」。已经连好的不用重装或重新登录。
 
-Requires Python 3.12+ and has no third-party runtime dependencies. Issue a
-read-only token under **Admin → Service settings → CLI tokens**. The token is
-shown once and can be revoked in the same panel.
+手动接入：展开令牌页的「手动安装」，使用当前环境的校验、安装和登录命令。M4 仍需要 Mac 能打开现有预览地址，安装器不会创建或修改隧道。安装器需要访问固定版本的 uv 发布包和 Python 下载源，失败时不会要求输入令牌。按原样使用命令的用户不依赖 PATH；安装不会覆盖已有 `~/.local/bin/npcink`。
 
-Set `NPCINK_CLOUD_API_BASE_URL` (or `--base-url`) to the final API base URL,
-not the web UI. Use HTTPS for remote APIs; local loopback can use HTTP. The
-client appends `/internal/service` and does not follow redirects.
+登录和查询默认用现有 M4 地址 `http://127.0.0.1:18010`。CLI 先用只读查询验证令牌，成功后才保存到 Mac 钥匙串。用其他环境时，登录和后续查询都使用相同的 `--base-url` 或 `NPCINK_CLOUD_API_BASE_URL`（非本机登录要求 HTTPS）。自动化场景仍可由密钥管理器注入 `NPCINK_CLOUD_TOKEN`；它优先于钥匙串。客户端不跟随重定向。
 
-The CLI reads `NPCINK_CLOUD_TOKEN` first, then the macOS Keychain. Prefer the
-Keychain on macOS, or inject the environment variable from your secret store;
-do not put tokens in shell history. Example for a local API:
+### 开发者：安装器产物
 
-```bash
-export NPCINK_CLOUD_API_BASE_URL=http://127.0.0.1:8000
-security add-generic-password -U -s npcink-cloud-cli -a "$NPCINK_CLOUD_API_BASE_URL" -w
-```
+开发仓库中仍可在 Python 3.12+ 独立环境运行 `python -m pip install ./cli`。可执行安装器由 `python3.12 cli/build_macos_installer.py` 从纯 Python CLI 生成；随前端交付，包含 CLI 源码，不携带凭据或云端代码。首装时校验固定版本的 uv，下载并使用用户目录内隔离的 Python 3.12，不改变系统 Python。更改已发布的安装器或 CLI 后，先更新 `cli/pyproject.toml` 的版本，再生成安装器与 SHA-256 清单；用 `python3.12 cli/build_macos_installer.py --check` 防止产物漂移。
+
+## 日常巡检和后续范围
+
+> 「帮我检查 Cloud AI 最近 24 小时的运行。按影响排序，只追最值得处理的一项；说清证据、样本范围、还不知道什么，以及下一步。只读，不触发模型或改配置。」
+
+有本机终端权限的 AI 自己查询总览、运行和审计。报告至少给出时间窗、影响范围、支持结论的证据；空结果、样本少、截断或查询失败不得写成「没有问题」。遇到真实诊断卡点，先记下问题、能查到的证据、缺哪一条及目前的核对办法；同类缺口反复出现时，只补最小的只读字段或查询。
+
+当前路线以本节为准：Web 的运行观测与诊断保留精简的问题入口，不按早期盘点批量下线页面，不扩展客户、商业和配置界面。CLI 使用下列六条只读路径，不增加写入、确认或删除权限。没有高频且明确可撤销的操作需求，不启动写提案；若将来有需求，先验证「AI 给草案、人工在现有 Web 审阅并执行」，任何额外权限须另行审批。
+
+M4 是开发预览；只读试用、合入开发主线、M4 受理与生产发布分别记录。此说明不授权生产接入或发布。
 
 ## Commands
 
@@ -34,14 +35,44 @@ security add-generic-password -U -s npcink-cloud-cli -a "$NPCINK_CLOUD_API_BASE_
 | `npcink overview` | Operational overview |
 | `npcink diagnostics runtime` | Runtime telemetry |
 | `npcink diagnostics runs` | Recent runtime evidence |
+| `npcink diagnostics feedback` | Aggregate Agent feedback quality evidence (no individual feedback or raw payloads) |
 | `npcink audit events` | Audit event metadata, never stored payloads |
 | `npcink audit summary` | Aggregated audit counts |
 
 ```bash
 npcink --format table diagnostics runs --limit 20
+npcink diagnostics runs --site-id site_example --run-id run_example --recent-minutes 1440
+npcink diagnostics feedback --window-hours 168 --site-id site_example
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
+
+### 从 Web 异常交给本地 AI
+
+运行诊断的「复制给 AI」可直接粘贴到已连接的本地 AI。它只包含选中的异常、站点、能力、时间范围和网页快照口径，不包含令牌或运行内容。AI 先查 `diagnostics runtime`，再用同范围的 `diagnostics runs --issue-code …` 查对应证据。若当前 CLI 不支持 `--issue-code`，升级 CLI（当前版本为 0.1.2）。将令牌页的「复制接入指令」发给本地 AI，它会复用或升级兼容的 CLI，并用只读查询验证已有授权；已有授权有效时无需新令牌。不要用无筛选的运行列表代替异常证据。
+
+| `--issue-code` | 返回的运行 |
+| --- | --- |
+| `hosted_model.failed_runs` | 失败的运行 |
+| `hosted_model.provider_errors` | 有错误供应商调用的运行；汇总的调用次数与运行条数不等价 |
+| `hosted_model.provider_call_gap` | 缺少调用证据的运行；仅加 `--evidence-scope context` 时查询有调用的对照运行 |
+| `hosted_model.unmetered_runs` | 应有计量但未找到计量事件的运行 |
+
+趋势取 `diagnostics runtime` 的 `alert_summary.alerts[].daily_counts`，供应商错误汇总取 `provider_failures`，逐条运行取 `diagnostics runs`。复核可对两个命令使用同一个 `--since`（RFC3339 时间下限）及时间窗；旧问题不再出现但缺少新的可比样本时，不得确认恢复。`observed_from`、`snapshot_at` 是 Web 快照说明，不是 CLI 参数。查询结果受时间窗口和条数上限约束，并非全量归档。
+
+On M4 development preview, the existing `http://127.0.0.1:18010` tunnel
+forwards only the GET routes listed above with a CLI bearer token; other internal
+routes stay blocked. This does not change the production ingress.
+
+Feedback uses a rolling 24-hour window by default (1–168 hours supported) and
+can be scoped to one site. Check `limited`, `max_events`, `quality_events_total`
+and the per-metric sample status before drawing conclusions. Aggregated source
+labels are caller-provided metadata, not trusted runtime attestation.
+
+For an exact run, use `--run-id` with `--site-id` and a window covering the run.
+It matches on the server before the list limit is applied. Use
+`audit events --site-id … --scope-kind runtime_run --scope-id …` to look for
+recorded audit events for the same run.
 
 Use `<command> --help` for supported filters. `--format json` (default) prints
 `data`, `raw` prints the response envelope, and `table` is for human reading.
@@ -61,5 +92,5 @@ model. The original registry can be studied at commit `cfb1b4c7` on PR #1494;
 see the [server contract](../docs/cloud-admin-information-architecture-v2.md)
 for the current boundary. Any expansion needs a separate scope review.
 
-Run `python -m pytest cli/tests` from the repository root to check command
+Run `python -m pytest --import-mode=importlib cli/tests` from the repository root to check command
 registration against the server's exact route allowlist and supported filters.

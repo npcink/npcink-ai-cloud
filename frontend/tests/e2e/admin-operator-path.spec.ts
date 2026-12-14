@@ -125,8 +125,8 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await expect(page.getByRole('link', { name: /Inspect readiness failures|检查就绪失败项/i })).toBeVisible();
   await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/coverage"]')).toBeVisible();
   await expect(page.getByRole('link', { name: /Open customer service status|打开客户服务状态|打開客戶服務狀態/i })).toHaveCount(0);
-  await page.getByText(/Platform usage and extended evidence|平台用量与扩展证据|平台用量與擴展證據/i).click();
-  await expect(page.getByRole('heading', { name: /Which runtime signals need follow-up\?|哪些运行时状态需要继续跟进|哪些執行時狀態需要繼續跟進/i })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('table', { name: /Todo and exceptions|待办与异常/ })).toBeVisible();
+  await expect(page.getByRole('main').locator('details')).toHaveCount(0);
   await expect(
     page
       .getByText(/Call records missing|调用记录缺失/i)
@@ -212,14 +212,9 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await page.goto('/admin/troubleshooting');
   await expect(page.getByRole('heading', { name: /Runtime diagnostics|运行诊断|運行診斷/i })).toBeVisible();
   await expect(page.locator('[data-ui="runtime-diagnostic-conclusion"]')).toBeVisible();
-  const runtimeEvidenceSection = page.locator('#runtime-evidence');
-  await runtimeEvidenceSection.click();
-  await expect(page.getByRole('dialog').getByText(/Runtime resolution|运行时解析/i).first()).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(runtimeEvidenceSection).toBeFocused();
-  const evidenceLanesSection = page.locator('#evidence-lanes');
-  await expect(evidenceLanesSection).toBeVisible();
-  await expect(evidenceLanesSection.locator('a[href="/admin/plugin-observability?window=336"]')).toBeVisible();
+  const anomalyTable = page.locator('[data-ui="runtime-anomaly-table"]');
+  await expect(anomalyTable.getByRole('table')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: /^(Runtime observation|运行观测)$/ })).toHaveAttribute('href', '/admin/usage-statistics?window=336&from=troubleshooting');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('a[href="/admin/hosted-models"]')).toHaveCount(0);
 
@@ -445,6 +440,26 @@ test('admin support and detail pages keep bounded operator hierarchy', async ({ 
   await expect(page.getByText(/Recent audit summary for this subscription|此订阅的近期审计摘要/i)).toBeVisible();
 });
 
+const PRIMARY_ADMIN_HREFS = [
+  '/admin',
+  '/admin/accounts',
+  '/admin/subscriptions',
+  '/admin/usage-statistics',
+  '/admin/troubleshooting',
+  '/admin/ai-resources',
+  '/admin/runtime-profiles',
+  '/admin/service-settings',
+  '/admin/cli-tokens',
+];
+
+async function expectPrimaryAdminLinks(nav: Locator) {
+  const links = nav.locator('a.admin-nav-link');
+  await expect(links).toHaveCount(PRIMARY_ADMIN_HREFS.length);
+  for (const [index, href] of PRIMARY_ADMIN_HREFS.entries()) {
+    await expect(links.nth(index)).toHaveAttribute('href', href);
+  }
+}
+
 test('admin navigation stays customer-first', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installAdminMocks(page);
@@ -453,21 +468,7 @@ test('admin navigation stays customer-first', async ({ page }) => {
 
   const adminNav = page.getByRole('navigation', { name: /管理后台|admin/i });
   const adminPrimaryNav = page.locator('[data-ui="admin-primary-nav"]');
-  const primaryLinks = adminPrimaryNav.locator('a.admin-nav-link');
-  await expect(primaryLinks).toHaveCount(8);
-  const primaryHrefs = [
-    '/admin',
-    '/admin/accounts',
-    '/admin/subscriptions',
-    '/admin/usage-statistics',
-    '/admin/troubleshooting',
-    '/admin/ai-resources',
-    '/admin/runtime-profiles',
-    '/admin/service-settings',
-  ];
-  for (const [index, href] of primaryHrefs.entries()) {
-    await expect(primaryLinks.nth(index)).toHaveAttribute('href', href);
-  }
+  await expectPrimaryAdminLinks(adminPrimaryNav);
   await expect(adminPrimaryNav.getByText(/^Workspace$|^工作台$/i)).toHaveCount(0);
   await expect(adminPrimaryNav.getByText(/^Customer Ops$|^客户运营$/i)).toBeVisible();
   await expect(adminPrimaryNav.getByText(/^Runtime & Observability$|^运行与观测$/i)).toBeVisible();
@@ -540,8 +541,8 @@ test('admin navigation stays customer-first', async ({ page }) => {
   await expect(workspaceTabs.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
 
   await page.getByRole('button', { name: /Collapse sidebar|收起侧栏/i }).click();
-  await expect(primaryLinks).toHaveCount(8);
-  await expect(adminPrimaryNav.locator('[data-nav-collapsed-label]')).toHaveCount(8);
+  await expectPrimaryAdminLinks(adminPrimaryNav);
+  await expect(adminPrimaryNav.locator('[data-nav-collapsed-label]')).toHaveCount(PRIMARY_ADMIN_HREFS.length);
 });
 
 test('admin operator path stays usable on mobile viewport', async ({ page }) => {
@@ -553,7 +554,7 @@ test('admin operator path stays usable on mobile viewport', async ({ page }) => 
   await expect(page.getByRole('heading', { name: /Platform state comes first|先看平台概况/i })).toBeVisible();
 
   await page.getByRole('button', { name: /Open menu|打开菜单/i }).click();
-  await expect(page.locator('[data-ui="admin-mobile-primary-nav"] a.admin-nav-link')).toHaveCount(8);
+  await expectPrimaryAdminLinks(page.locator('[data-ui="admin-mobile-primary-nav"]'));
 
   await page.goto('/admin/subscriptions');
   const mobileWorkspaceTabs = page.locator('[data-ui="admin-workspace-navigation"]');

@@ -121,12 +121,12 @@ assert.match(
 );
 assert.match(
   auditSource,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  /<button\b[^>]*type="submit"[^>]*>\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   'audit Apply filters stays a visible labeled control'
 );
 assert.match(
   auditSource,
-  /<Link href=\{pathname\} className="btn btn-secondary">\s*\{t\('admin\.audit_workspace\.clear_filters'/,
+  /<Link\b[^>]*href=\{pathname\}[^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   'audit 清除筛选 stays a Link'
 );
 assert.match(

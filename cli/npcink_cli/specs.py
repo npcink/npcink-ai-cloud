@@ -11,6 +11,8 @@ class ArgSpec:
     name: str
     kind: ArgKind = "str"
     help: str = ""
+    requires: str = ""
+    choices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

@@ -11,12 +11,19 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   let pluginFail = false;
   let runtimeFail = false;
   let truncated = false;
+  let emptyRuntime = false;
   const requests: string[] = [];
   const row = { id: 'site-a', runs: 12, failed: 2, success_rate: 0.75, avg_latency_ms: 10000000, succeeded_avg_latency_ms: 1200, failed_avg_latency_ms: 60000000 };
+  const highVolume = { ...row, id: 'site-b', runs: 40, failed: 0, success_rate: 1 };
   await page.route('**/api/admin/runtime-telemetry*', route => {
-    requests.push(route.request().url());
+    const requestUrl = route.request().url();
+    requests.push(requestUrl);
+    const filtered = new URL(requestUrl).searchParams.has('site_id');
     if (runtimeFail) return route.fulfill({ status: 503, json: {} });
-    return route.fulfill({ json: buildAdminApiEnvelope({ generated_at: '2026-09-10T12:00:00Z', window: { since: '2026-09-03T12:00:00Z', until: '2026-09-10T12:00:00Z' }, usage_statistics: { ...row, active_sites: 1, latency_samples: 10, possibly_truncated: truncated, sites: [row], functions: [{ ...row, id: 'wp-ai.classification' }], timeline: [{ ...row, day: '2026-09-10' }], comparison: { sites: { series: [{ id: 'site-a', points: [{ day: '2026-09-10', runs: 12, failed: 2 }] }], other: [], group_count: 1 }, functions: { series: [{ id: 'wp-ai.classification', points: [{ day: '2026-09-10', runs: 12, failed: 2 }] }], other: [], group_count: 1 } } } }) });
+    if (emptyRuntime) return route.fulfill({ json: buildAdminApiEnvelope({
+      generated_at: '2026-09-10T12:00:00Z', usage_statistics: { runs: 0, failed: 0, sites: [], functions: [] },
+    }) });
+    return route.fulfill({ json: buildAdminApiEnvelope({ generated_at: '2026-09-10T12:00:00Z', window: { since: '2026-09-03T12:00:00Z', until: '2026-09-10T12:00:00Z' }, usage_statistics: { ...row, runs: filtered ? row.runs : row.runs + highVolume.runs, active_sites: filtered ? 1 : 2, latency_samples: 10, possibly_truncated: truncated, sites: filtered ? [row] : [highVolume, row], functions: [{ ...row, id: 'wp-ai.classification' }], timeline: [{ ...row, day: '2026-09-10' }], comparison: { sites: { series: [{ id: 'site-a', points: [{ day: '2026-09-10', runs: 12, failed: 2 }] }], other: [], group_count: 1 }, functions: { series: [{ id: 'wp-ai.classification', points: [{ day: '2026-09-10', runs: 12, failed: 2 }] }], other: [], group_count: 1 } } } }) });
   });
   await page.route('**/api/admin/plugin-observability*', route => route.fulfill(pluginFail ? { status: 503, json: {} } : { json: buildAdminApiEnvelope({ generated_at: '2026-09-10T12:00:00Z', totals: { events_total: 23, active_site_count: 1 }, plugins: [{ plugin_slug: 'test-plugin', events_total: 23, error_total: 1, success_rate: 22 / 23, avg_latency_ms: 200 }], recent_activity: [
     { event_id: 'event-1', plugin_slug: 'npcink-cloud-addon', site_id: 'site-a', status: 'ok', received_at: '2026-09-10T12:00:00Z', event_kind: route.request().url().includes('record_scope=test') ? 'validation.technical_monitoring_only' : 'addon.monitoring.state_projected' },
@@ -25,159 +32,168 @@ test('usage counts, period filters and source failure stay honest', async ({ pag
   await page.route('**/api/admin/plugin-observability/history?*', route => route.fulfill(pluginFail ? { status: 503, json: {} } : { json: buildAdminApiEnvelope({ items: [{ site_id: 'site-a', plugin_slug: 'npcink-cloud-addon', event_kind: route.request().url().includes('record_scope=test') ? 'validation.technical_monitoring_only' : 'addon.monitoring.state_projected', received_at: '2026-09-10T12:00:00Z', events: 2, failed: 0 }], page: 1, pages: 1, total: 1, totals: { events: 2, failed: 0, succeeded: 2 }, snapshot: { at: '2026-09-10T12:00:00Z', id: 2 } }) }));
   await page.goto('/admin/usage-statistics');
   const toolbar = page.locator('[data-ui="usage-statistics-toolbar"]');
-  await expect(toolbar).toBeVisible();
-  const toolbarBox = await toolbar.boundingBox();
-  expect(toolbarBox).not.toBeNull();
-  expect(await toolbar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText('12');
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/成功任务平均耗时|Average succeeded task duration/);
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/1.2/);
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).not.toContainText('10,000');
-  const definitions = page.locator('[data-ui="usage-definitions"]');
-  await expect(definitions).not.toHaveAttribute('open', '');
-  await expect(definitions.locator('dl')).toBeHidden();
-  const collapsedDefinitions = (await definitions.boundingBox())!;
-  const metricHints = page.locator('[data-ui="backoffice-page-header"] [data-density="compact"] .backoffice-info-hint');
-  await expect(metricHints).toHaveCount(4);
-  const rateHint = metricHints.filter({ hasText: 'i' }).nth(2);
-  await expect(rateHint).toHaveAttribute('aria-label', /运行成功率|Run success rate/);
-  await expect(rateHint.locator('..')).not.toHaveAttribute('title');
-  await rateHint.focus();
-  await expect(page.getByRole('tooltip')).toContainText(/处理中任务计入分母|processing tasks remain in the denominator/);
-  await page.screenshot({ path: testInfo.outputPath('metric-definition-1440.png'), fullPage: true });
-  await page.keyboard.press('Escape');
-  await expect(page.getByRole('tooltip')).toBeHidden();
-  await metricHints.nth(3).hover();
-  await expect(page.getByRole('tooltip')).toContainText(/完整起止时间|complete timestamps/);
-  await definitions.locator('summary').click();
-  await expect(definitions.locator('dd')).toHaveCount(3);
-  await expect(definitions.locator('dl')).toBeVisible();
-  await expect(definitions).not.toContainText(/插件记录|Plugin records/);
-  expect((await definitions.boundingBox())!.height).toBeGreaterThan(collapsedDefinitions.height);
-  await page.screenshot({ path: testInfo.outputPath('definitions-expanded-1440.png'), fullPage: true });
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.screenshot({ path: testInfo.outputPath('definitions-expanded-1920.png'), fullPage: true });
-  await page.setViewportSize({ width: 1440, height: 1050 });
-  await definitions.locator('summary').click();
-  await expect(definitions.locator('dl')).toBeHidden();
-  const viewTabs = toolbar.getByRole('tablist', { name: /Runtime analysis view|运行分析视图/ });
-  await expect(viewTabs).toBeVisible();
-  await expect(viewTabs.getByRole('tab', { name: /Table|表格/ })).toHaveAttribute('aria-selected', 'true');
-  await expect(page.getByRole('group', { name: /Statistics dimension|统计维度/ })).toBeVisible();
-  await expect(page.locator('[data-ui="usage-more-reference"]')).toBeHidden();
-  const tabsBox = (await viewTabs.boundingBox())!;
-  const refreshBox = (await page.locator('[data-ui="backoffice-page-header"]').getByRole('button', { name: /^Refresh$|^刷新$/ }).boundingBox())!;
-  const headerTitle = (await page.getByRole('heading', { level: 1 }).boundingBox())!;
-  expect(Math.abs(headerTitle.y + headerTitle.height / 2 - refreshBox.y - refreshBox.height / 2)).toBeLessThan(2);
-  expect(tabsBox.y).toBeGreaterThan(refreshBox.y + refreshBox.height);
-  const dimensionBox = (await page.getByRole('group', { name: /Statistics dimension|统计维度/ }).boundingBox())!;
-  const tableBox = (await page.locator('[data-ui="usage-breakdown"]').boundingBox())!;
-  expect(tableBox.y - dimensionBox.y - dimensionBox.height).toBeLessThan(24);
-  await page.screenshot({ path: testInfo.outputPath('table-ready.png'), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
-  await expect(viewTabs).toBeVisible();
+  const scope = page.locator('[data-ui="usage-summary"]');
+  const table = page.locator('[data-ui="usage-breakdown"]');
+  const references = page.locator('[data-ui="usage-definitions"]');
+  const dimensions = page.getByRole('navigation', { name: /Statistics dimension|统计维度/ });
+  const referenceToggle = page.getByRole('button', { name: /Statistics reference|统计参考/ });
+  const siteTab = dimensions.getByRole('link', { name: /^Sites$|^站点$/ });
+  const runtimeTab = dimensions.getByRole('link', { name: /^Runtime types$|^运行类型$/ });
+  const pluginTab = dimensions.getByRole('link', { name: /^Plugin records$|^插件记录$/ });
+  const refresh = page.getByRole('button', { name: /^Refresh$|^刷新$/ });
+
+  await expect(scope).toContainText(/52 次运行|52 runs/);
+  await expect(scope).toContainText(/2 次失败|2 failed/);
+  await expect(page.locator('[data-ui="backoffice-page-freshness"]')).toContainText('20:00');
+  await expect(siteTab).toHaveAttribute('aria-current', 'page');
+  await expect(dimensions.locator('[aria-current="page"]')).toHaveCount(1);
+  await expect(toolbar.getByRole('tablist')).toHaveCount(0);
+  await expect(referenceToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(references).toBeHidden();
+  await expect(table.getByRole('columnheader')).toHaveCount(4);
+  await expect(table.getByRole('link', { name: /(?:Site diagnostics|站点诊断).*site-a/ })).toHaveAttribute('href', '/admin/troubleshooting?window=336&from=usage-statistics&site=site-a');
+  await expect(table.getByRole('columnheader').nth(2)).toHaveAttribute('aria-sort', 'descending');
+  await expect(table.locator('tbody tr').first()).toContainText('site-a');
+  await expect(table.locator('tbody code')).toHaveCount(0);
+  const firstRow = await table.locator('tbody tr').first().boundingBox();
+  expect(firstRow!.y + firstRow!.height).toBeLessThan(1050);
+  await page.screenshot({ path: testInfo.outputPath('table-ready.png'), fullPage: true, animations: 'disabled' });
+
+  await page.setViewportSize({ width: 1280, height: 900 });
   expect(await toolbar.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath('table-narrow.png'), fullPage: true });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await expect(table.getByRole('link', { name: /(?:Site diagnostics|站点诊断).*site-a/ })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('table-1280.png'), fullPage: true, animations: 'disabled' });
   await page.setViewportSize({ width: 1440, height: 1050 });
-  await expect(page.getByRole('link', { name: /Site diagnostics|站点诊断/ })).toHaveAttribute('href', '/admin/troubleshooting?window=336&from=usage-statistics&site=site-a');
-  await page.getByRole('link', { name: /By runtime type|按运行类型/ }).click();
-  await expect(page.locator('[data-ui="usage-breakdown"]')).toContainText(/Classification|内容分类/);
-  await expect(page.getByRole('link', { name: /Runtime type diagnostics|运行类型诊断/ })).toHaveAttribute('href', '/admin/troubleshooting?window=336&from=usage-statistics&function=wp-ai.classification');
-  await page.getByRole('link', { name: /Plugin activity records|插件运行记录/ }).click();
-  await page.getByRole('tab', { name: /Table|表格/ }).click();
+
+  await table.getByRole('link', { name: /Sort by run count|按运行次数排序/ }).click();
+  await expect(page).toHaveURL(/sort=volume/);
+  await expect(table.getByRole('columnheader').nth(1)).toHaveAttribute('aria-sort', 'descending');
+  await expect(table.locator('tbody tr').first()).toContainText('site-b');
+  await page.reload();
+  await expect(table.locator('tbody tr').first()).toContainText('site-b');
+  await table.getByRole('link', { name: /Sort by failure count|按失败次数排序/ }).click();
+  await expect(page).toHaveURL(/sort=failures/);
+  await expect(table.getByRole('columnheader').nth(2)).toHaveAttribute('aria-sort', 'descending');
+  await expect(table.locator('tbody tr').first()).toContainText('site-a');
+
+  await referenceToggle.focus();
+  await page.keyboard.press('Enter');
+  await expect(referenceToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(references).toBeVisible();
+  // The API still returns comparison series for local AI; the Web keeps one table.
+  await expect(page.getByRole('main').getByRole('table')).toHaveCount(1);
+  await expect(references.locator('canvas, [data-ui="dimension-trend"]')).toHaveCount(0);
+  await expect(references.getByRole('combobox')).toHaveCount(0);
+  await expect(references).toContainText(/处理中任务|processing tasks/);
+  await expect(references).toContainText('1.2');
+  await expect(references).not.toContainText('10,000');
+  await expect(table.getByRole('columnheader')).toHaveCount(6);
+  await expect(table.locator('tbody')).toContainText('75%');
+  await expect(table.locator('tbody code').first()).toHaveText('site-a');
+  await expect(table.locator('tbody')).toContainText(/失败: 60|Failed: 60/);
+  await page.screenshot({ path: testInfo.outputPath('reference-open.png'), fullPage: true, animations: 'disabled' });
+  await referenceToggle.click();
+  await expect(referenceToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(references).toBeHidden();
+  await expect(table.getByRole('columnheader')).toHaveCount(4);
+
+  // Use the real links on the page, carrying the active site, period and review start into diagnostics.
+  const since = '2026-09-08T00:00:00Z';
+  await page.goto(`/admin/usage-statistics?window=720&site=site-a&since=${encodeURIComponent(since)}`);
+  await expect.poll(() => requests.some(url => {
+    const query = new URL(url).searchParams;
+    return query.get('recent_minutes') === '43200' && query.get('site_id') === 'site-a' && query.get('since') === since;
+  })).toBe(true);
+  await runtimeTab.click();
+  await expect(runtimeTab).toHaveAttribute('aria-current', 'page');
+  await expect(table).toContainText(/Classification|内容分类/);
+  await referenceToggle.click();
+  await expect(references).toContainText(/处理中任务|processing tasks/);
+  await expect(page.getByRole('main').getByRole('table')).toHaveCount(1);
+  await expect(references.locator('canvas, [data-ui="dimension-trend"]')).toHaveCount(0);
+  await referenceToggle.click();
+  await table.getByRole('link', { name: /Runtime type diagnostics|运行类型诊断/ }).click();
+  await expect(page).toHaveURL(url => url.pathname === '/admin/troubleshooting'
+    && url.searchParams.get('window') === '720' && url.searchParams.get('site') === 'site-a'
+    && url.searchParams.get('since') === since && url.searchParams.get('function') === 'wp-ai.classification');
+  await expect(page.getByRole('heading', { name: /Runtime diagnostics|运行诊断/, exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(runtimeTab).toHaveAttribute('aria-current', 'page');
+  await expect(table).toContainText(/Classification|内容分类/);
+
+  await pluginTab.click();
   const events = page.locator('[data-ui="usage-recent-activity"]');
-  await expect(events.getByRole('heading', { name: /Plugin events|插件事件/, exact: true })).toBeVisible();
+  await expect(pluginTab).toHaveAttribute('aria-current', 'page');
   await expect(events.locator('tbody tr')).toHaveCount(1);
-  await expect(page.locator('[data-ui=\"backoffice-page-header\"]')).not.toContainText(/Run success rate|运行成功率/);
-  await expect(page.locator('[data-ui="usage-source-note"] [aria-label]')).toHaveAttribute('aria-label', /events|事件/);
-  await expect(events.locator('tbody')).toContainText('2');
-  await expect(page.getByRole('heading', { name: /Recent reports|近期上报记录|插件上报事件/ })).toHaveCount(0);
-  await expect(page.getByText(/未关联运行表示暂无对应运行证据/)).toBeHidden();
-  await expect(page.getByRole('link', { name: /View technical validation records|查看技术验证记录/, includeHidden: true })).toBeHidden();
-  await expect(page.locator('[data-ui="usage-breakdown"]')).toBeHidden();
-  const pluginDimensionBox = (await page.getByRole('group', { name: /Statistics dimension|统计维度/ }).boundingBox())!;
-  const eventsBox = (await events.boundingBox())!;
-  expect(eventsBox.y - pluginDimensionBox.y - pluginDimensionBox.height).toBeLessThan(24);
-  await page.screenshot({ path: testInfo.outputPath('plugin-clean-1440.png'), fullPage: true });
-  await page.setViewportSize({ width: 1920, height: 1080 });
-  await page.screenshot({ path: testInfo.outputPath('plugin-clean-1920.png'), fullPage: true });
-  await page.setViewportSize({ width: 1440, height: 1050 });
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText('Asia/Shanghai');
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText('20:00');
-  await page.getByRole('tab', { name: /Chart|图表/ }).click();
-  await expect(page.getByRole('group', { name: /Statistics dimension|统计维度/ })).toBeVisible();
-  await expect(page.locator('[data-ui="usage-recent-activity"]')).toBeHidden();
-  await expect(page.getByRole('heading', { name: /Site comparison|按站点对比/ })).toBeVisible();
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).not.toContainText('插件记录');
-  await page.screenshot({ path: testInfo.outputPath('chart-ready.png'), fullPage: true });
-  const observationTabs = page.locator('[data-ui="admin-observability-tabs"]');
-  await expect(observationTabs.getByRole('link')).toHaveCount(5);
-  await expect(observationTabs.locator('[aria-current="page"]')).toHaveCount(1);
-  await expect(observationTabs.getByRole('link', { name: /Media observability|媒体观测/ })).toHaveAttribute('href', '/admin/media-observability?window=336');
-  await expect(observationTabs.getByRole('link', { name: /Vector observability|向量观测/ })).toHaveAttribute('href', '/admin/vector-observability?window=336');
-  await expect(page.locator('[data-ui="usage-related-observability"]')).toHaveCount(0);
-  await page.getByRole('tab', { name: /Table|表格/ }).click();
-  await page.getByRole('link', { name: /Plugin activity records|插件运行记录/ }).click();
-  await page.screenshot({ path: testInfo.outputPath('plugin-table.png'), fullPage: true });
-  await definitions.locator('summary').click();
-  await expect(definitions).toContainText(/does not create or run tests|不会创建或执行测试/);
-  await expect(definitions).toContainText(/同一快照|one snapshot/);
-  await expect(definitions).not.toContainText(/处理中任务计入分母|processing tasks remain in the denominator/);
-  await page.screenshot({ path: testInfo.outputPath('plugin-definitions-expanded.png'), fullPage: true });
-  const testRequest = page.waitForRequest(request => request.url().includes('record_scope=test'));
-  await definitions.getByRole('link', { name: /View technical validation records|查看技术验证记录/ }).click();
-  await testRequest;
+  await expect(scope).toContainText(/不是 Cloud 运行次数|not Cloud runs/);
+  await expect(table).toHaveCount(0);
+  await expect(references).toBeHidden();
+  await referenceToggle.click();
+  await expect(references).toContainText(/同一快照|one snapshot/);
+  await expect(references).not.toContainText(/处理中任务|processing tasks/);
+  await references.getByRole('link', { name: /View technical validation records|查看技术验证记录/ }).click();
   await expect(page).toHaveURL(/records=test/);
   await expect(page.locator('[data-ui="usage-test-scope"]')).toContainText(/Technical validation records|技术验证记录/);
-  await events.locator('tbody summary').click();
-  await expect(events.locator('tbody dd')).toContainText(['validation.technical_monitoring_only']);
+  await events.locator('tbody details summary').first().click();
+  await expect(events.locator('tbody details dd').first()).toHaveText('validation.technical_monitoring_only');
   await page.reload();
   await expect(page.locator('[data-ui="usage-test-scope"]')).toBeVisible();
-  await expect(definitions).not.toHaveAttribute('open', '');
-  await page.screenshot({ path: testInfo.outputPath('plugin-test-scope.png'), fullPage: true });
-  const operationalRequest = page.waitForRequest(request => request.url().includes('record_scope=operational'));
+  await expect(references).toBeHidden();
   await page.getByRole('link', { name: /Back to activity records|返回运行记录/ }).click();
-  await operationalRequest;
   await expect(page.locator('[data-ui="usage-test-scope"]')).toHaveCount(0);
   await page.getByRole('button', { name: /^14 days$|^14 天$/ }).click();
-  await expect.poll(() => requests.some(url => url.includes('recent_minutes=20160'))).toBe(true);
   await expect(page).toHaveURL(/window=336/);
   await page.reload();
   await expect(page.getByRole('button', { name: /^14 days$|^14 天$/ })).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByRole('group', { name: /Statistics dimension|统计维度/ })).toBeVisible();
-  await expect(viewTabs.getByRole('tab', { name: /Table|表格/ })).toHaveAttribute('aria-selected', 'true');
-  await page.getByRole('link', { name: /Plugin activity records|插件运行记录/ }).click();
-  await expect(page.locator('[data-ui="usage-recent-activity"]')).toBeVisible();
-  await page.goBack();
-  await expect(page).not.toHaveURL(/window=336/);
-  await page.goForward();
-  await expect(page).toHaveURL(/window=336/);
-  await expect(page.getByRole('button', { name: /^Refresh$|^刷新$/ })).toBeEnabled();
+  await expect(pluginTab).toHaveAttribute('aria-current', 'page');
+  await expect(events.locator('tbody tr')).toHaveCount(1);
+  await page.screenshot({ path: testInfo.outputPath('plugin-records.png'), fullPage: true, animations: 'disabled' });
+
   pluginFail = true;
-  await page.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
-  await expect(page.locator('p[role="alert"]')).toBeVisible();
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).not.toContainText(/Run success rate|运行成功率/);
+  await refresh.click();
+  await expect(events.getByRole('alert')).toContainText(/History could not be loaded|记录加载失败/);
   await expect(events.locator('tbody tr')).toHaveCount(0);
-  await expect(events).not.toContainText('2 条记录');
-  await expect(events).toContainText(/History could not be loaded|记录加载失败/);
   pluginFail = false;
   runtimeFail = true;
-  await page.getByRole('tab', { name: /Chart|图表/ }).click();
-  await page.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
-  await expect(page.locator('[data-ui="usage-more-reference"]').getByText(/Runtime statistics unavailable|运行统计暂不可用/, { exact: true })).toBeVisible();
-  await expect(page.locator('[data-ui="usage-recent-activity"]')).toBeHidden();
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/Unknown|未知/);
+  await siteTab.click();
+  await refresh.click();
+  await expect(scope.getByRole('alert')).toContainText(/Failures are unknown|失败情况未知/);
+  await expect(scope).not.toContainText(/0 次失败|0 failed/);
+  await expect(page.locator('[data-ui="backoffice-page-freshness"]')).toHaveCount(0);
+  await referenceToggle.click();
+  await expect(references).toBeVisible();
+  await expect(references).not.toContainText(/Runtime statistics unavailable|运行统计暂不可用/);
+  await expect(scope.getByRole('alert')).toBeVisible();
+  await expect(table).toHaveCount(0);
+  await referenceToggle.click();
+
   runtimeFail = false;
+  emptyRuntime = true;
+  await refresh.click();
+  await expect(scope).toContainText(/No run records|暂无运行记录/);
+  await expect(scope.getByRole('alert')).toHaveCount(0);
+  await expect(table).toHaveCount(0);
+
+  emptyRuntime = false;
   truncated = true;
-  await page.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
-  await expect(page.locator('[data-ui="usage-source-note"] [aria-label]')).toHaveAttribute('aria-label', /5,000-run cap reached|已达到 5000 条上限/);
-  await page.screenshot({ path: testInfo.outputPath('chart-truncated.png'), fullPage: true });
-  await writeAdminVisualReceipt({ page, testInfo, dataMode: 'mocked', route: '/admin/usage-statistics', pageModel: 'diagnostic', testedStates: ['ready', 'filtered', 'partial_error'], pageTitle: page.getByRole('heading', { name: /Runtime observation|运行观测/, exact: true }), workingSurface: page.locator('[data-ui="usage-statistics-workspace"]'), browserEvidence: evidence, humanAcceptance: 'pending', expectedConsoleErrors: [/503/], routeRuleResults: [
-    { id: 'single-primary-action', status: 'not_applicable', evidence: 'read-only filters and navigation' },
-    { id: 'textual-status', status: 'pass', evidence: 'explicit source error and unavailable text' },
-    { id: 'action-object-proximity', status: 'pass', evidence: 'site and function diagnostic links preserve identity; test scope returns to activity records' },
-    { id: 'distinct-interaction-states', status: 'pass', evidence: 'aria-current window and dimension links' },
+  await refresh.click();
+  await expect(scope.locator('[data-ui="usage-sample-limit"]')).toBeVisible();
+  await expect(references).toBeHidden();
+  await expect(page.locator('[data-ui="usage-source-note"]')).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath('table-truncated.png'), fullPage: true, animations: 'disabled' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(page.locator('html')).toHaveClass(/dark/);
+  await page.screenshot({ path: testInfo.outputPath('table-dark.png'), fullPage: true, animations: 'disabled' });
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(page.locator('html')).not.toHaveClass(/dark/);
+
+  await writeAdminVisualReceipt({ page, testInfo, dataMode: 'mocked', route: '/admin/usage-statistics', pageModel: 'diagnostic', testedStates: ['ready', 'filtered', 'partial_error', 'empty', 'truncated'], pageTitle: page.getByRole('heading', { name: /Runtime observation|运行观测/, exact: true }), workingSurface: page.locator('[data-ui="usage-statistics-workspace"]'), browserEvidence: evidence, humanAcceptance: 'pending', expectedConsoleErrors: [/503/], routeRuleResults: [
+    { id: 'single-primary-action', status: 'not_applicable', evidence: 'read-only navigation, refresh and opt-in references' },
+    { id: 'textual-status', status: 'pass', evidence: 'unknown, empty and truncated states visible independently of references' },
+    { id: 'action-object-proximity', status: 'pass', evidence: 'clicked row action reaches diagnostics with site, period, review start and profile intact' },
+    { id: 'distinct-interaction-states', status: 'pass', evidence: 'one aria-current dimension; keyboard opens the reference and the expanded state matches visibility' },
     { id: 'dialog-focus-recovery', status: 'not_applicable', evidence: 'no dialog' },
-    { id: 'context-stability', status: 'pass', evidence: 'URL retains scope; independent source remains available' },
-  ], interactionResults: [{ id: 'filters-and-partial-failure', status: 'pass', evidence: 'period requests, dimension links, and partial source failures verified' }] });
+    { id: 'context-stability', status: 'pass', evidence: 'return restores table dimension; technical-validation record scope and window survive reload' },
+  ], interactionResults: [{ id: 'filters-and-partial-failure', status: 'pass', evidence: 'period requests, scope-preserving diagnostic navigation, reference toggle and source failures verified' }] });
 });

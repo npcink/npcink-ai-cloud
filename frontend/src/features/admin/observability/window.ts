@@ -10,7 +10,8 @@ export function observationCapability(href: string): ObservationCapability | nul
   if (route === '/admin/usage-statistics') {
     const params = new URLSearchParams(query);
     if (params.get('view') === 'quality') return 'quality';
-    return params.get('group') === 'plugins' ? 'pluginHistory' : 'runtime';
+    if (params.get('group') === 'plugins') return params.get('from') === 'plugin-observability' ? 'plugin' : 'pluginHistory';
+    return 'runtime';
   }
   const routes: Record<string, ObservationCapability> = {
     '/admin/troubleshooting': 'runtime', '/admin/plugin-observability': 'plugin',

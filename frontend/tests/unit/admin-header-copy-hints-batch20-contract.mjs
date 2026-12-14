@@ -105,10 +105,9 @@ assert.doesNotMatch(
   'commercial coverage must not keep nextStepDescription as an always-visible paragraph'
 );
 
-assert.match(usageSource, /hintDataUi=\{qualityView \? undefined : 'usage-source-note'\}/, 'usage source 口径 is attached to the page-title hint');
-assert.match(usageSource, /usageHeaderHint/, 'usage header hint combines intro, source, and sample-limit copy');
-assert.doesNotMatch(usageSource, /<p data-ui="usage-source-note"/, 'usage source note must not remain a visible paragraph');
-assert.doesNotMatch(usageSource, /possibly_truncated \? <span className="w-full text-xs font-semibold text-amber-700">/, 'truncated sample-limit must not remain a visible banner');
+assert.doesNotMatch(usageSource, /hintDataUi=.*usage-source-note/, 'usage source is no longer a title hint');
+assert.match(usageSource, /id="usage-statistics-reference"[\s\S]*\{referenceOpen && <p data-ui="usage-source-note"[^>]*>\{usageSourceNote\}/, 'stable source context is retained only in the opt-in reference');
+assert.match(usageSource, /data-ui="usage-summary"[\s\S]*data-ui="usage-sample-limit"[^>]*>\{usageSampleLimit\}/, 'the dynamic sample limit is visible in the compact summary, not a title hint');
 assert.match(usageSource, /usage-test-scope/, 'technical-validation scope links remain available');
 
 assert.match(mediaSource, /hintDataUi="media-history-scope"/, 'media history scope is attached to the page-title hint');
@@ -126,13 +125,8 @@ assert.doesNotMatch(
 
 assert.match(
   pluginSource,
-  /admin\.plugin_obs_no_errors/,
-  'plugin no-errors caveat remains in the page source as hint copy'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /data-ui="plugin-obs-header-disclaimer"[\s\S]{0,400}admin\.plugin_obs_no_errors/,
-  'plugin no-errors caveat must not remain the visible disclaimer'
+  /data-ui="plugin-obs-header-disclaimer"[\s\S]*data\.totals\.errorTotal === 0 \? <span>\{t\('admin\.plugin_obs_no_errors'\)/,
+  'plugin observed-zero caveat is part of the one conditional status line'
 );
 assert.match(
   pluginSource,
@@ -152,17 +146,17 @@ assert.doesNotMatch(
 );
 assert.match(
   auditSource,
-  /admin\.audit_workspace\.description[\s\S]{0,400}admin\.audit_workspace\.boundary/,
-  'audit boundary is combined into the title hint with the page description'
+  /<BackofficePageHeader[\s\S]{0,500}descriptionDisplay="hint"[\s\S]{0,500}description=\{t\('admin\.audit_workspace\.boundary'\)\}/,
+  'the audit read-only boundary remains in the title hint without duplicate page description'
 );
 assert.match(
   auditSource,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  /<button\b[^>]*type="submit"[^>]*>\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   'audit Apply filters stays a visible labeled control'
 );
 assert.match(
   auditSource,
-  /<Link href=\{pathname\} className="btn btn-secondary">\s*\{t\('admin\.audit_workspace\.clear_filters'/,
+  /<Link\b[^>]*href=\{pathname\}[^>]*>\s*\{t\('admin\.audit_workspace\.clear_filters'/,
   'audit 清除筛选 stays a Link'
 );
 
