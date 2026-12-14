@@ -211,36 +211,6 @@ h4,
   border-radius: var(--admin-compact-radius);
 }
 
-[data-ui="runtime-diagnostic-issue-grid"] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  align-items: start;
-  gap: 1rem;
-}
-
-[data-ui="runtime-diagnostic-overview-grid"] {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  justify-content: start;
-  align-items: start;
-  gap: 1rem;
-}
-
-@media (min-width: 1280px) {
-  [data-ui="runtime-diagnostic-overview-grid"] {
-    grid-template-columns: minmax(0, 36rem) max-content;
-    column-gap: 2rem;
-    row-gap: 1rem;
-  }
-}
-
-@media (min-width: 1024px) {
-  [data-ui="runtime-diagnostic-issue-grid"][data-selected="true"] {
-    grid-template-columns: var(--admin-diagnostic-queue-width) minmax(0, 1fr);
-  }
-}
-
-
 /* Diagnostic density tier v2 material tokens (cloud-admin-ui-standard
    §1.1). Scoped to .admin-tier-compact, emitted by
    BackofficePageStack spacing="compact", so default-density routes keep

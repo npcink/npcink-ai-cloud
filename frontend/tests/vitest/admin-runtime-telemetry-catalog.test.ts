@@ -7,14 +7,10 @@ import {
   statusTone,
 } from '@/features/admin/observability/runtimeTelemetry';
 import {
-  issueAction,
   issueCount,
-  issueEvidenceGuidance,
-  issueOwner,
   issueTitle,
-  issueImpact,
-  issueVerification,
-  providerFailureAction,
+  providerEvidenceLabel,
+  scopeLabel,
   runStatusLabel,
   severityLabel,
 } from '@/features/admin/observability/runtimeIssueCatalog';
@@ -78,22 +74,7 @@ describe('runtime issue catalog copy mappings', () => {
   it('maps known codes to localized titles and falls back to the server title', () => {
     expect(issueTitle({ code: 'hosted_model.unmetered_runs', title: '' }, identityT)).toBe('Usage records missing');
     expect(issueTitle({ code: 'future.code', title: 'Server title' }, identityT)).toBe('Server title');
-    expect(issueTitle({ code: 'future.code', title: '' }, identityT)).toBe('future.code');
-  });
-
-  it('keeps owner, action, and evidence guidance keyed by diagnostic code', () => {
-    expect(issueOwner({ code: 'hosted_model.provider_errors' }, identityT)).toBe('Maintenance engineer');
-    expect(issueOwner({ code: 'hosted_model.unmetered_runs' }, identityT)).toBe('Technical support');
-    expect(issueOwner({ code: 'unknown.code' }, identityT)).toBe('Platform administrator');
-    expect(issueAction({ code: 'hosted_model.provider_errors', suggestedAction: '' }, identityT)).toBe('Inspect the failure details and next actions below.');
-    expect(issueAction({ code: 'x', suggestedAction: 'inspect_metering_callback_or_usage_event_mapping' }, identityT))
-      .toBe('Ask technical support to check usage event recording and request association for the affected functions.');
-    expect(issueAction({ code: 'x', suggestedAction: 'unmapped_action' }, identityT))
-      .toBe('Ask technical support to investigate this time window and diagnostic code.');
-    expect(issueEvidenceGuidance({ code: 'hosted_model.provider_call_gap' }, identityT))
-      .toContain('does not establish that the run failed');
-    expect(issueEvidenceGuidance({ code: 'hosted_model.failed_runs' }, identityT))
-      .toContain('runtime failures');
+    expect(issueTitle({ code: 'future.code', title: '' }, identityT)).toBe('admin.troubleshooting.issue_other');
   });
 
   it('distinguishes call counts from run counts and run statuses', () => {
@@ -116,31 +97,22 @@ describe('runtime issue catalog copy mappings', () => {
 });
 
 
-describe('runtime handling distinguishes outcomes and evidence', () => {
+describe('runtime scope and provider evidence remain independent of run outcomes', () => {
   const zh = (key: string) => translate('zh-CN', key);
-  it('does not turn a failed attempt or missing evidence into a failed task or billing error', () => {
-    expect(issueImpact({ code: 'hosted_model.provider_errors' }, zh)).toContain('任务可能通过其他尝试完成');
-    expect(issueImpact({ code: 'hosted_model.provider_call_gap' }, zh)).toContain('不等于生成失败');
-    expect(issueImpact({ code: 'hosted_model.unmetered_runs' }, zh)).toContain('不能证明生成失败、扣费错误');
-    expect(issueImpact({ code: 'future.code' }, zh)).toContain('尚未分类');
-    expect(issueEvidenceGuidance({ code: 'future.code' }, zh)).not.toContain('运行失败记录');
+  it('labels scope without treating missing scope as a specific capability', () => {
+    expect(scopeLabel(['text', 'custom'], identityT)).toBe('text, custom');
+    expect(scopeLabel([], identityT)).toBe('Cloud runtime');
   });
-  it('keeps parameter rejection separate from schema and timeout advice', () => {
-    expect(providerFailureAction('invalid_request', zh)).toContain('请求参数');
-    expect(providerFailureAction('invalid_request', zh)).toContain('不能证明密钥失效');
-    expect(providerFailureAction('output_schema_invalid', zh)).toContain('后台设置无法修复');
-    expect(providerFailureAction('timeout', zh)).toContain('不要直接重复执行');
-    expect(providerFailureAction('future.reason', zh)).toContain('先定位原因');
-  });
-  it('requires fresh business evidence and the relevant recording checks to verify repairs', () => {
-    expect(issueVerification({ code: 'hosted_model.provider_errors' }, zh)).toContain('下一次同类自然业务运行');
-    expect(issueVerification({ code: 'hosted_model.failed_runs' }, zh)).toContain('核对终态与调用证据');
-    expect(issueVerification({ code: 'hosted_model.provider_call_gap' }, zh)).toContain('应有的调用或用量证据');
-    // The route presents scope limits beside the action, rather than repeating
-    // them inside the catalog's next-step sentence.
-    expect(zh('admin.troubleshooting.verify_outcome_limits')).toContain('均不能证明已恢复');
-    expect(zh('admin.troubleshooting.verify_evidence_limits')).toContain('仅任务成功');
-    expect(zh('admin.troubleshooting.verify_wordpress')).toContain('仍需站点侧确认');
-    expect(issueAction({ code: 'hosted_model.failed_runs', suggestedAction: 'unmapped_action' }, zh)).toContain('先查看失败运行的终态和错误码');
+
+  it('distinguishes missing, pending and unverified evidence from successful completion', () => {
+    expect(runStatusLabel('succeeded', zh)).toBe(zh('admin.troubleshooting.run_succeeded'));
+    for (const [state, key] of [
+      ['recorded', 'recorded'], ['pending', 'pending'], ['missing', 'missing'],
+      ['not_required', 'not_required'], ['failed_without_call', 'failed_without_call'],
+      ['canceled_without_call', 'canceled_without_call'], ['unknown', 'unverified'],
+      [undefined, 'unverified'],
+    ] as const) {
+      expect(providerEvidenceLabel(state, zh)).toBe(zh(`admin.troubleshooting.evidence_${key}`));
+    }
   });
 });

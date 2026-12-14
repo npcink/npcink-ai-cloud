@@ -124,23 +124,8 @@ assert.match(
 
 assert.match(
   pluginSource,
-  /<BackofficePageHeader[\s\S]*summaryItems=\{data \? \[[\s\S]*?\] : \[\]\}>/,
-  'plugin page renders filters and disclaimer as header children, not a self-closing header'
-);
-assert.match(
-  pluginSource,
-  /data-ui="plugin-obs-header-filters"/,
-  'plugin filters live in the header cluster'
-);
-assert.match(
-  pluginSource,
-  /data-ui="plugin-obs-header-disclaimer"/,
-  'plugin disclaimer lives in the header cluster'
-);
-assert.match(
-  pluginSource,
-  /data && \(data\.totals\.eventsTotal === 0 \|\| data\.totals\.errorTotal > 0\) \? \([\s\S]*data-ui="plugin-obs-header-disclaimer"[\s\S]*?<\/p>\s*\) : null\}\s*<\/BackofficePageHeader>/,
-  'plugin filters and the remaining visible next-step disclaimer close inside the header, not as later stack siblings'
+  /<BackofficePageHeader[\s\S]*scope=\{data \? <div data-ui="plugin-obs-header-disclaimer"[\s\S]*<div data-ui="plugin-obs-header-filters"[\s\S]*<\/BackofficePageHeader>/,
+  'plugin page packs current status/freshness once and keeps filters and the records link in the header'
 );
 assert.match(
   pluginSource,
@@ -209,19 +194,19 @@ assert.match(
 );
 assert.match(
   troubleshootingSource,
-  /freshness=\{data\?\.generatedAt[\s\S]*scope=\{siteFilter \|\| capabilityFilter \?/,
+  /freshness=\{data\?\.generatedAt[\s\S]*scope=\{<div[^>]*data-ui="runtime-diagnostic-scope-filters"/,
   'troubleshooting still passes both scope and freshness into the compact header'
 );
 
 assert.match(
   overviewSource,
-  /scope=\{\(\s*<p role="status" data-ui="admin-overview-conclusion"/,
+  /scope=\{\(\s*<div role="status"[\s\S]*data-ui="admin-overview-conclusion"/,
   'overview conclusion stays in the left scope slot'
 );
 assert.match(
   overviewSource,
-  /freshness=\{\([\s\S]*data-ui="admin-overview-readiness"/,
-  'overview readiness stays in the right-side freshness slot'
+  /freshness=\{Number\.isFinite\(generatedAt\)/,
+  'overview freshness shows the snapshot timestamp, not duplicate readiness'
 );
 
 assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');

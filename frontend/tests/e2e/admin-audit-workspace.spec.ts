@@ -54,18 +54,25 @@ test('audit workspace keeps exact evidence URL-backed and excludes raw payloads'
   });
 
   await page.goto('/admin/audit?event_id=101&focus=101');
-  await expect(page.getByRole('heading', { name: /^(Audit evidence|审计证据)( · [\d,]+)?$/i })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /^(Audit evidence|审计证据)$/i })).toBeVisible();
   const directory = page.locator('[data-ui="admin-audit-directory"]');
-  const queryEvidence = page.locator('[data-ui="admin-audit-query-evidence"]');
   await expect(directory).toBeVisible();
   await expect(directory.locator('tbody tr')).toHaveCount(1);
   await expect(page.locator('[data-ui="backoffice-page-freshness"]')).toContainText(/Evidence generated|证据生成时间/i);
-  await expect(queryEvidence).not.toContainText(/records returned|返回 \d+ 条记录/i);
-  await expect(queryEvidence).toContainText(/Query duration:\s+4\.3 ms|查询耗时:\s+4\.3 ms/i);
+  await expect(directory.getByRole('table')).toHaveCount(1);
+  await expect(directory.getByRole('columnheader')).toHaveText([
+    /^(Time|时间)$/, /^(Event type|事件类型)$/, /^(Outcome|结果)$/, /^(Scope|作用范围)$/, /^(Action|操作)$/,
+  ]);
+  await expect(page.getByText(/Query duration|查询耗时|records returned|返回 \d+ 条记录/i)).toHaveCount(0);
+  await expect(directory.locator(rangeSelector)).toContainText(/1–1 of 1|第 1–1 条，共 1 条/);
   await expect(directory).toContainText(/Link subscription|订阅/i);
-  await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toBeVisible();
-  await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toContainText('audit-bind-101');
-  await expect(page.locator('[data-ui="admin-inspector-drawer"]')).not.toContainText(/payload_json|secret/i);
+  const drawer = page.locator('[data-ui="admin-inspector-drawer"]');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText(/^Operator$|^操作方$/)).toBeVisible();
+  await drawer.getByText(/^(Technical detail|技术详情)$/).click();
+  await expect(drawer.getByText('audit-bind-101', { exact: true })).toBeVisible();
+  await expect(drawer.getByText('trace-audit-101', { exact: true })).toBeVisible();
+  await expect(drawer).not.toContainText(/payload_json|secret/i);
   await expect(page).toHaveURL(/event_id=101/);
   await expect(page).toHaveURL(/focus=101/);
 
@@ -83,7 +90,8 @@ test('audit workspace keeps exact evidence URL-backed and excludes raw payloads'
 
   await directory.getByRole('button', { name: /Inspect|查看/i }).click();
   await expect(page).toHaveURL(/focus=102/);
-  await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toContainText('trace-audit-102');
+  await drawer.getByText(/^(Technical detail|技术详情)$/).click();
+  await expect(drawer.getByText('trace-audit-102', { exact: true })).toBeVisible();
   await page.locator('[data-ui="admin-inspector-drawer-close"]').click();
   await expect(page.locator('[data-ui="admin-inspector-drawer"]')).toHaveCount(0);
   await directory.getByRole('button', { name: /Inspect|查看/i }).click();
@@ -114,7 +122,7 @@ test('audit workspace keeps exact evidence URL-backed and excludes raw payloads'
     testedStates: ['ready', 'filtered', 'selected', 'refresh_error'],
     dataMode: 'mocked',
     humanAcceptance: 'pending',
-    pageTitle: page.getByRole('heading', { name: /^(Audit evidence|审计证据)( · [\d,]+)?$/i }),
+    pageTitle: page.getByRole('heading', { name: /^(Audit evidence|审计证据)$/i }),
     workingSurface: directory,
     browserEvidence,
     expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/],
@@ -133,6 +141,42 @@ test('audit workspace keeps exact evidence URL-backed and excludes raw payloads'
     ],
   });
 });
+
+for (const clipboardBlocked of [false, true]) {
+  test(`audit exact receipt AI handoff ${clipboardBlocked ? 'provides a manual fallback' : 'confirms copying'}`, async ({ page }) => {
+    await installAdminMocks(page);
+    await page.addInitScript(({ clipboardBlocked }) => {
+      localStorage.setItem('locale', 'en');
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: { writeText: async (text: string) => {
+          if (clipboardBlocked) throw new DOMException('Clipboard blocked by test', 'NotAllowedError');
+          Reflect.set(window, 'auditClipboardText', text);
+        } },
+      });
+    }, { clipboardBlocked });
+    const eventId = clipboardBlocked ? 102 : 101;
+    await page.goto(`/admin/audit?event_id=${eventId}&focus=${eventId}`);
+    const handoff = page.getByRole('dialog').locator('[data-ui="admin-audit-ai-handoff"]');
+    await handoff.getByRole('button', { name: 'Copy for AI', exact: true }).click();
+    const manual = handoff.getByRole('textbox');
+    let pasted: string;
+    if (clipboardBlocked) {
+      await expect(manual).toBeVisible();
+      await expect(manual).not.toBeEditable();
+      await expect(handoff.getByRole('status')).toHaveCount(0);
+      pasted = await manual.inputValue();
+    } else {
+      await expect(handoff.getByRole('status')).toContainText('Copied');
+      await expect(manual).toHaveCount(0);
+      pasted = await page.evaluate(() => Reflect.get(window, 'auditClipboardText'));
+    }
+    const lines = pasted.trimEnd().split('\n');
+    expect(JSON.parse(lines.pop() ?? '')).toEqual({ cloud_origin: new URL(page.url()).origin, event_id: eventId });
+    expect(pasted).not.toMatch(/trace-audit|audit-bind-101|audit-rebuild-102|\/internal\/service|payload_json/);
+    await expect(page).toHaveURL(new RegExp(`event_id=${eventId}&focus=${eventId}`));
+  });
+}
 
 test('audit workspace recovers deep pages and distinguishes filtered empty', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -361,13 +405,14 @@ test('audit scope errors discard old rows and a late response cannot replace a n
     const key = url.searchParams.get('idempotency_key');
     if (key === 'failed-scope') { await route.fulfill({ status: 503, json: buildAdminApiErrorEnvelope('bounded scope failure') }); return; }
     if (key === 'slow-scope') { slowRequested = true; await held; }
-    await route.fulfill({ json: buildAdminApiEnvelope({ ...auditPage(1, 0), ...buildAuditMetadata(url.searchParams), items: [{ ...auditPage(1, 0).items[0], idempotency_key: key || '', actor_ref: key || 'initial-scope' }] }) });
+    await route.fulfill({ json: buildAdminApiEnvelope({ ...auditPage(1, 0), ...buildAuditMetadata(url.searchParams), items: [{ ...auditPage(1, 0).items[0], idempotency_key: key || '', scope_id: key || 'initial-scope' }] }) });
     if (key === 'slow-scope') slowFinished = true;
   });
   try {
     await page.goto('/admin/audit');
     const directory = page.locator(directorySelector);
-    await expect(directory).toContainText('initial-scope');
+    const rows = directory.locator('tbody');
+    await expect(rows).toContainText('initial-scope');
     if (!await page.getByLabel(/Idempotency key|幂等键/).isVisible()) await page.getByText(/More filters|更多筛选/, { exact: true }).click();
     await page.getByLabel(/Idempotency key|幂等键/).fill('failed-scope');
     await page.getByRole('button', { name: /Apply filters|应用筛选/ }).click();
@@ -381,11 +426,12 @@ test('audit scope errors discard old rows and a late response cannot replace a n
     if (!await page.getByLabel(/Idempotency key|幂等键/).isVisible()) await page.getByText(/More filters|更多筛选/, { exact: true }).click();
     await page.getByLabel(/Idempotency key|幂等键/).fill('newest-scope');
     await page.getByRole('button', { name: /Apply filters|应用筛选/ }).click();
-    await expect(directory).toContainText('newest-scope');
+    await expect(rows).toContainText('newest-scope');
     release();
     await expect.poll(() => requests.length).toBe(4);
     await expect.poll(() => slowFinished).toBe(true);
-    await expect(directory).not.toContainText('slow-scope');
+    await expect(rows).toContainText('newest-scope');
+    await expect(rows).not.toContainText('slow-scope');
     await expect(page).toHaveURL(/idempotency_key=newest-scope/);
   } finally { release(); }
 });
@@ -401,7 +447,26 @@ test('audit retains all eleven precise filters and keeps drawer focus outside qu
   await page.goto(`/admin/audit?${new URLSearchParams({ ...filters, offset: '83', focus: '999' })}`);
   await expect(page.locator('[data-ui="admin-audit-pagination-recovery"]')).toBeVisible();
   for (const [key, value] of Object.entries(filters)) expect(requests[0].searchParams.get(key)).toBe(value);
-  await page.getByRole('button', { name: /Apply filters|应用筛选/ }).click();
+  const workbench = page.locator('[data-ui="admin-audit-filter-workbench"]');
+  const primary = workbench.locator('[data-ui="admin-audit-primary-filters"]');
+  await expect(primary.locator('input, select')).toHaveCount(3);
+  for (const name of ['event_kind', 'outcome', 'site_id']) await expect(primary.locator(`[name="${name}"]`)).toBeVisible();
+  const more = workbench.locator('details');
+  await expect(more).not.toHaveAttribute('open');
+  await expect(more.locator('[name="account_id"]')).toBeHidden();
+  const active = workbench.locator('[data-ui="admin-audit-active-filters"]');
+  await expect(active).toBeVisible();
+  await expect(active.locator('dd')).toHaveCount(Object.keys(filters).length);
+  await expect(active).toContainText(filters.account_id);
+  await expect(active).toContainText(filters.idempotency_key);
+  await expect(active).toContainText(filters.created_from);
+  await expect(active).toContainText(filters.created_to);
+  await expect(active).toContainText(/Succeeded|成功/);
+  await more.locator('summary').click();
+  await expect(more.locator('[name="account_id"]')).toBeVisible();
+  await expect(more.locator('[name="account_id"]')).toHaveValue(filters.account_id);
+  await more.locator('summary').click();
+  await primary.getByRole('button', { name: /Apply filters|应用筛选/ }).click();
   await expect(page).toHaveURL(/focus=101/);
   await expect.poll(() => requests.length).toBe(2);
   const url = new URL(page.url());
@@ -418,9 +483,10 @@ test('audit retains all eleven precise filters and keeps drawer focus outside qu
   await page.keyboard.press('Escape');
   await expect(inspect).toBeFocused();
   expect(requests).toHaveLength(count);
-  await page.getByRole('link', { name: /Clear filters|清除筛选/ }).click();
+  await primary.getByRole('link', { name: /Clear filters|清除筛选/ }).click();
   await expect(page).toHaveURL(/\/admin\/audit$/);
   await expect.poll(() => requests.at(-1)?.searchParams.has('event_id')).toBe(false);
+  await expect(active).toHaveCount(0);
 });
 
 test('audit Quiet PC workspace keeps filters outside table scrolling in both languages and themes', async ({ page }, testInfo) => {
@@ -490,7 +556,7 @@ test('audit Quiet PC workspace keeps filters outside table scrolling in both lan
   await expect(directory.locator('tbody tr')).toHaveCount(10);
   await expect(page.getByText(/No matching audit evidence|没有匹配的审计证据/)).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('audit-refresh-error.png'), fullPage: true, animations: 'disabled' });
-  await writeAdminVisualReceipt({ page, testInfo, route: '/admin/audit', pageModel: 'diagnostic', dataMode: 'mocked', testedStates: ['ready', 'filtered', 'selected', 'refresh_error'], humanAcceptance: 'pending', pageTitle: page.getByRole('heading', { name: /^(Audit evidence|审计证据)( · [\d,]+)?$/ }), workingSurface: page.locator(directorySelector), browserEvidence: evidence, expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/],
+  await writeAdminVisualReceipt({ page, testInfo, route: '/admin/audit', pageModel: 'diagnostic', dataMode: 'mocked', testedStates: ['ready', 'filtered', 'selected', 'refresh_error'], humanAcceptance: 'pending', pageTitle: page.getByRole('heading', { name: /^(Audit evidence|审计证据)$/ }), workingSurface: page.locator(directorySelector), browserEvidence: evidence, expectedConsoleErrors: [/^Failed to load resource: the server responded with a status of 503 \(Service Unavailable\)$/],
     routeRuleResults: [
       { id: 'single-primary-action', status: 'pass', evidence: 'one explicit Apply in directory filters; refresh/clear/inspect secondary' },
       { id: 'textual-status', status: 'pass', evidence: 'outcome badge includes text and range describes actual returned rows' },
@@ -521,7 +587,6 @@ test('Chinese audit labels distinguish known roles and keep exact raw evidence o
   await expect(table).toContainText('系统任务 · 定时维护任务');
   await expect(table).toContainText('成功');
   await expect(table).toContainText('future.event');
-  await expect(table.locator('tbody tr').last()).not.toContainText('平台管理员');
   await table.getByRole('button', { name: '查看证据', exact: true }).first().click();
   const drawer = page.locator('[data-ui="admin-inspector-drawer"]');
   await drawer.getByText('技术详情', { exact: true }).click();
@@ -529,4 +594,8 @@ test('Chinese audit labels distinguish known roles and keep exact raw evidence o
   await expect(drawer).toContainText('customer_notification.sent');
   await expect(drawer).toContainText('platform:internal_root');
   await page.screenshot({ path: testInfo.outputPath('audit-readable-evidence-1440.png'), fullPage: true });
+  await page.keyboard.press('Escape');
+  await table.getByRole('button', { name: '查看证据', exact: true }).last().click();
+  await expect(drawer.getByText('身份类型待确认 · unknown-source', { exact: true })).toBeVisible();
+  await expect(drawer).not.toContainText('平台管理员');
 });

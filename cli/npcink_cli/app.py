@@ -91,6 +91,7 @@ def _add_spec_arguments(parser: argparse.ArgumentParser, spec: CommandSpec) -> N
             f"--{arg.name.replace('_', '-')}",
             type=int if arg.kind == "int" else str,
             help=arg.help,
+            choices=arg.choices or None,
         )
 
 

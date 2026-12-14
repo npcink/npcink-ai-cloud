@@ -90,21 +90,9 @@ assert.doesNotMatch(
   'summary row must not stretch items and aside across the full width'
 );
 
-assert.match(
-  overviewSource,
-  /data-ui="admin-overview-readiness"[\s\S]*className="space-y-0\.5"/,
-  'overview readiness and helper live in a tighter stacked group'
-);
-assert.match(
-  overviewSource,
-  /data-ui="admin-overview-readiness"[\s\S]*admin\.hierarchy\.readiness_scope[\s\S]*admin\.overview_metrics_unknown/,
-  'overview readiness label and the metrics helper stay visible in the same group'
-);
-assert.match(
-  overviewSource,
-  /secondaryAction=\{<AdminRefreshButton[\s\S]*primaryAction=\{\(/,
-  'overview keeps refresh and the primary runtime action on the header'
-);
+assert.match(overviewSource, /scope=\{\([\s\S]*admin-overview-readiness[\s\S]*admin-overview-conclusion/, 'readiness and conclusion are one visible status group');
+assert.match(overviewSource, /secondaryAction=\{<AdminRefreshButton/, 'overview keeps refresh on the header');
+assert.match(overviewSource, /needsStandaloneAction[\s\S]*primaryActionHref/, 'an important action remains reachable if missing from the table');
 
 assert.doesNotMatch(
   runtimeProfilesSource,

@@ -141,7 +141,7 @@ assert.match(
 );
 assert.match(
   auditSource,
-  /<button type="submit" className="btn btn-primary">\s*\{t\('admin\.audit_workspace\.apply_filters'/,
+  /<button\b[^>]*type="submit"[^>]*>\s*\{t\('admin\.audit_workspace\.apply_filters'/,
   'audit Apply filters stays a visible labeled control'
 );
 assert.match(

@@ -47,6 +47,19 @@ test('four observation views share time and site scope with one selected tab', a
   await expect(page.locator('[data-ui="editor-assist-quality-panel"]')).toContainText('65');
   await expect(tabs.locator('[aria-current="page"]')).toHaveCount(1);
   await expect(page.locator('[data-ui="usage-definitions"]')).toHaveCount(0);
+  const trend = page.locator('[data-ui="editor-quality-trend-samples"]');
+  await expect(trend).not.toHaveAttribute('open', '');
+  for (const [width, height] of [[1440, 1050], [1056, 640]]) {
+    await page.setViewportSize({ width, height });
+    await page.reload();
+    const firstCandidate = page.locator('[data-ui="editor-assist-quality-candidate-table"] tbody tr').first();
+    await expect(firstCandidate).toBeInViewport();
+    await expect(page.locator('[data-ui="editor-quality-sample-limit"]')).toContainText(/观察中|Observing/);
+    await expect(trend.locator('canvas')).toBeHidden();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`quality-problems-${width}.png`), animations: 'disabled' });
+  }
+  await trend.locator('summary').press('Enter');
   await page.setViewportSize({ width: 1920, height: 1080 });
   await expect.poll(() => page.locator('.echarts-for-react').evaluate(element => Math.abs(element.clientWidth - (element.querySelector('canvas')?.clientWidth || 0)))) .toBeLessThan(2);
   await page.waitForTimeout(1200); // ECharts resize and animation are asynchronous.
@@ -61,7 +74,7 @@ test('four observation views share time and site scope with one selected tab', a
   await expect(page.locator('[data-ui="editor-assist-quality-panel"] [role="alert"]')).toHaveText(/Failed to load editor-assist quality|加载编辑辅助质量数据失败/);
   await expect(period.getByRole('button', { pressed: true })).toHaveText(/30/);
   await expect(page.locator('[data-ui="editor-assist-quality-export"]')).toBeDisabled();
-  await expect(page.locator('[data-ui="editor-assist-quality-panel"] dd')).toHaveText(['—', '—', '—', '—']);
+  await expect(page.locator('[data-ui="editor-quality-rate"]')).toHaveCount(0);
   await expect(page.locator('[data-ui="editor-assist-quality-candidate-table"]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('quality-error-1440.png'), fullPage: true });
   await writeAdminVisualReceipt({ page, testInfo, route: '/admin/usage-statistics', pageModel: 'diagnostic', testedStates: ['ready', 'filtered', 'partial_error'], pageTitle: page.getByRole('heading', { name: /Editorial quality evidence|编辑质量证据/, exact: true }), workingSurface: page.locator('[data-ui="editor-assist-quality-panel"]'), browserEvidence: evidence, dataMode: 'mocked', humanAcceptance: 'pending', expectedConsoleErrors: [/503/], routeRuleResults: [
@@ -98,10 +111,10 @@ test('quality keeps scope in URL and distinguishes missing samples from zero rat
   const scope = page.locator('[data-ui="editor-quality-scope"]');
   const task = page.getByRole('combobox');
   await expect(scope).toContainText('site-a');
-  await expect(scope).toContainText('14');
+  await expect(page.getByRole('button', { name: /^14 天$|^14 days$/ })).toHaveAttribute('aria-pressed', 'true');
   await expect(task).toHaveValue('content_summary');
-  await expect(rates.locator('dd')).toHaveText(['—', '—', '—', '—']);
-  await expect(rates.first()).toContainText(/No sample|暂无样本/);
+  await expect(page.locator('[data-ui="editor-quality-sample-limit"]')).toContainText(/当前时间窗没有编辑辅助会话|No editor-assist sessions in this window/);
+  await expect(rates).toHaveCount(0);
   mode = 'pending';
   await page.getByRole('button', { name: /^刷新$|^Refresh$/ }).click();
   await expect(rates.locator('dd')).toHaveText(['0%', '—', '—', '—']);

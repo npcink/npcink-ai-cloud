@@ -6,7 +6,7 @@ import {
   installAdminMocks,
 } from './helpers/admin-operator-fixture';
 
-test('admin overview keeps canonical work destinations primary and evidence collapsed', async ({ page }, testInfo) => {
+test('admin overview keeps one action table and no duplicate evidence panels', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 1050 });
   await installAdminMocks(page);
@@ -28,19 +28,21 @@ test('admin overview keeps canonical work destinations primary and evidence coll
     'href',
     '/admin/troubleshooting'
   );
-  await expect(page.locator('[data-ui="admin-overview-destination"]')).toHaveCount(4);
-  await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/accounts"]')).toBeVisible();
+  await expect(page.locator('[data-ui="admin-overview-destination"]')).toHaveCount(5);
+  await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/usage-statistics"]')).toBeVisible();
+  await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/audit"]')).toBeVisible();
   await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/coverage"]')).toBeVisible();
   await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/support-requests"]')).toBeVisible();
   await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/troubleshooting"]')).toBeVisible();
   await expect(page.locator('[data-ui="admin-overview-destinations"] a[href="/admin/ai-resources"]')).toHaveCount(0);
   await expect(page.locator('[data-ui="admin-overview-destinations"] a[href="/admin/service-settings"]')).toHaveCount(0);
 
-  const extendedEvidence = page.locator('details').filter({
-    hasText: /Platform usage and extended evidence|平台用量与扩展证据/i,
-  });
-  await expect(extendedEvidence).not.toHaveAttribute('open', '');
-  await expect(page.getByRole('heading', { name: /Runtime and usage snapshot|运行与用量快照/i })).toBeHidden();
+  const main = page.getByRole('main');
+  await expect(main.getByRole('table', { name: /Todo and exceptions|待办与异常/ })).toHaveCount(1);
+  await expect(main.getByRole('table')).toHaveCount(1);
+  await expect(main.locator('details')).toHaveCount(0);
+  await expect(main.getByRole('heading', { name: /Runtime and usage snapshot|运行与用量快照/i })).toHaveCount(0);
+  await expect(main.locator('a#runtime-attention')).toHaveAttribute('href', '/admin/troubleshooting');
   const overviewScreenshotPath = testInfo.outputPath('p4-e03-admin-overview.png');
   await page.screenshot({ path: overviewScreenshotPath, fullPage: true });
   await testInfo.attach('p4-e03-admin-overview', {
@@ -48,17 +50,19 @@ test('admin overview keeps canonical work destinations primary and evidence coll
     contentType: 'image/png',
   });
 
-  for (const width of [1440, 900]) {
+  for (const width of [1440, 1056]) {
     await page.setViewportSize({ width, height: 1050 });
     const firstAction = await page.locator('[data-ui="admin-overview-action"]').first().boundingBox();
     expect(firstAction && firstAction.y + firstAction.height).toBeLessThan(1050);
+    await expect(page.getByRole('searchbox', { name: /Customer lookup|客户查找/i })).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await page.screenshot({ path: `/tmp/admin-hierarchy-home-${width}.png` });
+    await page.screenshot({ path: testInfo.outputPath(`overview-${width}.png`), animations: 'disabled' });
   }
 
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(100);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await expect(page.locator('[data-ui="admin-overview-support-lookup"]')).toBeVisible();
+  await page.locator('#admin-support-lookup-query').fill('site.example');
+  await page.locator('#admin-support-lookup-query').press('Enter');
+  await expect(page).toHaveURL(/\/admin\/accounts\?q=site.example/);
 });
 
 test('admin overview surfaces provider budget pressure before dispatch widens', async ({ page }) => {
@@ -165,7 +169,7 @@ test('admin overview API failure preserves the page shell and safe retry', async
   await expect(page.getByRole('button', { name: /^Retry$|^重试$/i })).toBeVisible();
 });
 
-test('overview shows stale read failures and preserves missing metrics as unknown', async ({ page }) => {
+test('overview shows stale read failures and treats missing readiness as unknown', async ({ page }) => {
   await installAdminMocks(page);
   await page.goto('/admin');
   await expect(page.locator('[data-ui="admin-overview-attention"]')).toBeVisible();
@@ -175,8 +179,12 @@ test('overview shows stale read failures and preserves missing metrics as unknow
   await expect(page.locator('[data-ui="admin-overview-attention"]')).toBeVisible();
   await page.route('**/api/admin/overview', (route) => route.fulfill({ json: buildAdminApiEnvelope({}) }));
   await page.getByRole('button', { name: /^Retry$|^重试$/ }).click();
-  await expect(page.getByText(/Some metrics are unavailable|部分指标未返回/)).toBeVisible();
-  await expect(page.locator('main').getByText('—', { exact: true }).first()).toBeVisible();
+  await expect(page.locator('[data-ui="admin-overview-conclusion"]')).toContainText(/Formal operational readiness evidence is unavailable|正式运营就绪证据/);
+  await expect(page.locator('[data-ui="admin-overview-readiness"]')).toHaveText(/Readiness unknown|运营就绪状态未知/);
+  const unknownAction = page.locator('[data-ui="admin-overview-action"]').filter({
+    has: page.getByRole('rowheader', { name: /Readiness unknown|运营就绪状态未知/ }),
+  });
+  await expect(unknownAction.getByRole('cell', { name: '?', exact: true })).toBeVisible();
   await expect(page.getByText(/Refresh failed.*previous snapshot|刷新失败.*旧快照/)).toHaveCount(0);
 });
 
@@ -215,15 +223,13 @@ test('overview diagnostic links retain the selected problem and source start for
   await page.goto('/admin');
   const expected = '/admin/troubleshooting?window=336&site=site-alpha&since=2026-11-02T08%3A00%3A00.000Z&focus=hosted_model.failed_runs';
   await expect(page.locator('[data-ui="admin-overview-action"] a')).toHaveAttribute('href', expected);
-  await expect(page.locator('[data-ui="backoffice-page-header"] a.btn-primary')).toHaveAttribute('href', expected);
-  const link = page.locator('[data-ui="overview-runtime-issue-link"]');
-  await expect(link).toHaveAttribute('href', expected);
-  await page.locator('details').filter({ has: page.locator('summary', { hasText: /Platform usage and extended evidence|平台用量与扩展证据/ }) }).locator('summary').click();
+  await expect(page.getByRole('main').locator(`a[href="${expected}"]`)).toHaveCount(1);
+  const link = page.locator('[data-ui="admin-overview-action"] a');
   await link.click();
   await expect(page).toHaveURL(/focus=hosted_model.failed_runs/);
   // A changed live scope may not contain the snapshot's issue; never silently select another.
   await expect(page.locator('[data-ui="runtime-focus-absent"]')).toBeVisible();
-  await expect(page.locator('[data-ui="runtime-diagnostic-issue"][aria-pressed="true"]')).toHaveCount(0);
+  await expect(page.locator('[data-ui="runtime-anomaly-row"][aria-current="true"]')).toHaveCount(0);
 });
 
 test('overview keeps an unmatched projected issue distinct and does not invent source time', async ({ page }) => {
@@ -239,4 +245,21 @@ test('overview keeps an unmatched projected issue distinct and does not invent s
   const action = page.locator('[data-ui="admin-overview-action"]');
   await expect(action).not.toContainText(/Call records missing|调用记录缺失/);
   await expect(action.locator('a')).toHaveAttribute('href', '/admin/troubleshooting?window=336&focus=hosted_model.failed_runs');
+});
+
+
+test('ready overview without watch items has one quiet empty table and no synthetic counts', async ({ page }) => {
+  await installAdminMocks(page);
+  await page.route('**/api/admin/overview', route => route.fulfill({ json: buildAdminApiEnvelope({
+    generated_at: '2026-12-14T00:00:00Z',
+    operator_projection: {
+      revision: 'admin-overview-operator-projection-v1', status: 'ok', conclusion_code: 'ok',
+      readiness: { status: 'ready', checks_failed: 0, failure_scopes: [] }, watch_items: [],
+    },
+  }) }));
+  await page.goto('/admin#runtime-attention');
+  await expect(page.getByRole('main').getByRole('table')).toContainText(/No immediate items need follow-up|当前没有需要立即跟进的事项/);
+  await expect(page.locator('[data-ui="admin-overview-action-count"]')).toHaveCount(0);
+  await expect(page.locator('[data-ui="admin-overview-readiness"]')).toContainText(/Operationally ready|已达到运营就绪|运营就绪/);
+  await expect(page.locator('#runtime-attention')).toBeVisible();
 });

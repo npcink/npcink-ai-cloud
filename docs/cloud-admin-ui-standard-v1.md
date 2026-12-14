@@ -915,9 +915,9 @@ This section generalizes the accepted inspector rule in §2.21 into a page-wide 
 - The header `scope` slot is only for a dynamic window, site, or object range. Do not use it for a static WordPress / read-only boundary or a count-qualifier caveat.
 - Subscription detail (`frontend/src/app/admin/subscriptions/[subscriptionId]/page.tsx`): keep one next-step sentence (for example “请刷新本期用量统计” / “Refresh usage statistics”) and the visible “刷新本期账单统计” button. Fold `period_boundary`, the Free / removed-site sentences, and “does not mean payment failure or blocked Cloud access” into the conclusion title’s hint.
 - Account detail commercial coverage (`#coverage-actions`): match the overview treatment — title plus packed stats; move `nextStepDescription` into the title-adjacent hint (for example `data-ui="account-commercial-posture-hint"`). Keep package actions and the payment table visible.
-- Usage observability: fold `data-ui="usage-source-note"` (Cloud and plugin modes) and the 5,000-row sample-limit line when `possibly_truncated` into the page-title hint. Leave the 统计口径 disclosure and the “查看技术验证记录 / 返回运行记录” links visible.
+- Usage observability (`/admin/usage-statistics`, operator-approved 2026-12-13): show the selected period once in the period control; prioritize failures in the compact summary and default table order. Keep current unknown/empty states, scope, freshness and the 5,000-row cap visible when relevant. “统计参考” below the table is the single opt-in entry for the stable source note (`data-ui="usage-source-note"`), detailed metrics and definitions, including the plugin technical-validation link. As of the 2026-12-14 usage-only follow-up, do not render Web comparison charts or a second trend table: the existing read-only CLI returns the runtime comparison data for local AI. The active technical-validation scope and “返回运行记录” action remain directly visible.
+- Plugin observability (`/admin/plugin-observability`, 2026-12-13 refinement to §§2.11–2.14): keep one conditional status line and the existing scope filters; show failure groups and sites with actual signals first. No samples, observed zero errors, stale reads and incomplete grouping remain distinguishable. Use one scope-preserving link to the Plugin records tab for all retained reports, explicitly including technical validation on arrival. The unique linked-run receipt sample, unaffected sites, trend and watch workflows remain available on demand; the source semantics and active alert count must not be hidden.
 - Media observability: fold `data-ui="media-history-scope"` into the page-title hint. When a format filter is on, join “ordinary image delivery is outside this format scope” to the existing `data-ui="media-delivery-limits"` hint. Keep delivery figures and actions visible.
-- Plugin observability: fold `admin.plugin_obs_no_errors` into the page-title hint; the “errors were reported; check subsequent runs” sentence may stay as the one visible next-step. Fold the Recent reports receipt-time / unlinked-run meta line into that table’s title-adjacent hint. Keep labeled row actions visible.
 - Audit evidence and model suppliers: move `admin.audit_workspace.boundary` and `admin.hierarchy.supplier_scope` out of the always-visible `scope` slot and into the title-adjacent hint. `supplier_scope` must join the existing page-description hint so the title has exactly one ⓘ. Keep one page description. Do not change audit “应用筛选” / “清除筛选”, or “添加模型供应商” / “配置”.
 - Unit economics: fold `admin.economics.snapshot_note` into the existing `admin.economics.scope` hint so the title has exactly one ⓘ. Leave the accounting-notes disclosure and the local-bills “仅本地估算” tip unchanged.
 - Service settings current budget occupancy (`data-ui="provider-budget-runtime-state"`): fold the “not the supplier bill” caveat and the empty-state “does not establish that the supplier charged nothing” line into the subsection title hint. Keep the occupancy table or a short empty “暂无本期计数”, and keep “保存估算预算” visible. Leave the upper policy sentences as the one description for those settings blocks. Leave the Alipay return-URL field help unchanged.
@@ -1083,6 +1083,36 @@ This section keeps admin toasts from covering in-dialog/drawer alerts and stops 
 3. **AI resources delete failures**: On `requestProviderConnectionDelete` preflight failure and `deleteProviderConnection` delete failure, keep the error beside the affected row (`data-ui="provider-delete-error"`), including when a conflict clears confirmation, and drop the duplicate `toast.error`. Keep success toasts that fire after the dialog/confirm closes.
 4. **Plugin observability attention failures**: On mute / attention-state POST failure, keep the page error banner (`setError`) and drop the duplicate `toast.error`. Leave the success toast after reload alone (placement covers stacking).
 5. **Out of scope**: other success toasts; 保存用途 validation; probe API behavior; `explicit_verification_required` copy; typography/icon/density drive-bys; previously deferred density leftovers.
+
+### 2.41 Runtime Troubleshooting: Anomaly Table and CLI Handoff
+
+For `/admin/troubleshooting` only, this overrides the inspector layout, trend,
+record, export and review-workbench requirements in §§2.16, 2.17 and 2.21.
+Keep the scope, visible assessment/uncertainty and one anomaly table with a
+row-local “Copy for AI” action. Explicit links retain the requested site,
+capability, time window, review lower bound, anomaly focus and exact-run ID;
+only a site-bound exact-run link reads and shows that run's minimal summary.
+Investigation, comparison cohorts and review evidence are read through the CLI,
+not duplicated in another Web panel. Other Admin routes are unaffected.
+
+### 2.42 Audit Evidence: Compact Directory and Exact Receipts
+
+On `/admin/audit`, keep a single event table and a compact toolbar with event,
+result and site filters. Account and other exact/support filters remain under
+More filters, with effective conditions visible. Keep server-owned pagination,
+freshness and failure/partial states. Drop the repeated title count, duration and
+internal evidence-validation paths from the browser view. Keep the existing
+exact receipt destination (including operator and technical metadata); its AI
+handoff carries only the Cloud origin and exact event ID, never a payload or token.
+This supersedes only the affected Audit evidence instructions in batches 12 and 40.
+
+### 2.43 Agent Feedback: Signal Table and Read-only CLI
+
+The feedback page is for discovery: keep the current site/window, quality sample size and truncation, same-scope refresh failure, and one table of actionable signals. Distinguish runtime errors from no results and editor application from confirmed WordPress saves. Do not equate no listed signals with a quality pass. Keep URL focus and copy the scope for `npcink diagnostics feedback`; trends, scenario/source breakdowns, and full sample bases are CLI evidence, not secondary Web panels.
+
+### Overview: an operator entry point, not another analysis surface
+
+On `/admin`, keep platform status, formal readiness and snapshot freshness, one action table, and customer lookup. Keep blocked, unknown and stale states explicit; retain exact diagnostic links and the existing customer register. Remove duplicate KPIs and folded runtime, usage, commercial and audit evidence panels. Use the owning pages and existing read-only CLI instead. This supersedes earlier overview-only instructions about extended evidence or separate readiness/KPI composition.
 
 ## 3. Page Models
 

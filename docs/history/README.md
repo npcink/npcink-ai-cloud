@@ -19,6 +19,8 @@ boundaries, engineering standards, runbooks, and plans in the `docs/` root.
 - [运行与观测开发复盘与试用交接（2026-09-11）](admin/2026/runtime-observation-closeout-2026-09-11.md)
   — 页面定位、插件上报接通、部署与浏览器证据、历史问题处理边界。
 
+- [Admin CLI 与运行观测收尾复盘（2026-12-14）](admin/2026/admin-cli-observability-closeout-2026-12-14.md)
+  — 历史问题处置、Web 与 AI 分工、验收和清理边界。
 - [Admin acceptance evidence](admin/2026/) - dated route and interaction
   acceptance records, grouped by delivery phase.
 - [Portal evidence](portal/2026/) - dated Portal implementation histories,

@@ -9,6 +9,7 @@ const readSource = (path) => readFileSync(resolve(FRONTEND_ROOT, path), 'utf8');
 const layoutSource = readSource('src/app/admin/layout.tsx');
 const pluginSource = readSource('src/app/admin/plugin-observability/page.tsx');
 const troubleshootingSource = readSource('src/app/admin/troubleshooting/page.tsx');
+const exactRunSource = readSource('src/features/admin/observability/useRuntimeRunEvidence.ts');
 
 assert.match(
   layoutSource,
@@ -23,7 +24,6 @@ assert.match(
 
 for (const [label, source] of [
   ['plugin observability', pluginSource],
-  ['runtime troubleshooting', troubleshootingSource],
 ]) {
   assert.match(
     source,
@@ -41,5 +41,18 @@ for (const [label, source] of [
     `${label} cleanup must invalidate and abort the active request`
   );
 }
+
+for (const [label, source] of [
+  ['runtime summary', troubleshootingSource],
+  ['exact runtime lookup', exactRunSource],
+]) {
+  assert.match(source, /new AbortController\(\)[\s\S]*signal: controller\.signal/, `${label} sends an abortable request`);
+  assert.match(source, /if \(controller\.signal\.aborted\) return;/, `${label} must ignore results after cancellation`);
+  assert.match(source, /return \(\) => controller\.abort\(\)/, `${label} aborts the obsolete effect before replacement`);
+}
+assert.match(troubleshootingSource, /snapshot\?\.scope === scope \? snapshot\.data : null/,
+  'summary snapshot is visible only in its original scope');
+assert.match(exactRunSource, /snapshot\?\.key === key \? snapshot : null/,
+  'exact evidence is visible only for the current scoped attempt');
 
 console.log('frontend_request_context_contract: ok');

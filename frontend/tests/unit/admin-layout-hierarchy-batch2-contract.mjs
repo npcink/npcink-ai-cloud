@@ -35,20 +35,8 @@ assert.doesNotMatch(
   'default page header must not use an independent large rounded card'
 );
 
-const actionBlock = overviewSource.match(
-  /data-ui="admin-overview-action"[\s\S]*?<\/div>\s*\)\)\}/
-)?.[0] ?? '';
-assert.match(actionBlock, /data-ui="admin-overview-action"/, 'overview todo rows remain marked');
-assert.doesNotMatch(
-  actionBlock,
-  /justify-between/,
-  'overview todo rows must not stretch counts with justify-between'
-);
-assert.match(
-  actionBlock,
-  /md:flex-row md:items-center md:gap-x-4/,
-  'overview todo rows pack the count next to the title group'
-);
+assert.match(overviewSource, /<tr key=\{[^\n]+data-ui="admin-overview-action"/, 'overview projects a single table row per task');
+assert.match(overviewSource, /whitespace-nowrap px-4 py-2 text-right align-top tabular-nums/, 'overview counts stay in a compact numeric column');
 
 assert.match(
   coverageSource,
@@ -66,36 +54,6 @@ assert.match(
   'valued coverage statuses, needs-action, all, and the active view stay discoverable'
 );
 
-const metricsBlock = troubleshootingSource.match(
-  /data-ui="runtime-diagnostic-metrics"[\s\S]*?<\/dl>/
-)?.[0] ?? '';
-assert.match(metricsBlock, /data-ui="runtime-diagnostic-metrics"/, 'diagnostic metrics marker remains');
-assert.match(metricsBlock, /data-ui="runtime-data-integrity"/, 'completeness caveat stays on coverage metrics');
-assert.doesNotMatch(
-  metricsBlock,
-  /grid-cols-\[minmax\(4rem/,
-  'diagnostic metrics must not use the three-column metric wall'
-);
-assert.doesNotMatch(
-  metricsBlock,
-  /text-base/,
-  'diagnostic metrics must not use large-numeral tile type'
-);
-assert.match(
-  metricsBlock,
-  /flex flex-wrap items-baseline/,
-  'diagnostic metrics use a compact wrapping row'
-);
-assert.match(
-  troubleshootingSource,
-  /data-ui="runtime-period-assessment"[^>]*flex flex-wrap items-start/,
-  'wide diagnostic conclusion and metrics pack in a compact wrapping cluster (batch 15 supersedes the mid-gap two-pane split)'
-);
-assert.doesNotMatch(
-  troubleshootingSource,
-  /data-ui="runtime-period-assessment"[\s\S]*min-\[1280px\]:grid-cols-\[minmax\(0,1fr\)_minmax\(24rem,0\.85fr\)\]/,
-  'period assessment must not use the mid-gap 1fr / 0.85fr split'
-);
 assert.match(
   troubleshootingSource,
   /toolbarControls=\{<AdminObservationWindow/,

@@ -18,6 +18,14 @@ async function harness(page: Page) {
   await installAdminMocks(page, { unhandledAdminRequests: unhandled });
   return { unhandled, errors, network, api };
 }
+function sourceFileEvidence(repoRoot: string, path: string) {
+  try {
+    return { path, sha256: createHash('sha256').update(readFileSync(resolve(repoRoot, path))).digest('hex') };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return { path, sha256: null, deleted: true };
+  }
+}
 async function picture(page: Page, testInfo: TestInfo, name: string, observation: Awaited<ReturnType<typeof harness>>, surface: string) {
   const repoRoot = execFileSync('git', ['rev-parse', '--show-toplevel'], { encoding: 'utf8' }).trim();
   const gitOptions = { cwd: repoRoot, encoding: 'utf8' as const };
@@ -37,18 +45,23 @@ async function picture(page: Page, testInfo: TestInfo, name: string, observation
         ...execFileSync('git', ['diff', '--name-only'], gitOptions).trim().split('\n'),
         ...execFileSync('git', ['diff', '--cached', '--name-only'], gitOptions).trim().split('\n'),
         ...execFileSync('git', ['ls-files', '--others', '--exclude-standard'], gitOptions).trim().split('\n'),
-      ])].filter(Boolean).map(path => ({ path, sha256: createHash('sha256').update(readFileSync(resolve(repoRoot, path))).digest('hex') })),
+      ])].filter(Boolean).map(path => sourceFileEvidence(repoRoot, path)),
     },
     rules: { singleTitle: 'pass', noHorizontalOverflow: 'pass', visibleWorkingSurface: 'pass', textualState: 'pass',
       contextRecovery: 'pass', visualScan: 'review_required' }, screenshot: `${name}-${viewport.width}.png`,
-    browser: observation, expectedFaults: ['503 synthetic failures', 'RSC prefetch cancellation during route navigation'], humanAcceptance: 'pending',
+    browser: observation, expectedFaults: ['503 synthetic failures', 'RSC prefetch cancellation during route navigation',
+      ...(name.startsWith('runtime-') ? ['obsolete runtime summary and exact-run reads are canceled'] : [])], humanAcceptance: 'pending',
   }, null, 2));
 }
-function verifyBrowser(state: Awaited<ReturnType<typeof harness>>) {
+function verifyBrowser(state: Awaited<ReturnType<typeof harness>>, { allowRuntimeReadCancellation = false } = {}) {
   expect(state.unhandled).toEqual([]);
   expect(state.api.filter(value => !value.startsWith('GET '))).toEqual([]);
   expect(state.errors.filter(value => !/Failed to load resource: the server responded with a status of 503/.test(value))).toEqual([]);
-  expect(state.network.filter(value => !/^GET http:\/\/127\.0\.0\.1:3301\/admin[^ ]*[?&]_rsc=[^ ]+ net::ERR_ABORTED$/.test(value))).toEqual([]);
+  const canceledPrefetch = /^GET http:\/\/127\.0\.0\.1:\d+\/admin[^ ]*[?&]_rsc=[^ ]+ net::ERR_ABORTED$/;
+  const canceledRuntimeRead = /^GET http:\/\/127\.0\.0\.1:\d+\/api\/admin\/runtime-telemetry(?:\/runs)?\?[^ ]+ net::ERR_ABORTED$/;
+  const canceledIcon = /^GET http:\/\/127\.0\.0\.1:\d+\/icon\.svg\?icon\.[^ ]+ net::ERR_ABORTED$/;
+  expect(state.network.filter(value => !canceledPrefetch.test(value) && !canceledIcon.test(value) &&
+    !(allowRuntimeReadCancellation && canceledRuntimeRead.test(value)))).toEqual([]);
 }
 const refresh = (page: Page) => page.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
 
@@ -86,7 +99,8 @@ for (const width of [1440, 1056]) {
     await page.keyboard.press('Escape');
     await picture(page, testInfo, 'audit-review-site-precedence', state, '[data-ui="admin-audit-directory"]');
     await navigate('/admin/audit?account_id=acct_other');
-    await expect(rows).toHaveCount(0); await expect(issues).toContainText('items[1]');
+    await expect(rows).toHaveCount(0); await expect(issues).toContainText(/1 record|1 条记录/i);
+    await expect(issues).not.toContainText('items[1]');
     await navigate('/admin/audit?site_id=site_contract'); await expect(rows).toHaveCount(1);
     for (const [key, bound, rowTime] of [
       ['created_from', '2026-11-02T06:00:00.000002Z', '2026-11-02T06:00:00.000001Z'],
@@ -94,7 +108,8 @@ for (const width of [1440, 1056]) {
     ]) {
       created = rowTime;
       await navigate(`/admin/audit?${new URLSearchParams({ site_id: 'site_contract', [key]: bound })}`);
-      await expect(rows).toHaveCount(0); await expect(issues).toContainText('items[1]');
+      await expect(rows).toHaveCount(0); await expect(issues).toContainText(/1 record|1 条记录/i);
+      await expect(issues).not.toContainText('items[1]');
       expect(new URL(state.api.at(-1)!.slice(4)).searchParams.get(key)).toBe(bound);
     }
     await picture(page, testInfo, 'audit-review-microsecond-rejected', state, '[data-ui="admin-audit-directory"]');
@@ -115,7 +130,10 @@ for (const width of [1440, 1056]) {
       await expect(page).toHaveURL(url => url.searchParams.get('created_from') === expected && url.searchParams.get('created_to') === expected);
       const body = await response.json();
       await expect(rows).toHaveCount(1);
-      await expect(rows).toContainText(body.data.items[0].actor_ref);
+      await rows.getByRole('button').click();
+      await expect(page.getByRole('dialog')).toContainText(body.data.items[0].actor_ref);
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
       await expect(issues).toHaveCount(0);
       await expect(page.locator('[data-ui="admin-audit-table-scroll"]')).toHaveAttribute('aria-busy', 'false');
       await settle();
@@ -250,26 +268,29 @@ for (const width of [1440, 1056]) {
       if (runMode === 'empty') data.items = [];
       await route.fulfill({ json: buildAdminApiEnvelope(data) });
     });
-    await page.goto('/admin/troubleshooting?site=site_contract&focus=hosted_model.provider_call_gap&panel=records');
+    const table = '[data-ui="runtime-anomaly-table"]';
+    const exact = page.locator('[data-ui="runtime-exact-run"]');
+    await page.goto('/admin/troubleshooting?site=site_contract&run_id=run_contract');
     await expect(page.locator('[data-ui="runtime-diagnostic-source-error"]')).toBeVisible();
-    await expect(page.getByText(/No requests in this period|所选时段没有请求|No monitored anomalies found|未发现已监测异常/)).toHaveCount(0);
+    await expect(page.getByText(/No requests in this period|所选时段没有请求|No monitored anomalies in this window|所选时段未发现监测异常/)).toHaveCount(0);
+    await expect(exact.locator('[data-ui="runtime-exact-evidence-issues"]')).toBeVisible();
+    await expect(exact).not.toContainText('contract/rewrite');
     mode = 'rows'; await refresh(page);
     await expect(page.locator('[data-ui="runtime-diagnostic-evidence-issues"]')).toBeVisible();
-    await expect(page.locator('[data-ui="runtime-run-evidence-issues"]')).toContainText('2');
-    await expect(page.locator('[data-ui="runtime-run-evidence"]')).not.toContainText('site_other');
-    await picture(page, testInfo, 'runtime-partial', state, '[data-ui="runtime-diagnostic-table-frame"]');
-    await page.locator('[data-ui="runtime-run-evidence"]').getByRole('button', { name: /View detail|查看详情/ }).click();
-    await expect(page.getByRole('dialog')).toContainText('run_contract'); await page.keyboard.press('Escape');
-    mode = 'failure'; await refresh(page); await expect(page.locator('[data-ui="runtime-diagnostic-source-error"]')).toBeVisible();
-    await picture(page, testInfo, 'runtime-refresh-failed', state, '[data-ui="runtime-diagnostic-table-frame"]');
-    mode = 'normal'; runMode = 'normal'; await refresh(page); await expect(page.locator('[data-ui="runtime-diagnostic-source-error"]')).toHaveCount(0);
-    await expect(page.locator('[data-ui="runtime-run-evidence-issues"]')).toHaveCount(0);
-    // Exact run mode must reject the wrong target as well.
+    await expect(exact.getByRole('button', { name: /Copy for AI|复制给 AI/ })).toHaveCount(0);
+    await picture(page, testInfo, 'runtime-partial', state, table);
+    mode = 'failure'; await refresh(page);
+    await expect(page.locator('[data-ui="runtime-diagnostic-source-error"]')).toContainText(/previous snapshot|上次快照/);
+    await picture(page, testInfo, 'runtime-refresh-failed', state, table);
+    mode = 'normal'; runMode = 'normal'; await refresh(page);
+    await expect(page.locator('[data-ui="runtime-diagnostic-source-error"]')).toHaveCount(0);
+    await expect(exact).toContainText('contract/rewrite');
+    // Exact run mode must reject the wrong site even when the response otherwise parses.
     await page.goto('/admin/troubleshooting?site=site_other&run_id=run_contract');
-    await expect(page.locator('[data-ui="runtime-exact-evidence-issues"]')).toBeVisible();
-    await expect(page.locator('[data-ui="runtime-exact-run"]')).not.toContainText('text.contract');
+    await expect(exact.locator('[data-ui="runtime-exact-evidence-issues"]')).toBeVisible();
+    await expect(exact).not.toContainText('contract/rewrite');
     mode = 'empty'; runMode = 'empty'; await page.goto('/admin/troubleshooting?site=site_contract');
     await expect(page.getByText(/No requests in this period|所选时段没有请求/).first()).toBeVisible();
-    await picture(page, testInfo, 'runtime-empty', state, 'main'); verifyBrowser(state);
+    await picture(page, testInfo, 'runtime-empty', state, 'main'); verifyBrowser(state, { allowRuntimeReadCancellation: true });
   });
 }

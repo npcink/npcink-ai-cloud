@@ -125,8 +125,8 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await expect(page.getByRole('link', { name: /Inspect readiness failures|检查就绪失败项/i })).toBeVisible();
   await expect(page.locator('[data-ui="admin-overview-destination"][href="/admin/coverage"]')).toBeVisible();
   await expect(page.getByRole('link', { name: /Open customer service status|打开客户服务状态|打開客戶服務狀態/i })).toHaveCount(0);
-  await page.getByText(/Platform usage and extended evidence|平台用量与扩展证据|平台用量與擴展證據/i).click();
-  await expect(page.getByRole('heading', { name: /Which runtime signals need follow-up\?|哪些运行时状态需要继续跟进|哪些執行時狀態需要繼續跟進/i })).toBeVisible();
+  await expect(page.getByRole('main').getByRole('table', { name: /Todo and exceptions|待办与异常/ })).toBeVisible();
+  await expect(page.getByRole('main').locator('details')).toHaveCount(0);
   await expect(
     page
       .getByText(/Call records missing|调用记录缺失/i)
@@ -212,14 +212,9 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await page.goto('/admin/troubleshooting');
   await expect(page.getByRole('heading', { name: /Runtime diagnostics|运行诊断|運行診斷/i })).toBeVisible();
   await expect(page.locator('[data-ui="runtime-diagnostic-conclusion"]')).toBeVisible();
-  const runtimeEvidenceSection = page.locator('#runtime-evidence');
-  await runtimeEvidenceSection.click();
-  await expect(page.getByRole('dialog').getByText(/Runtime resolution|运行时解析/i).first()).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(runtimeEvidenceSection).toBeFocused();
-  const evidenceLanesSection = page.locator('#evidence-lanes');
-  await expect(evidenceLanesSection).toBeVisible();
-  await expect(evidenceLanesSection.locator('a[href="/admin/plugin-observability?window=336"]')).toBeVisible();
+  const anomalyTable = page.locator('[data-ui="runtime-anomaly-table"]');
+  await expect(anomalyTable.getByRole('table')).toBeVisible();
+  await expect(page.getByRole('main').getByRole('link', { name: /^(Runtime observation|运行观测)$/ })).toHaveAttribute('href', '/admin/usage-statistics?window=336&from=troubleshooting');
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.locator('a[href="/admin/hosted-models"]')).toHaveCount(0);
 

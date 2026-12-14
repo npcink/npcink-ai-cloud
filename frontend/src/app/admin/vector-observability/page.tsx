@@ -4,7 +4,6 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
-  BackofficeEmptyState,
   BackofficeDiagnosticNotice,
   BackofficeDisclosure,
   BackofficePageHeader,
@@ -324,7 +323,20 @@ function AdminVectorObservabilityContent() {
   );
   const selectedError = focusedErrorCode
     ? data?.errors.find(item => failureKey(item) === focusedErrorCode || (item.kind === 'search' && item.errorCode === focusedErrorCode)) || null
-    : data?.errors[0] || null;
+    : null;
+  const failureGroups = useMemo(() => {
+    const groups = new Map<string, { items: VectorObservabilityData['errors']; count: number; latest: string }>();
+    for (const item of data?.errors ?? []) {
+      const key = JSON.stringify([item.kind, vectorErrorDisplay(item.errorCode, 'en').title]);
+      const group = groups.get(key) ?? { items: [], count: 0, latest: '' };
+      group.items.push(item);
+      group.count += item.count;
+      if (item.lastSeenAt > group.latest) group.latest = item.lastSeenAt;
+      groups.set(key, group);
+    }
+    return [...groups.entries()];
+  }, [data]);
+  const selectedGroup = selectedError ? failureGroups.find(([, group]) => group.items.includes(selectedError))?.[1] : undefined;
   const selectedFailureGuidance = selectedError ? getVectorFailureGuidance(selectedError.errorCode) : null;
   const diagnosticParams = new URLSearchParams({ window: String(windowHours) });
   if (siteIdFilter.trim()) diagnosticParams.set('site', siteIdFilter.trim());
@@ -334,7 +346,7 @@ function AdminVectorObservabilityContent() {
   const failureTotal = (data?.totals.indexFailedTotal || 0) + (data?.totals.searchFailedTotal || 0);
   const isEmpty =
     data !== null &&
-    data.failureCountsKnown &&
+    data.failureCountsKnown && failureTotal === 0 && !data.errors.length &&
     data.totals.indexJobsTotal === 0 &&
     data.totals.searchQueriesTotal === 0 &&
     data.totals.currentChunkCount === 0 &&
@@ -388,15 +400,12 @@ function AdminVectorObservabilityContent() {
           {t('common.apply', {}, 'Apply')}
         </button>
         {siteIdFilter ? <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setSiteIdInput(''); updateUrl({ site: null, focus: null }); }}>{t('common.clear_filters', {}, 'Clear filters')}</button> : null}
-        {data ? (
-          <span className="inline-flex items-center gap-1" data-ui="vector-signal-scope">
-            <BackofficeStatusBadge status={data.health.status} label={`${c('所选时段信号', 'Selected-period signal')}: ${vectorStatusLabel(t, data.health.status)} · ${c('健康分', 'Health score')}: ${data.health.score}`} />
-            <AdminHelpTip label={c('这是所选时段的历史汇总，未核实当前恢复状态。已索引量为最新留存快照，非时段新增。', 'Historical evidence for the selected period; current recovery is unverified. Indexed counts are latest retained snapshots, not period additions.')}>
-              {c('这是所选时段的历史汇总，未核实当前恢复状态。已索引量为最新留存快照，非时段新增。', 'Historical evidence for the selected period; current recovery is unverified. Indexed counts are latest retained snapshots, not period additions.')}
-            </AdminHelpTip>
-          </span>
-        ) : null}
+        {(!siteIdFilter || siteIdInput.trim() !== siteIdFilter) ? <span className="text-xs text-slate-500">
+          {siteIdFilter || t('admin.vector_obs.all_sites', {}, 'All sites')}
+        </span> : null}
       </div>
+
+      {error ? <BackofficeDiagnosticNotice message={error} staleDescription={data ? t('admin.vector_obs.stale_notice', {}, 'The last successfully loaded vector snapshot remains visible.') : undefined} retryLabel={t('common.retry')} onRetry={() => void loadData(true)} /> : null}
 
       {absentFocus ? <div data-ui="vector-focus-absent" role="status" className="border border-slate-200 p-3 text-sm dark:border-slate-800">
         {c('指定错误不在当前范围或返回的分组中；未选择其他错误。', 'The requested error is outside this scope or returned groups; no other error was selected.')} <code className="break-all">{focusedErrorCode}</code>
@@ -416,162 +425,147 @@ function AdminVectorObservabilityContent() {
           <Link className="text-blue-700 underline dark:text-blue-300" href={diagnosticHref}>{c('查看运行诊断', 'View runtime diagnostics')}</Link>
         </>}
       /> : null}
-      {!data ? null : (
-        <div data-ui="vector-observability-metrics" className="grid grid-cols-3 gap-2 md:grid-cols-5">
-          {[
-            { label: t('admin.vector_obs.indexed', {}, 'Indexed'), value: formatNumber(data.totals.currentDocumentCount), detail: t('admin.vector_obs.detail_chunks', { count: formatNumber(data.totals.currentChunkCount) }, '{{count}} chunks') },
-            { label: t('admin.vector_obs.searches', {}, 'Searches'), value: formatNumber(data.totals.searchQueriesTotal), detail: t('admin.vector_obs.detail_no_hit', { count: formatNumber(data.totals.noHitTotal) }, '{{count}} no-hit') },
-            { label: t('admin.vector_obs.no_hit_rate', {}, 'No-hit rate'), value: data.totals.searchQueriesTotal ? formatPercent(data.totals.noHitRate) : '—', warn: data.totals.noHitRate >= 0.25 },
-            { label: t('admin.vector_obs.p95', {}, 'P95 search'), value: data.totals.searchQueriesTotal ? `${formatNumber(data.totals.p95SearchLatencyMs)}ms` : '—', detail: t('admin.vector_obs.detail_top1', { score: formatScore(data.totals.avgTop1Score) }, 'top1 {{score}}') },
-            { label: t('admin.vector_obs.errors', {}, 'Errors'), value: data.failureCountsKnown ? formatNumber(failureTotal) : '—', detail: data.failureCountsKnown ? `${failureKind('index')} ${data.totals.indexFailedTotal} · ${failureKind('search')} ${data.totals.searchFailedTotal}` : c('计数未核实', 'Counts unverified'), warn: failureTotal > 0 },
-          ].map((tile) => (
-            <div key={tile.label} className="admin-tier-card px-3 py-2">
-              <p className="truncate text-xs text-slate-500 dark:text-slate-400">{tile.label}</p>
-              <p className={`mt-0.5 text-lg font-semibold leading-7 ${tile.warn ? 'text-amber-700 dark:text-amber-300' : 'text-slate-950 dark:text-white'}`}>{tile.value}</p>
-              {tile.detail ? <p className="truncate text-[0.65rem] text-slate-400 dark:text-slate-500">{tile.detail}</p> : null}
-            </div>
-          ))}
+      {data && !isEmpty ? (
+        <div data-ui="vector-observability-metrics" className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm">
+          {data.failureCountsKnown ? <>
+            <span className={failureTotal ? 'font-medium text-amber-700 dark:text-amber-300' : undefined}>{c('失败', 'Failures')} {formatNumber(failureTotal)}</span>
+            <span className="tabular-nums">{failureKind('index')} {formatNumber(data.totals.indexFailedTotal)} · {failureKind('search')} {formatNumber(data.totals.searchFailedTotal)}</span>
+          </> : <span className="font-medium text-amber-700 dark:text-amber-300">{c('失败计数未核实', 'Failure counts unverified')}</span>}
+          {guidance?.kind.startsWith('slow') ? <span>P95 {formatNumber(data.totals.p95SearchLatencyMs)} ms</span> : null}
+          {guidance?.kind === 'no_hit' ? <span>{c('无命中率', 'No-hit rate')} {formatPercent(data.totals.noHitRate)}</span> : null}
+          {guidance ? <span data-ui="vector-signal-scope" className="text-xs text-slate-500 dark:text-slate-400">{c('历史信号，当前恢复未核实', 'Historical signal; current recovery is unverified')}</span> : null}
         </div>
-      )}
-
-      {error ? <BackofficeDiagnosticNotice message={error} staleDescription={data ? t('admin.vector_obs.stale_notice', {}, 'The last successfully loaded vector snapshot remains visible.') : undefined} retryLabel={t('common.retry')} onRetry={() => void loadData(true)} /> : null}
-
+      ) : null}
 
       {!data ? null : isEmpty ? (
         <>
-          <BackofficeEmptyState
-            title={t('admin.vector_obs.empty_title', {}, 'No vector activity yet')}
-            description={t(
-              'admin.vector_obs.empty_desc',
-              {},
-              'Vector observability will populate after sites run knowledge sync or semantic search through Cloud.'
-            )}
-          />
-          <section className="admin-tier-card p-4">
-            <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
-              {t('admin.vector_obs.empty_checks_title', {}, 'Read-only checks')}
-            </h3>
-            <ul className="mt-3 space-y-2 text-sm text-slate-600 dark:text-slate-300">
-              {emptyChecks.map((item) => (
-                <li key={item} className="flex gap-2">
-                  <span aria-hidden="true" className="mt-2 h-1.5 w-1.5 rounded-full bg-slate-400" />
-                  <span>{item}</span>
-                </li>
-              ))}
+          <h2 className="text-sm font-semibold">{t('admin.vector_obs.empty_title', {}, 'No vector activity yet')}</h2>
+          <BackofficeDisclosure summary={t('admin.vector_obs.empty_checks_title', {}, 'Read-only checks')} summaryClassName="py-2">
+            <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.vector_obs.empty_desc', {}, 'Vector observability will populate after sites run knowledge sync or semantic search through Cloud.')}</p>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-600 dark:text-slate-300">
+              {emptyChecks.map((item) => <li key={item}>{item}</li>)}
             </ul>
-          </section>
+          </BackofficeDisclosure>
         </>
       ) : (
         <>
-          {data.errorsTruncated ? <p className="text-xs text-amber-700 dark:text-amber-300">{c('仅显示前 25 个失败分组；顶部失败总数包含全部记录。', 'Only the first 25 failure groups are shown; the headline includes all failures.')}</p> : null}
-          {data.errors.length ? <section data-ui="vector-error-workspace" className="admin-tier-card overflow-hidden p-0 md:p-0">
-            <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800"><h2 className="text-sm font-semibold text-slate-950 dark:text-white">{t('admin.vector_obs.error_queue_title', {}, 'Vector error queue')}</h2></div>
-            <div className="grid xl:grid-cols-[minmax(0,1fr)_22rem]">
-              <div className="max-h-[32rem] overflow-x-auto overflow-y-auto">
-                <table className="w-full" data-ui="vector-error-table">
-                  <thead>
-                    <tr>
-                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('错误', 'Error')}</th>
-                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('类型', 'Kind')}</th>
-                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('次数', 'Count')}</th>
-                      <th className="px-4 py-3 text-left text-sm" scope="col">{c('最后发生', 'Last seen')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {data.errors.map((item) => {
-                      const selected = selectedError === item;
-                      const error = vectorErrorDisplay(item.errorCode, locale);
-                      return (
-                        <tr
-                          key={failureKey(item)}
-                          data-ui="vector-error-item"
-                          role="button"
-                          tabIndex={0}
-                          aria-pressed={selected}
-                          aria-controls="vector-error-inspector"
-                          className={`cursor-pointer border-t border-slate-100 text-left transition hover:bg-slate-50 dark:border-slate-800 dark:hover:bg-slate-900/45 ${selected ? 'bg-blue-50/65 dark:bg-blue-950/20' : ''}`}
-                          onClick={() => updateUrl({ focus: failureKey(item) })}
-                          onKeyDown={(event) => {
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault();
-                              updateUrl({ focus: failureKey(item) });
-                            }
-                          }}
-                        >
-                          <td className="px-4 py-3 text-sm">
-                            <p className="font-medium text-slate-950 dark:text-white" data-ui="vector-error-title">{error.title}</p>
-                            {error.kind ? <p className="mt-1 break-all font-mono text-xs text-slate-500 dark:text-slate-400" data-ui="vector-error-kind">{error.kind}</p> : null}
-                          </td>
-                          <td className="px-4 py-3 text-sm">{failureKind(item.kind)}</td>
-                          <td className="px-4 py-3 text-sm"><BackofficeTag tone="warning">{formatNumber(item.count)}</BackofficeTag></td>
-                          <td className="px-4 py-3 text-sm text-slate-500 dark:text-slate-400">{item.lastSeenAt ? formatDate(item.lastSeenAt) : t('common.not_found')}</td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-              <div id="vector-error-inspector" className="border-t border-slate-200 p-5 dark:border-slate-800 xl:border-l xl:border-t-0 xl:p-6">
-                {selectedError ? (
-                  <div className="space-y-3">
-                    <div>
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{t('admin.vector_obs.selected_error', {}, 'Selected error')}</p>
-                      {(() => { const selectedDisplay = vectorErrorDisplay(selectedError.errorCode, locale); return <><h3 className="mt-1 break-words text-base font-semibold text-slate-950 dark:text-white" data-ui="vector-error-inspector-title">{selectedDisplay.title}</h3>{selectedDisplay.kind ? <p className="mt-1 break-all font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{selectedDisplay.kind}</p> : null}</>; })()}
-                    </div>
-                    <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
-                      <dt className="text-slate-500 dark:text-slate-400">{c('类型', 'Kind')}</dt>
-                      <dd className="text-slate-800 dark:text-slate-100">{failureKind(selectedError.kind)}</dd>
-                      <dt className="text-slate-500 dark:text-slate-400">{t('admin.vector_obs.occurrences', {}, 'Occurrences')}</dt>
-                      <dd className="text-slate-800 dark:text-slate-100">{formatNumber(selectedError.count)}</dd>
-                      <dt className="text-slate-500 dark:text-slate-400">{t('admin.vector_obs.last_seen', {}, 'Last seen')}</dt>
-                      <dd className="text-slate-800 dark:text-slate-100">{selectedError.lastSeenAt ? formatDate(selectedError.lastSeenAt) : t('common.not_found')}</dd>
-                      <dt className="text-slate-500 dark:text-slate-400">{t('admin.vector_obs.scope', {}, 'Current scope')}</dt>
-                      <dd className="break-words text-slate-800 dark:text-slate-100">{siteIdFilter || t('admin.vector_obs.all_sites', {}, 'All sites')} · {windowHours}h</dd>
-                    </dl>
-                    {selectedFailureGuidance ? <div data-ui="vector-failure-guidance" className="space-y-2 border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
-                      {error ? <p className="text-amber-700 dark:text-amber-300">{c('以下仅解释保留的旧失败记录。', 'The following explains retained older failure records only.')}</p> : null}
-                      <div className="flex flex-wrap items-center gap-1">
-                        <p className="text-slate-800 dark:text-slate-100">{c('下一步：', 'Next: ')}{c(...selectedFailureGuidance.next)}</p>
-                        <span data-ui="vector-failure-limits">
-                          <AdminHelpTip label={c(...selectedFailureGuidance.meaning)}>
-                            {c(...selectedFailureGuidance.meaning)}
-                          </AdminHelpTip>
-                        </span>
-                      </div>
-                      {selectedFailureGuidance.settings ? <Link className="text-blue-700 underline dark:text-blue-300" href="/admin/vector-settings">{c('核对向量配置', 'Check vector configuration')}</Link> : null}
-                    </div> : null}
-                  </div>
-                ) : null}
-              </div>
+          <section aria-labelledby="vector-errors-heading" className="space-y-2" data-ui="vector-error-workspace">
+            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+              <h2 id="vector-errors-heading" className="text-sm font-semibold">{t('admin.vector_obs.error_queue_title', {}, 'Vector error queue')}</h2>
+              {data.errorsTruncated ? <span className="text-xs text-amber-700 dark:text-amber-300">{c('仅展示返回的前 25 个原始分组', 'Only the first 25 returned groups are represented')}</span>
+                : data.failureCountsKnown && failureGroups.length > 0 && failureGroups.reduce((sum, [, group]) => sum + group.count, 0) < failureTotal
+                  ? <span className="text-xs text-amber-700 dark:text-amber-300">{c('部分失败没有分组明细', 'Group details are missing for some failures')}</span> : null}
             </div>
-          </section> : (failureTotal || !guidance) ? <p className="text-xs text-slate-500 dark:text-slate-400">{failureTotal ? c('存在失败，但当前没有返回可展示的分组；请刷新或查看运行诊断。', 'Failures exist, but no groups were returned. Refresh or inspect runtime diagnostics.') : !data.failureCountsKnown ? c('失败记录尚未核实，请先核对上方证据。', 'Failure records are unverified; check the evidence above first.') : c('所选时段没有索引或搜索失败。', 'No index or search failures in this period.')}</p> : null}
+            {failureGroups.length ? <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm [&_td]:px-2 [&_td]:py-1 [&_th]:px-2 [&_th]:py-2" data-ui="vector-error-table" aria-labelledby="vector-errors-heading">
+                <thead className="border-b border-slate-200 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+                  <tr>
+                    <th scope="col">{c('问题', 'Issue')}</th>
+                    <th scope="col">{c('类型', 'Kind')}</th>
+                    <th scope="col" className="text-right">{c('次数', 'Count')}</th>
+                    <th scope="col">{c('最后发生', 'Last seen')}</th>
+                    <th scope="col">{c('操作', 'Action')}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+                  {failureGroups.map(([key, group]) => {
+                    const first = group.items[0];
+                    const selected = selectedGroup === group;
+                    return <tr key={key} data-ui="vector-error-item" className={selected ? 'bg-blue-50/65 dark:bg-blue-950/45' : undefined}>
+                      <td className="font-medium" data-ui="vector-error-title">{vectorErrorDisplay(first.errorCode, locale).title}</td>
+                      <td>{failureKind(first.kind)}</td>
+                      <td className="text-right tabular-nums">{formatNumber(group.count)}</td>
+                      <td className="tabular-nums">{group.latest ? formatDate(group.latest) : t('common.not_found')}</td>
+                      <td><button type="button" className="btn btn-ghost btn-sm whitespace-nowrap" aria-expanded={selected} aria-controls={selected ? 'vector-error-inspector' : undefined} onClick={() => updateUrl({ focus: selected ? null : failureKey(first) })}>{selected ? c('收起', 'Close') : c('排查', 'Investigate')}</button></td>
+                    </tr>;
+                  })}
+                </tbody>
+              </table>
+            </div> : <p className="text-sm text-slate-500 dark:text-slate-400">{failureTotal
+              ? c('存在失败，但没有返回可展示的分组。', 'Failures exist, but no groups were returned.')
+              : !data.failureCountsKnown ? c('暂无可展示的错误分组。', 'No error groups are available.')
+              : c('所选时段没有索引或搜索失败。', 'No index or search failures in this period.')}</p>}
+          </section>
+          {selectedError && selectedGroup ? (
+            <section id="vector-error-inspector" aria-labelledby="vector-error-inspector-title" className="space-y-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+              <div>
+                {(() => { const selectedDisplay = vectorErrorDisplay(selectedError.errorCode, locale); return <><h3 className="mt-1 break-words text-base font-semibold text-slate-950 dark:text-white" id="vector-error-inspector-title" data-ui="vector-error-inspector-title">{selectedDisplay.title}</h3>{selectedDisplay.kind ? <p data-ui="vector-error-kind" className="mt-1 break-all font-mono text-xs font-normal text-slate-500 dark:text-slate-400">{selectedDisplay.kind}</p> : null}</>; })()}
+              </div>
+              {selectedGroup.items.length > 1 ? <label className="flex flex-wrap items-center gap-2 text-sm">
+                {c('原始错误分组', 'Original error group')}
+                <select className="input h-8 max-w-full" value={failureKey(selectedError)} onChange={(event) => updateUrl({ focus: event.target.value })}>
+                  {selectedGroup.items.map((item) => <option key={failureKey(item)} value={failureKey(item)}>{item.errorCode || c('未提供错误码', 'No error code provided')} · {formatNumber(item.count)}</option>)}
+                </select>
+              </label> : null}
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 text-sm">
+                <dt className="text-slate-500 dark:text-slate-400">{c('类型', 'Kind')}</dt>
+                <dd className="text-slate-800 dark:text-slate-100">{failureKind(selectedError.kind)}</dd>
+                <dt className="text-slate-500 dark:text-slate-400">{t('admin.vector_obs.occurrences', {}, 'Occurrences')}</dt>
+                <dd className="text-slate-800 dark:text-slate-100">{formatNumber(selectedError.count)}</dd>
+                <dt className="text-slate-500 dark:text-slate-400">{t('admin.vector_obs.last_seen', {}, 'Last seen')}</dt>
+                <dd className="text-slate-800 dark:text-slate-100">{selectedError.lastSeenAt ? formatDate(selectedError.lastSeenAt) : t('common.not_found')}</dd>
+                <dt className="text-slate-500 dark:text-slate-400">{t('admin.vector_obs.scope', {}, 'Current scope')}</dt>
+                <dd className="break-words text-slate-800 dark:text-slate-100">{siteIdFilter || t('admin.vector_obs.all_sites', {}, 'All sites')} · {windowHours}h</dd>
+              </dl>
+              {selectedFailureGuidance ? <div data-ui="vector-failure-guidance" className="space-y-2 border-t border-slate-200 pt-3 text-sm dark:border-slate-800">
+                {error ? <p className="text-amber-700 dark:text-amber-300">{c('以下仅解释保留的旧失败记录。', 'The following explains retained older failure records only.')}</p> : null}
+                <div className="flex flex-wrap items-center gap-1">
+                  <p className="text-slate-800 dark:text-slate-100">{c('下一步：', 'Next: ')}{c(...selectedFailureGuidance.next)}</p>
+                  <span data-ui="vector-failure-limits">
+                    <AdminHelpTip label={c(...selectedFailureGuidance.meaning)}>
+                      {c(...selectedFailureGuidance.meaning)}
+                    </AdminHelpTip>
+                  </span>
+                </div>
+                {selectedFailureGuidance.settings ? <Link className="text-blue-700 underline dark:text-blue-300" href="/admin/vector-settings">{c('核对向量配置', 'Check vector configuration')}</Link> : null}
+              </div> : null}
+              {!guidance || error ? <Link className="text-sm text-blue-700 underline dark:text-blue-300" href={diagnosticHref}>{c('查看运行诊断', 'View runtime diagnostics')}</Link> : null}
+            </section>
+          ) : null}
+          <BackofficeDisclosure data-ui="vector-trends" summary={c('运行统计与趋势', 'Runtime statistics and trends')} summaryClassName="py-2" contentClassName="space-y-3 py-3">
+            <p className="text-xs text-slate-500 dark:text-slate-400">{c('已索引量为最新留存快照，非时段新增。', 'Indexed counts are latest retained snapshots, not period additions.')}</p>
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+              {[
+                { label: t('admin.vector_obs.indexed', {}, 'Indexed'), value: formatNumber(data.totals.currentDocumentCount), detail: t('admin.vector_obs.detail_chunks', { count: formatNumber(data.totals.currentChunkCount) }, '{{count}} chunks') },
+                { label: t('admin.vector_obs.searches', {}, 'Searches'), value: formatNumber(data.totals.searchQueriesTotal), detail: t('admin.vector_obs.detail_no_hit', { count: formatNumber(data.totals.noHitTotal) }, '{{count}} no-hit') },
+                { label: t('admin.vector_obs.no_hit_rate', {}, 'No-hit rate'), value: data.totals.searchQueriesTotal ? formatPercent(data.totals.noHitRate) : '—', warn: data.totals.noHitRate >= 0.25 },
+                { label: t('admin.vector_obs.p95', {}, 'P95 search'), value: data.totals.searchQueriesTotal ? `${formatNumber(data.totals.p95SearchLatencyMs)}ms` : '—', detail: t('admin.vector_obs.detail_top1', { score: formatScore(data.totals.avgTop1Score) }, 'top1 {{score}}') },
+              ].map((tile) => (
+                <div key={tile.label} className="admin-tier-card px-3 py-2">
+                  <p className="truncate text-xs text-slate-500 dark:text-slate-400">{tile.label}</p>
+                  <p className={`mt-0.5 text-lg font-semibold leading-7 ${tile.warn ? 'text-amber-700 dark:text-amber-300' : 'text-slate-950 dark:text-white'}`}>{tile.value}</p>
+                  {tile.detail ? <p className="truncate text-[0.65rem] text-slate-400 dark:text-slate-500">{tile.detail}</p> : null}
+                </div>
+              ))}
+            </div>
+            <div data-ui="vector-trend-grid" className="grid items-start gap-3 xl:grid-cols-2">
+              <section className="admin-tier-card overflow-hidden p-3">
+                <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
+                  {t('admin.vector_obs.search_trend', {}, 'Searches and no-hit')}
+                </h3>
+                <div className="mt-2">
+                <ObservationTrend points={(data.timeline || []).map(point => ({ startAt: point.bucketStartAt, endAt: point.bucketEndAt, values: [point.searchQueriesTotal, point.noHitTotal] }))} series={[
+                  { name: t('admin.vector_obs.searches'), color: '#2563eb' }, { name: t('admin.vector_obs.no_hit'), color: '#f59e0b' },
+                ]} />
+                </div>
+              </section>
+              <section className="admin-tier-card overflow-hidden p-3">
+                <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
+                  {t('admin.vector_obs.index_trend', {}, 'Indexed chunks and failures')}
+                </h3>
+                <div className="mt-2">
+                <p className="mb-2 text-xs text-slate-500">{c('失败次数单独列在区间表，避免被分块量遮蔽。', 'Failure counts are listed separately in the interval table to preserve visibility.')} {c('时段失败', 'Period failures')}: {data.failureCountsKnown ? failureTotal : '—'}</p>
+                <ObservationTrend points={(data.timeline || []).map(point => ({ startAt: point.bucketStartAt, endAt: point.bucketEndAt, values: [point.indexedChunksTotal, point.failedTotal] }))} series={[
+                  { name: t('admin.vector_obs.chunks'), color: '#10b981' }, { name: t('admin.vector_obs.failures'), color: '#ef4444', chart: false },
+                ]} />
+                </div>
+              </section>
+            </div>
 
-          <div data-ui="vector-trend-grid" className="grid items-start gap-3 xl:grid-cols-2">
-            <section className="admin-tier-card overflow-hidden p-3">
-              <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
-                {t('admin.vector_obs.search_trend', {}, 'Searches and no-hit')}
-              </h3>
-              <div className="mt-2">
-              <ObservationTrend points={(data.timeline || []).map(point => ({ startAt: point.bucketStartAt, endAt: point.bucketEndAt, values: [point.searchQueriesTotal, point.noHitTotal] }))} series={[
-                { name: t('admin.vector_obs.searches'), color: '#2563eb' }, { name: t('admin.vector_obs.no_hit'), color: '#f59e0b' },
-              ]} />
-              </div>
-            </section>
-            <section className="admin-tier-card overflow-hidden p-3">
-              <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
-                {t('admin.vector_obs.index_trend', {}, 'Indexed chunks and failures')}
-              </h3>
-              <div className="mt-2">
-              <p className="mb-2 text-xs text-slate-500">{c('失败次数单独列在区间表，避免被分块量遮蔽。', 'Failure counts are listed separately in the interval table to preserve visibility.')} {c('时段失败', 'Period failures')}: {data.failureCountsKnown ? failureTotal : '—'}</p>
-              <ObservationTrend points={(data.timeline || []).map(point => ({ startAt: point.bucketStartAt, endAt: point.bucketEndAt, values: [point.indexedChunksTotal, point.failedTotal] }))} series={[
-                { name: t('admin.vector_obs.chunks'), color: '#10b981' }, { name: t('admin.vector_obs.failures'), color: '#ef4444', chart: false },
-              ]} />
-              </div>
-            </section>
-          </div>
+          </BackofficeDisclosure>
 
           {data.sitesTruncated ? <p className="text-xs text-amber-700 dark:text-amber-300">{c('仅显示前 50 个站点；使用站点筛选查看其他站点。', 'Only the first 50 sites are shown; filter by site to inspect others.')}</p> : null}
-          <BackofficeDisclosure data-ui="vector-distributions" summary={c('站点与搜索意图分布', 'Site and search intent breakdown')}>
+          <BackofficeDisclosure data-ui="vector-distributions" summary={c('站点与搜索意图分布', 'Site and search intent breakdown')} summaryClassName="py-2">
           <div className="grid gap-3 xl:grid-cols-3">
             <section className="admin-tier-card overflow-hidden p-3 xl:col-span-2">
               <h3 className="text-sm font-semibold text-slate-950 dark:text-white">
@@ -637,10 +631,11 @@ function AdminVectorObservabilityContent() {
           </div>
 
           </BackofficeDisclosure>
-          <BackofficeDisclosure summary={c('健康评分口径', 'Health scoring method')}>
+          <BackofficeDisclosure summary={c('健康评分口径', 'Health scoring method')} summaryClassName="py-2">
+            <p className="mb-1 inline-flex items-center gap-2 text-sm">{c('所选时段健康分', 'Selected-period health score')}: <BackofficeStatusBadge status={data.health.status} label={`${vectorStatusLabel(t, data.health.status)} · ${data.health.score}`} /></p>
             <p className="text-sm text-slate-600 dark:text-slate-300">{c('评分依据：出现失败扣 25；无命中率 ≥25%/50% 扣 10/25；P95 ≥1200/3000 ms 扣 8/15。', 'Score deductions: any failure 25; no-hit rate ≥25%/50% deducts 10/25; P95 ≥1200/3000 ms deducts 8/15.')}</p>
           </BackofficeDisclosure>
-          <BackofficeDisclosure summary={t('admin.vector_obs.advanced_snapshots', {}, 'Advanced index snapshots')} contentClassName="grid gap-3 md:grid-cols-2"><p className="text-xs text-slate-500 dark:text-slate-400 md:col-span-2">{t('admin.vector_obs.error_boundary', {}, 'This surface exposes aggregate runtime evidence only. Chunk text, embeddings, and query text remain hidden.')}</p>{data.indexSnapshots.slice(0, 8).map((snapshot) => <div key={`${snapshot.siteId}-${snapshot.capturedAt}`} className="min-w-0 rounded-xl border border-slate-200/80 p-3 text-sm dark:border-slate-800"><div className="flex flex-wrap items-center justify-between gap-2"><BackofficeIdentifier value={snapshot.siteId} /><BackofficeTag tone="info">{snapshot.vectorBackend || t('admin.vector_obs.backend_local', {}, 'local')}</BackofficeTag></div><div className="mt-2 text-slate-600 dark:text-slate-300">{t('admin.vector_obs.coverage_value', { docs: formatNumber(snapshot.documentCount), chunks: formatNumber(snapshot.chunkCount) }, '{{docs}} docs · {{chunks}} chunks')} · {snapshot.embeddingProvider || t('admin.vector_obs.embedding_deterministic', {}, 'deterministic')} {snapshot.embeddingDimensions}d</div><p className="mt-2 text-xs text-slate-500">{c('快照时间', 'Captured')}: {snapshot.capturedAt ? formatDate(snapshot.capturedAt) : '—'} · {c('最后索引', 'Last indexed')}: {snapshot.lastIndexedAt ? formatDate(snapshot.lastIndexedAt) : '—'}</p></div>)}</BackofficeDisclosure>
+          <BackofficeDisclosure summary={t('admin.vector_obs.advanced_snapshots', {}, 'Advanced index snapshots')} summaryClassName="py-2" contentClassName="grid gap-3 md:grid-cols-2"><p className="text-xs text-slate-500 dark:text-slate-400 md:col-span-2">{t('admin.vector_obs.error_boundary', {}, 'This surface exposes aggregate runtime evidence only. Chunk text, embeddings, and query text remain hidden.')}</p>{data.indexSnapshots.slice(0, 8).map((snapshot) => <div key={`${snapshot.siteId}-${snapshot.capturedAt}`} className="min-w-0 rounded-xl border border-slate-200/80 p-3 text-sm dark:border-slate-800"><div className="flex flex-wrap items-center justify-between gap-2"><BackofficeIdentifier value={snapshot.siteId} /><BackofficeTag tone="info">{snapshot.vectorBackend || t('admin.vector_obs.backend_local', {}, 'local')}</BackofficeTag></div><div className="mt-2 text-slate-600 dark:text-slate-300">{t('admin.vector_obs.coverage_value', { docs: formatNumber(snapshot.documentCount), chunks: formatNumber(snapshot.chunkCount) }, '{{docs}} docs · {{chunks}} chunks')} · {snapshot.embeddingProvider || t('admin.vector_obs.embedding_deterministic', {}, 'deterministic')} {snapshot.embeddingDimensions}d</div><p className="mt-2 text-xs text-slate-500">{c('快照时间', 'Captured')}: {snapshot.capturedAt ? formatDate(snapshot.capturedAt) : '—'} · {c('最后索引', 'Last indexed')}: {snapshot.lastIndexedAt ? formatDate(snapshot.lastIndexedAt) : '—'}</p></div>)}</BackofficeDisclosure>
         </>
       )}
     </BackofficePageStack>

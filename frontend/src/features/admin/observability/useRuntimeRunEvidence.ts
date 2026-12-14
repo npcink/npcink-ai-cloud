@@ -6,70 +6,34 @@ import { readRuntimeRuns } from './run-evidence';
 import type { RuntimeRunEvidence } from './runtimeTelemetry';
 
 const client = createApiClient({ idempotencyPrefix: 'runtime_run_evidence' });
-const sampleLimit = 25;
 
-type EvidenceSnapshot = {
-  key: string;
-  items: RuntimeRunEvidence[];
-  truncated: boolean;
-  failedScopes: number;
-  issues: string[];
-};
-
-export function useRuntimeRunEvidence({ issueCode, site, capability, windowHours, refreshSignal, since = '', evidenceScope = 'affected', runId = '' }: {
-  runId?: string;
-  issueCode: string;
-  capabilities: string[];
-  site: string;
-  capability: string;
-  windowHours: number;
-  refreshSignal: number;
-  since?: string;
-  evidenceScope?: 'affected' | 'context';
+export function useRuntimeRunEvidence({ runId, site, windowHours, refreshSignal, since }: {
+  runId: string; site: string; windowHours: number; refreshSignal: number; since: string;
 }) {
+  const params = new URLSearchParams({ run_id: runId, site_id: site, recent_minutes: String(windowHours * 60), limit: '1' });
+  if (since) params.set('since', since);
+  const query = params.toString();
   const [attempt, setAttempt] = useState(0);
-  const [snapshot, setSnapshot] = useState<EvidenceSnapshot | null>(null);
-  // A key also prevents a prior scope's rows from appearing during the render
-  // before effect cleanup, or after a delayed response from a cancelled request.
-  // The issue predicate belongs to the API, not the alert's truncated display groups.
-  const key = JSON.stringify({ runId, issueCode, scopes: capability ? [capability] : [], site, windowHours, refreshSignal, attempt, since, evidenceScope });
+  const key = JSON.stringify([query, refreshSignal, attempt]);
+  const [snapshot, setSnapshot] = useState<{ key: string; run: RuntimeRunEvidence | null; invalid?: boolean; failed?: boolean } | null>(null);
 
   useEffect(() => {
-    const query = JSON.parse(key) as { runId: string; issueCode: string; scopes: string[]; site: string; windowHours: number; since: string; evidenceScope: string };
-    if (!query.issueCode && !(query.runId && query.site)) return;
+    if (!site || !runId) return;
     const controller = new AbortController();
-    const scopes = query.scopes.length ? query.scopes : [''];
-    void Promise.allSettled(scopes.map(async (scope) => {
-      const params = new URLSearchParams({ issue_code: query.issueCode, recent_minutes: String(query.windowHours * 60), limit: String(sampleLimit) });
-      if (query.runId) { params.set('run_id', query.runId); params.set('limit', '1'); }
-      if (query.since) params.set('since', query.since);
-      params.set('evidence_scope', query.evidenceScope);
-      if (query.site) params.set('site_id', query.site);
-      if (scope) params.set('capability', scope);
-      const response = await client.request<unknown>(
-        `/api/admin/runtime-telemetry/runs?${params}`, { signal: controller.signal },
-      );
-      return readRuntimeRuns(response.data, { site: query.site, capability: scope, runId: query.runId });
-    })).then((results) => {
-      if (controller.signal.aborted) return;
-      const fulfilled = results.flatMap((result) => result.status === 'fulfilled' ? [result.value] : []);
-      const rows = [...new Map(fulfilled.flatMap((result) => result.items).map((run) => [run.run_id, run])).values()]
-        .sort((a, b) => (b.started_at || '').localeCompare(a.started_at || '') || b.run_id.localeCompare(a.run_id));
-      setSnapshot({ key, items: rows.slice(0, sampleLimit), failedScopes: results.length - fulfilled.length, issues: fulfilled.flatMap(result => result.issues),
-        truncated: rows.length > sampleLimit || fulfilled.some((result) => result.sampled || result.truncated) });
-    }).catch(() => {
-      if (!controller.signal.aborted) setSnapshot({ key, items: [], truncated: false, failedScopes: scopes.length, issues: [] });
-    });
+    void (async () => {
+      try {
+        const response = await client.request<unknown>(`/api/admin/runtime-telemetry/runs?${query}`, { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        const parsed = readRuntimeRuns(response.data, { site, capability: '', runId });
+        const invalid = parsed.issues.length > 0 || parsed.sampled || parsed.truncated;
+        setSnapshot({ key, run: invalid ? null : parsed.items[0] ?? null, invalid });
+      } catch {
+        if (!controller.signal.aborted) setSnapshot({ key, run: null, failed: true });
+      }
+    })();
     return () => controller.abort();
-  }, [key]);
+  }, [key, query, runId, site]);
 
   const current = snapshot?.key === key ? snapshot : null;
-  return {
-    items: current?.items ?? [],
-    loading: Boolean(issueCode || (runId && site)) && !current,
-    failedScopes: current?.failedScopes ?? 0,
-    truncated: current?.truncated ?? false,
-    issues: current?.issues ?? [],
-    retry: () => setAttempt((value) => value + 1),
-  };
+  return { ...current, loading: Boolean(site && runId && !current), retry: () => setAttempt(value => value + 1) };
 }
