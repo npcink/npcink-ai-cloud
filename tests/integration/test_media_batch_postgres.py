@@ -63,7 +63,7 @@ def postgres_database() -> Iterator[str]:
     schema = f"media_batch_{uuid4().hex}"
     isolated = url.update_query_dict(
         {
-            "options": f"-csearch_path={schema} -cstatement_timeout=12000",
+            "options": f"-csearch_path={schema} -cstatement_timeout=12000 -cTimeZone=Asia/Shanghai",
         }
     ).render_as_string(hide_password=False)
     with get_session(raw) as session:
@@ -213,7 +213,14 @@ def test_one_receipt_and_real_worker_overlap(
     complete = _get(client, route).json()["data"]
     assert complete["status"] == "succeeded" and complete["counts"]["succeeded"] == 2
     for item in complete["items"]:
-        artifact_id = item["result"]["artifact"]["artifact_id"]
+        descriptor = item["result"]["artifact"]
+        artifact_id = descriptor["artifact_id"]
+        assert descriptor["expires_at"].endswith("+00:00")
+        with get_session(postgres_database) as session:
+            assert session.scalar(text("SHOW TimeZone")) == "Asia/Shanghai"
+            row = session.get(MediaArtifact, artifact_id)
+            assert row is not None and row.expires_at.utcoffset() == timedelta(hours=8)
+            assert datetime.fromisoformat(descriptor["expires_at"]) == row.expires_at
         artifact = _get(client, _download_path(artifact_id))
         assert artifact.status_code == 200, artifact.text
         with Image.open(io.BytesIO(artifact.content)) as image:

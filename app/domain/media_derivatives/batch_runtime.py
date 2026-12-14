@@ -271,7 +271,9 @@ class MediaDerivativeBatchRuntime:
                 available = artifact is not None and not is_artifact_expired(artifact, now=now)
                 summary["artifact_available"] = available
                 if available and artifact is not None:
-                    summary["result"] = build_artifact_result_json(artifact)
+                    summary["result"] = build_artifact_result_json(
+                        artifact, canonical_utc_expiry=True
+                    )
             items.append(summary)
         if counts["queued"] or counts["running"]:
             outcome = "pending"

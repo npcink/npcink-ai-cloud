@@ -31,8 +31,10 @@ writes or separate scheduler. Toolbox should remain presentation-only.
   `GET /v1/runtime/media/batches/{run_id}` (`runtime:read`) for the item statuses
   and available artifact previews. `outcome` is `pending`, `complete`,
   `partial_success` or `failed`; never equate a terminal parent with all items
-  succeeding. Artifacts use the same signed download and ACK services, with
-  the existing expiry rules. After expiry the receipt is not permission to
+  succeeding. Available batch artifact descriptors serialize expiry in UTC
+  regardless of the PostgreSQL session time zone, without changing the expiry
+  instant. Artifacts use the same signed download and ACK services, with the
+  existing expiry rules. After expiry the receipt is not permission to
   recreate or deliver the artifact. Neither read dispatches work.
 
 ## Execution and recovery
