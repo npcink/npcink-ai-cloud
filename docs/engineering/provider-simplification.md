@@ -61,3 +61,13 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - [newProviderForm](../../frontend/src/features/admin/ai-resources/provider-workbench-state.ts) 是默认表单和切换预设的共同入口。换预设主动清空密钥、旧 ID、型号与覆盖项，避免发到新地址，保留启停意图。普通关闭、出错、返回和编辑走原有草稿保护。选择供应商不选择型号，选模型不改变运行绑定；显式空 `config.model_ids` 仍拒绝使用，旧元数据只在缺字段时回退。
 - [providerConnectionPayload](../../frontend/src/app/admin/ai-resources/page.tsx) 统一目录预览与保存的 ID、地址、角色、模型和元数据；仅编辑取已保存配置，避免新建同名时串用。保存才固定图片能力及目录快照、处理打断确认；预览只用草稿且保持原密钥省略规则。合并重复连接查找，命名空间在进入模型列表前收为字符串，修复首轮 React memoization 检查失败，不关闭规则。
 - 不写业务数据，不切模型。复用 [固定槽位](runtime-simplification.md) 而非新建自动路由；Connector 主备和上限 15 项、AI 资源 Vitest 48 项、[PC 定向 25 项](../admin-information-hierarchy-implementation-ledger.md)通过。覆盖旧连接重存、切换清空、预览与保存字段一致性、无预选、目录迟到及最后一个模型中断确认。
+
+### 6. 目录与请求读同一份型号覆盖，去掉二次推断
+
+- [兼容适配器](../../app/adapters/providers/openai.py)原先在目录、标签、图片禁用保护和返回格式四处各写一次查找顺序。现在只改 `_model_metadata_override`：按原始上游 ID 优先、带命名空间的目录 ID 兜底，整条选取，不能跨 revision 拼字段。标签直接使用本次解析是否有有效 feature 声明，不再查第二次；图片与视觉的相同默认标签合并，但不互认能力。保留执行时独立检查禁用状态，不能靠旧目录授权。
+- [LiteLLM](../../app/adapters/providers/litellm_gateway.py)过去先推档位，再把结果伪装成显式档位传回同一算法。删掉 `_derive_tier`，直接复用 `_infer_catalog_tier`；保留 `/model/info` 专用解析。只有真实上游字段和反例证明通用算法不能表达时才引入差异。
+- 新测试先发现无窗口数据的默认值是 `0` 而非 `None`，改用有明确上游窗口的样本验证不混写，新旧均通过。9 个样例 ×（20 组兼容目录输入 + 4 种网关模式）的序列化结果改前改后一致。OpenAI、Anthropic、上游、连接注册和供应商 API 共 230 项通过，未调用真实厂家。
+
+**仍待决定：不要把质量档当成协议。** 本地用模拟 `openai_compatible` 连接、默认区域、仅含 ID 的目录与另一次只返回其他型号的非空目录对照。在 [连接测试与目录补全](../../app/domain/provider_connections/service.py) `_merge_configured_catalog_candidates` 路径，已选但漏列的非图片模型不复用适配器生成的候选。无历史预览时，`deepseek-v4-flash`、`qwen4-max` 从 `balanced / chat_completions` 变为 `text / responses`，实例 ID 可不变；`example-pro` 本来就会因名字进入 `quality / responses`。这只说明代码会生成不同候选，不证明厂家支持、已发请求或生产受影响。补位标记为 `unknown`，不能当作当前验证通过。
+
+下一步优先核对存量端点、配置和精确路由证据，再决定少数型号是否在现有覆盖项中显式指定文本协议。现有正规化**不接受** `chat_completions` 或 `responses` 作为覆盖值；不能只填字段就声称生效。缺目录时优先保留可追溯的同一路由，否则建议只展示、待复核，不能重新猜协议、补造验证或遇错换协议。未获切换确认前不改现有推断、绑定或验证条件，遵守 [ADR-054](../decisions/054-responses-output-boundary-and-no-silent-downgrade.md)。

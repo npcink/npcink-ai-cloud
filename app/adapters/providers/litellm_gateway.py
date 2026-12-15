@@ -122,13 +122,7 @@ class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
             return None
 
         status = "available"
-        tier = self._infer_catalog_tier(
-            upstream_model_id,
-            feature,
-            {
-                "tier": self._derive_tier(upstream_model_id, feature),
-            },
-        )
+        tier = self._infer_catalog_tier(upstream_model_id, feature, {})
         endpoint_variant = self._select_catalog_endpoint_variant(feature, tier)
         catalog_model_id = self._namespace_catalog_model_id(upstream_model_id)
 
@@ -196,13 +190,6 @@ class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
         if "embedding" in model_id.lower():
             return "embedding"
         return "text"
-
-    def _derive_tier(self, model_id: str, feature: str) -> str:
-        if feature == "embedding":
-            return "default"
-        if feature == "vision":
-            return "quality"
-        return self._infer_catalog_tier(model_id, feature, {})
 
     def _resolve_provider_name(
         self,

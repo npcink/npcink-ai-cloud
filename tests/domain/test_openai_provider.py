@@ -378,6 +378,32 @@ def test_openai_adapter_applies_bounded_operator_model_metadata_overrides() -> N
     assert "ignored_nested" not in model.raw_json
 
 
+@pytest.mark.parametrize("raw_override", [False, True])
+def test_model_override_prefers_whole_upstream_record_before_catalog_id(raw_override: bool) -> None:
+    overrides: dict[str, dict[str, object]] = {
+        "gateway/model": {
+            "feature": "vision", "source": "saved", "revision": "v1", "context_window": 4096,
+        },
+    }
+    if raw_override:
+        overrides["model"] = {"feature": "text", "source": "current", "revision": "v2"}
+    adapter = OpenAIProviderAdapter(
+        model_namespace_prefix="gateway", model_metadata_overrides=overrides,
+    )
+    model = adapter._build_catalog_model_seed({
+        "id": "model", "context_window": 1024, "capability_tags": ["vision", "text", "custom"],
+    })
+    assert model is not None
+    assert model.model_id == "gateway/model"
+    assert model.context_window == (1024 if raw_override else 4096)
+    evidence = model.raw_json["operator_metadata_override"]
+    assert evidence["revision"] == ("v2" if raw_override else "v1")
+    assert model.instances[0].capability_tags == (
+        ["text", "balanced", "custom"]
+        if raw_override else ["vision", "default", "quality", "custom"]
+    )
+
+
 def test_openai_adapter_requires_evidence_for_feature_override() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/models")

@@ -529,9 +529,7 @@ class OpenAIProviderAdapter:
         ), None)
         if capability:
             upstream_id = self._resolve_runtime_model_id(request.model_id)
-            override = self.model_metadata_overrides.get(
-                upstream_id, self.model_metadata_overrides.get(request.model_id, {}),
-            )
+            override = self._model_metadata_override(upstream_id, request.model_id)
             choices = override.get("image_capabilities")
             if isinstance(choices, dict) and choices.get(capability) is False:
                 # A stale catalog/binding must not dispatch an operation the
@@ -1643,9 +1641,8 @@ class OpenAIProviderAdapter:
             if isinstance(value, str) and value.strip():
                 payload[key] = value.strip()
         model_id = str(payload["model"])
-        model_override = self.model_metadata_overrides.get(
-            model_id,
-            self.model_metadata_overrides.get(self._namespace_catalog_model_id(model_id), {}),
+        model_override = self._model_metadata_override(
+            model_id, self._namespace_catalog_model_id(model_id),
         )
         response_format = model_override.get("image_response_format", self.image_response_format)
         if response_format and response_format != "provider_default":
@@ -1839,10 +1836,7 @@ class OpenAIProviderAdapter:
         if not isinstance(model_id, str) or not model_id:
             return None
         catalog_model_id = self._namespace_catalog_model_id(model_id)
-        metadata_override = self.model_metadata_overrides.get(
-            model_id,
-            self.model_metadata_overrides.get(catalog_model_id, {}),
-        )
+        metadata_override = self._model_metadata_override(model_id, catalog_model_id)
         effective_payload = {
             **payload,
             **{
@@ -1957,6 +1951,7 @@ class OpenAIProviderAdapter:
                         feature,
                         tier,
                         effective_payload,
+                        feature_overridden="feature" in metadata_override,
                     ),
                     is_default=True,
                     weight=self._catalog_weight_for_tier(tier),
@@ -2157,6 +2152,14 @@ class OpenAIProviderAdapter:
             return parts[0]
         return model_id
 
+    def _model_metadata_override(
+        self, upstream_id: str, catalog_id: str,
+    ) -> dict[str, object]:
+        # Select a whole record: never mix declarations from different revisions.
+        if upstream_id in self.model_metadata_overrides:
+            return self.model_metadata_overrides[upstream_id]
+        return self.model_metadata_overrides.get(catalog_id, {})
+
     def _namespace_catalog_model_id(self, model_id: str) -> str:
         normalized = str(model_id or "").strip()
         if not normalized or not self.model_namespace_prefix:
@@ -2230,13 +2233,13 @@ class OpenAIProviderAdapter:
         feature: str,
         tier: str,
         payload: dict[str, Any],
+        *,
+        feature_overridden: bool = False,
     ) -> list[str]:
         tags: list[str] = [feature]
         if feature == "embedding":
             tags.append("default")
-        elif feature == "image_generation":
-            tags.extend(["default", "quality"])
-        elif feature == "vision":
+        elif feature in {"image_generation", "vision"}:
             tags.extend(["default", "quality"])
         else:
             tags.append(tier)
@@ -2246,16 +2249,12 @@ class OpenAIProviderAdapter:
             ("capability_tags",),
             ("metadata", "capability_tags"),
         )
-        feature_override = self.model_metadata_overrides.get(
-            model_id,
-            self.model_metadata_overrides.get(self._namespace_catalog_model_id(model_id), {}),
-        ).get("feature")
         if isinstance(explicit_tags, list):
             for tag in explicit_tags:
                 if not isinstance(tag, str) or not tag or tag in tags:
                     continue
                 if (
-                    feature_override
+                    feature_overridden
                     and tag in {"text", "vision", "embedding", "image_generation"}
                     and tag != feature
                 ):
