@@ -15,3 +15,15 @@
 本地对照：八条专项路径 768 组策略快照与改前相同（按 JSON 字段值比较）；
 `tests/domain/test_runtime_contract_validation.py` 及八个对应 `tests/api/test_*_runtime.py`
 文件合计 181 项通过。快照用于本次对照，不把整份输出固化成新契约。
+
+## 2. 请求归类只走一条分支
+
+以前四个解析器分别遍历相同的能力判断，改一种能力很容易漏掉另一列。现在 `resolve` 和
+`execute` 都经 [runtime.py 的 _resolve_runtime_fields](../../app/api/routes/runtime.py)，
+按能力一次给出 family、kind、profile 和数据分类。不要恢复逐字段分派或引入第二份路由表。
+
+显式 kind/profile 不一定有效，但普通路径应保留给后续校验；Connector 由服务端映射，
+托管生图只强制 profile，不因此扩大托管重试策略。保留 ALT、图片编辑、素材来源及敏感分类差异。
+`tests/api/test_runtime_request_mapping.py` 在改前和改后均通过，覆盖上述强制值与默认值差异。
+本地另对照 4,032 组请求映射（含未知能力、敏感分类、空值及畸形 operation），结果相同；
+请求映射、载荷边界、执行和 WordPress Connector 四个 API 测试文件合计 302 项通过。

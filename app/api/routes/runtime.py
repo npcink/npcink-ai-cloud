@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from uuid import uuid4
 
 from anyio import CapacityLimiter, to_thread
@@ -310,22 +310,23 @@ def _build_runtime_request(
     payload: RuntimePayload,
     auth: RequestAuthContext,
 ) -> RuntimeRequest:
+    route = _resolve_runtime_fields(payload)
     return RuntimeRequest(
         site_id=auth.site_id,
         ability_name=payload.ability_name,
-        ability_family=_resolve_ability_family(payload),
+        ability_family=route.ability_family,
         canonical_run_id=payload.canonical_run_id or "",
         skill_id=payload.skill_id or "",
         workflow_id=payload.workflow_id or "",
         contract_version=payload.contract_version or "v1",
         channel=payload.channel,
-        execution_kind=_resolve_execution_kind(payload),
+        execution_kind=route.execution_kind,
         execution_tier=payload.execution_tier,
         execution_pattern=_normalize_runtime_execution_pattern(
             payload.execution_pattern,
             ability_name=payload.ability_name,
         ),
-        data_classification=_resolve_data_classification(payload),
+        data_classification=route.data_classification,
         storage_mode=payload.storage_mode,
         timeout_seconds=max(0, payload.timeout_seconds),
         retry_max=max(0, payload.retry_max),
@@ -333,7 +334,7 @@ def _build_runtime_request(
         retention_ttl=max(0, payload.retention_ttl),
         callback_url=payload.callback_url or "",
         task_backend=_resolve_task_backend(payload),
-        profile_id=_resolve_profile_id(payload),
+        profile_id=route.profile_id,
         input_payload=payload.input,
         policy=payload.policy.to_runtime_policy(),
         idempotency_key=_resolve_idempotency_key(request, payload),
@@ -341,19 +342,7 @@ def _build_runtime_request(
     )
 
 
-def _is_site_knowledge_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in SITE_KNOWLEDGE_ABILITIES
-
-
-def _is_web_search_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in WEB_SEARCH_ABILITIES
-
-
-def _is_wordpress_ai_connector_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in CONNECTOR_RUNTIME_ABILITIES
-
-
-def _is_wordpress_ai_image_generation_payload(payload: RuntimePayload) -> bool:
+def _uses_wordpress_image_profile(payload: RuntimePayload) -> bool:
     """Recognize the Cloud-managed wp-ai image generation envelope.
 
     Resolution here is Cloud-owned: the hosted profile is derived from the
@@ -369,8 +358,6 @@ def _is_wordpress_ai_image_generation_payload(payload: RuntimePayload) -> bool:
     retry, fallback) rather than profile resolution, so widening it would
     change execution bounds instead of routing.
     """
-    if not _is_image_generation_payload(payload):
-        return False
     input_payload = payload.input if isinstance(payload.input, dict) else {}
     if str(input_payload.get("task") or "") != "image_generation":
         return False
@@ -380,10 +367,6 @@ def _is_wordpress_ai_image_generation_payload(payload: RuntimePayload) -> bool:
         payload.channel == "wordpress_ai_connector"
         or str(input_payload.get("source_surface") or "") == "wordpress_ai_connector"
     ) and str(input_payload.get("connector_id") or "") == "npcink-cloud"
-
-
-def _is_image_source_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in IMAGE_SOURCE_ABILITIES
 
 
 def _is_zh_cn_runtime_payload(payload: RuntimePayload) -> bool:
@@ -396,7 +379,7 @@ def _is_zh_cn_runtime_payload(payload: RuntimePayload) -> bool:
 
 
 def _runtime_execute_success_message(payload: RuntimePayload, result_status: str) -> str:
-    if _is_image_source_payload(payload) and _is_zh_cn_runtime_payload(payload):
+    if payload.ability_name in IMAGE_SOURCE_ABILITIES and _is_zh_cn_runtime_payload(payload):
         if result_status == "queued":
             return "运行已排队"
         if result_status == "running":
@@ -410,167 +393,124 @@ def _runtime_execute_success_message(payload: RuntimePayload, result_status: str
     )
 
 
-def _is_image_generation_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in IMAGE_GENERATION_ABILITIES
+class _RuntimeFields(NamedTuple):
+    ability_family: str
+    execution_kind: str
+    profile_id: str
+    data_classification: str
 
 
-def _is_audio_generation_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in AUDIO_GENERATION_ABILITIES
-
-
-def _is_image_context_evidence_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES
-
-
-def _is_media_batch_plan_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in MEDIA_BATCH_PLAN_ABILITIES
-
-
-def _is_media_governance_audit_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES
-
-
-def _is_cloud_batch_runtime_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES
-
-
-def _is_site_ops_analysis_payload(payload: RuntimePayload) -> bool:
-    return payload.ability_name in SITE_OPS_ANALYSIS_ABILITIES
-
-
-def _resolve_ability_family(payload: RuntimePayload) -> str:
-    if _is_site_ops_analysis_payload(payload):
-        return SITE_OPS_ANALYSIS_ABILITY_FAMILY
-    if _is_cloud_batch_runtime_payload(payload):
-        return CLOUD_BATCH_RUNTIME_ABILITY_FAMILY
-    if _is_media_batch_plan_payload(payload):
-        return MEDIA_BATCH_PLAN_ABILITY_FAMILY
-    if _is_media_governance_audit_payload(payload):
-        return MEDIA_GOVERNANCE_AUDIT_ABILITY_FAMILY
-    if _is_image_context_evidence_payload(payload):
-        return IMAGE_CONTEXT_EVIDENCE_ABILITY_FAMILY
-    if _is_audio_generation_payload(payload):
-        return AUDIO_GENERATION_ABILITY_FAMILY
-    if _is_image_generation_payload(payload):
-        return IMAGE_GENERATION_ABILITY_FAMILY
-    if _is_image_source_payload(payload):
-        return IMAGE_SOURCE_ABILITY_FAMILY
-    if _is_site_knowledge_payload(payload):
-        return SITE_KNOWLEDGE_ABILITY_FAMILY
-    if _is_web_search_payload(payload):
-        return WEB_SEARCH_ABILITY_FAMILY
-    if _is_wordpress_ai_alt_text_payload(payload):
-        return WP_AI_CONNECTOR_VISION_ABILITY_FAMILY
-    if _is_wordpress_ai_connector_payload(payload):
-        return WP_AI_CONNECTOR_ABILITY_FAMILY
-    return payload.ability_family
-
-
-def _resolve_execution_kind(payload: RuntimePayload) -> str:
-    if _is_site_ops_analysis_payload(payload) and not payload.execution_kind:
-        return SITE_OPS_ANALYSIS_EXECUTION_KIND
-    if _is_cloud_batch_runtime_payload(payload) and not payload.execution_kind:
-        return CLOUD_BATCH_RUNTIME_EXECUTION_KIND
-    if _is_media_batch_plan_payload(payload) and not payload.execution_kind:
-        return MEDIA_BATCH_PLAN_EXECUTION_KIND
-    if _is_media_governance_audit_payload(payload) and not payload.execution_kind:
-        return MEDIA_GOVERNANCE_AUDIT_EXECUTION_KIND
-    if _is_image_context_evidence_payload(payload) and not payload.execution_kind:
-        return IMAGE_CONTEXT_EVIDENCE_EXECUTION_KIND
-    if _is_audio_generation_payload(payload) and not payload.execution_kind:
-        return AUDIO_GENERATION_EXECUTION_KIND
-    if _is_image_generation_payload(payload) and not payload.execution_kind:
-        return IMAGE_GENERATION_EXECUTION_KIND
-    if _is_image_source_payload(payload) and not payload.execution_kind:
-        return IMAGE_SOURCE_EXECUTION_KIND
-    if _is_site_knowledge_payload(payload) and not payload.execution_kind:
-        return SITE_KNOWLEDGE_EXECUTION_KIND
-    if _is_web_search_payload(payload) and not payload.execution_kind:
-        return WEB_SEARCH_EXECUTION_KIND
-    if _is_wordpress_ai_alt_text_payload(payload):
-        return WP_AI_CONNECTOR_VISION_EXECUTION_KIND
-    if _is_wordpress_ai_connector_payload(payload):
+def _resolve_runtime_fields(payload: RuntimePayload) -> _RuntimeFields:
+    """Keep forced values and caller-overridable defaults together per request type."""
+    name = payload.ability_name
+    kind = payload.execution_kind
+    profile = payload.profile_id
+    if name in SITE_OPS_ANALYSIS_ABILITIES:
+        return _RuntimeFields(
+            SITE_OPS_ANALYSIS_ABILITY_FAMILY,
+            kind or SITE_OPS_ANALYSIS_EXECUTION_KIND,
+            profile or SITE_OPS_ANALYSIS_PROFILE_ID,
+            SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
+        )
+    if name in CLOUD_BATCH_RUNTIME_ABILITIES:
+        return _RuntimeFields(
+            CLOUD_BATCH_RUNTIME_ABILITY_FAMILY,
+            kind or CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
+            profile or CLOUD_BATCH_RUNTIME_PROFILE_ID,
+            CLOUD_BATCH_RUNTIME_DATA_CLASSIFICATION,
+        )
+    if name in MEDIA_BATCH_PLAN_ABILITIES:
+        return _RuntimeFields(
+            MEDIA_BATCH_PLAN_ABILITY_FAMILY,
+            kind or MEDIA_BATCH_PLAN_EXECUTION_KIND,
+            profile or MEDIA_BATCH_PLAN_PROFILE_ID,
+            MEDIA_BATCH_PLAN_DATA_CLASSIFICATION,
+        )
+    if name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
+        return _RuntimeFields(
+            MEDIA_GOVERNANCE_AUDIT_ABILITY_FAMILY,
+            kind or MEDIA_GOVERNANCE_AUDIT_EXECUTION_KIND,
+            profile or MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
+            MEDIA_GOVERNANCE_AUDIT_DATA_CLASSIFICATION,
+        )
+    if name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
+        return _RuntimeFields(
+            IMAGE_CONTEXT_EVIDENCE_ABILITY_FAMILY,
+            kind or IMAGE_CONTEXT_EVIDENCE_EXECUTION_KIND,
+            profile or IMAGE_CONTEXT_EVIDENCE_PROFILE_ID,
+            IMAGE_CONTEXT_EVIDENCE_ARTIFACT_DATA_CLASSIFICATION
+            if image_context_evidence_artifact_ids(payload.input)
+            else IMAGE_CONTEXT_EVIDENCE_DATA_CLASSIFICATION,
+        )
+    if name in AUDIO_GENERATION_ABILITIES:
+        return _RuntimeFields(
+            AUDIO_GENERATION_ABILITY_FAMILY,
+            kind or AUDIO_GENERATION_EXECUTION_KIND,
+            profile or AUDIO_GENERATION_PROFILE_ID,
+            _resolve_feature_data_classification(payload, AUDIO_GENERATION_DATA_CLASSIFICATION),
+        )
+    if name in IMAGE_GENERATION_ABILITIES:
+        if _uses_wordpress_image_profile(payload):
+            profile = WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
+        return _RuntimeFields(
+            IMAGE_GENERATION_ABILITY_FAMILY,
+            kind or IMAGE_GENERATION_EXECUTION_KIND,
+            profile or IMAGE_GENERATION_PROFILE_ID,
+            _resolve_feature_data_classification(payload, IMAGE_GENERATION_DATA_CLASSIFICATION),
+        )
+    if name in IMAGE_SOURCE_ABILITIES:
+        return _RuntimeFields(
+            IMAGE_SOURCE_ABILITY_FAMILY,
+            kind or IMAGE_SOURCE_EXECUTION_KIND,
+            profile or IMAGE_SOURCE_PROFILE_ID,
+            _resolve_feature_data_classification(payload, IMAGE_SOURCE_DATA_CLASSIFICATION),
+        )
+    if name in SITE_KNOWLEDGE_ABILITIES:
+        return _RuntimeFields(
+            SITE_KNOWLEDGE_ABILITY_FAMILY,
+            kind or SITE_KNOWLEDGE_EXECUTION_KIND,
+            profile or SITE_KNOWLEDGE_PROFILE_ID,
+            SITE_KNOWLEDGE_DATA_CLASSIFICATION,
+        )
+    if name in WEB_SEARCH_ABILITIES:
+        return _RuntimeFields(
+            WEB_SEARCH_ABILITY_FAMILY,
+            kind or WEB_SEARCH_EXECUTION_KIND,
+            profile or WEB_SEARCH_PROFILE_ID,
+            WEB_SEARCH_DATA_CLASSIFICATION,
+        )
+    if name in CONNECTOR_RUNTIME_ABILITIES:
         operation = payload.input.get("operation_contract")
-        if isinstance(operation, dict) and operation.get("task") == "image_editing":
-            return IMAGE_GENERATION_EXECUTION_KIND
-        return WP_AI_CONNECTOR_EXECUTION_KIND
-    return payload.execution_kind
-
-
-def _resolve_profile_id(payload: RuntimePayload) -> str:
-    if _is_site_ops_analysis_payload(payload) and not payload.profile_id:
-        return SITE_OPS_ANALYSIS_PROFILE_ID
-    if _is_cloud_batch_runtime_payload(payload) and not payload.profile_id:
-        return CLOUD_BATCH_RUNTIME_PROFILE_ID
-    if _is_media_batch_plan_payload(payload) and not payload.profile_id:
-        return MEDIA_BATCH_PLAN_PROFILE_ID
-    if _is_media_governance_audit_payload(payload) and not payload.profile_id:
-        return MEDIA_GOVERNANCE_AUDIT_PROFILE_ID
-    if _is_image_context_evidence_payload(payload) and not payload.profile_id:
-        return IMAGE_CONTEXT_EVIDENCE_PROFILE_ID
-    if _is_audio_generation_payload(payload) and not payload.profile_id:
-        return AUDIO_GENERATION_PROFILE_ID
-    if _is_wordpress_ai_image_generation_payload(payload):
-        return WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
-    if _is_image_generation_payload(payload) and not payload.profile_id:
-        return IMAGE_GENERATION_PROFILE_ID
-    if _is_image_source_payload(payload) and not payload.profile_id:
-        return IMAGE_SOURCE_PROFILE_ID
-    if _is_site_knowledge_payload(payload) and not payload.profile_id:
-        return SITE_KNOWLEDGE_PROFILE_ID
-    if _is_web_search_payload(payload) and not payload.profile_id:
-        return WEB_SEARCH_PROFILE_ID
-    if _is_wordpress_ai_connector_payload(payload):
-        input_payload = payload.input if isinstance(payload.input, dict) else {}
-        operation_contract = input_payload.get("operation_contract")
-        operation_contract = operation_contract if isinstance(operation_contract, dict) else {}
-        return resolve_wordpress_ai_connector_profile_id(operation_contract)
-    if not payload.profile_id and payload.ability_family in {
+        operation = operation if isinstance(operation, dict) else {}
+        task = operation.get("task")
+        profile = resolve_wordpress_ai_connector_profile_id(operation)
+        if str(task or "").strip() == "alt_text_suggest":
+            return _RuntimeFields(
+                WP_AI_CONNECTOR_VISION_ABILITY_FAMILY,
+                WP_AI_CONNECTOR_VISION_EXECUTION_KIND,
+                profile,
+                _resolve_feature_data_classification(
+                    payload,
+                    WP_AI_CONNECTOR_VISION_DATA_CLASSIFICATION,
+                ),
+            )
+        return _RuntimeFields(
+            WP_AI_CONNECTOR_ABILITY_FAMILY,
+            IMAGE_GENERATION_EXECUTION_KIND
+            if task == "image_editing"
+            else WP_AI_CONNECTOR_EXECUTION_KIND,
+            profile,
+            _resolve_feature_data_classification(payload, WP_AI_CONNECTOR_DATA_CLASSIFICATION),
+        )
+    if not profile and payload.ability_family in {
         "text",
         "openclaw",
         "workflow",
         "automation",
         "mcp",
     }:
-        return FREE_GPT55_TEXT_PROFILE_ID
-    return payload.profile_id
-
-
-def _resolve_data_classification(payload: RuntimePayload) -> str:
-    if _is_site_ops_analysis_payload(payload):
-        return SITE_OPS_ANALYSIS_DATA_CLASSIFICATION
-    if _is_cloud_batch_runtime_payload(payload):
-        return CLOUD_BATCH_RUNTIME_DATA_CLASSIFICATION
-    if _is_media_batch_plan_payload(payload):
-        return MEDIA_BATCH_PLAN_DATA_CLASSIFICATION
-    if _is_media_governance_audit_payload(payload):
-        return MEDIA_GOVERNANCE_AUDIT_DATA_CLASSIFICATION
-    if _is_image_context_evidence_payload(payload):
-        input_payload = payload.input if isinstance(payload.input, dict) else {}
-        if image_context_evidence_artifact_ids(input_payload):
-            return IMAGE_CONTEXT_EVIDENCE_ARTIFACT_DATA_CLASSIFICATION
-        return IMAGE_CONTEXT_EVIDENCE_DATA_CLASSIFICATION
-    if _is_audio_generation_payload(payload):
-        return _resolve_feature_data_classification(payload, AUDIO_GENERATION_DATA_CLASSIFICATION)
-    if _is_image_generation_payload(payload):
-        return _resolve_feature_data_classification(payload, IMAGE_GENERATION_DATA_CLASSIFICATION)
-    if _is_image_source_payload(payload):
-        return _resolve_feature_data_classification(payload, IMAGE_SOURCE_DATA_CLASSIFICATION)
-    if _is_site_knowledge_payload(payload):
-        return SITE_KNOWLEDGE_DATA_CLASSIFICATION
-    if _is_web_search_payload(payload):
-        return WEB_SEARCH_DATA_CLASSIFICATION
-    if _is_wordpress_ai_alt_text_payload(payload):
-        return _resolve_feature_data_classification(
-            payload,
-            WP_AI_CONNECTOR_VISION_DATA_CLASSIFICATION,
-        )
-    if _is_wordpress_ai_connector_payload(payload):
-        return _resolve_feature_data_classification(
-            payload,
-            WP_AI_CONNECTOR_DATA_CLASSIFICATION,
-        )
-    return payload.data_classification
+        profile = FREE_GPT55_TEXT_PROFILE_ID
+    return _RuntimeFields(payload.ability_family, kind, profile, payload.data_classification)
 
 
 def _resolve_feature_data_classification(
@@ -582,19 +522,10 @@ def _resolve_feature_data_classification(
     return default_classification
 
 
-def _is_wordpress_ai_alt_text_payload(payload: RuntimePayload) -> bool:
-    if not _is_wordpress_ai_connector_payload(payload):
-        return False
-    input_payload = payload.input if isinstance(payload.input, dict) else {}
-    operation_contract = input_payload.get("operation_contract")
-    operation_contract = operation_contract if isinstance(operation_contract, dict) else {}
-    return str(operation_contract.get("task") or "").strip() == "alt_text_suggest"
-
-
 def _resolve_task_backend(payload: RuntimePayload) -> dict[str, Any]:
     task_backend = payload.task_backend or {}
     if (
-        _is_cloud_batch_runtime_payload(payload)
+        payload.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES
         and payload.execution_pattern == "whole_run_offload"
         and not task_backend
     ):
