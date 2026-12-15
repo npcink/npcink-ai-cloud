@@ -33,6 +33,19 @@ def _production_settings_payload(**overrides: object) -> dict[str, object]:
     return payload
 
 
+def test_retired_catalog_settings_are_ignored_but_knowledge_timeout_is_live(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("HUGGINGFACE_TIMEOUT_SECONDS", "OLLAMA_CATALOG_LIMIT", "OLLAMA_CATALOG_ENABLED"):
+        monkeypatch.setenv(f"NPCINK_CLOUD_{name}", "obsolete")
+    monkeypatch.setenv("NPCINK_CLOUD_OLLAMA_TIMEOUT_SECONDS", "17.5")
+    settings = Settings(**_production_settings_payload())
+    assert settings.ollama_timeout_seconds == 17.5
+    assert {"huggingface_timeout_seconds", "ollama_catalog_limit", "ollama_catalog_enabled"}.isdisjoint(
+        Settings.model_fields
+    )
+
+
 def test_portal_jwt_algorithm_is_fixed_and_not_configurable() -> None:
     env_example = (Path(__file__).resolve().parents[2] / ".env.example").read_text()
 

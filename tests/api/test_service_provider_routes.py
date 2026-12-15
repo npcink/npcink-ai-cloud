@@ -301,7 +301,6 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
         tmp_path,
         settings_overrides={
             "openai_api_key": "openai-test-secret",
-            "openai_provider_label": "GPT 5.5 hosted",
             "minimax_api_key": "minimax-test-secret",
             "minimax_group_id": "group-test-secret",
         },

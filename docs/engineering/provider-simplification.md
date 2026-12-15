@@ -205,3 +205,13 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 | 执行前 | 先按原流程应用策略约束。固定槽位只有显式 true 才允许备用，不能用普通链的缺省 true 推断可切换；单次尝试、总预算和限额另行约束。见 [Runtime 第 15、19 节](runtime-simplification.md)。 |
 
 M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不据此调整目录或赋予人工保存优先级。未运行脚本或改库。测试与回退同 Runtime 第 19 节；若改变公开缺省语义，先明确版本与旧客户端行为。
+
+### 24. 删除没有应用消费者的 13 个非敏感设置（2026-12-15）
+
+全仓追到字段声明、校验、Compose 透传和测试，不把声明或验证自身算作功能。删除 [Settings](../../app/core/config.py) 下列字段、两段无效数值校验、[生产 Compose 模板](../../docker-compose.prod.yml) 中 8 行相应透传和一处无效测试覆盖；未触碰实际环境或部署。
+
+- `openai_organization`、`openai_provider_label`：适配器读取连接的 `config.organization` 和 `display_name`。可选 DeepSeek 测试单独读同名标签环境变量，不通过 Settings，未删也未跑实调。
+- `minimax_admin_env_path`、`web_search_admin_env_path`、`image_source_admin_env_path`：无应用读写方，不为后台恢复写本机环境文件的入口。`siliconflow_pricing_url` 不参与价格读取，不能据此推断已同步价格。
+- `huggingface_base_url`、`huggingface_timeout_seconds`、`huggingface_model_allowlist`、`ollama_base_url`、`ollama_model_allowlist`、`ollama_catalog_enabled`、`ollama_catalog_limit`：不决定现有连接、模型许可或目录。Ollama 原生传输仍看兼容连接上的 `endpoint_variant=ollama_chat`；[知识库](../../app/domain/site_knowledge/service.py)仍读 `ollama_timeout_seconds`。保留旧厂商凭据的生产禁用检查、TEI 校验和注册表实际读取的超时。
+
+老变量无需先清理；现在即使类型错误也不再导致应用启动失败。[回归测试](../../tests/contract/test_security_config_contract.py)改前复现三个校验错误，改后通过且有效超时仍能覆盖。部署配置、安全、注册表、发布模式、后台连接五文件 175 项及 Ruff/mypy 通过。若外部工具确需容器内透传，先给出实际调用和受影响角色；回退需同步恢复对应字段、校验与模板，不整批复活旧开关。
