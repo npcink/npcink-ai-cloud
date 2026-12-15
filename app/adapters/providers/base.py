@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from app.adapters.providers.compatibility import NormalizedProviderUsage, TokenCostEstimate
 from app.core.error_taxonomy import get_error_taxonomy
 
 IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE = "image generation provider request failed"
@@ -127,6 +128,22 @@ class ProviderExecutionResult:
     reasoning_tokens: int = 0
     cost_estimate_mode: str = ""
     cache_affinity_applied: bool | None = None
+
+    @classmethod
+    def from_usage(
+        cls, *, output: dict[str, Any], latency_ms: int, usage: NormalizedProviderUsage,
+        estimate: TokenCostEstimate, finish_reason: str = "stop",
+        media_candidates: tuple[ProviderMediaCandidate, ...] = (),
+    ) -> ProviderExecutionResult:
+        return cls(
+            output=output, latency_ms=latency_ms, finish_reason=finish_reason,
+            media_candidates=media_candidates,
+            tokens_in=usage.total_input_tokens, tokens_out=usage.output_tokens,
+            uncached_input_tokens=usage.uncached_input_tokens,
+            cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            cost=estimate.total_cost, cost_estimate_mode=estimate.mode,
+        )
 
     def budget_cost_usd(self) -> float | None:
         return known_provider_cost_usd(self.cost, self.cost_estimate_mode)

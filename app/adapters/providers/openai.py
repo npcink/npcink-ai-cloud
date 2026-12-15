@@ -1004,17 +1004,9 @@ class OpenAIProviderAdapter:
                 "reported_model_id": self._optional_string(response_json.get("model")),
                 "usage": usage if isinstance(usage, dict) else {},
             }
-            return ProviderExecutionResult(
-                output=output,
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost,
-                uncached_input_tokens=normalized_usage.uncached_input_tokens,
-                cache_read_tokens=normalized_usage.cache_read_tokens,
-                cache_write_tokens=normalized_usage.cache_write_tokens,
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode,
+            return ProviderExecutionResult.from_usage(
+                output=output, latency_ms=latency_ms,
+                usage=normalized_usage, estimate=cost_estimate,
             )
 
         if request.endpoint_variant in {"image_generations", "image_edits"}:
@@ -1026,8 +1018,8 @@ class OpenAIProviderAdapter:
             )
             cost = self._extract_image_generation_cost(usage)
             cost_estimate = self._estimate_cost_details(request, normalized_usage)
-            resolved_cost = cost if cost > 0 else cost_estimate.total_cost
-            cost_estimate_mode = "provider_reported" if cost > 0 else cost_estimate.mode
+            if cost > 0:
+                cost_estimate = TokenCostEstimate(total_cost=cost, mode="provider_reported")
             try:
                 media_candidates = self._build_image_media_candidates(response_json)
             except ProviderExecutionError as error:
@@ -1036,10 +1028,10 @@ class OpenAIProviderAdapter:
                     error.message,
                     retryable=error.retryable,
                     tokens_in=normalized_usage.total_input_tokens,
-                    cost=resolved_cost,
+                    cost=cost_estimate.total_cost,
                     usage_context={
                         **self._usage_context(normalized_usage),
-                        "cost_estimate_mode": cost_estimate_mode,
+                        "cost_estimate_mode": cost_estimate.mode,
                     },
                 ) from error
             output = {
@@ -1049,18 +1041,10 @@ class OpenAIProviderAdapter:
             }
             if request.endpoint_variant == "image_edits":
                 output["operation"] = "image.edit.v1"
-            return ProviderExecutionResult(
-                output=output,
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=resolved_cost,
+            return ProviderExecutionResult.from_usage(
+                output=output, latency_ms=latency_ms,
+                usage=normalized_usage, estimate=cost_estimate,
                 media_candidates=media_candidates,
-                uncached_input_tokens=normalized_usage.uncached_input_tokens,
-                cache_read_tokens=normalized_usage.cache_read_tokens,
-                cache_write_tokens=normalized_usage.cache_write_tokens,
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate_mode,
             )
 
         if request.endpoint_variant == "ollama_chat":
@@ -1133,18 +1117,10 @@ class OpenAIProviderAdapter:
                 output_field="output_tokens",
             )
             cost_estimate = self._estimate_cost_details(request, normalized_usage)
-            return ProviderExecutionResult(
-                output=output,
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost,
+            return ProviderExecutionResult.from_usage(
+                output=output, latency_ms=latency_ms,
+                usage=normalized_usage, estimate=cost_estimate,
                 finish_reason=self._extract_responses_finish_reason(response_json),
-                uncached_input_tokens=normalized_usage.uncached_input_tokens,
-                cache_read_tokens=normalized_usage.cache_read_tokens,
-                cache_write_tokens=normalized_usage.cache_write_tokens,
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode,
             )
 
         choices = response_json.get("choices")
@@ -1166,18 +1142,10 @@ class OpenAIProviderAdapter:
             output_field="completion_tokens",
         )
         cost_estimate = self._estimate_cost_details(request, normalized_usage)
-        return ProviderExecutionResult(
-            output=output,
-            latency_ms=latency_ms,
-            tokens_in=normalized_usage.total_input_tokens,
-            tokens_out=normalized_usage.output_tokens,
-            cost=cost_estimate.total_cost,
+        return ProviderExecutionResult.from_usage(
+            output=output, latency_ms=latency_ms,
+            usage=normalized_usage, estimate=cost_estimate,
             finish_reason=self._extract_chat_completion_finish_reason(first_choice),
-            uncached_input_tokens=normalized_usage.uncached_input_tokens,
-            cache_read_tokens=normalized_usage.cache_read_tokens,
-            cache_write_tokens=normalized_usage.cache_write_tokens,
-            reasoning_tokens=normalized_usage.reasoning_tokens,
-            cost_estimate_mode=cost_estimate.mode,
         )
 
     def _build_image_media_candidates(

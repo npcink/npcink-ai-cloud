@@ -224,18 +224,10 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
         }
         normalized_usage = normalize_anthropic_usage(usage)
         cost_estimate = self._estimate_cost_details(request, normalized_usage)
-        return ProviderExecutionResult(
-            output=output,
-            latency_ms=latency_ms,
-            tokens_in=normalized_usage.total_input_tokens,
-            tokens_out=normalized_usage.output_tokens,
-            cost=cost_estimate.total_cost,
+        return ProviderExecutionResult.from_usage(
+            output=output, latency_ms=latency_ms,
+            usage=normalized_usage, estimate=cost_estimate,
             finish_reason=self._resolve_finish_reason(response_json),
-            uncached_input_tokens=normalized_usage.uncached_input_tokens,
-            cache_read_tokens=normalized_usage.cache_read_tokens,
-            cache_write_tokens=normalized_usage.cache_write_tokens,
-            reasoning_tokens=normalized_usage.reasoning_tokens,
-            cost_estimate_mode=cost_estimate.mode,
         )
 
     def _build_catalog_model_seed(self, payload: Any) -> CatalogModelSeed | None:

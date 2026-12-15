@@ -416,6 +416,8 @@ def test_ollama_native_text_disables_thinking_and_preserves_structured_output(
     ))
     assert result.output["output_text"] == '{"title":"clear"}'
     assert result.tokens_in == 20 and result.tokens_out == 8
+    assert "input_tokens_uncached" not in result.usage_context()
+    assert result.budget_cost_usd() is None
     assert result.finish_reason == "stop"
 
 
@@ -1605,6 +1607,7 @@ def test_openai_adapter_executes_embeddings_over_http() -> None:
 
     assert result.output["embedding"] == [0.1, 0.2, 0.3, 0.4]
     assert result.output["dimensions"] == 4
+    assert result.usage_context()["input_tokens_uncached"] == 4
     assert result.tokens_in == 4
     assert result.tokens_out == 0
 
@@ -1963,6 +1966,8 @@ def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
 
     assert result.tokens_in == 11
     assert result.cost == 0.004321
+    assert result.cost_estimate_mode == "provider_reported"
+    assert result.budget_cost_usd() == result.cost
     assert result.output["usage"] == {
         "prompt_tokens": 11,
         "cost_in_usd": 0.004321,
