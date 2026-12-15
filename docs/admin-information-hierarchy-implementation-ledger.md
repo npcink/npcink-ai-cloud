@@ -3431,3 +3431,14 @@ CNY-05c3a 后端补漏不新增元素或入口：合法运行别名的数据仍�
 四份套餐 PC 规格首次扩围为 46 过／3 失败；三条原断言均在 `1e093209` 独立归档构建中原样重现（`baseline-pc.log`、`baseline-more-pc.log`）。只对齐三条旧规格：按 Escape 后确认放弃且恢复原触发焦点；按可访问名称触发后台刷新，核对准确的一次目录 GET 和草稿仍可编辑；通过符合目标页过滤契约的订阅夹具核对全部 5 条、活跃集合 3 条、实际请求 `status_group=active` 和 `data-active=true`。三条分别复验均通过（`aligned-pc.log`）；未改变产品、写保护或网络分类器。
 
 最终 `check:changed` 通过（含 Admin 静态门禁、TypeScript、ESLint、Ruff、mypy 与两种隔离数据库的成本提示回归），套餐相关 Vitest 99 项、SQLite／私有 PostgreSQL 及管理接口回归 27 项通过。另按门禁单次执行 `check:admin-ui:visual`，267 项全过（`admin-visual.log`）。
+
+### CNY-06a3 Admin 单模型试跑去掉旧 USD 估价（2026-12-16，仅本机）
+
+| 层级 | 处置与入口 |
+| --- | --- |
+| 常显 | 原「AI 资源 → 模型试跑」保留型号、试跑状态、输出、延迟、输入／输出 Token、推理 Token、截断、试跑 ID、失败原因和真实收费提醒；不显示估算费用或币种。 |
+| 按需 | 保留原提示词／图片、失败详情和结果正文；不再提供费用依据、参考价、费率或供应商报价展开。 |
+| 技术证据 | 原生报价／预算标记、实际 provider 身份、claim／counter 保护仅在后端用于阻断，不转成 USD 估价或公开新的诊断面板。原有权限、草稿、脱敏、重试和结果边界不变。 |
+| 删除重复 | 删除单模型试跑独立 `model_test_cost`、reference/catalog/provider-reported USD 估价、`cost.amount_usd`／`basis` 回包和 ModelTestDialog 的旧费用展示；不删除仍被其他页面消费的通用模型参考资料或 USD 格式化工具。 |
+
+未切换期对原生／混合／坏报价或预算标记明确失败，不构造适配器、不发请求、不创建 claim；纯 USD 旧环境仍保留旧试跑路径，无关供应商的 CNY 证据不误拦。主会话提供的本机 Chromium 1056／1440 中英文 8 项隔离 PC 复验覆盖旧费用回包与新无 `cost` 回包；本批未改截图基线，不代表人工验收、M4 或生产。后续退出条件为共用派发身份、实际出站上限、usage、预算结算及 07 回归完成后再收掉剩余活跃 USD／FX 兼容。

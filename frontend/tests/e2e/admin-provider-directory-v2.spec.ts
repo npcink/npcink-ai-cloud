@@ -1893,7 +1893,7 @@ for (const width of [1056, 1440]) {
     await page.route('**/api/admin/provider-connections/model_ready/model-tests', async route => {
       calls.push(route.request().postDataJSON());
       if (calls.length === 1) return route.fulfill({ status: 502, json: buildAdminApiErrorEnvelope('private upstream details', 'model_test.failed') });
-      await route.fulfill({ json: buildAdminApiEnvelope({ test_id: 'model_test_browser', provider_id: 'openai', model_id: 'gpt-5.5', output_text: '**A clear model answer**\n\n- First\n- Second\n\n```js\nconst answer = 42;\n```\n\n| Input | Output |\n| - | - |\n| 18 | 8 |\n\n![tracking](https://tracker.invalid/pixel)\n\n[unsafe](javascript:alert%281%29)\n\n<script>window.injected = true</script>', latency_ms: 1234, tokens_in: 18, tokens_out: 8, finish_reason: 'stop', cost: width === 1056 ? { amount_usd: 0.000068, basis: 'reference', rates: { input: 2, output: 4, cache_read: null, cache_write: null }, source: 'models.dev', price_checked_at: new Date().toISOString() } : { amount_usd: null, basis: 'unavailable' } }) });
+      await route.fulfill({ json: buildAdminApiEnvelope({ test_id: 'model_test_browser', provider_id: 'openai', model_id: 'gpt-5.5', output_text: '**A clear model answer**\n\n- First\n- Second\n\n```js\nconst answer = 42;\n```\n\n| Input | Output |\n| - | - |\n| 18 | 8 |\n\n![tracking](https://tracker.invalid/pixel)\n\n[unsafe](javascript:alert%281%29)\n\n<script>window.injected = true</script>', latency_ms: 1234, tokens_in: 18, tokens_out: 8, finish_reason: 'stop' }) });
     });
     await page.goto('/admin/ai-resources');
     await page.locator('[data-connection-id="model_ready"]').getByRole('button', { name: /^Configure$|^配置$/ }).click();
@@ -1926,10 +1926,8 @@ for (const width of [1056, 1440]) {
     await expect(output.locator('pre code')).toContainText('const answer = 42');
     await expect(output.locator('table')).toBeVisible();
     await expect(output.locator('img, script, a')).toHaveCount(0);
-    await expect(dialog.locator('[data-ui="model-test-cost"]')).toContainText(width === 1056 ? '≈ $0.000068 USD' : /Unable to estimate|暂无法估算/);
-    await dialog.locator('summary').filter({ hasText: /Cost basis|费用依据/ }).click();
-    await expect(dialog).toContainText(width === 1056 ? /supplier’s bill|供应商账单/ : /does not mean|不代表/);
-    if (width === 1056) await expect(dialog).toContainText('models.dev');
+    await expect(dialog.locator('[data-ui="model-test-cost"]')).toHaveCount(0);
+    await expect(dialog).not.toContainText(/Cost basis|费用依据|models\.dev|supplier’s bill|供应商账单/);
     expect(await output.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(dialog).toContainText('model_test_browser');
     await expect(run).toBeInViewport();

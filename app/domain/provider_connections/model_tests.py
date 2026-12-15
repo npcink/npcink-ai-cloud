@@ -19,19 +19,31 @@ from app.adapters.providers.registry import (
 )
 from app.core.config import Settings
 from app.core.db import get_session
-from app.core.models import CatalogInstance, CatalogModel, ProviderConnection, RunRecord
-from app.domain.catalog.pricing import catalog_cache_price
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    ProviderConnection,
+    RunRecord,
+    ServiceSetting,
+)
+from app.domain.catalog.pricing import catalog_cache_price, read_text_price_cny
+from app.domain.provider_connections.cost_evidence import native_quote_overrides
 from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.model_identity import (
     connection_model_namespace,
     resolve_catalog_model_id,
-    resolve_runtime_model_id,
 )
-from app.domain.provider_connections.model_test_cost import model_test_cost
 from app.domain.provider_connections.service import ProviderConnectionAdminError
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
+)
+from app.domain.runtime.provider_budget_policy import (
+    has_cny_budget_marker,
+    invalid_native_budget_container,
+)
 
 MODEL_TEST_MAX_OUTPUT_TOKENS = 2048
 
@@ -110,7 +122,8 @@ def execute_model_test(
                 "Supplier not found.",
                 status_code=404,
             )
-        config = connection.config_json or {}
+        config = connection.config_json if isinstance(connection.config_json, dict) else {}
+        metadata = connection.metadata_json if isinstance(connection.metadata_json, dict) else {}
         provider_id = str(config.get("provider_id") or connection_id).strip()
         # Test exactly the saved connection, not the union of all suppliers' choices.
         allowlist = provider_model_allowlist_from_connections([connection])
@@ -144,6 +157,58 @@ def execute_model_test(
             raise ProviderConnectionAdminError(
                 "model_test.catalog_unconfirmed",
                 "Fetch the account catalog before testing.",
+                status_code=409,
+            )
+        budget_setting = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        same_provider_connections = [
+            row for row in session.scalars(select(ProviderConnection))
+            if (
+                row.connection_id == provider_id
+                or (
+                    isinstance(row.config_json, dict)
+                    and str(row.config_json.get("provider_id") or row.connection_id).strip()
+                    == provider_id
+                )
+            )
+        ]
+        cost_containers = [config, metadata]
+        cost_containers.extend(
+            container
+            for row in same_provider_connections
+            for container in (row.config_json, row.metadata_json)
+            if isinstance(container, dict)
+        )
+        setting_config = budget_setting.config_json if budget_setting is not None else {}
+        has_native_budget = False
+        if invalid_native_budget_container(setting_config):
+            # A malformed native-shaped root is not a missing USD policy; fail
+            # closed for this attempted provider.
+            has_native_budget = True
+        else:
+            setting_providers = setting_config.get("providers", {})
+            if provider_id in setting_providers:
+                current_setting_budget = setting_providers[provider_id]
+                has_native_budget = (
+                    not isinstance(current_setting_budget, dict)
+                    or has_cny_budget_marker(current_setting_budget)
+                )
+        has_native_budget = has_native_budget or any(
+            has_cny_budget_marker(container)
+            or (
+                "spend_budget" in container
+                and not isinstance(container["spend_budget"], dict)
+            )
+            for container in cost_containers
+            if isinstance(container, dict)
+        )
+        has_native_quote = (
+            read_text_price_cny(model.raw_json) is not None
+            or any(bool(native_quote_overrides(container)) for container in cost_containers)
+        )
+        if has_native_budget or has_native_quote:
+            raise ProviderConnectionAdminError(
+                "model_test.native_pricing_unavailable",
+                "Model tests do not estimate or dispatch native-priced calls yet.",
                 status_code=409,
             )
         adapter = build_provider_adapter_from_connection(settings, connection)
@@ -229,7 +294,6 @@ def execute_model_test(
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if not output and result.finish_reason != "length":
             raise ProviderExecutionError("model_test.empty_output", "No text was returned.")
-        upstream_model_id = resolve_runtime_model_id(model_id, prefix)
         reported_model = result.output.get("reported_model_id")
         reported_model = reported_model.strip()[:191] if isinstance(reported_model, str) else None
         return {
@@ -248,5 +312,4 @@ def execute_model_test(
             "max_output_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS,
             "finish_reason": result.finish_reason,
             "fallback_count": 0,
-            "cost": model_test_cost(settings.database_url, model, upstream_model_id, result),
         }

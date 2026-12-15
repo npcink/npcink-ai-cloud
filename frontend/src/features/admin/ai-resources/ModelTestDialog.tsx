@@ -6,7 +6,6 @@ import dynamic from 'next/dynamic';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { useLocale } from '@/contexts/LocaleContext';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
-import { formatUsdAmount } from '@/lib/format-usd';
 import { aiResourcesClient } from './directory';
 import { upstreamModelId } from './model-reference-identity';
 
@@ -34,15 +33,6 @@ type TestResult = {
   tokens_in: number;
   tokens_out: number;
   finish_reason: string;
-  cost?: {
-    amount_usd: number | null;
-    basis: 'unavailable' | 'catalog' | 'reference' | 'provider_reported';
-    source?: string;
-    overridden?: boolean;
-    price_checked_at?: string;
-    rates?: { input: number | null; output: number | null; cache_read: number | null; cache_write: number | null };
-    conservative_cache_rate?: boolean;
-  };
 };
 
 export function ModelTestDialog({ target, onClose }: { target: ModelTestTarget; onClose: () => void }) {
@@ -80,6 +70,7 @@ export function ModelTestDialog({ target, onClose }: { target: ModelTestTarget; 
       const specific: Record<string, string> = {
         'model_test.model_not_enabled': 'not_enabled',
         'model_test.catalog_unconfirmed': 'catalog_unconfirmed',
+        'model_test.native_pricing_unavailable': 'native_pricing_unavailable',
         'model_test.invalid_image': 'invalid_image',
         'model_test.empty_output': 'empty_output',
       };
@@ -116,10 +107,6 @@ export function ModelTestDialog({ target, onClose }: { target: ModelTestTarget; 
   }
 
   const locked = busy || reading;
-  const cost = result?.cost;
-  const amount = cost?.amount_usd;
-  const hasCost = typeof amount === 'number' && Number.isFinite(amount) && amount >= 0;
-  const dollars = formatUsdAmount(amount);
   const control = 'w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-white';
   return <AdminWorkbenchDialog
     open title={text('title')} titleId="model-test-title" width="compact" density="compact"
@@ -169,19 +156,8 @@ export function ModelTestDialog({ target, onClose }: { target: ModelTestTarget; 
             <dt>{text('reported_model')}</dt><dd className="break-all">{result.reported_model_id || text('not_reported')}</dd>
             <dt>{text('latency')}</dt><dd>{(result.latency_ms / 1000).toFixed(2)} s</dd>
             <dt>{text('tokens')}</dt><dd>{result.tokens_in} / {result.tokens_out}{result.reasoning_tokens ? ` · ${text('reasoning')} ${result.reasoning_tokens}` : ''}</dd>
-            <dt>{text('cost')}</dt><dd data-ui="model-test-cost">{hasCost ? `${cost?.basis === 'provider_reported' ? '' : '≈ '}${dollars} USD` : text('cost_unknown')}</dd>
             <dt>{text('test_id')}</dt><dd className="break-all">{result.test_id}</dd>
           </dl>
-          <details className="text-xs text-slate-500">
-            <summary className="w-fit cursor-pointer">{text('cost_details')}</summary>
-            <div className="mt-1 grid gap-1">
-              <p>{text(hasCost ? `cost_${cost?.basis}` : 'cost_missing')}</p>
-              {hasCost && cost?.rates ? <p>{text('cost_rates')}: {(['input', 'output', 'cache_read', 'cache_write'] as const).map(key => cost.rates?.[key] == null ? '—' : `$${cost.rates[key]}`).join(' / ')} USD</p> : null}
-              {hasCost && cost?.source ? <p>{cost.source}{cost.overridden ? ` · ${text('cost_overridden')}` : ''}</p> : null}
-              {hasCost && cost?.price_checked_at ? <p>{text('cost_checked')}: {new Date(cost.price_checked_at).toLocaleString()}</p> : null}
-              {hasCost && cost?.conservative_cache_rate ? <p>{text('cost_cache')}</p> : null}
-            </div>
-          </details>
           <p className="text-xs text-slate-500">{text('scope')}</p>
         </> : <p className="min-h-32 border-l-2 border-slate-200 pl-3 text-slate-500 dark:border-slate-700">{text(busy ? 'waiting' : 'empty')}</p>}
         {errorId ? <p className="break-all text-xs text-slate-500">{text('test_id')}: {errorId}</p> : null}
