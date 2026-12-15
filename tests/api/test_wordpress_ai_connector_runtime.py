@@ -1238,6 +1238,7 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         assert profile is not None and binding is not None and primary is not None
         profile.default_policy_json = {
             **(profile.default_policy_json or {}), "allow_fallback": enabled, "max_retries": 1,
+            "preferred_instance_id": backup_id,  # Fixed slots outrank profile preferences.
         }
         primary.health_status = primary_health
         if image:

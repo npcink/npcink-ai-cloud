@@ -425,11 +425,7 @@ class RuntimeService:
     def resolve(self, request: RuntimeRequest) -> dict[str, object]:
         self._validate_runtime_ingress(request)
         connector_envelope = self._prepare_model_request(request)
-        resolution = self.routing_service.resolve(
-            profile_id=request.profile_id,
-            execution_kind=request.execution_kind,
-        )
-        slot_policy = self._select_connector_slots(request, connector_envelope, resolution)
+        resolution, slot_policy = self._resolve_model_route(request, connector_envelope)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -468,9 +464,8 @@ class RuntimeService:
             )
             session.commit()
 
-        merged_policy = self._merge_policy(resolution.default_policy, request.policy)
         merged_policy = self._build_model_policy(
-            request, resolution, merged_policy, execution_contract, slot_policy=slot_policy,
+            request, resolution, execution_contract, slot_policy=slot_policy,
         )
         merged_policy = self._apply_commercial_policy_overrides(
             merged_policy,
@@ -552,21 +547,14 @@ class RuntimeService:
                     idempotent_replay=True,
                 )
             # Routing evidence belongs to the execution snapshot, not client identity.
-            resolution = self.routing_service.resolve(
-                profile_id=request.profile_id,
-                execution_kind=request.execution_kind,
-            )
-            merged_policy = self._merge_policy(resolution.default_policy, request.policy)
-            slot_policy = self._select_connector_slots(request, connector_envelope, resolution)
-            if not slot_policy:
-                resolution = self._prefer_routing_candidate(resolution, merged_policy)
+            resolution, slot_policy = self._resolve_model_route(request, connector_envelope)
             execution_contract = self.contract_validator.build_execution_contract(
                 request=request,
                 resolution=resolution,
                 site=site,
             )
             merged_policy = self._build_model_policy(
-                request, resolution, merged_policy, execution_contract, slot_policy=slot_policy,
+                request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = 2
             selected_candidate = resolution.selected_candidate
@@ -6389,18 +6377,34 @@ class RuntimeService:
             return "media_nightly_image_optimize"
         return ""
 
+    def _resolve_model_route(
+        self,
+        request: RuntimeRequest,
+        connector_envelope: dict[str, Any] | None,
+    ) -> tuple[RoutingResolution, dict[str, object]]:
+        resolution = self.routing_service.resolve(
+            profile_id=request.profile_id, execution_kind=request.execution_kind,
+        )
+        slots = self._select_connector_slots(request, connector_envelope, resolution)
+        # Only a profile can prefer an eligible instance. Never reorder fixed slots.
+        if not slots:
+            preferred = str(resolution.default_policy.get("preferred_instance_id") or "").strip()
+            if preferred:
+                resolution.candidates.sort(key=lambda item: item.instance_id != preferred)
+        return resolution, slots
+
     def _build_model_policy(
         self,
         request: RuntimeRequest,
         resolution: RoutingResolution,
-        merged_policy: dict[str, object],
         execution_contract: dict[str, object],
         *,
         slot_policy: dict[str, object],
     ) -> dict[str, object]:
         """Resolve and execute share policy precedence, not admission or commit order."""
         policy = self.contract_validator.apply_execution_contract(
-            merged_policy, execution_contract=execution_contract,
+            self._merge_policy(resolution.default_policy, request.policy),
+            execution_contract=execution_contract,
         )
         if self._is_wordpress_ai_connector_managed_request(request):
             policy = self.wordpress_operation_runtime.apply_managed_policy(
@@ -6462,25 +6466,6 @@ class RuntimeService:
             "max_retries": 0,
             "retry_max": 0,
         }
-
-    def _prefer_routing_candidate(
-        self,
-        resolution: RoutingResolution,
-        policy: dict[str, object],
-    ) -> RoutingResolution:
-        preferred_instance_id = str(policy.get("preferred_instance_id") or "").strip()
-        if not preferred_instance_id:
-            return resolution
-        candidates = list(resolution.candidates)
-        preferred = [
-            candidate for candidate in candidates if candidate.instance_id == preferred_instance_id
-        ]
-        if not preferred:
-            return resolution
-        resolution.candidates = preferred + [
-            candidate for candidate in candidates if candidate.instance_id != preferred_instance_id
-        ]
-        return resolution
 
     def _apply_commercial_policy_overrides(
         self,

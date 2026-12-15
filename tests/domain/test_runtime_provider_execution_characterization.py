@@ -691,3 +691,33 @@ def test_retryable_error_marks_exhaustion_after_the_configured_last_attempt(
         assert run["retryable"] is True
         assert run["retry_exhausted"] is True
         assert run["provider_call_count"] == 3
+
+
+@pytest.mark.parametrize("preferred", ["backup", "not-bound", ""])
+def test_resolve_and_execute_share_profile_preference_without_adding_candidates(
+    tmp_path: Path, preferred: str,
+) -> None:
+    ledger: list[dict[str, object]] = []
+    adapters = [
+        RecordingProviderAdapter(
+            provider_id=name, model_id=name, instance_id=name, tier=tier,
+            outcomes=[{"output": {"output_text": "ok"}}], attempt_ledger=ledger,
+        )
+        for name, tier in (("primary", "balanced"), ("backup", "economy"))
+    ]
+    with runtime_harness(tmp_path, adapters) as harness:
+        request = runtime_request(idempotency_key="preferred", allow_fallback=False, retry_max=0)
+        with get_session(harness.database_url) as session:
+            profile = CatalogRepository(session).get_routing_profile(request.profile_id)
+            assert profile is not None
+            profile.default_policy_json = {
+                **profile.default_policy_json, "preferred_instance_id": preferred,
+            }
+            session.commit()
+        plan = harness.service.resolve(request)
+        assert ledger == []
+        result = harness.service.execute(request)
+        order = ["backup", "primary"] if preferred == "backup" else ["primary", "backup"]
+        assert [item["instance_id"] for item in ledger] == [order[0]]
+        assert plan["selected_candidate"]["instance_id"] == result.instance_id == order[0]
+        assert plan["policy"]["routing_explainability"]["candidate_order"] == order

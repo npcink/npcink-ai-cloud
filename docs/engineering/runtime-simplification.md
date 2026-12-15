@@ -135,6 +135,12 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - 本地对照 23 个能力名（含未知与空串），17 项判断共 391 次及 23 次预估分支判断均与改前一致，不是实际费用验证。[制品测试](../../tests/domain/test_runtime_artifact_coordination_characterization.py)改查真实处理和分派，不再要求保留空转发层。制品、队列、执行及专项 API 等 16 文件 280 项通过，Ruff/mypy 通过。
 - 回退时同步恢复调用点与测试。只有出现独立校验、数据转换或生命周期要求才重新提取方法，不因历史清单里的名字恢复包装层。
 
+## 14. 普通画像偏好与固定主备只排一次（2026-12-15）
+
+- 本地双候选反例：普通画像配置 `preferred_instance_id=backup` 时，`resolve` 显示 primary，`execute` 实际调用 backup。移除仅执行使用的 `_prefer_routing_candidate`，两者在各自原来的时点调用 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py)。先按连接、资格和健康筛选；固定槽位仍由 `_select_connector_slots` 决定，不受偏好影响。其他路径仅将画像指定且已有的候选稳定前移，未绑定或空偏好保持原序。策略合并移到 `_build_model_policy`，不读取客户端实例偏好。
+- 改变的是预解析展示，不切换实际模型。不保证两次请求之间配置或健康不变；不重排旧队列，也不为暂停的音频预览开放字段。只有明确改变画像契约才拆分排序，回退将恢复预解析偏差。
+- [双候选实测](../../tests/domain/test_runtime_provider_execution_characterization.py)三例改前一例失败，改后全过；[固定槽位](../../tests/api/test_wordpress_ai_connector_runtime.py)同时注入相反偏好。连同事务、队列和执行 API 五文件 372 项通过，Ruff/mypy 通过。未核实实际环境是否配置偏好。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。

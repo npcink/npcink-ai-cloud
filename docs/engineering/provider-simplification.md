@@ -18,6 +18,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
 - 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
+- 预解析与实际选模不一致时，查 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py) 和保存的候选快照（第 21 节）。
 
 ## 依次执行的记录
 
@@ -180,3 +181,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - [本地 API 对照](../../tests/api/test_runtime_execute.py)在隔离 SQLite 中逐步移除绑定，使用模拟适配器记录实际 `profile_id`：两个都有时翻译用 `text.free-gpt55`；只移除首选后用 `text.balanced`；都移除则 `image_generation.prompt_translation_unavailable`，零次厂商请求。前两种各有一次翻译和一次图片请求，幂等重放不多发。这里是**路由解析失败**后的备用，不是厂商报错后换模型；没有删除任何真实绑定。
 - 两条固定路径无需通用循环、末次异常变量和永远不可达的兜底错误。现在只在首选解析抛 `RoutingError` 时解析备用，失败直接交给原调用者。Python 侧仅 [LEGACY_BALANCED_TEXT_PROFILE_ID](../../app/domain/hosted_model_defaults.py) 保存这个 ID，由目录、规划和 [通用 resolve 联调](../../app/ops/live_site_runtime_smoke.py) 共用。排序仍只改 `_LEGACY_TEXT_TIERS`。不依靠 Python 常量改写外部契约；三个 Shell 脚本、历史展示、Addon 未动。
 - 退役条件仍见第 12 节。economy/quality 仅凭本地没有直接业务调用不能删，对外目录仍支持这两个筛选；balanced 还需替代并验收上述图片路径和通用联调。若回退本节，恢复固定顺序和原字面量，不改库。三组对照改前、改后均通过，运行时、目录、路由、联调脚本等 8 文件 200 项通过，Ruff、4 个应用文件 mypy 通过。
+
+### 21. 不再分别维护预解析和执行排序（2026-12-15）
+
+普通画像实例偏好曾只影响执行。现两条路径共用 `_resolve_model_route`，不把偏好提升为连接选项或新档位。固定主备顺序、候选资格和旧队列不变。反例、验证及回退见 [Runtime 第 14 节](runtime-simplification.md)。
