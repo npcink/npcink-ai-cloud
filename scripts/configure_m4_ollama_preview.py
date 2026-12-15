@@ -9,7 +9,10 @@ from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionRequest
 from app.adapters.providers.registry import build_provider_adapter_from_connection
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import (
@@ -200,7 +203,9 @@ def _probe_text_chain(settings: Settings, instance: CatalogInstance) -> None:
             raise RuntimeError("M4 Ollama text model connection is missing")
         fingerprint = capability_route_fingerprint(
             capability="text", instance=instance,
-            route_identities=CatalogRepository(session).provider_route_identities(),
+            route_identities=provider_route_identities(
+                CatalogRepository(session).list_enabled_provider_connections(),
+            ),
         )
         adapter = build_provider_adapter_from_connection(settings, connection)
     if adapter is None or not fingerprint:

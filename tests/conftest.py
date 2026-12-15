@@ -50,7 +50,10 @@ os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_EMBEDDING_PROVIDER"] = "deterministic"
 os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND"] = "postgres_json"
 os.environ["NPCINK_CLOUD_OTEL_EXPORTER_OTLP_ENDPOINT"] = ""
 
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.api.auth import build_portal_session_token
 from app.core.config import Settings
 from app.core.db import get_session
@@ -573,7 +576,7 @@ def seed_verified_text_model_evidence(database_url: str) -> None:
     """Explicit fake composite evidence for tests not exercising qualification itself."""
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        identities = repository.provider_route_identities()
+        identities = provider_route_identities(repository.list_enabled_provider_connections())
         for instance in session.query(CatalogInstance).all():
             fingerprint = capability_route_fingerprint(
                 capability="text", instance=instance, route_identities=identities,

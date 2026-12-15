@@ -6,7 +6,9 @@ import pytest
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderConnection
-from app.domain.provider_connections.model_allowlist import build_provider_model_allowlist
+from app.domain.provider_connections.model_allowlist import (
+    provider_model_allowlist_from_connections,
+)
 from app.domain.provider_connections.projection import public_config, public_image_evidence
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 
@@ -102,7 +104,7 @@ def test_connection_model_ids_projection_and_allowlist(
             session.commit()
             assert service._serialize(row)["model_ids"] == projected
 
-        allowlist = build_provider_model_allowlist(database_url)
+        allowlist = provider_model_allowlist_from_connections([row])
         assert allowlist.enforced is True
         assert allowlist.allowed_model_ids_by_provider == {"openai": set(expected)}
     finally:

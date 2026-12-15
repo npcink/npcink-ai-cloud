@@ -177,6 +177,8 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 
 [RoutingService.resolve](../../app/domain/routing/service.py)按保存顺序读取实例，模型只按 ID 查。改目录查询与推荐排序先查[供应商第 28 节](provider-simplification.md)。不得将数据库返回顺序当作主备顺序。
 
+路由按顺序检查目录许可、实际执行适配器、精确能力证据和文本兼容性。删除单调用判断 `_provider_is_executable`，仍保留未提供执行集合时的原语义；`hosted_router.v1` 只从 `RoutingResolution` 默认值写入，不改旧快照。连接及证据读取的边界、反例、验证和回退见[供应商第 29 节](provider-simplification.md)。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。

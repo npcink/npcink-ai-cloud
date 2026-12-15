@@ -4,10 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select
-
 from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
-from app.core.db import get_session
 from app.core.models import CatalogInstance, CatalogModel, ProviderConnection
 from app.domain.provider_connections.model_identity import (
     connection_model_namespace,
@@ -44,22 +41,6 @@ def hosted_candidate_catalog_block(
     if instance.health_status == "unhealthy":
         return "unhealthy"
     return ""
-
-
-def build_provider_model_allowlist(
-    database_url: str,
-    *,
-    execution_provider_ids: set[str] | None = None,
-) -> ProviderModelAllowlist:
-    rows: list[ProviderConnection] = []
-    if database_url:
-        with get_session(database_url) as session:
-            rows = list(session.scalars(
-                select(ProviderConnection).where(ProviderConnection.enabled.is_(True))
-            ))
-    return provider_model_allowlist_from_connections(
-        rows, execution_provider_ids=execution_provider_ids,
-    )
 
 
 def provider_model_allowlist_from_connections(

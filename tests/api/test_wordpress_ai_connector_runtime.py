@@ -15,7 +15,7 @@ import pytest
 from anyio import to_thread
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
@@ -3233,6 +3233,69 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         assert audit_payload["platform_kind"] == "wordpress"
         assert audit_payload["connector_id"] == "wordpress_ai_connector"
         assert audit_payload["operation_contract_version"] == ("wordpress_operation.v1")
+
+
+@pytest.mark.parametrize("surface", ["routing", "admin"])
+def test_text_chain_shares_connection_reads_and_requires_exact_evidence(
+    tmp_path: Path, surface: str,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    profile_id = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    primary = "openai-wp-ai-connector-test"
+    backup = "zz-openai-wp-ai-connector-fallback-test"
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, profile_id)
+        assert binding is not None
+        binding.candidate_instance_ids = [primary, backup]
+        for row in session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "text",
+            CatalogCapabilityEvidence.instance_id.in_([primary, backup]),
+        )):
+            row.checked_at = datetime.now(UTC) - timedelta(hours=1)
+            if row.instance_id == primary:
+                row.state = "failed"
+        # A newer result for another route must neither qualify primary nor hide valid backup.
+        for key, state in ((primary, "verified"), (backup, "failed")):
+            session.add(CatalogCapabilityEvidence(
+                instance_id=key, capability="text", state=state, route_fingerprint="other-route",
+                source="fixture", revision="other", checked_at=datetime.now(UTC),
+            ))
+        session.commit()
+
+    engine = get_engine(database_url)
+    statements: list[str] = []
+
+    def capture(conn: object, cursor: object, statement: str, *args: object) -> None:
+        statements.append(statement.lower())
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        if surface == "routing":
+            route = RoutingService(database_url).resolve(
+                profile_id=profile_id, execution_kind="text",
+            )
+            assert [item.instance_id for item in route.candidates] == [backup]
+            assert route.configured_candidate_ids == (primary, backup)
+        else:
+            response = client.get(
+                "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+            )
+            assert response.status_code == 200
+            data = response.json()["data"]
+            text = next(item for item in data["profiles"] if item["profile_id"] == profile_id)
+            assert text["candidate_instance_ids"] == [backup]
+            assert text["blocked_candidates"][0]["reason"] == "capability_unverified"
+            for item in data["available_instances"]["text"]:
+                if item["instance_id"] in (primary, backup):
+                    assert "text" not in item["capability_evidence"]
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+    assert provider.requests == []
+    counts = [sum(f"from {table}" in sql for sql in statements) for table in (
+        "provider_connections", "catalog_capability_evidence",
+        "routing_profiles", "routing_bindings",
+    )]
+    assert counts == [1, 1 if surface == "routing" else 2, 1, 1]
 
 
 def test_admin_runtime_profiles_hides_evidence_for_a_changed_route(tmp_path: Path) -> None:

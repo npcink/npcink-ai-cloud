@@ -13,7 +13,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 ## 后续 AI 从哪里改（先看这里，再查下方历史）
 
-- 调整日常文本主备只改 `wp-ai.short-text` 的人工绑定。初始化、保存和运行读数见第 22–23、25 节；无效环境项、连接许可、旧配置退役见第 24、26–27 节。
+- 调整日常文本主备只改 `wp-ai.short-text` 的人工绑定。初始化、保存和运行读数见第 22–23、25 节；无效环境项、连接许可、旧配置退役见第 24、26–27 节。目录批量读取和当前执行资格见第 28–29 节。
 - 修改型号选择或价格：改连接 `config.model_ids` 或 `model_metadata_overrides[上游完整 ID]`，不要增厂商开关。目录 ID、上游 ID 和前缀例外只查 [model_identity.py](../../app/domain/provider_connections/model_identity.py)（第 13、17 节）。
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
@@ -243,3 +243,9 @@ M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不�
 - [CatalogRepository](../../app/adapters/repositories/catalog_repository.py) 原来把模型/厂家查成字典，按传入 ID 展成列表，路由和后台又转回字典。现在 `models_by_id`、`providers_by_id` 直接给索引，只有推荐筛选按保存顺序取模型。实例不同：实际分派、校验需要槽位顺序，保留 `list_instances_by_ids`。统计仓库是另一条链路，不改。
 - [推荐集合](../../app/domain/catalog/service.py)不再按画像逐个查绑定与实例。先通过 `runtime_candidate_source_profile_id` 确定真实来源，一次查绑定，一次只读实例和模型两个 ID。保留原槽位（含重复和缺失），型号按首次出现去重。后台分别批量读取规格对应的画像、绑定，备注取自身，生效候选取共享来源，不改人工留空和历史行。
 - [SQL 回归](../../tests/domain/test_catalog_service.py)改前第一次断言实测 11 次绑定读取，改后绑定/实例各 1 次。隔离 SQLite 样例，目录列表 SELECT 总数 22 → 5，后台画像 40 → 28；不是线上延迟。对照目录、后台、双候选路由及 4 种绑定 × 12 种筛选，忽略生成时间与版本号，返回内容一致。目录、路由及 API 五文件 318 项与 Ruff/mypy 通过。恢复旧接口需同时恢复消费方的顺序转换；不涉及数据迁移，勿据此引入进程缓存。
+
+### 29. 同一次选路只查一份连接，区分展示和执行证据（2026-12-15）
+
+- 接续第 26 节：`build_provider_model_allowlist` 自行开会话查连接，路由身份和图片修复又各查一遍。现在删除这个中间入口；[目录仓库](../../app/adapters/repositories/catalog_repository.py)按连接 ID 排序读一次启用行，`provider_model_allowlist_from_connections` 和 `provider_route_identities` 用同一份数据。保存前中断检查保留 `proposed_allowlist`，不能用现有许可覆盖拟议选择；能力探测返回后仍重新读取连接，防止探测期间端点变更。脚本与夹具显式传连接，无跨请求缓存。
+- 后台 `latest_capability_evidence` 一次取各实例各能力最近一次记录（时间、ID 降序），同一路径的新鲜失败仍显示。执行和保存查 [verified_route_instance_ids](../../app/domain/model_capabilities/evidence.py)，按能力与精确的 `(instance_id, route_fingerprint)` 对批量取证，仍要求通过且未过期。后台共享文本槽只做一次准入查询。不把最近一次诊断当作准入证明，也不能把不同实例的指纹交叉匹配。每项最近运行记录仍针对各自任务与绑定时间，未合并。
+- [双候选反例](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_text_chain_shares_connection_reads_and_requires_exact_evidence`：另一条路由更新的成功不能放行主槽，更新的失败不能挡住有效备槽。改前连接/证据查询数在选路为 2/2，后台为 3/14，改后分别 1/1、1/2；第 28 节同一夹具总 SELECT 选路 8 → 6，后台 40 → 28 → 14，对照内容相同。九文件 404 项及最终槽位整理后定向 27 项、Ruff/mypy 通过。仅本地 SQLite，未对真实库测性能。回退同步还原仓库与所有调用点，保留反例；只有证据契约统一后才可合并这两类查询。

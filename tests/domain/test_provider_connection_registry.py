@@ -22,6 +22,7 @@ from app.adapters.providers.registry import (
     build_provider_adapters,
     resolve_execution_provider_adapters,
 )
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
@@ -30,8 +31,8 @@ from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage
 from app.domain.provider_connections.model_allowlist import (
     PROJECTED_ID_LIMIT,
-    build_provider_model_allowlist,
     connection_model_ids,
+    provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
@@ -145,36 +146,15 @@ def _configure_image_probe_connection(
     return service
 
 
-def test_provider_model_allowlist_does_not_block_catalog_when_no_execution_connections(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
+def test_empty_model_allowlist_only_accepts_injected_execution_providers() -> None:
+    empty = provider_model_allowlist_from_connections([])
+    assert empty.enforced is False
+    assert not empty.allows(provider_id="openai", model_id="gpt-4.1-mini")
 
-    allowlist = build_provider_model_allowlist(database_url)
-
-    assert allowlist.enforced is False
-    assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is False
-
-    dispose_engine(database_url)
-
-
-def test_provider_model_allowlist_allows_runtime_execution_provider_fallback(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-
-    allowlist = build_provider_model_allowlist(
-        database_url,
-        execution_provider_ids={"openai"},
-    )
-
-    assert allowlist.enforced is False
-    assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is True
-    assert allowlist.allows(provider_id="anthropic", model_id="claude-3-5-sonnet") is False
-
-    dispose_engine(database_url)
+    injected = provider_model_allowlist_from_connections([], execution_provider_ids={"openai"})
+    assert injected.enforced is False
+    assert injected.allows(provider_id="openai", model_id="gpt-4.1-mini")
+    assert not injected.allows(provider_id="anthropic", model_id="claude-3-5-sonnet")
 
 
 def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
@@ -199,7 +179,10 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
         }
     )
 
-    allowlist = build_provider_model_allowlist(database_url)
+    with get_session(database_url) as session:
+        allowlist = provider_model_allowlist_from_connections(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        )
 
     assert allowlist.enforced is True
     assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is True
@@ -234,7 +217,10 @@ def test_provider_model_allowlist_uses_declared_models_without_decrypting_secret
         )
         session.commit()
 
-    allowlist = build_provider_model_allowlist(database_url)
+    with get_session(database_url) as session:
+        allowlist = provider_model_allowlist_from_connections(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        )
 
     assert allowlist.enforced is True
     assert (
@@ -283,7 +269,10 @@ def test_provider_model_allowlist_matches_custom_openai_catalog_namespace(
         )
         session.commit()
 
-    allowlist = build_provider_model_allowlist(database_url)
+    with get_session(database_url) as session:
+        allowlist = provider_model_allowlist_from_connections(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        )
 
     assert allowlist.allows(provider_id="kimi", model_id="kimi/kimi-k2.6") is True
     assert allowlist.allows(provider_id="kimi", model_id="kimi-k2.6") is False

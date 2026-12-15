@@ -88,21 +88,25 @@ def capability_route_fingerprint(
     )
 
 
-def route_has_current_evidence(
+def verified_route_instance_ids(
     repository: CatalogRepository,
     *,
-    instance: CatalogInstance,
+    instances: list[CatalogInstance],
     capability: str,
     route_identities: dict[str, ProviderRoute],
     now: datetime | None = None,
-) -> bool:
-    """Admission requires a verified exact route, not just a recent probe result."""
-    fingerprint = capability_route_fingerprint(
-        capability=capability, instance=instance, route_identities=route_identities,
-    )
-    if not fingerprint:
-        return False
-    evidence = repository.get_capability_evidence(
-        instance_id=instance.instance_id, capability=capability, route_fingerprint=fingerprint,
-    )
-    return capability_evidence_is_current(evidence, route_fingerprint=fingerprint, now=now)
+) -> set[str]:
+    """Admission needs the exact current route, not the latest attempt on another route."""
+    fingerprints: dict[str, str] = {}
+    for instance in instances:
+        fingerprint = capability_route_fingerprint(
+            capability=capability, instance=instance, route_identities=route_identities,
+        )
+        if fingerprint:
+            fingerprints[instance.instance_id] = fingerprint
+    return {
+        row.instance_id for row in repository.route_evidence(capability, fingerprints)
+        if capability_evidence_is_current(
+            row, route_fingerprint=fingerprints[row.instance_id], now=now,
+        )
+    }

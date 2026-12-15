@@ -4,7 +4,7 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
@@ -63,6 +63,38 @@ class ProviderRoute:
         return self.text_identity
 
 
+def provider_route_identities(connections: list[ProviderConnection]) -> dict[str, ProviderRoute]:
+    """Use the same ordered connection rows as the model allowlist."""
+    routes: dict[str, ProviderRoute] = {}
+    for connection in connections:
+        config = connection.config_json if isinstance(connection.config_json, dict) else {}
+        provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
+        if not provider_id or provider_id in routes:
+            continue
+        base_url = str(connection.base_url or "")
+        kind = str(config.get("kind") or connection.provider_type).strip().lower()
+        routes[provider_id] = ProviderRoute(
+            identity=(
+                provider_id if connection.connection_id == provider_id else
+                build_provider_connection_route_identity(
+                    connection_id=connection.connection_id, base_url=base_url, config=config,
+                )
+            ),
+            text_identity=build_provider_connection_route_identity(
+                connection_id=connection.connection_id, base_url=base_url,
+                config={"kind": connection.provider_type, **{
+                    key: value for key, value in config.items()
+                    if key in _TEXT_ROUTE_CONFIG_KEYS
+                }},
+            ),
+            namespace=connection_model_namespace(provider_id, config, kind),
+            overrides=(
+                normalize_model_metadata_overrides(config.get("model_metadata_overrides"))
+                if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS else {}
+            ),
+        )
+    return routes
+
 class CatalogRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
@@ -88,29 +120,36 @@ class CatalogRepository:
         )
         return self.session.scalar(statement)
 
-    def list_capability_evidence_for_instances(
-        self,
-        *,
-        instance_ids: list[str],
-        capability: str,
-    ) -> dict[str, CatalogCapabilityEvidence]:
+    def latest_capability_evidence(
+        self, instance_ids: Collection[str], capabilities: Collection[str],
+    ) -> dict[str, dict[str, CatalogCapabilityEvidence]]:
+        """Diagnostics use the latest attempt per capability, even when it failed."""
         if not instance_ids:
             return {}
-        statement = (
-            select(CatalogCapabilityEvidence)
-            .where(
-                CatalogCapabilityEvidence.instance_id.in_(instance_ids),
-                CatalogCapabilityEvidence.capability == capability,
-            )
-            .order_by(
-                CatalogCapabilityEvidence.checked_at.desc().nullslast(),
-                CatalogCapabilityEvidence.id.desc(),
-            )
+        statement = select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id.in_(instance_ids),
+            CatalogCapabilityEvidence.capability.in_(capabilities),
+        ).order_by(
+            CatalogCapabilityEvidence.checked_at.desc().nullslast(),
+            CatalogCapabilityEvidence.id.desc(),
         )
-        result: dict[str, CatalogCapabilityEvidence] = {}
-        for evidence in self.session.scalars(statement):
-            result.setdefault(evidence.instance_id, evidence)
+        result: dict[str, dict[str, CatalogCapabilityEvidence]] = {}
+        for row in self.session.scalars(statement):
+            result.setdefault(row.instance_id, {}).setdefault(row.capability, row)
         return result
+
+    def route_evidence(
+        self, capability: str, fingerprints: dict[str, str],
+    ) -> list[CatalogCapabilityEvidence]:
+        if not fingerprints:
+            return []
+        statement = select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == capability,
+            tuple_(
+                CatalogCapabilityEvidence.instance_id, CatalogCapabilityEvidence.route_fingerprint,
+            ).in_(list(fingerprints.items())),
+        )
+        return list(self.session.scalars(statement))
 
     def upsert_capability_evidence(
         self,
@@ -159,38 +198,6 @@ class CatalogRepository:
             .order_by(ProviderConnection.connection_id.asc())
         )
         return list(self.session.scalars(statement))
-
-    def provider_route_identities(self) -> dict[str, ProviderRoute]:
-        """Load enabled routes once for projection, probes or admission."""
-        routes: dict[str, ProviderRoute] = {}
-        for connection in self.list_enabled_provider_connections():
-            config = connection.config_json if isinstance(connection.config_json, dict) else {}
-            provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
-            if not provider_id or provider_id in routes:
-                continue
-            base_url = str(connection.base_url or "")
-            kind = str(config.get("kind") or connection.provider_type).strip().lower()
-            routes[provider_id] = ProviderRoute(
-                identity=(
-                    provider_id if connection.connection_id == provider_id else
-                    build_provider_connection_route_identity(
-                        connection_id=connection.connection_id, base_url=base_url, config=config,
-                    )
-                ),
-                text_identity=build_provider_connection_route_identity(
-                    connection_id=connection.connection_id, base_url=base_url,
-                    config={"kind": connection.provider_type, **{
-                        key: value for key, value in config.items()
-                        if key in _TEXT_ROUTE_CONFIG_KEYS
-                    }},
-                ),
-                namespace=connection_model_namespace(provider_id, config, kind),
-                overrides=(
-                    normalize_model_metadata_overrides(config.get("model_metadata_overrides"))
-                    if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS else {}
-                ),
-            )
-        return routes
 
     def list_models(
         self,
