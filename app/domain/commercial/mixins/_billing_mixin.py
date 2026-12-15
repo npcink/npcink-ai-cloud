@@ -7,6 +7,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from decimal import Decimal
 from math import isfinite
 from typing import Any, cast
 from uuid import uuid4
@@ -2937,6 +2938,48 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             window_days=30,
             limit=3,
         )
+        if max_cost > 0 and isfinite(max_cost):
+            totals = self._sanitize_payload_dict(shadow_summary.get("totals")) or {}
+            coverage = self._sanitize_payload_dict(totals.get("provider_cost_cny")) or {}
+            cny_family = (
+                self._sanitize_payload_dict(shadow_summary.get("highest_cost_cny_family")) or {}
+            )
+            family_cost = self._sanitize_payload_dict(cny_family.get("provider_cost_cny")) or {}
+            amount = family_cost.get("amount")
+            name = str(cny_family.get("ability_family") or "unknown")
+            limit_cny = Decimal(str(max_cost))
+            observed_cny = Decimal(str(amount)) if isinstance(amount, int | float) else None
+            if observed_cny is not None and observed_cny > limit_cny:
+                cues.append({
+                    "code": "package_fit.shadow_cost_over_budget",
+                    "severity": "warning",
+                    "title": "Recent recorded CNY cost exceeds this template",
+                    "detail": (
+                        f"The known 30-day provider cost for `{name}` exceeds this package's CNY ceiling."
+                    ),
+                })
+            elif coverage.get("status") in {"partial", "unknown"}:
+                cues.append({
+                    "code": "package_fit.shadow_cost_evidence_incomplete",
+                    "severity": "info",
+                    "title": "Recent CNY cost evidence is incomplete",
+                    "detail": "Some calls have no recorded CNY amount; headroom is unknown.",
+                })
+            elif (
+                coverage.get("status") == "complete"
+                and observed_cny is not None
+                and observed_cny < limit_cny * Decimal("0.15")
+            ):
+                cues.append({
+                    "code": "package_fit.shadow_cost_headroom_high",
+                    "severity": "info",
+                    "title": "Recent high-cost family still sits far below the ceiling",
+                    "detail": (
+                        f"The top 30-day family `{name}` remains well under this template's CNY ceiling."
+                    ),
+                })
+
+        # Preserve the old reference family for the existing token/run cues.
         top_family = (
             shadow_summary.get("top_families", [])[0]
             if isinstance(shadow_summary.get("top_families"), list)
@@ -2944,28 +2987,9 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             else None
         )
         if isinstance(top_family, dict):
-            observed_cost = self._coerce_float(top_family.get("provider_cost"))
             observed_tokens = self._coerce_float(top_family.get("tokens_total"))
             observed_runs = self._coerce_int(top_family.get("runs"))
             top_family_name = str(top_family.get("ability_family") or "unknown")
-            if max_cost > 0 and observed_cost > max_cost:
-                cues.append(
-                    {
-                        "code": "package_fit.shadow_cost_over_budget",
-                        "severity": "warning",
-                        "title": "Recent high-cost family already exceeds this template",
-                        "detail": f"The top 30-day family `{top_family_name}` consumed more provider cost than this package ceiling. Treat this tier as too narrow for recent usage.",
-                    }
-                )
-            elif max_cost > 0 and observed_cost < max_cost * 0.15:
-                cues.append(
-                    {
-                        "code": "package_fit.shadow_cost_headroom_high",
-                        "severity": "info",
-                        "title": "Recent high-cost family still sits far below the ceiling",
-                        "detail": f"The top 30-day family `{top_family_name}` remains well under this template cost ceiling, so this tier may be wider than current observed usage.",
-                    }
-                )
             max_tokens = self._coerce_float(latest_budgets.get("max_tokens_per_period"))
             if max_tokens > 0 and observed_tokens > max_tokens:
                 cues.append(

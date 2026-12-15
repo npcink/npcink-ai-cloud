@@ -619,3 +619,11 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 **改前隔离 PostgreSQL：** Stats 有 ¥0.001820，但运行结果、Provider 证据与四个诊断分组仍读 USD 占位零；原生缓存计价判 `unreported`。另合成重复与错单位 CNY 后，通用 `meter_totals.cost_cny` 报 143.003786，还可被 NaN 打断整份 JSON。现在三处复用 [05a 完整性与 tick 汇总](../../app/domain/commercial/provider_cost.py) 和 [关联 SQL](../../app/adapters/repositories/provider_cost_query.py)，不读 FX、保留失败和不同重试，不加逐调用查询。通用 `meter_totals` 移除这一个重复金额键（未找到产品或 CLI 消费者），事件数及其他表项保留。取费率模式时原生只读同归属的 `native_text_cost.estimate_mode` 白名单；没有有效金额不能确认原生缓存货币证据。明确正 CNY 或有用量不能通过预检零用量判定；原生明确未知单独计数，不改老 USD 的零用量语义。此批仅本地、无写入变更；旧 USD 投影在 06 确认消费者和旧窗口后退出。
 
 **窄门禁：** `pnpm run check:changed -- --base 62e9c3ad` 指定 11 文件，通过发布策略、Ruff、mypy、17 项 API／契约／投影测试与诊断夹具的前端类型门禁；追加 SQLite／私有 PostgreSQL 18.4 运行、计量、诊断和费用读方共 80 项、零跳过。独立合成污染样本在重复、错归属、错单位和 NaN 下，仍和 Stats 同为 ¥0.003786001、4 已知/1 未知；三面查询数仍为运行结果 2／Provider 证据 2／四组诊断 6，CLI JSON 保留金额，响应可序列化。未改 CLI 或前端运行源码，只同步诊断契约夹具。私有实例已停止清理。
+
+### CNY-05c2：套餐只读费用提示（2026-12-16）
+
+- **隔离反例：** 单个历史调用旧 USD .000273、固化 ¥.001966，面对 ¥.0019 却提示余量充足；单条原生 ¥.001820 对 ¥.001 同样误判。四个 USD 家族占据旧排名时，两个能力合计 ¥13 的原生家族不在旧前三；额外家族有一条未知时，也不能对 ¥100 断言余量充足。
+- **以后改哪里：** [影子读模型](../../app/domain/commercial/mixins/_admin_mixin.py)从同一批调用复用既存 CNY 关联及完整性，按真实 run 家族在任何旧排名截断之前取已知 CNY 最高家族。[套餐读提示](../../app/domain/commercial/mixins/_billing_mixin.py)只比较 `max_cost_cny_per_period` 与这个已知 CNY 下界。下界已超额仍提示；全样本完整且确实低于原 15% 条件才提示余量，部分／未知单独标明证据不足，无样本不报余量。保留现有调用窗口和站点筛选、旧 USD 排名／影子收入与差额原义、Token／运行提示；不读 FX 补缺，不改变套餐价格、额度、权益、积分、票据、真实预算或扣费。
+- **Admin 边界：** 既有套餐详情响应 `package_fit_cues` 形状不变。当前 `/admin/plans` 在管理弹窗的诊断标签页以原有琥珀提示渲染第一条 cue。按既有层级常显套餐对象与参数／编辑，按需仍是内部成本监控阈值；本批只改诊断里的技术证据，不移走已有内容、不加配置或面板、不恢复旧影子报价页。部分样本新代码在中文界面使用现有英文 fallback，琥珀色而不是绿色正常；中文本地化及第一条之外的提示露出留 05c3 判断。见[落实台账](../admin-information-hierarchy-implementation-ledger.md#cny-05c2套餐只读诊断2026-12-16)。05c3 尚待另批安排，06 尚未进入。
+
+**窄门禁：** `pnpm run check:changed -- --base 07021535` 指定 8 文件，通过发布策略、Ruff、mypy 和 6 项测试；SQLite／私有 PostgreSQL 追加范围 24 项全过、零跳过。一格 `¥0.000000001` 使 `¥13` 严格超额；孤立旧快照、大于旧 USD 排名前三的原生家族及全局部分证据均复验。本机 PC 套餐管理原定向用例 1 项，既有诊断的夹具定向 2 项通过（1440／1024），未改前端源。私有 PostgreSQL 和本机测试服务均停止。

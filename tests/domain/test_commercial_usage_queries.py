@@ -262,7 +262,9 @@ def test_usage_queries_preserve_filters_order_limits_joins_and_summaries(
             run_ids=["run-usage-b"],
             limit=1,
         )
-        assert [row.provider_id for row in provider_rows] == ["provider-b"]
+        assert [(row.provider_id, ticks, family) for row, ticks, family in provider_rows] == [
+            ("provider-b", None, "knowledge"),
+        ]
 
         assert repository.summarize_usage_meter_by_site(site_ids=[]) == {}
         assert repository.summarize_usage_meter_by_site(
