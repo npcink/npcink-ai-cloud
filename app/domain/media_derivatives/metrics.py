@@ -15,6 +15,7 @@ from app.core.models import (
     RunRecord,
 )
 from app.domain.media_derivatives.processor import MediaDerivativeResult
+from app.domain.observability import run_metrics
 
 
 def _delivery_completed_predicate(current_time: datetime) -> Any:
@@ -82,9 +83,9 @@ def record_media_derivative_job_metric(
     error_code: str = "",
     watermark_applied: bool = False,
 ) -> MediaDerivativeJobMetric:
-    finished_at = _to_utc(run.finished_at) or datetime.now(UTC)
-    run_started_at = _to_utc(run.started_at) or processing_started_at
-    started_processing_at = _to_utc(run.processing_started_at) or processing_started_at
+    finished_at = run_metrics.to_utc(run.finished_at) or datetime.now(UTC)
+    run_started_at = run_metrics.to_utc(run.started_at) or processing_started_at
+    started_processing_at = run_metrics.to_utc(run.processing_started_at) or processing_started_at
     output_bytes = int(result.filesize_bytes if result is not None else 0)
     compression_ratio = (
         (int(source_bytes) - output_bytes) / max(1, int(source_bytes)) if source_bytes else 0.0
@@ -366,14 +367,14 @@ class MediaDerivativeObservabilityService:
         )
         formats = [self._format_summary(row) for row in format_rows]
         sites = [self._site_summary(row) for row in site_rows]
-        errors = [self._error_summary(row) for row in error_rows]
+        errors = [run_metrics.error_summary(row) for row in error_rows]
         return {
             "contract_version": "magick-media-observability-summary-v2",
-            "generated_at": self._format_datetime(current_time),
+            "generated_at": run_metrics.format_datetime(current_time),
             "window": {
                 "hours": bounded_hours,
-                "start_at": self._format_datetime(start_at),
-                "end_at": self._format_datetime(current_time),
+                "start_at": run_metrics.format_datetime(start_at),
+                "end_at": run_metrics.format_datetime(current_time),
             },
             "totals": totals,
             "delivery_evidence": {
@@ -537,18 +538,18 @@ class MediaDerivativeObservabilityService:
             "jobs_total": jobs_total,
             "succeeded_total": succeeded_total,
             "failed_total": failed_total,
-            "success_rate": self._success_rate(jobs_total, failed_total),
-            "avg_processing_duration_ms": self._optional_avg(row[3]),
-            "p95_processing_duration_ms": self._p95(
+            "success_rate": run_metrics.success_rate(jobs_total, failed_total),
+            "avg_processing_duration_ms": run_metrics.optional_avg(row[3]),
+            "p95_processing_duration_ms": run_metrics.p95(
                 [int(metric.processing_duration_ms or 0) for metric in timeline_metrics]
             ),
-            "avg_queue_wait_ms": self._optional_avg(row[4]),
+            "avg_queue_wait_ms": run_metrics.optional_avg(row[4]),
             "source_bytes_total": source_bytes,
             "output_bytes_total": output_bytes,
             "bytes_saved_total": bytes_saved,
             "compression_ratio": bytes_saved / max(1, source_bytes) if source_bytes else 0.0,
             **delivery_counts,
-            "last_finished_at": self._format_datetime(row[7]),
+            "last_finished_at": run_metrics.format_datetime(row[7]),
             "active_site_count": int(row[8] or 0),
             "active_account_count": int(row[9] or 0),
             "watermark_job_count": int(row[10] or 0),
@@ -599,12 +600,12 @@ class MediaDerivativeObservabilityService:
             "jobs_total": jobs_total,
             "succeeded_total": succeeded_total,
             "failed_total": failed_total,
-            "success_rate": self._success_rate(jobs_total, failed_total),
+            "success_rate": run_metrics.success_rate(jobs_total, failed_total),
             "source_bytes_total": source_bytes,
             "output_bytes_total": output_bytes,
             "bytes_saved_total": bytes_saved,
             "compression_ratio": bytes_saved / max(1, source_bytes) if source_bytes else 0.0,
-            "avg_processing_duration_ms": self._optional_avg(row[6]),
+            "avg_processing_duration_ms": run_metrics.optional_avg(row[6]),
         }
 
     def _site_summary(self, row: Any) -> dict[str, object]:
@@ -619,20 +620,13 @@ class MediaDerivativeObservabilityService:
             "jobs_total": jobs_total,
             "succeeded_total": succeeded_total,
             "failed_total": failed_total,
-            "success_rate": self._success_rate(jobs_total, failed_total),
+            "success_rate": run_metrics.success_rate(jobs_total, failed_total),
             "source_bytes_total": source_bytes,
             "output_bytes_total": output_bytes,
             "bytes_saved_total": bytes_saved,
             "compression_ratio": bytes_saved / max(1, source_bytes) if source_bytes else 0.0,
-            "avg_processing_duration_ms": self._optional_avg(row[6]),
-            "last_finished_at": self._format_datetime(row[7]),
-        }
-
-    def _error_summary(self, row: Any) -> dict[str, object]:
-        return {
-            "error_code": str(row[0] or ""),
-            "count": int(row[1] or 0),
-            "last_seen_at": self._format_datetime(row[2]),
+            "avg_processing_duration_ms": run_metrics.optional_avg(row[6]),
+            "last_finished_at": run_metrics.format_datetime(row[7]),
         }
 
     def _recent_failure(self, metric: MediaDerivativeJobMetric) -> dict[str, object]:
@@ -644,7 +638,7 @@ class MediaDerivativeObservabilityService:
             "source_bytes": int(metric.source_bytes or 0),
             "queue_wait_ms": int(metric.queue_wait_ms or 0),
             "processing_duration_ms": int(metric.processing_duration_ms or 0),
-            "finished_at": self._format_datetime(metric.finished_at),
+            "finished_at": run_metrics.format_datetime(metric.finished_at),
         }
 
     def _build_health(self, totals: dict[str, object]) -> dict[str, object]:
@@ -700,7 +694,7 @@ class MediaDerivativeObservabilityService:
             }
         )
         for metric in metrics:
-            created_at = _to_utc(metric.created_at) or start_at
+            created_at = run_metrics.to_utc(metric.created_at) or start_at
             offset = max(0, int((created_at - start_at).total_seconds()))
             bucket_index = min(bucket_count - 1, offset // bucket_seconds)
             bucket = buckets[int(bucket_index)]
@@ -716,8 +710,8 @@ class MediaDerivativeObservabilityService:
             bucket = buckets[index]
             timeline.append(
                 {
-                    "bucket_start_at": self._format_datetime(bucket_start),
-                    "bucket_end_at": self._format_datetime(
+                    "bucket_start_at": run_metrics.format_datetime(bucket_start),
+                    "bucket_end_at": run_metrics.format_datetime(
                         min(end_at, bucket_start + timedelta(seconds=bucket_seconds))
                     ),
                     "jobs_total": bucket["jobs_total"],
@@ -728,31 +722,6 @@ class MediaDerivativeObservabilityService:
                 }
             )
         return timeline
-
-    def _success_rate(self, total: int, failed: int) -> float:
-        if total <= 0:
-            return 0.0
-        return round((total - failed) / total, 4)
-
-    def _optional_avg(self, value: Any) -> int:
-        if value is None:
-            return 0
-        return int(round(float(value)))
-
-    def _p95(self, values: list[int]) -> int:
-        clean_values = sorted(value for value in values if value >= 0)
-        if not clean_values:
-            return 0
-        index = int((len(clean_values) - 1) * 0.95)
-        return clean_values[index]
-
-    def _format_datetime(self, value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, datetime):
-            normalized = _to_utc(value)
-            return normalized.isoformat().replace("+00:00", "Z") if normalized is not None else ""
-        return str(value)
 
 
 def _int_or_zero(value: Any) -> int:
@@ -768,11 +737,3 @@ def _duration_ms(start_at: datetime | None, end_at: datetime | None) -> int:
     if start_at is None or end_at is None:
         return 0
     return max(0, int((end_at - start_at).total_seconds() * 1000))
-
-
-def _to_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)
