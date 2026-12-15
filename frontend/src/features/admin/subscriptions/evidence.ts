@@ -78,7 +78,8 @@ const detail = z.object({
   // runs/tokens_total are sparse meter aggregates. budget_state always includes
   // their current_total, including real zero; legacy usage.tokens is not a source.
   usage_totals: z.object({ runs: number.optional(), tokens_total: number.optional(),
-    cost_cny: number, cost_cny_snapshot_missing_count: count }),
+    cost_cny: number, cost_cny_known_count: count.optional(), cost_cny_unknown_count: count.optional(),
+    cost_cny_snapshot_missing_count: count }),
   commercial_follow_up: z.object({ lifecycle_posture: z.string(),
     snapshot_reconciliation_summary: z.string(), next_operator_follow_up: z.string() }),
 });
@@ -139,17 +140,6 @@ function checkBillingTargets(item: { subscription: z.infer<typeof subscription>;
   if (items.length !== eligible.size || items.some(entry => !eligible.has(entry.site_id))) {
     throw new SubscriptionEvidenceError('Mismatched billing targets');
   }
-}
-
-export function subscriptionSnapshotCost(item: SubscriptionQueueItem): number | null {
-  const snapshots = item.latest_billing_snapshots;
-  // No snapshots, missing sites or sparse totals do not establish a zero cost.
-  if (!snapshots.length || item.billing_snapshot_status.missing_site_count
-    || item.billing_snapshot_status.items.some(entry => !entry.snapshot || !snapshots.some(snapshot =>
-      snapshot.site_id === entry.site_id && snapshot.snapshot_id === entry.snapshot?.snapshot_id))
-    || !snapshots.every(snapshot => typeof snapshot.totals.cost === 'number')) return null;
-  const total = snapshots.reduce((sum, snapshot) => sum + snapshot.totals.cost, 0);
-  return Number.isFinite(total) ? total : null;
 }
 
 export function readSiteEvidence(value: unknown, accountId: string): SiteEvidence {

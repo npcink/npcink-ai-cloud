@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import serializerQueue from '../fixtures/admin-subscription-serializer-queue.json';
-import { readSubscriptionDetail, readSubscriptionQueue, subscriptionSnapshotCost, readSiteEvidence, subscriptionAuditScope } from '@/features/admin/subscriptions/evidence';
+import { readSubscriptionDetail, readSubscriptionQueue, readSiteEvidence, subscriptionAuditScope } from '@/features/admin/subscriptions/evidence';
+import { readMeterCostCny } from '@/features/admin/provider-cost-cny';
 import { subscriptionFixture, subscriptionQueueFixture } from '../fixtures/admin-subscriptions';
 
 const key = 'risk=all&sort=priority&limit=10';
@@ -132,21 +133,34 @@ describe('review R1–R3 counterexamples', () => {
 });
 
 
-describe('review R3 cost evidence', () => {
-  it('keeps the authentic isolated two-site missing-snapshot cost unknown', () => {
+describe('subscription snapshot status and recorded ledger cost', () => {
+  it('keeps the authentic isolated two-site snapshot posture', () => {
     const item = readSubscriptionQueue(serializerQueue.data, serializerQueue.requestKey).items.find(item => item.subscription.subscription_id === 'sub_serializer')!;
     expect(item.covered_sites).toHaveLength(2);
     expect(item.latest_billing_snapshots).toHaveLength(0);
-    expect(subscriptionSnapshotCost(item)).toBeNull();
+    expect(item.billing_snapshot_status.missing_site_count).toBe(1);
   });
-  const cost = (value: ReturnType<typeof subscriptionFixture>) => subscriptionSnapshotCost(readSubscriptionQueue(subscriptionQueueFixture({items: [value], total: 1}, new URLSearchParams(key)), key).items[0]);
-  it('distinguishes absent, partial and sparse snapshots from explicit zero', () => {
-    expect(cost(subscriptionFixture({ covered_sites: [] }))).toBeNull();
-    expect(cost(subscriptionFixture({ billing_snapshot_status: { missing_site_count: 1 } }))).toBeNull();
-    expect(cost(subscriptionFixture({ covered_sites: [{site_id: 'a'}, {site_id: 'b'}], billing_snapshot_status: { missing_site_count: 1 }, latest_billing_snapshots: [{snapshot_id: 'a', totals: {cost: 0}}] }))).toBeNull();
-    expect(cost(subscriptionFixture())).toBeNull();
-    expect(cost(subscriptionFixture({latest_billing_snapshots: [{snapshot_id: 'zero', totals: {cost: 0}}]}))).toBe(0);
-    expect(() => cost(subscriptionFixture({latest_billing_snapshots: []}))).toThrow();
+
+  it('reads the period ledger, not the budget current total or sparse / archived snapshots', () => {
+    const value = subscriptionFixture({ covered_sites: [{ site_id: 'active' }, { site_id: 'archive', status: 'archived' }],
+      latest_billing_snapshots: [{ snapshot_id: 'active-bill', site_id: 'active', totals: {} },
+        { snapshot_id: 'old-bill', site_id: 'archive', totals: { cost: 999, cost_cny: 899 } }],
+      usage_totals: { cost_cny: 0.00182, cost_cny_known_count: 1, cost_cny_unknown_count: 2, cost_cny_snapshot_missing_count: 1 } });
+    value.budget_state.cost.current_total = 123;
+    const detail = readSubscriptionDetail(value, 'sub_mvp').detail;
+    expect(detail.latest_billing_snapshots).toHaveLength(2);
+    expect(readMeterCostCny(detail.usage_totals)).toEqual({ amount: 0.00182, status: 'partial', known_count: 1,
+      unknown_count: 2, legacy_missing_snapshot_count: 1 });
+  });
+
+  it('keeps older valid detail without coverage counts, but cannot infer a price', () => {
+    const value = subscriptionFixture({ usage_totals: { cost_cny: 0, cost_cny_snapshot_missing_count: 0 } });
+    expect(readMeterCostCny(readSubscriptionDetail(value, 'sub_mvp').detail.usage_totals)).toBeNull();
+    for (const field of ['cost_cny', 'cost_cny_snapshot_missing_count']) {
+      expect(() => readSubscriptionDetail(corrupt(value, `usage_totals.${field}`), 'sub_mvp')).toThrow();
+    }
+    expect(() => readSubscriptionDetail(corrupt(value, 'usage_totals.cost_cny_known_count', -1), 'sub_mvp')).toThrow();
+    expect(() => readSubscriptionDetail(corrupt(value, 'usage_totals.cost_cny_unknown_count', '0'), 'sub_mvp')).toThrow();
   });
 });
 

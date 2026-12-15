@@ -3,7 +3,7 @@
 import React, { FormEvent, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { customerLabel } from '@/features/admin/accounts/customer-label';
-import { readSubscriptionQueue, subscriptionSnapshotCost, SubscriptionEvidenceError, type SubscriptionQueueItem } from '@/features/admin/subscriptions/evidence';
+import { readSubscriptionQueue, SubscriptionEvidenceError, type SubscriptionQueueItem } from '@/features/admin/subscriptions/evidence';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
@@ -23,7 +23,6 @@ import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { resolveAdminPackageLabel } from '@/lib/admin-plan-copy';
-import { formatAdminCurrency } from '@/lib/currency';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import {
   ADMIN_QUEUE_PATHNAMES,
@@ -49,10 +48,6 @@ interface Subscription {
   package_alias?: string;
   current_period_start: string;
   current_period_end: string;
-  billing_summary?: {
-    total_cost: number | null;
-    latest_snapshot_id?: string;
-  };
   billing_snapshot_status?: {
     status: string;
     summary?: string;
@@ -87,7 +82,6 @@ function normalizeSubscription(item: SubscriptionQueueItem): Subscription {
   const subscription = item.subscription;
   const account = item.account;
   const sites = item.covered_sites;
-  const snapshots = item.latest_billing_snapshots;
 
   return {
     subscription_id: subscription.subscription_id,
@@ -105,10 +99,6 @@ function normalizeSubscription(item: SubscriptionQueueItem): Subscription {
     package_alias: item.coverage.package_alias,
     current_period_start: subscription.current_period_start_at || '',
     current_period_end: subscription.current_period_end_at || '',
-    billing_summary: {
-      total_cost: subscriptionSnapshotCost(item),
-      latest_snapshot_id: snapshots[0]?.snapshot_id,
-    },
     billing_snapshot_status: {
       status: item.billing_snapshot_status.status,
       summary: item.billing_snapshot_status.summary,
@@ -978,7 +968,6 @@ function SubscriptionsContent() {
                     [t('admin.subscriptions.snapshot_status_metric', {}, 'Usage statistics'), t(`status.${selectedSubscription.billing_snapshot_status?.status || 'unknown'}`, undefined, selectedSubscription.billing_snapshot_status?.status || 'unknown')],
                     [t('admin.period_start'), formatDate(selectedSubscription.current_period_start)],
                     [t('admin.period_end'), formatDate(selectedSubscription.current_period_end)],
-                    [t('admin.usage_cost'), selectedSubscription.billing_summary?.total_cost == null ? t('common.unknown') : formatAdminCurrency(selectedSubscription.billing_summary.total_cost)],
                   ].map(([label, value]) => (
                     <div key={label} className="flex justify-between gap-4 border-b border-slate-200/70 pb-2 last:border-b-0 dark:border-slate-800">
                       <dt>{label}</dt>

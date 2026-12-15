@@ -79,9 +79,10 @@ test('subscription detail keeps one PC conclusion and uses dense evidence tables
   await advancedEvidence.locator(':scope > summary').click();
   await expect(page.getByRole('heading', { name: /^Boundary$|^边界$/i })).toBeVisible();
   const costCompleteness = page.locator('[data-ui="cost-snapshot-completeness"]');
-  await expect(costCompleteness).toContainText(/≥\s*¥18\.42/);
+  await expect(costCompleteness).toContainText(/¥18\.42 (?:known subtotal|已知小计)/i);
+  await expect(costCompleteness).not.toContainText(/\d+\/\d+/);
   await expect(costCompleteness).toContainText(
-    /Known CNY minimum.*missing call-time snapshots: 2|已知人民币成本下限.*缺少调用时快照：2/i
+    /2 missing legacy snapshots|旧账缺快照 2 笔/i
   );
 });
 

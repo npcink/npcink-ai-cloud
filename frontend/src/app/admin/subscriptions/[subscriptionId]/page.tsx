@@ -29,6 +29,8 @@ import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifi
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
+import { AdminProviderCostCny } from '@/components/admin/AdminProviderCostCny';
+import { readMeterCostCny } from '@/features/admin/provider-cost-cny';
 import { formatAdminCurrency } from '@/lib/currency';
 import {
   ADMIN_QUEUE_PATHNAMES,
@@ -138,8 +140,7 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
       runsLimit: budget.runs.limit,
       tokensCurrent: budget.tokens.current_total,
       tokensLimit: budget.tokens.limit,
-      costCurrent: budget.cost.current_total,
-      costSnapshotMissingCount: usage.cost_cny_snapshot_missing_count,
+      recordedCost: readMeterCostCny(usage),
       costLimit: budget.cost.limit,
       baseRunsLimit: budgetHeadroom.base_budget.runs,
       baseTokensLimit: budgetHeadroom.base_budget.tokens,
@@ -511,19 +512,7 @@ function SubscriptionDetailView({ subscriptionId }: { subscriptionId: string }) 
                       className="py-2 font-medium tabular-nums"
                       data-ui="cost-snapshot-completeness"
                     >
-                      <span>
-                        {normalized.costSnapshotMissingCount > 0 ? '≥ ' : ''}
-                        {formatAdminCurrency(normalized.costCurrent)}
-                      </span>
-                      {normalized.costSnapshotMissingCount > 0 ? (
-                        <span className="mt-1 block max-w-xs text-xs font-normal leading-5 text-amber-700 dark:text-amber-300">
-                          {t(
-                            'admin.subscription_detail.cost_snapshot_incomplete',
-                            { count: formatInteger(normalized.costSnapshotMissingCount) },
-                            `Known CNY minimum · missing call-time snapshots: ${formatInteger(normalized.costSnapshotMissingCount)}`
-                          )}
-                        </span>
-                      ) : null}
+                      <AdminProviderCostCny cost={normalized.recordedCost} />
                     </td>
                   </tr>
                 </tbody>

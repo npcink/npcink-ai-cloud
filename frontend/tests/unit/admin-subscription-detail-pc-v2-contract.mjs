@@ -23,7 +23,9 @@ assert.match(page, /data-ui="subscription-operational-grid"[\s\S]*xl:grid-cols-2
 assert.match(page, /AdminAuditSummaryPanel[\s\S]*display="table"/, 'subscription audit evidence must use the compact table presentation');
 assert.match(page, /BackofficeDisclosure[\s\S]*admin\.subscription_detail\.advanced_operational_evidence[\s\S]*admin\.subscription_detail\.route_hint[\s\S]*BackofficeIdentifier/, 'boundary copy and support identifiers must remain behind the advanced disclosure');
 assert.doesNotMatch(page, /BackofficeMetricStrip|BackofficeStackCard/, 'subscription detail must not regress to a repeated metric-card mosaic');
-assert.match(page, /cost_cny_snapshot_missing_count[\s\S]*data-ui="cost-snapshot-completeness"[\s\S]*admin\.subscription_detail\.cost_snapshot_incomplete/, 'incomplete CNY totals must expose their call-time snapshot gap beside the known minimum');
+const costDisplay = readFileSync(resolve(frontendRoot, 'src/components/admin/AdminProviderCostCny.tsx'), 'utf8');
+assert.match(page, /recordedCost: readMeterCostCny\(usage\)[\s\S]*data-ui="cost-snapshot-completeness"[\s\S]*<AdminProviderCostCny cost=\{normalized.recordedCost\}/, 'render recorded ledger coverage and CNY evidence in the existing usage cell');
+assert.match(costDisplay, /admin\.provider_cost_cny\.subtotal[\s\S]*admin\.provider_cost_cny\.coverage[\s\S]*admin\.provider_cost_cny\.legacy_gap/, 'known subtotal, priced coverage and legacy gaps remain visible together');
 assert.match(page, /BackofficeDiagnosticNotice[\s\S]*setLoadVersion/, 'initial read failures must preserve the route shell and provide bounded retry');
 assert.doesNotMatch(page, /window\.location\.reload/, 'retry must not reload the entire admin application');
 assert.match(auditSummary, /eventTotal > 0[\s\S]*AdminInspectorDrawer[\s\S]*trailItems\.map/, 'audit action must appear only for non-empty evidence and open a human-readable drawer');
@@ -45,7 +47,7 @@ for (const key of [
   'admin.subscription_detail.conclusion_coverage_title',
   'admin.subscription_detail.open_customer_coverage_action',
   'admin.subscription_detail.advanced_operational_evidence',
-  'admin.subscription_detail.cost_snapshot_incomplete',
+  'admin.provider_cost_cny.legacy_gap',
 ]) {
   const occurrences = Array.from(i18n.matchAll(new RegExp(`'${key.replaceAll('.', '\\.')}':`, 'g'))).length;
   assert.equal(occurrences, 2, `${key} must exist in English and Simplified Chinese`);
