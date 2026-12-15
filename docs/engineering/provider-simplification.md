@@ -585,3 +585,12 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **剩余读方：** 05b 处理目录/预算的报价及单位读契约；05c 核对 Admin/Portal（含旧 `cost_known` 展示）、CLI、外仓和 rollup 消费者的兼容期。另有 runtime provider/cache evidence 的 `total_usd`、图片来源 metrics 的 `cost_total`、原始运行调用/API 记录、连接模型测试成本以及旧 billing snapshot 序列化／差异展示；本批未替换这些专用读方，需在切换前确认用途、覆盖或下线，不因为本批改完而视作全线人民币。未变更共享配置、部署或实际写/派发。
 
 **窄门禁：** `pnpm run check:changed -- --base 17b7bc69` 指定 13 文件，通过发行策略、Ruff、mypy 和 25 项定向测试；追加 API 权限/可观测、用量 rollup、旧商业、原生报价／预算／结算及 PostgreSQL 并发共 271 项、零跳过（1 条既有 Starlette 弃用警告）。私有 PostgreSQL 实际执行 Economics 月汇总、异常数值与错关联对照，临时实例已停止并清理。
+
+#### CNY-05b1：Provider 预算只读与旧表单保护（2026-12-16）
+
+- **反例：** 隔离 `daily_cny=1/monthly_cny=10`、实际预占 `¥0.000014`，原设置返回 USD `0/0`，运行投影无日月条目；旧表单用 `daily_usd/monthly_usd` 可替换两个 CNY 键。并发旧写入还可在等待具备 CNY 配置的事务结束后，拿此前所见的 USD 状态继续覆盖。
+- **投影按原证据读取。** 设置显示显式 CNY 限额；运行投影按同一套 UTC 日/月窗口、scope 和持久单位读取限额/已占/余额，CNY 使用 `*_cost_cny` 并显式 `unit=CNY`（9 位金额），既有 `*_cost_usd` 则仍仅为 USD。健康、告警、到额状态按各期自己的限额判定。确无当前预占的合法 CNY 期才显示占用 `0`；缺失、损坏、遮蔽、同配置混币或坏 counter 给出问题，不当成 USD 或零。旧 USD 完整配置及历史行不改。设置 JSON 未存该供应商时，实际生效的连接 `metadata_json/config_json.spend_budget` 仍在运行投影体现。
+- **仍不启用 CNY 保存。** 原 Pydantic PATCH 仍拒收任何 CNY 输入；旧 USD 表单（含空表单和禁用）及直接调用服务，在同一事务重读并检查锁下 budget row、连接后备标记及持久 CNY 账证，已有证据时返回 `409 service_settings.provider_budget_cny_protected`，不改配置/预占/金额。PostgreSQL 既有行用 `FOR UPDATE`，首次保存用原主键冲突后重读；SQLite 用 `BEGIN IMMEDIATE`。保留原拒绝审计。应用内无另一条 budget setting 写键；不把此保护当成任意原始 SQL 写入者围栏。
+- **退出条件：** 05c 只接明确单位读字段及不可旧写状态；06 在确认专一 CNY 保存契约、排净旧 writer/在途并验收新界面后移除旧 USD 表单和本批阻止它覆盖 CNY 的临时兼容路径。没有改真正额度、派发、迁移或共享配置。
+
+**窄门禁：** `pnpm run check:changed -- --base 65aaa811` 指定 8 文件，通过发行策略、Ruff、mypy 和 11 项定向测试。追加已有设置、原生/旧预算、结算、并发与 `0095` SQLite／私有 PostgreSQL 迁移共 141 项、零跳过；6 条既有驱动/Starlette 弃用警告。覆盖 PostgreSQL 已有行和首次插入竞争、SQLite 写锁、两种连接后备、最小格点、跨年及错单位 counter。私有 PostgreSQL 已停止并清理。

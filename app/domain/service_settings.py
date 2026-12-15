@@ -34,6 +34,7 @@ from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
+from app.domain.runtime.provider_budget_policy import has_cny_budget_marker
 from app.domain.service_settings_projection import (
     _boundary,
     serialize,
@@ -303,6 +304,8 @@ class ServiceSettingsAdminService:
         self,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
+        if has_cny_budget_marker(payload):
+            raise self._protected_cny_budget()
         enabled = bool(payload.get("enabled", False))
         try:
             warning_ratio = float(payload.get("warning_ratio", DEFAULT_WARNING_RATIO))
@@ -785,6 +788,14 @@ class ServiceSettingsAdminService:
             "credential_value_exposure": "none",
         }
 
+    @staticmethod
+    def _protected_cny_budget() -> ServiceSettingsAdminError:
+        return ServiceSettingsAdminError(
+            "service_settings.provider_budget_cny_protected",
+            "native CNY budget evidence cannot be saved or replaced by this USD form",
+            status_code=409,
+        )
+
     def _save(
         self,
         *,
@@ -805,7 +816,13 @@ class ServiceSettingsAdminService:
                 )
         now = datetime.now(UTC)
         with get_session(self.database_url) as session:
-            row = session.get(ServiceSetting, setting_id)
+            if setting_id == SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET:
+                budget = ProviderBudgetService()
+                row = budget.lock_legacy_settings_row(session)
+                if has_cny_budget_marker(config) or budget.has_cny_budget_state(session, row):
+                    raise self._protected_cny_budget()
+            else:
+                row = session.get(ServiceSetting, setting_id)
             if row is None:
                 row = ServiceSetting(
                     setting_id=setting_id,

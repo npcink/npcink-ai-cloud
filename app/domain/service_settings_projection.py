@@ -17,6 +17,7 @@ from app.domain.runtime.provider_budget import (
     DEFAULT_WARNING_RATIO,
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
 )
+from app.domain.runtime.provider_budget_policy import cny_budget_policy_view, has_cny_budget_marker
 from app.domain.service_settings_values import (
     DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
     SERVICE_SETTING_KIND_COMMERCIAL,
@@ -218,6 +219,10 @@ def serialize_provider_account_spend_budget(
     raw_providers = _dict(raw_config.get("providers"))
     providers: list[dict[str, Any]] = []
     for provider_id, raw_policy in sorted(raw_providers.items()):
+        native = cny_budget_policy_view(raw_policy)
+        if native is not None:
+            providers.append({"provider_id": str(provider_id), **native})
+            continue
         if not isinstance(raw_policy, dict):
             continue
         providers.append(
@@ -247,7 +252,9 @@ def serialize_provider_account_spend_budget(
         ),
         "providers": providers,
     }
-    if row.enabled and not providers:
+    if row.enabled and (not providers or any(
+        item.get("status", "ready") != "ready" for item in providers
+    ) or (not isinstance(raw_config.get("providers"), dict) and has_cny_budget_marker(raw_config))):
         serialized["configured"] = False
         serialized["status"] = STATUS_MISSING_CONFIG
     return serialized

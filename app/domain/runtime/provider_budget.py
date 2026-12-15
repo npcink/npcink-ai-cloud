@@ -8,7 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -33,7 +33,12 @@ from app.domain.catalog.pricing import (
     estimate_cny_text_cost,
     read_text_price_cny,
 )
-from app.domain.commercial.currency import cny_amount
+from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, cny_amount
+from app.domain.runtime.provider_budget_policy import (
+    cny_budget_policy_view,
+    has_cny_budget_marker,
+    native_budget_limit,
+)
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
 DEFAULT_CONSERVATIVE_UNPRICED_COST_USD = 0.05
@@ -151,8 +156,8 @@ class ProviderBudgetService:
         if policy is None:
             raise self._native_budget_error("CNY day and month limits are required")
         try:
-            daily_limit = self._native_limit(policy.get("daily_cny"))
-            monthly_limit = self._native_limit(policy.get("monthly_cny"))
+            daily_limit = native_budget_limit(policy.get("daily_cny"))
+            monthly_limit = native_budget_limit(policy.get("monthly_cny"))
         except (InvalidOperation, ValueError):
             raise self._native_budget_error(
                 "valid explicit CNY day and month limits are required",
@@ -241,18 +246,12 @@ class ProviderBudgetService:
         quote_tag: str = "",
     ) -> tuple[tuple[str, ...], bool]:
         now = self.now_factory().astimezone(UTC)
-        periods: list[tuple[str, datetime, datetime, float | Decimal]] = []
-        day_start = datetime(now.year, now.month, now.day, tzinfo=UTC)
-        periods.append(("day", day_start, day_start + timedelta(days=1), daily_limit))
-        month_start = datetime(now.year, now.month, 1, tzinfo=UTC)
-        if now.month == 12:
-            next_month = datetime(now.year + 1, 1, 1, tzinfo=UTC)
-        else:
-            next_month = datetime(now.year, now.month + 1, 1, tzinfo=UTC)
-        periods.append(("month", month_start, next_month, monthly_limit))
+        periods = self._periods(now)
 
         proposed: list[tuple[ProviderBudgetCounter, float | Decimal, float | Decimal]] = []
-        for period_kind, period_start, period_end, limit in periods:
+        for (period_kind, period_start, period_end), limit in zip(
+            periods, (daily_limit, monthly_limit), strict=True,
+        ):
             if limit <= 0:
                 continue
             scope_key = self._scope_key(
@@ -536,93 +535,205 @@ class ProviderBudgetService:
             claim.status = status
             claim.reconciled_at = now
 
+    @staticmethod
+    def _periods(now: datetime) -> tuple[tuple[str, datetime, datetime], ...]:
+        day = datetime(now.year, now.month, now.day, tzinfo=UTC)
+        month = day.replace(day=1)
+        next_month = (
+            month.replace(year=month.year + 1, month=1)
+            if month.month == 12
+            else month.replace(month=month.month + 1)
+        )
+        return ("day", day, day + timedelta(days=1)), ("month", month, next_month)
+
     def admin_projection(self, *, session: Session) -> dict[str, Any]:
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        config = (
-            row.config_json
-            if row is not None and isinstance(row.config_json, dict)
-            else {}
-        )
+        config = row.config_json if row is not None and isinstance(row.config_json, dict) else {}
         enabled = bool(row is not None and row.enabled)
         now = self.now_factory().astimezone(UTC)
+        periods = self._periods(now)
         connections = list(
             session.scalars(
-                select(ProviderConnection).order_by(ProviderConnection.connection_id)
-            )
-        )
-
-        def budget_provider_id(connection: ProviderConnection) -> str:
-            connection_config = (
-                connection.config_json if isinstance(connection.config_json, dict) else {}
-            )
-            return str(connection_config.get("provider_id") or connection.connection_id).strip()
-
-        raw_providers = config.get("providers")
-        provider_ids = set(raw_providers) if isinstance(raw_providers, dict) else set()
-        provider_ids.update(budget_provider_id(connection) for connection in connections)
-        counters = list(
-            session.scalars(
-                select(ProviderBudgetCounter).where(
-                    ProviderBudgetCounter.unit == _USD,
-                    ProviderBudgetCounter.period_start_at <= now,
-                    ProviderBudgetCounter.period_end_at > now,
+                select(ProviderConnection).order_by(
+                    ProviderConnection.connection_id,
                 )
             )
         )
-        warning_ratio = self._warning_ratio(config)
-        items: list[dict[str, Any]] = []
-        missing_ids: list[str] = []
+        by_id = {connection.connection_id: connection for connection in connections}
+
+        def budget_provider_id(connection: ProviderConnection) -> str:
+            settings = connection.config_json if isinstance(connection.config_json, dict) else {}
+            return str(settings.get("provider_id") or connection.connection_id).strip()
+
+        raw_providers = config.get("providers")
+        providers = raw_providers if isinstance(raw_providers, dict) else {}
+        provider_ids = set(providers) | {
+            budget_provider_id(connection) for connection in connections
+        }
         active_ids = {
             budget_provider_id(connection) for connection in connections if connection.enabled
         }
-        for provider_id in sorted(provider_ids):
-            policy = self._resolve_policy(session, config, provider_id)
-            if policy is None:
-                requires_config = bool(
-                    config.get(
-                        "require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+        counters = list(
+            session.scalars(
+                select(ProviderBudgetCounter).where(
+                    or_(
+                        and_(
+                            ProviderBudgetCounter.period_start_at <= now,
+                            ProviderBudgetCounter.period_end_at > now,
+                        ),
+                        *(
+                            ProviderBudgetCounter.scope_key.like(
+                                f"cny:%:{kind}:{start.isoformat()}"
+                            )
+                            for kind, start, _ in periods
+                        ),
                     )
                 )
-                if provider_id in active_ids and requires_config:
-                    missing_ids.append(provider_id)
+            )
+        )
+        by_provider: dict[str, list[ProviderBudgetCounter]] = {}
+        for counter in counters:
+            by_provider.setdefault(counter.provider_id, []).append(counter)
+        by_scope = {counter.scope_key: counter for counter in counters}
+        cny_counters = {
+            r.provider_id
+            for r in counters
+            if r.scope_key.startswith("cny:")
+            and any(
+                r.scope_key.endswith(f":{kind}:{start.isoformat()}") for kind, start, _ in periods
+            )
+        }
+        provider_ids.update(cny_counters)
+        warning_ratio = self._warning_ratio(config)
+        items: list[dict[str, Any]] = []
+        issues: list[dict[str, Any]] = []
+        missing_ids: set[str] = set()
+        malformed_container = has_cny_budget_marker(
+            {key: value for key, value in config.items() if key != "providers"}
+        ) or (not isinstance(raw_providers, dict) and has_cny_budget_marker(raw_providers))
+        if malformed_container:
+            issues.append({"provider_id": None, "unit": _CNY, "status": "invalid_config"})
+
+        def issue(provider_id: str, unit: str | None, status: str) -> None:
+            missing_ids.add(provider_id)
+            issues.append({"provider_id": provider_id, "unit": unit, "status": status})
+
+        for provider_id in sorted(provider_ids) if not malformed_container else ():
+            saved = providers.get(provider_id)
+            sources = self._connection_budget_sources(by_id.get(provider_id))
+            policy = self._effective_budget_policy(saved, sources)
+            native = cny_budget_policy_view(saved) or cny_budget_policy_view(policy)
+            if native is None and not isinstance(saved, dict):
+                first_source = next(
+                    (v for v in sources if isinstance(v, dict) or has_cny_budget_marker(v)), None
+                )
+                native = cny_budget_policy_view(first_source)
+            if native is None and (
+                provider_id in cny_counters
+                or any(has_cny_budget_marker(value) for value in (saved, *sources))
+            ):
+                # A legacy override can hide a native policy; never present the
+                # USD fallback as the complete current budget in that case.
+                issue(provider_id, _CNY, "shadowed_cny" if policy is not None else "missing_config")
                 continue
-            account_class = str(policy.get("account_class") or "paid")
-            for kind, key in (("day", "daily_usd"), ("month", "monthly_usd")):
-                limit = self._positive_float(policy.get(key))
+            if native is not None and native["status"] != "ready":
+                issue(provider_id, native["unit"], native["status"])
+                continue
+            if policy is None:
+                if provider_id in active_ids and bool(
+                    config.get(
+                        "require_provider_configuration",
+                        DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+                    )
+                ):
+                    missing_ids.add(provider_id)
+                continue
+            unit = _CNY if native is not None else _USD
+            account_class = str(policy.get("account_class") or "paid").strip()
+            for kind, start, end in periods:
+                if native is not None:
+                    limit = cny_amount(native["daily_cny" if kind == "day" else "monthly_cny"])
+                else:
+                    limit = self._positive_float(
+                        policy.get("daily_usd" if kind == "day" else "monthly_usd")
+                    )
                 if limit <= 0:
-                    if account_class == "paid" and provider_id not in missing_ids:
-                        missing_ids.append(provider_id)
+                    if account_class == "paid":
+                        missing_ids.add(provider_id)
                     continue
-                counter = next(
-                    (
-                        candidate
-                        for candidate in counters
-                        if candidate.provider_id == provider_id
-                        and candidate.account_class == account_class
-                        and candidate.period_kind == kind
-                    ),
-                    None,
-                )
-                reserved = (
-                    self._positive_float(counter.reserved_cost)
-                    if counter is not None
-                    else 0.0
-                )
-                ratio = reserved / limit
+                scoped = by_provider.get(provider_id, [])
+                if unit == _CNY:
+                    scope = self._scope_key(
+                        provider_id=provider_id,
+                        account_class=account_class,
+                        period_kind=kind,
+                        period_start=start,
+                        unit=unit,
+                    )
+                    same_period = [
+                        r
+                        for r in scoped
+                        if r.unit == _CNY
+                        and r.period_kind == kind
+                        and r.account_class == account_class
+                    ]
+                    counter = by_scope.get(scope)
+                    if (counter is None and same_period) or (
+                        counter is not None
+                        and (
+                            (
+                                counter.provider_id,
+                                counter.unit,
+                                counter.account_class,
+                                counter.period_kind,
+                            )
+                            != (provider_id, unit, account_class, kind)
+                            or self._budget_utc(counter.period_start_at) != start
+                            or self._budget_utc(counter.period_end_at) != end
+                        )
+                    ):
+                        issue(provider_id, unit, "invalid_counter")
+                        continue
+                    try:
+                        reserved = cny_amount(counter.reserved_cost if counter is not None else 0)
+                    except (InvalidOperation, ValueError):
+                        issue(provider_id, unit, "invalid_counter")
+                        continue
+                else:
+                    counter = next(
+                        (
+                            r
+                            for r in scoped
+                            if r.unit == _USD
+                            and not r.scope_key.startswith("cny:")
+                            and r.account_class == account_class
+                            and r.period_kind == kind
+                        ),
+                        None,
+                    )
+                    reserved = (
+                        self._positive_float(counter.reserved_cost) if counter is not None else 0.0
+                    )
+                digits = CNY_AMOUNT_DECIMAL_PLACES if unit == _CNY else 6
+                ratio = float(reserved / limit)
+                totals = {
+                    "limit_cost": round(float(limit), digits),
+                    "reserved_cost": round(float(reserved), digits),
+                    "remaining_cost": round(float(max(0, limit - reserved)), digits),
+                }
                 items.append(
                     {
                         "provider_id": provider_id,
                         "account_class": account_class,
                         "period_kind": kind,
-                        "period_start_at": (
-                            counter.period_start_at.isoformat() if counter is not None else ""
-                        ),
-                        "period_end_at": (
-                            counter.period_end_at.isoformat() if counter is not None else ""
-                        ),
-                        "limit_cost_usd": round(limit, 6),
-                        "reserved_cost_usd": round(reserved, 6),
-                        "remaining_cost_usd": round(max(0.0, limit - reserved), 6),
+                        "period_start_at": start.isoformat()
+                        if unit == _CNY
+                        else (counter.period_start_at.isoformat() if counter is not None else ""),
+                        "period_end_at": end.isoformat()
+                        if unit == _CNY
+                        else (counter.period_end_at.isoformat() if counter is not None else ""),
+                        "unit": unit,
+                        **{f"{name}_{unit.lower()}": val for name, val in totals.items()},
                         "utilization_ratio": round(ratio, 6),
                         "warning": enabled and ratio >= warning_ratio,
                         "exceeded": enabled and ratio >= 1,
@@ -630,7 +741,7 @@ class ProviderBudgetService:
                 )
         status = "disabled" if not enabled else "ok"
         if enabled:
-            if missing_ids:
+            if missing_ids or issues:
                 status = "missing_config"
             if any(item["exceeded"] for item in items):
                 status = "exceeded"
@@ -639,10 +750,10 @@ class ProviderBudgetService:
         return {
             "status": status,
             "warning_ratio": warning_ratio,
-            "configured_provider_count": len(
-                raw_providers if isinstance(raw_providers, dict) else {}
-            ),
+            "configured_provider_count": len(providers),
             "missing_provider_ids": sorted(missing_ids),
+            "configuration_issues": issues,
+            "legacy_write_allowed": not self.has_cny_budget_state(session, row, connections),
             "items": items,
             "connections": [
                 {
@@ -658,30 +769,111 @@ class ProviderBudgetService:
         }
 
     @staticmethod
+    def _budget_utc(value: datetime) -> datetime:
+        return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
+
+    @staticmethod
+    def _connection_budget_sources(connection: ProviderConnection | None) -> tuple[object, ...]:
+        if connection is None:
+            return ()
+        return tuple(
+            value.get("spend_budget")
+            for value in (
+                connection.metadata_json,
+                connection.config_json,
+            )
+            if isinstance(value, dict)
+        )
+
+    @staticmethod
+    def _effective_budget_policy(
+        saved: object, sources: tuple[object, ...]
+    ) -> dict[str, Any] | None:
+        return next((value for value in (saved, *sources) if isinstance(value, dict)), None)
+
+    @staticmethod
     def _resolve_policy(
         session: Session,
         config: dict[str, Any],
         provider_id: str,
     ) -> dict[str, Any] | None:
         providers = config.get("providers")
-        provider_policy = providers.get(provider_id) if isinstance(providers, dict) else None
-        if not isinstance(provider_policy, dict):
-            provider_row = session.get(ProviderConnection, provider_id)
-            if provider_row is not None:
-                metadata = (
-                    provider_row.metadata_json
-                    if isinstance(provider_row.metadata_json, dict)
-                    else {}
-                )
-                provider_policy = metadata.get("spend_budget")
-                if not isinstance(provider_policy, dict):
-                    connection_config = (
-                        provider_row.config_json
-                        if isinstance(provider_row.config_json, dict)
-                        else {}
+        saved = providers.get(provider_id) if isinstance(providers, dict) else None
+        if isinstance(saved, dict):
+            return saved
+        connection = session.get(ProviderConnection, provider_id)
+        return ProviderBudgetService._effective_budget_policy(
+            saved,
+            ProviderBudgetService._connection_budget_sources(connection),
+        )
+
+    @staticmethod
+    def has_cny_budget_state(
+        session: Session,
+        row: ServiceSetting | None,
+        connections: list[ProviderConnection] | None = None,
+    ) -> bool:
+        if row is not None and has_cny_budget_marker(row.config_json):
+            return True
+        if connections is None:
+            connections = list(session.scalars(select(ProviderConnection)))
+        if any(
+            has_cny_budget_marker(sources)
+            for connection in connections
+            for sources in ProviderBudgetService._connection_budget_sources(connection)
+        ):
+            return True
+        return bool(
+            session.scalar(
+                select(ProviderBudgetCounter.scope_key)
+                .where(
+                    or_(
+                        ProviderBudgetCounter.unit == _CNY,
+                        ProviderBudgetCounter.scope_key.like("cny:%"),
                     )
-                    provider_policy = connection_config.get("spend_budget")
-        return provider_policy if isinstance(provider_policy, dict) else None
+                )
+                .limit(1)
+            )
+            or session.scalar(
+                select(ProviderBudgetClaim.claim_id)
+                .where(
+                    or_(
+                        ProviderBudgetClaim.unit == _CNY,
+                        ProviderBudgetClaim.dispatch_key.like("cny:%"),
+                    )
+                )
+                .limit(1)
+            )
+        )
+
+    def lock_legacy_settings_row(self, session: Session) -> ServiceSetting | None:
+        self._begin_sqlite_budget_write(session)
+
+        def locked_row() -> ServiceSetting | None:
+            return session.get(
+                ServiceSetting,
+                SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                with_for_update=True,
+                populate_existing=True,
+            )
+
+        row = locked_row()
+        if row is None and session.get_bind().dialect.name == "postgresql":
+            # FOR UPDATE cannot lock a missing row. Serialize initial inserts on
+            # the existing primary key, then re-read whoever won before checking.
+            session.execute(
+                postgres_insert(ServiceSetting)
+                .values(
+                    setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                    setting_kind="runtime",
+                    enabled=False,
+                    config_json={},
+                    status="missing_config",
+                )
+                .on_conflict_do_nothing(index_elements=[ServiceSetting.setting_id])
+            )
+            row = locked_row()
+        return row
 
     @staticmethod
     def _require_unit(unit: str, expected: str) -> None:
@@ -814,15 +1006,6 @@ class ProviderBudgetService:
         return ProviderExecutionError(
             "provider.budget_configuration_missing", message, retryable=False,
         )
-
-    @staticmethod
-    def _native_limit(value: object) -> Decimal:
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            raise ValueError("CNY cap must be an explicit number")
-        limit = cny_amount(value)
-        if not 0 < limit <= 1_000_000:
-            raise ValueError("CNY cap must be positive and at most one million yuan")
-        return limit
 
     def _store_cny(self, amount: Decimal) -> float:
         try:
