@@ -8,6 +8,7 @@ from typing import Any
 ACCOUNTING_CURRENCY = "CNY"
 CNY_AMOUNT_DECIMAL_PLACES = 9
 CNY_AMOUNT_QUANTUM = Decimal(1).scaleb(-CNY_AMOUNT_DECIMAL_PLACES)
+CNY_AMOUNT_MAX = 4_000_000
 PROVIDER_COST_CURRENCY = "USD"
 SERVICE_SETTING_ACCOUNTING_FX = "commercial_accounting_fx"
 
@@ -20,6 +21,18 @@ RATE_QUANTUM = Decimal("0.000001")
 
 class AccountingFxValidationError(ValueError):
     pass
+
+
+def cny_amount(value: float | int | Decimal) -> Decimal:
+    """Use the native yuan grid without losing value at the Float storage boundary."""
+    amount = Decimal(str(value))
+    if (
+        not amount.is_finite() or amount < 0 or amount > CNY_AMOUNT_MAX
+        or amount % CNY_AMOUNT_QUANTUM != 0
+        or Decimal(str(float(amount))) != amount
+    ):
+        raise ValueError("CNY amount is outside the exact storage range or precision")
+    return amount
 
 
 @dataclass(frozen=True, slots=True)

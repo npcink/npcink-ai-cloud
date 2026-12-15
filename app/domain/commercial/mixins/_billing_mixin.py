@@ -7,6 +7,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import datetime, timedelta
+from math import isfinite
 from typing import Any, cast
 from uuid import uuid4
 
@@ -41,7 +42,6 @@ from app.domain.commercial.credits import (
     SUBSCRIPTION_TOPUP_SOURCE_TYPE,
 )
 from app.domain.commercial.currency import (
-    CNY_AMOUNT_DECIMAL_PLACES,
     SERVICE_SETTING_ACCOUNTING_FX,
     AccountingFxRate,
     resolve_accounting_fx_rate,
@@ -2480,6 +2480,14 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
 
     def _serialize_meter_event(self, event: object) -> dict[str, object]:
         meter_key = str(getattr(event, "meter_key", "") or "")
+        raw_quantity = float(getattr(event, "quantity", 0.0) or 0.0)
+        currency = getattr(event, "currency", None)
+        quantity: float | None = round(raw_quantity, 6)
+        validity = {}
+        if meter_key == CNY_COST_METER:
+            quantity = raw_quantity if isfinite(raw_quantity) else None
+            if cny_meter_ticks(raw_quantity, currency) is None:
+                validity["cny_amount_valid"] = False
         return {
             "event_id": int(getattr(event, "id", 0) or 0),
             "site_id": str(getattr(event, "site_id", "") or ""),
@@ -2488,10 +2496,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "provider_call_id": int(getattr(event, "provider_call_id", 0) or 0),
             "event_kind": str(getattr(event, "event_kind", "") or ""),
             "meter_key": meter_key,
-            "quantity": round(
-                float(getattr(event, "quantity", 0.0) or 0.0),
-                CNY_AMOUNT_DECIMAL_PLACES if meter_key == CNY_COST_METER else 6,
-            ),
+            "quantity": quantity,
+            **validity,
             "ability_family": str(getattr(event, "ability_family", "") or ""),
             "channel": str(getattr(event, "channel", "") or ""),
             "execution_kind": str(getattr(event, "execution_kind", "") or ""),

@@ -29,11 +29,11 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import (
     CnyTextCostEstimate,
-    cny_amount,
     cny_text_rates,
     estimate_cny_text_cost,
     read_text_price_cny,
 )
+from app.domain.commercial.currency import cny_amount
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
 DEFAULT_CONSERVATIVE_UNPRICED_COST_USD = 0.05

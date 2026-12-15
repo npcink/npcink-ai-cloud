@@ -47,3 +47,34 @@ def test_commercial_meter_preserves_micro_amount_and_legacy_missing_count(tmp_pa
         item["provider_call_id"] == ids["micro"] and item["meter_key"] == "cost_cny"
     ))
     assert (micro["quantity"], micro["currency"]) == (0.00000004, "CNY")
+
+
+def test_provider_resource_and_economics_routes_expose_cny_without_relabeling_usd(tmp_path):
+    url, client = _build_client(tmp_path)
+    now = datetime.now(UTC)
+    seed_read_costs(url, now)
+    headers = build_internal_headers()
+    health_response = client.get("/internal/service/admin/ai-resources", headers=headers)
+    assert health_response.status_code == 200
+    data = health_response.json()["data"]
+    row, = data["provider_model_health"]["rows"]
+    assert row["provider_cost_cny"] == {
+        "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
+        "legacy_missing_snapshot_count": 1,
+    }
+    assert row["cost"] == 0.000373 and row["cost_currency"] == "USD"
+    features = {item["feature_id"]: item for item in data["feature_model_usage"]}
+    recent = features["content_support"]["last_provider_call"]
+    assert recent["provider_cost_cny"]["amount"] == 0.00182
+    assert recent["provider_cost_cny"]["status"] == "complete"
+    assert recent["cost"] == 0 and recent["cost_currency"] == "USD"
+    economics_path = "/internal/service/admin/economics/usage-by-family"
+    response = client.get(economics_path, params={"month": now.strftime("%Y-%m")}, headers=headers)
+    assert response.status_code == 200
+    economics = response.json()["data"]
+    assert economics["families"]["text"]["provider_call_count"] == 6
+    assert economics["provider_cost_cny"] == row["provider_cost_cny"]
+    assert economics["provider_call_total_usd"] == 0.000373
+    empty = client.get(economics_path, params={"month": "2001-01"}, headers=headers)
+    assert empty.status_code == 200
+    assert empty.json()["data"]["provider_cost_cny"]["status"] == "no_samples"

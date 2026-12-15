@@ -262,3 +262,7 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-05a1 商业账本及用量读回（2026-12-16，仅本机）
 
 [供应商 §47／CNY-05a1](provider-simplification.md#cny-05a1商业账本与-statsusage2026-12-16)统一读取既存人民币事件：按调用、run 和站点所有权去重，已知零、未知、缺历史快照及无样本可分辨，微小金额不归零。旧 USD 字段暂保留原义，原账本写方和入口不动。Provider 健康与 Economics 读方归 05a2。
+
+### CNY-05a2 Provider 近期／健康与 Economics（2026-12-16，仅本机）
+
+[供应商 §47／CNY-05a2](provider-simplification.md#cny-05a2provider-近期健康与-economics2026-12-16)统一给出已存人民币金额及完整性，不套用美元告警阈值；坏金额在选证据前排除，不冒充已知零，也不阻塞整窗。保留旧阈值、旧字段与历史账的原义，目录/预算、UI/CLI/外仓和真实接线另批，未部署。

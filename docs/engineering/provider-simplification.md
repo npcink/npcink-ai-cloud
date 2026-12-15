@@ -576,3 +576,12 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **保留边界。** Stats 在相同调用窗口和站点筛选内用单条 SQL 关联至多一条事件，不用事件发生时间替换调用时间，不改变调用、失败与 token 分母。计量账本订阅/账期、账户权益、积分和权限不变。已有 billing snapshot 写方仍走原快照兼容形状和六位舍入；不回写历史。CNY-06 仅在 05c 盘清所有消费者、已迁往明确 CNY 完整性字段、历史快照只读且旧写入者排净后，才收口旧 USD 字段和快照兼容分支；以前不能改标、重算或长期双写。
 
 **窄门禁：** `pnpm run check:changed -- --base 6b649448` 指定 14 文件，通过发行策略、Ruff、mypy 和 60 项定向测试；追加 Stats API、UsageService、rollup、商业和原生计量回归共 115 项、零跳过（1 条既有 Starlette 弃用警告）。私有 PostgreSQL 与 SQLite 都覆盖同 ID 错 run、同 run 错站点及旧缺 run 凭证，临时 PostgreSQL 已停止并清理。
+
+#### CNY-05a2：Provider 近期／健康与 Economics（2026-12-16）
+
+- Provider 近期调用和限量健康样本、Economics 每家族和月合计均复用 05a1 的单条已存人民币事件关联，采用同一 `provider_cost_cny` 对象。近期只展示所取的最后一条调用，健康仍先按既有近窗与样本上限取调用，Economics 仍按调用产生时间归属 UTC 月，运行和 Token 仍由原计量来源按原时间窗统计。已收费失败、重试、单条调用的确定零与缺少金额各保留原证据。四条典型记录（原生 `¥0.001820`、零、未知、历史固化 `¥0.001966`）合计 `¥0.003786`，3 已知、1 未知；旧 USD 仍只见 `$0.000273`。本地多加 `¥0.00000004` 和旧缺快照一条时，合计 `¥0.00378604`、4 已知／2 未知（其中仅 1 条旧缺快照）。
+- 旧 `cost`、`cost_known`、`unpriced_call_count` 留作 **USD 视图**，不让 CNY 实价借旧字段显示为免费 USD；健康阈值明确 `USD`，人民币数值再大也不触发该美元阈值。Economics 的 `provider_call_*_usd` 不改标。旧视图在 05c 消费者切换与验收、06 正式确认退出后清理，不新增人民币告警阈值。
+- 读写共用 `10⁻⁹` 元格点及 `¥4,000,000` 的单金额技术容量，不改业务额度。隔离重现非法 `1e-10` 被误作零、`1e12` 使查询整窗溢出的反例；现在 SQL 在选首条合法事件之前拒绝非格点、非有限值、负数或超容量。账本同规则；诊断原始项可见非法证据但标记 `cny_amount_valid=false`，不计已知。后到的合法 `1e-9`、真实零、旧六位小数仍可读，不删历史数据。错 run／错站点关联在健康和 Economics 同样不参与金额计算。
+- **剩余读方：** 05b 处理目录/预算的报价及单位读契约；05c 核对 Admin/Portal（含旧 `cost_known` 展示）、CLI、外仓和 rollup 消费者的兼容期。另有 runtime provider/cache evidence 的 `total_usd`、图片来源 metrics 的 `cost_total`、原始运行调用/API 记录、连接模型测试成本以及旧 billing snapshot 序列化／差异展示；本批未替换这些专用读方，需在切换前确认用途、覆盖或下线，不因为本批改完而视作全线人民币。未变更共享配置、部署或实际写/派发。
+
+**窄门禁：** `pnpm run check:changed -- --base 17b7bc69` 指定 13 文件，通过发行策略、Ruff、mypy 和 25 项定向测试；追加 API 权限/可观测、用量 rollup、旧商业、原生报价／预算／结算及 PostgreSQL 并发共 271 项、零跳过（1 条既有 Starlette 弃用警告）。私有 PostgreSQL 实际执行 Economics 月汇总、异常数值与错关联对照，临时实例已停止并清理。

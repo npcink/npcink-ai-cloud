@@ -13,6 +13,7 @@ from app.core.db import get_session, init_schema
 from app.core.models import AccountSubscription, ProviderCallRecord, RunRecord, UsageMeterEvent
 from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.commercial.service import CommercialService
+from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.usage.service import UsageService
 from tests.conftest import seed_site_auth
 from tests.domain.test_native_call_metering import COMMAND, RUN_ID, _record
@@ -33,6 +34,7 @@ def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, in
     with get_session(database_url) as session:
         run = create_run(RuntimeRepository(session), run_id=RUN_ID)
         run.started_at = now - timedelta(minutes=10)
+        run.profile_id = TEXT_AI_PROFILE_ID
         subscription = session.scalars(select(AccountSubscription)).one()
         subscription.current_period_start_at = now - timedelta(days=1)
         subscription.current_period_end_at = now + timedelta(days=20)
@@ -82,7 +84,8 @@ def test_ledger_cny_known_unknown_and_legacy_missing_survive_call_cleanup(tmp_pa
         session.execute(delete(ProviderCallRecord))
         session.execute(delete(RunRecord))
         session.commit()
-        totals = commercial._aggregate_accounting_costs(list(session.scalars(select(UsageMeterEvent))))
+        events = list(session.scalars(select(UsageMeterEvent)))
+        totals = commercial._aggregate_accounting_costs(events)
     assert totals["cost_cny"] == 0.00378604
     assert totals["cost_cny_known_count"] == 4
     assert totals["cost_cny_unknown_count"] == 2
@@ -98,7 +101,8 @@ def test_stats_and_usage_service_use_cny_evidence_without_multiplying_usage(tmp_
         metrics = StatsRepository(session).aggregate_provider_calls_window(
             start_at=READ_NOW - timedelta(hours=1), end_at=READ_NOW, site_id="site_alpha",
         )
-    assert (metrics["calls_total"], metrics["success_total"], metrics["tokens_in_total"]) == (6, 5, 6000)
+    assert (metrics["calls_total"], metrics["success_total"]) == (6, 5)
+    assert metrics["tokens_in_total"] == 6000
     assert metrics["cost_total"] == 0.000373  # legacy USD, not a relabel of new spend
     assert metrics["provider_cost_cny"] == {
         "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
@@ -115,6 +119,9 @@ def test_stats_and_usage_service_use_cny_evidence_without_multiplying_usage(tmp_
 def test_cny_snapshot_rejects_conflicting_run_and_site_but_keeps_historical_evidence(
     tmp_path: Path, request: pytest.FixtureRequest, backend: str,
 ) -> None:
+    from app.api.routes.economics_admin import _load_usage_by_family
+    from app.domain.provider_resources import _build_provider_model_health_window
+
     if backend == "postgres":
         url = request.getfixturevalue("disposable_pg")
     else:
@@ -150,3 +157,125 @@ def test_cny_snapshot_rejects_conflicting_run_and_site_but_keeps_historical_evid
         )
         assert result["calls_total"] == 0
         assert result["provider_cost_cny"]["status"] == "no_samples"  # type: ignore[index]
+    health = _build_provider_model_health_window(
+        url, window_id="last_24h", label="fixture", hours=24,
+        recent_call_limit=200, now=READ_NOW,
+    )
+    row, = health["rows"]
+    assert row["provider_cost_cny"]["amount"] == 0.00378604
+    economics = _load_usage_by_family(
+        url, month_start=READ_NOW - timedelta(hours=1), month_end=READ_NOW,
+    )
+    assert economics["provider_cost_cny"] == row["provider_cost_cny"]
+
+
+def test_provider_health_and_recent_call_use_only_selected_cny_samples(tmp_path: Path) -> None:
+    from app.domain.provider_resources import (
+        _build_provider_model_health_window,
+        _provider_call_evidence,
+    )
+
+    url = f"sqlite+pysqlite:///{tmp_path / 'cost-read-provider-health.db'}"
+    init_schema(url)
+    ids = seed_read_costs(url)
+    recent = _provider_call_evidence(url, [RUN_ID])[RUN_ID]
+    assert recent["provider_cost_cny"]["amount"] == 0.00182
+    assert recent["provider_cost_cny"]["status"] == "complete"
+    assert recent["cost"] == 0 and recent["error_code"] == "provider.timeout"
+    # Even though the stored CNY is over 1 yuan, the old 1 USD diagnostic does not fire.
+    with get_session(url) as session:
+        event = session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.provider_call_id == ids["native"],
+            UsageMeterEvent.meter_key == "cost_cny",
+        ).order_by(UsageMeterEvent.id)).first()
+        assert event is not None
+        event.quantity = 1.000000001
+        session.commit()
+    health = _build_provider_model_health_window(
+        url, window_id="last_24h", label="fixture", hours=24, recent_call_limit=3, now=READ_NOW,
+    )
+    row, = health["rows"]
+    assert (row["call_count"], row["success_count"], row["tokens_in"]) == (3, 2, 3000)
+    assert row["provider_cost_cny"] == {
+        "amount": 1.000000001, "status": "partial", "known_count": 2, "unknown_count": 1,
+        "legacy_missing_snapshot_count": 0,
+    }
+    assert row["cost"] == 0 and row["cost_known"] is False  # old USD presentation is not free
+    assert health["alert_summary"]["thresholds"]["cost_currency"] == "USD"
+    assert "provider_model.cost_threshold" not in {
+        item["code"] for item in health["alert_summary"]["alerts"]
+    }
+
+
+def test_economics_real_postgres_monthly_and_native_only_window(
+    request: pytest.FixtureRequest,
+) -> None:
+    from app.api.routes.economics_admin import _load_usage_by_family
+
+    url = request.getfixturevalue("disposable_pg")
+    seed_read_costs(url)
+    month = _load_usage_by_family(
+        url, month_start=READ_NOW.replace(day=1), month_end=READ_NOW,
+    )
+    text = month["families"]["text"]
+    assert text["provider_call_count"] == 6 and text["tokens_total"] == 6600
+    assert month["provider_call_total_usd"] == 0.000373
+    assert month["provider_cost_cny"] == text["provider_cost_cny"] == {
+        "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
+        "legacy_missing_snapshot_count": 1,
+    }
+    native_only = _load_usage_by_family(
+        url, month_start=READ_NOW - timedelta(minutes=4),
+        month_end=READ_NOW - timedelta(minutes=4) + timedelta(seconds=1),
+    )
+    assert native_only["provider_call_total_usd"] == 0
+    assert native_only["families"]["text"]["provider_call_count"] == 1
+    assert native_only["provider_cost_cny"]["amount"] == 0.00182
+    assert native_only["provider_cost_cny"]["status"] == "complete"
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+def test_invalid_cny_meter_is_skipped_before_first_valid_evidence(
+    tmp_path: Path, request: pytest.FixtureRequest, backend: str,
+) -> None:
+    from app.api.routes.economics_admin import _load_usage_by_family
+    from app.domain.provider_resources import _build_provider_model_health_window
+
+    if backend == "postgres":
+        url = request.getfixturevalue("disposable_pg")
+    else:
+        url = f"sqlite+pysqlite:///{tmp_path / 'cost-read-invalid.db'}"
+        init_schema(url)
+    ids = seed_read_costs(url)
+    with get_session(url) as session:
+        commercial = CommercialService(url)
+        stats = StatsRepository(session)
+        for ordinal, (amount, expected, known) in enumerate([
+            (1e-10, 0.00378604, 4), (1e12, 0.00378604, 4), (1e-9, 0.003786041, 5),
+        ]):
+            event = UsageMeterEvent(
+                site_id="site_alpha", run_id=RUN_ID, provider_call_id=ids["unknown"],
+                event_kind="provider_call", meter_key="cost_cny", quantity=amount,
+                currency="CNY", dedupe_key=f"amount-counterexample:{ordinal}",
+            )
+            session.add(event)
+            session.commit()
+            result = stats.aggregate_provider_calls_window(
+                start_at=READ_NOW - timedelta(hours=1), end_at=READ_NOW,
+            )["provider_cost_cny"]
+            assert (result["amount"], result["known_count"]) == (expected, known)
+            events = list(session.scalars(select(UsageMeterEvent)))
+            ledger = commercial._aggregate_accounting_costs(events)
+            assert (ledger["cost_cny"], ledger["cost_cny_known_count"]) == (expected, known)
+            item = commercial._serialize_meter_event(event)
+            assert item["quantity"] == amount and item.get("cny_amount_valid", True) == (known == 5)
+            health = _build_provider_model_health_window(
+                url, window_id="last_24h", label="fixture", hours=24,
+                recent_call_limit=200, now=READ_NOW,
+            )
+            row, = health["rows"]
+            assert row["provider_cost_cny"] == result
+            economics = _load_usage_by_family(
+                url, month_start=READ_NOW - timedelta(hours=1), month_end=READ_NOW,
+            )
+            assert economics["provider_cost_cny"] == result

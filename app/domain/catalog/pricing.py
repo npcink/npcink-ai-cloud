@@ -6,7 +6,7 @@ from decimal import Decimal, InvalidOperation
 
 from app.adapters.providers.compatibility import NormalizedProviderUsage, estimate_token_cost
 from app.core.models import CatalogModel
-from app.domain.commercial.currency import CNY_AMOUNT_QUANTUM
+from app.domain.commercial.currency import CNY_AMOUNT_QUANTUM, cny_amount
 
 TEXT_PRICE_CNY = "text_price_cny"
 NATIVE_TEXT_COST = "native_text_cost"
@@ -34,18 +34,6 @@ def read_text_price_cny(container: object) -> dict[str, object] | None:
         for key in ("unit", "source", "revision", *TEXT_PRICE_FIELDS)
         if key in quote
     }
-
-
-def cny_amount(value: float | int | Decimal) -> Decimal:
-    """Use a fixed yuan grid and reject loss on the existing float storage boundary."""
-    amount = Decimal(str(value))
-    if (
-        not amount.is_finite() or amount < 0 or amount > 4_000_000
-        or amount % CNY_AMOUNT_QUANTUM != 0
-        or Decimal(str(float(amount))) != amount
-    ):
-        raise ValueError("CNY amount is outside the exact storage range or precision")
-    return amount
 
 
 def cny_text_rates(quote: dict[str, object]) -> dict[str, float | None]:

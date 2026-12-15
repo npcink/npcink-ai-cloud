@@ -13,7 +13,8 @@ from app.adapters.providers.base import ProviderExecutionError, ProviderExecutio
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, RunRecord, ServiceSetting
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, cny_amount
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
+from app.domain.commercial.currency import cny_amount
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     NativeTextBudgetClaimReceipt,
