@@ -28,6 +28,9 @@ from app.domain.portal_registration import (
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.provider_budget import (
+    DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
+    DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+    DEFAULT_WARNING_RATIO,
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
@@ -43,10 +46,8 @@ from app.domain.service_settings_projection import (
 )
 from app.domain.service_settings_values import (
     ALIPAY_PAGE_PAY_GATEWAY_URL,
-    DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
     DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
     DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-    DEFAULT_PLATFORM_TIMEZONE,
     DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
     MAX_SITE_RELINK_COOLDOWN_DAYS,
     MIN_SITE_RELINK_COOLDOWN_DAYS,
@@ -71,6 +72,16 @@ from app.domain.service_settings_values import (
     _normalize_clock,
     _positive_int,
     _string,
+    media_recognition_config,
+    platform_timezone,
+)
+
+# Keep the existing service-module imports for settings consumers.
+from app.domain.service_settings_values import (
+    DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT as DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
+)
+from app.domain.service_settings_values import (
+    DEFAULT_PLATFORM_TIMEZONE as DEFAULT_PLATFORM_TIMEZONE,
 )
 
 
@@ -294,7 +305,7 @@ class ServiceSettingsAdminService:
     ) -> dict[str, Any]:
         enabled = bool(payload.get("enabled", False))
         try:
-            warning_ratio = float(payload.get("warning_ratio", 0.8))
+            warning_ratio = float(payload.get("warning_ratio", DEFAULT_WARNING_RATIO))
         except (TypeError, ValueError) as error:
             raise ServiceSettingsAdminError(
                 "service_settings.provider_budget_warning_ratio_invalid",
@@ -307,7 +318,7 @@ class ServiceSettingsAdminService:
             )
         try:
             conservative_cost = float(
-                payload.get("conservative_unpriced_cost_usd", 0.05)
+                payload.get("conservative_unpriced_cost_usd", DEFAULT_CONSERVATIVE_UNPRICED_COST_USD)
             )
         except (TypeError, ValueError) as error:
             raise ServiceSettingsAdminError(
@@ -382,7 +393,7 @@ class ServiceSettingsAdminService:
                 "warning_ratio": round(warning_ratio, 6),
                 "conservative_unpriced_cost_usd": round(conservative_cost, 6),
                 "require_provider_configuration": bool(
-                    payload.get("require_provider_configuration", True)
+                    payload.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
                 ),
                 "providers": providers,
             },
@@ -972,25 +983,16 @@ def resolve_site_relink_policy(database_url: str) -> dict[str, Any]:
 
 def resolve_media_recognition_policy(database_url: str) -> dict[str, Any]:
     row = _load_service_setting(database_url, SERVICE_SETTING_MEDIA_RECOGNITION_POLICY)
-    config = _dict(row.config_json) if row is not None else {}
     return {
         "enabled": bool(row is not None and row.enabled and row.status == STATUS_READY),
         "timezone": resolve_platform_timezone(database_url),
-        "window_start": _normalize_clock(config.get("window_start"))
-        or DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-        "window_end": _normalize_clock(config.get("window_end"))
-        or DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
-        "daily_limit": _positive_int(
-            config.get("daily_limit"),
-            default=DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
-        ),
+        **media_recognition_config(row.config_json if row is not None else None),
     }
 
 
 def resolve_platform_timezone(database_url: str) -> str:
     row = _load_service_setting(database_url, SERVICE_SETTING_PLATFORM_PREFERENCES)
-    timezone_name = _string(_dict(row.config_json).get("timezone")) if row is not None else ""
-    return timezone_name or DEFAULT_PLATFORM_TIMEZONE
+    return platform_timezone(row.config_json if row is not None else None)
 
 
 def media_recognition_local_day_bounds(
@@ -998,7 +1000,7 @@ def media_recognition_local_day_bounds(
     *,
     now: datetime,
 ) -> tuple[datetime, datetime]:
-    timezone = ZoneInfo(_string(policy.get("timezone")) or DEFAULT_PLATFORM_TIMEZONE)
+    timezone = ZoneInfo(platform_timezone(policy))
     local_now = now.astimezone(timezone)
     local_start = datetime.combine(local_now.date(), time.min, tzinfo=timezone)
     return local_start.astimezone(UTC), (local_start + timedelta(days=1)).astimezone(UTC)
@@ -1009,7 +1011,7 @@ def media_recognition_window_is_open(
     *,
     now: datetime,
 ) -> bool:
-    timezone = ZoneInfo(_string(policy.get("timezone")) or DEFAULT_PLATFORM_TIMEZONE)
+    timezone = ZoneInfo(platform_timezone(policy))
     local_now = now.astimezone(timezone)
     current_minutes = local_now.hour * 60 + local_now.minute
     start_minutes = _clock_minutes(
@@ -1028,7 +1030,7 @@ def media_recognition_next_window_start(
     *,
     now: datetime,
 ) -> datetime:
-    timezone = ZoneInfo(_string(policy.get("timezone")) or DEFAULT_PLATFORM_TIMEZONE)
+    timezone = ZoneInfo(platform_timezone(policy))
     local_now = now.astimezone(timezone)
     start_minutes = _clock_minutes(
         _normalize_clock(policy.get("window_start")) or DEFAULT_MEDIA_RECOGNITION_WINDOW_START

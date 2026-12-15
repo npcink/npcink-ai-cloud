@@ -108,13 +108,23 @@ from app.domain.runtime.models import (
     RUNTIME_DIAGNOSTIC_ISSUE_KIND_PATTERN,
     runtime_int,
 )
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import (
+    DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
+    DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+    DEFAULT_WARNING_RATIO,
+    ProviderBudgetService,
+)
 from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.service import RuntimeRunNotFoundError, RuntimeService
 from app.domain.service_settings import (
     ServiceSettingsAdminError,
     ServiceSettingsAdminService,
     resolve_portal_public_base_url,
+)
+from app.domain.service_settings_values import (
+    DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
+    MAX_SITE_RELINK_COOLDOWN_DAYS,
+    MIN_SITE_RELINK_COOLDOWN_DAYS,
 )
 from app.domain.site_knowledge.metrics import SiteKnowledgeObservabilityService
 from app.domain.site_knowledge.vector_profile import (
@@ -811,7 +821,10 @@ class SiteRelinkPolicyServiceSettingsPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
-    cooldown_days: int = Field(default=90, ge=90, le=365)
+    cooldown_days: int = Field(
+        default=DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
+        ge=MIN_SITE_RELINK_COOLDOWN_DAYS, le=MAX_SITE_RELINK_COOLDOWN_DAYS,
+    )
 
 
 class MediaRecognitionPolicyServiceSettingsPayload(BaseModel):
@@ -851,9 +864,11 @@ class ProviderAccountSpendBudgetPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = False
-    warning_ratio: float = Field(default=0.8, ge=0.01, le=1)
-    conservative_unpriced_cost_usd: float = Field(default=0.05, gt=0, le=1000)
-    require_provider_configuration: bool = True
+    warning_ratio: float = Field(default=DEFAULT_WARNING_RATIO, ge=0.01, le=1)
+    conservative_unpriced_cost_usd: float = Field(
+        default=DEFAULT_CONSERVATIVE_UNPRICED_COST_USD, gt=0, le=1000,
+    )
+    require_provider_configuration: bool = DEFAULT_REQUIRE_PROVIDER_CONFIGURATION
     providers: list[ProviderBudgetProviderPayload] = Field(default_factory=list)
 
 

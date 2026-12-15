@@ -1143,6 +1143,15 @@ def test_admin_provider_account_spend_budget_save_and_runtime_projection(
     assert provider_budget["runtime"]["connections"] == []
     assert provider_budget["runtime"]["period_timezone"] == "UTC"
 
+    defaults = client.patch(
+        "/internal/service/admin/service-settings/provider-account-spend-budget",
+        json={},
+        headers=build_internal_headers(idempotency_key="service-settings-budget-defaults"),
+    )
+    assert defaults.status_code == 200, defaults.text
+    assert defaults.json()["data"]["config"] == provider_budget["config"]
+    assert defaults.json()["data"]["enabled"] is False
+
     saved = client.patch(
         "/internal/service/admin/service-settings/provider-account-spend-budget",
         json={

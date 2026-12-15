@@ -77,3 +77,9 @@ guarantee about the supplier's final bill or a strict post-reconciliation cap.
 Verification is local-only: SQLite claim/replay/exhaustion tests cover the
 state machine. No real payment, sandbox payment, provider budget, or production
 deployment is part of this evidence.
+
+## 默认值的维护入口（2026-12-15，简化 09）
+
+HTTP 空载荷、内部保存、后台读取和执行器原来分别写预警比例、无价预占金额及是否要求配置。后端只改 [provider_budget.py](../app/domain/runtime/provider_budget.py) 的 `DEFAULT_WARNING_RATIO`、`DEFAULT_CONSERVATIVE_UNPRICED_COST_USD`、`DEFAULT_REQUIRE_PROVIDER_CONFIGURATION`。未改既有值、显式 false、存量设置、实际扣费或阈值。输入拒绝、历史脏值投影、运行时保守处理不是一个动作。前端在无响应时的表单占位/旧响应兜底留到总表 14 核查，不让浏览器成为执行策略来源。
+
+空 PATCH 与未配置读取的默认值对照改前后通过，API schema 未变，验证范围见[全仓进度表](engineering/system-simplification.md) 09。回退同批 API、设置与预算实现，不写库。只有版本化契约明确不同才拆出独立缺省值。

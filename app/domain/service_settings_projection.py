@@ -11,12 +11,13 @@ from app.domain.portal_registration import (
     normalize_registration_policy,
     registration_policy,
 )
-from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
+from app.domain.runtime.provider_budget import (
+    DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
+    DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+    DEFAULT_WARNING_RATIO,
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+)
 from app.domain.service_settings_values import (
-    DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
-    DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
-    DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-    DEFAULT_PLATFORM_TIMEZONE,
     DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
     SERVICE_SETTING_KIND_COMMERCIAL,
     SERVICE_SETTING_KIND_PORTAL,
@@ -29,9 +30,9 @@ from app.domain.service_settings_values import (
     STATUS_MISSING_CONFIG,
     STATUS_READY,
     _dict,
-    _normalize_clock,
-    _positive_int,
     _string,
+    media_recognition_config,
+    platform_timezone,
 )
 
 
@@ -142,17 +143,7 @@ def serialize_media_recognition_policy(
 ) -> dict[str, Any]:
     if row is not None:
         serialized = serialize(row)
-        config = _dict(row.config_json)
-        serialized["config"] = {
-            "window_start": _normalize_clock(config.get("window_start"))
-            or DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-            "window_end": _normalize_clock(config.get("window_end"))
-            or DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
-            "daily_limit": _positive_int(
-                config.get("daily_limit"),
-                default=DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
-            ),
-        }
+        serialized["config"] = media_recognition_config(row.config_json)
         return serialized
     return {
         "setting_id": SERVICE_SETTING_MEDIA_RECOGNITION_POLICY,
@@ -160,11 +151,7 @@ def serialize_media_recognition_policy(
         "enabled": False,
         "configured": False,
         "status": STATUS_DISABLED,
-        "config": {
-            "window_start": DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-            "window_end": DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
-            "daily_limit": DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
-        },
+        "config": media_recognition_config(None),
         "secrets": {},
         "last_tested_at": "",
         "last_error_code": "",
@@ -176,9 +163,7 @@ def serialize_media_recognition_policy(
 def serialize_platform_preferences(
     row: ServiceSetting | None,
 ) -> dict[str, Any]:
-    timezone_name = (
-        _string(_dict(row.config_json).get("timezone")) if row is not None else ""
-    ) or DEFAULT_PLATFORM_TIMEZONE
+    timezone_name = platform_timezone(row.config_json if row is not None else None)
     return {
         "setting_id": SERVICE_SETTING_PLATFORM_PREFERENCES,
         "setting_kind": SERVICE_SETTING_KIND_RUNTIME,
@@ -199,9 +184,9 @@ def serialize_provider_account_spend_budget(
 ) -> dict[str, Any]:
     """Expose the operator budget policy without exposing provider credentials."""
     default_config = {
-        "warning_ratio": 0.8,
-        "conservative_unpriced_cost_usd": 0.05,
-        "require_provider_configuration": True,
+        "warning_ratio": DEFAULT_WARNING_RATIO,
+        "conservative_unpriced_cost_usd": DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
+        "require_provider_configuration": DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
         "providers": [],
     }
     if row is None:
@@ -247,15 +232,15 @@ def serialize_provider_account_spend_budget(
     serialized["config"] = {
         "warning_ratio": min(
             1.0,
-            max(0.01, _bounded_float(raw_config.get("warning_ratio"), default=0.8)),
+            max(0.01, _bounded_float(raw_config.get("warning_ratio"), default=DEFAULT_WARNING_RATIO)),
         ),
         "conservative_unpriced_cost_usd": _bounded_float(
             raw_config.get("conservative_unpriced_cost_usd"),
-            default=0.05,
+            default=DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
             minimum=0.000001,
         ),
         "require_provider_configuration": bool(
-            raw_config.get("require_provider_configuration", True)
+            raw_config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
         ),
         "providers": providers,
     }

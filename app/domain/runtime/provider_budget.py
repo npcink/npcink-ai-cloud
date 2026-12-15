@@ -24,6 +24,7 @@ from app.core.models import (
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
 DEFAULT_CONSERVATIVE_UNPRICED_COST_USD = 0.05
 DEFAULT_WARNING_RATIO = 0.8
+DEFAULT_REQUIRE_PROVIDER_CONFIGURATION = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,7 +55,7 @@ class ProviderBudgetService:
         config = row.config_json if isinstance(row.config_json, dict) else {}
         policy = self._resolve_policy(session, config, provider_id)
         if policy is None:
-            if bool(config.get("require_provider_configuration", True)):
+            if bool(config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)):
                 raise ProviderExecutionError(
                     "provider.budget_configuration_missing",
                     f"provider spend budget is not configured for {provider_id}",
@@ -275,7 +276,7 @@ class ProviderBudgetService:
             policy = self._resolve_policy(session, config, provider_id)
             if policy is None:
                 requires_config = bool(
-                    config.get("require_provider_configuration", True)
+                    config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
                 )
                 if provider_id in active_ids and requires_config:
                     missing_ids.append(provider_id)
