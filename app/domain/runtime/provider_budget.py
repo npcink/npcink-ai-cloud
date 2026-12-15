@@ -26,6 +26,7 @@ SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
 DEFAULT_CONSERVATIVE_UNPRICED_COST_USD = 0.05
 DEFAULT_WARNING_RATIO = 0.8
 DEFAULT_REQUIRE_PROVIDER_CONFIGURATION = True
+_USD = "USD"
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,22 +83,29 @@ class ProviderBudgetService:
         # Read after serialization: the winner may have used a different UTC period,
         # and a replay must not be rejected against a cap it already occupied.
         existing_claims = list(
-            session.scalars(
-                select(ProviderBudgetClaim)
+            session.execute(
+                select(ProviderBudgetClaim, ProviderBudgetCounter.unit)
+                .outerjoin(
+                    ProviderBudgetCounter,
+                    ProviderBudgetCounter.scope_key == ProviderBudgetClaim.scope_key,
+                )
                 .where(
                     ProviderBudgetClaim.dispatch_key.in_(
                         (f"{dispatch_key}:day", f"{dispatch_key}:month")
                     )
                 )
                 .order_by(ProviderBudgetClaim.period_kind)
+                .execution_options(populate_existing=True)
             )
         )
         if existing_claims:
+            for claim, counter_unit in existing_claims:
+                self._require_usd(claim.unit)
+                if counter_unit is not None:
+                    self._require_usd(counter_unit)
             return ProviderBudgetClaimReceipt(
-                claim_ids=tuple(item.claim_id for item in existing_claims),
-                estimated_cost_usd=max(
-                    float(item.reserved_cost_usd or 0.0) for item in existing_claims
-                ),
+                claim_ids=tuple(claim.claim_id for claim, _ in existing_claims),
+                estimated_cost_usd=max(float(claim.reserved_cost) for claim, _ in existing_claims),
                 warning=False,
             )
         estimated_cost = self._estimate_dispatch_cost(request, config)
@@ -166,13 +174,14 @@ class ProviderBudgetService:
                     "provider spend budget counter could not be initialized",
                     retryable=False,
                 )
+            self._require_usd(counter.unit)
             # Policy edits apply to the current period without resetting usage.
-            counter.limit_cost_usd = limit
+            counter.limit_cost = limit
             counters.append(counter)
 
         if any(
-            float(counter.reserved_cost_usd or 0.0) + estimated_cost
-            > float(counter.limit_cost_usd or 0.0)
+            float(counter.reserved_cost or 0.0) + estimated_cost
+            > float(counter.limit_cost or 0.0)
             for counter in counters
         ):
             raise ProviderExecutionError(
@@ -184,11 +193,11 @@ class ProviderBudgetService:
         warning = False
         claim_ids: list[str] = []
         for counter in counters:
-            counter.reserved_cost_usd = round(
-                float(counter.reserved_cost_usd or 0.0) + estimated_cost,
+            counter.reserved_cost = round(
+                float(counter.reserved_cost or 0.0) + estimated_cost,
                 6,
             )
-            ratio = float(counter.reserved_cost_usd) / max(float(counter.limit_cost_usd), 1e-9)
+            ratio = float(counter.reserved_cost) / max(float(counter.limit_cost), 1e-9)
             period_warning = ratio >= warning_ratio
             warning = warning or period_warning
             if period_warning:
@@ -204,8 +213,9 @@ class ProviderBudgetService:
                     provider_id=provider_id,
                     account_class=account_class,
                     period_kind=counter.period_kind,
-                    reserved_cost_usd=estimated_cost,
-                    actual_cost_usd=None,
+                    unit=_USD,
+                    reserved_cost=estimated_cost,
+                    actual_cost=None,
                     status="claimed",
                 )
             )
@@ -262,23 +272,26 @@ class ProviderBudgetService:
             .with_for_update(of=ProviderBudgetClaim)
             .execution_options(populate_existing=True)
         ))
+        # Reject the entire unit mismatch before applying either period's delta.
+        for row in [*counters.values(), *claims]:
+            self._require_usd(row.unit)
         now = self.now_factory().astimezone(UTC)
         for claim in claims:
             if claim.status == "reconciled":
                 continue
             counter = counters.get(claim.scope_key)
             actual = (
-                float(claim.reserved_cost_usd or 0.0)
+                float(claim.reserved_cost or 0.0)
                 if actual_cost_usd is None
                 else max(0.0, float(actual_cost_usd))
             )
             if counter is not None:
-                reserved = max(0.0, float(claim.reserved_cost_usd or 0.0))
-                counter.reserved_cost_usd = round(
-                    max(0.0, float(counter.reserved_cost_usd or 0.0) - reserved + actual),
+                reserved = max(0.0, float(claim.reserved_cost or 0.0))
+                counter.reserved_cost = round(
+                    max(0.0, float(counter.reserved_cost or 0.0) - reserved + actual),
                     6,
                 )
-            claim.actual_cost_usd = round(actual, 6)
+            claim.actual_cost = round(actual, 6)
             claim.status = "reconciled"
             claim.reconciled_at = now
         session.flush()
@@ -310,6 +323,7 @@ class ProviderBudgetService:
         counters = list(
             session.scalars(
                 select(ProviderBudgetCounter).where(
+                    ProviderBudgetCounter.unit == _USD,
                     ProviderBudgetCounter.period_start_at <= now,
                     ProviderBudgetCounter.period_end_at > now,
                 )
@@ -350,7 +364,7 @@ class ProviderBudgetService:
                     None,
                 )
                 reserved = (
-                    self._positive_float(counter.reserved_cost_usd)
+                    self._positive_float(counter.reserved_cost)
                     if counter is not None
                     else 0.0
                 )
@@ -430,6 +444,15 @@ class ProviderBudgetService:
         return provider_policy if isinstance(provider_policy, dict) else None
 
     @staticmethod
+    def _require_usd(unit: str) -> None:
+        if unit != _USD:
+            raise ProviderExecutionError(
+                "provider.budget_configuration_missing",
+                "USD Provider budget cannot use a non-USD record",
+                retryable=False,
+            )
+
+    @staticmethod
     def _begin_sqlite_budget_write(session: Session) -> None:
         connection = session.connection()
         if connection.dialect.name != "sqlite":
@@ -471,8 +494,9 @@ class ProviderBudgetService:
             "period_kind": period_kind,
             "period_start_at": period_start,
             "period_end_at": period_end,
-            "limit_cost_usd": limit,
-            "reserved_cost_usd": 0.0,
+            "unit": _USD,
+            "limit_cost": limit,
+            "reserved_cost": 0.0,
             "warning_emitted": False,
         }
         dialect = session.bind.dialect.name if session.bind is not None else ""

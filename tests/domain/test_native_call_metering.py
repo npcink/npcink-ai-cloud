@@ -346,13 +346,13 @@ def test_native_meter_cannot_settle_legacy_claims_across_utc_boundary(
         assert not list(session.scalars(select(ProviderCallRecord)))
         assert not list(session.scalars(select(UsageMeterEvent)))
         old_scopes = {
-            r.scope_key: r.reserved_cost_usd for r in session.scalars(select(ProviderBudgetCounter))
+            r.scope_key: r.reserved_cost for r in session.scalars(select(ProviderBudgetCounter))
         }
         assert len(old_scopes) == 2 and set(old_scopes.values()) == {0.05}
         call = _record(session, commercial, command)
         assert _events(session, call.id)["cost_cny"].quantity == 0.001820
         assert {r.status for r in session.scalars(select(ProviderBudgetClaim))} == {"claimed"}
-        assert {r.scope_key: r.reserved_cost_usd for r in session.scalars(
+        assert {r.scope_key: r.reserved_cost for r in session.scalars(
             select(ProviderBudgetCounter),
         )} == old_scopes
         call_id = call.id
@@ -360,7 +360,7 @@ def test_native_meter_cannot_settle_legacy_claims_across_utc_boundary(
     with get_session(database_url) as session:
         budget.reconcile(session=session, claim_ids=receipt.claim_ids, actual_cost_usd=0.02)
         session.commit()
-        assert {r.scope_key: r.reserved_cost_usd for r in session.scalars(
+        assert {r.scope_key: r.reserved_cost for r in session.scalars(
             select(ProviderBudgetCounter),
         )} == dict.fromkeys(old_scopes, 0.02)
         assert _events(session, call_id)["cost_cny"].quantity == 0.001820

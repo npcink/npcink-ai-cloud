@@ -107,4 +107,4 @@ def test_capability_probe_budget_reconciles_provider_call(tmp_path: Path) -> Non
         assert {claim.status for claim in claims} == {"reconciled"}
         counters = list(session.scalars(select(ProviderBudgetCounter)))
         assert len(counters) == 2
-        assert all(round(float(counter.reserved_cost_usd), 6) == 0.001 for counter in counters)
+        assert all(round(float(counter.reserved_cost), 6) == 0.001 for counter in counters)

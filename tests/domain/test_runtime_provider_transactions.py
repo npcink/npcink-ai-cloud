@@ -152,7 +152,7 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
                 counters = list(session.scalars(select(ProviderBudgetCounter)))
                 assert len(claims) == len(counters) == 2
                 assert all(c.status == "claimed" for c in claims)
-                assert all(c.reserved_cost_usd > 0 for c in counters)
+                assert all(c.reserved_cost > 0 for c in counters)
                 assert session.scalar(select(ProviderCallRecord)) is None
             observed.append(request.run_id)
 
@@ -173,7 +173,7 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
                 c.status == "reconciled" for c in session.scalars(select(ProviderBudgetClaim))
             )
             assert all(
-                c.reserved_cost_usd == pytest.approx(0.0001)
+                c.reserved_cost == pytest.approx(0.0001)
                 for c in session.scalars(select(ProviderBudgetCounter))
             )
 

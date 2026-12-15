@@ -25,7 +25,7 @@ from tests.domain.test_provider_budget import _budget_run, _counter_state, _save
 
 
 @pytest.fixture
-def disposable_pg() -> Iterator[str]:
+def disposable_pg_schema() -> Iterator[str]:
     raw_socket = os.environ.get("NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET", "")
     if not raw_socket:
         pytest.skip("explicit private budget PostgreSQL socket is not configured")
@@ -50,7 +50,6 @@ def disposable_pg() -> Iterator[str]:
         session.execute(text(f'CREATE SCHEMA "{schema}"'))
         session.commit()
     try:
-        init_schema(test_url)
         yield test_url
     finally:
         dispose_engine(test_url)
@@ -58,6 +57,12 @@ def disposable_pg() -> Iterator[str]:
             session.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
             session.commit()
         dispose_engine(base_url)
+
+
+@pytest.fixture
+def disposable_pg(disposable_pg_schema: str) -> str:
+    init_schema(disposable_pg_schema)
+    return disposable_pg_schema
 
 
 @pytest.mark.parametrize(("scenario", "limit", "admissions"), [
@@ -168,7 +173,7 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
     with get_session(disposable_pg) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == (6 if reserved else 4)
-        assert sum(c.status == "reconciled" and c.actual_cost_usd == 0.02 for c in claims) == 4
+        assert sum(c.status == "reconciled" and c.actual_cost == 0.02 for c in claims) == 4
         counters = _counter_state(session)
         assert len(counters) == 2
         assert {state[1] for state in counters.values()} == {0.09 if reserved else 0.04}

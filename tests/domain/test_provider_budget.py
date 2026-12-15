@@ -296,7 +296,7 @@ def test_provider_budget_rolls_day_and_month_counters_forward(
             session=session, claim_ids=first_receipt.claim_ids, actual_cost_usd=0.01
         )
         occupied_by_scope = {
-            counter.scope_key: counter.reserved_cost_usd
+            counter.scope_key: counter.reserved_cost
             for counter in session.scalars(select(ProviderBudgetCounter))
         }
         assert occupied_by_scope == pytest.approx({
@@ -454,13 +454,20 @@ def test_provider_budget_admin_projection_aggregates_status_and_utilization(
             "period_kind": overrides["period_kind"],
             "period_start_at": day_start if overrides["period_kind"] == "day" else month_start,
             "period_end_at": day_end if overrides["period_kind"] == "day" else month_end,
-            "limit_cost_usd": overrides["limit_cost_usd"],
-            "reserved_cost_usd": overrides["reserved_cost_usd"],
+            "unit": overrides.get("unit", "USD"),
+            "limit_cost": overrides["limit_cost_usd"],
+            "reserved_cost": overrides["reserved_cost_usd"],
             "warning_emitted": False,
         }
         with get_session(database_url) as session:
             session.add(ProviderBudgetCounter(**values))
             session.commit()
+
+    # New rows in a different unit cannot occupy the existing USD projection.
+    add_counter(
+        scope_key="cny:openai:paid:day", period_kind="day", unit="CNY",
+        limit_cost_usd=1000.0, reserved_cost_usd=500.0,
+    )
 
     with get_session(database_url) as session:
         disabled = service.admin_projection(session=session)
@@ -528,7 +535,7 @@ def test_provider_budget_admin_projection_aggregates_status_and_utilization(
             "openai:paid:month:warning",
         )
         assert exceeded_counter is not None
-        exceeded_counter.reserved_cost_usd = 100.0
+        exceeded_counter.reserved_cost = 100.0
         session.flush()
 
         exceeded = service.admin_projection(session=session)
@@ -631,8 +638,8 @@ def test_provider_budget_policy_edit_updates_limit_without_resetting_usage(
             select(ProviderBudgetCounter).where(ProviderBudgetCounter.period_kind == "day")
         )
         assert day_counter is not None
-        assert day_counter.limit_cost_usd == 0.2
-        assert day_counter.reserved_cost_usd == 0.1
+        assert day_counter.limit_cost == 0.2
+        assert day_counter.reserved_cost == 0.1
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 4
         assert len({claim.run_id for claim in claims}) == 2
@@ -762,7 +769,7 @@ def test_legacy_budget_releases_only_known_zero_and_rolls_back_reconciliation(
         assert initial is not None and retry is not None
         assert not set(initial.claim_ids) & set(retry.claim_ids)
         session.commit()
-    occupied = select(ProviderBudgetCounter.reserved_cost_usd)
+    occupied = select(ProviderBudgetCounter.reserved_cost)
     try:
         with get_session(url) as session:
             service.reconcile(session=session, claim_ids=initial.claim_ids, actual_cost_usd=None)
@@ -778,7 +785,7 @@ def test_legacy_budget_releases_only_known_zero_and_rolls_back_reconciliation(
         with get_session(url) as session:
             assert list(session.scalars(occupied)) == [0.05, 0.05]
             attempts = {r.claim_id: r for r in session.scalars(select(ProviderBudgetClaim))}
-            assert all(attempts[key].actual_cost_usd == 0.0 for key in retry.claim_ids)
+            assert all(attempts[key].actual_cost == 0.0 for key in retry.claim_ids)
     finally:
         dispose_engine(url)
 
@@ -797,7 +804,7 @@ def _save_budget_limits(session: Session, *, day: float = 1, month: float = 1) -
 
 def _counter_state(session: Session) -> dict[str, tuple[float, float, bool]]:
     return {
-        row.scope_key: (row.limit_cost_usd, row.reserved_cost_usd, row.warning_emitted)
+        row.scope_key: (row.limit_cost, row.reserved_cost, row.warning_emitted)
         for row in session.scalars(select(ProviderBudgetCounter))
     }
 
@@ -923,10 +930,10 @@ def test_reconcile_locks_counters_before_claims_and_ignores_stale_claims(tmp_pat
             for table, sql in zip(("provider_budget_counters", "provider_budget_claims"),
                                   lock_reads, strict=True):
                 assert f"ORDER BY {table}.period_kind, {table}.scope_key" in sql
-            assert [claim.actual_cost_usd for claim in stale_claims] == [0.02, 0.02]
-            assert [row.reserved_cost_usd for row in stale_counters] == [0.02, 0.02]
+            assert [claim.actual_cost for claim in stale_claims] == [0.02, 0.02]
+            assert [row.reserved_cost for row in stale_counters] == [0.02, 0.02]
         with get_session(url) as session:
-            assert {row.reserved_cost_usd for row in session.scalars(
+            assert {row.reserved_cost for row in session.scalars(
                 select(ProviderBudgetCounter),
             )} == {0.02}
     finally:
@@ -971,7 +978,7 @@ def test_claim_admission_refreshes_counter_after_lock(tmp_path: Path) -> None:
             session.commit()
         with get_session(url) as stale, get_session(url) as current:
             stale_counters = list(stale.scalars(select(ProviderBudgetCounter)))
-            assert [r.reserved_cost_usd for r in stale_counters] == [0.05, 0.05]
+            assert [r.reserved_cost for r in stale_counters] == [0.05, 0.05]
             run, request = _budget_run("stale-second")
             assert service.claim_before_dispatch(
                 session=current, run=run, request=request,
@@ -1061,5 +1068,57 @@ def test_budget_warning_flag_only_marks_the_period_above_threshold(tmp_path: Pat
                 select(ProviderBudgetCounter),
             )}
             assert flags == {"day": True, "month": False}
+    finally:
+        dispose_engine(url)
+
+
+@pytest.mark.parametrize("foreign_row", ["claim", "counter"])
+def test_legacy_budget_rejects_foreign_units_before_replay_or_settlement(
+    tmp_path: Path, foreign_row: str,
+) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'budget-units.sqlite3'}"
+    init_schema(url)
+    service = ProviderBudgetService()
+    run, request = _budget_run("unit-mismatch")
+    try:
+        with get_session(url) as session:
+            _save_budget_limits(session)
+            receipt = service.claim_before_dispatch(
+                session=session, run=run, request=request,
+                provider_id="openai", model_id=request.model_id,
+            )
+            assert receipt is not None
+            claims = {r.period_kind: r for r in session.scalars(select(ProviderBudgetClaim))}
+            assert {r.unit for r in claims.values()} == {"USD"}
+            counter = session.get(ProviderBudgetCounter, claims["month"].scope_key)
+            assert counter is not None and counter.unit == "USD"
+            # Simulate a foreign record in a legacy key, not an enabled CNY writer.
+            if foreign_row == "claim":
+                claims["month"].unit = "CNY"
+            else:
+                counter.unit = "CNY"
+            session.commit()
+            before = _counter_state(session)
+        with get_session(url) as session:
+            with pytest.raises(ProviderExecutionError, match="non-USD record"):
+                service.claim_before_dispatch(
+                    session=session, run=run, request=request,
+                    provider_id="openai", model_id=request.model_id,
+                )
+            with pytest.raises(ProviderExecutionError, match="non-USD record"):
+                service.reconcile(session=session, claim_ids=receipt.claim_ids, actual_cost_usd=0.0)
+            if foreign_row == "counter":
+                new_run, new_request = _budget_run("new-legacy-reservation")
+                with pytest.raises(ProviderExecutionError, match="non-USD record"):
+                    service.claim_before_dispatch(
+                        session=session, run=new_run, request=new_request,
+                        provider_id="openai", model_id=new_request.model_id,
+                    )
+            session.commit()
+        with get_session(url) as session:
+            assert _counter_state(session) == before
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert {r.claim_id for r in claims} == set(receipt.claim_ids)
+            assert all(r.status == "claimed" and r.actual_cost is None for r in claims)
     finally:
         dispose_engine(url)

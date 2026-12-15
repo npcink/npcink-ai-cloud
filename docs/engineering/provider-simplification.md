@@ -538,3 +538,14 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 本批不改 schema、迁移号、金额单位、连接保存或真实运行拦截；04b 的持久单位及旧写入者切换方案仍须按本节前述边界另行复核。
 
 **窄门禁：** `pnpm run check:changed -- --base c4f2cd48` 指定本批五文件通过（Ruff、mypy、发行策略、SQLite/PG 定向 39 项，其中 PostgreSQL 5 项）；隔离计量、报价、失败与派发事务相邻回归合计 173 项通过，临时 PostgreSQL 库已停止并清理。
+
+#### CNY-04b：预算账显式单位（2026-12-16，仅本机源码与隔离迁移）
+
+- **本地迁移头：** [`20261216_0095`](../../migrations/versions/20261216_0095_provider_budget_units.py)接 `20261214_0094`。原 counter/claim 两表仍各有两个金额列：counter 为 `limit_cost`／`reserved_cost`，claim 为 `reserved_cost`／`actual_cost`。重命名保留原金额；两表分别新增 `unit NOT NULL CHECK (unit IN ('USD','CNY'))`，已有记录按原列的明示单位登记为 `USD`。没有单位默认值、平行金额列或双写；历史主键、唯一键、索引、时间、状态及 `NULL actual` 保留。
+- **现有执行只认 USD：** [共用预算服务](../../app/domain/runtime/provider_budget.py)继续按现有 USD 配置估算并显式写 `USD`。旧投影只取 USD counter；重放、当前 scope 冲突或结算遇非 USD 记录即拒绝，结算在改变任一期前验证全部相关记录。API、Admin、CLI 的对外字段、额度及配置未改。04a 的日/月锁序、保存点及原 claim 去重继续共用；没有新增 CNY 入口、算法或兼容双写。
+- **不可混版本：** 旧 SQL 使用原列名，且没有必填 `unit`，升版后不能静默写入。降级必须连接待检查数据库，在改动任一表前锁定并检查两表；任一表含非 USD 记录则拒绝，保留该记录、另一张表及迁移版本。只有全 USD 数据才可恢复旧列名和旧版本；有 CNY 证据后应关闭入口并向前修复，不降级丢单位。将来共享部署仍须独立批准并排空旧写入器／旧在途，不能靠混版本兼容。
+- **可复验边界：** [迁移合同](../../tests/contract/test_provider_budget_units_migration.py)固定验证 `0094 → 0095 → 0094 → 0095`，另分别在 counter 或 claim 存一条 CNY 时验证降级拒绝、数据与索引原样保留。PostgreSQL 18.4 先从空库升至 `0094`；SQLite 以原 `0084` 定义建立两张预算表后标记 `0094`，只验证本次往返，不宣称空 SQLite 可跑全链（既有 `0038` 的直接约束 DDL 不支持）。测试同时验证缺 `unit`、非法 `unit` 和旧列写入均失败；原始数据均为本机合成夹具。
+
+迁移所有权与头在源码落笔前已复核：远端 `master=533877d0`，6 个开放 PR 均未改迁移目录，其他工作树未占用 `0095`。未对任何共享库或 M4 执行。连接保存、请求接纳及实际/队列派发的人民币拦截保持；04c 的原生预占、结算与计量衔接待另行复核。
+
+**窄门禁：** `pnpm run check:changed -- --base fd2353fd` 指定本批 14 文件，通过 Ruff、mypy、发行策略及 152 项定向回归（含 PostgreSQL 迁移 3 项、04a PostgreSQL 事务并发 5 项，零跳过；Starlette／SQLite 驱动既有弃用警告共 6 条）。`alembic heads` 只返回 `20261216_0095`，临时 PostgreSQL 已停止并清理。

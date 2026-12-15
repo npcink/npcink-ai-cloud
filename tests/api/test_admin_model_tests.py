@@ -216,7 +216,7 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
     assert data["output_text"] == "" and data["reasoning_tokens"] == 2048
     with get_session(database_url) as session:
         assert all(
-            row.reserved_cost_usd == pytest.approx(expected)
+            row.reserved_cost == pytest.approx(expected)
             for row in session.scalars(select(ProviderBudgetCounter))
         )
     if expected:

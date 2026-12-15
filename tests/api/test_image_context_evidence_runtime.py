@@ -655,7 +655,7 @@ def test_image_context_evidence_budget_claim_reconciles_after_provider_call(
         )
         assert len(claims) == 2
         assert {claim.status for claim in claims} == {"reconciled"}
-        assert {round(float(claim.actual_cost_usd or 0.0), 6) for claim in claims} == {0.001}
+        assert {round(float(claim.actual_cost or 0.0), 6) for claim in claims} == {0.001}
         counters = list(
             session.scalars(
                 select(ProviderBudgetCounter).where(
@@ -665,7 +665,7 @@ def test_image_context_evidence_budget_claim_reconciles_after_provider_call(
         )
         assert len(counters) == 2
         assert all(
-            round(float(counter.reserved_cost_usd or 0.0), 6) == 0.001
+            round(float(counter.reserved_cost or 0.0), 6) == 0.001
             for counter in counters
         )
 
