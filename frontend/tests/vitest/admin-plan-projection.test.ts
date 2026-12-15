@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { buildInitialForm, formParameters, readPlanConfirmation, requirePlanCatalog, requirePlanDetail, requirePlanWrite, type PlanIntent } from '@/features/admin/plans/plan-projection';
+import { localizePackageFitCue } from '@/lib/admin-plan-copy';
+import { translate } from '@/lib/i18n';
+
 import { readPlanIntent } from '@/features/admin/plans/use-plan-editor';
 import { parameters, planCatalog, planConfirmation, planDetail, planRevision, planWrite } from '../fixtures/admin-plan-parameters';
 const intent: PlanIntent = { plan_id: 'pro', plan_version_id: 'pro_v1', operation_id: 'original-key', revision: planRevision(), values: parameters, form: buildInitialForm(planDetail()) };
@@ -92,5 +95,48 @@ describe('review R2 serializer projections', () => {
     const catalog = planCatalog();
     Object.assign(catalog.tier_templates[0], { [key]: {} });
     expect(() => requirePlanCatalog(catalog)).toThrow();
+  });
+});
+
+describe.each(['zh-CN', 'en'] as const)('plan diagnostic copy (%s)', locale => {
+  const t = translate.bind(null, locale);
+  function copy(code: string, severity: string, cost_currency?: unknown) {
+    const payload = planDetail();
+    payload.package_fit_cues = [{ code: `package_fit.${code}`, severity, cost_currency,
+      title: 'Untrusted CNY title', detail: 'Untrusted CNY details: already below the threshold.' }];
+    return localizePackageFitCue(t, requirePlanDetail(payload, 'pro').package_fit_cues[0]);
+  }
+  it.each([
+    ['shadow_cost_over_budget', 'warning', /已知.*已超过|Known provider cost already exceeds/, /至少一类能力仅已记录|highest known 30-day/],
+    ['shadow_cost_headroom_high', 'info', /明显低于内部阈值|well below the internal threshold/, /成本证据完整|complete cost evidence/],
+    ['shadow_cost_evidence_incomplete', 'info', /成本证据不完整|cost evidence is incomplete/, /不能确认是否还有余量|cannot confirm headroom/],
+  ] as const)('only uses a marked %s as a CNY diagnosis', (code, severity, title, detail) => {
+    const confirmed = copy(code, severity, 'CNY');
+    expect(confirmed.severity).toBe(severity);
+    expect(confirmed.title).toMatch(title);
+    expect(confirmed.detail).toMatch(detail);
+    expect(confirmed.detail).toMatch(/全平台近 30 天|platform.*30-day/);
+    for (const currency of [undefined, 'USD', 'cny', { unit: 'CNY' }]) {
+      const unconfirmed = copy(code, severity, currency);
+      expect(unconfirmed.severity).toBe(severity);
+      expect(unconfirmed.title).toMatch(/无法确认人民币成本比较|CNY cost comparison not confirmed/);
+      expect(unconfirmed.detail).not.toContain('Untrusted');
+    }
+  });
+  it.each([
+    'max_runs_per_period.too_conservative', 'max_tokens_per_period.too_wide',
+    'max_cost_cny_per_period.too_wide', 'no_published_version', 'concurrency_too_wide',
+    'cost_ceiling_missing', 'shadow_tokens_over_budget', 'shadow_runs_over_budget', 'within_band',
+  ])('localizes %s without using the raw template', code => {
+    const { title, detail } = copy(code, 'warning');
+    expect(title + detail).not.toMatch(/Untrusted|admin\.package_fit\.|\{\{/);
+    expect(title).not.toMatch(/Unrecognized|无法识别/);
+  });
+  it('does not imply cost samples exist from within_band or display raw copy from an unknown code', () => {
+    expect(copy('within_band', 'ok').detail).toMatch(/不代表已有成本样本|does not confirm that cost samples exist/);
+    const fallback = copy('future_code', 'warning');
+    expect(fallback.severity).toBe('warning');
+    expect(fallback.title).toMatch(/无法识别的套餐诊断|Unrecognized package diagnostic/);
+    expect(fallback.detail).not.toContain('Untrusted');
   });
 });

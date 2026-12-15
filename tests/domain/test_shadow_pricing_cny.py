@@ -64,15 +64,17 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
     over = "package_fit.shadow_cost_over_budget"
     headroom = "package_fit.shadow_cost_headroom_high"
     incomplete = "package_fit.shadow_cost_evidence_incomplete"
-    assert headroom not in costs_at(100)
+    empty = costs_at(100)
+    assert headroom not in empty
+    assert "cost_currency" not in empty["package_fit.within_band"]
     add("historical", "small", usd=0.000273)  # stored snapshot CNY 0.001966
     old = commercial.get_commercial_shadow_pricing_summary(site_id="site_alpha", limit=1)
     assert old["totals"]["provider_cost"] == 0.000273
     assert old["totals"]["provider_cost_cny"]["amount"] == 0.001966
     assert old["totals"]["margin_delta"] == round(old["totals"]["shadow_revenue"] - 0.000273, 6)
-    assert over in costs_at(0.0019)
+    assert costs_at(0.0019)[over]["cost_currency"] == "CNY"
     assert headroom not in costs_at(0.0019)
-    assert headroom in costs_at(1)
+    assert costs_at(1)[headroom]["cost_currency"] == "CNY"
     add("text", "small-native", cny=0.001820)
     assert over in costs_at(0.001)
 
@@ -90,7 +92,8 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
 
     add("other-family", "unknown")
     partial = costs_at(100)
-    assert incomplete in partial and headroom not in partial
+    assert partial[incomplete]["cost_currency"] == "CNY"
+    assert headroom not in partial
     assert over in costs_at(10)  # known lower bound is over despite missing evidence
     assert over not in costs_at(13)
     add("native", "micro", cny=1e-9)

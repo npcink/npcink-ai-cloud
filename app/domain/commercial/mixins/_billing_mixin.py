@@ -3016,6 +3016,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             if observed_cny is not None and observed_cny > limit_cny:
                 cues.append({
                     "code": "package_fit.shadow_cost_over_budget",
+                    "cost_currency": "CNY",
                     "severity": "warning",
                     "title": "Recent recorded CNY cost exceeds this template",
                     "detail": (
@@ -3025,6 +3026,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             elif coverage.get("status") in {"partial", "unknown"}:
                 cues.append({
                     "code": "package_fit.shadow_cost_evidence_incomplete",
+                    "cost_currency": "CNY",
                     "severity": "info",
                     "title": "Recent CNY cost evidence is incomplete",
                     "detail": "Some calls have no recorded CNY amount; headroom is unknown.",
@@ -3036,6 +3038,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             ):
                 cues.append({
                     "code": "package_fit.shadow_cost_headroom_high",
+                    "cost_currency": "CNY",
                     "severity": "info",
                     "title": "Recent high-cost family still sits far below the ceiling",
                     "detail": (

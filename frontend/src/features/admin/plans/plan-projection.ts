@@ -46,6 +46,7 @@ type PackageFitCue = {
   severity: string;
   title: string;
   detail: string;
+  cost_currency?: unknown;
 };
 
 export type PlanDetailPayload = {

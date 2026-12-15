@@ -132,9 +132,7 @@ export function PlanManagementWorkbench({
         detail.tier_summary?.package_alias || detail.plan.name
       )
     : fallbackName;
-  const packageFitCue = detail?.package_fit_cues?.[0]
-    ? localizePackageFitCue(t, detail.package_fit_cues[0])
-    : null;
+  const packageFitCues = detail?.package_fit_cues.map(cue => localizePackageFitCue(t, cue)) || [];
   const operatorNote = detail
     ? localizeOperatorNote(
         t,
@@ -472,11 +470,21 @@ export function PlanManagementWorkbench({
                   <dd className="mt-1 font-mono text-slate-950 dark:text-white">{latestVersion?.version_label || '—'}</dd>
                 </div>
               </dl>
-              {packageFitCue ? (
-                <div className="border-l-2 border-amber-300 bg-amber-50 px-3 py-2 dark:border-amber-700 dark:bg-amber-950/20">
-                  <p className="text-sm font-semibold text-slate-950 dark:text-white">{packageFitCue.title}</p>
-                  <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{packageFitCue.detail}</p>
-                </div>
+              {packageFitCues.length > 0 ? (
+                <ul
+                  aria-label={t('admin.plan_package_fit_title')}
+                  className="divide-y divide-slate-200 border-y border-slate-200 dark:divide-slate-800 dark:border-slate-800"
+                >
+                  {packageFitCues.map((cue, index) => (
+                    <li key={index} className="py-3">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <BackofficeStatusBadge status={cue.severity} label={cue.severityLabel} />
+                        <p className="text-sm font-semibold text-slate-950 dark:text-white">{cue.title}</p>
+                      </div>
+                      <p className="mt-1 text-sm leading-6 text-slate-600 dark:text-slate-300">{cue.detail}</p>
+                    </li>
+                  ))}
+                </ul>
               ) : null}
               <div>
                 <p className="text-sm font-semibold text-slate-950 dark:text-white">

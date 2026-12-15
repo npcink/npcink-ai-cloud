@@ -1,5 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildAdminApiEnvelope, buildAdminApiErrorEnvelope, installAdminMocks } from './helpers/admin-operator-fixture';
+import { planCatalog, planDetail } from '../fixtures/admin-plan-parameters';
+import { subscriptionQueueFixture } from '../fixtures/admin-subscriptions';
+
 
 async function installPlanDirectoryHarness(page: Page) {
   await installAdminMocks(page);
@@ -114,6 +117,19 @@ test('package management combines readable limits, descriptions, and editing whi
 
 test('package subscription drilldown labels its total separately from the active count', async ({ page }) => {
   await installPlanDirectoryHarness(page);
+  const subscriptions = ['active', 'trialing', 'past_due', 'expired', 'canceled'].map(status => ({
+    subscription: {
+      subscription_id: `sub_free_${status}`, account_id: `acct_free_${status}`,
+      plan_id: 'free', plan_version_id: 'free_v1', status,
+    },
+    account: { name: `Free subscription ${status}` },
+  }));
+  await page.route('**/api/admin/subscriptions?*', route => {
+    const params = new URL(route.request().url()).searchParams;
+    const items = subscriptions.filter(({ subscription }) => subscription.plan_id === params.get('plan_id')
+      && (!params.get('status_group') || ['active', 'trialing', 'past_due', 'suspended'].includes(subscription.status)));
+    return route.fulfill({ json: buildAdminApiEnvelope(subscriptionQueueFixture({ items, total: items.length }, params)) });
+  });
   const initialCatalog = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/admin/plans');
   await page.goto('/admin/plans');
   const payload = await (await initialCatalog).json();
@@ -160,6 +176,8 @@ test('package subscription drilldown labels its total separately from the active
   expect(query.get('risk')).toBe('all');
   expect(query.has('status')).toBe(false);
   await expect(page).toHaveURL('/admin/subscriptions?plan_id=free&risk=all');
+  await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(5);
+  await expect(page.getByText('Free subscription expired', { exact: true })).toBeVisible();
   await page.goBack();
   const activeRequest = page.waitForRequest((request) => new URL(request.url()).pathname === '/api/admin/subscriptions');
   await page.getByRole('link', { name: /Active subscriptions.*3.*Free|活跃集合订阅.*3.*Free/ }).click();
@@ -170,7 +188,9 @@ test('package subscription drilldown labels its total separately from the active
   expect(activeQuery.has('status')).toBe(false);
   await expect(page).toHaveURL(/status_group=active/);
   await expect(page.locator('[data-ui="subscription-status-filter-trigger"]')).toHaveAttribute('data-active', 'true');
-
+  await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(3);
+  await expect(page.getByText('Free subscription active', { exact: true })).toBeVisible();
+  await expect(page.getByText('Free subscription expired', { exact: true })).toHaveCount(0);
 });
 
 test('package initialization reports mixed results and retries only failed tiers', async ({ page }, testInfo) => {
@@ -262,3 +282,65 @@ test('malformed parameter write keeps the submitted intent despite normal detail
   await expect(dialog.getByRole('button', { name: /^Save$|^保存$/ })).toBeDisabled();
   expect(writes).toBe(1); expect(confirmationReads).toBe(2);
 });
+
+for (const [locale, width] of [['zh-CN', 1024], ['en', 1440]] as const) {
+  test(`package diagnostics keep the whole evidence batch at ${width}px (${locale})`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 920 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.addInitScript(language => localStorage.setItem('locale', language), locale);
+    await installAdminMocks(page);
+    const cue = (code: string, severity: string, cost_currency?: string) => ({
+      code: `package_fit.${code}`, severity, title: 'Untranslated raw title',
+      detail: 'Claimed CNY evidence in an arbitrary raw sentence.', cost_currency,
+    });
+    let evidence = [
+      cue('max_runs_per_period.too_conservative', 'warning'),
+      cue('max_cost_cny_per_period.too_conservative', 'warning'),
+      cue('shadow_cost_evidence_incomplete', 'info', 'CNY'),
+    ];
+    let reads = 0;
+    await page.route('**/api/admin/plans', route => route.fulfill({ json: buildAdminApiEnvelope(planCatalog()) }));
+    await page.route('**/api/admin/plans/pro', route => {
+      reads += 1;
+      expect(route.request().method()).toBe('GET');
+      return route.fulfill({ json: buildAdminApiEnvelope({ ...planDetail(), package_fit_cues: evidence }) });
+    });
+
+    const dialog = page.getByRole('dialog');
+    const list = dialog.getByRole('list', { name: /Package fit summary|套餐匹配情况/ });
+    const rows = list.getByRole('listitem');
+    const openDiagnostics = async () => {
+      await dialog.getByRole('tab', { name: /^(Diagnostics|诊断)$/ }).click();
+    };
+    await page.goto('/admin/plans?focus=pro');
+    await expect(list).toHaveCount(0);
+    await openDiagnostics();
+    await expect(rows).toHaveCount(3);
+    await expect(rows.nth(0)).toContainText(/Run limit is below the tier baseline|运行次数上限低于档位基线/);
+    await expect(rows.nth(1)).toContainText(/Internal CNY cost threshold is below the tier baseline|内部人民币成本阈值低于档位基线/);
+    await expect(rows.nth(2)).toContainText(/cannot confirm headroom|不能确认是否还有余量/);
+    await expect(rows.nth(0).locator('[data-ui="backoffice-status-badge"]')).toHaveText(/Warning|警告/);
+    await expect(rows.nth(2).locator('[data-ui="backoffice-status-badge"]')).toHaveText(/Information|提示/);
+    await expect(list).not.toContainText(/Untranslated raw title|arbitrary raw sentence/);
+    await expect(dialog.locator('section[aria-labelledby="plan-diagnostics-title"]')).toContainText('pro');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await list.screenshot({ path: testInfo.outputPath(`package-diagnostics-${locale}-${width}.png`) });
+    expect(reads).toBe(1);
+
+    evidence = [cue('shadow_cost_over_budget', 'warning'), cue('within_band', 'ok')];
+    await page.reload();
+    await openDiagnostics();
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText(/CNY cost comparison not confirmed|无法确认人民币成本比较/);
+    await expect(rows.nth(1)).toContainText(/does not confirm that cost samples exist|不代表已有成本样本/);
+    await expect(list).not.toContainText(/exceeds the internal threshold|已超过内部阈值|arbitrary raw sentence/);
+    expect(reads).toBe(2);
+
+    evidence = [];
+    await page.reload();
+    await openDiagnostics();
+    await expect(dialog.locator('section[aria-labelledby="plan-diagnostics-title"]')).toBeVisible();
+    await expect(list).toHaveCount(0);
+    expect(reads).toBe(3);
+  });
+}
