@@ -2,7 +2,7 @@
 
 2026-12-15 开始。目标是**一个规则只改一处，拿到一次请求就能追到实际行为**，不以删行数、抽象层数或文件大小验收。这里记进度和证据索引，不另建框架、重复模块决策或改写历史验收。先读 [AGENTS](../../AGENTS.md)、本表和对应模块记录，再补分支或恢复旧入口。
 
-**当前交接：00–20 本地排查和可独立实施的简化已完成。** 查日常修改直接看[场景反查](#20-场景反查与本地验收2026-12-15)；行为取舍集中在[第 19 项](#19-兼容暂停与待决策2026-12-15)。[集成复核](#集成复核与删除2026-12-15)：**暂缓整支同步**。M4 开发库按新规则只有主选的证明仍匹配，备用需重验或经确认退役。Addon 有本地修复，目标模型与人工采用仍待验证。
+**当前交接：00–20 本地排查和可独立实施的简化已完成。** 查日常修改直接看[场景反查](#20-场景反查与本地验收2026-12-15)；行为取舍集中在[第 19 项](#19-兼容暂停与待决策2026-12-15)。[集成复核](#集成复核与删除2026-12-15)：**暂缓整支同步**。M4 开发库的主选已是官方直连 `deepseek-flash`，按新规则仍匹配；备用需重验或经确认退役。单主切换与计价顺序见 [P] 36；Addon 本地修复及真实编辑采纳仍待联验。
 
 ## 怎样继续
 
@@ -20,7 +20,7 @@
 |---|---|---|
 | 00 | 已有成果 | 基线已核，见下方 |
 | 01 | 供应商与模型接入 | 基线已核；[P] 1–20、24–27，连接而非旧开关；保留专用协议与历史价格 |
-| 02 | 模型选择与路由 | 基线已核；[P] 21–23、28–29，[R] 14–15，主备与能力证据 |
+| 02 | 模型选择与路由 | 基线已核；[P] 21–23、28–29、35–36，[R] 14–15，主备与能力证据 |
 | 03 | Runtime 主链 | 基线已核；[请求地图](../wordpress-ai-request-path-map-v1.md)、[R] 1–17，契约、幂等、授权、派发、回显各自有主责 |
 | 04 | 异常、重试与超时 | 已处理：[P] 32–33、[R] 23，合并目录错误与兼容判定，保留不同层的预算和重试职责 |
 | 05 | 校验与转换 | 已处理：[R] 19、24；删除九处重复能力判断，保留可变数据和契约边界 |
@@ -134,7 +134,7 @@
 |---|---|---|
 | 换日常主模型 | 已接入且已验证时，只改 `wp-ai.short-text` 的人工主备；共享关系改 `runtime_candidate_source_profile_id`（[P] 22–25） | `test_text_ai_follows_current_text_chain_without_reviving_legacy_binding`：下次选路跟随新绑定，不复活旧绑定。`test_admin_runtime_profiles_updates_hosted_candidates`：刷新不覆盖手选。独立超时、视觉资格、图片和旧队列不随之改写。 |
 | 接兼容厂家 | AI 资源建 `openai_compatible` 连接、选完整上游 ID，验证实际端点后再绑定。[P] 5、9–11、13；不新增开关、厂商类或菜单 | `test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supplier`、`test_text_chain_shares_connection_reads_and_requires_exact_evidence`。有目录不等于获准派发；专用协议另证。 |
-| 改普通文本价 | 连接 `config.model_metadata_overrides[上游 ID]`；刷新后核目录和候选。[P] 4、11；不调整历史或展示参考价 | `test_openai_adapter_estimates_deepseek_cache_aware_pricing`：零价、缺价、旧费率有别。`test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots`；另见下方改价对照。 |
+| 改普通文本价 | 连接 `config.model_metadata_overrides[上游 ID]`；旧版先核指纹，刷新后核目录和候选。[P] 4、11、36；不调整历史或展示参考价 | `test_openai_adapter_estimates_deepseek_cache_aware_pricing`：零价、缺价、旧费率有别。`test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots`；另见下方改价对照。 |
 | 改超时 | 托管画像运行值用毫秒，`apply_managed_policy` 投影；普通契约秒转毫秒看 `policy_with_execution_limits`；连接网络超时见 [P] 27 | `test_managed_policy_projects_profile_runtime_controls`：12,001 ms 只在契约显示 13 秒。`test_site_qa_candidates_share_the_provider_time_budget`：切换不能重置总预算。 |
 | 改重试次数 | 普通画像有效上限由 `model_max_retries` 读取，执行看 `execute_candidate_chain`；固定槽约束只改 `enforce_policy_within_execution_contract` | `test_retryable_error_marks_exhaustion_after_the_configured_last_attempt`、`test_commercial_override_cannot_reopen_connector_slot_retries`。上限不是实际次数；显式零与缺省不同。 |
 | 查失败和费用 | 先按站点、时间窗、`run_id` 查，见下方；[R] 21、27 | `test_exact_run_lookup_keeps_site_window_and_auth_boundaries`、`test_failed_run_records_metered_provider_cost_and_purge_keeps_ledger`。失败不等于没消耗。 |
@@ -181,16 +181,18 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 
 | 核对 | 实际证据与处置 |
 |---|---|
-| 文本主备 | [P] 35：新旧精确文本证明 **4 → 1**。`wp-ai.short-text` 已允许备用，主选匹配、备用失配，两个都不是目标型号。共享文本入口受影响，不可用“有一条能跑”代替双槽验收。**整支暂不适合共享预览**。 |
+| 文本主备 | [P] 35–36：精确文本证明从旧规则到新规则 **4 → 1**。`wp-ai.short-text` 已允许备用，主选匹配、备用失配。更正：此前只查旧名，漏掉第一槽的 `deepseek-flash` / `responses`。共享文本入口受影响，不可用“有一条能跑”代替双槽验收。**整支暂不适合共享预览**。 |
 | 预解析与重试 | 17 个画像均无非空 `preferred_instance_id`；运行中有固定主槽标记的历史记录 9 条，均未见非零重试上限；未见保存的商业覆盖含 `retry_max`、`max_retries` 或 `task_backend`。没有样本不代表规则等价；保留 [R] 11、14–15 反例。 |
 | 旧队列 | `run_records` 当时 `queued/running` 均为 0；2,580 条文本记录全为 inline，8 条无候选或列表为空，3 个历史候选缺缓存价格键。不是 8 条积压。未检查 Redis 信号和其他环境写入版本；公开重试入口只指向暂停的夜间巡检，不拿历史失败当可重放任务。保留 [R] 17、22。 |
 | 投影 | 8 站点 × 上节 4 键全部缺失，冲突和两种布尔解释差异均为 0。**不能推出无人订阅**，默认开仍取决于地址、凭据和筛选；不统一旧值。 |
 
 ### 真实编辑证据与下一步
 
-- 按 `site_id + run_id` 关联运行与反馈，按 `run_id` 逐条比对调用报错、`selected_model_id` 和备用。M4 在 9 月 22–25 日的 16 次 Flash 尝试中，12 次带错误且由另一型号成功接手；4 次无错误且选中 Flash，仅 2 次属短文本，Provider 耗时 1,167 / 1,694 ms，`cost` 合计 0.000202（记录值，非账单）。16 次关联的 1 条 `agent.feedback` 不属于编辑助手；标题/摘要精确采用 0 条。未匹配 Qwen4-Max 调用。来源、真实文章和人工评价未证实，不能据此推算质量、成功率或现价。
+- 按 `site_id + run_id` 关联运行与反馈，按 `run_id` 逐条比对调用报错、`selected_model_id` 和备用。M4 在 9 月 22–25 日的 16 次旧名 `deepseek-v4-flash` 尝试中，12 次带错误且由另一型号成功接手；4 次无错误且选中 Flash，仅 2 次属短文本，Provider 耗时 1,167 / 1,694 ms，`cost` 合计 0.000202（记录值，非账单）。16 次关联的 1 条 `agent.feedback` 不属于编辑助手；标题/摘要精确采用 0 条。未匹配 Qwen4-Max 调用。来源、真实文章和人工评价未证实，不能据此推算质量、成功率或现价。
+- 12 月 12–15 日另按 `deepseek-flash` 精确末段匹配：6 次均选中，全部是 `text.ai`，无备用，耗时 654–5,851 ms，`cost` 均为 0（当前目录缺价，不能据此认定免费）。`wp-ai.short-text` 和关联编辑反馈均为 0。两组不合并，不代表本次标题/摘要已验收。
 - [10 月 19 日历史记录](../history/production/2026/deepseek-title-production-acceptance-2026-10-19.md)有一次 Flash 标题人工保存回读，但用的是旧 `title_generation`；[12 月 9 日](../history/engineering/2026/wordpress-ai-standard-connector-local-2026-12-09.md)真实编辑器用的是本地 Qwen2.5。两者都不能替代本次两个候选的验收。本机站点未指向 Addon `6406492`，没有切换。
-- **预算未给，本批新增调用 0。** 先按 [P] 35 解决槽位、准确型号和费率，再确认隔离站点、已加载版本、监测同意、允许发送的一篇草稿及费用上限。建议先只验一款：`ai/title-generation`、`ai/summarization` 各一次，失败即停；第二款另批。额度按提交累计，探测、内部重发和备用另算，不以脚本重启重置。按[反馈复核](../current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)核建议、人工取舍、保存回读、自然上报和计量。无文章上下文的 CLI 固定样例不能验证保存。
+- [P] 36：本地测试覆盖双槽改为单槽、目录刷新、共享选模及 503 不转发。临时模拟另核计价和验证缓存。`check:changed`、发布策略、Ruff 通过，Connector 文件 211 项通过、1 条 Starlette 弃用告警。未改业务代码或 M4 配置。
+- **预算未给，本批新增真实调用 0。** 先按 [P] 36 在隔离环境复核主选、移除备用并确认计价，再确认隔离站点、已加载版本、监测同意、允许发送的一篇草稿及费用上限。建议先只验 `deepseek-flash`：`ai/title-generation`、`ai/summarization` 各一次，失败即停；Qwen 另批人工对比。额度按提交累计，探测、内部重发和备用另算，不以脚本重启重置。按[反馈复核](../current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)核建议、人工取舍、保存回读、自然上报和计量。无文章上下文的 CLI 固定样例不能验证保存。
 
 ### 只删除无消费者的实现
 

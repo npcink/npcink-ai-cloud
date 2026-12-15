@@ -2882,6 +2882,22 @@ def test_wordpress_ai_connector_runtime_fails_closed_on_managed_profile_contract
         assert session.scalars(select(RunRecord)).all() == []
 
 
+def _patch_runtime_profiles(
+    client: TestClient, key: str, profiles: list[dict[str, Any]],
+) -> httpx.Response:
+    return client.patch(
+        "/internal/service/admin/runtime-profiles",
+        headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
+        json={
+            "contract_version": "cloud-hosted-runtime-profiles.v1",
+            "platform_kind": "wordpress",
+            "connector_id": "wordpress_ai_connector",
+            "operation_contract_version": "wordpress_operation.v1",
+            "profiles": profiles,
+        },
+    )
+
+
 def _runtime_profile_replacement_from_projection(
     profiles: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
@@ -3491,17 +3507,9 @@ def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_
         assert response.status_code == 200
 
     def patch(key: str, profile_id: str, ids: list[str], **extra: Any) -> httpx.Response:
-        return client.patch(
-            path,
-            headers=build_internal_headers(idempotency_key=key),
-            json={
-                "contract_version": "cloud-hosted-runtime-profiles.v1",
-                "platform_kind": "wordpress",
-                "connector_id": "wordpress_ai_connector",
-                "operation_contract_version": "wordpress_operation.v1",
-                "profiles": [{"profile_id": profile_id, "candidate_instance_ids": ids, **extra}],
-            },
-        )
+        return _patch_runtime_profiles(client, key, [{
+            "profile_id": profile_id, "candidate_instance_ids": ids, **extra,
+        }])
 
     source = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     ids = [primary, fallback]
@@ -3803,15 +3811,7 @@ def test_image_profile_projection_and_save_require_compatible_endpoint(
     assert profile["candidate_instance_ids"] == ([instance_id] if compatible else [])
     payload = _runtime_profile_replacement_from_projection([profile])
     payload[0]["candidate_instance_ids"] = [instance_id]
-    response = client.patch(
-        "/internal/service/admin/runtime-profiles",
-        headers=merge_json_headers(build_internal_headers(idempotency_key="image-endpoint-save")),
-        json={
-            "contract_version": "cloud-hosted-runtime-profiles.v1",
-            "platform_kind": "wordpress", "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": "wordpress_operation.v1", "profiles": payload,
-        },
-    )
+    response = _patch_runtime_profiles(client, "image-endpoint-save", payload)
     assert response.status_code == (200 if compatible else 400), response.text
     if not compatible:
         assert "cannot use endpoint" in response.json()["message"]
@@ -3915,17 +3915,7 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
         if p["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     )
     payload = _runtime_profile_replacement_from_projection([profile])
-    response = client.patch(
-        "/internal/service/admin/runtime-profiles",
-        headers=merge_json_headers(build_internal_headers(idempotency_key="aliased-save")),
-        json={
-            "contract_version": "cloud-hosted-runtime-profiles.v1",
-            "platform_kind": "wordpress",
-            "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": "wordpress_operation.v1",
-            "profiles": payload,
-        },
-    )
+    response = _patch_runtime_profiles(client, "aliased-save", payload)
     assert response.status_code == 200
 
     with get_session(database_url) as session:
@@ -4533,20 +4523,11 @@ def test_admin_runtime_profiles_displays_but_rejects_resaving_blocked_text_slot(
         )
 
     def patch(candidate_ids, key):
-        return client.patch(
-            url,
-            headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
-            json={
-                "contract_version": "cloud-hosted-runtime-profiles.v1",
-                "platform_kind": "wordpress", "connector_id": "wordpress_ai_connector",
-                "operation_contract_version": "wordpress_operation.v1",
-                "profiles": [{
-                    "profile_id": profile_id, "candidate_instance_ids": candidate_ids,
-                    "timeout_ms": 45000, "allow_fallback": True, "max_retries": 0,
-                    "note": "Changed note only",
-                }],
-            },
-        )
+        return _patch_runtime_profiles(client, key, [{
+            "profile_id": profile_id, "candidate_instance_ids": candidate_ids,
+            "timeout_ms": 45000, "allow_fallback": True, "max_retries": 0,
+            "note": "Changed note only",
+        }])
 
     response = patch([primary_id, fallback_id], "retain-blocked-slot")
     assert response.status_code == 400, response.json()
@@ -4681,6 +4662,53 @@ def test_admin_runtime_profiles_requires_enabled_provider_model(
     assert "may only use models enabled for provider openai" in payload["message"]
 
 
+def test_single_text_primary_survives_refresh_and_fails_without_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    source = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    primary = "openai-wp-ai-connector-test"
+    backup = "zz-openai-wp-ai-connector-fallback-test"
+    for key, ids in (("dual-slot", [primary, backup]), ("single-primary", [primary])):
+        saved = _patch_runtime_profiles(client, key, [{
+            "profile_id": source, "candidate_instance_ids": ids,
+            "allow_fallback": len(ids) == 2, "max_retries": 0, "timeout_ms": 45000,
+        }])
+        assert saved.status_code == 200, saved.text
+
+    CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
+    routing = RoutingService(database_url)
+    for profile_id in TEXT_MODEL_PROFILE_IDS:
+        kind = "vision" if profile_id == VISION_AI_PROFILE_ID else "text"
+        route = routing.resolve(profile_id=profile_id, execution_kind=kind)
+        assert route.configured_candidate_ids == (primary,)
+        if profile_id == source:
+            assert route.default_policy["allow_fallback"] is False
+            assert route.default_policy["max_retries"] == 0
+
+    def unavailable(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        provider.requests.append(request)
+        raise ProviderExecutionError(
+            "provider.upstream_unavailable", "busy", retryable=True,
+            usage_context={"upstream_http_status": 503},
+        )
+
+    monkeypatch.setattr(provider, "execute", unavailable)
+    payload = _payload()
+    payload["policy"]["allow_fallback"] = True
+    result = _execute(client, payload, idempotency_key="single-primary-503").json()["data"]
+    request, = provider.requests
+    assert request.instance_id == primary and request.single_provider_attempt is True
+    with get_session(database_url) as session:
+        run = session.get(RunRecord, result["run_id"])
+        assert run is not None and run.status == "failed" and not run.fallback_used
+        call = session.scalars(select(ProviderCallRecord).where(
+            ProviderCallRecord.run_id == run.run_id,
+        )).one()
+        assert call.instance_id == primary and call.retry_count == 0
+        assert call.error_code == "provider.upstream_unavailable"
+
+
 def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: Path) -> None:
     database_url, client, _ = _build_client(tmp_path)
     with get_session(database_url) as session:
@@ -4698,17 +4726,7 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
     )
     selected["note"] = "text change only"
     selected["max_retries"] = 0
-    response = client.patch(
-        "/internal/service/admin/runtime-profiles",
-        headers=merge_json_headers(build_internal_headers(idempotency_key="isolated-text-patch")),
-        json={
-            "contract_version": "cloud-hosted-runtime-profiles.v1",
-            "platform_kind": "wordpress",
-            "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": "wordpress_operation.v1",
-            "profiles": [selected],
-        },
-    )
+    response = _patch_runtime_profiles(client, "isolated-text-patch", [selected])
     assert response.status_code == 200, response.text
     after = response.json()["data"]["profiles"]
     reloaded = client.get(
@@ -4751,17 +4769,7 @@ def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_visio
         )):
             session.delete(evidence)
         session.commit()
-    response = client.patch(
-        "/internal/service/admin/runtime-profiles",
-        headers=merge_json_headers(build_internal_headers(idempotency_key="vision-model-text-use")),
-        json={
-            "contract_version": "cloud-hosted-runtime-profiles.v1",
-            "platform_kind": "wordpress",
-            "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": "wordpress_operation.v1",
-            "profiles": [short_text],
-        },
-    )
+    response = _patch_runtime_profiles(client, "vision-model-text-use", [short_text])
     assert response.status_code == 200, response.text
     saved = response.json()["data"]["profiles"]
     assert next(item for item in saved if item["profile_id"] == short_text["profile_id"])[
