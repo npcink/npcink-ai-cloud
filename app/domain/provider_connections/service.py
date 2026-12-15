@@ -903,7 +903,7 @@ class ProviderConnectionAdminService:
         proposed_allowlist = provider_model_allowlist_from_connections([
             *other_connections, *([proposed] if proposed.enabled else []),
         ])
-        routing = RoutingService(self.database_url, settings=self.settings)
+        routing = RoutingService(self.database_url)
         interrupted: set[str] = set()
         for binding in bindings:
             profile = session.get(RoutingProfile, binding.profile_id)

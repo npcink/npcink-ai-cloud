@@ -320,7 +320,7 @@ def configure(settings: Settings) -> dict[str, object]:
         session.commit()
 
     resolution = RoutingService(
-        settings.database_url, settings=settings, execution_provider_ids={PROVIDER_ID},
+        settings.database_url, execution_provider_ids={PROVIDER_ID},
     ).resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
 
     return {

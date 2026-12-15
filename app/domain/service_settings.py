@@ -235,10 +235,7 @@ class ServiceSettingsAdminService:
             daily_limit = 0
         if enabled:
             try:
-                RoutingService(
-                    self.database_url,
-                    settings=self.settings,
-                ).resolve(
+                RoutingService(self.database_url).resolve(
                     profile_id=VISION_AI_PROFILE_ID,
                     execution_kind="vision",
                 )

@@ -328,7 +328,6 @@ class RuntimeService:
         )
         self.routing_service = RoutingService(
             database_url,
-            settings=self.settings,
             execution_provider_ids=set(self.providers),
         )
         self.runtime_queue = runtime_queue

@@ -13,14 +13,13 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 ## 后续 AI 从哪里改（先看这里，再查下方历史）
 
-- 选主模型只看 `wp-ai.short-text` 的人工绑定；初始化、保存、运行的来源与缺省值看第 22–23 节。
+- 调整日常文本主备只改 `wp-ai.short-text` 的人工绑定。初始化、保存和运行读数见第 22–23、25 节；无效环境项、连接许可、旧配置退役见第 24、26–27 节。
 - 修改型号选择或价格：改连接 `config.model_ids` 或 `model_metadata_overrides[上游完整 ID]`，不要增厂商开关。目录 ID、上游 ID 和前缀例外只查 [model_identity.py](../../app/domain/provider_connections/model_identity.py)（第 13、17 节）。
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
 - 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
 - 预解析与实际选模不一致时，查 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py) 和保存的候选快照（第 21 节）。
-- 画像归属与人工保存标记查 [routing_profiles.py](../../app/domain/wordpress_ai_connector/routing_profiles.py)（第 22 节）；当前运行值查数据库中的画像与绑定，不把目录初始值当作现场配置。
 
 ## 依次执行的记录
 
@@ -221,3 +220,20 @@ M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不�
 - [目录刷新](../../app/domain/catalog/service.py)对 `TEXT_MODEL_CONSUMER_PROFILE_IDS` 只初始化各自执行策略，随后跳过选模。编辑、分类、视觉规格曾声明实际不会读取的档位，旧测试甚至鼓励维护它们。现在[画像规格](../../app/domain/wordpress_ai_connector/routing_profiles.py)里只在 `wp-ai.short-text` 写共享初始化顺序。`text.ai` 同样跟随。实际来源仍由 `runtime_candidate_source_profile_id` 明确决定，不根据空排序猜测。删掉无人读取的 ID 元组和单调用方 `.get()` 包装，统一查 `WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID`。
 - 不是改用某个默认厂商。人工主备、显式留空、旧绑定保留、视觉验证、独立任务/预算和其他媒体排序不变。新建两份隔离 SQLite，样例目录刷新前后版本对比：17 份画像与 13 份绑定的执行种类、策略和候选逐项相同（不比时间和随机版本号）。[目录测试](../../tests/domain/test_catalog_service.py)确认四个消费者不生成独立绑定且解析为同一个来源；Connector、目录、选路与操作四文件 318 项及 Ruff/mypy 通过。
 - 回退只需还原规格、查询和相应测试，不动库。如要让某项独立选模，先提供共享模型不能满足的任务证据，明确人工绑定迁移、能力验证和回退；只恢复 `ordered_tiers` 不会生效。
+
+### 26. 从模型许可链去掉整份 Settings（2026-12-15）
+
+- 后台读出、保存、探测和 `RoutingService` 逐层转传 `settings`，但末端从未读取。这容易让人误以为环境变量能给模型放行。现在 [build_provider_model_allowlist](../../app/domain/provider_connections/model_allowlist.py) 只加载启用连接，再交给 `provider_model_allowlist_from_connections`，无数据库时也用同一计算。行内只取一次供应商 ID，保留来源角色、执行适配器、凭据存在、免密与 Jina 特例。适配器构造、解密和授权仍在原处。
+- 不删除 `execution_provider_ids`：未声明模型范围时可能需要运行时注入的适配器。显式 `config.model_ids=[]` 仍不能退回历史 metadata 或靠注入放行。对照修改前版本，432 组角色、身份、凭据、免密、模型选择和注入组合，另加 3 种无数据库路径，许可集合与查询结果一致。旧 Python 调用方应删除 `settings=`；未改变 HTTP 契约。回退同时恢复内部签名和调用点，不需要数据迁移。没有实际影响许可的输入，不再向路由传配置对象。
+
+### 27. 有读取方的历史配置先保留（2026-12-15）
+
+| 仍保留 | 现有行为与删除门槛 |
+| --- | --- |
+| 连接 `timeout` | [适配器构造](../../app/adapters/providers/registry.py)按真值依次读取 `config.timeout_seconds`、旧 `config.timeout`、对应类型的 Settings 超时。数字 0 跳过；已选中但不可转换的值回到 30 秒，负数下限 0.001 秒。与模型总预算分开。新配置只写 `timeout_seconds`；查清启用、停用连接和写入方，迁移并对照有效值再删旧读法。 |
+| `metadata.model_ids` | 仅在 `config` 无 `model_ids` 键时回读。先核对无键但有历史选择的连接，迁移后验证显式空、长 ID、命名空间及目录/执行一致性，不能简单改成 `or`。 |
+| 旧厂商类型、档位及人工版本 | 见第 2、12、20、22 节。保留真实消费者、历史查询和人工留空；只有已核实存量、替代调用和可回退迁移后才另议退役。没有查询实际环境，不宣称存量为零。 |
+
+[现行契约](../cloud-hosted-runtime-profiles-v1.md)原来写死六个画像，且把早期切换时的用户及音频状态写成现状。现在指向实际规格表（含 `vision.ai`），注明 PATCH 粒度和暂停边界，历史记录不删除。连接超时与身份的六组[本地构造测试](../../tests/domain/test_provider_connection_registry.py)不访问厂家；本节仅补记录与测试，不改变兼容行为。回退文档或测试不需要改连接。
+
+第 26–27 节本地验证：连接注册、投影、路由、能力、服务设置、M4 配置脚本模拟及相关 API 十文件 401 项，文档契约 18 项，Ruff、7 个应用文件 mypy 通过。未运行 M4 配置或生产操作。

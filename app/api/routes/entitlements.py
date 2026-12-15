@@ -274,7 +274,6 @@ def _build_entitlement_payload(
                 policy=policy,
                 routing=RoutingService(
                     settings.database_url,
-                    settings=settings,
                     execution_provider_ids=set(capability_providers),
                 ),
                 provider_ids=set(capability_providers),

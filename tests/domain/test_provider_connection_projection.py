@@ -102,7 +102,7 @@ def test_connection_model_ids_projection_and_allowlist(
             session.commit()
             assert service._serialize(row)["model_ids"] == projected
 
-        allowlist = build_provider_model_allowlist(database_url, settings=settings)
+        allowlist = build_provider_model_allowlist(database_url)
         assert allowlist.enforced is True
         assert allowlist.allowed_model_ids_by_provider == {"openai": set(expected)}
     finally:

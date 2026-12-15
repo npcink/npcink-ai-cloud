@@ -151,7 +151,7 @@ def test_provider_model_allowlist_does_not_block_catalog_when_no_execution_conne
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
 
-    allowlist = build_provider_model_allowlist(database_url, settings=_settings(database_url))
+    allowlist = build_provider_model_allowlist(database_url)
 
     assert allowlist.enforced is False
     assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is False
@@ -167,7 +167,6 @@ def test_provider_model_allowlist_allows_runtime_execution_provider_fallback(
 
     allowlist = build_provider_model_allowlist(
         database_url,
-        settings=_settings(database_url),
         execution_provider_ids={"openai"},
     )
 
@@ -200,7 +199,7 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
         }
     )
 
-    allowlist = build_provider_model_allowlist(database_url, settings=settings)
+    allowlist = build_provider_model_allowlist(database_url)
 
     assert allowlist.enforced is True
     assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is True
@@ -235,7 +234,7 @@ def test_provider_model_allowlist_uses_declared_models_without_decrypting_secret
         )
         session.commit()
 
-    allowlist = build_provider_model_allowlist(database_url, settings=_settings(database_url))
+    allowlist = build_provider_model_allowlist(database_url)
 
     assert allowlist.enforced is True
     assert (
@@ -284,12 +283,42 @@ def test_provider_model_allowlist_matches_custom_openai_catalog_namespace(
         )
         session.commit()
 
-    allowlist = build_provider_model_allowlist(database_url, settings=_settings(database_url))
+    allowlist = build_provider_model_allowlist(database_url)
 
     assert allowlist.allows(provider_id="kimi", model_id="kimi/kimi-k2.6") is True
     assert allowlist.allows(provider_id="kimi", model_id="kimi-k2.6") is False
 
     dispose_engine(database_url)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"timeout_seconds": 7, "timeout": 11}, 7),
+        ({"timeout": "11.5"}, 11.5),
+        ({}, 43),
+        ({"timeout_seconds": 0, "timeout": 11}, 11),
+        ({"timeout_seconds": "invalid", "timeout": 11}, 30),
+        ({"timeout_seconds": -1}, 0.001),
+    ],
+)
+def test_connection_timeout_precedence_and_identity(
+    config: dict[str, object], expected: float,
+) -> None:
+    settings = _settings("sqlite+pysqlite:///:memory:")
+    settings.openai_timeout_seconds = 43
+    connection = ProviderConnection(
+        connection_id="local",
+        provider_type="openai_compatible",
+        display_name="Local test",
+        base_url="http://127.0.0.1:11434/v1",
+        config_json={"secretless": True, "organization": "test-org", **config},
+    )
+    adapter = build_provider_adapter_from_connection(settings, connection)
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert adapter.timeout_seconds == expected
+    assert adapter.organization == "test-org"
+    assert adapter.display_name == "Local test"
 
 
 def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fallback(

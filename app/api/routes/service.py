@@ -1407,12 +1407,8 @@ def _hosted_runtime_model_diagnostic(
     }
 
 
-def _build_hosted_runtime_profile_projection(
-    database_url: str,
-    *,
-    settings: Any | None = None,
-) -> dict[str, Any]:
-    provider_model_allowlist = build_provider_model_allowlist(database_url, settings=settings)
+def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any]:
+    provider_model_allowlist = build_provider_model_allowlist(database_url)
     evidence_now = datetime.now(UTC)
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
@@ -1707,7 +1703,6 @@ def _validate_hosted_runtime_profile_payload(
     database_url: str,
     payload: HostedRuntimeProfileSettingsPayload,
     *,
-    settings: Any | None = None,
     require_complete: bool = True,
 ) -> tuple[list[HostedRuntimeProfilePayload], str]:
     if not payload.profiles:
@@ -1715,7 +1710,7 @@ def _validate_hosted_runtime_profile_payload(
 
     known_profile_ids = set(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
     seen_profile_ids: set[str] = set()
-    provider_model_allowlist = build_provider_model_allowlist(database_url, settings=settings)
+    provider_model_allowlist = build_provider_model_allowlist(database_url)
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         route_identities = repository.provider_route_identities()
@@ -6203,10 +6198,7 @@ async def get_admin_hosted_runtime_profiles(request: Request) -> Any:
     return build_envelope(
         status="ok",
         message="Hosted runtime profiles loaded",
-        data=_build_hosted_runtime_profile_projection(
-            services.settings.database_url,
-            settings=services.settings,
-        ),
+        data=_build_hosted_runtime_profile_projection(services.settings.database_url),
         revision="m6",
     )
 
@@ -6220,10 +6212,7 @@ async def probe_admin_hosted_runtime_capability(
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    provider_allowlist = build_provider_model_allowlist(
-        services.settings.database_url,
-        settings=services.settings,
-    )
+    provider_allowlist = build_provider_model_allowlist(services.settings.database_url)
     with get_session(services.settings.database_url) as session:
         repository = CatalogRepository(session)
         instance = session.get(CatalogInstance, payload.instance_id)
@@ -6538,7 +6527,6 @@ async def update_admin_hosted_runtime_profiles(
     profiles, error_message = _validate_hosted_runtime_profile_payload(
         services.settings.database_url,
         payload,
-        settings=services.settings,
         require_complete=request.method == "PUT",
     )
     if error_message:
@@ -6604,10 +6592,7 @@ async def update_admin_hosted_runtime_profiles(
     except Exception:
         audit_event = None
 
-    result = _build_hosted_runtime_profile_projection(
-        services.settings.database_url,
-        settings=services.settings,
-    )
+    result = _build_hosted_runtime_profile_projection(services.settings.database_url)
     return build_envelope(
         status="ok",
         message="Hosted runtime profiles saved",

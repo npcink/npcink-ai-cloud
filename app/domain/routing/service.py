@@ -3,7 +3,6 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from app.adapters.repositories.catalog_repository import CatalogRepository
-from app.core.config import Settings
 from app.core.db import get_session
 from app.domain.catalog.pricing import catalog_cache_price
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
@@ -29,11 +28,9 @@ class RoutingService:
         self,
         database_url: str,
         *,
-        settings: Settings | None = None,
         execution_provider_ids: set[str] | None = None,
     ) -> None:
         self.database_url = database_url
-        self.settings = settings
         self.execution_provider_ids = execution_provider_ids or set()
 
     def resolve(
@@ -45,7 +42,6 @@ class RoutingService:
     ) -> RoutingResolution:
         provider_model_allowlist = proposed_allowlist or build_provider_model_allowlist(
             self.database_url,
-            settings=self.settings,
             execution_provider_ids=self.execution_provider_ids,
         )
         with get_session(self.database_url) as session:

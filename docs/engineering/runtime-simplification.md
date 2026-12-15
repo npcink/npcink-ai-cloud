@@ -165,7 +165,7 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 
 `WordPressOperationRuntime.apply_managed_policy` 只核验已标记的托管策略。目录、Admin 和执行共用同一份平台契约，仍拒绝缺字段或版本漂移，不把普通画像当作托管画像。人工保存的优先级、M4 脚本边界与验证见[供应商第 22 节](provider-simplification.md)。
 
-共享模型只维护一份初始化排序；编辑、分类、视觉和 `text.ai` 仍有独立策略，见[供应商第 25 节](provider-simplification.md)。
+共享模型只维护一份初始化排序；编辑、分类、视觉和 `text.ai` 仍有独立策略，见[供应商第 25 节](provider-simplification.md)。路由只传数据库地址和实际执行供应商集合，不接收整份 Settings；模型许可与旧连接超时的区别见同文第 26–27 节。
 
 ## 19. 读取模型预算和运行数字（2026-12-15）
 
