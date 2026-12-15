@@ -3,12 +3,10 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from app.domain.audio_generation.contracts import (
-    AUDIO_GENERATION_ABILITIES,
     AudioGenerationContractViolation,
     validate_audio_generation_runtime_contract,
 )
 from app.domain.cloud_batch_runtime.contracts import (
-    CLOUD_BATCH_RUNTIME_ABILITIES,
     CloudBatchRuntimeContractViolation,
     validate_cloud_batch_runtime_contract,
 )
@@ -19,27 +17,22 @@ from app.domain.connector_runtime.contracts import (
     validate_connector_site_binding,
 )
 from app.domain.image_context_evidence.contracts import (
-    IMAGE_CONTEXT_EVIDENCE_ABILITIES,
     ImageContextEvidenceContractViolation,
     validate_image_context_evidence_runtime_contract,
 )
 from app.domain.image_generation.contracts import (
-    IMAGE_GENERATION_ABILITIES,
     ImageGenerationContractViolation,
     validate_image_generation_runtime_contract,
 )
 from app.domain.image_sources.contracts import (
-    IMAGE_SOURCE_ABILITIES,
     ImageSourceContractViolation,
     validate_image_source_runtime_contract,
 )
 from app.domain.media_batch_plans.contracts import (
-    MEDIA_BATCH_PLAN_ABILITIES,
     MediaBatchPlanContractViolation,
     validate_media_batch_plan_runtime_contract,
 )
 from app.domain.media_governance.contracts import (
-    MEDIA_GOVERNANCE_AUDIT_ABILITIES,
     MediaGovernanceAuditContractViolation,
     validate_media_governance_audit_runtime_contract,
 )
@@ -64,12 +57,10 @@ from app.domain.site_knowledge.contracts import (
     validate_site_knowledge_runtime_contract,
 )
 from app.domain.site_ops_analysis.contracts import (
-    SITE_OPS_ANALYSIS_ABILITIES,
     SiteOpsAnalysisContractViolation,
     validate_site_ops_analysis_runtime_contract,
 )
 from app.domain.web_search.contracts import (
-    WEB_SEARCH_ABILITIES,
     WebSearchContractViolation,
     validate_web_search_runtime_contract,
 )
@@ -180,11 +171,6 @@ class RuntimeContractValidator:
             )
         except CloudBatchRuntimeContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in CLOUD_BATCH_RUNTIME_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "cloud_batch_runtime.unknown_ability",
-                "cloud batch runtime ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "cloud_batch_runtime.execution_pattern_invalid",
@@ -201,11 +187,6 @@ class RuntimeContractValidator:
             )
         except ImageSourceContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in IMAGE_SOURCE_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "image_source.unknown_ability",
-                "image source ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "step_offload"}:
             raise RuntimeExecutionContractError(
                 "image_source.inline_required",
@@ -222,11 +203,6 @@ class RuntimeContractValidator:
             )
         except AudioGenerationContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in AUDIO_GENERATION_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "audio_generation.unknown_ability",
-                "audio generation ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "audio_generation.execution_pattern_invalid",
@@ -243,11 +219,6 @@ class RuntimeContractValidator:
             )
         except ImageGenerationContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in IMAGE_GENERATION_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "image_generation.unknown_ability",
-                "image generation ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "image_generation.execution_pattern_invalid",
@@ -264,11 +235,6 @@ class RuntimeContractValidator:
             )
         except MediaBatchPlanContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in MEDIA_BATCH_PLAN_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "media_batch_plan.unknown_ability",
-                "media batch plan ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "media_batch_plan.inline_required",
@@ -285,11 +251,6 @@ class RuntimeContractValidator:
             )
         except MediaGovernanceAuditContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "media_governance_audit.unknown_ability",
-                "media governance audit ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "media_governance_audit.inline_required",
@@ -306,11 +267,6 @@ class RuntimeContractValidator:
             )
         except SiteOpsAnalysisContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in SITE_OPS_ANALYSIS_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "site_ops_analysis.unknown_ability",
-                "site ops analysis ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "site_ops_analysis.execution_pattern_unsupported",
@@ -327,11 +283,6 @@ class RuntimeContractValidator:
             )
         except ImageContextEvidenceContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "image_context_evidence.unknown_ability",
-                "image context evidence ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "image_context_evidence.inline_required",
@@ -421,11 +372,6 @@ class RuntimeContractValidator:
             )
         except WebSearchContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in WEB_SEARCH_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "web_search.unknown_ability",
-                "web search ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "web_search.inline_required",

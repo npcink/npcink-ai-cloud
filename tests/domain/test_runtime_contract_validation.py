@@ -212,6 +212,23 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
     ]
 
 
+@pytest.mark.parametrize("family", [
+    "cloud_batch_runtime", "image_source", "audio_generation", "image_generation",
+    "media_batch_plan", "media_governance_audit", "site_ops_analysis",
+    "image_context_evidence", "web_search",
+])
+def test_family_rejects_unknown_ability_before_payload_pattern_and_limits(family: str) -> None:
+    validator, _ = _validator()
+    request = _request(
+        ability_name="invalid", contract_version="invalid", input_payload={},
+        execution_pattern="invalid", timeout_seconds=3601,
+    )
+    with pytest.raises(RuntimeExecutionContractError) as caught:
+        getattr(validator, f"validate_{family}_contract")(request)
+    assert caught.value.error_code == f"{family}.unknown_ability"
+    assert caught.value.message == f"{family.replace('_', ' ')} ability_name is not supported"
+
+
 @pytest.mark.parametrize(("method_name", "runtime_request"), _family_requests())
 def test_each_runtime_family_keeps_validation_and_common_limits(
     method_name: str,
