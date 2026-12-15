@@ -26,6 +26,7 @@ from app.domain.image_sources.contracts import (
     coerce_positive_int,
     validate_image_source_runtime_contract,
 )
+from app.domain.provider_response import provider_result_url, response_too_large
 
 MAX_QUERY_CHARS = 300
 MAX_TEXT_CHARS = 300
@@ -195,7 +196,7 @@ class _BaseImageProvider:
             ) from error
 
         try:
-            if _response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
+            if response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
                 raise ValueError("provider response exceeded the accepted size limit")
             payload = response.json()
         except ValueError as error:
@@ -880,7 +881,7 @@ def _normalize_unsplash(raw: Any) -> dict[str, Any]:
     links = _dict(item.get("links"))
     user = _dict(item.get("user"))
     photographer = _normalize_text(user.get("name"), limit=MAX_TEXT_CHARS)
-    source_url = _normalize_url(links.get("html"))
+    source_url = provider_result_url(links.get("html"))
     user_links = _dict(user.get("links"))
     return _candidate(
         provider="unsplash",
@@ -889,17 +890,17 @@ def _normalize_unsplash(raw: Any) -> dict[str, Any]:
             item.get("alt_description") or item.get("description"),
             limit=MAX_TEXT_CHARS,
         ),
-        download_url=_normalize_url(urls.get("regular")),
-        thumbnail_url=_normalize_url(urls.get("thumb") or urls.get("small")),
+        download_url=provider_result_url(urls.get("regular")),
+        thumbnail_url=provider_result_url(urls.get("thumb") or urls.get("small")),
         source_url=source_url,
         photographer=photographer,
-        photographer_url=_normalize_url(user_links.get("html")),
+        photographer_url=provider_result_url(user_links.get("html")),
         attribution=_attribution(
             provider="Unsplash",
             photographer=photographer,
             source_url=source_url,
         ),
-        download_location=_normalize_url(links.get("download_location")),
+        download_location=provider_result_url(links.get("download_location")),
         width=_coerce_int(item.get("width"), default=0),
         height=_coerce_int(item.get("height"), default=0),
     )
@@ -908,13 +909,13 @@ def _normalize_unsplash(raw: Any) -> dict[str, Any]:
 def _normalize_pixabay(raw: Any) -> dict[str, Any]:
     item = _dict(raw)
     photographer = _normalize_text(item.get("user"), limit=MAX_TEXT_CHARS)
-    source_url = _normalize_url(item.get("pageURL"))
+    source_url = provider_result_url(item.get("pageURL"))
     return _candidate(
         provider="pixabay",
         candidate_id=str(item.get("id") or ""),
         description=_normalize_text(item.get("tags"), limit=MAX_TEXT_CHARS),
-        download_url=_normalize_url(item.get("largeImageURL") or item.get("webformatURL")),
-        thumbnail_url=_normalize_url(item.get("previewURL") or item.get("webformatURL")),
+        download_url=provider_result_url(item.get("largeImageURL") or item.get("webformatURL")),
+        thumbnail_url=provider_result_url(item.get("previewURL") or item.get("webformatURL")),
         source_url=source_url,
         photographer=photographer,
         photographer_url="",
@@ -933,16 +934,16 @@ def _normalize_pexels(raw: Any) -> dict[str, Any]:
     item = _dict(raw)
     src = _dict(item.get("src"))
     photographer = _normalize_text(item.get("photographer"), limit=MAX_TEXT_CHARS)
-    source_url = _normalize_url(item.get("url"))
+    source_url = provider_result_url(item.get("url"))
     return _candidate(
         provider="pexels",
         candidate_id=str(item.get("id") or ""),
         description=_normalize_text(item.get("alt"), limit=MAX_TEXT_CHARS),
-        download_url=_normalize_url(src.get("large") or src.get("original")),
-        thumbnail_url=_normalize_url(src.get("tiny") or src.get("medium")),
+        download_url=provider_result_url(src.get("large") or src.get("original")),
+        thumbnail_url=provider_result_url(src.get("tiny") or src.get("medium")),
         source_url=source_url,
         photographer=photographer,
-        photographer_url=_normalize_url(item.get("photographer_url")),
+        photographer_url=provider_result_url(item.get("photographer_url")),
         attribution=_attribution(
             provider="Pexels",
             photographer=photographer,
@@ -1582,7 +1583,7 @@ def _normalize_site_knowledge_context(value: Any) -> dict[str, Any]:
                 "post_id": _coerce_int(result.get("post_id"), default=0),
                 "source_type": _normalize_token(result.get("source_type"), limit=32),
                 "title": _normalize_text(result.get("title"), limit=160),
-                "url": _normalize_url(result.get("url")),
+                "url": provider_result_url(result.get("url")),
                 "score": round(max(0.0, min(1.0, _coerce_float(result.get("score")))), 4),
                 "match_context": _normalize_text(
                     result.get("match_context") or result.get("chunk_text"),
@@ -1761,7 +1762,7 @@ def _site_context_evidence_refs(site_context: dict[str, Any]) -> list[dict[str, 
                 "post_id": _coerce_int(result.get("post_id"), default=0),
                 "source_type": _normalize_token(result.get("source_type"), limit=32),
                 "title": title,
-                "url": _normalize_url(result.get("url")),
+                "url": provider_result_url(result.get("url")),
                 "score": round(max(0.0, min(1.0, _coerce_float(result.get("score")))), 4),
             }
         )
@@ -1874,13 +1875,6 @@ def _dedupe_texts(values: list[str], *, limit: int) -> list[str]:
     return out
 
 
-def _normalize_url(value: Any) -> str:
-    url = str(value or "").strip()
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return ""
-    return url
-
 
 def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
@@ -1944,7 +1938,7 @@ def _map_http_error(response: httpx.Response) -> str:
 
 
 def _extract_http_error_message(response: httpx.Response) -> str:
-    if _response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
+    if response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
         return f"Image source provider request failed with HTTP {response.status_code}"
     try:
         data = response.json()
@@ -1957,14 +1951,3 @@ def _extract_http_error_message(response: httpx.Response) -> str:
         if message:
             return _normalize_text(message, limit=200)
     return f"Image source provider request failed with HTTP {response.status_code}"
-
-
-def _response_too_large(response: httpx.Response, *, max_bytes: int) -> bool:
-    content_length = response.headers.get("content-length")
-    if content_length:
-        try:
-            if int(content_length) > max_bytes:
-                return True
-        except ValueError:
-            pass
-    return len(response.content) > max_bytes

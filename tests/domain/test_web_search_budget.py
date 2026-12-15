@@ -15,6 +15,7 @@ from app.domain.web_search.service import (
     WebSearchProviderError,
     WebSearchProviderUsage,
     WebSearchService,
+    _build_provider,
 )
 
 
@@ -163,3 +164,26 @@ def test_web_search_budget_reconciles_after_http_provider_call(
         counters = list(session.scalars(select(ProviderBudgetCounter)))
         assert len(counters) == 2
         assert all(round(float(counter.reserved_cost_usd), 6) == 0.001 for counter in counters)
+
+
+def test_managed_search_usage_keeps_provider_specific_prices_and_models() -> None:
+    settings = Settings(
+        _env_file=None,
+        web_search_tavily_cost_per_query=0.01,
+        web_search_anysearch_cost_per_query=0.02,
+        web_search_bocha_cost_per_query=0.03,
+        web_search_doubao_cost_per_query=0.04,
+        web_search_apify_cost_per_query=0.05,
+        web_search_zhihu_cost_per_query=0.06,
+    )
+    for name, model, price in (
+        ("tavily", "web-search", 0.01),
+        ("anysearch", "web-search", 0.02),
+        ("bocha", "web-search", 0.03),
+        ("doubao_search", "custom-web-search", 0.04),
+        ("apify", "web-search", 0.05),
+        ("zhihu", "zhihu-openapi-content", 0.06),
+    ):
+        usage = _build_provider(settings, name)._usage(0, error_code="provider.timeout")
+        assert (usage.provider_id, usage.model_id, usage.cost) == (name, model, price)
+        assert usage.error_code == "provider.timeout"

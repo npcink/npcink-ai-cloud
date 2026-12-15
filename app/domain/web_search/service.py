@@ -6,6 +6,7 @@ import re
 import secrets
 import threading
 import time
+from abc import ABC, abstractmethod
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import quote, urlsplit
@@ -19,6 +20,7 @@ from app.domain.agent_workflow_metadata import (
     get_workflow_metadata,
     metadata_projection_tokens,
 )
+from app.domain.provider_response import provider_result_url, response_too_large
 from app.domain.web_search.contracts import (
     ALLOWED_WEB_SEARCH_INTENTS,
     ATOMIC_OUTPUT_CONTRACTS,
@@ -309,13 +311,44 @@ class WebSearchService:
         )
 
 
-class TavilyWebSearchProvider:
-    provider_id = "tavily"
+class _BaseWebSearchProvider(ABC):
+    provider_id: str
     model_id = "web-search"
     instance_id = "cloud-managed"
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+
+    @abstractmethod
+    def _cost_per_query(self) -> float: ...
+
+    @abstractmethod
+    def search(
+        self,
+        *,
+        query: str,
+        options: dict[str, Any],
+        site_id: str,
+        run_id: str,
+    ) -> WebSearchExecutionResult: ...
+
+    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
+        return WebSearchProviderUsage(
+            provider_id=self.provider_id,
+            model_id=self.model_id,
+            instance_id=self.instance_id,
+            region=str(self.settings.deployment_region or "unspecified"),
+            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
+            cost=max(0.0, float(self._cost_per_query() or 0.0)),
+            error_code=error_code,
+        )
+
+
+class TavilyWebSearchProvider(_BaseWebSearchProvider):
+    provider_id = "tavily"
+
+    def _cost_per_query(self) -> float:
+        return self.settings.web_search_tavily_cost_per_query
 
     def search(
         self,
@@ -382,7 +415,7 @@ class TavilyWebSearchProvider:
                 last_error_message = "Tavily web search timed out"
             except httpx.HTTPStatusError as error:
                 last_error = error
-                last_error_code = _map_tavily_error(error.response)
+                last_error_code = _map_provider_http_error(error.response)
                 last_error_message = _extract_http_error_message(
                     error.response,
                     provider_id=self.provider_id,
@@ -446,25 +479,12 @@ class TavilyWebSearchProvider:
                 result_json["provider_key_pool"]["selected_key_label"] = str(selection["label"])
         return WebSearchExecutionResult(result_json=result_json, usage=usage)
 
-    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
-        return WebSearchProviderUsage(
-            provider_id=self.provider_id,
-            model_id=self.model_id,
-            instance_id=self.instance_id,
-            region=str(self.settings.deployment_region or "unspecified"),
-            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self.settings.web_search_tavily_cost_per_query or 0.0)),
-            error_code=error_code,
-        )
 
-
-class AnySearchWebSearchProvider:
+class AnySearchWebSearchProvider(_BaseWebSearchProvider):
     provider_id = "anysearch"
-    model_id = "web-search"
-    instance_id = "cloud-managed"
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def _cost_per_query(self) -> float:
+        return self.settings.web_search_anysearch_cost_per_query
 
     def search(
         self,
@@ -587,25 +607,12 @@ class AnySearchWebSearchProvider:
         )
         return WebSearchExecutionResult(result_json=result_json, usage=usage)
 
-    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
-        return WebSearchProviderUsage(
-            provider_id=self.provider_id,
-            model_id=self.model_id,
-            instance_id=self.instance_id,
-            region=str(self.settings.deployment_region or "unspecified"),
-            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self.settings.web_search_anysearch_cost_per_query or 0.0)),
-            error_code=error_code,
-        )
 
-
-class BochaWebSearchProvider:
+class BochaWebSearchProvider(_BaseWebSearchProvider):
     provider_id = "bocha"
-    model_id = "web-search"
-    instance_id = "cloud-managed"
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def _cost_per_query(self) -> float:
+        return self.settings.web_search_bocha_cost_per_query
 
     def search(
         self,
@@ -696,25 +703,13 @@ class BochaWebSearchProvider:
             usage=usage,
         )
 
-    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
-        return WebSearchProviderUsage(
-            provider_id=self.provider_id,
-            model_id=self.model_id,
-            instance_id=self.instance_id,
-            region=str(self.settings.deployment_region or "unspecified"),
-            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self.settings.web_search_bocha_cost_per_query or 0.0)),
-            error_code=error_code,
-        )
 
-
-class DoubaoSearchWebSearchProvider:
+class DoubaoSearchWebSearchProvider(_BaseWebSearchProvider):
     provider_id = "doubao_search"
     model_id = "custom-web-search"
-    instance_id = "cloud-managed"
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def _cost_per_query(self) -> float:
+        return self.settings.web_search_doubao_cost_per_query
 
     def search(
         self,
@@ -855,25 +850,12 @@ class DoubaoSearchWebSearchProvider:
             usage=usage,
         )
 
-    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
-        return WebSearchProviderUsage(
-            provider_id=self.provider_id,
-            model_id=self.model_id,
-            instance_id=self.instance_id,
-            region=str(self.settings.deployment_region or "unspecified"),
-            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self.settings.web_search_doubao_cost_per_query or 0.0)),
-            error_code=error_code,
-        )
 
-
-class ApifyWebSearchProvider:
+class ApifyWebSearchProvider(_BaseWebSearchProvider):
     provider_id = "apify"
-    model_id = "web-search"
-    instance_id = "cloud-managed"
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def _cost_per_query(self) -> float:
+        return self.settings.web_search_apify_cost_per_query
 
     def search(
         self,
@@ -971,25 +953,13 @@ class ApifyWebSearchProvider:
             usage=usage,
         )
 
-    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
-        return WebSearchProviderUsage(
-            provider_id=self.provider_id,
-            model_id=self.model_id,
-            instance_id=self.instance_id,
-            region=str(self.settings.deployment_region or "unspecified"),
-            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self.settings.web_search_apify_cost_per_query or 0.0)),
-            error_code=error_code,
-        )
 
-
-class ZhihuWebSearchProvider:
+class ZhihuWebSearchProvider(_BaseWebSearchProvider):
     provider_id = "zhihu"
     model_id = "zhihu-openapi-content"
-    instance_id = "cloud-managed"
 
-    def __init__(self, settings: Settings) -> None:
-        self.settings = settings
+    def _cost_per_query(self) -> float:
+        return self.settings.web_search_zhihu_cost_per_query
 
     def search(
         self,
@@ -1368,17 +1338,6 @@ class ZhihuWebSearchProvider:
             )
         return f"{base_url}{normalized_path}"
 
-    def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
-        return WebSearchProviderUsage(
-            provider_id=self.provider_id,
-            model_id=self.model_id,
-            instance_id=self.instance_id,
-            region=str(self.settings.deployment_region or "unspecified"),
-            latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self.settings.web_search_zhihu_cost_per_query or 0.0)),
-            error_code=error_code,
-        )
-
 
 def _flatten_apify_search_results(
     raw_results: list[Any],
@@ -1518,29 +1477,17 @@ def _tavily_key_token_unlocked(value: str) -> str:
     return token
 
 
-def _build_provider(
-    settings: Settings,
-    provider_id: str,
-) -> (
-    TavilyWebSearchProvider
-    | BochaWebSearchProvider
-    | DoubaoSearchWebSearchProvider
-    | ApifyWebSearchProvider
-    | ZhihuWebSearchProvider
-    | AnySearchWebSearchProvider
-):
-    if provider_id == "tavily":
-        return TavilyWebSearchProvider(settings)
-    if provider_id == "bocha":
-        return BochaWebSearchProvider(settings)
-    if provider_id == "doubao_search":
-        return DoubaoSearchWebSearchProvider(settings)
-    if provider_id == "apify":
-        return ApifyWebSearchProvider(settings)
-    if provider_id == "zhihu":
-        return ZhihuWebSearchProvider(settings)
-    if provider_id == "anysearch":
-        return AnySearchWebSearchProvider(settings)
+def _build_provider(settings: Settings, provider_id: str) -> _BaseWebSearchProvider:
+    for adapter in (
+        TavilyWebSearchProvider,
+        BochaWebSearchProvider,
+        DoubaoSearchWebSearchProvider,
+        ApifyWebSearchProvider,
+        ZhihuWebSearchProvider,
+        AnySearchWebSearchProvider,
+    ):
+        if provider_id == adapter.provider_id:
+            return adapter(settings)
     raise WebSearchProviderError(
         "web_search.provider_not_supported",
         "Cloud-managed web search provider is not supported",
@@ -2042,7 +1989,7 @@ def _enhance_with_jina_reader(
         for item in result.result_json.get("results", [])[:max_pages]:
             if not isinstance(item, dict):
                 continue
-            url = _normalize_url(item.get("url"))
+            url = provider_result_url(item.get("url"))
             if not url:
                 continue
             try:
@@ -2088,7 +2035,7 @@ def _json_payload(
     provider_id: str,
     usage: WebSearchProviderUsage,
 ) -> Any:
-    if _response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
+    if response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
         usage.error_code = "provider.response_too_large"
         raise WebSearchProviderError(
             "provider.response_too_large",
@@ -2107,20 +2054,10 @@ def _json_payload(
 
 
 def _response_text(response: httpx.Response, *, max_bytes: int) -> str:
-    if _response_too_large(response, max_bytes=max_bytes):
+    if response_too_large(response, max_bytes=max_bytes):
         raise httpx.HTTPError("provider response exceeded the accepted size limit")
     return response.text
 
-
-def _response_too_large(response: httpx.Response, *, max_bytes: int) -> bool:
-    content_length = response.headers.get("content-length")
-    if content_length:
-        try:
-            if int(content_length) > max_bytes:
-                return True
-        except ValueError:
-            pass
-    return len(response.content) > max_bytes
 
 
 def _normalize_results(
@@ -2137,7 +2074,7 @@ def _normalize_results(
         if not isinstance(raw, dict):
             continue
         title = _normalize_text(_first_value(raw, title_keys), limit=MAX_RESULT_TITLE_CHARS)
-        url = _normalize_url(_first_value(raw, url_keys))
+        url = provider_result_url(_first_value(raw, url_keys))
         snippet = _normalize_text(
             _first_value(raw, snippet_keys),
             limit=MAX_RESULT_SNIPPET_CHARS,
@@ -2309,7 +2246,7 @@ def _zhihu_direct_answer_sources(value: Any) -> list[dict[str, Any]]:
             item.get("Title") or item.get("title") or item.get("Name") or item.get("name"),
             limit=MAX_RESULT_TITLE_CHARS,
         )
-        url = _normalize_url(item.get("Url") or item.get("url") or item.get("Link") or "")
+        url = provider_result_url(item.get("Url") or item.get("url") or item.get("Link") or "")
         snippet = _normalize_text(
             item.get("ContentText")
             or item.get("Summary")
@@ -2379,7 +2316,7 @@ def _normalize_zhihu_results(
     seen: set[str] = set()
     for raw in raw_results:
         title = _normalize_text(raw.get("Title") or raw.get("title"), limit=MAX_RESULT_TITLE_CHARS)
-        url = _normalize_url(raw.get("Url") or raw.get("url"))
+        url = provider_result_url(raw.get("Url") or raw.get("url"))
         snippet = _normalize_text(
             raw.get("ContentText") or raw.get("Summary") or raw.get("summary"),
             limit=MAX_RESULT_SNIPPET_CHARS,
@@ -2412,7 +2349,7 @@ def _normalize_zhihu_results(
                 "vote_up_count": max(0, _coerce_int(raw.get("VoteUpCount"))),
                 "authority_level": _normalize_token(raw.get("AuthorityLevel") or "", limit=16),
                 "edit_time": max(0, _coerce_int(raw.get("EditTime"))),
-                "thumbnail_url": _normalize_url(raw.get("ThumbnailUrl") or ""),
+                "thumbnail_url": provider_result_url(raw.get("ThumbnailUrl") or ""),
                 "suggested_use": _suggested_use(intent),
                 "write_posture": "suggestion_only",
                 "direct_wordpress_write": False,
@@ -2602,7 +2539,7 @@ def _topic_candidates_from_results(
         title = _normalize_text(item.get("title"), limit=MAX_RESULT_TITLE_CHARS)
         if not title:
             continue
-        url = _normalize_url(item.get("url"))
+        url = provider_result_url(item.get("url"))
         source = str(item.get("source") or provider_id)
         candidates.append(
             {
@@ -2632,7 +2569,7 @@ def _topic_candidates_from_results(
 def _source_card(item: dict[str, Any], *, provider_id: str) -> dict[str, Any]:
     card = {
         "title": _normalize_text(item.get("title"), limit=MAX_RESULT_TITLE_CHARS),
-        "url": _normalize_url(item.get("url")),
+        "url": provider_result_url(item.get("url")),
         "snippet": _normalize_text(item.get("snippet"), limit=MAX_RESULT_SNIPPET_CHARS),
         "source": str(item.get("source") or provider_id),
         "suggested_use": str(item.get("suggested_use") or ""),
@@ -2914,13 +2851,6 @@ def _first_value(raw: dict[str, Any], keys: tuple[str, ...]) -> Any:
     return ""
 
 
-def _normalize_url(value: Any) -> str:
-    url = str(value or "").strip()
-    parsed = urlsplit(url)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return ""
-    return url
-
 
 def _coerce_score(value: Any) -> float:
     return max(0.0, min(1.0, _coerce_float(value, default=1.0)))
@@ -2944,30 +2874,22 @@ def _hash_query(query: str) -> str:
     return hashlib.sha256(query.encode("utf-8")).hexdigest()
 
 
-def _map_tavily_error(response: httpx.Response) -> str:
-    return _map_provider_http_error(response)
-
-
 def _map_anysearch_error(response: httpx.Response) -> str:
-    if response.status_code in {401, 403}:
-        return "provider.auth_invalid"
     if response.status_code == 402:
         return "provider.quota_exhausted"
-    if response.status_code == 429:
-        return "provider.rate_limited"
-    if response.status_code >= 500:
-        return "provider.unavailable"
-    return "web_search.anysearch_http_error"
+    return _map_provider_http_error(response, default="web_search.anysearch_http_error")
 
 
-def _map_provider_http_error(response: httpx.Response) -> str:
+def _map_provider_http_error(
+    response: httpx.Response, *, default: str = "web_search.tavily_http_error",
+) -> str:
     if response.status_code in {401, 403}:
         return "provider.auth_invalid"
     if response.status_code == 429:
         return "provider.rate_limited"
     if response.status_code >= 500:
         return "provider.unavailable"
-    return "web_search.tavily_http_error"
+    return default
 
 
 def _extract_http_error_message(
@@ -2976,7 +2898,7 @@ def _extract_http_error_message(
     provider_id: str = "web search provider",
 ) -> str:
     provider_label = provider_id.replace("_", " ").title()
-    if _response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
+    if response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
         return f"{provider_label} web search failed with HTTP {response.status_code}"
     try:
         payload = response.json()
