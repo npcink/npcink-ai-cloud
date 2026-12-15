@@ -2612,6 +2612,42 @@ def _validate_portal_account_site_filter(
     return normalized_site_id
 
 
+def _resolve_portal_account_audit_scope(
+    request: Request,
+    *,
+    principal_id: str,
+    selected_site_id: str,
+    requested_site_id: str,
+) -> tuple[str, list[str], str] | JSONResponse:
+    account_access = _resolve_portal_account_access_without_site(
+        request,
+        principal_id=principal_id,
+        selected_site_id=selected_site_id,
+        required_action=USER_ALLOWED_ACTION_VIEW_AUDIT,
+    )
+    if isinstance(account_access, JSONResponse):
+        return account_access
+    account_id = str(account_access.get("account_id") or "")
+    site_ids = _portal_account_site_ids(
+        request,
+        principal_id=principal_id,
+        account_id=account_id,
+    )
+    if isinstance(site_ids, JSONResponse):
+        return site_ids
+    resolved_site_id = _validate_portal_account_site_filter(
+        request,
+        principal_id=principal_id,
+        account_id=account_id,
+        site_id=requested_site_id,
+        required_action=USER_ALLOWED_ACTION_VIEW_AUDIT,
+    )
+    if isinstance(resolved_site_id, JSONResponse):
+        return resolved_site_id
+    scoped_site_ids = [resolved_site_id] if resolved_site_id else site_ids
+    return account_id, scoped_site_ids, resolved_site_id
+
+
 def _resolve_portal_selected_account_site_scope(
     request: Request,
     *,
@@ -5939,32 +5975,15 @@ async def get_portal_account_audit_summary(
     )
     if isinstance(auth, JSONResponse):
         return auth
-    account_access = _resolve_portal_account_access_without_site(
+    audit_scope = _resolve_portal_account_audit_scope(
         request,
         principal_id=auth.principal_id,
         selected_site_id=auth.site_id,
-        required_action=USER_ALLOWED_ACTION_VIEW_AUDIT,
+        requested_site_id=site_id,
     )
-    if isinstance(account_access, JSONResponse):
-        return account_access
-    account_id = str(account_access.get("account_id") or "")
-    site_ids = _portal_account_site_ids(
-        request,
-        principal_id=auth.principal_id,
-        account_id=account_id,
-    )
-    if isinstance(site_ids, JSONResponse):
-        return site_ids
-    resolved_site_id = _validate_portal_account_site_filter(
-        request,
-        principal_id=auth.principal_id,
-        account_id=account_id,
-        site_id=site_id,
-        required_action=USER_ALLOWED_ACTION_VIEW_AUDIT,
-    )
-    if isinstance(resolved_site_id, JSONResponse):
-        return resolved_site_id
-    scoped_site_ids = [resolved_site_id] if resolved_site_id else site_ids
+    if isinstance(audit_scope, JSONResponse):
+        return audit_scope
+    account_id, scoped_site_ids, resolved_site_id = audit_scope
     try:
         summary = await run_in_threadpool(
             _get_commercial_service(request).get_portal_recent_activity,
@@ -5996,32 +6015,15 @@ async def list_portal_account_audit_events(
     )
     if isinstance(auth, JSONResponse):
         return auth
-    account_access = _resolve_portal_account_access_without_site(
+    audit_scope = _resolve_portal_account_audit_scope(
         request,
         principal_id=auth.principal_id,
         selected_site_id=auth.site_id,
-        required_action=USER_ALLOWED_ACTION_VIEW_AUDIT,
+        requested_site_id=site_id,
     )
-    if isinstance(account_access, JSONResponse):
-        return account_access
-    account_id = str(account_access.get("account_id") or "")
-    site_ids = _portal_account_site_ids(
-        request,
-        principal_id=auth.principal_id,
-        account_id=account_id,
-    )
-    if isinstance(site_ids, JSONResponse):
-        return site_ids
-    resolved_site_id = _validate_portal_account_site_filter(
-        request,
-        principal_id=auth.principal_id,
-        account_id=account_id,
-        site_id=site_id,
-        required_action=USER_ALLOWED_ACTION_VIEW_AUDIT,
-    )
-    if isinstance(resolved_site_id, JSONResponse):
-        return resolved_site_id
-    scoped_site_ids = [resolved_site_id] if resolved_site_id else site_ids
+    if isinstance(audit_scope, JSONResponse):
+        return audit_scope
+    account_id, scoped_site_ids, resolved_site_id = audit_scope
     try:
         events = await run_in_threadpool(
             _get_commercial_service(request).get_portal_recent_activity,
