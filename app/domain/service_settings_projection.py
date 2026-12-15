@@ -232,7 +232,10 @@ def serialize_provider_account_spend_budget(
     serialized["config"] = {
         "warning_ratio": min(
             1.0,
-            max(0.01, _bounded_float(raw_config.get("warning_ratio"), default=DEFAULT_WARNING_RATIO)),
+            max(
+                0.01,
+                _bounded_float(raw_config.get("warning_ratio"), default=DEFAULT_WARNING_RATIO),
+            ),
         ),
         "conservative_unpriced_cost_usd": _bounded_float(
             raw_config.get("conservative_unpriced_cost_usd"),

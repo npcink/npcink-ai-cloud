@@ -68,7 +68,8 @@ def media_recognition_config(value: object) -> dict[str, Any]:
     return {
         "window_start": _normalize_clock(config.get("window_start"))
         or DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-        "window_end": _normalize_clock(config.get("window_end")) or DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
+        "window_end": _normalize_clock(config.get("window_end"))
+        or DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
         "daily_limit": _positive_int(
             config.get("daily_limit"), default=DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
         ),

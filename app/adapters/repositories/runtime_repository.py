@@ -164,7 +164,10 @@ class RuntimeRepository:
         return (
             (RunRecord.status == "queued")
             & (RunRecord.execution_kind != BATCH_KIND)
-            & (RunRecord.worker_eligible_at.is_(None) | (RunRecord.worker_eligible_at <= datetime.now(UTC)))
+            & (
+                RunRecord.worker_eligible_at.is_(None)
+                | (RunRecord.worker_eligible_at <= datetime.now(UTC))
+            )
         )
 
     def claim_run_if_queued(self, run_id: str) -> RunRecord | None:

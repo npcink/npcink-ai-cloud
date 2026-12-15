@@ -197,7 +197,9 @@ async def get_run_result(
 
     try:
         result = await run_in_threadpool(service.get_run_result, run_id, site_id=auth.site_id)
-    except (RuntimeRunNotFoundError, RuntimeResultNotReadyError, RuntimeResultExpiredError) as error:
+    except (
+        RuntimeRunNotFoundError, RuntimeResultNotReadyError, RuntimeResultExpiredError,
+    ) as error:
         return _run_error_response(error, run_id=run_id)
 
     return build_envelope(

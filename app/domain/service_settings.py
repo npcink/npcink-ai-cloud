@@ -318,7 +318,9 @@ class ServiceSettingsAdminService:
             )
         try:
             conservative_cost = float(
-                payload.get("conservative_unpriced_cost_usd", DEFAULT_CONSERVATIVE_UNPRICED_COST_USD)
+                payload.get(
+                    "conservative_unpriced_cost_usd", DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
+                )
             )
         except (TypeError, ValueError) as error:
             raise ServiceSettingsAdminError(
@@ -393,7 +395,9 @@ class ServiceSettingsAdminService:
                 "warning_ratio": round(warning_ratio, 6),
                 "conservative_unpriced_cost_usd": round(conservative_cost, 6),
                 "require_provider_configuration": bool(
-                    payload.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
+                    payload.get(
+                        "require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+                    )
                 ),
                 "providers": providers,
             },

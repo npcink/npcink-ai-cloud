@@ -429,7 +429,9 @@ class SiteKnowledgeObservabilityService:
             "search_queries_total": search_queries_total,
             "search_succeeded_total": int(search_row[1] or 0),
             "search_failed_total": search_failed_total,
-            "search_success_rate": run_metrics.success_rate(search_queries_total, search_failed_total),
+            "search_success_rate": run_metrics.success_rate(
+                search_queries_total, search_failed_total,
+            ),
             "no_hit_total": no_hit_total,
             "no_hit_rate": round(no_hit_total / max(1, search_queries_total), 4)
             if search_queries_total
@@ -484,7 +486,8 @@ class SiteKnowledgeObservabilityService:
             item["index_jobs_total"] += 1
             item["index_failed_total"] += int(metric.status == "failed")
             item["last_index_job_finished_at"] = max(
-                str(item["last_index_job_finished_at"]), run_metrics.format_datetime(metric.finished_at)
+                str(item["last_index_job_finished_at"]),
+                run_metrics.format_datetime(metric.finished_at),
             )
         for search in search_metrics:
             sites[search.site_id]["search_failed_total"] += int(search.status == "failed")
@@ -536,7 +539,9 @@ class SiteKnowledgeObservabilityService:
             "last_search_finished_at": run_metrics.format_datetime(row[5]),
             "document_count": int(snapshot.document_count or 0) if snapshot else 0,
             "chunk_count": int(snapshot.chunk_count or 0) if snapshot else 0,
-            "last_indexed_at": run_metrics.format_datetime(snapshot.last_indexed_at) if snapshot else "",
+            "last_indexed_at": (
+                run_metrics.format_datetime(snapshot.last_indexed_at) if snapshot else ""
+            ),
             "captured_at": run_metrics.format_datetime(snapshot.captured_at) if snapshot else "",
         }
 

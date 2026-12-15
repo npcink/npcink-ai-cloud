@@ -55,7 +55,9 @@ class ProviderBudgetService:
         config = row.config_json if isinstance(row.config_json, dict) else {}
         policy = self._resolve_policy(session, config, provider_id)
         if policy is None:
-            if bool(config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)):
+            if bool(
+                config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
+            ):
                 raise ProviderExecutionError(
                     "provider.budget_configuration_missing",
                     f"provider spend budget is not configured for {provider_id}",
@@ -276,7 +278,9 @@ class ProviderBudgetService:
             policy = self._resolve_policy(session, config, provider_id)
             if policy is None:
                 requires_config = bool(
-                    config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
+                    config.get(
+                        "require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+                    )
                 )
                 if provider_id in active_ids and requires_config:
                     missing_ids.append(provider_id)
