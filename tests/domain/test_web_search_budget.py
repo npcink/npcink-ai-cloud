@@ -23,8 +23,9 @@ class FakeSearchProvider:
     model_id = "web-search"
     instance_id = "cloud-managed"
 
-    def __init__(self) -> None:
+    def __init__(self, *, cost: float = 0.001) -> None:
         self.calls = 0
+        self.cost = cost
 
     def search(self, **_: object) -> WebSearchExecutionResult:
         self.calls += 1
@@ -40,7 +41,7 @@ class FakeSearchProvider:
                 instance_id=self.instance_id,
                 region="test",
                 latency_ms=1,
-                cost=0.001,
+                cost=self.cost,
             ),
         )
 
@@ -66,21 +67,24 @@ def _run() -> RunRecord:
     )
 
 
-def _service_setting(*, daily_usd: float) -> ServiceSetting:
+def _service_setting(*, daily_usd: float, conservative_cost: float | None = None) -> ServiceSetting:
+    config: dict[str, object] = {
+        "providers": {
+            "tavily": {
+                "account_class": "paid",
+                "daily_usd": daily_usd,
+                "monthly_usd": daily_usd,
+            }
+        }
+    }
+    if conservative_cost is not None:
+        config["conservative_unpriced_cost_usd"] = conservative_cost
     return ServiceSetting(
         setting_id="provider_account_spend_budget",
         setting_kind="runtime",
         enabled=True,
         status="ready",
-        config_json={
-            "providers": {
-                "tavily": {
-                    "account_class": "paid",
-                    "daily_usd": daily_usd,
-                    "monthly_usd": daily_usd,
-                }
-            }
-        },
+        config_json=config,
     )
 
 
@@ -164,6 +168,63 @@ def test_web_search_budget_reconciles_after_http_provider_call(
         counters = list(session.scalars(select(ProviderBudgetCounter)))
         assert len(counters) == 2
         assert all(round(float(counter.reserved_cost), 6) == 0.001 for counter in counters)
+
+
+def test_web_search_budget_uses_distinct_run_ids_at_same_second_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url = f"sqlite+pysqlite:///{tmp_path / 'web-search-budget-distinct-runs.sqlite3'}"
+    init_schema(database_url)
+    provider = FakeSearchProvider(cost=0.01)
+    monkeypatch.setattr(
+        "app.domain.web_search.service._build_provider",
+        lambda settings, provider_id: provider,
+    )
+    with get_session(database_url) as session:
+        session.add(_service_setting(daily_usd=0.015, conservative_cost=0.01))
+        session.commit()
+
+    settings = Settings(
+        _env_file=None,
+        database_url=database_url,
+        web_search_provider="tavily",
+        web_search_tavily_api_key="test-key",
+    )
+    with get_session(database_url) as session:
+        service = WebSearchService(settings)
+        first = service.execute(
+            site_id="site-web-search-budget",
+            ability_name=WEB_SEARCH_ABILITY,
+            contract_version=WEB_SEARCH_CONTRACT,
+            input_payload=_input(),
+            run_id="run-web-search-budget-first",
+            budget_guard=ProviderBudgetService(),
+            budget_session=session,
+            budget_run=_run(),
+        )
+        assert first.usage.budget_claim_ids
+        with pytest.raises(WebSearchProviderError, match="budget") as error:
+            service.execute(
+                site_id="site-web-search-budget",
+                ability_name=WEB_SEARCH_ABILITY,
+                contract_version=WEB_SEARCH_CONTRACT,
+                input_payload=_input(),
+                run_id="run-web-search-budget-second",
+                budget_guard=ProviderBudgetService(),
+                budget_session=session,
+                budget_run=RunRecord(
+                    run_id="run-web-search-budget-second",
+                    site_id="site-web-search-budget",
+                    account_id="account-web-search-budget",
+                    ability_name=WEB_SEARCH_ABILITY,
+                    profile_id="web-search.managed",
+                    execution_kind="web_search",
+                    policy_json={},
+                ),
+            )
+        assert error.value.error_code == "provider.budget_exceeded"
+        assert provider.calls == 1
 
 
 def test_managed_search_usage_keeps_provider_specific_prices_and_models() -> None:

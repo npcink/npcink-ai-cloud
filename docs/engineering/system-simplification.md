@@ -338,3 +338,7 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-06a3 Admin 单模型试跑去掉旧 USD 估价（2026-12-16，仅本机）
 
 [供应商 §48／CNY-06a3](provider-simplification.md#cny-06a3admin-单模型试跑删除独立-usd-估价2026-12-16仅本机) 已删除单模型试跑的 `model_test_cost`、reference/catalog/provider-reported USD 估价和 `cost.amount_usd`／`basis` 回包；前端不再显示费用、费率依据或旧 USD，保留真实收费提醒、型号、结果、Token、推理／截断、延迟、试跑 ID、失败和权限。未切换期若当前实际 provider 身份存在原生、混币、损坏或不完整 CNY 报价／预算证据，统一 409，不构造 adapter、不出站、不创建 claim；无关 provider 的证据不误拦纯 USD 旧试跑。当前仅本机 28 项试跑回归和相关后端 166 项通过，主会话另有 1056／1440 中英文 8 项隔离 PC 复验；不代表 M4、生产或真实请求。真实 CNY 接纳、派发身份／单次出站／usage、统一预算接入和活跃 USD／FX 退出留后续批次，未开放任何真实写入或派发。
+
+### CNY-06b1 WebSearch 连接试跑预算身份（2026-12-16，仅本机）
+
+[供应商 §48／CNY-06b1](provider-simplification.md#cny-06b1websearch-连接试跑使用独立预算尝试-id2026-12-16仅本机隔离) 已将 Admin WebSearch 连接试跑从秒级 `run_id` 改为每次 `uuid4` 独立尝试；预算和实际请求复用同一 ID，保留授权与同键重放。固定同秒隔离测试覆盖两次独立成功、第三次预算拒绝；`0.015` 日／月上限与每次 `0.01` 的 WebSearch 预算回归确认第二次不出站。WordPress 取证和 SiteKnowledge 多段向量预算尚未接线，未改真实派发、生产或共享额度。

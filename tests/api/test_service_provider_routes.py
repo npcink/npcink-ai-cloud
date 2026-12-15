@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC
+from datetime import datetime as DateTime
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +25,7 @@ from app.core.models import (
     ModelReferenceSource,
     ProviderConnection,
     ServiceAuditEvent,
+    ServiceSetting,
     Site,
 )
 from app.core.secrets import (
@@ -36,6 +39,7 @@ from app.domain.hosted_model_defaults import (
     VISION_AI_PROFILE_ID,
 )
 from app.domain.model_references import MODELS_DEV_API_URL
+from app.domain.provider_connections import service as provider_connection_service
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.web_search.service import (
     TavilyWebSearchProvider,
@@ -1856,6 +1860,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         assert options["provider"] == "tavily"
         assert site_id == "admin_provider_connection_test"
         assert run_id.startswith("provider-connection-test-search_tavily_probe-")
+        run_ids.append(run_id)
         return WebSearchExecutionResult(
             result_json={
                 "artifact_type": "web_search_results",
@@ -1877,10 +1882,36 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
                 instance_id="cloud-managed",
                 region="unspecified",
                 latency_ms=17,
+                cost=0.01,
             ),
         )
 
+    run_ids: list[str] = []
     monkeypatch.setattr(TavilyWebSearchProvider, "search", fake_search)
+    class FixedDateTime(DateTime):
+        @classmethod
+        def now(cls, tz: Any = None) -> DateTime:
+            return DateTime(2026, 12, 16, 12, 0, 0, tzinfo=tz or UTC)
+
+    monkeypatch.setattr(provider_connection_service, "datetime", FixedDateTime)
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget",
+            setting_kind="runtime",
+            enabled=True,
+            status="ready",
+            config_json={
+                "conservative_unpriced_cost_usd": 0.01,
+                "providers": {
+                    "tavily": {
+                        "account_class": "paid",
+                        "daily_usd": 0.025,
+                        "monthly_usd": 0.025,
+                    },
+                },
+            },
+        ))
+        session.commit()
 
     response = client.post(
         "/internal/service/admin/provider-connections/search_tavily_probe/test",
@@ -1908,6 +1939,27 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         assert row.status == "ready"
         assert row.last_tested_at is not None
         assert row.last_error_code in {None, ""}
+    second = client.post(
+        "/internal/service/admin/provider-connections/search_tavily_probe/test",
+        headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-2"),
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["ok"] is True
+    third = client.post(
+        "/internal/service/admin/provider-connections/search_tavily_probe/test",
+        headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-3"),
+    )
+    assert third.status_code == 200, third.text
+    assert third.json()["data"]["ok"] is False
+    assert third.json()["data"]["error_code"] == "provider.budget_exceeded"
+    assert len(run_ids) == 2
+    assert len(set(run_ids)) == 2
+    with get_session(database_url) as session:
+        row = session.get(ProviderConnection, "search_tavily_probe")
+        assert row is not None
+        assert row.status == "budget_exceeded"
+        assert row.last_tested_at is not None
+        assert row.last_error_code == "provider.budget_exceeded"
 
 
 def test_admin_provider_connection_test_runs_jina_reader_probe_as_secretless_enhancement(

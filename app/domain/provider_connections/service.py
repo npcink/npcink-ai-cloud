@@ -110,6 +110,7 @@ _SECRET_CONFIG_KEY_PARTS = (
     "apikey",
 )
 _PUBLIC_PROVIDER_TEST_ERROR_CODES = {
+    "provider.budget_exceeded": "provider.budget_exceeded",
     "provider.auth_invalid": "provider.auth_invalid",
     "provider.error": "provider.error",
     "provider.invalid_response": "provider.invalid_response",
@@ -1277,7 +1278,7 @@ class ProviderConnectionAdminService:
         try:
             with get_session(self.database_url) as session:
                 test_run = RunRecord(
-                    run_id=f"provider-connection-test-{row.connection_id}-{int(now.timestamp())}",
+                    run_id=f"provider-connection-test-{row.connection_id}-{uuid4().hex}",
                     site_id="admin_provider_connection_test",
                     ability_name=WEB_SEARCH_ABILITY,
                     profile_id="admin.web_search_probe",

@@ -741,3 +741,11 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **未切换期的保护：** 试跑前复用现有原生证据判定：当前目录 `text_price_cny`、当前实际 provider 身份下连接 config／metadata 的报价标记、当前 provider 的预算标记，以及旧预算解析会实际读取的连接。发现原生、混币、损坏或不完整 CNY 报价／预算时明确返回 `409 model_test.native_pricing_unavailable`，不构造 provider adapter、不发请求、不创建预算 claim／counter，也不把证据降级为旧 USD。无关 provider 的 CNY 证据不阻止当前纯 USD 旧试跑；连接 `connection_id` 旧回退路径、disabled 连接及 `providers` 损坏外壳仍按实际旧读取路径保护，非 dict 的 `spend_budget` 不视为缺失。
 - **验证与边界：** `tests/api/test_admin_model_tests.py` 28 项通过（1 条既有 Starlette 弃用告警），相关后端窄回归共 166 项通过；覆盖目录／连接报价、当前 provider 与同 provider 连接、旧 connection-id 解析、混币／坏值／无关 provider、`providers=None`、CNY 根字段为 `None`、非 dict 预算容器及保护后的零请求／零 claim。主会话另提供隔离 Chromium 1056／1440 中英文 8 项对照，旧费用回包和新无 `cost` 回包均通过；这些是本机与独立复验，不代表 M4、人工验收、生产或真实供应商请求。
 - **退出条件与回退：** 本批不新增 CNY 试跑估价器，不开放 CNY 保存、报价接纳、目录发布或真实派发，不改历史账、预算额度、套餐／积分、推理和外仓。旧历史审计／响应中的 USD 事实不重写，但新试跑响应不再展示旧 USD。回退本提交会恢复未保护的旧估价／试跑旁路，故在后续共用派发身份、实际出站上限、usage 与统一预算结算接通前，不得回退或开放真实入口；待 07 回归后再删除剩余活跃 USD／FX 兼容。
+
+#### CNY-06b1：WebSearch 连接试跑使用独立预算尝试 ID（2026-12-16，仅本机隔离）
+
+- **反例：** Admin WebSearch 连接试跑原先用 `provider-connection-test-{connection}-{int(now.timestamp())}` 作为 `RunRecord.run_id`。同一秒内不同授权键会共用预算 replay key；实际预算 claim 因而可能把不同试跑误当成同一次。
+- **收口：** 每次已授权 WebSearch 连接试跑都生成 `uuid4` 后缀，预算 `RunRecord` 和实际 WebSearch 请求复用这一个 ID；保留既有前缀、授权、防重放、关闭预算和 provider 失败语义。预算超限错误继续明确为 `provider.budget_exceeded`，不新建预算器或改旧账。
+- **验证：** 固定同一 UTC 秒的 Admin 隔离测试中，两次成功试跑各生成独立 ID，第三次在日／月上限拒绝且不出站；另以每次 `0.01`、日／月 `0.015` 的隔离 WebSearch 预算确认第二次被拦截、provider 仅调用一次。`tests/api/test_service_provider_routes.py` 定向用例和 `tests/domain/test_web_search_budget.py` 共 5 项通过（1 条既有 Starlette 弃用告警）。未调用真实供应商，未改真实额度或共享环境。
+- **边界：** 本批只修 Admin WebSearch 试跑身份；WordPress `site_answer` 取证预算接线和 SiteKnowledge 同 run 多段向量尝试另批处理。回退本提交会恢复秒级 ID 并重新打开同秒重用风险，不应在后续共用派发前回退。
+- **验证限制：** 私有 PostgreSQL 默认池的并发 `test_connection` 夹具曾在外层读取和 WebSearch probe 前会合，约 20 秒后得到 3 个 `network_error`、0 出站；释放外层事务后的隔离预算对照 5/5 通过。该现象记录为嵌套会话争用的测试环境限制，不作线上结论，本批不调池容量。
