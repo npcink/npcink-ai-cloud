@@ -117,3 +117,11 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - **仍有消费者**：三个档位都经[模型目录](../../app/domain/catalog/service.py)输出 `recommended_sets`，并可按 `recommended_for` 筛选。`text.balanced` 还是 Cloud Addon `includes/class-cloud-runtime-request-guards.php` 的缺省值、[图片提示词规划](../../app/domain/runtime/service.py)在 `text.free-gpt55` 之后的备用，以及 `app/ops` 两个联调脚本、`scripts/local-alpha-smoke.sh`、`deploy/remote-smoke.sh`、`deploy/deploy-to-ssh-host.sh` 的既有参数。用量页的历史标签不是调用，但后续仍要能读旧记录。
 - **只改一处**：`_LEGACY_TEXT_TIERS` 同时给出旧推荐列表顺序与绑定排序，避免再维护两份 ID。保留候选顺序和 JSON 数组，不把三个档位指向新模型，不拿档位推断协议。日常 WordPress 选模仍只改 `wp-ai.short-text` 的主备；不要新增旧档位、为各业务再造选模或重写历史。
 - 以后先核对目标环境的绑定、在途任务、历史及跨仓客户端与筛选请求，迁移明确消费者并验证回退，再决定是否分批退役。优先审查 economy/quality，最后才是 balanced。当前没有数据迁移；如回退本次合并，恢复原静态顺序并运行同一目录契约。新增顺序与绑定对照改前改后均通过；目录、路由和契约 4 个文件 44 项通过，Ruff/mypy 通过。
+
+### 13. 模型 ID 只按一条完整目录键比对（2026-12-15）
+
+- **原因**：模拟厂商复现三种分歧。`qwen` 连接下，上游 `Qwen/Max` 会被适配器不分大小写地当成已有前缀；` /local/ ` 能同步却不能用上游 ID 做指定模型测试；上游只有 `zeta` 时，双前缀 `fixture-gateway/fixture-gateway/zeta` 因别名集合相交竟能保存。这里的型号仅为测试数据，不是厂家可用性结论。
+- **唯一修改点**：[model_identity.py](../../app/domain/provider_connections/model_identity.py)。通用兼容连接按 `config.kind`（缺省取 `provider_type`）及 `provider_id` 定前缀，原生 `openai` 默认空，自定义默认使用供应商 ID。`model_namespace_prefix` 显式配置优先，空串就是关闭。`resolve_catalog_model_id` 补一次精确前缀，`resolve_runtime_model_id` 只去掉一层，保留厂商目录和大小写。例如 `Qwen/Max → qwen/Qwen/Max → Qwen/Max`。第 6 节的整条声明查找已在第 11 节提为 `model_metadata_override`，不要重新在各调用点拆路径。
+- 保存校验、目录补全、图片探测目标、执行名单与指定型号测试不再用多组别名、尾段或猜测前缀匹配。漏列按目录键去重。指定测试只读取目标连接的执行名单，少一次全供应商查询，仍要求启用、执行角色、凭据条件、对应可用实例和预算。旧专用接入不自动放宽名单；SiliconFlow 目录固定前缀与完整 ID 执行名单的差异仍保留。专用连接测试优先传完整目录 ID。不改网页、账号、绑定和历史数据。
+- **发布前**：核对旧连接的缺失 kind、大小写差异、重复前缀和已有主备。上游路径若恰好与系统前缀同名同大小写（如 `qwen/max`），仅凭一个字符串不能区分已加前缀与真实路径；用不同的显式前缀（已测 `local/qwen/max`），不要猜。先备份，若会变更目录 ID 则先明确重绑和验证方案，不自动改库。回退代码不能恢复已同步的实例与证明。只有可复现的特殊协议差异才增加专用逻辑。
+- 3 个反例改前失败；改后 12 个文件 533 项通过，补测同名路径显式区分、旧连接缺 kind、错大小写与错厂商拒绝后，两组 API 共 43 项通过。Ruff 和 7 个应用文件 mypy 通过，均为本地测试。

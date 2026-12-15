@@ -110,19 +110,18 @@ def test_connection_model_ids_projection_and_allowlist(
 
 
 def test_model_identity_only_removes_configured_namespace() -> None:
-    from app.domain.provider_connections.service import _provider_model_identity_keys
-
-    first = _provider_model_identity_keys("gateway/vendorA/foo", "gateway")
-    second = _provider_model_identity_keys("gateway/vendorB/foo", "gateway")
-    assert not first.intersection(second)
-    assert _provider_model_identity_keys("Qwen/Qwen3", "") == {"Qwen/Qwen3"}
-    assert _provider_model_identity_keys("gateway/Qwen/Qwen3", "gateway") == {
-        "Qwen/Qwen3",
-        "gateway/Qwen/Qwen3",
-    }
-    assert not _provider_model_identity_keys("Foo", "gateway").intersection(
-        _provider_model_identity_keys("foo", "gateway")
+    from app.domain.provider_connections.model_identity import (
+        resolve_catalog_model_id,
+        resolve_runtime_model_id,
     )
+
+    for raw in ("vendorA/foo", "vendorB/foo", "Qwen/Qwen3", "Foo", "foo", "Gateway/foo"):
+        catalog_id = f"gateway/{raw}"
+        assert resolve_catalog_model_id(raw, "gateway") == catalog_id
+        assert resolve_catalog_model_id(catalog_id, "gateway") == catalog_id
+        assert resolve_runtime_model_id(catalog_id, "gateway") == raw
+        assert resolve_runtime_model_id(raw, "") == raw
+    assert resolve_runtime_model_id("gateway/gateway/foo", "gateway") == "gateway/foo"
 
 
 def test_account_preview_excludes_sample_and_configured_model_seeds(

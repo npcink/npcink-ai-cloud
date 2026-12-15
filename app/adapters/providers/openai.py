@@ -36,6 +36,11 @@ from app.adapters.providers.image_capabilities import (
     image_capability_declarations,
 )
 from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
+from app.domain.provider_connections.model_identity import (
+    normalize_namespace,
+    resolve_catalog_model_id,
+    resolve_runtime_model_id,
+)
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
@@ -194,14 +199,6 @@ def normalize_model_metadata_overrides(
     return normalized
 
 
-def resolve_runtime_model_id(model_id: str, namespace: str) -> str:
-    normalized = str(model_id or "").strip()
-    prefix = f"{namespace}/"
-    if namespace and normalized.lower().startswith(prefix.lower()):
-        return normalized[len(prefix):]
-    return normalized
-
-
 def model_metadata_override(
     overrides: dict[str, dict[str, object]], upstream_id: str, catalog_id: str,
 ) -> dict[str, object]:
@@ -286,7 +283,7 @@ class OpenAIProviderAdapter:
             for key, value in (extra_headers or {}).items()
             if str(key).strip() and str(value).strip()
         }
-        self.model_namespace_prefix = str(model_namespace_prefix or "").strip().strip("/")
+        self.model_namespace_prefix = normalize_namespace(model_namespace_prefix)
         self.provider_label = str(provider_label or "").strip()
         self.image_output_hosts = normalize_provider_image_output_hosts(image_output_hosts)
         normalized_image_response_format = str(image_response_format or "").strip().lower()
@@ -2203,13 +2200,7 @@ class OpenAIProviderAdapter:
         return model_id
 
     def _namespace_catalog_model_id(self, model_id: str) -> str:
-        normalized = str(model_id or "").strip()
-        if not normalized or not self.model_namespace_prefix:
-            return normalized
-        prefix = f"{self.model_namespace_prefix}/"
-        if normalized.lower().startswith(prefix.lower()):
-            return normalized
-        return f"{self.model_namespace_prefix}/{normalized}"
+        return resolve_catalog_model_id(model_id, self.model_namespace_prefix)
 
     def _infer_catalog_region(self, payload: dict[str, Any]) -> str:
         region = self._lookup_nested(

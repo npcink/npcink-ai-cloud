@@ -110,6 +110,21 @@ def post(client: Any, key: str = "test-model", **overrides: Any) -> Any:
     )
 
 
+def test_saved_compatible_connection_without_kind_uses_provider_type(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "local")
+        assert connection is not None
+        connection.config_json = {"secretless": True, "model_ids": ["model"]}
+        session.commit()
+    assert post(client, "wrong-case", model_id="Local/model").status_code == 409
+    assert post(client, "wrong-vendor", model_id="other/model").status_code == 409
+    assert post(client, "raw").status_code == 200
+    assert [item.model_id for item in requests] == ["local/model"]
+
+
 def test_exact_model_dispatch_audit_and_duplicate_guard(tmp_path: Path, monkeypatch: Any) -> None:
     database_url, client, requests = setup_model(tmp_path, monkeypatch)
     response = post(client)

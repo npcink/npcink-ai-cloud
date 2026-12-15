@@ -15,7 +15,6 @@ from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.adapters.providers.registry import (
-    EXECUTION_PROVIDER_SOURCE_ROLES,
     build_provider_adapter_from_connection,
 )
 from app.core.config import Settings
@@ -23,9 +22,12 @@ from app.core.db import get_session
 from app.core.models import CatalogInstance, CatalogModel, ProviderConnection, RunRecord
 from app.domain.catalog.pricing import catalog_cache_price
 from app.domain.provider_connections.model_allowlist import (
-    _effective_connection_model_ids,
-    build_provider_model_allowlist,
-    connection_model_ids,
+    provider_model_allowlist_from_connections,
+)
+from app.domain.provider_connections.model_identity import (
+    connection_model_namespace,
+    resolve_catalog_model_id,
+    resolve_runtime_model_id,
 )
 from app.domain.provider_connections.model_test_cost import model_test_cost
 from app.domain.provider_connections.service import ProviderConnectionAdminError
@@ -100,7 +102,6 @@ def execute_model_test(
     image_url = (
         test_image_data_url(payload.image_data_url) if payload.capability == "vision" else None
     )
-    allowlist = build_provider_model_allowlist(settings.database_url, settings=settings)
     with get_session(settings.database_url) as session:
         connection = session.get(ProviderConnection, connection_id)
         if connection is None:
@@ -110,24 +111,13 @@ def execute_model_test(
                 status_code=404,
             )
         config = connection.config_json or {}
-        provider_id = str(config.get("provider_id") or connection_id)
-        allowed = set(
-            _effective_connection_model_ids(
-                provider_id=provider_id,
-                config=config,
-                model_ids=connection_model_ids(config, connection.metadata_json or {}),
-            )
-        ) & allowlist.allowed_model_ids_by_provider.get(provider_id, set())
-        # The browser may use an upstream ID for display. Resolve only within this
-        # connection's saved allowlist, never choose a different model or provider.
-        prefix = str(config.get("model_namespace_prefix", provider_id)).strip("/")
-        model_id = payload.model_id
-        if model_id not in allowed and prefix:
-            model_id = f"{prefix}/{model_id}"
-        if (
-            not connection.enabled
-            or connection.source_role not in EXECUTION_PROVIDER_SOURCE_ROLES
-            or model_id not in allowed
+        provider_id = str(config.get("provider_id") or connection_id).strip()
+        # Test exactly the saved connection, not the union of all suppliers' choices.
+        allowlist = provider_model_allowlist_from_connections([connection])
+        prefix = connection_model_namespace(provider_id, config, connection.provider_type)
+        model_id = resolve_catalog_model_id(payload.model_id, prefix)
+        if not connection.enabled or not allowlist.allows(
+            provider_id=provider_id, model_id=model_id,
         ):
             raise ProviderConnectionAdminError(
                 "model_test.model_not_enabled",
@@ -239,7 +229,7 @@ def execute_model_test(
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if not output and result.finish_reason != "length":
             raise ProviderExecutionError("model_test.empty_output", "No text was returned.")
-        upstream_model_id = model_id.removeprefix(f"{prefix}/") if prefix else model_id
+        upstream_model_id = resolve_runtime_model_id(model_id, prefix)
         reported_model = result.output.get("reported_model_id")
         reported_model = reported_model.strip()[:191] if isinstance(reported_model, str) else None
         return {

@@ -107,6 +107,52 @@ def test_provider_id_collision_does_not_overwrite_existing_connection(
     }).is_success
 
 
+@pytest.mark.parametrize(("provider_id", "prefix", "upstream_id", "catalog_id"), [
+    ("qwen", None, "Qwen/Max", "qwen/Qwen/Max"),
+    ("custom", " /local/ ", "Vendor/Max", "local/Vendor/Max"),
+    ("custom", "", "Vendor/Max", "Vendor/Max"),
+    ("openai", None, "Vendor/Max", "Vendor/Max"),
+    ("qwen", "local", "qwen/max", "local/qwen/max"),
+])
+def test_saved_model_id_round_trips_from_account_to_request(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+    provider_id: str, prefix: str | None, upstream_id: str, catalog_id: str,
+) -> None:
+    accounts, calls = upstream
+    accounts["fixture-key-a"] = [upstream_id]
+    db, client = _build_client(tmp_path, providers={})
+    config: dict = {"model_ids": [upstream_id]}
+    if prefix is not None:
+        config["model_namespace_prefix"] = prefix
+    body = supplier(provider_id=provider_id, config=config)
+    preview = mutate(client, "POST", "/preview-catalog", "preview", body)
+    assert preview.json()["data"]["model_ids"] == [catalog_id]
+    assert mutate(client, "POST", "", "save", body).is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    with get_session(db) as session:
+        assert list(session.scalars(select(CatalogModel.model_id).where(
+            CatalogModel.provider_id == provider_id,
+        ))) == [catalog_id]
+    calls.clear()
+    for key, model_id in [("raw", upstream_id), ("catalog", catalog_id)]:
+        result = mutate(client, "POST", "/first-gateway/model-tests", key, {
+            "model_id": model_id, "prompt": "fixture title",
+        })
+        assert result.is_success, result.text
+        assert result.json()["data"]["model_id"] == catalog_id
+    assert calls == [("fixture-key-a", upstream_id)] * 2
+
+
+def test_repeated_namespace_cannot_alias_a_different_account_model(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    _, client = _build_client(tmp_path, providers={})
+    body = supplier(config={"model_ids": ["fixture-gateway/fixture-gateway/zeta"]})
+    result = mutate(client, "POST", "", "bad-id", body)
+    assert result.status_code == 400
+    assert result.json()["error_code"] == "provider_connection.account_model_required"
+
+
 def test_replacement_key_proves_retained_models_before_switching_accounts(
     tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
 ) -> None:

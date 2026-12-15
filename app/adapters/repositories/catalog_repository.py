@@ -10,12 +10,7 @@ from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import (
     model_metadata_override,
     normalize_model_metadata_overrides,
-    resolve_runtime_model_id,
     text_endpoint_matches,
-)
-from app.adapters.providers.registry import (
-    OPENAI_COMPATIBLE_CONNECTION_KINDS,
-    connection_model_namespace_prefix,
 )
 from app.core.models import (
     CatalogCapabilityEvidence,
@@ -31,6 +26,11 @@ from app.core.models import (
     RunRecord,
 )
 from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
+from app.domain.provider_connections.model_identity import (
+    OPENAI_COMPATIBLE_CONNECTION_KINDS,
+    connection_model_namespace,
+    resolve_runtime_model_id,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     runtime_candidate_source_profile_id,
 )
@@ -183,7 +183,7 @@ class CatalogRepository:
                         if key in _TEXT_ROUTE_CONFIG_KEYS
                     }},
                 ),
-                namespace=connection_model_namespace_prefix(provider_id, config).strip("/"),
+                namespace=connection_model_namespace(provider_id, config, kind),
                 overrides=(
                     normalize_model_metadata_overrides(config.get("model_metadata_overrides"))
                     if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS else {}

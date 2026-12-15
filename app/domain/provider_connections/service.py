@@ -33,7 +33,6 @@ from app.adapters.providers.openai import (
 )
 from app.adapters.providers.registry import (
     _RUNTIME_CONFIG_CONNECTION_KINDS,
-    OPENAI_COMPATIBLE_CONNECTION_KINDS,
     SUPPORTED_CONNECTION_KINDS,
     build_provider_adapter_from_connection,
 )
@@ -63,6 +62,11 @@ from app.domain.provider_connections.model_allowlist import (
     connection_model_ids,
     hosted_candidate_catalog_block,
     provider_model_allowlist_from_connections,
+)
+from app.domain.provider_connections.model_identity import (
+    connection_model_namespace,
+    resolve_catalog_model_id,
+    resolve_runtime_model_id,
 )
 from app.domain.provider_connections.projection import (
     public_config,
@@ -967,6 +971,9 @@ class ProviderConnectionAdminService:
                 ))
             )
         )
+        namespace = _configured_model_namespace(
+            config, normalized["provider_id"], normalized["provider_type"],
+        )
         if existing is not None and (
             credential_changed
             or existing.base_url != normalized["base_url"]
@@ -974,18 +981,15 @@ class ProviderConnectionAdminService:
             != normalized["provider_id"]
             or _string(previous_config.get("kind") or existing.provider_type).lower()
             != config.get("kind", "").lower()
-            or _configured_model_namespace(previous_config, normalized["provider_id"])
-            != _configured_model_namespace(config, normalized["provider_id"])
+            or _configured_model_namespace(
+                previous_config, normalized["provider_id"], existing.provider_type,
+            ) != namespace
         ):
             previous = []
-        namespace = _configured_model_namespace(config, normalized["provider_id"])
-        previous_keys = {
-            key for model_id in previous
-            for key in _provider_model_identity_keys(model_id, namespace)
-        }
+        previous_keys = {resolve_catalog_model_id(model_id, namespace) for model_id in previous}
         added = [
             model_id for model_id in selected
-            if not _provider_model_identity_keys(model_id, namespace).intersection(previous_keys)
+            if resolve_catalog_model_id(model_id, namespace) not in previous_keys
         ]
         if not added:
             return
@@ -994,13 +998,12 @@ class ProviderConnectionAdminService:
             normalized, saved_ciphertext=_string(existing.secret_ciphertext) if existing else "",
         )
         returned_keys = {
-            key for model in preview["models"]
+            resolve_catalog_model_id(model["model_id"], namespace) for model in preview["models"]
             if not model["is_deprecated"] and model["status"] == "available"
-            for key in _provider_model_identity_keys(model["model_id"], namespace)
         }
         missing = [
             model_id for model_id in added
-            if not _provider_model_identity_keys(model_id, namespace).intersection(returned_keys)
+            if resolve_catalog_model_id(model_id, namespace) not in returned_keys
         ]
         if missing:
             raise ProviderConnectionAdminError(
@@ -1628,7 +1631,7 @@ class ProviderConnectionAdminService:
             "capability_ids": capability_ids,
             "runtime_profile_ids": runtime_profile_ids,
             "model_ids": model_ids,
-            "model_namespace_prefix": _configured_model_namespace(config, provider_id),
+            "model_namespace_prefix": _configured_model_namespace(config, provider_id, kind),
             "secrets": {
                 "credential": {
                     "configured": configured,
@@ -1818,7 +1821,7 @@ def _select_image_delivery_probe_target(
             status_code=409,
         )
     provider_id = _string(config.get("provider_id") or row.connection_id)
-    namespace_prefix = _configured_model_namespace(config, provider_id)
+    namespace_prefix = _configured_model_namespace(config, provider_id, row.provider_type)
     rows = session.execute(
         select(CatalogModel, CatalogInstance)
         .join(CatalogInstance, CatalogInstance.model_id == CatalogModel.model_id)
@@ -1833,12 +1836,11 @@ def _select_image_delivery_probe_target(
     ).all()
     targets_by_key: dict[str, list[tuple[CatalogModel, CatalogInstance]]] = {}
     for model, instance in rows:
-        for key in _provider_model_identity_keys(model.model_id, namespace_prefix):
-            targets_by_key.setdefault(key, []).append((model, instance))
+        key = resolve_catalog_model_id(model.model_id, namespace_prefix)
+        targets_by_key.setdefault(key, []).append((model, instance))
     for selected_model_id in selected_model_ids:
-        candidates: list[tuple[CatalogModel, CatalogInstance]] = []
-        for key in _provider_model_identity_keys(selected_model_id, namespace_prefix):
-            candidates.extend(targets_by_key.get(key, []))
+        key = resolve_catalog_model_id(selected_model_id, namespace_prefix)
+        candidates = targets_by_key.get(key, [])
         if candidates:
             candidates.sort(
                 key=lambda item: (
@@ -1855,28 +1857,16 @@ def _select_image_delivery_probe_target(
     )
 
 
-def _provider_model_identity_keys(model_id: str, namespace_prefix: str) -> set[str]:
-    model_id = _string(model_id)
-    prefix = _string(namespace_prefix).strip("/")
-    if not model_id:
-        return set()
-    raw_id = (
-        model_id[len(prefix) + 1 :] if prefix and model_id.startswith(f"{prefix}/") else model_id
-    )
-    return {raw_id, f"{prefix}/{raw_id}"} if prefix else {raw_id}
-
-
-def _configured_model_namespace(config: dict[str, Any], provider_id: str) -> str:
-    if "model_namespace_prefix" in config:
-        return _string(config.get("model_namespace_prefix")).strip("/")
-    kind = _string(config.get("kind")).lower()
-    if kind == "siliconflow":
+def _configured_model_namespace(
+    config: dict[str, Any], provider_id: str, provider_type: str,
+) -> str:
+    # SiliconFlow's dedicated catalog has a fixed prefix even for a custom provider ID.
+    # Its execution allowlist still requires the saved full ID, not an inferred alias.
+    if "model_namespace_prefix" not in config and _string(
+        config.get("kind") or provider_type
+    ).lower() == "siliconflow":
         return "siliconflow"
-    return (
-        provider_id
-        if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS and provider_id != "openai"
-        else ""
-    )
+    return connection_model_namespace(provider_id, config, provider_type)
 
 
 def _merge_configured_catalog_candidates(
@@ -1894,17 +1884,15 @@ def _merge_configured_catalog_candidates(
         return snapshot
 
     provider_id = _string(snapshot.provider_id or config.get("provider_id") or row.connection_id)
-    namespace_prefix = _configured_model_namespace(config, provider_id)
+    namespace_prefix = _configured_model_namespace(config, provider_id, row.provider_type)
     upstream_models = list(snapshot.models or [])
-    upstream_keys = {
-        key
-        for model in upstream_models
-        for key in _provider_model_identity_keys(model.model_id, namespace_prefix)
+    seen_model_ids = {
+        resolve_catalog_model_id(model.model_id, namespace_prefix) for model in upstream_models
     }
     preview = _dict(metadata.get("model_catalog_preview"))
     preview_models = (
         {
-            _string(item.get("model_id")): item
+            resolve_catalog_model_id(_string(item.get("model_id")), namespace_prefix): item
             for item in preview.get("models", [])
             if isinstance(item, dict) and _string(item.get("model_id"))
         }
@@ -1914,24 +1902,11 @@ def _merge_configured_catalog_candidates(
 
     configured_candidates: list[CatalogModelSeed] = []
     for selected_model_id in selected_model_ids:
-        identity_keys = _provider_model_identity_keys(selected_model_id, namespace_prefix)
-        if identity_keys.intersection(upstream_keys):
+        catalog_model_id = resolve_catalog_model_id(selected_model_id, namespace_prefix)
+        if catalog_model_id in seen_model_ids:
             continue
-        catalog_model_id = _configured_catalog_model_id(
-            selected_model_id,
-            provider_id=provider_id,
-            config=config,
-        )
-        preview_model = next(
-            (
-                item
-                for preview_model_id, item in preview_models.items()
-                if _provider_model_identity_keys(preview_model_id, namespace_prefix).intersection(
-                    identity_keys
-                )
-            ),
-            {},
-        )
+        seen_model_ids.add(catalog_model_id)
+        preview_model = preview_models.get(catalog_model_id, {})
         if isinstance(adapter, OpenAIProviderAdapter):
             candidate = adapter.build_configured_catalog_candidate(
                 selected_model_id, preview=preview_model,
@@ -1958,9 +1933,8 @@ def _merge_configured_catalog_candidates(
                 raw_json={
                     "catalog_source": "configured_selection",
                     "upstream_status": "missing_from_latest_catalog",
-                    "upstream_model_id": (
-                        selected_model_id.removeprefix(f"{namespace_prefix}/")
-                        if namespace_prefix else selected_model_id
+                    "upstream_model_id": resolve_runtime_model_id(
+                        selected_model_id, namespace_prefix,
                     ),
                     "reference_source": "saved_provider_catalog_preview"
                     if preview_model
@@ -1994,16 +1968,6 @@ def _merge_configured_catalog_candidates(
         adapter_type=snapshot.adapter_type,
         models=[*upstream_models, *configured_candidates],
     )
-
-
-def _configured_catalog_model_id(
-    model_id: str,
-    *,
-    provider_id: str,
-    config: dict[str, Any],
-) -> str:
-    prefix = _configured_model_namespace(config, provider_id)
-    return model_id if not prefix or model_id.startswith(f"{prefix}/") else f"{prefix}/{model_id}"
 
 
 def _configured_candidate_feature(model_id: str, preview_model: dict[str, Any]) -> str:

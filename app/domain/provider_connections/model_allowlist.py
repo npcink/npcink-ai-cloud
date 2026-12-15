@@ -6,13 +6,14 @@ from typing import Any
 
 from sqlalchemy import select
 
-from app.adapters.providers.registry import (
-    EXECUTION_PROVIDER_SOURCE_ROLES,
-    OPENAI_COMPATIBLE_CONNECTION_KINDS,
-)
+from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import CatalogInstance, CatalogModel, ProviderConnection
+from app.domain.provider_connections.model_identity import (
+    connection_model_namespace,
+    resolve_catalog_model_id,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,12 +90,10 @@ def provider_model_allowlist_from_connections(
         # An explicit empty choice must deny this provider, not fall through to defaults.
         if not model_ids and "model_ids" not in config:
             continue
-        model_ids = _effective_connection_model_ids(
-            provider_id=provider_id,
-            config=config,
-            model_ids=model_ids,
+        namespace = connection_model_namespace(provider_id, config, row.provider_type)
+        allowed_model_ids_by_provider.setdefault(provider_id, set()).update(
+            resolve_catalog_model_id(model_id, namespace) for model_id in model_ids
         )
-        allowed_model_ids_by_provider.setdefault(provider_id, set()).update(model_ids)
 
     return ProviderModelAllowlist(
         allowed_model_ids_by_provider=allowed_model_ids_by_provider,
@@ -157,24 +156,3 @@ def connection_model_ids(
     if "model_ids" in config:
         return normalize_ids(config.get("model_ids"))
     return normalize_ids(metadata.get("model_ids"))
-
-
-def _effective_connection_model_ids(
-    *,
-    provider_id: str,
-    config: dict[str, Any],
-    model_ids: list[str],
-) -> list[str]:
-    kind = str(config.get("kind") or "").strip().lower()
-    if "model_namespace_prefix" in config:
-        prefix = str(config.get("model_namespace_prefix") or "").strip().strip("/")
-    elif kind in OPENAI_COMPATIBLE_CONNECTION_KINDS and provider_id != "openai":
-        prefix = provider_id
-    else:
-        prefix = ""
-    if not prefix:
-        return model_ids
-    return [
-        model_id if model_id.startswith(f"{prefix}/") else f"{prefix}/{model_id}"
-        for model_id in model_ids
-    ]

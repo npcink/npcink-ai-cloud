@@ -17,21 +17,16 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ProviderConnection
 from app.core.secrets import decrypt_provider_connection_secret
+from app.domain.provider_connections.model_identity import (
+    OPENAI_COMPATIBLE_CONNECTION_KINDS,
+    connection_model_namespace,
+)
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
 
 EXECUTION_PROVIDER_SOURCE_ROLES = frozenset({"execution_source", "dual_source"})
 PRODUCTION_LIKE_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
-OPENAI_COMPATIBLE_CONNECTION_KINDS = frozenset(
-    {
-        "openai",
-        "openai_compatible",
-        "openai-compatible",
-        "text_provider",
-        "image_generation_provider",
-    }
-)
 _RUNTIME_CONFIG_CONNECTION_KINDS = frozenset(
     {
         "web_search_provider",
@@ -320,10 +315,7 @@ def _instantiate_connection_adapter(
                 allow_http_without_api_key=secretless,
                 allow_sample_catalog=allow_sample_fallback,
                 allow_sample_execution=allow_sample_fallback,
-                model_namespace_prefix=connection_model_namespace_prefix(
-                    provider_id,
-                    config,
-                ),
+                model_namespace_prefix=connection_model_namespace(provider_id, config, kind),
                 provider_label=display_name,
                 image_output_hosts=image_output_hosts,
                 image_response_format=image_response_format or None,
@@ -474,18 +466,6 @@ def _with_connection_identity(
     writable_adapter.provider_id = provider_id
     writable_adapter.display_name = display_name
     return adapter
-
-
-def connection_model_namespace_prefix(
-    provider_id: str,
-    config: dict[str, Any],
-) -> str:
-    if "model_namespace_prefix" in config:
-        return _coerce_string(config.get("model_namespace_prefix"))
-    normalized_provider_id = _coerce_string(provider_id)
-    if normalized_provider_id == "openai":
-        return ""
-    return normalized_provider_id
 
 
 def _default_timeout_seconds(settings: Settings, kind: str) -> float:
