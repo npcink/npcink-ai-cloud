@@ -991,3 +991,35 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
         calls = repository.list_provider_calls(run.run_id)
         assert len(calls) == 1
         assert calls[0].tokens_out == 50 and calls[0].cost == 0.25
+
+
+@pytest.mark.parametrize("terminal", ["provider.output_incomplete", "provider.output_too_large"])
+def test_terminal_output_rejection_keeps_the_actual_slot_without_resending(
+    database_url: str, terminal: str,
+) -> None:
+    backup = SequenceProvider("backup", [provider_success("rejected")])
+    service = execution_service(
+        providers={"backup": backup}, controller=RecordingRunController(),
+        output_preparer=lambda run, **kw: ProviderOutputDecision(
+            accepted=False, output={}, error_code=terminal, error_message="rejected",
+        ),
+    )
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        run = create_run(
+            repository, run_id="run_rejected_backup",
+            policy={"allow_fallback": True, "max_retries": 1},
+        )
+        service.execute_candidate_chain(
+            repository=repository, run=run, input_payload={},
+            candidates=[
+                Candidate("missing", "m1", "i1"), Candidate("backup", "m2", "i2"),
+                Candidate("unused", "m3", "i3"),
+            ],
+        )
+        assert run.status == "failed" and run.error_code == terminal
+        assert (run.selected_provider_id, run.selected_model_id, run.selected_instance_id) == (
+            "backup", "m2", "i2",
+        )
+        assert run.fallback_used is True and backup.attempts == [0]
+        assert [c.error_code for c in repository.list_provider_calls(run.run_id)] == [terminal]

@@ -147,6 +147,12 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - [本地反例](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_commercial_override_cannot_reopen_connector_slot_retries`：托管画像上限 1，模拟授权回传重试 1，限流时改前同一实例调用两次。改后 `_select_connector_slots` 只确定槽位和备用资格；`enforce_policy_within_execution_contract` 先拒绝超契约覆盖，再把固定槽位的 `retry_max`、`max_retries` 同时归零。实际只调用一次，画像上限仍为 1。Toolbox 单次调用另禁备用，固定槽位仍允许约定错误切备用。未改商业配置或重新解释旧队列快照。
 - [契约测试](../../tests/domain/test_runtime_contract_validation.py)、主备、共享时间预算、八类专项等 13 文件 467 项通过，Ruff/mypy 通过。未核实线上是否有此组合，发布前核对覆盖项和存量队列。若回退，重试可被重新打开；要恢复同槽重试，须先明确重复费用和调用次数契约。
 
+## 16. 失败归属只写一处，错误处置保留差异（2026-12-15）
+
+- 同步与队列模型调用已共用 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)，不需要新状态机。缺适配器、预算拒绝、上游错误、输出拒绝、制品失败、候选耗尽六处各自拼接终态。现在由内部 `fail_candidate` 记录同一份厂商、型号、实例和备用标记；耗尽时取最后实际失败的候选。数据库状态和回调仍由原生命周期服务管理。
+- 输出被拒时，截断和过大只判断一次，两者均不重试、不换备用。不合并不同阶段的错误脱敏、是否产生用量、预算对账及取消检查。制品落地失败仍保留已经成功的模型调用证据。回退只还原失败写入点；除非字段语义不同，不要重建分支各自的归属逻辑。
+- [备用输出反例](../../tests/domain/test_runtime_provider_execution.py)：主适配器缺失、第二候选返回不完整或过大、仍有第三候选时，改前改后均只有一次调用，失败证据归第二候选。执行器、事务、生命周期、队列、投影、派发与执行 API 等八文件 213 项通过，Ruff/mypy 通过。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。

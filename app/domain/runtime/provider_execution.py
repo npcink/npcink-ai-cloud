@@ -317,13 +317,25 @@ class RuntimeProviderExecutionService:
         input_payload: dict[str, Any],
         finalization_context: object | None = None,
     ) -> None:
+        controller = self.run_controller
         if (
-            self.run_controller is None
+            controller is None
             or self.input_preprocessor is None
             or self.output_preparer is None
             or self.output_finalizer is None
         ):
             raise RuntimeError("provider candidate execution callbacks are not configured")
+
+        def fail_candidate(
+            candidate: ProviderCandidate | None, fallback_used: bool, code: str, message: str,
+        ) -> None:
+            controller.fail_run(
+                repository, run, error_code=code, error_message=message,
+                provider_id=candidate.provider_id if candidate else None,
+                model_id=candidate.model_id if candidate else None,
+                instance_id=candidate.instance_id if candidate else None,
+                fallback_used=fallback_used,
+            )
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         input_payload = self.input_preprocessor(
@@ -350,7 +362,7 @@ class RuntimeProviderExecutionService:
         remaining_ms = timeout_ms
         deadline_ns: int | None = None
 
-        if self.run_controller.cancel_if_requested(repository=repository, run=run):
+        if controller.cancel_if_requested(repository=repository, run=run):
             return
 
         for candidate_index, candidate in enumerate(candidates):
@@ -359,7 +371,7 @@ class RuntimeProviderExecutionService:
                 if connector_primary else candidate_index > 0
             )
             for retry_count in range(max_retries + 1):
-                if self.run_controller.cancel_if_requested(repository=repository, run=run):
+                if controller.cancel_if_requested(repository=repository, run=run):
                     return
                 if deadline_ns is not None:
                     remaining_ms = (deadline_ns - monotonic_ns()) // 1_000_000
@@ -374,16 +386,7 @@ class RuntimeProviderExecutionService:
                     )
                     if allow_fallback and get_error_taxonomy(last_error_code).fallback_eligible:
                         break
-                    self.run_controller.fail_run(
-                        repository,
-                        run,
-                        error_code=last_error_code,
-                        error_message=last_error_message,
-                        provider_id=candidate.provider_id,
-                        model_id=candidate.model_id,
-                        instance_id=candidate.instance_id,
-                        fallback_used=fallback_used,
-                    )
+                    fail_candidate(candidate, fallback_used, last_error_code, last_error_message)
                     return
 
                 provider_request = ProviderExecutionRequest(
@@ -426,15 +429,8 @@ class RuntimeProviderExecutionService:
                         taxonomy = get_error_taxonomy(error.error_code)
                         if allow_fallback and not connector_primary and taxonomy.fallback_eligible:
                             break
-                        self.run_controller.fail_run(
-                            repository,
-                            run,
-                            error_code=last_error_code,
-                            error_message=last_error_message,
-                            provider_id=candidate.provider_id,
-                            model_id=candidate.model_id,
-                            instance_id=candidate.instance_id,
-                            fallback_used=fallback_used,
+                        fail_candidate(
+                            candidate, fallback_used, last_error_code, last_error_message,
                         )
                         return
                 preflight_usage_context: dict[str, object] | None = None
@@ -514,16 +510,7 @@ class RuntimeProviderExecutionService:
                     ) if connector_primary else taxonomy.fallback_eligible
                     if allow_fallback and can_fallback:
                         break
-                    self.run_controller.fail_run(
-                        repository,
-                        run,
-                        error_code=last_error_code,
-                        error_message=last_error_message,
-                        provider_id=candidate.provider_id,
-                        model_id=candidate.model_id,
-                        instance_id=candidate.instance_id,
-                        fallback_used=fallback_used,
-                    )
+                    fail_candidate(candidate, fallback_used, last_error_code, last_error_message)
                     return
 
                 decision = self.output_preparer(
@@ -548,26 +535,15 @@ class RuntimeProviderExecutionService:
                         output_usage_context=decision.usage_context,
                         budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
                     )
-                    if retry_count < max_retries and decision.error_code not in {
+                    if decision.error_code not in {
                         "provider.output_incomplete",
                         "provider.output_too_large",
                     }:
-                        continue
-                    if allow_fallback and not connector_primary and decision.error_code not in {
-                        "provider.output_incomplete",
-                        "provider.output_too_large",
-                    }:
-                        break
-                    self.run_controller.fail_run(
-                        repository,
-                        run,
-                        error_code=last_error_code,
-                        error_message=last_error_message,
-                        provider_id=candidate.provider_id,
-                        model_id=candidate.model_id,
-                        instance_id=candidate.instance_id,
-                        fallback_used=fallback_used,
-                    )
+                        if retry_count < max_retries:
+                            continue
+                        if allow_fallback and not connector_primary:
+                            break
+                    fail_candidate(candidate, fallback_used, last_error_code, last_error_message)
                     return
 
                 self._record_attempt_result(
@@ -591,18 +567,12 @@ class RuntimeProviderExecutionService:
                         finalization_context=finalization_context,
                     )
                 except ProviderOutputFinalizationError as error:
-                    self.run_controller.fail_run(
-                        repository,
-                        run,
-                        error_code=error.error_code,
-                        error_message=self._safe_error_message(run, error.message),
-                        provider_id=candidate.provider_id,
-                        model_id=candidate.model_id,
-                        instance_id=candidate.instance_id,
-                        fallback_used=fallback_used,
+                    fail_candidate(
+                        candidate, fallback_used, error.error_code,
+                        self._safe_error_message(run, error.message),
                     )
                     return
-                self.run_controller.succeed_run(
+                controller.succeed_run(
                     repository,
                     run,
                     result_json=durable_result,
@@ -618,16 +588,7 @@ class RuntimeProviderExecutionService:
         if remaining_ms <= 0:
             last_error_code = "provider.timeout"
             last_error_message = "provider execution time budget exhausted"
-        self.run_controller.fail_run(
-            repository,
-            run,
-            error_code=last_error_code,
-            error_message=last_error_message,
-            provider_id=last_candidate.provider_id if last_candidate else None,
-            model_id=last_candidate.model_id if last_candidate else None,
-            instance_id=last_candidate.instance_id if last_candidate else None,
-            fallback_used=last_fallback_used,
-        )
+        fail_candidate(last_candidate, last_fallback_used, last_error_code, last_error_message)
 
     @staticmethod
     def _sanitize_review_error(run: RunRecord, error: ProviderExecutionError) -> None:
