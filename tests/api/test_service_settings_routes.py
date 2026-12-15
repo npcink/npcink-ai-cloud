@@ -5,8 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.api.routes import service as service_routes
@@ -26,6 +24,7 @@ from app.core.secrets import (
 )
 from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from app.setup.security import sha256_text
+from tests.alipay_test_support import alipay_test_keys
 from tests.api.service_routes_test_support import (
     _build_client,
     _runtime_service_settings,
@@ -44,24 +43,6 @@ MALICIOUS_EXCEPTION_DETAIL = (
     "database_password=super-secret-token"
 )
 TEST_ADMIN_KEY = "nca_admin_npcink-cloud-admin-key-test-32"
-
-
-def _alipay_test_keys() -> tuple[str, str]:
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    private_pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode("utf-8")
-    public_pem = (
-        private_key.public_key()
-        .public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-        .decode("utf-8")
-    )
-    return private_pem, public_pem
 
 
 def _seed_verified_multimodal_text_model(database_url: str) -> None:
@@ -360,7 +341,7 @@ def test_admin_operational_readiness_projection_is_bounded_and_fail_closed() -> 
 
 def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
-    alipay_private_key, alipay_public_key = _alipay_test_keys()
+    _, alipay_private_key, alipay_public_key = alipay_test_keys()
 
     initial_response = client.get(
         "/internal/service/admin/service-settings",

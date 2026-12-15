@@ -33,7 +33,7 @@
 | 14 | Admin | 已处理：[服务设置](../provider-account-spend-budget-implementation-v1.md)、[台账](../admin-information-hierarchy-implementation-ledger.md#服务设置等价简化2026-12-15)；跨端重合转 15 |
 | 15 | Portal、登录、公共站点 | 已处理：15a 开发入口、Cookie 与本地缺省；15b 展示和下载，见下方 |
 | 16 | 账户与商业链路 | 已审查：只去掉新订单限流的纯转发；授权、试用、结算与历史不变，见下方 |
-| 17 | 测试 | 待查：准备、模拟、失效依赖；不删保护性断言 |
+| 17 | 测试 | 已处理：合并两组测试准备，修复联合收集与关闭告警；保留保护性断言 |
 | 18 | 工程与部署 | 待查：命令、脚本、构建与部署配置；保留强制门禁与恢复能力 |
 | 19 | 兼容与暂停 | 待集中决策；先核 [R] 第三阶段清单、[P] 存量证据、[兼容矩阵](../compatibility-matrix.md) |
 | 20 | 最终验收 | 待逐项反查下列场景、文档一致性和本地回归 |
@@ -77,7 +77,7 @@
 
 ## 13 观测与 CLI（2026-12-15）
 
-- 六条只读命令、服务路由参数、令牌白名单与 M4 代理静态契约由 `cli/tests` 核对；本地假服务器验证 GET，没有连接 M4。CLI 和 Cloud 须分进程跑 pytest，混跑时 `cli/tests/conftest.py` 会遮蔽 `tests.conftest`（转 17）。分开跑 50 + 77 项通过，1 条 Starlette 弃用告警。
+- 六条只读命令、服务路由参数、令牌白名单与 M4 代理静态契约由 `cli/tests` 核对；本地假服务器验证 GET，没有连接 M4。当时混跑 pytest 时 `cli/tests/conftest.py` 会遮蔽 `tests.conftest`（17 已修复）。分开跑 50 + 77 项通过，1 条 Starlette 弃用告警。
 - [既有分工](../cloud-admin-visual-information-architecture-review-standard-v1.md#operational-web-and-cli-boundary) 不变：异常交接保留问题、范围、样本和精确运行。四类异常只对调用缺口取 context 对照；反馈只有聚合，审计只读元数据，不能替代编辑质量分母、审计详情或运行逐笔费用。没有移走网页入口、改 CLI 安装包或扩权。异常筛选的边界样本转 19。
 - 11–13 阶段门禁：`7b210c5a` 的 `pnpm run check:changed` 本地通过，1,152 项、1 条 Starlette 弃用告警、66 文件 mypy、Ruff 及命中的前端和策略检查通过。
 
@@ -98,3 +98,9 @@
 - 按[商业冻结与例外](commercial-development-next-stage-v1.md)核对账户、会员、站点授权、订阅、积分包、试用、支付回调、退款、额度和账本。`_portal_new_order_guard` 只有三处调用，不处理错误或状态；三个 `new_order_guard` 直接延迟调用 [enforce_portal_subscription_order_rate_limit](../../app/api/auth.py)。仍在 Portal 授权、回执查找、领域持久重放与紧急停止判断之后执行；不要提前调用或在重放时再占额度。回退只恢复转发；仅当三个入口必须共享新的 Portal 适配逻辑才引入。
 - `commercial/mixins`：新单和试用受销售可用性保护，不等于停止既有结算和退款。保留 `_subscription_commerce_mixin` 的共享试用资格、账户锁和套餐恢复，`_payment_mixin` 的通知重放、未知退款对账和累计冲销，`_runtime_mixin` 的授权/用量归属与 `commercial/credits.py` 的积分规则。未合并循环内逐账户或逐订单的权限、锁和状态复核；决策仓储还有独立序列化隔离测试，不能以方法同名改多继承解析顺序。
 - 改前共享限流、重放与未知状态 20 项通过。改后本地模拟 467 项通过、1 项缺一次性 M4 PostgreSQL 跳过、1 条 Starlette 弃用告警，Ruff/mypy 通过。没有订单、价格、授权、销售配置或历史数据变更；不证明真实交易、并发 PostgreSQL 或生产。
+
+## 17 测试（2026-12-15）
+
+- AST 函数体筛重后核对断言和故障注入。Portal/Web 的五种邮件记录只改 [RecordingPortalEmailSender](../../tests/api/portal_email_test_support.py)，Portal 子类仍负责工单通知和故障。四处支付宝合成密钥、三处签名只改 [alipay_test_support](../../tests/alipay_test_support.py)，每次新建测试密钥，签名独立于应用，退款不再导入其他用例文件。不合并不同接口的断言、旧配置拒绝与权限反例。
+- 原联合收集出现 7 个导入错误；明确 `tests` 包后 `pytest --collect-only -q tests cli/tests` 收到 6,502 项。媒体 flush 错误测试在析构时第二次抛出中断；测试流先真正关闭再抛出预定中断，仍核对主异常身份，新增已关闭断言。以 `-W error::pytest.PytestUnraisableExceptionWarning` 验证，联合小集 53 项通过；邮件、支付、媒体等定向 400 项通过、1 项缺一次性 PostgreSQL 跳过，仍有 Starlette 弃用告警。十文件 Ruff 通过。
+- 只改测试；包标识、关闭夹具可分别撤回（将重新暴露上述失败），共用夹具与导入方一起撤回。只有模拟协议或故障语义分化才拆；不以放宽断言、过滤告警或删除用例修复。

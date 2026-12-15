@@ -717,6 +717,7 @@ def test_prepare_delivery_flush_cleanup_preserves_primary_error_when_close_inter
 
             def close(self) -> None:
                 self.close_attempted = True
+                super().close()  # Do not raise a second time from BytesIO finalization.
                 raise KeyboardInterrupt("secondary close interrupt")
 
         class FlushFailureStore:
@@ -749,6 +750,7 @@ def test_prepare_delivery_flush_cleanup_preserves_primary_error_when_close_inter
                 )
             assert captured.value is primary_error
             assert store.stream.close_attempted is True
+            assert store.stream.closed
     finally:
         dispose_engine(database_url)
 

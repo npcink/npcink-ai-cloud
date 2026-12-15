@@ -21,34 +21,7 @@ from app.domain.commercial.payment_gateways import (
     normalize_payment_gateway_provider,
     validate_alipay_gateway_config,
 )
-
-
-def _alipay_test_keys() -> tuple[object, str, str]:
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    private_pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode("utf-8")
-    public_pem = private_key.public_key().public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode("utf-8")
-    return private_key, private_pem, public_pem
-
-
-def _sign_alipay_payload(private_key: object, payload: dict[str, str]) -> str:
-    canonical = "&".join(
-        f"{key}={value}"
-        for key, value in sorted(payload.items())
-        if key not in {"sign", "sign_type"} and value
-    )
-    signature = private_key.sign(  # type: ignore[attr-defined]
-        canonical.encode("utf-8"),
-        padding.PKCS1v15(),
-        hashes.SHA256(),
-    )
-    return base64.b64encode(signature).decode("ascii")
+from tests.alipay_test_support import alipay_test_keys, sign_alipay_payload
 
 
 def test_payment_gateway_create_order_and_refund_are_provider_normalized() -> None:
@@ -119,7 +92,7 @@ def test_alipay_gateway_verifies_payment_and_refund_callbacks() -> None:
 
 
 def test_real_alipay_gateway_signs_order_and_verifies_callback() -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     config = {
         "configured": True,
         "enabled": True,
@@ -179,7 +152,7 @@ def test_real_alipay_gateway_signs_order_and_verifies_callback() -> None:
         "gmt_payment": "2026-07-04 10:20:30",
         "sign_type": "RSA2",
     }
-    callback["sign"] = _sign_alipay_payload(private_key, callback)
+    callback["sign"] = sign_alipay_payload(private_key, callback)
 
     payment = gateway.verify_payment_callback(callback)
 
@@ -191,7 +164,7 @@ def test_real_alipay_gateway_signs_order_and_verifies_callback() -> None:
 
 
 def test_real_alipay_gateway_closes_order(monkeypatch: pytest.MonkeyPatch) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     config = {
         "configured": True,
         "enabled": True,
@@ -251,7 +224,7 @@ def test_real_alipay_gateway_closes_order(monkeypatch: pytest.MonkeyPatch) -> No
 def test_real_alipay_gateway_submits_and_verifies_refund(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     config = {
         "configured": True,
         "enabled": True,
@@ -335,7 +308,7 @@ def test_real_alipay_gateway_submits_and_verifies_refund(
 def test_real_alipay_gateway_queries_refund_with_stable_request_number(
     monkeypatch: pytest.MonkeyPatch, invalid_case: str,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     config = {
         "configured": True,
         "enabled": True,
@@ -469,8 +442,8 @@ def test_real_alipay_gateway_accepts_bare_pkcs1_private_key() -> None:
 
 
 def test_alipay_gateway_config_accepts_distinct_platform_public_key() -> None:
-    _, app_private_pem, _ = _alipay_test_keys()
-    _, _, alipay_public_pem = _alipay_test_keys()
+    _, app_private_pem, _ = alipay_test_keys()
+    _, _, alipay_public_pem = alipay_test_keys()
 
     validate_alipay_gateway_config(
         {

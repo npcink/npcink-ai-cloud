@@ -24,6 +24,7 @@ from app.core.services import CloudServices
 from app.domain.catalog.service import CatalogService
 from app.domain.commercial.service import CommercialService
 from app.setup.security import sha256_text
+from tests.api.portal_email_test_support import RecordingPortalEmailSender
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
@@ -81,119 +82,6 @@ def _build_client(
         }
     )
     return database_url, client
-
-
-class FakePortalEmailSender(PortalEmailSender):
-    def __init__(self) -> None:
-        self.messages: list[dict[str, object]] = []
-
-    def send_test_email(
-        self,
-        *,
-        recipient_email: str,
-        project_name: str,
-        portal_url: str,
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "test",
-                "recipient_email": recipient_email,
-                "project_name": project_name,
-                "portal_url": portal_url,
-            }
-        )
-
-    def send_login_code(
-        self,
-        *,
-        recipient_email: str,
-        principal_id: str,
-        code: str,
-        expires_in_seconds: int,
-        project_name: str,
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "login_code",
-                "recipient_email": recipient_email,
-                "principal_id": principal_id,
-                "code": code,
-                "expires_in_seconds": expires_in_seconds,
-                "project_name": project_name,
-                "locale": locale,
-            }
-        )
-
-    def send_registration_code(
-        self,
-        *,
-        recipient_email: str,
-        principal_id: str,
-        code: str,
-        expires_in_seconds: int,
-        project_name: str,
-        site_name: str = "",
-        site_url: str = "",
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "registration_code",
-                "recipient_email": recipient_email,
-                "principal_id": principal_id,
-                "code": code,
-                "expires_in_seconds": expires_in_seconds,
-                "project_name": project_name,
-                "site_name": site_name,
-                "site_url": site_url,
-                "locale": locale,
-            }
-        )
-
-    def send_email_change_code(
-        self,
-        *,
-        recipient_email: str,
-        old_email: str,
-        principal_id: str,
-        code: str,
-        expires_in_seconds: int,
-        project_name: str,
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "email_change_code",
-                "recipient_email": recipient_email,
-                "old_email": old_email,
-                "principal_id": principal_id,
-                "code": code,
-                "expires_in_seconds": expires_in_seconds,
-                "project_name": project_name,
-                "locale": locale,
-            }
-        )
-
-    def send_email_changed_notice(
-        self,
-        *,
-        recipient_email: str,
-        new_email: str,
-        principal_id: str,
-        project_name: str,
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "email_changed_notice",
-                "recipient_email": recipient_email,
-                "new_email": new_email,
-                "principal_id": principal_id,
-                "project_name": project_name,
-                "locale": locale,
-            }
-        )
 
 
 def _login_platform_admin(
@@ -780,7 +668,7 @@ def test_web_admin_key_is_separate_from_internal_service_token(tmp_path: Path) -
 
 
 def test_web_admin_and_portal_sessions_do_not_substitute_for_each_other(tmp_path: Path) -> None:
-    fake_sender = FakePortalEmailSender()
+    fake_sender = RecordingPortalEmailSender()
     database_url, portal_client = _build_client(
         tmp_path,
         settings_overrides={
@@ -1059,7 +947,7 @@ def test_web_portal_preview_surface_is_removed(tmp_path: Path) -> None:
 
 
 def test_web_portal_email_code_and_addon_connection_with_jwt(tmp_path: Path) -> None:
-    fake_sender = FakePortalEmailSender()
+    fake_sender = RecordingPortalEmailSender()
     database_url, client = _build_client(
         tmp_path,
         settings_overrides={
