@@ -20,3 +20,17 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 `4988f25b` 已将注册改到连接记录，旧开关只会让缺地址或密钥的进程启动失败。移除 `NPCINK_CLOUD_{LITELLM,VLLM,OPENROUTER}_PROVIDER_ENABLED`、三组服务共九处透传和测试赋值。LiteLLM/vLLM 的环境 `BASE_URL` 也不参与执行，只有状态脚本拿它兜底，容易显示一个实际不使用的地址；同步去掉该回退和六处透传。仓库外旧值被忽略，外部直接读 Settings 属性须迁移。未改任何主机文件。
 
 排障查 [注册入口](../../app/adapters/providers/registry.py) 的实际连接地址和启用状态。保留超时、OpenRouter 默认地址及站点头、生产环境非空密钥拒绝和 TEI/SiliconFlow 消费路径。`bash -n deploy/remote-provider-status.sh` 及上游、注册、发布模式、配置安全、部署契约、引导和供应商 API 七个文件 190 项通过；旧环境变量设 true 且无地址和密钥也不应失败或注册。
+
+### 2. 依赖盘点：不要把“开关已退役”当成“连接未使用”
+
+本地未发现可核实的业务数据库；没有访问生产或共享库。下表是代码与测试证据，所有存量数量**未知**。后续只在获准环境只读核对，输出计数，不导出凭据、地址、请求或整行配置。
+
+| 追踪点 | 已核实的消费者与退役条件 |
+| --- | --- |
+| [连接与注册](../../app/adapters/providers/registry.py) | `provider_connections` 以 `config_json.kind` 或 `provider_type` 判型，按 `enabled` 和 `source_role` 分组，包括停用、诊断和元数据连接。执行只取启用的 execution_source/dual_source；还可注入测试适配器。不能只搜厂家名，真实 ID 为配置的 provider_id 或 connection_id。 |
+| 目录、运行策略 | 按上述 ID 查 `catalog_providers.adapter_type`、`catalog_models`、`catalog_instances` 及健康状态；对照 [model_allowlist.py](../../app/domain/provider_connections/model_allowlist.py)、`routing_bindings.candidate_instance_ids`、策略及队列快照。保留历史命名空间，不能直接改成新连接的 ID。 |
+| 调用与成本 | `provider_call_records` 以 provider/model/instance ID 关联；查最近调用、失败与成本，按 run_id 追踪。未出现新请求不代表没有历史或禁用连接。存量需先迁移并验证回退与读历史，不能级联删。 |
+| 接入差异 | `litellm`/`litellm_gateway` 有专用目录解析，保留。`vllm`/`openrouter` 仅构造 OpenAI 参数，可去掉 Python 包装类而不删除连接类型。`git grep` 核对两个类仅注册器和上游测试导入；外部 Python 导入未核实。其他协议及非文本接入不动。 |
+| 管理入口 | [连接服务](../../app/domain/provider_connections/service.py) 校验 kind，AI 资源有新建预设、技术类型和编辑回显三处。只收窄新建选择，不拒绝旧 API 或在编辑时替换类型。 |
+
+本地可用 `tests/domain/test_provider_connection_registry.py` 的隔离 SQLite 夹具核对注册、模型限制与投影；不是实际存量证明。上述检查有缺口就保留数据兼容，不另外造一套开关。
