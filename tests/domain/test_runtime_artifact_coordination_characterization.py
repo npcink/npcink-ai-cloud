@@ -362,7 +362,8 @@ def test_audio_materialization_correlates_short_ttl_artifact_and_output_referenc
     with get_session(runtime_context.database_url) as session:
         repository = RuntimeRepository(session)
         run = _create_audio_run(repository)
-        result = runtime_context.service._materialize_audio_generation_output(
+        artifacts = runtime_context.service.artifact_coordination_service
+        result = artifacts.materialize_audio_generation_output(
             run,
             repository=repository,
             provider_output={
@@ -427,8 +428,9 @@ def test_audio_materialization_fails_closed_without_one_materializable_candidate
             repository,
             run_id=f"run_audio_invalid_{len(audios)}_{candidate_kind}",
         )
+        artifacts = runtime_context.service.artifact_coordination_service
         with pytest.raises(AudioArtifactMaterializationError):
-            runtime_context.service._materialize_audio_generation_output(
+            artifacts.materialize_audio_generation_output(
                 run,
                 repository=repository,
                 provider_output={
@@ -457,7 +459,8 @@ def test_image_generation_materialization_returns_only_artifact_references(
     with get_session(runtime_context.database_url) as session:
         repository = RuntimeRepository(session)
         run = _create_image_generation_run(repository)
-        result = runtime_context.service._materialize_image_generation_output(
+        artifacts = runtime_context.service.artifact_coordination_service
+        result = artifacts.materialize_image_generation_output(
             run,
             repository=repository,
             provider_output={"model_id": "grok-imagine", "candidate_count": 1},
@@ -496,7 +499,7 @@ def test_image_generation_materialization_returns_only_artifact_references(
             run_id="run_image_artifact_invalid",
         )
         with pytest.raises(ImageGenerationArtifactMaterializationError) as error:
-            runtime_context.service._materialize_image_generation_output(
+            artifacts.materialize_image_generation_output(
                 invalid_run,
                 repository=repository,
                 provider_output={"candidate_count": 1},
@@ -523,17 +526,14 @@ def test_runtime_facade_retains_run_04_entrypoints_with_extracted_delegation() -
     expected_calls = {
         "create_media_upload": ("artifact_coordination_service.create_media_upload"),
         "enqueue_media_job_run": ("artifact_coordination_service.enqueue_media_job_run"),
-        "_execute_media_derivative_run": (
-            "artifact_coordination_service.execute_media_derivative_run"
-        ),
-        "_materialize_audio_generation_output": (
-            "artifact_coordination_service.materialize_audio_generation_output"
-        ),
-        "_materialize_image_generation_output": (
-            "artifact_coordination_service.materialize_image_generation_output"
-        ),
     }
 
+    worker = ast.unparse(methods["_execute_existing_run"])
+    assert "artifact_coordination_service.execute_media_derivative_run" in worker
+    finalizer = ast.unparse(methods["_finalize_provider_output"])
+    assert "artifact_coordination_service" in finalizer
+    assert "materialize_image_generation_output" in finalizer
+    assert "materialize_audio_generation_output" in finalizer
     assert expected_calls.keys() <= methods.keys()
     for method_name, expected_call in expected_calls.items():
         assert source.count(f"def {method_name}(") == 1

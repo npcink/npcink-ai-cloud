@@ -8,6 +8,7 @@
 
 - 跨仓请求顺序查[请求链路地图](../wordpress-ai-request-path-map-v1.md)，供应商、价格、型号身份与旧档位查[供应商简化决策](provider-simplification.md)。历史步骤是决策依据，不代表生产状态。
 - 改 HTTP 输入看 [RuntimePayload 与 _build_runtime_request](../../app/api/routes/runtime.py)，改公开控制字段看 [RuntimeRequest](../../app/domain/runtime/models.py)（第 2、3、10 节）。改执行上下文回显只看 [RuntimeRunProjector](../../app/domain/runtime/run_projection.py)。
+- [RuntimeService](../../app/domain/runtime/service.py) 中，策略覆盖看 `_apply_commercial_policy_overrides`（第 11 节）；入口与模型校验看 `_validate_runtime_ingress`、`_prepare_model_request`（第 12 节）；队列分派看 `_execute_existing_run`，制品处理看 [artifact_coordination.py](../../app/domain/runtime/artifact_coordination.py)（第 13 节）。
 - 改托管主备、超时与重试看第 8–9 节；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
 
 ## 1. 执行契约的六个公共字段
@@ -125,6 +126,14 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - 同步执行直接使用已经校验的 Connector 输入，不再重新按能力判型并以空字典兜底。`resolve` 的 `candidates` 和 `selected_candidate` 读刚生成的 `routing_candidates`，不再重新序列化一遍；内存中它们是同一份只读用途的数据，不得单独修改其中一路。对外 JSON 字段不删。
 - **不能合并**：执行先核对站点与幂等重放，再查新候选、校验制品并授权；预解析不创建 Run。Worker 恢复的是跨时间边界的持久化输入，必须重新核对暂停、站点、契约与制品，不得把它当成重复解析删掉。保留旧指纹重放和失败处理。若回退同步恢复两条入口与调用地图；只有新契约确需不同校验次序时才拆分。
 - 同步更正[请求链路地图](../wordpress-ai-request-path-map-v1.md)中已过期的客户端画像决定权、初始队列状态、站点证据顺序和适配器列表，保留原跨仓来源。未做跨仓实机验收。[Connector 双入口对照](../../tests/api/test_wordpress_ai_connector_runtime.py)含无效契约、主备与快照 27 项改前改后通过。执行、队列、重放、格式化、图片、暂停和契约等十文件 451 项通过，Ruff/mypy 通过。
+
+## 13. 分派直接查能力集合，制品处理直达协调服务（2026-12-15）
+
+- 原来要从请求和队列分别跳到 17 个私有方法，才能看到同一类能力归属。现在 `execute`、`_execute_existing_run` 和重试等路径直接查已有的 `*_ABILITIES`，改成员只改所属集合。不新增注册表，不改变分派顺序。保留需要结合画像或任务的图片制品、Connector 托管判断。
+- `_SKIP_AUTO_SEARCH_ESTIMATE` 取代轮询七个方法，仅决定是否跳过自动搜索的额度预估，不代表搜索权限或执行分派。保留原七组范围，不把媒体治理审计追加进去。
+- 保留[历史清单 RUN-04](../refactor-deletion-inventory-v1.md)作为提取前记录。删除三个只转发参数的私有方法：队列直接调用制品协调服务的 `execute_media_derivative_run`，`_finalize_provider_output` 直接调用图片、音频制品方法，各自转换错误。公开上传、入队和可用性检查不变。`_process_media_batch_item` 仍须延迟访问批处理对象，因为生命周期服务先构造，批处理对象反过来依赖它。
+- 本地对照 23 个能力名（含未知与空串），17 项判断共 391 次及 23 次预估分支判断均与改前一致，不是实际费用验证。[制品测试](../../tests/domain/test_runtime_artifact_coordination_characterization.py)改查真实处理和分派，不再要求保留空转发层。制品、队列、执行及专项 API 等 16 文件 280 项通过，Ruff/mypy 通过。
+- 回退时同步恢复调用点与测试。只有出现独立校验、数据转换或生命周期要求才重新提取方法，不因历史清单里的名字恢复包装层。
 
 ## 第三阶段：产品取舍清单，不是删除授权
 

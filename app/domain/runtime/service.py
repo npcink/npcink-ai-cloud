@@ -258,6 +258,17 @@ logger = get_logger(__name__)
 OPERATOR_REPAIR_REASON_MIN_LENGTH = 12
 OPERATOR_REPAIR_EVIDENCE_MIN_LENGTH = 24
 
+# Credit estimation only. This is not a runtime dispatch or availability list.
+_SKIP_AUTO_SEARCH_ESTIMATE = (
+    CLOUD_BATCH_RUNTIME_ABILITIES
+    | SITE_OPS_ANALYSIS_ABILITIES
+    | MEDIA_BATCH_PLAN_ABILITIES
+    | IMAGE_CONTEXT_EVIDENCE_ABILITIES
+    | IMAGE_SOURCE_ABILITIES
+    | SITE_KNOWLEDGE_ABILITIES
+    | WEB_SEARCH_ABILITIES
+)
+
 
 class _ManagedLookupExecutor(Protocol):
     def __call__(
@@ -493,21 +504,21 @@ class RuntimeService:
         self._validate_runtime_ingress(request)
         if request.ability_name == CONTENT_FORMAT_ABILITY:
             return execute_formatting(self, request)
-        if self._is_cloud_batch_runtime_request(request):
+        if request.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
             return self._execute_cloud_batch_runtime_request(request)
-        if self._is_site_ops_analysis_request(request):
+        if request.ability_name in SITE_OPS_ANALYSIS_ABILITIES:
             return self._execute_site_ops_analysis_request(request)
-        if self._is_media_batch_plan_request(request):
+        if request.ability_name in MEDIA_BATCH_PLAN_ABILITIES:
             return self._execute_media_batch_plan_request(request)
-        if self._is_media_governance_audit_request(request):
+        if request.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
             return self._execute_media_governance_audit_request(request)
-        if self._is_image_context_evidence_request(request):
+        if request.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
             return self._execute_image_context_evidence_request(request)
-        if self._is_image_source_request(request):
+        if request.ability_name in IMAGE_SOURCE_ABILITIES:
             return self._execute_image_source_request(request)
-        if self._is_site_knowledge_request(request):
+        if request.ability_name in SITE_KNOWLEDGE_ABILITIES:
             return self._execute_site_knowledge_request(request)
-        if self._is_web_search_request(request):
+        if request.ability_name in WEB_SEARCH_ABILITIES:
             return self._execute_web_search_request(request)
 
         connector_envelope = self._prepare_model_request(request)
@@ -1014,17 +1025,6 @@ class RuntimeService:
             "recommended_chunk_size": max(1, min(default_chunk_size, queue_remaining or 1)),
         }
 
-    def _execute_media_derivative_run(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-    ) -> None:
-        self.artifact_coordination_service.execute_media_derivative_run(
-            run,
-            repository=repository,
-        )
-
     def _process_media_batch_item(self) -> dict[str, object] | None:
         return self.media_derivative_batch.process_one()
 
@@ -1141,7 +1141,7 @@ class RuntimeService:
             run = repository.get_run(run_id)
             if run is None or run.site_id != site_id:
                 raise RuntimeRunNotFoundError(run_id)
-            if not self._is_cloud_batch_runtime_run(run):
+            if run.ability_name not in CLOUD_BATCH_RUNTIME_ABILITIES:
                 raise RuntimeExecutionContractError(
                     "runtime.retry_not_supported",
                     "retry is only supported for nightly inspection cloud batch runs",
@@ -2892,28 +2892,30 @@ class RuntimeService:
                 error_message=f"{feature} is temporarily paused",
             )
             return
-        if self._is_cloud_batch_runtime_run(run):
+        if run.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
             self._execute_cloud_batch_runtime_run(run, repository=repository)
             return
         if run.execution_kind == "media_derivative":
-            self._execute_media_derivative_run(run, repository=repository)
+            self.artifact_coordination_service.execute_media_derivative_run(
+                run, repository=repository,
+            )
             return
-        if self._is_media_batch_plan_run(run):
+        if run.ability_name in MEDIA_BATCH_PLAN_ABILITIES:
             self._execute_media_batch_plan_run(run, repository=repository)
             return
-        if self._is_media_governance_audit_run(run):
+        if run.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
             self._execute_media_governance_audit_run(run, repository=repository)
             return
-        if self._is_image_context_evidence_run(run):
+        if run.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
             self._execute_image_context_evidence_run(run, repository=repository)
             return
-        if self._is_image_source_run(run):
+        if run.ability_name in IMAGE_SOURCE_ABILITIES:
             self._execute_image_source_run(run, repository=repository)
             return
-        if self._is_site_knowledge_run(run):
+        if run.ability_name in SITE_KNOWLEDGE_ABILITIES:
             self._execute_site_knowledge_run(run, repository=repository)
             return
-        if self._is_web_search_run(run):
+        if run.ability_name in WEB_SEARCH_ABILITIES:
             self._execute_web_search_run(run, repository=repository)
             return
 
@@ -2931,7 +2933,7 @@ class RuntimeService:
         try:
             input_payload = self._get_execution_input_payload(run)
         except RuntimeError:
-            if not self._is_wordpress_ai_connector_run(run):
+            if run.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
                 raise
             self.run_lifecycle_service.fail_run(
                 repository,
@@ -2941,7 +2943,7 @@ class RuntimeService:
             )
             return
         connector_envelope: dict[str, Any] | None = None
-        if self._is_wordpress_ai_connector_run(run):
+        if run.ability_name in CONNECTOR_RUNTIME_ABILITIES:
             try:
                 connector_envelope = self.contract_validator.normalize_connector_runtime_envelope(
                     ability_name=str(run.ability_name or ""),
@@ -3189,7 +3191,7 @@ class RuntimeService:
                     accepted=False, output={},
                     error_code=error.error_code, error_message=error.message,
                 )
-        if not self._is_wordpress_ai_connector_run(run):
+        if run.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
             return ProviderOutputDecision(accepted=True, output=provider_output)
         grounded_context = getattr(run, "_wordpress_grounded_context", None)
         decision = self.wordpress_operation_runtime.prepare_provider_output(
@@ -3245,9 +3247,10 @@ class RuntimeService:
         policy: dict[str, object],
         finalization_context: object | None,
     ) -> dict[str, Any]:
+        artifacts = self.artifact_coordination_service
         if self._requires_image_artifact(run):
             try:
-                provider_output = self._materialize_image_generation_output(
+                provider_output = artifacts.materialize_image_generation_output(
                     run,
                     repository=repository,
                     provider_output=provider_output,
@@ -3258,9 +3261,9 @@ class RuntimeService:
                     error.error_code,
                     error.message,
                 ) from error
-        if self._is_audio_generation_run(run):
+        if run.ability_name in AUDIO_GENERATION_ABILITIES:
             try:
-                provider_output = self._materialize_audio_generation_output(
+                provider_output = artifacts.materialize_audio_generation_output(
                     run,
                     repository=repository,
                     provider_output=provider_output,
@@ -3896,7 +3899,7 @@ class RuntimeService:
             execution_kind=request.execution_kind,
             payload_json=payload_json if payload_json is not None else request.input_payload,
         )
-        if payload_json is None and self._supports_automatic_web_search(request):
+        if payload_json is None and request.ability_name not in _SKIP_AUTO_SEARCH_ESTIMATE:
             plan = build_automatic_web_search_plan(
                 request.input_payload,
                 ability_name=request.ability_name,
@@ -3920,20 +3923,6 @@ class RuntimeService:
                     float(self._coerce_float(search_component.get("rate")) or 0.0),
                 )
         return round(max(0.0, estimate), 6)
-
-    def _supports_automatic_web_search(self, request: RuntimeRequest) -> bool:
-        return not any(
-            predicate(request)
-            for predicate in (
-                self._is_cloud_batch_runtime_request,
-                self._is_site_ops_analysis_request,
-                self._is_media_batch_plan_request,
-                self._is_image_context_evidence_request,
-                self._is_image_source_request,
-                self._is_site_knowledge_request,
-                self._is_web_search_request,
-            )
-        )
 
     def _build_web_search_usage_context(
         self,
@@ -6036,9 +6025,6 @@ class RuntimeService:
         text = " ".join(str(part or "").strip() for part in parts if str(part or "").strip())
         return " ".join(text.split())[:500]
 
-    def _is_image_source_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in IMAGE_SOURCE_ABILITIES
-
     @staticmethod
     def _requires_image_artifact(subject: RuntimeRequest | RunRecord) -> bool:
         return subject.ability_name in IMAGE_GENERATION_ABILITIES or (
@@ -6046,27 +6032,6 @@ class RuntimeService:
             and subject.execution_kind == "image_generation"
             and subject.profile_id == WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID
         )
-
-    def _is_media_batch_plan_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in MEDIA_BATCH_PLAN_ABILITIES
-
-    def _is_media_governance_audit_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES
-
-    def _is_site_ops_analysis_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in SITE_OPS_ANALYSIS_ABILITIES
-
-    def _is_image_context_evidence_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES
-
-    def _is_cloud_batch_runtime_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES
-
-    def _is_site_knowledge_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in SITE_KNOWLEDGE_ABILITIES
-
-    def _is_web_search_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in WEB_SEARCH_ABILITIES
 
     def _is_wordpress_ai_connector_managed_request(self, request: RuntimeRequest) -> bool:
         if request.ability_name in CONNECTOR_RUNTIME_ABILITIES:
@@ -6079,61 +6044,6 @@ class RuntimeService:
             and str(input_payload.get("connector_id") or "") == "npcink-cloud"
             and str(input_payload.get("task") or "") == "image_generation"
         )
-
-    def _is_image_source_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in IMAGE_SOURCE_ABILITIES
-
-    def _is_audio_generation_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in AUDIO_GENERATION_ABILITIES
-
-    def _materialize_audio_generation_output(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        provider_output: dict[str, Any],
-    ) -> dict[str, Any]:
-        return self.artifact_coordination_service.materialize_audio_generation_output(
-            run=run,
-            repository=repository,
-            provider_output=provider_output,
-        )
-
-    def _materialize_image_generation_output(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        provider_output: dict[str, Any],
-        media_candidates: tuple[ProviderMediaCandidate, ...],
-    ) -> dict[str, Any]:
-        return self.artifact_coordination_service.materialize_image_generation_output(
-            run=run,
-            repository=repository,
-            provider_output=provider_output,
-            media_candidates=media_candidates,
-        )
-
-    def _is_media_batch_plan_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in MEDIA_BATCH_PLAN_ABILITIES
-
-    def _is_media_governance_audit_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in MEDIA_GOVERNANCE_AUDIT_ABILITIES
-
-    def _is_image_context_evidence_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in IMAGE_CONTEXT_EVIDENCE_ABILITIES
-
-    def _is_cloud_batch_runtime_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in CLOUD_BATCH_RUNTIME_ABILITIES
-
-    def _is_site_knowledge_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in SITE_KNOWLEDGE_ABILITIES
-
-    def _is_web_search_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in WEB_SEARCH_ABILITIES
-
-    def _is_wordpress_ai_connector_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in CONNECTOR_RUNTIME_ABILITIES
 
     def _prepare_wordpress_operation_execution_input(
         self,
@@ -6663,7 +6573,9 @@ class RuntimeService:
         resolution = self.routing_service.resolve(
             profile_id=run.profile_id,
             execution_kind=(
-                "vision" if self._is_image_context_evidence_run(run) else run.execution_kind
+                "vision"
+                if run.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES
+                else run.execution_kind
             ),
         )
         return resolution.selected_candidate
