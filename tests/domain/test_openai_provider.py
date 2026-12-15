@@ -252,11 +252,47 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
         "cache_write": 0.4,
     }
     assert snapshot.models[1].feature == "vision"
-    assert snapshot.models[1].instances[0].endpoint_variant == "responses"
+    assert snapshot.models[1].instances[0].endpoint_variant == "chat_completions"
     assert snapshot.models[2].feature == "image_generation"
     assert snapshot.models[2].instances[0].endpoint_variant == "image_generations"
     assert snapshot.models[3].feature == "embedding"
     assert snapshot.models[3].instances[0].endpoint_variant == "embeddings"
+
+
+@pytest.mark.parametrize("model_id,tier", [
+    ("sample-pro", "quality"), ("sample-flash", "balanced"), ("sample-mini", "quality"),
+])
+def test_text_protocol_ignores_tier_name_and_upstream_endpoint(model_id: str, tier: str) -> None:
+    payload = {"id": model_id, "tier": tier, "endpoint_variant": "responses"}
+    for declaration, expected in [
+        ({}, "chat_completions"),
+        ({"endpoint_variant": "responses"}, "chat_completions"),
+        ({"endpoint_variant": "responses", "source": "operator", "revision": "1"}, "responses"),
+    ]:
+        adapter = OpenAIProviderAdapter(
+            model_namespace_prefix="custom", model_metadata_overrides={model_id: declaration},
+        )
+        seed = adapter._build_catalog_model_seed(payload)
+        assert seed is not None and seed.instances[0].endpoint_variant == expected
+        assert tier in seed.instances[0].capability_tags
+        path, body = adapter._build_http_request(_build_request(
+            execution_kind="text", endpoint_variant=seed.instances[0].endpoint_variant,
+            model_id=seed.model_id, input_payload={"input": "example"},
+        ))
+        assert path.endswith("responses" if expected == "responses" else "chat/completions")
+        assert body["model"] == model_id
+
+
+def test_explicit_chat_rejects_stale_responses_without_dispatch() -> None:
+    adapter = OpenAIProviderAdapter(model_namespace_prefix="custom", model_metadata_overrides={
+        "custom/model": {"endpoint_variant": "chat_completions", "source": "ops", "revision": "1"},
+    })
+    with pytest.raises(ProviderExecutionError, match="endpoint") as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses", model_id="custom/model",
+            input_payload={"input": "example"},
+        ))
+    assert not error.value.retryable
 
 
 def test_openai_adapter_classifies_qwen_vl_catalog_models_as_vision() -> None:
@@ -347,6 +383,7 @@ def test_openai_adapter_applies_bounded_operator_model_metadata_overrides() -> N
             "gateway-model": {
                 "context_window": 64000,
                 "feature": "vision",
+                "endpoint_variant": "responses",
                 "price_input": 1.25,
                 "price_output": 5,
                 "price_cache_read": 0.125,

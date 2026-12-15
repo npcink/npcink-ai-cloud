@@ -86,3 +86,12 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 新增同实例只换端点与连接换地址对照：旧证据不能重存、不能运行，仍看到已配置的槽位；保留视觉兼容字段一致性。改前改后 3 项对照均通过，目录、路由、能力、预算、Connector、API、契约与本地预览脚本测试 11 个文件 394 项通过，无真实探测。只有证据格式确实分叉时才引入新判定，并先给失效与迁移方案。
 
 **另一个待决点：调价也可能影响同连接其他型号。** 临时 SQLite 中 A、B 共用连接，固定 B 的端点与型号，仅改 A 的 `price_input`，B 的文本指纹发生变化；仅改 `model_ids` 不变。[连接身份](../../app/adapters/repositories/catalog_repository.py)将整份 `model_metadata_overrides` 纳入文本身份。不要直接删除这个键或在验证失败时兼容任意旧指纹，否则可能让旧协议证据误放行。后续建议先盘点已验证路由，再评估只纳入影响本型号实际请求的字段；明确旧证据失效范围、重验成本和回退后再改。未核实生产发生过此情况。
+
+### 9. 文本协议从型号和档位中独立（取代第 6 节待决项中的旧规则）
+
+2026-12-15 经操作者确认。M4 开发库只读聚合（事务回滚）中，文本/视觉实例有 Chat 198、Responses 18、原生 Ollama 4，不能全部切换；查到带出处的两个 Chat 声明与实例一致。不是生产清单，也不是调用成功证明。
+
+- 常用 `openai_compatible` 在已有连接 `config.model_metadata_overrides[上游型号]` 设置 `{"endpoint_variant":"chat_completions","source":"operator","revision":"v1"}`；需要 Responses 时改为 `responses`。原生 `ollama_chat` 仍须明确声明。用实际来源及版本，覆盖时保留该条已有价格和能力。API 保存后同步目录、核对实例、验证对应路由，再决定是否绑定；没有新增网页设置。缺来源、版本或未知协议的单端点声明在连接保存/预览拒绝，适配器不信任上游同名字段。声明不是能力验证。
+- [兼容适配器](../../app/adapters/providers/openai.py)和旧网关的新文本、视觉对话统一默认 Chat；删掉 `quality → responses` 和 `qwen3-vl` 协议特判。档位标签仍供旧推荐排序，不能用于传输。图片、向量、专有协议和固定样本仍按原契约。新模型只支持 Responses 时必须显式填写，不能失败后换协议。
+- [入库](../../app/adapters/repositories/catalog_repository.py)优先显式声明，否则相同供应商、型号、实例保留已有 Chat/Responses，不凭历史启用 Ollama；删除声明不等于强制切回 Chat。`raw_json.text_endpoint_source` 标明 operator / stored / default。实际执行中若已加载的新声明与旧候选冲突，发请求前拒绝，不静默改路。上线前必须检查存量声明（原来未生效的 Chat/Responses 现在会生效）。撤回时按记录恢复原声明、同步目录并重新核验，不能只回退代码就假定数据已恢复。
+- 4 个新反例改前失败；首轮发现 3 个原视觉断言隐含默认 Responses，改为分别验证新默认和显式 Responses，另测存量保留、显式切换、无效输入拒绝和实际请求路径。7 个定向文件 260 项通过，Ruff/mypy 通过。不为新厂商再添名字判断，只有协议本身无法表达且有实际请求证据才评估扩展。

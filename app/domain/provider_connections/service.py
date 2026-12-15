@@ -27,6 +27,7 @@ from app.adapters.providers.openai import (
     ALLOWED_PROVIDER_IMAGE_RESPONSE_FORMATS,
     MAX_MODEL_METADATA_OVERRIDES,
     OpenAIProviderAdapter,
+    normalize_model_metadata_overrides,
     normalize_provider_image_output_hosts,
     normalize_provider_output_hosts,
 )
@@ -1446,8 +1447,19 @@ class ProviderConnectionAdminService:
         # config. Editing/previewing a saved local connection must retain it.
         raw_config = _dict(payload.get("config"))
         overrides = _dict(raw_config.get("model_metadata_overrides"))
+        normalized_overrides = normalize_model_metadata_overrides(
+            config.get("model_metadata_overrides"),
+        )
         for model_id, override in overrides.items():
-            if not isinstance(override, dict) or "image_capabilities" not in override:
+            if not isinstance(override, dict):
+                continue
+            validated = normalized_overrides.get(_string(model_id), {})
+            if "endpoint_variant" in override and "endpoint_variant" not in validated:
+                raise ProviderConnectionAdminError(
+                    "provider_connection.endpoint_variant_invalid",
+                    "model endpoint requires a supported protocol, source and revision",
+                )
+            if "image_capabilities" not in override:
                 continue
             choices = override["image_capabilities"]
             if (

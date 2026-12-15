@@ -84,6 +84,8 @@ ALLOWED_MODEL_METADATA_OVERRIDE_FIELDS = frozenset(
         "revision",
     }
 )
+DEFAULT_TEXT_ENDPOINT = "chat_completions"
+TEXT_ENDPOINTS = (DEFAULT_TEXT_ENDPOINT, "responses", "ollama_chat")
 MAX_MODEL_METADATA_OVERRIDES = 100
 ALLOWED_PROVIDER_IMAGE_USAGE_FIELDS = frozenset(
     {
@@ -109,7 +111,7 @@ def _truncate_upstream_error_message(value: str) -> str:
     return f"{value[:MAX_UPSTREAM_ERROR_MESSAGE_CHARS]}...[truncated]"
 
 
-def _normalize_model_metadata_overrides(
+def normalize_model_metadata_overrides(
     value: object,
 ) -> dict[str, dict[str, object]]:
     if not isinstance(value, dict):
@@ -150,7 +152,7 @@ def _normalize_model_metadata_overrides(
                     override[key] = feature
                 continue
             if key == "endpoint_variant":
-                if raw_value in ("ollama_chat", "image_generations", "image_edits"):
+                if raw_value in (*TEXT_ENDPOINTS, *IMAGE_ENDPOINTS.values()):
                     override[key] = raw_value
                 continue
             if key == "endpoint_variants":
@@ -287,7 +289,7 @@ class OpenAIProviderAdapter:
             else bool(prompt_cache_affinity_enabled)
         )
         self._prompt_cache_key_supported = self.prompt_cache_affinity_enabled
-        self.model_metadata_overrides = _normalize_model_metadata_overrides(
+        self.model_metadata_overrides = normalize_model_metadata_overrides(
             model_metadata_overrides
         )
         if self.provider_label:
@@ -527,9 +529,18 @@ class OpenAIProviderAdapter:
             name for name, endpoint in IMAGE_ENDPOINTS.items()
             if endpoint == request.endpoint_variant
         ), None)
+        upstream_id = self._resolve_runtime_model_id(request.model_id)
+        override = self._model_metadata_override(upstream_id, request.model_id)
+        declared = override.get("endpoint_variant")
+        if (
+            request.endpoint_variant in TEXT_ENDPOINTS and declared in TEXT_ENDPOINTS
+            and request.endpoint_variant != declared
+        ):
+            raise ProviderExecutionError(
+                "provider.invalid_request", "text endpoint changed; refresh the model catalog",
+                retryable=False,
+            )
         if capability:
-            upstream_id = self._resolve_runtime_model_id(request.model_id)
-            override = self._model_metadata_override(upstream_id, request.model_id)
             choices = override.get("image_capabilities")
             if isinstance(choices, dict) and choices.get(capability) is False:
                 # A stale catalog/binding must not dispatch an operation the
@@ -1856,21 +1867,22 @@ class OpenAIProviderAdapter:
         region = self._infer_catalog_region(effective_payload)
         status = self._infer_catalog_status(effective_payload)
         is_deprecated = self._infer_catalog_deprecated(status, effective_payload)
-        endpoint_variant = self._select_catalog_endpoint_variant(feature, tier)
-        if feature == "vision" and "qwen3-vl" in model_id.lower():
-            endpoint_variant = "chat_completions"
-        # Native Ollama transport is an explicit operator declaration, never
-        # inferred from a model name or an untrusted upstream catalog field.
-        if feature in {"text", "vision"} and metadata_override.get(
-            "endpoint_variant"
-        ) == "ollama_chat":
-            endpoint_variant = "ollama_chat"
-        endpoint_variants = [endpoint_variant]
+        # Only validated operator metadata may choose a text transport. Upstream
+        # catalog fields and quality labels are not protocol declarations.
+        endpoint_source = ""
         if feature == "image_generation":
             endpoint_variants = [
                 variant for capability, variant in IMAGE_ENDPOINTS.items()
                 if image_declarations[capability]["supported"]
             ]
+        elif feature == "embedding":
+            endpoint_variants = ["embeddings"]
+        else:
+            declared = metadata_override.get("endpoint_variant")
+            if isinstance(declared, str) and declared in TEXT_ENDPOINTS:
+                endpoint_source, endpoint_variants = "operator", [declared]
+            else:
+                endpoint_source, endpoint_variants = "default", [DEFAULT_TEXT_ENDPOINT]
         runtime_pricing = self._runtime_cache_pricing(effective_payload)
         override_evidence = {
             key: metadata_override[key]
@@ -1920,6 +1932,7 @@ class OpenAIProviderAdapter:
             ),
             raw_json={
                 "catalog_source": "provider_api",
+                **({"text_endpoint_source": endpoint_source} if endpoint_source else {}),
                 "tier": tier,
                 "owned_by": payload.get("owned_by"),
                 "upstream_model_id": model_id,
@@ -2217,15 +2230,6 @@ class OpenAIProviderAdapter:
             ("metadata", "deprecated"),
         )
         return deprecated is True
-
-    def _select_catalog_endpoint_variant(self, feature: str, tier: str) -> str:
-        if feature == "embedding":
-            return "embeddings"
-        if feature == "image_generation":
-            return "image_generations"
-        if feature == "vision" or tier == "quality":
-            return "responses"
-        return "chat_completions"
 
     def _build_catalog_capability_tags(
         self,

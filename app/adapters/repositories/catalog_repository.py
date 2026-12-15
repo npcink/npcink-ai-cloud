@@ -316,16 +316,23 @@ class CatalogRepository:
         )
         self.session.flush()
 
-        stale_instances_statement = select(CatalogInstance).where(
-            CatalogInstance.provider_id == snapshot.provider_id
-        )
-        if incoming_instance_ids:
-            stale_instances_statement = stale_instances_statement.where(
-                CatalogInstance.instance_id.not_in(incoming_instance_ids)
-            )
-        stale_instances = list(self.session.scalars(stale_instances_statement))
-        for instance in stale_instances:
-            self.session.delete(instance)
+        saved = select(CatalogInstance).where(CatalogInstance.provider_id == snapshot.provider_id)
+        existing = {item.instance_id: item for item in self.session.scalars(saved)}
+        # A new default must never silently migrate a saved Chat/Responses route.
+        for model in snapshot.models:
+            metadata = model.raw_json or {}
+            if metadata.get("text_endpoint_source") != "default":
+                continue
+            for candidate in model.instances:
+                previous = existing.get(candidate.instance_id)
+                if (
+                    previous is not None and previous.model_id == model.model_id
+                    and previous.endpoint_variant in {"chat_completions", "responses"}
+                ):
+                    candidate.endpoint_variant = previous.endpoint_variant
+                    metadata["text_endpoint_source"] = "stored"
+        for stale_id in existing.keys() - set(incoming_instance_ids):
+            self.session.delete(existing[stale_id])
 
         stale_models_statement = select(CatalogModel).where(
             CatalogModel.provider_id == snapshot.provider_id

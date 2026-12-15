@@ -10,7 +10,7 @@ from app.adapters.providers.base import (
     ProviderCatalogRefreshError,
     ProviderCatalogSnapshot,
 )
-from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.openai import DEFAULT_TEXT_ENDPOINT, OpenAIProviderAdapter
 
 
 class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
@@ -123,7 +123,7 @@ class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
 
         status = "available"
         tier = self._infer_catalog_tier(upstream_model_id, feature, {})
-        endpoint_variant = self._select_catalog_endpoint_variant(feature, tier)
+        endpoint_variant = "embeddings" if feature == "embedding" else DEFAULT_TEXT_ENDPOINT
         catalog_model_id = self._namespace_catalog_model_id(upstream_model_id)
 
         return CatalogModelSeed(
@@ -144,6 +144,7 @@ class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
             ),
             raw_json={
                 "catalog_source": "litellm_gateway",
+                **({"text_endpoint_source": "default"} if feature != "embedding" else {}),
                 "tier": tier,
                 "upstream_model_id": upstream_model_id,
                 "litellm_provider": self._resolve_provider_name(model_name, params, info),

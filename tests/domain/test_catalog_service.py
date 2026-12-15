@@ -797,3 +797,21 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
     assert "gpt-4.1-mini" not in balanced_models["recommended_sets"]["text.balanced"]["model_ids"]
 
     dispose_engine(database_url)
+
+
+def test_existing_responses_route_changes_only_for_explicit_chat(tmp_path: Path) -> None:
+    db = _sqlite_url(tmp_path)
+    init_schema(db)
+    service = CatalogService(db, providers={})
+    for declaration, expected in [
+        ("responses", "responses"), (None, "responses"), ("chat_completions", "chat_completions"),
+    ]:
+        adapter = OpenAIProviderAdapter(model_metadata_overrides={"example-pro": {
+            "endpoint_variant": declaration, "source": "operator", "revision": "v1",
+        }})
+        seed = adapter._build_catalog_model_seed({"id": "example-pro"})
+        assert seed is not None
+        snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [seed])
+        service.store_provider_snapshot(snapshot)
+        assert service.get_model(seed.model_id)["instances"][0]["endpoint_variant"] == expected
+    dispose_engine(db)

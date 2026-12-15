@@ -222,3 +222,19 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         binding = session.get(RoutingBinding, SHORT_TEXT)
         assert binding is not None and binding.candidate_instance_ids == []
         assert binding.revision == "runtime-profiles-admin-test-preserve"
+
+
+@pytest.mark.parametrize("declaration", [
+    {"endpoint_variant": "responses"},
+    {"endpoint_variant": "unsupported", "source": "ops", "revision": "v1"},
+])
+def test_invalid_endpoint_rejected_before_fetch(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]], declaration: dict,
+) -> None:
+    _, client = _build_client(tmp_path, providers={})
+    response = mutate(client, "POST", "", "invalid-protocol", supplier(config={
+        "model_ids": ["zeta"], "model_metadata_overrides": {"zeta": declaration},
+    }))
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "provider_connection.endpoint_variant_invalid"
+    assert not upstream[1]
