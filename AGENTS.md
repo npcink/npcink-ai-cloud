@@ -73,6 +73,10 @@ Cloud must **not** become a second WordPress control plane, ability/workflow
 registry, approval/preflight/audit truth, prompt/router/preset owner, or
 WordPress write owner. See [cloud-content-generation-boundary-v1.md](docs/cloud-content-generation-boundary-v1.md).
 
+Before changing provider connections, pricing or model selection, read the
+[provider simplification decisions](docs/engineering/provider-simplification.md).
+Record removals and changed behavior there with rationale, replacement and verification.
+
 ## Cross-repo floors (最低配)
 
 跨仓发版/联调以 [docs/compatibility-matrix.md](docs/compatibility-matrix.md) 为单一真相源；Cloud 发版须更新该表一行；不做运行时硬拒。
