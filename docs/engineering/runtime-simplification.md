@@ -217,7 +217,8 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - 原来三个路由文件四次组装服务。[runtime_service_for_request](../../app/api/runtime_route_support.py) 统一数据库、队列和回调参数。resolve、execute、媒体与手动重试显式解析执行适配器；查询、取消、repair 仍走构造器默认值，不引入动态连接读取。不要把请求期实例改成全局缓存。
 - 首次 execute 的 `data` 和手动重试的 `data.retry_run` 原来各列 21 个字段；现在只改 [RuntimeRunProjector.build_execution_response_payload](../../app/domain/runtime/run_projection.py)，使用已记录的八项上下文。禁止自动序列化整个内部对象。重试 m1 的来源和边界、执行 m2、各自的鉴权、幂等、线程池和 trace 不合并。
 - [runtime](../../app/api/routes/runtime.py) 区分站点不匹配和业务错误。 [runs](../../app/api/routes/runs.py) 只捕获各端点原有异常，HTTP 状态由领域错误提供；按幂等键未命中仍回空 ID，repair 审计错误不套通用模板。
-- 改前 5 项通过；静态对照两份旧字段与新投影，另验重试字段集、上下文一致但 run_id 不同。改后 API、媒体、投影、注册与暂停 619 项通过，Ruff/mypy 通过。Starlette 弃用及媒体测试故意打断关闭时析构告警各一条，后者转 17。回退须同时还原路由与投影；只在外部协议或装配依赖真正分化时拆开。
+- 改前 5 项通过；静态对照两份旧字段与新投影，另验重试字段集、上下文一致但 run_id 不同。改后 API、媒体、投影、注册与暂停 619 项通过，Ruff/mypy 通过。Starlette 弃用及媒体测试故意打断关闭时析构告警各一条，后者已在总表 17 修复。回退须同时还原路由与投影；只在外部协议或装配依赖真正分化时拆开。
+- 20 复查补正：联合回归发现 `runtime_route_support.py` 没有登记 PR 影响范围，触发未知 API 模块全选和契约失败。现在 [API_IMPACT_SPECS](../../scripts/select-pr-backend-tests.py) 直接取 runtime、runs、media_derivatives 三个使用方的并集，不复制用例清单。[选择器契约](../../tests/contract/test_select_pr_backend_tests.py)同时约束商业、运行装配和未知模块兜底；新增调用方须核对覆盖。只有装配文件移除或调用方改变才撤销或调整映射，不能删全模块清点断言。修正前新增反例与清点各失败一项；修正后选择器与 CI 效率契约 119 项、选中的 16 个 API 文件 574 项通过。
 
 ## 27. Web 与 CLI 引用同一组运行，不混用分母（2026-12-15，13）
 

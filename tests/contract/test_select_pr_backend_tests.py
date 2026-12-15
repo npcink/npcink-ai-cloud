@@ -4,6 +4,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = ROOT / "scripts" / "select-pr-backend-tests.py"
 
@@ -67,10 +69,19 @@ def test_service_route_changes_select_the_bounded_service_family() -> None:
     assert "tests/api/test_runtime_execute.py" not in selected_paths
 
 
-def test_shared_commercial_support_selects_both_router_test_families() -> None:
-    selected, fallback = selector.select_impacted_tests(["app/api/commercial_route_support.py"])
+@pytest.mark.parametrize(
+    ("support", "routes"),
+    [
+        ("commercial_route_support", ("portal", "service")),
+        ("runtime_route_support", ("runtime", "runs", "media_derivatives")),
+    ],
+)
+def test_shared_support_selects_its_router_test_families(
+    support: str, routes: tuple[str, ...],
+) -> None:
+    selected, fallback = selector.select_impacted_tests([f"app/api/{support}.py"])
     routers, router_fallback = selector.select_impacted_tests(
-        ["app/api/routes/portal.py", "app/api/routes/service.py"]
+        [f"app/api/routes/{name}.py" for name in routes]
     )
 
     assert fallback == router_fallback == []
