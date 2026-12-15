@@ -179,6 +179,13 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 
 路由按顺序检查目录许可、实际执行适配器、精确能力证据和文本兼容性。删除单调用判断 `_provider_is_executable`，仍保留未提供执行集合时的原语义；`hosted_router.v1` 只从 `RoutingResolution` 默认值写入，不改旧快照。连接及证据读取的边界、反例、验证和回退见[供应商第 29 节](provider-simplification.md)。
 
+## 21. 每次模型尝试只组装一次调用证据（2026-12-15）
+
+- [ProviderCallEvidenceCommand](../../app/domain/runtime/provider_execution.py) 的 `from_result`、`from_error` 分别负责已返回的结果和执行异常。普通调用、图片翻译与规划不再重复填身份、用量、费用、重试、备用及超时延迟。删除两层私有记录方法；主链在决定是否重试或切换前调用 `record_provider_call`。输出被拒仍记录已发生的消耗，只有拒绝时才叠加拒绝信息；最终制品处理失败不是第二次调用。
+- [RuntimeService](../../app/domain/runtime/service.py) 的 `_source_call_evidence` 统一七处外部来源记录，身份来自实际来源，不用父运行的模型。图片识别传 token；独立搜索和图片识别显式传原预算凭据。自动搜索保留原记录方式，`source_type` 和 `intent` 都来自同一意图，不再传两次。嵌入的区域、异常延迟及确定性批处理身份不同，仍独立。未改定价、扣费、预算预留/核销、事务提交或失败分派。
+- 不把执行器改成直接依赖路由、图片或商业服务。`ProviderCandidate` 与回调协议在[提取边界测试](../../tests/domain/test_runtime_provider_execution.py)保护下隔离这些依赖；公共运行查询门面另有[生命周期契约](../../tests/domain/test_runtime_run_lifecycle.py)。去掉没有责任的转发，不为减行数删掉隔离边界。
+- `RuntimeService` 改写的 11 个构造点 × 24 组异常码、来源码、预算凭据与重试输入，共 264 组新旧命令一致。拒绝后切备用用例改前改后各记两条，费用与上下文一致。执行器、事务、队列、预算、搜索、图像与 Connector 等十文件 494 项，Ruff/mypy 通过。回退还原命令构造与所有调用方；只有证据语义不同才增加分支，不复制整条记录流程。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。

@@ -684,7 +684,9 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
                 error_message="empty output",
                 usage_context={"output_quality_reason": "test_rejected_shape"},
             )
-        return ProviderOutputDecision(accepted=True, output=output)
+        return ProviderOutputDecision(
+            accepted=True, output=output, usage_context={"not_a_rejection": True},
+        )
 
     service = execution_service(
         providers={"primary": primary, "fallback": fallback},
@@ -716,6 +718,11 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
             None,
         ]
         assert calls[1].fallback_used is True
+        assert [(call.tokens_in, call.tokens_out, call.cost) for call in calls] == [
+            (4, 3, 0.2), (4, 3, 0.2),
+        ]
+        assert len(usage_recorder.calls) == 2
+        assert usage_recorder.calls[1]["usage_context"] == {}
         assert usage_recorder.calls[0]["usage_context"] == {
             "output_quality_reason": "test_rejected_shape",
         }

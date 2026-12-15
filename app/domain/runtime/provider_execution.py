@@ -43,6 +43,38 @@ class ProviderCallEvidenceCommand:
     error_code: str | None = None
     budget_claim_ids: tuple[str, ...] = ()
 
+    @classmethod
+    def from_result(
+        cls, candidate: ProviderCandidate, result: ProviderExecutionResult, *,
+        retry_count: int = 0, fallback_used: bool = False, error_code: str | None = None,
+        budget_claim_ids: tuple[str, ...] = (),
+    ) -> ProviderCallEvidenceCommand:
+        # A rejected output is still a completed call with the original cost and latency.
+        return cls(
+            provider_id=candidate.provider_id, model_id=candidate.model_id,
+            instance_id=candidate.instance_id, region=candidate.region,
+            latency_ms=result.latency_ms, tokens_in=result.tokens_in, tokens_out=result.tokens_out,
+            cost=result.cost, retry_count=retry_count, fallback_used=fallback_used,
+            error_code=error_code, budget_claim_ids=budget_claim_ids,
+        )
+
+    @classmethod
+    def from_error(
+        cls, candidate: ProviderCandidate, error: ProviderExecutionError, *,
+        timeout_ms: int, retry_count: int = 0, fallback_used: bool = False,
+        budget_claim_ids: tuple[str, ...] = (),
+    ) -> ProviderCallEvidenceCommand:
+        return cls(
+            provider_id=candidate.provider_id, model_id=candidate.model_id,
+            instance_id=candidate.instance_id, region=candidate.region,
+            latency_ms=timeout_ms if error.error_code == "provider.timeout" else 0,
+            tokens_in=max(0, int(error.tokens_in or 0)),
+            tokens_out=max(0, int(error.tokens_out or 0)),
+            cost=max(0.0, float(error.cost or 0.0)),
+            retry_count=retry_count, fallback_used=fallback_used,
+            error_code=error.error_code, budget_claim_ids=budget_claim_ids,
+        )
+
 
 class ProviderUsageRecorder(Protocol):
     def record_provider_call_usage(
@@ -479,15 +511,14 @@ class RuntimeProviderExecutionService:
                             **(error.usage_context or {}),
                         }
                     self._sanitize_review_error(run, error)
-                    self._record_attempt_error(
-                        repository=repository,
-                        run=run,
-                        candidate=candidate,
-                        retry_count=retry_count,
-                        fallback_used=fallback_used,
-                        timeout_ms=provider_request.timeout_ms,
-                        error=error,
-                        budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
+                    self.record_provider_call(
+                        repository=repository, run=run,
+                        command=ProviderCallEvidenceCommand.from_error(
+                            candidate, error, timeout_ms=provider_request.timeout_ms,
+                            retry_count=retry_count, fallback_used=fallback_used,
+                            budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
+                        ),
+                        usage_context=error.usage_context,
                     )
                     last_error_code = error.error_code
                     last_error_message = (
@@ -520,22 +551,25 @@ class RuntimeProviderExecutionService:
                     provider_output=provider_result.output,
                     finish_reason=provider_result.finish_reason,
                 )
+                usage_context = {
+                    **(preflight_usage_context or {}), **provider_result.usage_context(),
+                }
                 if not decision.accepted:
                     last_candidate, last_fallback_used = candidate, fallback_used
                     last_error_code = decision.error_code
                     last_error_message = self._safe_error_message(run, decision.error_message)
-                    self._record_attempt_result(
-                        repository=repository,
-                        run=run,
-                        candidate=candidate,
-                        retry_count=retry_count,
+                    usage_context.update(decision.usage_context or {})
+                self.record_provider_call(
+                    repository=repository, run=run,
+                    command=ProviderCallEvidenceCommand.from_result(
+                        candidate, provider_result, retry_count=retry_count,
                         fallback_used=fallback_used,
-                        provider_result=provider_result,
-                        error_code=decision.error_code,
-                        preflight_usage_context=preflight_usage_context,
-                        output_usage_context=decision.usage_context,
+                        error_code=None if decision.accepted else decision.error_code,
                         budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
-                    )
+                    ),
+                    usage_context=usage_context,
+                )
+                if not decision.accepted:
                     if decision.error_code not in {
                         "provider.output_incomplete",
                         "provider.output_too_large",
@@ -547,16 +581,6 @@ class RuntimeProviderExecutionService:
                     fail_candidate(candidate, fallback_used, last_error_code, last_error_message)
                     return
 
-                self._record_attempt_result(
-                    repository=repository,
-                    run=run,
-                    candidate=candidate,
-                    retry_count=retry_count,
-                    fallback_used=fallback_used,
-                    provider_result=provider_result,
-                    preflight_usage_context=preflight_usage_context,
-                    budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
-                )
                 try:
                     durable_result = self.output_finalizer(
                         run,
@@ -598,38 +622,6 @@ class RuntimeProviderExecutionService:
             error.message = "article review provider request failed"
             error.usage_context = {}
 
-    def _record_attempt_error(
-        self,
-        *,
-        repository: RuntimeRepository,
-        run: RunRecord,
-        candidate: ProviderCandidate,
-        retry_count: int,
-        fallback_used: bool,
-        timeout_ms: int,
-        error: ProviderExecutionError,
-        budget_claim_ids: tuple[str, ...] = (),
-    ) -> None:
-        self.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
-                instance_id=candidate.instance_id,
-                region=candidate.region,
-                latency_ms=timeout_ms if error.error_code == "provider.timeout" else 0,
-                tokens_in=max(0, int(error.tokens_in or 0)),
-                tokens_out=max(0, int(error.tokens_out or 0)),
-                cost=max(0.0, float(error.cost or 0.0)),
-                retry_count=retry_count,
-                fallback_used=fallback_used,
-                error_code=error.error_code,
-                budget_claim_ids=budget_claim_ids,
-            ),
-            usage_context=error.usage_context,
-        )
-
     @staticmethod
     def _safe_error_message(run: RunRecord, message: str) -> str:
         """Keep payload text out of durable/public errors for no-store runs."""
@@ -640,42 +632,3 @@ class RuntimeProviderExecutionService:
         }:
             return "runtime execution failed"
         return message
-
-    def _record_attempt_result(
-        self,
-        *,
-        repository: RuntimeRepository,
-        run: RunRecord,
-        candidate: ProviderCandidate,
-        retry_count: int,
-        fallback_used: bool,
-        provider_result: ProviderExecutionResult,
-        error_code: str | None = None,
-        preflight_usage_context: dict[str, object] | None = None,
-        output_usage_context: dict[str, object] | None = None,
-        budget_claim_ids: tuple[str, ...] = (),
-    ) -> None:
-        usage_context = {
-            **(preflight_usage_context or {}),
-            **provider_result.usage_context(),
-            **(output_usage_context or {}),
-        }
-        self.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
-                instance_id=candidate.instance_id,
-                region=candidate.region,
-                latency_ms=provider_result.latency_ms,
-                tokens_in=provider_result.tokens_in,
-                tokens_out=provider_result.tokens_out,
-                cost=provider_result.cost,
-                retry_count=retry_count,
-                fallback_used=fallback_used,
-                error_code=error_code,
-                budget_claim_ids=budget_claim_ids,
-            ),
-            usage_context=usage_context,
-        )

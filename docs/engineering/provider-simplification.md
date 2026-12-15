@@ -249,3 +249,7 @@ M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不�
 - 接续第 26 节：`build_provider_model_allowlist` 自行开会话查连接，路由身份和图片修复又各查一遍。现在删除这个中间入口；[目录仓库](../../app/adapters/repositories/catalog_repository.py)按连接 ID 排序读一次启用行，`provider_model_allowlist_from_connections` 和 `provider_route_identities` 用同一份数据。保存前中断检查保留 `proposed_allowlist`，不能用现有许可覆盖拟议选择；能力探测返回后仍重新读取连接，防止探测期间端点变更。脚本与夹具显式传连接，无跨请求缓存。
 - 后台 `latest_capability_evidence` 一次取各实例各能力最近一次记录（时间、ID 降序），同一路径的新鲜失败仍显示。执行和保存查 [verified_route_instance_ids](../../app/domain/model_capabilities/evidence.py)，按能力与精确的 `(instance_id, route_fingerprint)` 对批量取证，仍要求通过且未过期。后台共享文本槽只做一次准入查询。不把最近一次诊断当作准入证明，也不能把不同实例的指纹交叉匹配。每项最近运行记录仍针对各自任务与绑定时间，未合并。
 - [双候选反例](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_text_chain_shares_connection_reads_and_requires_exact_evidence`：另一条路由更新的成功不能放行主槽，更新的失败不能挡住有效备槽。改前连接/证据查询数在选路为 2/2，后台为 3/14，改后分别 1/1、1/2；第 28 节同一夹具总 SELECT 选路 8 → 6，后台 40 → 28 → 14，对照内容相同。九文件 404 项及最终槽位整理后定向 27 项、Ruff/mypy 通过。仅本地 SQLite，未对真实库测性能。回退同步还原仓库与所有调用点，保留反例；只有证据契约统一后才可合并这两类查询。
+
+### 30. 追踪费用先区分模型尝试和外部来源（2026-12-15）
+
+定价仍见第 4 节，记录已发生的结果、拒绝、异常与来源用量查 [Runtime 第 21 节](runtime-simplification.md)。不要为了共用记录格式让自动搜索、独立搜索、图片识别与普通主备共享同一个预算或重试判断。

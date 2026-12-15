@@ -86,6 +86,7 @@ from app.domain.image_context_evidence.contracts import (
 )
 from app.domain.image_context_evidence.service import (
     ImageContextEvidenceProviderError,
+    ImageContextEvidenceProviderUsage,
     ImageContextEvidenceService,
 )
 from app.domain.image_generation.contracts import IMAGE_GENERATION_ABILITIES
@@ -97,7 +98,11 @@ from app.domain.image_sources.contracts import (
     IMAGE_SOURCE_PROFILE_ID,
     ImageSourceContractViolation,
 )
-from app.domain.image_sources.service import ImageSourceProviderError, ImageSourceService
+from app.domain.image_sources.service import (
+    ImageSourceProviderError,
+    ImageSourceProviderUsage,
+    ImageSourceService,
+)
 from app.domain.media_artifacts import ArtifactStore, build_artifact_store
 from app.domain.media_artifacts.input_loading import (
     ArtifactInputError,
@@ -246,7 +251,11 @@ from app.domain.web_search.contracts import (
     WEB_SEARCH_CONTRACT,
     WebSearchContractViolation,
 )
-from app.domain.web_search.service import WebSearchProviderError, WebSearchService
+from app.domain.web_search.service import (
+    WebSearchProviderError,
+    WebSearchProviderUsage,
+    WebSearchService,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
 )
@@ -273,6 +282,24 @@ _SKIP_AUTO_SEARCH_ESTIMATE = (
     | SITE_KNOWLEDGE_ABILITIES
     | WEB_SEARCH_ABILITIES
 )
+
+
+def _source_call_evidence(
+    usage: WebSearchProviderUsage | ImageSourceProviderUsage | ImageContextEvidenceProviderUsage,
+    *,
+    error_code: str | None,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    budget_claim_ids: tuple[str, ...] = (),
+) -> ProviderCallEvidenceCommand:
+    """Managed sources report their own identity, not the parent run's model."""
+    return ProviderCallEvidenceCommand(
+        provider_id=usage.provider_id, model_id=usage.model_id,
+        instance_id=usage.instance_id, region=usage.region, latency_ms=usage.latency_ms,
+        tokens_in=tokens_in, tokens_out=tokens_out, cost=usage.cost,
+        retry_count=0, fallback_used=False, error_code=error_code,
+        budget_claim_ids=budget_claim_ids,
+    )
 
 
 class _ManagedLookupExecutor(Protocol):
@@ -3076,20 +3103,8 @@ class RuntimeService:
                 self.provider_execution_service.record_provider_call(
                     repository=repository,
                     run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=candidate.provider_id,
-                        model_id=candidate.model_id,
-                        instance_id=candidate.instance_id,
-                        region=candidate.region,
-                        latency_ms=(
-                            timeout_ms if error.error_code == "provider.timeout" else 0
-                        ),
-                        tokens_in=max(0, int(getattr(error, "tokens_in", 0) or 0)),
-                        tokens_out=max(0, int(getattr(error, "tokens_out", 0) or 0)),
-                        cost=max(0.0, float(getattr(error, "cost", 0.0) or 0.0)),
-                        retry_count=retry_count,
-                        fallback_used=False,
-                        error_code=error.error_code,
+                    command=ProviderCallEvidenceCommand.from_error(
+                        candidate, error, timeout_ms=timeout_ms, retry_count=retry_count,
                     ),
                     usage_context={"source_type": "image_prompt_translation"},
                 )
@@ -3110,18 +3125,8 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
-                instance_id=candidate.instance_id,
-                region=candidate.region,
-                latency_ms=result.latency_ms,
-                tokens_in=result.tokens_in,
-                tokens_out=result.tokens_out,
-                cost=result.cost,
-                retry_count=successful_retry_count,
-                fallback_used=False,
-                error_code=None,
+            command=ProviderCallEvidenceCommand.from_result(
+                candidate, result, retry_count=successful_retry_count,
             ),
             usage_context={"source_type": "image_prompt_translation"},
         )
@@ -3323,7 +3328,6 @@ class RuntimeService:
                     run,
                     repository=repository,
                     usage=error.usage,
-                    source_type=plan.intent,
                     intent=plan.intent,
                 )
             report = plan.to_report(
@@ -3378,7 +3382,6 @@ class RuntimeService:
             run,
             repository=repository,
             usage=search_result.usage,
-            source_type=plan.intent,
             intent=plan.intent,
         )
         report = build_automatic_web_search_success_report(
@@ -3398,31 +3401,18 @@ class RuntimeService:
         run: RunRecord,
         *,
         repository: RuntimeRepository,
-        usage: Any,
-        source_type: str,
+        usage: WebSearchProviderUsage,
         intent: str,
     ) -> None:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=usage.provider_id,
-                model_id=usage.model_id,
-                instance_id=usage.instance_id,
-                region=usage.region,
-                latency_ms=usage.latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=usage.error_code,
-            ),
+            command=_source_call_evidence(usage, error_code=usage.error_code),
             usage_context={
                 "managed_source": "web_search",
-                "source_type": source_type,
+                "source_type": intent,
                 "intent": intent,
-                "provider": str(getattr(usage, "provider_id", "") or ""),
+                "provider": str(usage.provider_id or ""),
             },
         )
 
@@ -3796,18 +3786,8 @@ class RuntimeService:
                 self.provider_execution_service.record_provider_call(
                     repository=repository,
                     run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=error.usage.provider_id,
-                        model_id=error.usage.model_id,
-                        instance_id=error.usage.instance_id,
-                        region=error.usage.region,
-                        latency_ms=error.usage.latency_ms,
-                        tokens_in=0,
-                        tokens_out=0,
-                        cost=error.usage.cost,
-                        retry_count=0,
-                        fallback_used=False,
-                        error_code=error.usage.error_code or error.error_code,
+                    command=_source_call_evidence(
+                        error.usage, error_code=error.usage.error_code or error.error_code,
                         budget_claim_ids=error.usage.budget_claim_ids,
                     ),
                 )
@@ -3832,18 +3812,8 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=execution.usage.provider_id,
-                model_id=execution.usage.model_id,
-                instance_id=execution.usage.instance_id,
-                region=execution.usage.region,
-                latency_ms=execution.usage.latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=execution.usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=execution.usage.error_code,
+            command=_source_call_evidence(
+                execution.usage, error_code=execution.usage.error_code,
                 budget_claim_ids=execution.usage.budget_claim_ids,
             ),
             usage_context=usage_context,
@@ -4877,18 +4847,9 @@ class RuntimeService:
                 self.provider_execution_service.record_provider_call(
                     repository=repository,
                     run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=error.usage.provider_id,
-                        model_id=error.usage.model_id,
-                        instance_id=error.usage.instance_id,
-                        region=error.usage.region,
-                        latency_ms=error.usage.latency_ms,
-                        tokens_in=error.usage.tokens_in,
-                        tokens_out=error.usage.tokens_out,
-                        cost=error.usage.cost,
-                        retry_count=0,
-                        fallback_used=False,
-                        error_code=error.usage.error_code or error.error_code,
+                    command=_source_call_evidence(
+                        error.usage, error_code=error.usage.error_code or error.error_code,
+                        tokens_in=error.usage.tokens_in, tokens_out=error.usage.tokens_out,
                         budget_claim_ids=error.usage.budget_claim_ids,
                     ),
                 )
@@ -4907,18 +4868,9 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=execution.usage.provider_id,
-                model_id=execution.usage.model_id,
-                instance_id=execution.usage.instance_id,
-                region=execution.usage.region,
-                latency_ms=execution.usage.latency_ms,
-                tokens_in=execution.usage.tokens_in,
-                tokens_out=execution.usage.tokens_out,
-                cost=execution.usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=execution.usage.error_code,
+            command=_source_call_evidence(
+                execution.usage, error_code=execution.usage.error_code,
+                tokens_in=execution.usage.tokens_in, tokens_out=execution.usage.tokens_out,
                 budget_claim_ids=execution.usage.budget_claim_ids,
             ),
         )
@@ -5513,18 +5465,8 @@ class RuntimeService:
                 self.provider_execution_service.record_provider_call(
                     repository=repository,
                     run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=error.usage.provider_id,
-                        model_id=error.usage.model_id,
-                        instance_id=error.usage.instance_id,
-                        region=error.usage.region,
-                        latency_ms=error.usage.latency_ms,
-                        tokens_in=0,
-                        tokens_out=0,
-                        cost=error.usage.cost,
-                        retry_count=0,
-                        fallback_used=False,
-                        error_code=error.usage.error_code or error.error_code,
+                    command=_source_call_evidence(
+                        error.usage, error_code=error.usage.error_code or error.error_code,
                     ),
                 )
             self.run_lifecycle_service.fail_run(
@@ -5542,18 +5484,8 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=execution.usage.provider_id,
-                model_id=execution.usage.model_id,
-                instance_id=execution.usage.instance_id,
-                region=execution.usage.region,
-                latency_ms=execution.usage.latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=execution.usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=execution.usage.error_code,
+            command=_source_call_evidence(
+                execution.usage, error_code=execution.usage.error_code,
             ),
         )
         self.run_lifecycle_service.succeed_run(
@@ -5790,18 +5722,8 @@ class RuntimeService:
             self.provider_execution_service.record_provider_call(
                 repository=repository,
                 run=run,
-                command=ProviderCallEvidenceCommand(
-                    provider_id=candidate.provider_id,
-                    model_id=candidate.model_id,
-                    instance_id=candidate.instance_id,
-                    region=candidate.region,
-                    latency_ms=(timeout_ms if error.error_code == "provider.timeout" else 0),
-                    tokens_in=max(0, int(getattr(error, "tokens_in", 0) or 0)),
-                    tokens_out=max(0, int(getattr(error, "tokens_out", 0) or 0)),
-                    cost=max(0.0, float(getattr(error, "cost", 0.0) or 0.0)),
-                    retry_count=0,
-                    fallback_used=False,
-                    error_code=error.error_code,
+                command=ProviderCallEvidenceCommand.from_error(
+                    candidate, error, timeout_ms=timeout_ms,
                 ),
             )
             return {
@@ -5817,19 +5739,7 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
-                instance_id=candidate.instance_id,
-                region=candidate.region,
-                latency_ms=provider_result.latency_ms,
-                tokens_in=provider_result.tokens_in,
-                tokens_out=provider_result.tokens_out,
-                cost=provider_result.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=None,
-            ),
+            command=ProviderCallEvidenceCommand.from_result(candidate, provider_result),
         )
         prompt_candidates = self._parse_image_prompt_planner_output(
             provider_result.output.get("output_text"),
