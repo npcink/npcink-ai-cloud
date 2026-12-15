@@ -17,6 +17,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
+- 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
 
 ## 依次执行的记录
 
@@ -121,7 +122,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 ### 12. 旧文本档位只留兼容，暂不删路由
 
 - 2026-12-15 查本地代码与 M4 开发库（只读聚合、回滚）：`text.economy`、`text.balanced`、`text.quality` 分别有 189、200、199 个绑定候选位置，`run_records` 分别为 0、5、0 行。候选数不是请求数，记录数不是成功数。没有查生产、外部客户端、未完成队列，不从零记录推断无人使用。
-- **仍有消费者**：三个档位都经[模型目录](../../app/domain/catalog/service.py)输出 `recommended_sets`，并可按 `recommended_for` 筛选。`text.balanced` 还是 Cloud Addon `includes/class-cloud-runtime-request-guards.php` 的缺省值、[图片提示词规划](../../app/domain/runtime/service.py)在 `text.free-gpt55` 之后的备用，以及 `app/ops` 两个联调脚本、`scripts/local-alpha-smoke.sh`、`deploy/remote-smoke.sh`、`deploy/deploy-to-ssh-host.sh` 的既有参数。用量页的历史标签不是调用，但后续仍要能读旧记录。
+- **仍有消费者**：三个档位都经[模型目录](../../app/domain/catalog/service.py)输出 `recommended_sets`，并可按 `recommended_for` 筛选。`text.balanced` 还是 Cloud Addon `includes/class-cloud-runtime-request-guards.php` 的缺省值、[图片提示词规划](../../app/domain/runtime/service.py)在 `text.free-gpt55` 之后的备用，以及当时 `app/ops` 两个联调脚本（第 16 节已移除标题请求冗余字段，目前只剩通用 resolve）、`scripts/local-alpha-smoke.sh`、`deploy/remote-smoke.sh`、`deploy/deploy-to-ssh-host.sh` 的既有参数。用量页的历史标签不是调用，但后续仍要能读旧记录。
 - **只改一处**：`_LEGACY_TEXT_TIERS` 同时给出旧推荐列表顺序与绑定排序，避免再维护两份 ID。保留候选顺序和 JSON 数组，不把三个档位指向新模型，不拿档位推断协议。日常 WordPress 选模仍只改 `wp-ai.short-text` 的主备；不要新增旧档位、为各业务再造选模或重写历史。
 - 以后先核对目标环境的绑定、在途任务、历史及跨仓客户端与筛选请求，迁移明确消费者并验证回退，再决定是否分批退役。优先审查 economy/quality，最后才是 balanced。当前没有数据迁移；如回退本次合并，恢复原静态顺序并运行同一目录契约。新增顺序与绑定对照改前改后均通过；目录、路由和契约 4 个文件 44 项通过，Ruff/mypy 通过。
 
@@ -172,3 +173,10 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - [专用补位](../../app/domain/catalog/configured_candidates.py)与兼容目录重复的六个生图提示合为 `LEGACY_IMAGE_MODEL_HINTS`；`z-image`、`ernie-image` 仍只扩展兼容目录识别，不给其它适配器的裸 ID 增加能力。新型号优先提供带来源的明确声明。LiteLLM `/model/info` 对视觉、向量和不支持的图片有独立约束，不强行合并。
 - 不删 `_infer_catalog_tier` 的 balanced 提示：`pro-v3` 等同时命中 quality，去掉优先级会影响历史推荐顺序。`gpt-5.5` 免费标记、GPT-6.1 Sol 继承默认参数、旧 DeepSeek 价格各自有不同契约，不混入通信协议或新厂商名单。
 - 本地改前改后对照 5 个型号 × 2 个协议 × 3 种连接默认值 × 4 组请求参数，120 组路径和 JSON 内容相同（忽略对象键顺序）。新增前缀含关键词、专用补位与独立 token 上限对照；适配器、连接、目录、Connector 等 9 文件 505 项通过，Ruff、2 个应用文件 mypy 通过。回退只还原本节组装与提示表；未测试真实厂家。
+
+### 20. 旧档位实测：图片翻译仍需要 balanced（2026-12-15）
+
+- [实际调用入口](../../app/domain/runtime/service.py)有两个：要求翻译的已审核图片提示词，以及图片来源的语言模型提示词规划。前者没有路由会停止生成，后者保留规则候选。它们不是 WordPress 标题选模，不应静默改成 `wp-ai.short-text`。第 16 节证明标题不依赖旧绑定，不能据此删除全部旧档位。
+- [本地 API 对照](../../tests/api/test_runtime_execute.py)在隔离 SQLite 中逐步移除绑定，使用模拟适配器记录实际 `profile_id`：两个都有时翻译用 `text.free-gpt55`；只移除首选后用 `text.balanced`；都移除则 `image_generation.prompt_translation_unavailable`，零次厂商请求。前两种各有一次翻译和一次图片请求，幂等重放不多发。这里是**路由解析失败**后的备用，不是厂商报错后换模型；没有删除任何真实绑定。
+- 两条固定路径无需通用循环、末次异常变量和永远不可达的兜底错误。现在只在首选解析抛 `RoutingError` 时解析备用，失败直接交给原调用者。Python 侧仅 [LEGACY_BALANCED_TEXT_PROFILE_ID](../../app/domain/hosted_model_defaults.py) 保存这个 ID，由目录、规划和 [通用 resolve 联调](../../app/ops/live_site_runtime_smoke.py) 共用。排序仍只改 `_LEGACY_TEXT_TIERS`。不依靠 Python 常量改写外部契约；三个 Shell 脚本、历史展示、Addon 未动。
+- 退役条件仍见第 12 节。economy/quality 仅凭本地没有直接业务调用不能删，对外目录仍支持这两个筛选；balanced 还需替代并验收上述图片路径和通用联调。若回退本节，恢复固定顺序和原字面量，不改库。三组对照改前、改后均通过，运行时、目录、路由、联调脚本等 8 文件 200 项通过，Ruff、4 个应用文件 mypy 通过。

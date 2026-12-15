@@ -38,6 +38,7 @@ from app.core.models import (
     MediaArtifact,
     PlanVersion,
     ProviderCallRecord,
+    RoutingBinding,
     RunRecord,
     RuntimeGuardEvent,
     Site,
@@ -5386,8 +5387,13 @@ def test_openclaw_write_like_analysis_returns_proposal_input_envelope(tmp_path: 
         dispose_engine(database_url)
 
 
+@pytest.mark.parametrize(("removed", "expected_profile"), [
+    ((), FREE_GPT55_TEXT_PROFILE_ID),
+    ((FREE_GPT55_TEXT_PROFILE_ID,), "text.balanced"),
+    ((FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"), None),
+])
 def test_image_generation_translates_reviewed_chinese_prompt_before_provider_call(
-    tmp_path: Path,
+    tmp_path: Path, removed: tuple[str, ...], expected_profile: str | None,
 ) -> None:
     class TranslatingImageProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
@@ -5413,6 +5419,12 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
 
     provider = TranslatingImageProvider()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    with get_session(database_url) as session:
+        for profile_id in removed:
+            binding = session.get(RoutingBinding, profile_id)
+            assert binding is not None
+            session.delete(binding)
+        session.commit()
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-cloud/generate-image",
@@ -5463,9 +5475,17 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
 
     assert response.status_code == 200, response.text
     assert replay.status_code == 200, replay.text
-    assert response.json()["data"]["status"] == "succeeded"
     assert replay.json()["data"]["idempotent_replay"] is True
+    if expected_profile is None:
+        data = response.json()["data"]
+        assert data["status"] == "failed"
+        assert data["error_code"] == "image_generation.prompt_translation_unavailable"
+        assert not provider.requests
+        dispose_engine(database_url)
+        return
+    assert response.json()["data"]["status"] == "succeeded"
     assert [request.execution_kind for request in provider.requests] == ["text", "image_generation"]
+    assert provider.requests[0].profile_id == expected_profile
     translation_messages = provider.requests[0].input_payload["messages"]
     assert translation_messages[1]["content"] == payload["input"]["prompt"]
     generated_prompt = provider.requests[1].input_payload["prompt"]

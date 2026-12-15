@@ -2,6 +2,8 @@ from __future__ import annotations
 
 FREE_GPT55_MODEL_ID = "gpt-5.5"
 FREE_GPT55_TEXT_PROFILE_ID = "text.free-gpt55"
+# Legacy catalog, image prompt fallback and generic smoke only. Not a WordPress default.
+LEGACY_BALANCED_TEXT_PROFILE_ID = "text.balanced"
 TEXT_AI_PROFILE_ID = "text.ai"
 VISION_AI_PROFILE_ID = "vision.ai"
 AUDIO_NARRATION_MODEL_ID = "speech-2.8-turbo"

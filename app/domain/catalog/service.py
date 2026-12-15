@@ -23,6 +23,7 @@ from app.domain.hosted_model_defaults import (
     FREE_GPT55_TEXT_PROFILE_ID,
     GROK_IMAGINE_IMAGE_MODEL_ID,
     GROK_IMAGINE_IMAGE_PROFILE_ID,
+    LEGACY_BALANCED_TEXT_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
@@ -42,7 +43,7 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 # selection or the WordPress text chain. See docs/engineering/provider-simplification.md.
 _LEGACY_TEXT_TIERS = {
     "text.economy": ("economy", "balanced"),
-    "text.balanced": ("balanced", "economy", "quality"),
+    LEGACY_BALANCED_TEXT_PROFILE_ID: ("balanced", "economy", "quality"),
     "text.quality": ("quality", "balanced"),
 }
 

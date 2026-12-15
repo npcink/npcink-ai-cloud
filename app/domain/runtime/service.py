@@ -71,6 +71,7 @@ from app.domain.content_formatting.runtime import ABILITY as CONTENT_FORMAT_ABIL
 from app.domain.content_formatting.runtime import execute_formatting
 from app.domain.hosted_model_defaults import (
     FREE_GPT55_TEXT_PROFILE_ID,
+    LEGACY_BALANCED_TEXT_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
 from app.domain.image_context_evidence.contracts import (
@@ -5900,26 +5901,16 @@ class RuntimeService:
     def _resolve_image_prompt_planner_candidate(
         self,
     ) -> tuple[RoutingCandidate, str, dict[str, object]]:
-        last_error: RoutingError | None = None
-        for profile_id in (FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"):
-            try:
-                resolution = self.routing_service.resolve(
-                    profile_id=profile_id,
-                    execution_kind="text",
-                )
-                return (
-                    resolution.selected_candidate,
-                    resolution.profile_id,
-                    resolution.default_policy,
-                )
-            except RoutingError as error:
-                last_error = error
-        if last_error is not None:
-            raise last_error
-        raise RoutingError(
-            "routing.profile_not_found",
-            "image prompt planner text routing profile is not configured",
-        )
+        try:
+            resolution = self.routing_service.resolve(
+                profile_id=FREE_GPT55_TEXT_PROFILE_ID, execution_kind="text",
+            )
+        except RoutingError:
+            # Legacy fallback during resolution only; never retry a provider call here.
+            resolution = self.routing_service.resolve(
+                profile_id=LEGACY_BALANCED_TEXT_PROFILE_ID, execution_kind="text",
+            )
+        return resolution.selected_candidate, resolution.profile_id, resolution.default_policy
 
     def _build_image_prompt_planner_input(
         self,
