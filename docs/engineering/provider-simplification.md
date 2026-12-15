@@ -405,7 +405,7 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 
 ### 42. 人民币单币种与推理取舍（2026-12-15）
 
-**方向：新业务只配置人民币，不建多币种系统。** 第 41 节仍是切换时的开发环境事实。本节是迁移方案，不是落地回执；两项独立实施，不一起改共享连接。
+**方向：新业务只配置人民币，不建多币种系统。** 第 41 节仍是切换时的开发环境事实。本节是迁移方案，不是落地回执；两项独立实施，不一起改共享连接。 当前单位、写入器及回退取证见[第 43 节](#43-cny-01写入读回与回退核对2026-12-15仅本机)。
 
 1. **先核单位。** [调用成本](../../app/adapters/providers/compatibility.py)由单价决定，`provider_call_records.cost` 本身没有币种列。[商业入账](../../app/domain/commercial/mixins/_runtime_mixin.py)按 USD 读取，再由[汇率快照](../../app/domain/commercial/currency.py)生成 `cost_cny`。本地反例：第 41 节合成用量直接按人民币算是 0.001820 元；把它塞进旧路径，按代码回退汇率 7.2 会变为 0.013104 元。不是实际账单或当前环境汇率。禁止仅改符号、设汇率为 1 或覆盖旧单价。
 2. **一次切新写入。** 先盘点运行价、旧内置费率、无价预占、预算上限与已占用额、在途任务及旧客户端。隔离库先验原生 CNY 从目录 → 候选快照 → 估算 → [预算与结算](../../app/domain/runtime/provider_budget.py) → 既有 `cost_cny` 计量 → [用量展示](../../app/domain/usage/service.py)。保留原子预占、去重和无价保护；没有确认人民币报价就标未定价，不视作免费。Flash 直接用第 41 节人民币高峰价，不做动态汇率或时段调度。套餐、积分和权益不随供应商改价。
@@ -415,3 +415,56 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 
 - 当前[标准文本入口](../../app/domain/wordpress_ai_connector/runtime.py)统一是 `text_generation`，不能识别标题和摘要；Addon `includes/class-cloud-runtime-request-guards.php` 的请求字段也不含推理选择。连接级 `none` 影响同型号所有匹配的 Responses 调用。若试验证明有必要，只让已知意图的调用方显式表达“快速”，未传则保留默认；先核跨仓契约及两种请求的验证边界。不要让 Cloud 解析提示词、另建模型连接、加自动重跑或恢复多档路由。
 - [官方模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode/)支持 `none`、`low`、`high`、`max`，不代表第 38 节的连接默认项支持全部映射。先比较默认和 `none`，只在两者都不合用时再试 `low`。同稿同提示、输出限制和模型，盲看事实、关键信息与可直接采用性；空白或截断算失败。质量相当再比耗时和成本。使用隔离环境，先获新额度，不复用已关闭实验。
+
+### 43. CNY-01：写入、读回与回退核对（2026-12-15，仅本机）
+
+**基线 `85f05614`，本批不启用人民币写入。** 这是读代码和合成数据的证据，不是报价确认、供应商扣款、现网配置盘点或跨仓验收。第 41 节的 M4 美元估价配置、切换与回退边界不变；本批未访问 M4。人民币目标沿用第 42 节，推理另案。
+
+#### 哪一层知道单位
+
+| 层 | 当前写入方 → 读取方 | 币种、快照与限制 |
+|---|---|---|
+| 目录及配置 | [`openai.py`](../../app/adapters/providers/openai.py) 接收上游 `price_*`/`pricing` 和连接覆盖；[`catalog_repository.py`](../../app/adapters/repositories/catalog_repository.py) 落 `CatalogModel`；[`pricing.py`](../../app/domain/catalog/pricing.py) 读 `raw_json.runtime_pricing` 的缓存价 | 输入/输出为裸数，缓存价为 JSON 裸数。目录 revision 与覆盖可选 `source`/`revision` 都不是单位；覆盖白名单丢弃 `currency`。目录同步可覆盖当前价格，未配置目录可无价。[`model_references.py`](../../app/domain/model_references.py) 的 USD 参考价有 `price_unit`，是独立展示来源，不是预算降级来源。 |
+| 估算器与旁路 | [`estimate_token_cost`](../../app/adapters/providers/compatibility.py) 固定按百万 token；OpenAI/Anthropic 使用运行价，SiliconFlow 走兼容适配器；OpenAI 的冻结 DeepSeek 表在任一标准价缺失/无效时整组替换；[`litellm_gateway.py`](../../app/adapters/providers/litellm_gateway.py) 另收 per-token / per-second 字段 | `ProviderExecutionRequest`、`TokenCostEstimate`、结果与异常没有币种。`mode` 区分完整、部分、无价、厂商返回等，不说明币种。OpenAI 图片可优先取 `cost_in_usd`、`cost_usd`、裸 `cost` 或 USD ticks；不是文本目录价。MiniMax 音频按百万字符，TEI 本机目录有显式零价。不能把这些输入一起改名成 CNY/百万 token。 |
+| 外部工具与其他调用方 | [`web_search`](../../app/domain/web_search/service.py) 按查询、Jina 按页；[`image_sources`](../../app/domain/image_sources/service.py) 按查询读配置；`RuntimeService` 的来源调用也写同一调用证据。预算入口另有视觉证据、Site Knowledge 向量/嵌入、Advisor、模型试跑、连接/能力探测 | `Settings` 的来源单价和 `usage.cost` 无单位；部分默认零（不能凭默认值证明供应商免费）。Web Search 不用 token 单价估预占，成功后可直接以 `usage.cost` 结算，零亦可释放占用。能力探测、模型试跑等可结预算而不经过正常商业计量，不能用用户事件总计倒推 Provider 预算。先核启用状态、人民币报价与计量粒度；不借迁移恢复暂停功能。 |
+| 请求、队列及重放 | [`routing/service.py`](../../app/domain/routing/service.py) 带四项价；[`RuntimeService`](../../app/domain/runtime/service.py) 序列化到 `RunRecord.policy_json.routing_candidates`；[`runtime_queue`](../../app/workers/runtime_queue.py) 消费，候选缺失时可重新查当前路由。专项服务还有从当前目录或配置读价的分支 | 有候选数值快照，无价格币种或报价版本；加密执行输入与请求契约版本不是价格快照。相同幂等请求先复用旧 run/回执，不应多派发；存量排队、修复重入、显式重试和迟到结算不能据此都视为“只读重放”。拒绝用当前目录或时间戳替旧快照猜单位。 |
+| Provider 预算 | [`provider_budget.py`](../../app/domain/runtime/provider_budget.py) 读 `daily_usd`、`monthly_usd` 及 `conservative_unpriced_cost_usd`（默认 0.05）；先预占、后按 claim 原 scope 结算 | 服务设置未启用时无此保护。Counter/Claim 列名 `*_cost_usd` 固定单位，无额外币种或价格快照。scope = Provider/账户类/UTC 周期；同 run/provider/model/retry 的 dispatch 复用已存在的日、月 claim。改限额不清占用；占用合计含结算及未释放预占。未知实际值保留预占；状态 `reconciled` 和 `actual_cost_usd` 也可能只是保守估值。预估只要有正数就用，故部分价可低估；零估算目前用预占兜底。 |
+| Provider 调用、商业计量 | [`provider_execution.py`](../../app/domain/runtime/provider_execution.py) → [`runtime_repository.py`](../../app/adapters/repositories/runtime_repository.py) 写 `provider_call_records.cost` → [`_runtime_mixin.py`](../../app/domain/commercial/mixins/_runtime_mixin.py) 生成商业事件 | 调用行含用量/错误、没有币种、报价或 FX 快照。`cost` 事件是 USD，`cost_cny` 是同一调用的 CNY 镜像，二者各有 `currency`、`provider_call_id`、按调用及 meter 去重，payload 固化 `cost_usd`、`cost_cny` 及 `accounting_fx`（率、版本、来源、时间）。旧写入器仍按每次写入读取设置，缺失/禁用回退 7.2；零金额不建金额事件。部分估算可写金额但预算仍视为未知。一次失败也可能已耗费；旧 CNY 缺失不能补算，不能把两个 meter 或两个阶段的同一调用相加。 |
+| 商业及账户权益 | [`_billing_mixin.py`](../../app/domain/commercial/mixins/_billing_mixin.py) 单列 USD 和已固化 CNY、提示缺快照；[`_audit_mixin.py`](../../app/domain/commercial/mixins/_audit_mixin.py) 用 `cost_cny` 跟 `max_cost_cny_per_period` 对照 | 聚合按 meter key，不按 `currency` 自动分流；不能把本币量写入 `cost` 指望币种列纠正。CNY 额度、加量包 `cost_cny_increment`、销售价格与积分是不同口径。当前在线运行额度检查走 `ai_credits`，成本对照是商业证据，不能借机把成本告警变成账户拒绝；点数组件、套餐、有效期、grace 及权益均不改。 |
+| 裸值读取、API 与界面 | [`StatsRepository`](../../app/adapters/repositories/stats_repository.py) → [`UsageService`](../../app/domain/usage/service.py) 的 `cost_total`/`per_million_tokens_usd`；[Provider 证据](../../app/domain/provider_resources.py) 和 [Economics](../../app/api/routes/economics_admin.py) 的 `provider_call_cost_usd` 另直接汇总调用行；图片来源及 Advisor 也有裸成本聚合 | 不能复用这些 USD/无单位字段装新值。Provider 诊断的裸 `cost >= 1.0` 告警须单独定 RMB 阈值或下线，不靠换符号。公开 [/v1/catalog](../../app/api/routes/catalog.py) 的两套列表/详情别名、Admin 目录及模型试跑 `amount_usd`、预算及 FX PATCH/投影、站点费用的 USD×FX 说明、账户/订阅/计划用量和 Portal 类型都须按各自旧契约隔离；[模型测试参考价](../../app/domain/provider_connections/model_test_cost.py) 可继续只读显式 USD，不进新账。 |
+| CLI 与外仓 | [Cloud CLI](../../cli/npcink_cli/commands) 的 Overview/Diagnostics 读原 API，JSON/raw 透传，不自行换算；`scripts/runtime_hot_path_explain.py` 有裸 `SUM(cost)`。只读核对六个外仓当前 checkout 的源码/契约名 | Addon `5fdbf93` 的 `class-cloud-entitlement-summary.php` 与测试仍收 `usage_limits.max_cost_usd`（此 Cloud 基线未找到同名生产字段）；不得塞人民币，后续核实客户端支持后再清理。Eval Lab `80fa0de` 命中的是预算函数的历史证据；Toolbox `79a65914`、Abilities Toolkit `b1cb449`、Client Adapter `366e3fb`、Governance `37705d5` 未找到上述字段/路径的直接消费者。不是其他部署版本或无命名契约的排除证明；新旧读取的兼容期以兼容矩阵和实际客户端验证为准。 |
+
+#### 局部反例与验证
+
+下列探针只使用临时 SQLite、合成候选和本地估算函数；两笔调用由 `RuntimeRepository` 写入，再用真实商业计量写入器和实际预算服务读回。没有请求上游。额外的错币值仅用于反证，不作为测试期望提交。
+
+| 复验 | 结果与不能采取的捷径 |
+|---|---|
+| 500 未命中 + 500 命中 + 100 输出；分别用第 41 节 USD 与 CNY 数字 | USD `0.000273` 固化 `cost_cny=0.001966`（默认 7.2）；原生 `0.001820` 混入旧 `cost` 被标 USD，再生成 `cost_cny=0.013104`。两个裸 `cost` 合计 `0.002093` 没有可用单位。再改汇率为 9、重写同一调用，事件仍是第一次的值，没有重复。说明全局汇率设 1 也不能识别旧快照或安全回退。 |
+| 已持久候选使用 `0.30 / 0.006 / 1.20`，新覆盖用 `2 / 0.04 / 8` | 反序列化依旧取旧价且无币种。覆盖项加 `currency=CNY` 会被归一化丢弃。合成 `deepseek-v4-flash` 缺输出价会整组回退旧常数，算出 `0.000099`；无价 `deepseek-flash` 不命中这张冻结表，`unpriced` 不是免费。LiteLLM 输入 `0.000002`/token 被目录原样收下，百万 token 的估算仍为 `0.000002` 而非 `2.0`，尚未涉及换币；per-second 不能按 token 换算。 |
+| UTC 12 月 31 日临界点，USD 日/月上限各 `0.0005` | 旧价抢到两份 `0.000120` 预占；同 dispatch 换成 CNY 数字仍复用旧预占，新 retry 拿 CNY `0.000802` 与旧 USD 上限比而被拒。跨到 1 月 1 日再结旧 claim，代码准确更新原日/月且重复结算无效，但会吃下传进来的错币金额。不能原地换限额、改占用单位、改键后重抢同一调用，或忽略结算中的旧任务。 |
+| 保留的正常契约 | 已有模拟测试覆盖零价/旧价/缺价、图片上游 USD、部分价及未知结算、失败后留账、幂等重放、历史缺 CNY 不重算、参考价新鲜度和预算设置。预算周期测试本批补证：旧 claim 迟到只更新原来两条日/月计数，重复结算不重写、新窗口不受影响。 |
+
+定向验证（`NPCINK_CLOUD_ENVIRONMENT=test`，默认数据库与 pytest `--basetemp` 均指向临时目录）：
+
+```sh
+.venv/bin/python -m pytest -q \
+  tests/domain/test_provider_budget.py tests/domain/test_runtime_provider_transactions.py \
+  tests/domain/test_openai_provider.py::test_openai_adapter_estimates_deepseek_cache_aware_pricing \
+  tests/domain/test_openai_provider.py::test_openai_adapter_records_direct_image_cost_in_usd \
+  tests/domain/test_commercial_runtime_defaults.py::test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots \
+  tests/api/test_runtime_execute.py::test_failed_run_records_metered_provider_cost_and_purge_keeps_ledger \
+  tests/api/test_admin_model_tests.py::test_model_test_cost_is_truthful \
+  tests/api/test_admin_model_tests.py::test_test_cost_reference_freshness_and_exact_identity \
+  tests/api/test_service_settings_routes.py::test_admin_provider_account_spend_budget_save_and_runtime_projection
+```
+
+定向用例 **92 通过**（1 条既有 Starlette TestClient 弃用警告）；`pnpm run check:changed -- --base 85f05614` 指定本批三文件，发布策略、Ruff correctness/import 与预算文件 **20 通过**。
+
+#### 建议顺序与停止条件（待复核，不是实施指令）
+
+1. **CNY-02 先在隔离环境建立可读、明确单位的单写契约，不启用旧环境。** 建议只建固定 CNY 路径和识别新/旧的代际边界，不建通用货币/汇率表。配置和候选只接显式可信人民币报价及正确的计量粒度；缺价/部分价与显式免费分别保留证据。不把旧 `price_*` / `cost*usd` 改名复用；新调用有明确原生人民币和未知标记（区分旧行与新未定价行），一笔调用只写既有 `cost_cny` meter，不走 FX、不写新的 USD 镜像。读方把旧固化 `cost_cny` 与新事件各按调用聚合一次；旧 USD 分开读、旧缺值保留。先隔离测试旧+新混合、成功/失败/重试、来源费用、快照、未知与零、跨周期、读旧数据、旧写入器拒绝及 CNY 读方兼容，不在本批分配迁移版本。
+2. **切写入前准备日/月预算并清出旧写入者。** 首选经批准的 UTC 新月边界（同为新日），暂停接纳及能写费用/预占的定时任务和探测；排清 API 内联、队列/修复、在跑任务及未知未结的处置；核对旧 claim、配置/余额、目录和 worker 版本，保留受限备份和回执。启用已批准的人民币日/月上限、无价预占及诊断阈值，同一窗口重启同版本所有写者。现有一个调用的两期预占、原子失败、锁、预占保守值、去重、按原 scope 结算都保留。若不得不在月中切，须单独批准一个有来源的期初占用/可用额度方案，不修改旧账，不允许因新建 CNY counter 直接重置本月额度；本批不假定当前占用为零。
+3. **退活跃美元输入，而非删除历史。** 先让 API/PC 前端/CLI 和受支持客户端可明确读历史 USD 与新 CNY，费用未知可见；禁美元新配置、旧定价回退与活跃 FX 写入，保留账目、快照和历史只读入口。首笔 CNY 写入前可用原快照撤销本批配置与候选；之后若异常先停新派发/写入，只准用懂新旧读写边界的版本修复或进入只读，不直接回旧二进制、整库恢复、把 CNY 重放成美元。必须有部署/写权限隔离来阻止旧写入器，不能指望不认识新标记的旧进程主动停。M4 `e460e4bc` 另按第 40–41 节的验证指纹次序，不覆盖其已补价候选。
+
+**需操作者决定**：各启用的付费连接及外部工具的人民币报价口径，USD-only/不明价来源保持服务但使用经过批准的保守人民币预占，还是阻止相关派发；日/月人民币上限、无价预占、诊断阈值及小数精度；等待 UTC 新月还是批准月中额度承接、如何处置确实不能排清的旧任务；依兼容矩阵保留哪些旧 API/客户端历史读入口以及何时退役。没有生产配置/账单、实际客户端版本、PG 并发和滚动回退实测，不据本批授权切换。

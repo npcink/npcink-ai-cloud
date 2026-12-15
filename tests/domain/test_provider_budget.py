@@ -273,6 +273,29 @@ def test_provider_budget_rolls_day_and_month_counters_forward(
         assert len(claims) == 4
         assert {claim.period_kind for claim in claims} == {"day", "month"}
         assert len({claim.scope_key for claim in claims}) == 4
+
+        original_scopes = {
+            claim.scope_key for claim in claims if claim.claim_id in first_receipt.claim_ids
+        }
+        next_scopes = {
+            claim.scope_key for claim in claims if claim.claim_id in second_receipt.claim_ids
+        }
+        assert len(original_scopes) == len(next_scopes) == 2
+        actual = 0.02
+        service.reconcile(
+            session=session, claim_ids=first_receipt.claim_ids, actual_cost_usd=actual
+        )
+        service.reconcile(
+            session=session, claim_ids=first_receipt.claim_ids, actual_cost_usd=0.01
+        )
+        occupied_by_scope = {
+            counter.scope_key: counter.reserved_cost_usd
+            for counter in session.scalars(select(ProviderBudgetCounter))
+        }
+        assert occupied_by_scope == pytest.approx({
+            **dict.fromkeys(original_scopes, actual),
+            **dict.fromkeys(next_scopes, second_receipt.estimated_cost_usd),
+        })
     dispose_engine(database_url)
 
 
