@@ -54,3 +54,10 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 ### 盘点补证（2026-12-15，M4 开发库，基线 `8f49b4b8`）
 
 此前本地无存量证明。改用已确认的 M4 开发环境 `BEGIN READ ONLY` 聚合、`ROLLBACK`，9 条连接中上述四个 kind（含 LiteLLM 别名）启用 0、停用 0；按连接和目录类型关联的 ID、历史 ID 与模型前缀核对，匹配模型、实例、候选绑定及调用各 0。旧 DeepSeek 映射匹配 3 个模型，具备非负输入和输出价的 **0** 个，故不能直接删旧费率。仅为当时开发数据，没穷举独立策略 JSON、外部调用方和队列，更不能代表生产。旧接口和专有目录处理继续保留。
+
+### 5. 新建收窄，存量照常，预览与保存只组装一次
+
+- 改新建选项看 [NEW_PROVIDER_PRESETS](../../frontend/src/features/admin/ai-resources/provider-presets.ts)。从 16 个收至 7 个：通用、DeepSeek、Qwen、自定义与仍覆盖图片、语音、向量或本地开发的三个入口。保留完整资料映射供旧连接和参考资料，不将它直接做成新建菜单。普通兼容厂家不再逐个加预设。旧网关从自定义新建类型退出；编辑仍显示原类型，不用名字猜测覆盖已知网关，也不把诊断连接悄悄改成执行来源。
+- [newProviderForm](../../frontend/src/features/admin/ai-resources/provider-workbench-state.ts) 是默认表单和切换预设的共同入口。换预设主动清空密钥、旧 ID、型号与覆盖项，避免发到新地址，保留启停意图。普通关闭、出错、返回和编辑走原有草稿保护。选择供应商不选择型号，选模型不改变运行绑定；显式空 `config.model_ids` 仍拒绝使用，旧元数据只在缺字段时回退。
+- [providerConnectionPayload](../../frontend/src/app/admin/ai-resources/page.tsx) 统一目录预览与保存的 ID、地址、角色、模型和元数据；仅编辑取已保存配置，避免新建同名时串用。保存才固定图片能力及目录快照、处理打断确认；预览只用草稿且保持原密钥省略规则。合并重复连接查找，命名空间在进入模型列表前收为字符串，修复首轮 React memoization 检查失败，不关闭规则。
+- 不写业务数据，不切模型。复用 [固定槽位](runtime-simplification.md) 而非新建自动路由；Connector 主备和上限 15 项、AI 资源 Vitest 48 项、[PC 定向 25 项](../admin-information-hierarchy-implementation-ledger.md)通过。覆盖旧连接重存、切换清空、预览与保存字段一致性、无预选、目录迟到及最后一个模型中断确认。

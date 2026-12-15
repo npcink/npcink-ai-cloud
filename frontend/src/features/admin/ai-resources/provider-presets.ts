@@ -130,6 +130,11 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
   },
 ];
 
+// Keep the full list for saved links and reference data, not as the creation menu.
+export const NEW_PROVIDER_PRESETS = PROVIDER_PRESETS.filter(preset =>
+  ['openai_compatible', 'deepseek', 'qwen', 'custom', 'siliconflow', 'minimax', 'ollama'].includes(preset.id)
+);
+
 export function providerPresetById(presetId: string): ProviderPreset {
   return PROVIDER_PRESETS.find((preset) => preset.id === presetId) || PROVIDER_PRESETS[0];
 }
@@ -211,6 +216,8 @@ function matchesProviderHostname(hostname: string, allowedDomains: string[]): bo
 
 export function inferProviderPreset(connection: SupplierConnection): string {
   const kind = connection.kind.toLowerCase();
+  if (kind === 'openrouter') return 'openrouter';
+  if (['vllm', 'litellm_gateway', 'litellm'].includes(kind)) return 'custom';
   const providerId = connection.provider_id.toLowerCase();
   const hostname = providerHostname(connection.base_url);
   const identityText = `${connection.provider_id} ${connection.display_name} ${connection.base_url}`.toLowerCase();
@@ -225,7 +232,6 @@ export function inferProviderPreset(connection: SupplierConnection): string {
   if (providerId.includes('hunyuan') || providerId.includes('tencent') || matchesProviderHostname(hostname, ['tencentmaas.com', 'hunyuan.cloud.tencent.com'])) return 'hunyuan';
   if (providerId.includes('zhipu') || providerId.includes('glm') || matchesProviderHostname(hostname, ['bigmodel.cn'])) return 'zhipu_glm';
   if (kind === 'anthropic') return 'anthropic';
-  if (kind === 'openrouter') return 'openrouter';
   if (kind === 'siliconflow') return 'siliconflow';
   if (kind === 'minimax' || kind === 'audio_provider' || kind === 'minimax_audio') return 'minimax';
   if (kind === 'openai_compatible') return 'openai_compatible';

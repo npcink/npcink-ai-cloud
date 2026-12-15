@@ -13,6 +13,7 @@ export type ConnectionStatusFilter =
   | 'disabled';
 
 export type SupplierConnection = {
+  source_role?: string;
   connection_id: string;
   provider_id: string;
   display_name: string;

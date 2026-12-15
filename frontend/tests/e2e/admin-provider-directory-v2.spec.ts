@@ -832,12 +832,21 @@ test('low-frequency provider settings open as compact panels and retain the draf
 
   await page.getByRole('button', { name: /Add model supplier|添加模型供应商/i }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel(/Provider type|服务商类型/i).selectOption('custom');
+  const preset = dialog.getByLabel(/Provider type|服务商类型/i);
+  await preset.selectOption('deepseek');
+  const key = dialog.getByLabel(/API Key|Credential|凭据/i);
+  await key.fill('fixture-only');
+  await preset.selectOption('qwen');
+  await expect(key).toHaveValue('');
+  await expect(dialog.getByLabel(/Base URL|基础 URL/i)).toHaveValue(/dashscope/);
+  await page.screenshot({ path: testInfo.outputPath('supplier-qwen-1056.png') });
+  await preset.selectOption('custom');
   const trigger = dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/i });
   await expect(trigger).toBeVisible();
   await trigger.click();
   await expect(dialog.locator('.admin-workbench-dialog-compact')).toHaveCSS('max-width', '960px');
   await expect(dialog.getByLabel(/Connection ID|连接 ID/i)).toBeVisible();
+  await expect(dialog.locator('option[value="litellm_gateway"], option[value="vllm"], option[value="openrouter"]')).toHaveCount(0);
   await testInfo.attach('provider-advanced-panel-pc', { body: await page.screenshot({ path: testInfo.outputPath('provider-advanced-panel-pc.png') }), contentType: 'image/png' });
   await dialog.getByLabel(/Connection ID|连接 ID/i).fill('custom_runtime');
   await dialog.getByLabel(/Connection ID|连接 ID/i).press('Enter');
@@ -1410,6 +1419,7 @@ test('reference models are separate from account models and catalog fetch preser
   await page.route('**/api/admin/model-references?**', async (route) => {
     await route.fulfill({ json: buildAdminApiEnvelope({ items: [reference], total: 1, source_summary: [{ source_id: 'models.dev', display_name: 'models.dev', source_url: 'https://models.dev', status: 'error', last_synced_at: reference.synced_at, last_error_code: '', last_error_message: '' }] }) });
   });
+  let preview: Record<string, unknown> | undefined;
   let previews = 0;
   let referenceRefreshes = 0;
   let submitted: Record<string, unknown> | undefined;
@@ -1419,6 +1429,7 @@ test('reference models are separate from account models and catalog fetch preser
   });
   await page.route('**/api/admin/provider-connections/preview-catalog', async (route) => {
     previews += 1;
+    preview = route.request().postDataJSON();
     await route.fulfill({ json: buildAdminApiEnvelope({
       provider_id: 'openai', model_count: 2, model_ids: ['account-one', 'account-two'],
       models: ['account-one', 'account-two'].map(model_id => ({ model_id, family: 'text', feature: 'text', status: 'active', capability_tags: ['text'], verified: true, runtime_supported: true, is_deprecated: false })),
@@ -1469,7 +1480,15 @@ test('reference models are separate from account models and catalog fetch preser
   await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
   await dialog.getByRole('button', { name: /Save supplier|保存供应商/ }).click();
   await expect(dialog).toHaveCount(0);
-  expect((submitted?.config as Record<string, unknown>).model_ids).toEqual(['account-one']);
+  expect(preview).toMatchObject({ config: { model_ids: [] }, metadata: { ui_source: 'ai_resources_catalog_preview' } });
+  expect(preview?.metadata).not.toHaveProperty('model_catalog_preview');
+  for (const field of ['connection_id', 'provider_id', 'kind', 'base_url', 'source_role', 'capability_ids', 'runtime_profile_ids']) {
+    expect(submitted?.[field]).toEqual(preview?.[field]);
+  }
+  expect(submitted).toMatchObject({
+    config: { model_ids: ['account-one'] },
+    metadata: { ui_source: 'ai_resources_channel_form', model_ids: ['account-one'] },
+  });
 });
 
 for (const recent of [true, false]) {
@@ -1811,6 +1830,32 @@ test('supplier model names hide only the system namespace and expose saved model
 });
 
 
+test('saved gateway remains editable with its original kind, role and configuration', async ({ page }, testInfo) => {
+  const legacy = {
+    ...connections[1], kind: 'vllm', provider_id: 'qwen-local', display_name: 'Local model',
+    source_role: 'diagnostic_source', config: { secretless: true, model_ids: ['local'] },
+    model_ids: ['local'], enabled: false,
+  };
+  await installProviderDirectoryHarness(page, { connections: [legacy] });
+  let submitted: Record<string, unknown> | undefined;
+  await page.route('**/api/admin/provider-connections/model_ready', async route => {
+    submitted = route.request().postDataJSON();
+    await route.fulfill({ json: buildAdminApiEnvelope({ connection_id: 'model_ready' }) });
+  });
+  await page.goto('/admin/ai-resources');
+  await page.getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.locator('[data-configuration-row="provider-type"]')).toContainText('vLLM');
+  await page.screenshot({ path: testInfo.outputPath('supplier-existing-vllm-1440.png') });
+  await dialog.getByRole('button', { name: /Save supplier|保存供应商/ }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(submitted).toMatchObject({
+    kind: 'vllm', provider_id: 'qwen-local', enabled: false, source_role: 'diagnostic_source',
+    config: { secretless: true, model_ids: ['local'] },
+  });
+  expect(submitted).not.toHaveProperty('credential');
+});
+
 test('supplier presets never preselect model IDs', async ({ page }) => {
   await installProviderDirectoryHarness(page);
   await page.goto('/admin/ai-resources');
@@ -1820,6 +1865,7 @@ test('supplier presets never preselect model IDs', async ({ page }) => {
   const modelsTab = dialog.getByRole('tab', { name: /Model management|模型管理/ });
   const preset = dialog.getByLabel(/Provider type|服务商类型/);
   const ids = await preset.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value));
+  expect(ids).toEqual(['openai_compatible', 'deepseek', 'qwen', 'siliconflow', 'minimax', 'ollama', 'custom']);
   for (const id of ids) {
     await connectionTab.click();
     await preset.selectOption(id);
