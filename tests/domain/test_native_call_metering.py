@@ -19,6 +19,7 @@ from app.core.models import (
     AccountSubscription,
     CreditLedgerEntry,
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     RunRecord,
     ServiceSetting,
@@ -28,12 +29,17 @@ from app.domain.catalog.pricing import estimate_cny_text_cost
 from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX
 from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.commercial.service import CommercialService
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
+)
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     RuntimeProviderExecutionService,
 )
 from tests.conftest import seed_site_auth
 from tests.domain.test_native_text_pricing import QUOTE, USAGE
+from tests.domain.test_provider_budget import _budget_run
 from tests.domain.test_runtime_provider_execution import create_run
 
 RUN_ID = "run-native-call-metering"
@@ -308,3 +314,53 @@ def test_native_call_and_meter_do_not_survive_caller_rollback(
         assert not list(session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.provider_call_id.is_not(None),
         )))
+
+
+def test_native_meter_cannot_settle_legacy_claims_across_utc_boundary(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    clock = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
+    budget = ProviderBudgetService(now_factory=lambda: clock[0])
+    commercial = CommercialService(database_url)
+    legacy_run, legacy_request = _budget_run("legacy-attempt-awaiting-settlement")
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}},
+        ))
+        session.flush()
+        receipt = budget.claim_before_dispatch(
+            session=session, run=legacy_run, request=legacy_request, provider_id="openai",
+            model_id=legacy_request.model_id,
+        )
+        assert receipt is not None
+        session.commit()
+
+    clock[0] += timedelta(minutes=2)
+    _deny_fx(monkeypatch)
+    command = replace(COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE))
+    with get_session(database_url) as session:
+        with pytest.raises(ValueError, match="USD cost or budget claim"):
+            _record(session, commercial, replace(command, budget_claim_ids=receipt.claim_ids))
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(UsageMeterEvent)))
+        old_scopes = {
+            r.scope_key: r.reserved_cost_usd for r in session.scalars(select(ProviderBudgetCounter))
+        }
+        assert len(old_scopes) == 2 and set(old_scopes.values()) == {0.05}
+        call = _record(session, commercial, command)
+        assert _events(session, call.id)["cost_cny"].quantity == 0.001820
+        assert {r.status for r in session.scalars(select(ProviderBudgetClaim))} == {"claimed"}
+        assert {r.scope_key: r.reserved_cost_usd for r in session.scalars(
+            select(ProviderBudgetCounter),
+        )} == old_scopes
+        call_id = call.id
+        session.commit()
+    with get_session(database_url) as session:
+        budget.reconcile(session=session, claim_ids=receipt.claim_ids, actual_cost_usd=0.02)
+        session.commit()
+        assert {r.scope_key: r.reserved_cost_usd for r in session.scalars(
+            select(ProviderBudgetCounter),
+        )} == dict.fromkeys(old_scopes, 0.02)
+        assert _events(session, call_id)["cost_cny"].quantity == 0.001820

@@ -692,3 +692,85 @@ def test_cost_evidence_controls_budget_reconciliation(
     from app.adapters.providers.base import known_provider_cost_usd
 
     assert known_provider_cost_usd(cost, mode) == expected
+
+
+@pytest.mark.parametrize("limit_period", ["day", "month"])
+def test_legacy_rejected_claim_does_not_spend_or_survive_caller_rollback(
+    tmp_path: Path, limit_period: str,
+) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'rejected-budget.sqlite3'}"
+    init_schema(url)
+    service = ProviderBudgetService()
+    run, request = _budget_run("run-rejected-claim")
+    with get_session(url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"providers": {"openai": {
+                "daily_usd": 0.04 if limit_period == "day" else 1.0,
+                "monthly_usd": 0.04 if limit_period == "month" else 1.0,
+            }}},
+        ))
+        session.commit()
+    try:
+        with get_session(url) as session:
+            with pytest.raises(ProviderExecutionError) as error:
+                service.claim_before_dispatch(
+                    session=session, run=run, request=request,
+                    provider_id="openai", model_id=request.model_id,
+                )
+            assert error.value.error_code == "provider.budget_exceeded"
+            assert not list(session.scalars(select(ProviderBudgetClaim)))
+            session.rollback()
+        with get_session(url) as session:
+            assert not list(session.scalars(select(ProviderBudgetCounter)))
+            assert not list(session.scalars(select(ProviderBudgetClaim)))
+    finally:
+        dispose_engine(url)
+
+
+def test_legacy_budget_releases_only_known_zero_and_rolls_back_reconciliation(
+    tmp_path: Path,
+) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'budget-release.sqlite3'}"
+    init_schema(url)
+    service = ProviderBudgetService()
+    run, request = _budget_run("run-budget-uncertain-and-retry")
+    with get_session(url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}},
+        ))
+        session.flush()
+        initial = service.claim_before_dispatch(
+            session=session, run=run, request=request,
+            provider_id="openai", model_id=request.model_id,
+        )
+        retry_request = replace(request, retry_count=1)
+        retry = service.claim_before_dispatch(
+            session=session, run=run, request=retry_request,
+            provider_id="openai", model_id=request.model_id,
+        )
+        assert initial is not None and retry is not None
+        assert not set(initial.claim_ids) & set(retry.claim_ids)
+        session.commit()
+    occupied = select(ProviderBudgetCounter.reserved_cost_usd)
+    try:
+        with get_session(url) as session:
+            service.reconcile(session=session, claim_ids=initial.claim_ids, actual_cost_usd=None)
+            session.commit()
+            assert list(session.scalars(occupied)) == [0.10, 0.10]
+            service.reconcile(session=session, claim_ids=retry.claim_ids, actual_cost_usd=0.0)
+            session.rollback()
+        with get_session(url) as session:
+            assert list(session.scalars(occupied)) == [0.10, 0.10]
+            service.reconcile(session=session, claim_ids=retry.claim_ids, actual_cost_usd=0.0)
+            service.reconcile(session=session, claim_ids=retry.claim_ids, actual_cost_usd=0.02)
+            session.commit()
+        with get_session(url) as session:
+            assert list(session.scalars(occupied)) == [0.05, 0.05]
+            attempts = {r.claim_id: r for r in session.scalars(select(ProviderBudgetClaim))}
+            assert all(attempts[key].actual_cost_usd == 0.0 for key in retry.claim_ids)
+    finally:
+        dispose_engine(url)
