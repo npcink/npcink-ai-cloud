@@ -180,6 +180,19 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
         "text.quality",
         "vision.ai",
     ]
+    # Public legacy recommendations and persisted selection order must stay aligned.
+    with get_session(database_url) as session:
+        for profile_id, tiers in {
+            "text.economy": ["economy", "balanced"],
+            "text.balanced": ["balanced", "economy", "quality"],
+            "text.quality": ["quality", "balanced"],
+        }.items():
+            binding = session.get(RoutingBinding, profile_id)
+            assert binding is not None
+            assert binding.selection_policy_json["ordered_tiers"] == tiers
+            assert binding.candidate_instance_ids == (
+                all_models["recommended_sets"][profile_id]["instance_ids"]
+            )
     assert balanced_models["items"][0]["recommended_rank"] == 1
     assert all_models["recommended_sets"][GROK_IMAGINE_IMAGE_PROFILE_ID]["model_ids"] == [
         GROK_IMAGINE_IMAGE_MODEL_ID

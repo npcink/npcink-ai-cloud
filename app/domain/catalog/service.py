@@ -37,12 +37,18 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     wordpress_ai_profile_supports_endpoint,
 )
 
+# Existing catalog clients still consume these tiers. Do not use them for protocol
+# selection or the WordPress text chain. See docs/engineering/provider-simplification.md.
+_LEGACY_TEXT_TIERS = {
+    "text.economy": ("economy", "balanced"),
+    "text.balanced": ("balanced", "economy", "quality"),
+    "text.quality": ("quality", "balanced"),
+}
+
 DEFAULT_RECOMMENDED_PROFILE_IDS = (
     TEXT_AI_PROFILE_ID,
     FREE_GPT55_TEXT_PROFILE_ID,
-    "text.economy",
-    "text.balanced",
-    "text.quality",
+    *_LEGACY_TEXT_TIERS,
     VISION_AI_PROFILE_ID,
     "vision.default",
     AUDIO_NARRATION_PROFILE_ID,
@@ -563,9 +569,7 @@ class CatalogService:
         profile_specs: dict[str, tuple[str, list[str]]] = {
             TEXT_AI_PROFILE_ID: ("text", []),
             FREE_GPT55_TEXT_PROFILE_ID: ("text", ["free-gpt55"]),
-            "text.economy": ("text", ["economy", "balanced"]),
-            "text.balanced": ("text", ["balanced", "economy", "quality"]),
-            "text.quality": ("text", ["quality", "balanced"]),
+            **{key: ("text", list(tiers)) for key, tiers in _LEGACY_TEXT_TIERS.items()},
             "vision.default": ("vision", ["default", "quality"]),
             AUDIO_NARRATION_PROFILE_ID: (
                 "audio_generation",
