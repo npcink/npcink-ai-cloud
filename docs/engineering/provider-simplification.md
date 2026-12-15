@@ -11,6 +11,12 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - **改一处**：连接与凭据查 AI 资源；型号和价格优先用模型数据，不能因改价重算历史。不要把已有通用接入改成只有两个厂商名能通过的判断。保留安全存储、额度、超时、取消、用量、错误和历史追踪；图像、向量、语音、暂停业务按各自契约处理。
 - **例外门槛**：先给出现有协议无法完成的真实业务、样例、代价与验证，再考虑最小差异。无流量不等于无依赖；删专用路径先查启用和停用连接、绑定、历史与回退办法。不要为假想需求恢复实现。
 
+## 后续 AI 从哪里改（先看这里，再查下方历史）
+
+- 修改型号选择或价格：改连接 `config.model_ids` 或 `model_metadata_overrides[上游完整 ID]`，不要增厂商开关。目录 ID、上游 ID 和前缀例外只查 [model_identity.py](../../app/domain/provider_connections/model_identity.py)（第 13、17 节）。
+- 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
+- 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
+
 ## 依次执行的记录
 
 按旧配置、依赖盘点、适配器、定价、后台选模顺序推进。每批与代码一起记录**为什么改、以后改哪里、保留什么、如何验证**。按提交反向回退并重跑对应测试；这里的本地结果不代表 CI、M4、生产或人工验收。
@@ -64,11 +70,11 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 ### 6. 目录与请求读同一份型号覆盖，去掉二次推断
 
-- [兼容适配器](../../app/adapters/providers/openai.py)原先在目录、标签、图片禁用保护和返回格式四处各写一次查找顺序。现在只改 `_model_metadata_override`：按原始上游 ID 优先、带命名空间的目录 ID 兜底，整条选取，不能跨 revision 拼字段。标签直接使用本次解析是否有有效 feature 声明，不再查第二次；图片与视觉的相同默认标签合并，但不互认能力。保留执行时独立检查禁用状态，不能靠旧目录授权。
+- [兼容适配器](../../app/adapters/providers/openai.py)原先在目录、标签、图片禁用保护和返回格式四处各写一次查找顺序。现在只改 `model_metadata_override`：按原始上游 ID 优先、带命名空间的目录 ID 兜底，整条选取，不能跨 revision 拼字段。标签直接使用本次解析是否有有效 feature 声明，不再查第二次；图片与视觉的相同默认标签合并，但不互认能力。保留执行时独立检查禁用状态，不能靠旧目录授权。
 - [LiteLLM](../../app/adapters/providers/litellm_gateway.py)过去先推档位，再把结果伪装成显式档位传回同一算法。删掉 `_derive_tier`，直接复用 `_infer_catalog_tier`；保留 `/model/info` 专用解析。只有真实上游字段和反例证明通用算法不能表达时才引入差异。
 - 新测试先发现无窗口数据的默认值是 `0` 而非 `None`，改用有明确上游窗口的样本验证不混写，新旧均通过。9 个样例 ×（20 组兼容目录输入 + 4 种网关模式）的序列化结果改前改后一致。OpenAI、Anthropic、上游、连接注册和供应商 API 共 230 项通过，未调用真实厂家。
 
-**仍待决定：不要把质量档当成协议。** 本地用模拟 `openai_compatible` 连接、默认区域、仅含 ID 的目录与另一次只返回其他型号的非空目录对照。在 [连接测试与目录补全](../../app/domain/provider_connections/service.py) `_merge_configured_catalog_candidates` 路径，已选但漏列的非图片模型不复用适配器生成的候选。无历史预览时，`deepseek-v4-flash`、`qwen4-max` 从 `balanced / chat_completions` 变为 `text / responses`，实例 ID 可不变；`example-pro` 本来就会因名字进入 `quality / responses`。这只说明代码会生成不同候选，不证明厂家支持、已发请求或生产受影响。补位标记为 `unknown`，不能当作当前验证通过。
+**历史复现（已由第 9–10 节解决，下两段不是当前操作说明）：不要把质量档当成协议。** 本地用模拟 `openai_compatible` 连接、默认区域、仅含 ID 的目录与另一次只返回其他型号的非空目录对照。在 [连接测试与目录补全](../../app/domain/provider_connections/service.py) `_merge_configured_catalog_candidates` 路径，已选但漏列的非图片模型不复用适配器生成的候选。无历史预览时，`deepseek-v4-flash`、`qwen4-max` 从 `balanced / chat_completions` 变为 `text / responses`，实例 ID 可不变；`example-pro` 本来就会因名字进入 `quality / responses`。这只说明代码会生成不同候选，不证明厂家支持、已发请求或生产受影响。补位标记为 `unknown`，不能当作当前验证通过。
 
 下一步优先核对存量端点、配置和精确路由证据，再决定少数型号是否在现有覆盖项中显式指定文本协议。现有正规化**不接受** `chat_completions` 或 `responses` 作为覆盖值；不能只填字段就声称生效。缺目录时优先保留可追溯的同一路由，否则建议只展示、待复核，不能重新猜协议、补造验证或遇错换协议。未获切换确认前不改现有推断、绑定或验证条件，遵守 [ADR-054](../decisions/054-responses-output-boundary-and-no-silent-downgrade.md)。
 
@@ -98,7 +104,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 ### 10. 上游漏列时只保留有依据的文本路由
 
-- [连接补全](../../app/domain/provider_connections/service.py)不再丢弃通用兼容适配器生成的文本、视觉候选并硬填 Responses。全量刷新和连接测试共用同一模型声明、命名空间、价格覆盖及[落库优先级](../../app/adapters/repositories/catalog_repository.py)。历史预览可提供能力类别、窗口与弃用提示，不能授权协议。保留图片显式端点和其它专用适配器的差异；未将旧非兼容连接强制改为 Chat。
+- [连接补全](../../app/domain/catalog/configured_candidates.py)不再丢弃通用兼容适配器生成的文本、视觉候选并硬填 Responses。全量刷新和连接测试共用同一模型声明、命名空间、价格覆盖及[落库优先级](../../app/adapters/repositories/catalog_repository.py)。历史预览可提供能力类别、窗口与弃用提示，不能授权协议。保留图片显式端点和其它专用适配器的差异；未将旧非兼容连接强制改为 Chat。
 - 缺列表项时，显式协议优先，否则只沿用同供应商、同型号已有的 Chat/Responses（只有一条历史路由时保留它的区域及实例 ID）。不沿用旧补全代码猜的 Responses，不把弃用或停用恢复成可用。无依据则保留选择和目录记录，但不创建可执行实例，诊断入口为 `unavailable_models / not_in_runtime_catalog`；等重新列出或补充有效声明后再同步。不会伪造验证，缺项不自动参加推荐排序；原人工主备仍受独立验证约束。目录完全失败仍走原错误路径。
 - 代价：不再把只有历史预览的型号放入可选列表，旧的无依据补位实例可能被清理（关联验证随实例失效）。先盘点、备份再发布；M4 开发库当时 220 条文本/视觉实例中标记缺项的为 0，生产未知。恢复优先重新同步、核对并验证，不手工补写证据。只有真实的新来源能证明路由时才扩充来源，不再加协议猜测。
 - 两个新 API 反例改前失败；现覆盖连续两次漏列后恢复、命名空间、显式价格和协议、无依据缺项诊断、图片独立声明。8 个文件 273 项通过，Ruff/mypy 通过。
@@ -129,7 +135,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 ### 14. 目录能力先看声明，通用接入漏列时不再二次猜测（2026-12-15）
 
 - `vendor-vl` 明示 `mode=text` 仍被当成视觉、向量编码器名字含 `gpt-image` 仍被当成生图、`metadata` 中的输入模态会漏读。已将 [OpenAI 兼容目录](../../app/adapters/providers/openai.py)的三段列表读取合为 `_catalog_values`；`_infer_catalog_feature` 先看经校验的覆盖与明确类型/模式，再看图片输出、向量或生图能力，最后才用旧型号提示。去掉与 `-vl` 重复的 `qwen3-vl` 识别项。仅能输入图片不代表可生成或编辑图片，仍保留旧图片、向量和视觉识别及独立的图片端点声明；没有改 Qwen 的请求参数兼容、定价或实际模型。
-- 复现了同一份显式 `feature=embedding` 全量同步是向量，厂商漏列时却被通用补位重新猜成文本 Responses。现在[目录补全](../../app/domain/provider_connections/service.py)对通用适配器直接接收其候选，不再枚举哪些能力可以复用。专用适配器的差异继续保留。由于 `embed.default` 按裸 `embedding` 标签也能排入推荐，漏列时[默认排序](../../app/domain/catalog/service.py)跳过该向量候选，重新列出后才恢复。保留目录中的已选型号与端点，不把补位当作验证，不改站点知识的向量配置。代价是只有漏列型号时默认向量推荐可能为空，发布前检查依赖，不能用文本端点填空。
+- 复现了同一份显式 `feature=embedding` 全量同步是向量，厂商漏列时却被通用补位重新猜成文本 Responses。现在[目录补全](../../app/domain/catalog/configured_candidates.py)对通用适配器直接接收其候选，不再枚举哪些能力可以复用。专用适配器的差异继续保留。由于 `embed.default` 按裸 `embedding` 标签也能排入推荐，漏列时[默认排序](../../app/domain/catalog/service.py)跳过该向量候选，重新列出后才恢复。保留目录中的已选型号与端点，不把补位当作验证，不改站点知识的向量配置。代价是只有漏列型号时默认向量推荐可能为空，发布前检查依赖，不能用文本端点填空。
 - 增加能力时优先维护有来源的 `feature`，不要扩大关键词表或复制厂商分支。只有 ID 无声明的旧目录，以及图片输入与输出区别，仍需要独立反例才能进一步收窄。回退按本节对应提交恢复代码，复核目标目录、绑定和端点再同步，勿补写成功证明。
 - 8 个本地对照改前 5 个失败，改后全部通过；含完整 → 漏列 → 再列出、同一型号两种写法不重复、向量不进文本及漏列不进默认推荐。目录、供应商、站点知识、向量与 API 等 15 个文件 437 项通过，Ruff/mypy 通过。
 
@@ -144,3 +150,9 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 移除 [Cloud 标题联调请求](../../app/ops/production_wordpress_ai_connector_smoke.py)中无效的 `profile_id` 常量，不替换成另一个硬编码；继续断言结果的真实档位、原审批和禁用回退要求。未运行正式联调，未改 Addon 仓。只有任务映射契约改变才重新考虑传入档位，回退仅恢复测试请求原字段。
 - **仍不能删除**：两个目录入口都能按三个旧档位筛选；本地代码未找到 economy/quality 的直接业务调用，不代表没有外部读取或动态 profile 请求。`text.balanced` 仍是非 Connector 的 `live_site_runtime_smoke` 工作流、部署和本地通用 smoke 参数、图片提示词规划的实际回退入口。保留这些路径、历史展示及第 12 节的退役前提。没有在真实库删除任何绑定。
 - 第 15–16 节定向验证：两个目录详情与一处多余传参改前失败，四组 Connector 对照改前改后均通过。目录、请求映射、模拟执行、联调脚本单测、路由与契约 10 个文件 348 项通过，Ruff 和 2 个应用文件 mypy 通过。仅本地结果，未验证外部代理对路径的处理。
+
+### 17. 目录不再反向导入连接管理服务（2026-12-15）
+
+- 原先连接测试依赖 `CatalogService`，但普通刷新又在循环里临时导入连接服务私有的 `_merge_configured_catalog_candidates`，靠延迟导入遮住环。现在两者直接复用目录内的 `merge_configured_catalog_candidates`；它只补快照，不访问网络、不写库。删除反向导入和旧私有入口，不新增服务、注册器或转发层。
+- `catalog_model_namespace` 统一保存校验、展示、图片探测与补全，保留 SiliconFlow 专用目录固定前缀，不放宽执行许可。[读取连接选择](../../app/domain/provider_connections/model_allowlist.py)共用一份去空、去重逻辑，移除可注入的解析回调。配置中显式空数组仍优先于历史数据；目录和展示保留既有 128 字符限制，执行许可和保存核对仍用完整 ID。超长型号不是本次新增支持范围。
+- 验证：两个独立 Python 进程正反顺序导入均成功，单独导入目录服务未加载连接管理服务。新增长 ID 与显式空选择对照；目录、图片声明、连接与 API 六文件 132 项通过，Ruff、5 个应用文件 mypy 通过。仅当实际契约分化再拆补全规则；回退本节需一起恢复导入与测试，无数据迁移。

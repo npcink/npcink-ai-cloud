@@ -28,7 +28,11 @@ from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderConnection, RunRecord, Site
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage
-from app.domain.provider_connections.model_allowlist import build_provider_model_allowlist
+from app.domain.provider_connections.model_allowlist import (
+    PROJECTED_ID_LIMIT,
+    build_provider_model_allowlist,
+    connection_model_ids,
+)
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
@@ -244,6 +248,14 @@ def test_provider_model_allowlist_uses_declared_models_without_decrypting_secret
     assert allowlist.allows(provider_id="openai", model_id="gpt-4o") is False
 
     dispose_engine(database_url)
+
+
+def test_catalog_id_limit_does_not_shorten_execution_allowlist() -> None:
+    model = "a" * 128 + "-exact"
+    metadata = {"model_ids": f" {model}, ,old, old"}
+    assert connection_model_ids({}, metadata) == [model, "old"]
+    assert connection_model_ids({}, metadata, max_length=PROJECTED_ID_LIMIT) == ["a" * 128, "old"]
+    assert connection_model_ids({"model_ids": []}, metadata) == []
 
 
 def test_provider_model_allowlist_matches_custom_openai_catalog_namespace(

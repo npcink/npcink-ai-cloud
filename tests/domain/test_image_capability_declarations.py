@@ -3,10 +3,8 @@ import pytest
 from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.models import ProviderConnection
-from app.domain.provider_connections.service import (
-    _catalog_preview_model,
-    _merge_configured_catalog_candidates,
-)
+from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
+from app.domain.provider_connections.service import _catalog_preview_model
 
 MODEL = "gpt-image-2.5-flare"
 
@@ -131,8 +129,8 @@ def test_partial_catalog_retains_manual_endpoints_without_verification() -> None
         adapter_type="openai",
         models=[],
     )
-    first = _merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
-    second = _merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
+    first = merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
+    second = merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
     assert first == second
     assert connection.config_json["model_metadata_overrides"] == overrides
     seed = first.models[0]

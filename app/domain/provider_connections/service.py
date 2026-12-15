@@ -16,8 +16,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
-    CatalogInstanceSeed,
-    CatalogModelSeed,
     ProviderCatalogSnapshot,
     ProviderExecutionError,
     ProviderExecutionRequest,
@@ -26,7 +24,6 @@ from app.adapters.providers.base import (
 from app.adapters.providers.openai import (
     ALLOWED_PROVIDER_IMAGE_RESPONSE_FORMATS,
     MAX_MODEL_METADATA_OVERRIDES,
-    OpenAIProviderAdapter,
     normalize_model_metadata_overrides,
     normalize_provider_image_output_hosts,
     normalize_provider_output_hosts,
@@ -47,6 +44,7 @@ from app.core.models import (
     RunRecord,
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
+from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.materialization import (
     ImageGenerationArtifactMaterializationError,
@@ -59,14 +57,15 @@ from app.domain.image_generation.provider_fetch import (
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.provider_connections.model_allowlist import (
+    PROJECTED_ID_LIMIT,
     connection_model_ids,
     hosted_candidate_catalog_block,
+    normalize_projected_ids,
     provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.model_identity import (
-    connection_model_namespace,
+    catalog_model_namespace,
     resolve_catalog_model_id,
-    resolve_runtime_model_id,
 )
 from app.domain.provider_connections.projection import (
     public_config,
@@ -411,14 +410,16 @@ class ProviderConnectionAdminService:
                     status_code=404,
                 )
             connection = self._serialize(row)
-            target_profiles = set(_normalize_id_list(connection.get("runtime_profile_ids")))
+            target_profiles = set(normalize_projected_ids(connection.get("runtime_profile_ids")))
             alternative_connections: list[dict[str, Any]] = []
             covered_profiles: set[str] = set()
             for candidate_row in session.scalars(
                 select(ProviderConnection).where(ProviderConnection.connection_id != normalized_id)
             ):
                 candidate = self._serialize(candidate_row)
-                candidate_profiles = set(_normalize_id_list(candidate.get("runtime_profile_ids")))
+                candidate_profiles = set(
+                    normalize_projected_ids(candidate.get("runtime_profile_ids"))
+                )
                 shared_profiles = sorted(target_profiles & candidate_profiles)
                 if (
                     not shared_profiles
@@ -436,8 +437,8 @@ class ProviderConnectionAdminService:
                 )
 
         uncovered_profiles = sorted(target_profiles - covered_profiles)
-        model_ids = _normalize_id_list(connection.get("model_ids"))
-        capability_ids = _normalize_id_list(connection.get("capability_ids"))
+        model_ids = normalize_projected_ids(connection.get("model_ids"))
+        capability_ids = normalize_projected_ids(connection.get("capability_ids"))
         enabled = bool(connection.get("enabled"))
         if enabled and uncovered_profiles:
             risk_level = "high"
@@ -971,8 +972,8 @@ class ProviderConnectionAdminService:
                 ))
             )
         )
-        namespace = _configured_model_namespace(
-            config, normalized["provider_id"], normalized["provider_type"],
+        namespace = catalog_model_namespace(
+            normalized["provider_id"], config, normalized["provider_type"],
         )
         if existing is not None and (
             credential_changed
@@ -981,8 +982,8 @@ class ProviderConnectionAdminService:
             != normalized["provider_id"]
             or _string(previous_config.get("kind") or existing.provider_type).lower()
             != config.get("kind", "").lower()
-            or _configured_model_namespace(
-                previous_config, normalized["provider_id"], existing.provider_type,
+            or catalog_model_namespace(
+                normalized["provider_id"], previous_config, existing.provider_type,
             ) != namespace
         ):
             previous = []
@@ -1187,7 +1188,7 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        snapshot = _merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
+        snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
         models = list(snapshot.models or [])
         catalog_sync = self._store_model_provider_catalog(row, snapshot)
         if catalog_sync.get("status") != "synced":
@@ -1438,8 +1439,8 @@ class ProviderConnectionAdminService:
         config = _normalize_image_delivery_config(config)
         for key in SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS:
             config.pop(key, None)
-        capability_ids = _normalize_id_list(payload.get("capability_ids"))
-        runtime_profile_ids = _normalize_id_list(payload.get("runtime_profile_ids"))
+        capability_ids = normalize_projected_ids(payload.get("capability_ids"))
+        runtime_profile_ids = normalize_projected_ids(payload.get("runtime_profile_ids"))
         metadata = sanitize_config(_dict(payload.get("metadata")), _SECRET_CONFIG_KEY_PARTS)
         for key in _SERVER_OWNED_PROVIDER_METADATA_KEYS:
             metadata.pop(key, None)
@@ -1549,7 +1550,7 @@ class ProviderConnectionAdminService:
         config = _dict(row.config_json)
         kind = _string(config.get("kind") or row.provider_type)
         capability_ids = _effective_capability_ids(config, kind)
-        runtime_profile_ids = _normalize_id_list(config.get("runtime_profile_ids"))
+        runtime_profile_ids = normalize_projected_ids(config.get("runtime_profile_ids"))
         metadata = dict(_dict(row.metadata_json))
         image_delivery_repair = public_image_evidence(
             metadata,
@@ -1589,7 +1590,7 @@ class ProviderConnectionAdminService:
         metadata.pop("note", None)
         metadata.pop("operator_note", None)
         metadata.pop("priority", None)
-        model_ids = connection_model_ids(config, metadata, normalize_ids=_normalize_id_list)
+        model_ids = connection_model_ids(config, metadata, max_length=PROJECTED_ID_LIMIT)
         provider_id = _string(config.get("provider_id") or row.connection_id)
         configured, credential_error = _credential_readiness(
             self.settings,
@@ -1631,7 +1632,7 @@ class ProviderConnectionAdminService:
             "capability_ids": capability_ids,
             "runtime_profile_ids": runtime_profile_ids,
             "model_ids": model_ids,
-            "model_namespace_prefix": _configured_model_namespace(config, provider_id, kind),
+            "model_namespace_prefix": catalog_model_namespace(provider_id, config, kind),
             "secrets": {
                 "credential": {
                     "configured": configured,
@@ -1812,7 +1813,7 @@ def _select_image_delivery_probe_target(
 ) -> tuple[CatalogModel, CatalogInstance]:
     config = _dict(row.config_json)
     selected_model_ids = connection_model_ids(
-        config, _dict(row.metadata_json), normalize_ids=_normalize_id_list
+        config, _dict(row.metadata_json), max_length=PROJECTED_ID_LIMIT
     )
     if not selected_model_ids:
         raise ProviderConnectionAdminError(
@@ -1821,7 +1822,7 @@ def _select_image_delivery_probe_target(
             status_code=409,
         )
     provider_id = _string(config.get("provider_id") or row.connection_id)
-    namespace_prefix = _configured_model_namespace(config, provider_id, row.provider_type)
+    namespace_prefix = catalog_model_namespace(provider_id, config, row.provider_type)
     rows = session.execute(
         select(CatalogModel, CatalogInstance)
         .join(CatalogInstance, CatalogInstance.model_id == CatalogModel.model_id)
@@ -1855,163 +1856,6 @@ def _select_image_delivery_probe_target(
         "the saved model selection contains no verified image-generation model",
         status_code=409,
     )
-
-
-def _configured_model_namespace(
-    config: dict[str, Any], provider_id: str, provider_type: str,
-) -> str:
-    # SiliconFlow's dedicated catalog has a fixed prefix even for a custom provider ID.
-    # Its execution allowlist still requires the saved full ID, not an inferred alias.
-    if "model_namespace_prefix" not in config and _string(
-        config.get("kind") or provider_type
-    ).lower() == "siliconflow":
-        return "siliconflow"
-    return connection_model_namespace(provider_id, config, provider_type)
-
-
-def _merge_configured_catalog_candidates(
-    row: ProviderConnection,
-    snapshot: ProviderCatalogSnapshot,
-    *,
-    adapter: object = None,
-) -> ProviderCatalogSnapshot:
-    """Keep enabled models visible when an upstream catalog response is partial."""
-
-    config = _dict(row.config_json)
-    metadata = _dict(row.metadata_json)
-    selected_model_ids = connection_model_ids(config, metadata, normalize_ids=_normalize_id_list)
-    if not selected_model_ids:
-        return snapshot
-
-    provider_id = _string(snapshot.provider_id or config.get("provider_id") or row.connection_id)
-    namespace_prefix = _configured_model_namespace(config, provider_id, row.provider_type)
-    upstream_models = list(snapshot.models or [])
-    seen_model_ids = {
-        resolve_catalog_model_id(model.model_id, namespace_prefix) for model in upstream_models
-    }
-    preview = _dict(metadata.get("model_catalog_preview"))
-    preview_models = (
-        {
-            resolve_catalog_model_id(_string(item.get("model_id")), namespace_prefix): item
-            for item in preview.get("models", [])
-            if isinstance(item, dict) and _string(item.get("model_id"))
-        }
-        if isinstance(preview.get("models"), list)
-        else {}
-    )
-
-    configured_candidates: list[CatalogModelSeed] = []
-    for selected_model_id in selected_model_ids:
-        catalog_model_id = resolve_catalog_model_id(selected_model_id, namespace_prefix)
-        if catalog_model_id in seen_model_ids:
-            continue
-        seen_model_ids.add(catalog_model_id)
-        preview_model = preview_models.get(catalog_model_id, {})
-        if isinstance(adapter, OpenAIProviderAdapter):
-            candidate = adapter.build_configured_catalog_candidate(
-                selected_model_id, preview=preview_model,
-            )
-            if candidate is not None and (
-                adapter.adapter_type == "openai" or candidate.feature == "image_generation"
-            ):
-                configured_candidates.append(candidate)
-                continue
-        feature = _configured_candidate_feature(selected_model_id, preview_model)
-        configured_candidates.append(
-            CatalogModelSeed(
-                model_id=catalog_model_id,
-                family=_string(preview_model.get("family"))
-                or selected_model_id.split("/", 1)[-1].split("-", 1)[0],
-                feature=feature,
-                status="available",
-                context_window=_optional_int(preview_model.get("context_window")),
-                price_input=None,
-                price_output=None,
-                is_deprecated=bool(preview_model.get("is_deprecated")),
-                fallback_candidate=False,
-                raw_json={
-                    "catalog_source": "configured_selection",
-                    "upstream_status": "missing_from_latest_catalog",
-                    "upstream_model_id": resolve_runtime_model_id(
-                        selected_model_id, namespace_prefix,
-                    ),
-                    "reference_source": "saved_provider_catalog_preview"
-                    if preview_model
-                    else "configured_model_id",
-                },
-                instances=[
-                    CatalogInstanceSeed(
-                        instance_id=(
-                            f"{_catalog_slug(provider_id)}-global-{_catalog_slug(catalog_model_id)}"
-                        ),
-                        endpoint_variant=_configured_candidate_endpoint(feature),
-                        region="global",
-                        capability_tags=[
-                            feature,
-                            "configured_candidate",
-                            "upstream_missing",
-                        ],
-                        health_status="unknown",
-                        is_default=False,
-                        weight=50,
-                    )
-                ],
-            )
-        )
-
-    if not configured_candidates:
-        return snapshot
-    return ProviderCatalogSnapshot(
-        provider_id=snapshot.provider_id,
-        display_name=snapshot.display_name,
-        adapter_type=snapshot.adapter_type,
-        models=[*upstream_models, *configured_candidates],
-    )
-
-
-def _configured_candidate_feature(model_id: str, preview_model: dict[str, Any]) -> str:
-    preview_feature = _string(preview_model.get("feature")).lower()
-    if preview_feature in {"text", "vision", "embedding", "image_generation", "audio_generation"}:
-        return preview_feature
-    model_key = model_id.lower()
-    if any(
-        keyword in model_key
-        for keyword in (
-            "grok-imagine",
-            "gpt-image",
-            "image-quality",
-            "kolors",
-            "qwen-image",
-            "image-generation",
-        )
-    ):
-        return "image_generation"
-    return "text"
-
-
-def _configured_candidate_endpoint(feature: str) -> str:
-    if feature == "image_generation":
-        return "image_generations"
-    if feature == "embedding":
-        return "embeddings"
-    if feature == "audio_generation":
-        return "audio_speech"
-    return "responses"
-
-
-def _catalog_slug(value: str) -> str:
-    normalized = re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")
-    return normalized or "model"
-
-
-def _optional_int(value: object) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return None
 
 
 def _image_delivery_probe_input(provider_id: str) -> dict[str, Any]:
@@ -2202,7 +2046,7 @@ def _connection_attention_reasons(
         probe_status = _string((image_delivery_probe or {}).get("status"))
         if not image_response_format and probe_status != "ready":
             reasons.append("image_delivery_unconfirmed")
-        elif image_response_format == "url" and not _normalize_id_list(
+        elif image_response_format == "url" and not normalize_projected_ids(
             config.get("image_output_hosts")
         ):
             reasons.append("image_output_hosts_missing")
@@ -2294,23 +2138,8 @@ def _normalize_identifier(value: str, *, field: str) -> str:
     return normalized
 
 
-def _normalize_id_list(value: object) -> list[str]:
-    if isinstance(value, str):
-        values = [item.strip() for item in value.split(",")]
-    elif isinstance(value, list):
-        values = [_string(item) for item in value]
-    else:
-        values = []
-    normalized: list[str] = []
-    for item in values:
-        if not item or item in normalized:
-            continue
-        normalized.append(item[:128])
-    return normalized
-
-
 def _effective_capability_ids(config: dict[str, Any], kind: str) -> list[str]:
-    capability_ids = _normalize_id_list(config.get("capability_ids"))
+    capability_ids = normalize_projected_ids(config.get("capability_ids"))
     if _string(kind).lower() == "siliconflow" and "image_generation" not in capability_ids:
         capability_ids.append("image_generation")
     return capability_ids

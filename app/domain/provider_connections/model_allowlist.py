@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -14,6 +14,8 @@ from app.domain.provider_connections.model_identity import (
     connection_model_namespace,
     resolve_catalog_model_id,
 )
+
+PROJECTED_ID_LIMIT = 128
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,32 +129,25 @@ def _dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
 
-def _normalize_id_list(value: object) -> list[str]:
-    if isinstance(value, str):
-        raw_items: tuple[object, ...] = tuple(value.split(","))
-    elif isinstance(value, list):
-        raw_items = tuple(value)
-    else:
-        raw_items = ()
+def _normalize_connection_ids(value: object, *, max_length: int | None = None) -> list[str]:
+    items = value.split(",") if isinstance(value, str) else value
+    if not isinstance(items, list):
+        return []
     normalized: list[str] = []
-    for item in raw_items:
+    for item in items:
         text = str(item or "").strip()
         if text and text not in normalized:
-            normalized.append(text)
+            normalized.append(text[:max_length])
     return normalized
 
 
-def connection_model_ids(
-    config: dict[str, Any],
-    metadata: dict[str, Any],
-    *,
-    normalize_ids: Callable[[object], list[str]] = _normalize_id_list,
-) -> list[str]:
-    """Read config model_ids first, retaining metadata as a legacy fallback.
+def normalize_projected_ids(value: object) -> list[str]:
+    return _normalize_connection_ids(value, max_length=PROJECTED_ID_LIMIT)
 
-    Callers can preserve their existing normalization rules (including the
-    service projection's 128-character limit) while sharing source selection.
-    """
-    if "model_ids" in config:
-        return normalize_ids(config.get("model_ids"))
-    return normalize_ids(metadata.get("model_ids"))
+
+def connection_model_ids(
+    config: dict[str, Any], metadata: dict[str, Any], *, max_length: int | None = None,
+) -> list[str]:
+    """An explicit empty selection wins. Never truncate execution allowlist IDs."""
+    selected = config.get("model_ids", metadata.get("model_ids"))
+    return _normalize_connection_ids(selected, max_length=max_length)

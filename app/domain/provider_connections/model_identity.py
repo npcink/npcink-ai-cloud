@@ -29,6 +29,18 @@ def connection_model_namespace(
     return ""
 
 
+def catalog_model_namespace(
+    provider_id: str, config: Mapping[str, object], provider_type: str,
+) -> str:
+    # SiliconFlow's dedicated catalog has a fixed prefix even for a custom provider ID.
+    # Its execution allowlist still requires the saved full ID, not an inferred alias.
+    if "model_namespace_prefix" not in config and str(
+        config.get("kind") or provider_type
+    ).strip().lower() == "siliconflow":
+        return "siliconflow"
+    return connection_model_namespace(provider_id, config, provider_type)
+
+
 def resolve_catalog_model_id(model_id: str, namespace: str) -> str:
     """Saved choices may already include the exact, case-sensitive Cloud prefix."""
     value = model_id.strip()
