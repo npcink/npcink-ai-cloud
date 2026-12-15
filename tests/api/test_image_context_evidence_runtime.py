@@ -821,6 +821,7 @@ def test_background_media_recognition_queues_outside_window(tmp_path: Path) -> N
     assert response.status_code == 200, response.json()
     data = response.json()["data"]
     assert data["status"] == "queued"
+    assert data["task_backend"]["polling_interval_sec"] == 10
     assert data["provider_call_count"] == 0
     assert provider.requests == []
     with get_session(database_url) as session:

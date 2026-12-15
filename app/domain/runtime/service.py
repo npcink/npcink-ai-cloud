@@ -154,6 +154,7 @@ from app.domain.runtime.errors import (
 )
 from app.domain.runtime.failure_evidence import provider_failure_evidence
 from app.domain.runtime.models import (
+    CLOUD_BATCH_POLL_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_ERROR_CODE,
     RUNTIME_DIAGNOSTIC_CALLBACK_OVERDUE_AFTER_SECONDS,
@@ -164,10 +165,12 @@ from app.domain.runtime.models import (
     RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL,
     RUNTIME_STORAGE_MODE_NO_STORE,
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
+    SITE_KNOWLEDGE_POLL_SECONDS,
     RuntimeExecutionResponse,
     RuntimeRequest,
     normalize_runtime_request_policy,
     normalize_runtime_task_backend,
+    polling_queue_backend,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.provider_execution import (
@@ -6319,12 +6322,7 @@ class RuntimeService:
         if request.execution_pattern == "whole_run_offload":
             task_backend = policy.get("task_backend")
             if not isinstance(task_backend, dict) or not task_backend:
-                policy["task_backend"] = {
-                    "enabled": True,
-                    "mode": "queue",
-                    "callback_mode": "polling_preferred",
-                    "polling_interval_sec": 5,
-                }
+                policy["task_backend"] = polling_queue_backend(SITE_KNOWLEDGE_POLL_SECONDS)
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
             "profile_id": request.profile_id,
@@ -6342,12 +6340,7 @@ class RuntimeService:
         if request.execution_pattern == "whole_run_offload":
             task_backend = policy.get("task_backend")
             if not isinstance(task_backend, dict) or not task_backend:
-                policy["task_backend"] = {
-                    "enabled": True,
-                    "mode": "queue",
-                    "callback_mode": "polling_preferred",
-                    "polling_interval_sec": 10,
-                }
+                policy["task_backend"] = polling_queue_backend(CLOUD_BATCH_POLL_SECONDS)
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
             "profile_id": request.profile_id or CLOUD_BATCH_RUNTIME_PROFILE_ID,
@@ -6426,12 +6419,7 @@ class RuntimeService:
         execution_pattern = request.execution_pattern
         if dispatch_mode == IMAGE_CONTEXT_EVIDENCE_DISPATCH_BACKGROUND:
             execution_pattern = "whole_run_offload"
-            policy["task_backend"] = {
-                "enabled": True,
-                "mode": "queue",
-                "callback_mode": "polling_preferred",
-                "polling_interval_sec": 10,
-            }
+            policy["task_backend"] = polling_queue_backend(10)
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
             "profile_id": request.profile_id or IMAGE_CONTEXT_EVIDENCE_PROFILE_ID,

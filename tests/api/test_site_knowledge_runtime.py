@@ -658,6 +658,7 @@ def test_toolbox_exact_sync_payload_queues_without_routing_fields(tmp_path: Path
     data = result["json"]["data"]
     assert data["status"] == "queued"
     assert data["provider_id"] == "site_knowledge"
+    assert data["task_backend"]["polling_interval_sec"] == 5
     assert data["execution_context"]["ability_family"] == "knowledge"
     assert data["execution_context"]["execution_pattern"] == "whole_run_offload"
     assert data["execution_context"]["data_classification"] == "public_site_content"

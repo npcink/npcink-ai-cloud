@@ -73,8 +73,11 @@ from app.domain.routing.errors import RoutingError
 from app.domain.runtime.errors import RuntimeErrorBase, RuntimeUnsupportedExecutionPatternError
 from app.domain.runtime.models import (
     BLOCKED_RUNTIME_GOVERNANCE_POLICY_KEYS,
+    CLOUD_BATCH_POLL_SECONDS,
+    SITE_KNOWLEDGE_POLL_SECONDS,
     RuntimeRequest,
     normalize_runtime_request_policy,
+    polling_queue_backend,
 )
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.contracts import (
@@ -523,30 +526,13 @@ def _resolve_feature_data_classification(
 
 
 def _resolve_task_backend(payload: RuntimePayload) -> dict[str, Any]:
-    task_backend = payload.task_backend or {}
-    if (
-        payload.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES
-        and payload.execution_pattern == "whole_run_offload"
-        and not task_backend
-    ):
-        return {
-            "enabled": True,
-            "mode": "queue",
-            "callback_mode": "polling_preferred",
-            "polling_interval_sec": 10,
-        }
-    if (
-        payload.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
-        and payload.execution_pattern == "whole_run_offload"
-        and not task_backend
-    ):
-        return {
-            "enabled": True,
-            "mode": "queue",
-            "callback_mode": "polling_preferred",
-            "polling_interval_sec": 5,
-        }
-    return task_backend
+    if payload.task_backend or payload.execution_pattern != "whole_run_offload":
+        return payload.task_backend
+    if payload.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
+        return polling_queue_backend(CLOUD_BATCH_POLL_SECONDS)
+    if payload.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
+        return polling_queue_backend(SITE_KNOWLEDGE_POLL_SECONDS)
+    return {}
 
 
 def _resolve_idempotency_key(request: Request, payload: RuntimePayload) -> str:

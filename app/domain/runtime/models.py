@@ -113,6 +113,19 @@ def normalize_runtime_request_policy(policy: dict[str, Any] | None) -> dict[str,
     return normalized
 
 
+SITE_KNOWLEDGE_POLL_SECONDS = 5
+CLOUD_BATCH_POLL_SECONDS = 10
+
+
+def polling_queue_backend(interval_seconds: int) -> dict[str, object]:
+    return {
+        "enabled": True,
+        "mode": "queue",
+        "callback_mode": "polling_preferred",
+        "polling_interval_sec": interval_seconds,
+    }
+
+
 def normalize_runtime_task_backend(task_backend: dict[str, Any] | None) -> dict[str, object]:
     raw_task_backend = task_backend if isinstance(task_backend, dict) else {}
     normalized: dict[str, object] = {}

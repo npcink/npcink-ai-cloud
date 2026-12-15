@@ -71,3 +71,13 @@ def test_custom_routing_values_survive_for_validation_and_artifacts_change_class
     )
     assert request.data_classification == "internal"
     assert (request.execution_kind, request.profile_id) == ("custom", "custom")
+
+
+def test_queue_defaults_do_not_replace_explicit_backend_or_apply_to_inline() -> None:
+    name = "npcink-cloud/site-knowledge-sync"
+    assert _mapped(ability_name=name).task_backend == {}
+    backend = {"enabled": False, "polling_interval_sec": 17}
+    request = _mapped(
+        ability_name=name, execution_pattern="whole_run_offload", task_backend=backend,
+    )
+    assert request.task_backend == backend
