@@ -364,6 +364,17 @@ def _portal_site_response_data(value: object) -> dict[str, object]:
     return data
 
 
+def _portal_usage_summary_data(summary: dict[str, Any]) -> dict[str, object]:
+    # Keep Portal's existing window fields; provider accounting is not customer usage.
+    return {
+        **summary,
+        "windows": {
+            name: {key: value for key, value in window.items() if key != "provider_cost_cny"}
+            for name, window in summary["windows"].items()
+        },
+    }
+
+
 def _portal_identity_binding_response_data(value: object) -> dict[str, object]:
     binding = _dict_value(value)
     data: dict[str, object] = {
@@ -3953,12 +3964,11 @@ async def get_portal_account_usage_summary(
     scoped_site_ids = [resolved_site_id] if resolved_site_id else site_ids
     result = await run_in_threadpool(
         UsageService(_get_commercial_service(request).database_url).get_usage_summary,
-        site_ids=scoped_site_ids
+        site_ids=scoped_site_ids,
     )
-    result["site_ids"] = scoped_site_ids
     return _portal_route_envelope(
         message="portal account usage summary loaded",
-        data=result,
+        data={**_portal_usage_summary_data(result), "site_ids": scoped_site_ids},
     )
 
 
@@ -5414,12 +5424,11 @@ async def get_portal_site_usage_summary(request: Request, site_id: str) -> Any:
         return access
     result = await run_in_threadpool(
         UsageService(_get_commercial_service(request).database_url).get_usage_summary,
-        site_id=site_id
+        site_id=site_id,
     )
-    result["site_id"] = site_id
     return _portal_route_envelope(
         message="portal usage summary loaded",
-        data=_portal_site_response_data(result),
+        data=_portal_site_response_data({**_portal_usage_summary_data(result), "site_id": site_id}),
     )
 
 

@@ -695,3 +695,10 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **数据边界：** 既有套餐详情只有三条 `shadow_cost_*` 的当前人民币提示新增 `cost_currency: "CNY"`，原码、严重性与文案字段保留。历史同码算法曾用 USD，缺币种或非 CNY 的旧响应只显示无法确认比较，不判断超限或余量，不解析服务端英文。名称、限额及提示的阈值与比较算法均未改，没有新增 API 或请求。
 - **观察口径：** 全平台近 30 天按能力类别比较已知供应商人民币成本及该版本内部阈值，不是售价或客户支出。部分证据已超时明确为仅已记录金额已超；缺价或不完整不能确认余量。Token／运行提示仍为既有参考家族，未改为人民币成本排名或全平台总量。
 - **边界：** 原套餐详情、草稿、权限、保存和确认流程不变。只做本机验证，未改商业计量、阈值、套餐权益、Portal 或外仓，不开启真实保存／派发，不进入 06。见 [Admin PC 台账](../admin-information-hierarchy-implementation-ledger.md#cny-05c3c-3-admin-套餐成本诊断2026-12-16)。
+
+### CNY-05c3c-4 Portal 用量摘要的公开边界（2026-12-16）
+
+- **基线与最小修正：** `2a0c0e1a` 的站点 `/portal/v1/sites/{site_id}/usage-summary` 和账户 `/portal/v1/account/usage-summary` 直接透传 05a 新增的 `windows.*.provider_cost_cny`（含已知金额、覆盖及旧账缺快照），而 05a 前的 `6b649448` 公开窗口无该字段。两路在现有鉴权和范围确定之后使用同一 Portal 投影，只从窗口副本去掉这个对象；不改共享结果、不增加查询，不改变账户选站／多站汇总、无站点、归档排除和错误响应。
+- **使用与历史：** 本仓 `PortalUsageWindow` 不声明该成本完整性对象；客户端 `getUsageSummary`／`getAccountUsageSummary` 和 `getUsageBundle` 未见使用它或把 `cost_total` 当人民币的页面。后者仍是旧 USD 调用成本兼容字段；原生 CNY 样本的 `0` 不是免费证明。Portal 账单的 `totals.cost`／`ledger_totals.cost`／`deltas.cost` 仍保留旧义；`breakdown`（包括历史已存家族 `cost_cny`）和 `accounting_fx` 仍是原有快照证据，不用当前汇率重算，也不因快照 `currency` 改标旧成本。未改账单重建、对账、权益或监控配额。
+- **签名与外仓：** 签名 `stats:read` 的 `/v1/usage/summary`、`runtime:read` 的 `/v1/runs/{id}/result` 与原 rollup、内部读方继续保留 CNY 证据及原权限。只读搜索本机 Addon、Toolbox、AI Client Adapter、Eval Lab、Abilities Toolkit 与 Governance Core 已提交源码，未找到 Portal 两端点或签名用量摘要的直接调用；Addon `5fdbf93` 仍直接读取签名 `runs/{id}/result`。这是本地源码范围，不代表部署版或动态外部消费者。此批恢复旧公开形状、没有发布，不修改[兼容矩阵](../compatibility-matrix.md)或版本地板。
+- **验证与切换条件：** 隔离 SQLite 的真实 Portal 会员和 Bearer 会话、注册 Cookie、跨账户拒绝、匿名拒绝、归档与空范围均回归。9 组样本／72 个公开窗口定时基线对比，稳定字段值、授权结果和键集合除去该对象后相等；另有多站、两条签名统计及五条站点／全局 rollup 对照，CNY 证据仍保留。定向 Portal、签名统计／运行、rollup 34 项通过（`/tmp/cny-portal-boundary.T5P2MV/`）。06 前须确认实际 Portal／签名／外仓消费者及兼容窗口，再批准旧 USD 字段（含旧 rollup 金额投影）和新计价 FX 退出；旧快照及其 FX 证据不随新写方退役而重算或清除。本批可单独回退代码但会恢复该透传，不涉及数据迁移或重写。
