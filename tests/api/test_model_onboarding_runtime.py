@@ -7,20 +7,24 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.registry import build_enabled_connection_provider_adapters
 from app.core.db import get_session
 from app.core.models import (
     CatalogInstance,
     CatalogModel,
+    CatalogRevision,
     ProviderCallRecord,
     ProviderConnection,
     RoutingBinding,
     Site,
 )
+from app.domain.catalog.service import CatalogService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
-from tests.api.service_routes_test_support import _build_client
+from tests.api.service_routes_test_support import _build_client, _runtime_service_settings
 from tests.api.test_wordpress_ai_connector_runtime import CONNECTOR_SITE_URL, _execute, _payload
 from tests.conftest import (
     build_internal_headers,
@@ -293,16 +297,50 @@ def test_invalid_endpoint_rejected_before_fetch(
     assert not upstream[1]
 
 
-def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
+def test_empty_connection_catalog_cannot_be_filled_from_saved_selection(
     tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     db, client = _build_client(tmp_path, providers={})
     assert mutate(client, "POST", "", "new", supplier()).is_success
-    assert mutate(client, "POST", "/first-gateway/test", "full").is_success
-    for n, models in enumerate((["alpha"], ["alpha"], ["alpha", "zeta"])):
+    service = CatalogService(db, providers={})
+    before = service.get_revision()
+    empty = ProviderCatalogSnapshot("fixture-gateway", "Fixture", "openai", [])
+    monkeypatch.setattr(OpenAIProviderAdapter, "fetch_catalog", lambda self: empty)
+    result = mutate(client, "POST", "/first-gateway/test", "empty").json()
+    assert result["error_code"] == "provider_connection.catalog_empty"
+    assert result["data"]["stage"] == "catalog_fetch"
+    assert service.get_revision() == before
+
+
+@pytest.mark.parametrize("source", ["provider_connection_test", "provider_refresh"])
+def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
+    tmp_path: Path, source: str, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "new", supplier()).is_success
+    settings = _runtime_service_settings(db)
+    service = CatalogService(db, build_enabled_connection_provider_adapters(settings), settings)
+    for n, models in enumerate((["alpha", "zeta"], ["alpha"], ["alpha"], ["alpha", "zeta"])):
         upstream[0]["fixture-key-a"] = models
-        assert mutate(client, "POST", "/first-gateway/test", f"sync-{n}").is_success
+        upstream[1].clear()
+        if source == "provider_refresh":
+            revision = service.refresh_catalog(["fixture-gateway"])["revision"]
+        else:
+            result = mutate(client, "POST", "/first-gateway/test", f"sync-{n}")
+            catalog = result.json()["data"]["catalog"]
+            assert catalog["upstream_model_count"] == len(models)
+            assert catalog["model_count"] == catalog["sync"]["model_count"] == 2
+            revision = catalog["sync"]["revision"]
+        assert upstream[1] == [("fixture-key-a", "catalog")]
         with get_session(db) as session:
+            record = session.scalar(select(CatalogRevision).filter_by(revision=revision))
+            assert record is not None and record.source == source
+            if source == "provider_refresh":
+                assert record.provider_id is None and record.notes == "providers=fixture-gateway"
+            else:
+                assert record.provider_id == "fixture-gateway"
+                assert record.notes == "connection=first-gateway"
             model = session.get(CatalogModel, "fixture-gateway/zeta")
             assert model is not None and model.status == "available"
             instance = session.get(CatalogInstance, "fixture-gateway-global-fixture-gateway-zeta")

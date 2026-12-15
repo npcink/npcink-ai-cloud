@@ -12,7 +12,7 @@ from app.adapters.providers.registry import (
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.models import ProviderCallRecord
+from app.core.models import ProviderCallRecord, ProviderConnection
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
 from app.domain.health.scoring import assess_instance_health
 from app.domain.hosted_model_defaults import (
@@ -234,50 +234,13 @@ class CatalogService:
 
     def refresh_catalog(self, provider_ids: list[str] | None = None) -> dict[str, Any]:
         selected_ids = provider_ids or list(self.providers.keys())
-        refreshed: list[str] = []
-        revision = self._build_catalog_revision()
-
-        unknown_providers = sorted(set(selected_ids) - set(self.providers.keys()))
+        unknown_providers = sorted(set(selected_ids) - self.providers.keys())
         if unknown_providers:
             raise ValueError(f"unknown providers: {', '.join(unknown_providers)}")
 
-        with get_session(self.database_url) as session:
-            repository = CatalogRepository(session)
-
-            for provider_id in selected_ids:
-                adapter = self.providers[provider_id]
-                snapshot = adapter.fetch_catalog()
-                for connection in repository.list_enabled_provider_connections():
-                    config = (
-                        connection.config_json
-                        if isinstance(connection.config_json, dict)
-                        else {}
-                    )
-                    configured_provider_id = str(
-                        config.get("provider_id") or connection.connection_id or ""
-                    ).strip()
-                    if configured_provider_id == provider_id:
-                        snapshot = merge_configured_catalog_candidates(
-                            connection, snapshot, adapter=adapter,
-                        )
-                        break
-                repository.upsert_provider_snapshot(snapshot, revision)
-                refreshed.append(provider_id)
-
-            repository.create_revision(
-                revision,
-                None,
-                source="provider_refresh",
-                notes="providers=" + ",".join(refreshed),
-            )
-            self._sync_default_routing(repository, revision)
-            session.commit()
-
-        return {
-            "revision": revision,
-            "providers": refreshed,
-            "refreshed_count": len(refreshed),
-        }
+        # Fetch before opening the write transaction. A failed fetch publishes nothing.
+        snapshots = [(key, self.providers[key].fetch_catalog()) for key in selected_ids]
+        return self._store_snapshots(snapshots, source="provider_refresh")
 
     def store_provider_snapshot(
         self,
@@ -286,25 +249,48 @@ class CatalogService:
         source: str = "provider_connection_test",
         notes: str | None = None,
     ) -> dict[str, Any]:
-        revision = self._build_catalog_revision()
+        """Store a prepared snapshot as-is, without inferring another connection."""
         provider_id = str(snapshot.provider_id or "").strip()
+        return self._store_snapshots(
+            [(provider_id, snapshot)], source=source, notes=notes, single_provider_id=provider_id,
+        )
+
+    def _store_snapshots(
+        self,
+        snapshots: list[tuple[str, ProviderCatalogSnapshot]],
+        *,
+        source: str,
+        notes: str | None = None,
+        single_provider_id: str | None = None,
+    ) -> dict[str, Any]:
+        revision = self._build_catalog_revision()
+        refreshed = [key for key, _ in snapshots if key]
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
-            repository.upsert_provider_snapshot(snapshot, revision)
+            connections = repository.list_enabled_provider_connections()
+            by_provider: dict[str, ProviderConnection] = {}
+            if single_provider_id is None:
+                # Refresh uses the first enabled connection in repository order.
+                for row in connections:
+                    config = row.config_json if isinstance(row.config_json, dict) else {}
+                    key = str(config.get("provider_id") or row.connection_id or "").strip()
+                    by_provider.setdefault(key, row)
+
+            for key, snapshot in snapshots:
+                if connection := by_provider.get(key):
+                    snapshot = merge_configured_catalog_candidates(
+                        connection, snapshot, adapter=self.providers[key],
+                    )
+                repository.upsert_provider_snapshot(snapshot, revision)
+
             repository.create_revision(
-                revision,
-                provider_id,
-                source=source,
-                notes=notes or f"providers={provider_id}",
+                revision, single_provider_id, source=source,
+                notes=notes or "providers=" + ",".join(refreshed),
             )
-            self._sync_default_routing(repository, revision)
+            self._sync_default_routing(repository, revision, connections)
             session.commit()
 
-        return {
-            "revision": revision,
-            "providers": [provider_id] if provider_id else [],
-            "refreshed_count": 1 if provider_id else 0,
-        }
+        return {"revision": revision, "providers": refreshed, "refreshed_count": len(refreshed)}
 
     def _build_catalog_revision(self) -> str:
         timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
@@ -511,10 +497,10 @@ class CatalogService:
         self,
         repository: CatalogRepository,
         revision: str,
+        connections: list[ProviderConnection],
     ) -> None:
         repository.session.flush()
         instances = repository.list_instances_for_provider()
-        connections = repository.list_enabled_provider_connections()
         model_allowlist = provider_model_allowlist_from_connections(connections)
         available_model_ids = {
             model.model_id

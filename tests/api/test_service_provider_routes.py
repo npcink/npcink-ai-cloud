@@ -1516,8 +1516,9 @@ def test_admin_provider_connection_test_redacts_catalog_fetch_exception(
     )
 
 
+@pytest.mark.parametrize("failure", ["merge", "store"])
 def test_admin_provider_connection_test_redacts_catalog_sync_exception(
-    tmp_path: Path,
+    tmp_path: Path, failure: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client = _build_client(tmp_path)
@@ -1564,11 +1565,13 @@ def test_admin_provider_connection_test_redacts_catalog_sync_exception(
         "app.adapters.providers.openai.OpenAIProviderAdapter.fetch_catalog",
         fake_fetch_catalog,
     )
-    monkeypatch.setattr(
-        CatalogService,
-        "store_provider_snapshot",
-        fail_store_provider_snapshot,
-    )
+    if failure == "merge":
+        monkeypatch.setattr(
+            "app.domain.provider_connections.service.merge_configured_catalog_candidates",
+            fail_store_provider_snapshot,
+        )
+    else:
+        monkeypatch.setattr(CatalogService, "store_provider_snapshot", fail_store_provider_snapshot)
 
     _assert_admin_provider_test_failure_is_redacted(
         database_url=database_url,

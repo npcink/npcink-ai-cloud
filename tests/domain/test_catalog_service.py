@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
+import pytest
 from sqlalchemy import select
 
 import app.domain.catalog.service as catalog_service_module
@@ -17,8 +18,9 @@ from app.adapters.providers.minimax import (
     MiniMaxProviderAdapter,
 )
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import CatalogRevision, ProviderConnection, RoutingBinding
+from app.core.models import CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
@@ -68,7 +70,7 @@ def test_refresh_catalog_creates_revision_and_models(tmp_path: Path) -> None:
 
 
 def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -127,7 +129,17 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
         },
     )
 
+    reads = 0
+    load = CatalogRepository.list_enabled_provider_connections
+
+    def count_reads(repository: CatalogRepository) -> list[ProviderConnection]:
+        nonlocal reads
+        reads += 1
+        return load(repository)
+
+    monkeypatch.setattr(CatalogRepository, "list_enabled_provider_connections", count_reads)
     refresh_result = service.refresh_catalog(provider_ids=["openai", "tei"])
+    assert reads == 1
 
     assert refresh_result["refreshed_count"] == 2
     assert refresh_result["revision"].startswith("catalog-")
@@ -138,6 +150,34 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
     assert revisions[0].provider_id is None
     assert revisions[0].notes == "providers=openai,tei"
 
+    dispose_engine(database_url)
+
+
+def test_batch_rolls_back_models_and_revision_on_second_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    service = CatalogService(database_url, providers={
+        "openai": OpenAIProviderAdapter(),
+        "other": SequenceCatalogProvider([ProviderCatalogSnapshot("other", "Other", "tei", [])]),
+    })
+    write = CatalogRepository.upsert_provider_snapshot
+
+    def fail_second(repository: CatalogRepository, snapshot: ProviderCatalogSnapshot,
+                    revision: str) -> None:
+        if snapshot.provider_id == "other":
+            assert repository.session.scalar(select(CatalogModel)) is not None
+            raise RuntimeError("second write failed")
+        write(repository, snapshot, revision)
+
+    monkeypatch.setattr(CatalogRepository, "upsert_provider_snapshot", fail_second)
+    with pytest.raises(RuntimeError, match="second write failed"):
+        service.refresh_catalog()
+    with get_session(database_url) as session:
+        assert session.scalar(select(CatalogModel)) is None
+        assert session.scalar(select(CatalogRevision)) is None
+        assert session.scalar(select(RoutingBinding)) is None
     dispose_engine(database_url)
 
 

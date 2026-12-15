@@ -15,6 +15,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 - 修改型号选择或价格：改连接 `config.model_ids` 或 `model_metadata_overrides[上游完整 ID]`，不要增厂商开关。目录 ID、上游 ID 和前缀例外只查 [model_identity.py](../../app/domain/provider_connections/model_identity.py)（第 13、17 节）。
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
+- 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
 
 ## 依次执行的记录
@@ -156,3 +157,10 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 原先连接测试依赖 `CatalogService`，但普通刷新又在循环里临时导入连接服务私有的 `_merge_configured_catalog_candidates`，靠延迟导入遮住环。现在两者直接复用目录内的 `merge_configured_catalog_candidates`；它只补快照，不访问网络、不写库。删除反向导入和旧私有入口，不新增服务、注册器或转发层。
 - `catalog_model_namespace` 统一保存校验、展示、图片探测与补全，保留 SiliconFlow 专用目录固定前缀，不放宽执行许可。[读取连接选择](../../app/domain/provider_connections/model_allowlist.py)共用一份去空、去重逻辑，移除可注入的解析回调。配置中显式空数组仍优先于历史数据；目录和展示保留既有 128 字符限制，执行许可和保存核对仍用完整 ID。超长型号不是本次新增支持范围。
 - 验证：两个独立 Python 进程正反顺序导入均成功，单独导入目录服务未加载连接管理服务。新增长 ID 与显式空选择对照；目录、图片声明、连接与 API 六文件 132 项通过，Ruff、5 个应用文件 mypy 通过。仅当实际契约分化再拆补全规则；回退本节需一起恢复导入与测试，无数据迁移。
+
+### 18. 两个入口，一处提交目录和默认路由（2026-12-15）
+
+- 旧实现两处创建版本、更新默认路由、提交并组装结果，批量刷新还对每家重复整表读取启用连接。现在 `refresh_catalog` 校验完供应商再依次取快照，网络请求不再夹在数据库写事务中。`_store_snapshots` 一次读取启用连接，按原 `connection_id` 排序取每家第一条补全，默认路由仍使用完整连接列表。所有型号、版本和绑定在同一事务提交。普通刷新即便只有一家，版本仍属整批。
+- [连接测试](../../app/domain/provider_connections/service.py)必须先检查上游非空，再按本次连接补全，不用别家的账号，也不把预览补成成功；`store_provider_snapshot` 接收成品，不重复拉取或补全。保留来源、连接备注、原始与补全数量、样例和同步回执。删掉只包装状态再拆开的 `_store_model_provider_catalog`，补全或写入异常都按 `catalog_sync_failed` 脱敏；抓取失败、空目录仍在 `catalog_fetch` 返回。
+- 取舍：先在内存持有本批快照再写库，适合少数厂家；一批内用同一次读取的连接状态，不宣称跨网络请求锁定配置。只有实际目录规模或并发变更证明有问题时再讨论分批；回退本节需同时恢复两个入口和默认路由的读取方式，不拆成逐家提交。
+- 本地 SQLite + MockTransport：[批量测试](../../tests/domain/test_catalog_service.py)两家供应商改前读取启用连接 3 次、改后 1 次，第二次写入故障未留下模型、版本或绑定。[双入口对照](../../tests/api/test_model_onboarding_runtime.py)完整 → 连续两次漏列 → 恢复，每步仅拉取一次，核对端点、默认资格与版本归属。9 文件 218 项通过，另测空目录与两种异常脱敏 3 项通过；Ruff、2 个应用文件 mypy 通过。

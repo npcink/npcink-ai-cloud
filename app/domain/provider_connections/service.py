@@ -16,7 +16,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
-    ProviderCatalogSnapshot,
     ProviderExecutionError,
     ProviderExecutionRequest,
     ProviderMediaCandidate,
@@ -1177,7 +1176,7 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        upstream_models = list(snapshot.models or [])
+        upstream_models = snapshot.models
         if not upstream_models:
             return _test_result(
                 connection=serialized,
@@ -1188,19 +1187,22 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
-        models = list(snapshot.models or [])
-        catalog_sync = self._store_model_provider_catalog(row, snapshot)
-        if catalog_sync.get("status") != "synced":
+        try:
+            snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
+            result = CatalogService(
+                self.database_url, providers={}, settings=self.settings,
+            ).store_provider_snapshot(snapshot, notes=f"connection={row.connection_id}")
+        except Exception:
             return _test_result(
                 connection=serialized,
                 status="catalog_sync_failed",
                 stage="catalog_sync",
                 error_code="provider_connection.catalog_sync_failed",
-                message=str(catalog_sync.get("message") or "provider catalog sync failed"),
+                message="provider catalog sync failed",
                 now=now,
             )
 
+        models = snapshot.models
         return _test_result(
             connection=serialized,
             status="ready",
@@ -1215,36 +1217,14 @@ class ProviderConnectionAdminService:
                 "model_count": len(models),
                 "upstream_model_count": len(upstream_models),
                 "sample_model_ids": [str(model.model_id) for model in models[:5]],
-                "sync": catalog_sync,
+                "sync": {
+                    "status": "synced",
+                    "revision": result["revision"],
+                    "provider_id": str(snapshot.provider_id or ""),
+                    "model_count": len(models),
+                },
             },
         )
-
-    def _store_model_provider_catalog(
-        self,
-        row: ProviderConnection,
-        snapshot: ProviderCatalogSnapshot,
-    ) -> dict[str, Any]:
-        try:
-            result = CatalogService(
-                self.database_url,
-                providers={},
-                settings=self.settings,
-            ).store_provider_snapshot(
-                snapshot,
-                source="provider_connection_test",
-                notes=f"connection={row.connection_id}",
-            )
-        except Exception:
-            return {
-                "status": "error",
-                "message": "provider catalog sync failed",
-            }
-        return {
-            "status": "synced",
-            "revision": str(result.get("revision") or ""),
-            "provider_id": str(snapshot.provider_id or ""),
-            "model_count": len(list(snapshot.models or [])),
-        }
 
     def _build_web_search_test_result(
         self,
