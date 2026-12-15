@@ -445,10 +445,16 @@ def test_provider_connection_image_delivery_config_round_trips_and_stays_fail_cl
 
 
 def test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
+    # A legacy env flag must neither register a provider nor override a saved connection.
+    monkeypatch.setenv("NPCINK_CLOUD_MINIMAX_PROVIDER_ENABLED", "true")
+    assert "minimax" not in build_provider_adapters(
+        _settings(database_url), include_enabled_connections=True,
+    )
+    monkeypatch.setenv("NPCINK_CLOUD_MINIMAX_PROVIDER_ENABLED", "false")
     settings = _settings(database_url)
     service = ProviderConnectionAdminService(database_url, settings)
     payload = {

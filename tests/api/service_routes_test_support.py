@@ -66,7 +66,6 @@ def _build_client(
         "openrouter_api_key": "",
         "siliconflow_provider_enabled": False,
         "siliconflow_api_key": "",
-        "minimax_provider_enabled": False,
         "minimax_api_key": "",
         "minimax_group_id": "",
         "web_search_provider": "disabled",

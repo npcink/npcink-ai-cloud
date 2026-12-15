@@ -205,7 +205,6 @@ def test_admin_ai_resources_reads_injected_runtime_provider_adapters(
         providers={"openai": script_provider, "minimax": audio_provider},
         settings_overrides={
             "openai_api_key": "",
-            "minimax_provider_enabled": False,
             "minimax_api_key": "",
         },
     )
@@ -235,7 +234,6 @@ def test_admin_audio_workbench_creates_narration_job_and_exposes_result(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -403,7 +401,6 @@ def test_admin_audio_workbench_without_site_uses_active_preview_site(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -451,7 +448,6 @@ def test_admin_audio_workbench_without_active_site_returns_friendly_error(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -494,7 +490,6 @@ def test_admin_audio_workbench_rejects_unknown_preview_instance(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -536,7 +531,6 @@ def test_admin_audio_workbench_recent_runs_are_lightweight_runtime_evidence(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -596,7 +590,6 @@ def test_admin_audio_workbench_builds_summary_script_before_audio_job(
         tmp_path,
         providers={"minimax": audio_provider, "openai": script_provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -664,7 +657,6 @@ def test_admin_audio_workbench_retries_transient_summary_script_failure(
         tmp_path,
         providers={"minimax": audio_provider, "openai": script_provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -717,7 +709,6 @@ def test_admin_audio_workbench_returns_friendly_empty_summary_script_error(
         tmp_path,
         providers={"minimax": audio_provider, "openai": script_provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -771,7 +762,6 @@ def test_admin_audio_workbench_uses_wordpress_audio_routing_profile(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )

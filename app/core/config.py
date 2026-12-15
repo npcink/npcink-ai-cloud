@@ -223,7 +223,6 @@ class Settings(BaseSettings):
     openai_timeout_seconds: float = Field(default=60.0)
     openai_sample_catalog_profile: str = Field(default="")
     openai_provider_label: str = Field(default="")
-    minimax_provider_enabled: bool = Field(default=False)
     minimax_base_url: str = Field(default="https://api.minimaxi.com")
     minimax_api_key: str | None = Field(default=None)
     minimax_group_id: str | None = Field(default=None)

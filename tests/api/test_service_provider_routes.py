@@ -302,7 +302,6 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
         settings_overrides={
             "openai_api_key": "openai-test-secret",
             "openai_provider_label": "GPT 5.5 hosted",
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
             "minimax_group_id": "group-test-secret",
         },
@@ -2052,7 +2051,6 @@ def test_admin_provider_connections_env_import_route_is_retired(
         settings_overrides={
             "openai_api_key": "openai-env-secret",
             "openai_base_url": "https://env-openai.test/v1",
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-env-secret",
             "minimax_group_id": "minimax-env-group",
         },

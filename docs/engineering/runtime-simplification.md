@@ -50,3 +50,19 @@ API 只给整批卸载和知识库同步补缺，显式非空配置（包括禁�
 委派、依赖方向、禁止直接 Provider 调用、用量和仓储边界的检查。不要为满足旧断言恢复空壳。
 本地 `test_runtime_{provider_execution,result_normalization,run_lifecycle}` 及同步幂等、队列完成、
 Connector 主备和用量行为回归合计 59 项通过。实现与对应测试必须一起回退。
+
+## 6–7. 供应商开关：只退役 MiniMax 的空开关
+
+2026-12-15 逐项核对 `app`、测试、脚本、Compose 和动态字段访问。`minimax_provider_enabled`
+仅有 Settings 声明和 13 处测试赋值。改前在 test 环境分别设 true/false，Settings 值不同，
+两次均未注册 MiniMax。已移除字段和无效夹具。旧 `NPCINK_CLOUD_MINIMAX_PROVIDER_ENABLED`
+按 Settings 的 extra=ignore 忽略（不再校验该旧值）；仓库外直接读取 Python 属性的调用方未核实。
+
+不要恢复环境开关来修复模型不可用。查 [registry.py](../../app/adapters/providers/registry.py)
+的启用连接、来源角色、凭据与类型映射；地址、超时、语音默认值与生产凭据限制仍有效。
+LiteLLM、vLLM、OpenRouter 的开关虽不直接注册模型，仍有启动校验及部署透传；TEI、SiliconFlow
+还有资源或知识库消费者，不在本次删除范围。不改生产配置，不恢复音频入口。
+
+本地 `test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter` 加入反例：
+旧开关为真不能凭空注册，旧开关为假不阻断已启用连接。注册、上游、音频、供应商 API、
+暂停及安全配置六个测试文件合计 290 项通过。
