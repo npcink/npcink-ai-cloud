@@ -32,6 +32,10 @@ from app.domain.hosted_model_defaults import (
 )
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+)
 from tests.conftest import seed_openai_model_allowlist, seed_site_auth
 
 
@@ -222,6 +226,13 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     ]
     # Public legacy recommendations and persisted selection order must stay aligned.
     with get_session(database_url) as session:
+        repository = CatalogRepository(session)
+        source = repository.get_routing_binding(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        assert source is not None and source.candidate_instance_ids
+        for consumer in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+            assert repository.get_routing_profile(consumer) is not None
+            assert repository.get_routing_binding(consumer) is None
+            assert repository.get_runtime_routing_binding(consumer) is source
         for profile_id, tiers in {
             "text.economy": ["economy", "balanced"],
             "text.balanced": ["balanced", "economy", "quality"],

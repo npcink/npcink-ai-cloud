@@ -165,6 +165,8 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 
 `WordPressOperationRuntime.apply_managed_policy` 只核验已标记的托管策略。目录、Admin 和执行共用同一份平台契约，仍拒绝缺字段或版本漂移，不把普通画像当作托管画像。人工保存的优先级、M4 脚本边界与验证见[供应商第 22 节](provider-simplification.md)。
 
+共享模型只维护一份初始化排序；编辑、分类、视觉和 `text.ai` 仍有独立策略，见[供应商第 25 节](provider-simplification.md)。
+
 ## 19. 读取模型预算和运行数字（2026-12-15）
 
 - 九处同体转换（含 Connector、诊断和后台读出）收回 [runtime_int](../../app/domain/runtime/models.py)。布尔转 0/1，浮点截断，字符串按整数读，无法识别时取调用方缺省值。不替换请求校验、金额或其他不同的解析器。每份原实现用 15 种输入 × 5 个缺省值对照，共 675 组一致。

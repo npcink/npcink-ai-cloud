@@ -41,7 +41,7 @@ from app.domain.wordpress_ai_connector.grounded_context import (
 from app.domain.wordpress_ai_connector.routing_profiles import (
     HOSTED_PROFILE_CONTRACT,
     HOSTED_PROFILE_SURFACE,
-    resolve_wordpress_ai_connector_profile_spec,
+    WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
 )
 
 EmbeddingUsageCallback = Callable[
@@ -611,7 +611,7 @@ class WordPressOperationRuntime:
             )
 
         policy = dict(merged_policy)
-        spec = resolve_wordpress_ai_connector_profile_spec(profile_id)
+        spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
         timeout_ms = model_timeout_ms(default_policy)
         timeout_seconds = max(1, int((timeout_ms + 999) / 1000))
         max_retries = model_max_retries(default_policy)

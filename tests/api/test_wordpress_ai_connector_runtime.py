@@ -146,22 +146,21 @@ def _seed_alt_text_artifact(
         session.commit()
 
 
-def test_wordpress_ai_connector_text_profiles_prefer_gpt55_with_fallbacks() -> None:
-    short_text_spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID]
-    editorial_spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID]
-    alt_text_vision_spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[VISION_AI_PROFILE_ID]
-    classification_spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[
-        WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID
-    ]
-
-    assert short_text_spec.ordered_tiers[:2] == ("free-gpt55", "hosted-free")
-    assert "balanced" in short_text_spec.ordered_tiers
-    assert editorial_spec.ordered_tiers[:2] == ("free-gpt55", "hosted-free")
-    assert "balanced" in editorial_spec.ordered_tiers
-    assert alt_text_vision_spec.execution_kind == "vision"
-    assert alt_text_vision_spec.tasks == ("alt_text_suggest",)
-    assert classification_spec.ordered_tiers[:2] == ("free-gpt55", "hosted-free")
-    assert "balanced" in classification_spec.ordered_tiers
+def test_only_short_text_ranks_shared_models_and_consumers_keep_their_budgets() -> None:
+    specs = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID
+    assert specs[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID].ordered_tiers == (
+        "free-gpt55", "hosted-free", "balanced", "economy", "quality",
+    )
+    for profile_id, timeout, retries in (
+        (WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID, 60_000, 1),
+        (WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID, 25_000, 1),
+        (VISION_AI_PROFILE_ID, 60_000, 0),
+    ):
+        spec = specs[profile_id]
+        assert not spec.ordered_tiers
+        assert (spec.timeout_ms, spec.max_retries) == (timeout, retries)
+    assert specs[VISION_AI_PROFILE_ID].execution_kind == "vision"
+    assert specs[VISION_AI_PROFILE_ID].tasks == ("alt_text_suggest",)
 
 
 class WordPressAIConnectorTextProvider:

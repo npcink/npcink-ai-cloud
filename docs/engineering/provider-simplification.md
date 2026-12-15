@@ -215,3 +215,9 @@ M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不�
 - `huggingface_base_url`、`huggingface_timeout_seconds`、`huggingface_model_allowlist`、`ollama_base_url`、`ollama_model_allowlist`、`ollama_catalog_enabled`、`ollama_catalog_limit`：不决定现有连接、模型许可或目录。Ollama 原生传输仍看兼容连接上的 `endpoint_variant=ollama_chat`；[知识库](../../app/domain/site_knowledge/service.py)仍读 `ollama_timeout_seconds`。保留旧厂商凭据的生产禁用检查、TEI 校验和注册表实际读取的超时。
 
 老变量无需先清理；现在即使类型错误也不再导致应用启动失败。[回归测试](../../tests/contract/test_security_config_contract.py)改前复现三个校验错误，改后通过且有效超时仍能覆盖。部署配置、安全、注册表、发布模式、后台连接五文件 175 项及 Ruff/mypy 通过。若外部工具确需容器内透传，先给出实际调用和受影响角色；回退需同步恢复对应字段、校验与模板，不整批复活旧开关。
+
+### 25. 共享选模不再声明三份无效排序（2026-12-15）
+
+- [目录刷新](../../app/domain/catalog/service.py)对 `TEXT_MODEL_CONSUMER_PROFILE_IDS` 只初始化各自执行策略，随后跳过选模。编辑、分类、视觉规格曾声明实际不会读取的档位，旧测试甚至鼓励维护它们。现在[画像规格](../../app/domain/wordpress_ai_connector/routing_profiles.py)里只在 `wp-ai.short-text` 写共享初始化顺序。`text.ai` 同样跟随。实际来源仍由 `runtime_candidate_source_profile_id` 明确决定，不根据空排序猜测。删掉无人读取的 ID 元组和单调用方 `.get()` 包装，统一查 `WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID`。
+- 不是改用某个默认厂商。人工主备、显式留空、旧绑定保留、视觉验证、独立任务/预算和其他媒体排序不变。新建两份隔离 SQLite，样例目录刷新前后版本对比：17 份画像与 13 份绑定的执行种类、策略和候选逐项相同（不比时间和随机版本号）。[目录测试](../../tests/domain/test_catalog_service.py)确认四个消费者不生成独立绑定且解析为同一个来源；Connector、目录、选路与操作四文件 318 项及 Ruff/mypy 通过。
+- 回退只需还原规格、查询和相应测试，不动库。如要让某项独立选模，先提供共享模型不能满足的任务证据，明确人工绑定迁移、能力验证和回退；只恢复 `ordered_tiers` 不会生效。

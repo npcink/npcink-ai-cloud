@@ -55,12 +55,13 @@ class WordPressAIConnectorProfileSpec:
     label: str
     execution_kind: str
     tasks: tuple[str, ...]
-    ordered_tiers: tuple[str, ...]
     timeout_ms: int
     max_timeout_ms: int
     allow_fallback: bool
     max_retries: int
     description: str
+    # Only binding owners rank candidates on bootstrap.
+    ordered_tiers: tuple[str, ...] = ()
 
     def managed_policy_fields(self) -> dict[str, object]:
         """Shared by the profile and binding, for both bootstrap and Admin saves."""
@@ -71,8 +72,6 @@ class WordPressAIConnectorProfileSpec:
         }
 
 
-_TEXT_TIERS = ("free-gpt55", "hosted-free", "balanced", "economy", "quality")
-
 WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
     WordPressAIConnectorProfileSpec(
         profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -81,7 +80,7 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Short text",
         execution_kind="text",
         tasks=("text_generation",),
-        ordered_tiers=_TEXT_TIERS,
+        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy", "quality"),
         timeout_ms=45_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -95,7 +94,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Editorial text",
         execution_kind="text",
         tasks=(),
-        ordered_tiers=_TEXT_TIERS,
         timeout_ms=60_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -109,7 +107,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Classification",
         execution_kind="text",
         tasks=("editorial_notes",),
-        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy"),
         timeout_ms=25_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -123,7 +120,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Vision understanding",
         execution_kind="vision",
         tasks=("alt_text_suggest",),
-        ordered_tiers=("default", "quality"),
         timeout_ms=60_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -196,17 +192,9 @@ WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID = {
     spec.profile_id: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS
 }
 
-WP_AI_CONNECTOR_PROFILE_IDS = tuple(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
-
 WP_AI_CONNECTOR_PROFILE_SPECS_BY_TASK = {
     task: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS for task in spec.tasks
 }
-
-
-def resolve_wordpress_ai_connector_profile_spec(
-    profile_id: str,
-) -> WordPressAIConnectorProfileSpec | None:
-    return WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
 
 
 def resolve_wordpress_ai_connector_profile_id(input_payload: dict[str, Any]) -> str:
