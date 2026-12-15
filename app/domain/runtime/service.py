@@ -140,6 +140,7 @@ from app.domain.runtime.callback_delivery import RuntimeCallbackDeliveryService
 from app.domain.runtime.contract_validation import (
     RuntimeContractValidator,
     build_base_execution_contract,
+    policy_with_execution_limits,
 )
 from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.errors import (
@@ -6129,7 +6130,7 @@ class RuntimeService:
             ) from error
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         if request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
             policy.setdefault("allow_fallback", False)
         if request.execution_pattern == "whole_run_offload":
@@ -6148,7 +6149,7 @@ class RuntimeService:
         return policy
 
     def _build_cloud_batch_runtime_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         if request.execution_pattern == "whole_run_offload":
             task_backend = policy.get("task_backend")
@@ -6171,7 +6172,7 @@ class RuntimeService:
         return policy
 
     def _build_media_batch_plan_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
@@ -6185,7 +6186,7 @@ class RuntimeService:
         return policy
 
     def _build_media_governance_audit_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
@@ -6203,7 +6204,7 @@ class RuntimeService:
         return policy
 
     def _build_site_ops_analysis_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
@@ -6252,7 +6253,7 @@ class RuntimeService:
         return policy
 
     def _build_image_source_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
@@ -6267,7 +6268,7 @@ class RuntimeService:
         return policy
 
     def _build_web_search_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
             **build_base_execution_contract(request),
@@ -6292,14 +6293,10 @@ class RuntimeService:
         policy: dict[str, object],
         request: RuntimeRequest,
     ) -> dict[str, object]:
-        updated = dict(policy)
-        if request.timeout_seconds > 0:
-            updated["timeout_seconds"] = max(0, int(request.timeout_seconds))
-            updated["timeout_ms"] = max(0, int(request.timeout_seconds)) * 1000
-        if request.retry_max >= 0:
-            updated["retry_max"] = updated["max_retries"] = int(request.retry_max)
-        if request.retention_ttl > 0:
-            updated["retention_ttl"] = max(0, int(request.retention_ttl))
+        updated = policy_with_execution_limits(
+            policy, timeout_seconds=request.timeout_seconds, retry_max=request.retry_max,
+            retention_ttl=request.retention_ttl,
+        )
         normalized_task_backend = normalize_runtime_task_backend(request.task_backend)
         if normalized_task_backend:
             updated["task_backend"] = normalized_task_backend
@@ -6411,7 +6408,7 @@ class RuntimeService:
                 policy, default_policy=resolution.default_policy, profile_id=resolution.profile_id,
             )
         policy = self._apply_routing_snapshot(policy, resolution)
-        # Slot limits govern dispatch, not the managed contract ceiling.
+        # Final retry limits are enforced after commercial overrides.
         policy.update(slot_policy)
         return policy
 
@@ -6463,8 +6460,6 @@ class RuntimeService:
         return {
             "connector_primary_instance_id": resolution.configured_candidate_ids[0],
             "allow_fallback": allow_fallback,
-            "max_retries": 0,
-            "retry_max": 0,
         }
 
     def _apply_commercial_policy_overrides(

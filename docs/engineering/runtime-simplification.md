@@ -9,7 +9,7 @@
 - 跨仓请求顺序查[请求链路地图](../wordpress-ai-request-path-map-v1.md)，供应商、价格、型号身份与旧档位查[供应商简化决策](provider-simplification.md)。历史步骤是决策依据，不代表生产状态。
 - 改 HTTP 输入看 [RuntimePayload 与 _build_runtime_request](../../app/api/routes/runtime.py)，改公开控制字段看 [RuntimeRequest](../../app/domain/runtime/models.py)（第 2、3、10 节）。改执行上下文回显只看 [RuntimeRunProjector](../../app/domain/runtime/run_projection.py)。
 - [RuntimeService](../../app/domain/runtime/service.py) 中，策略覆盖看 `_apply_commercial_policy_overrides`（第 11 节）；入口与模型校验看 `_validate_runtime_ingress`、`_prepare_model_request`（第 12 节）；队列分派看 `_execute_existing_run`，制品处理看 [artifact_coordination.py](../../app/domain/runtime/artifact_coordination.py)（第 13 节）。
-- 改托管主备、超时与重试看第 8–9 节；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
+- 改候选顺序、托管主备、超时与重试看第 14–15 节（第 8–9 节为原决策）；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
 
 ## 1. 执行契约的六个公共字段
 
@@ -82,7 +82,7 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 校验，不能把授权、幂等重放和提交顺序也合并。专项路径零次重试仍是有效的显式值。
 
 排障时区分契约上限 `execution_contract.retry_max`、策略对外字段 `retry_max` 和执行器消费的
-`max_retries`。固定槽位在商业覆盖前将后两者同时归零，不篡改托管契约上限。单槽位不重试
+`max_retries`。固定槽位原先在商业覆盖前将后两者归零，第 15 节改为覆盖校验后归零，不篡改托管契约上限。单槽位不重试
 不等于不可切备用；Toolbox 显式单次调用还要阻止适配器内部重发，不能与省略重试参数等同。
 
 `test_connector_model_slots_bound_dispatch_and_usage` 现同时核对预解析不调模型、计划与落库策略、
@@ -91,7 +91,7 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 
 ## 9. 超时与备用模型
 
-旧实现先按开关过滤候选，之后再读一次开关写策略；二者可能各自演化。改固定槽位时只改
+旧实现先按开关过滤候选，之后再读一次开关写策略；二者可能各自演化。改固定槽位顺序与备用资格时只改
 `RuntimeService._select_connector_slots`：原地筛候选并返回对应的策略字段，无固定槽位返回空字典。
 仅布尔真允许第二个槽位；主模型不可用时仍以配置的第一槽标记主模型，不能把备用误记为主模型。
 过滤无候选仍报 `routing.no_candidates`。不得把固定槽位扩大到所有 Connector 任务。
@@ -140,6 +140,12 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - 本地双候选反例：普通画像配置 `preferred_instance_id=backup` 时，`resolve` 显示 primary，`execute` 实际调用 backup。移除仅执行使用的 `_prefer_routing_candidate`，两者在各自原来的时点调用 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py)。先按连接、资格和健康筛选；固定槽位仍由 `_select_connector_slots` 决定，不受偏好影响。其他路径仅将画像指定且已有的候选稳定前移，未绑定或空偏好保持原序。策略合并移到 `_build_model_policy`，不读取客户端实例偏好。
 - 改变的是预解析展示，不切换实际模型。不保证两次请求之间配置或健康不变；不重排旧队列，也不为暂停的音频预览开放字段。只有明确改变画像契约才拆分排序，回退将恢复预解析偏差。
 - [双候选实测](../../tests/domain/test_runtime_provider_execution_characterization.py)三例改前一例失败，改后全过；[固定槽位](../../tests/api/test_wordpress_ai_connector_runtime.py)同时注入相反偏好。连同事务、队列和执行 API 五文件 372 项通过，Ruff/mypy 通过。未核实实际环境是否配置偏好。
+
+## 15. 秒级配置只换算一次，固定槽位不能被覆盖为重试（2026-12-15）
+
+- 普通模型与八类专项策略曾分别换算秒数、复制重试字段。现在只改 [policy_with_execution_limits](../../app/domain/runtime/contract_validation.py)，函数复制一份基础策略，去掉七处多余复制。零超时沿用默认，显式零重试关闭重试，缺失重试不覆盖默认。托管画像相反，从精确毫秒向上取整展示秒数（12,001 ms → 13 s），不能用展示值反算。执行器的共享截止时间、队列租约和过期回收不是同一超时，不合并。
+- [本地反例](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_commercial_override_cannot_reopen_connector_slot_retries`：托管画像上限 1，模拟授权回传重试 1，限流时改前同一实例调用两次。改后 `_select_connector_slots` 只确定槽位和备用资格；`enforce_policy_within_execution_contract` 先拒绝超契约覆盖，再把固定槽位的 `retry_max`、`max_retries` 同时归零。实际只调用一次，画像上限仍为 1。Toolbox 单次调用另禁备用，固定槽位仍允许约定错误切备用。未改商业配置或重新解释旧队列快照。
+- [契约测试](../../tests/domain/test_runtime_contract_validation.py)、主备、共享时间预算、八类专项等 13 文件 467 项通过，Ruff/mypy 通过。未核实线上是否有此组合，发布前核对覆盖项和存量队列。若回退，重试可被重新打开；要恢复同槽重试，须先明确重复费用和调用次数契约。
 
 ## 第三阶段：产品取舍清单，不是删除授权
 

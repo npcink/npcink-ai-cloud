@@ -5102,3 +5102,42 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
     assert evidence["model_id"] == "gpt-wp-ai-connector-fallback-test"
     assert evidence["fallback_used"] is True
     assert "not-for-admin-projection" not in response.text
+
+
+def test_commercial_override_cannot_reopen_connector_slot_retries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.domain.commercial.service import CommercialService
+
+    database_url, client, provider = _build_client(tmp_path)
+    with get_session(database_url) as session:
+        profile = session.get(RoutingProfile, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        assert profile is not None
+        profile.default_policy_json = {
+            **profile.default_policy_json, "max_retries": 1, "timeout_ms": 12_001,
+        }
+        session.commit()
+
+    authorize = CommercialService.authorize_runtime_request
+
+    def authorize_with_override(self, **kwargs):
+        decision = authorize(self, **kwargs)
+        decision["runtime_policy_overrides"] = {"retry_max": 1, "max_retries": 1}
+        return decision
+
+    def rate_limited(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        provider.requests.append(request)
+        raise ProviderExecutionError("provider.rate_limited", "busy", retryable=True)
+
+    monkeypatch.setattr(CommercialService, "authorize_runtime_request", authorize_with_override)
+    monkeypatch.setattr(provider, "execute", rate_limited)
+    plan = _resolve(client, _payload(), idempotency_key="override-plan").json()["data"]["policy"]
+    result = _execute(client, _payload(), idempotency_key="override-run").json()["data"]
+    assert [(r.retry_count, r.timeout_ms) for r in provider.requests] == [(0, 12_001)]
+    with get_session(database_url) as session:
+        run = session.get(RunRecord, result["run_id"])
+        assert run is not None and run.status == "failed"
+        for policy in (plan, run.policy_json):
+            assert policy["execution_contract"]["retry_max"] == 1
+            assert policy["retry_max"] == policy["max_retries"] == 0
+            assert policy["timeout_ms"] == 12_001 and policy["timeout_seconds"] == 13

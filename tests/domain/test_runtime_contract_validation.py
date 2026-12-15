@@ -701,3 +701,16 @@ def test_runtime_service_delegates_without_private_validation_wrappers() -> None
             "_enforce_policy_within_execution_contract",
         }
     )
+
+
+@pytest.mark.parametrize("limits, retries", [({}, 2), ({"retry_max": 0}, 0)])
+def test_zero_timeout_inherits_but_explicit_zero_retries_disables_retries(
+    limits: dict[str, int], retries: int,
+) -> None:
+    validator, _ = _validator()
+    defaults = {"timeout_ms": 12001, "max_retries": 2}
+    policy = validator.apply_execution_contract(
+        defaults, execution_contract={"timeout_seconds": 0, **limits},
+    )
+    assert policy["timeout_ms"] == 12001 and policy["max_retries"] == retries
+    assert defaults == {"timeout_ms": 12001, "max_retries": 2}

@@ -91,6 +91,21 @@ def build_base_execution_contract(request: RuntimeRequest) -> dict[str, object]:
     }
 
 
+def policy_with_execution_limits(
+    base: dict[str, object], *, timeout_seconds: int, retry_max: int | None, retention_ttl: int,
+) -> dict[str, object]:
+    """Seconds-based limits only. Managed profiles already carry exact milliseconds."""
+    policy = dict(base)
+    if timeout_seconds > 0:
+        policy["timeout_seconds"] = timeout_seconds
+        policy["timeout_ms"] = timeout_seconds * 1000
+    if retry_max is not None and retry_max >= 0:
+        policy["retry_max"] = policy["max_retries"] = retry_max
+    if retention_ttl > 0:
+        policy["retention_ttl"] = retention_ttl
+    return policy
+
+
 class CallbackTargetResolver(Protocol):
     def resolve_callback_target(
         self,
@@ -526,7 +541,6 @@ class RuntimeContractValidator:
         *,
         execution_contract: dict[str, object],
     ) -> dict[str, object]:
-        policy = dict(merged_policy)
         timeout_seconds = max(
             0,
             self._coerce_int(execution_contract.get("timeout_seconds"), default=0),
@@ -543,14 +557,12 @@ class RuntimeContractValidator:
         callback_target = execution_contract.get("callback_target")
         callback_target = callback_target if isinstance(callback_target, dict) else {}
 
-        if timeout_seconds > 0:
-            policy["timeout_seconds"] = timeout_seconds
-            policy["timeout_ms"] = timeout_seconds * 1000
-        if retry_max > 0 or execution_contract.get("retry_max") == 0:
-            policy["retry_max"] = retry_max
-            policy["max_retries"] = retry_max
-        if retention_ttl > 0:
-            policy["retention_ttl"] = retention_ttl
+        policy = policy_with_execution_limits(
+            merged_policy,
+            timeout_seconds=timeout_seconds,
+            retry_max=retry_max if retry_max or execution_contract.get("retry_max") == 0 else None,
+            retention_ttl=retention_ttl,
+        )
         if isinstance(task_backend, dict) and task_backend:
             policy["task_backend"] = task_backend
         policy["storage_mode"] = str(
@@ -619,6 +631,9 @@ class RuntimeContractValidator:
             )
         if execution_contract.get("single_provider_attempt") is True:
             policy = {**policy, "allow_fallback": False, "max_retries": 0}
+        elif policy.get("connector_primary_instance_id"):
+            # A fixed slot gets one attempt even if an override fits the profile ceiling.
+            policy = {**policy, "retry_max": 0, "max_retries": 0}
 
         retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
         contract_retention_ttl = max(
