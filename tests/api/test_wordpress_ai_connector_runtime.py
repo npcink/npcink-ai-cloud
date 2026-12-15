@@ -2984,6 +2984,9 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     }
     assert data["available_instances"]["text"][0]["instance_id"] == ("openai-wp-ai-connector-test")
     assert data["available_instances"]["vision"][0]["instance_id"] == ("openai-wp-ai-vision-test")
+    vision = data["available_instances"]["vision"][0]
+    assert vision["vision_evidence"] == vision["capability_evidence"]["vision"]
+    assert data["available_instances"]["text"][0]["vision_evidence"] is None
     assert data["available_instances"]["image_generation"][0]["instance_id"] == (
         "openai-wp-ai-image-test"
     )
@@ -3369,8 +3372,9 @@ def test_text_model_probe_records_composite_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
+@pytest.mark.parametrize("changed_route", ["base_url", "endpoint"])
 def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_settings(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_route: str,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, qualify_text=False)
     routing = RoutingService(database_url)
@@ -3486,10 +3490,18 @@ def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_
         assert resolution.selected_candidate.instance_id == fallback
     assert patch("replace-text-chain", source, [fallback]).status_code == 200
     with get_session(database_url) as session:
-        connection = session.get(ProviderConnection, "openai")
-        assert connection is not None
-        connection.base_url = "https://changed.example.test/v1"
+        if changed_route == "endpoint":
+            instance = session.get(CatalogInstance, fallback)
+            assert instance is not None and instance.endpoint_variant == "responses"
+            instance.endpoint_variant = "chat_completions"
+        else:
+            connection = session.get(ProviderConnection, "openai")
+            assert connection is not None
+            connection.base_url = "https://changed.example.test/v1"
         session.commit()
+    rejected = patch("changed-text-route", source, [fallback])
+    assert rejected.status_code == 400
+    assert "requires current verified text evidence" in rejected.json()["message"]
     for profile_id in TEXT_MODEL_PROFILE_IDS:
         kind = "vision" if profile_id == VISION_AI_PROFILE_ID else "text"
         with pytest.raises(RoutingNoCandidatesError):

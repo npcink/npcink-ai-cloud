@@ -67,18 +67,15 @@ from app.domain.model_capabilities.contracts import (
 from app.domain.model_capabilities.evidence import (
     capability_evidence_is_current,
     capability_evidence_is_fresh,
+    capability_route_fingerprint,
+    route_has_current_evidence,
 )
 from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
-    embedding_probe_fingerprint,
-    image_generation_probe_fingerprint,
     probe_audio_generation,
     probe_embedding,
     probe_image_generation,
     probe_text_model,
     probe_vision,
-    text_model_probe_fingerprint,
-    vision_probe_fingerprint,
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
@@ -1354,7 +1351,6 @@ def _serialize_hosted_runtime_instance(
     instance: Any,
     model: Any,
     provider: Any | None = None,
-    evidence: Any | None = None,
     capability_evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     model_metadata = model.raw_json if isinstance(model.raw_json, dict) else {}
@@ -1389,59 +1385,9 @@ def _serialize_hosted_runtime_instance(
         "upstream_status": str(model_metadata.get("upstream_status") or "current"),
         "price_input": model.price_input,
         "price_output": model.price_output,
-        "vision_evidence": (
-            {
-                "state": str(evidence.state or ""),
-                "source": str(evidence.source or ""),
-                "revision": str(evidence.revision or ""),
-                "checked_at": evidence.checked_at.isoformat() if evidence.checked_at else "",
-                "error_code": str(evidence.error_code or ""),
-            }
-            if evidence is not None
-            else None
-        ),
+        "vision_evidence": serialized_capability_evidence.get("vision"),
         "capability_evidence": serialized_capability_evidence,
     }
-
-
-def _capability_route_fingerprint(
-    *, capability: str, instance: Any, provider_route_identity: str
-) -> str | None:
-    fingerprint_builder = {
-        "text": text_model_probe_fingerprint,
-        "vision": vision_probe_fingerprint,
-        "embedding": embedding_probe_fingerprint,
-        "image_generation": image_generation_probe_fingerprint,
-        "audio_generation": audio_generation_probe_fingerprint,
-    }.get(capability)
-    if fingerprint_builder is None:
-        return None
-    return fingerprint_builder(
-        provider_connection_id=provider_route_identity,
-        model_id=str(instance.model_id or ""),
-        endpoint_variant=str(instance.endpoint_variant or ""),
-    )
-
-
-def _capability_evidence_is_fresh_for_route(
-    evidence: Any | None,
-    *,
-    capability: str,
-    instance: Any,
-    now: datetime,
-    provider_route_identity: str,
-) -> bool:
-    fingerprint = _capability_route_fingerprint(
-        capability=capability, instance=instance, provider_route_identity=provider_route_identity
-    )
-    return bool(
-        fingerprint
-        and capability_evidence_is_fresh(
-            evidence,
-            route_fingerprint=fingerprint,
-            now=now,
-        )
-    )
 
 
 def _hosted_runtime_instance_is_routing_eligible(
@@ -1536,47 +1482,28 @@ def _build_hosted_runtime_profile_projection(
             assert model is not None
             if model.feature not in available_instances_by_kind:
                 continue
-            projected_instance = (
-                # Evidence is only shown when it belongs to this exact route.
-                _serialize_hosted_runtime_instance(
-                    instance,
-                    model,
-                    providers_by_id.get(instance.provider_id),
-                    (
-                        capability_evidence_by_capability["vision"].get(instance.instance_id)
-                        if _capability_evidence_is_fresh_for_route(
-                            capability_evidence_by_capability["vision"].get(
-                                instance.instance_id
-                            ),
-                            capability="vision",
-                            instance=instance,
-                            now=evidence_now,
-                            provider_route_identity=route_identities.get(
-                                instance.provider_id, instance.provider_id
-                            ),
-                        )
-                        else None
-                    ),
-                    capability_evidence={
-                        capability: evidence
-                        for capability, evidence_by_instance in (
-                            capability_evidence_by_capability.items()
-                        )
-                        for evidence in [evidence_by_instance.get(instance.instance_id)]
-                        if _capability_evidence_is_fresh_for_route(
-                            evidence,
-                            capability=capability,
-                            instance=instance,
-                            now=evidence_now,
-                            provider_route_identity=(
-                                text_probe_route_identities if capability == "text"
-                                else route_identities
-                            ).get(
-                                instance.provider_id, instance.provider_id
-                            ),
-                        )
-                    },
+            # A recent failure belongs in diagnostics, not in the usable candidate list.
+            fresh_evidence = {}
+            for capability, by_instance in capability_evidence_by_capability.items():
+                evidence = by_instance.get(instance.instance_id)
+                if evidence is None:
+                    continue
+                identities = (
+                    text_probe_route_identities if capability == "text" else route_identities
                 )
+                fingerprint = capability_route_fingerprint(
+                    capability=capability, instance=instance,
+                    provider_route_identity=identities.get(
+                        instance.provider_id, instance.provider_id,
+                    ),
+                )
+                if fingerprint and capability_evidence_is_fresh(
+                    evidence, route_fingerprint=fingerprint, now=evidence_now,
+                ):
+                    fresh_evidence[capability] = evidence
+            projected_instance = _serialize_hosted_runtime_instance(
+                instance, model, providers_by_id.get(instance.provider_id),
+                capability_evidence=fresh_evidence,
             )
             repair_entry = image_host_repairs.get(instance.instance_id)
             if model.feature == "image_generation" and repair_entry:
@@ -1636,22 +1563,11 @@ def _build_hosted_runtime_profile_projection(
                     models_by_id[saved_instance.model_id].feature, spec.execution_kind
                 ):
                     reason = "incompatible_use"
-                elif uses_text_model:
-                    route_identity = text_probe_route_identities.get(saved_instance.provider_id)
-                    fingerprint = _capability_route_fingerprint(
-                        capability="text", instance=saved_instance,
-                        provider_route_identity=route_identity or "",
-                    )
-                    if not route_identity or not fingerprint or not capability_evidence_is_current(
-                        repository.get_capability_evidence(
-                            instance_id=instance_id,
-                            capability="text",
-                            route_fingerprint=fingerprint,
-                        ),
-                        route_fingerprint=fingerprint,
-                        now=evidence_now,
-                    ):
-                        reason = "capability_unverified"
+                elif uses_text_model and not route_has_current_evidence(
+                    repository, instance=saved_instance, capability="text",
+                    route_identities=text_probe_route_identities, now=evidence_now,
+                ):
+                    reason = "capability_unverified"
                 if reason:
                     blocked_candidates.append(_hosted_runtime_model_diagnostic(
                         instance_id=instance_id,
@@ -1773,13 +1689,7 @@ def _build_hosted_runtime_profile_projection(
                 }
                 for instance_id in text_source["candidate_instance_ids"]
                 if (read_only_instance := instances_by_id.get(instance_id)) is not None
-                and _hosted_runtime_instance_is_routing_eligible(
-                    read_only_instance, models_by_id.get(read_only_instance.model_id)
-                )
-                and provider_model_allowlist.allows(
-                    provider_id=read_only_instance.provider_id,
-                    model_id=read_only_instance.model_id,
-                )
+                and instance_id not in blocks_by_id
             ],
         }]
 
@@ -1885,31 +1795,14 @@ def _validate_hosted_runtime_profile_payload(
                     )
                 if evidence_capability in {
                     "text", "vision", "image_generation", "audio_generation",
-                }:
-                    route_identity = evidence_route_ids.get(instance.provider_id)
-                    fingerprint = _capability_route_fingerprint(
-                        capability=evidence_capability,
-                        instance=instance,
-                        provider_route_identity=route_identity or instance.provider_id,
+                } and not route_has_current_evidence(
+                    repository, instance=instance, capability=evidence_capability,
+                    route_identities=evidence_route_ids,
+                ):
+                    return [], (
+                        f"profile {profile_id} requires current verified "
+                        f"{evidence_capability} evidence for instance {instance.instance_id}"
                     )
-                    assert fingerprint is not None
-                    evidence = repository.get_capability_evidence(
-                        instance_id=instance.instance_id,
-                        capability=evidence_capability,
-                        route_fingerprint=fingerprint,
-                    )
-                    if (
-                        (is_text_source and not route_identity)
-                        or not capability_evidence_is_current(
-                            evidence, route_fingerprint=fingerprint,
-                            now=datetime.now(UTC),
-                        )
-                    ):
-                        return [], (
-                            f"profile {profile_id} requires current verified "
-                            f"{evidence_capability} evidence "
-                            f"for instance {instance.instance_id}"
-                        )
                 if not _hosted_runtime_instance_is_routing_eligible(instance, model):
                     return [], (
                         f"profile {profile_id} may only use routing-eligible "
@@ -6448,7 +6341,7 @@ async def probe_admin_hosted_runtime_capability(
         route_identities = repository.provider_route_identities(
             include_connection_config=payload.capability == "text"
         )
-        fingerprint = _capability_route_fingerprint(
+        fingerprint = capability_route_fingerprint(
             capability=payload.capability,
             instance=instance,
             provider_route_identity=route_identities.get(provider_id, provider_id),
@@ -6544,7 +6437,7 @@ async def probe_admin_hosted_runtime_capability(
             if (
                 current_instance is None
                 or current_instance.provider_id != provider_id
-                or _capability_route_fingerprint(
+                or capability_route_fingerprint(
                     capability="text",
                     instance=current_instance,
                     provider_route_identity=current_identities.get(provider_id, provider_id),

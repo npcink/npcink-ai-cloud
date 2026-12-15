@@ -1,7 +1,19 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+from app.domain.model_capabilities.probes import (
+    audio_generation_probe_fingerprint,
+    embedding_probe_fingerprint,
+    image_generation_probe_fingerprint,
+    text_model_probe_fingerprint,
+    vision_probe_fingerprint,
+)
+
+if TYPE_CHECKING:
+    from app.adapters.repositories.catalog_repository import CatalogRepository
+    from app.core.models import CatalogInstance
 
 CAPABILITY_EVIDENCE_MAX_AGE = timedelta(days=30)
 
@@ -45,3 +57,49 @@ def capability_evidence_is_fresh(
         evidence.route_fingerprint == route_fingerprint
         and checked_at >= resolved_now - CAPABILITY_EVIDENCE_MAX_AGE
     )
+
+
+_PROBE_FINGERPRINTS = {
+    "text": text_model_probe_fingerprint,
+    "vision": vision_probe_fingerprint,
+    "embedding": embedding_probe_fingerprint,
+    "image_generation": image_generation_probe_fingerprint,
+    "audio_generation": audio_generation_probe_fingerprint,
+}
+
+
+def capability_route_fingerprint(
+    *, capability: str, instance: CatalogInstance, provider_route_identity: str,
+) -> str | None:
+    builder = _PROBE_FINGERPRINTS.get(capability)
+    if builder is None:
+        return None
+    return builder(
+        provider_connection_id=provider_route_identity,
+        model_id=instance.model_id,
+        endpoint_variant=instance.endpoint_variant,
+    )
+
+
+def route_has_current_evidence(
+    repository: CatalogRepository,
+    *,
+    instance: CatalogInstance,
+    capability: str,
+    route_identities: dict[str, str],
+    now: datetime | None = None,
+) -> bool:
+    """Admission requires a verified exact route, not just a recent probe result."""
+    identity = route_identities.get(instance.provider_id)
+    if capability == "text" and not identity:
+        return False
+    fingerprint = capability_route_fingerprint(
+        capability=capability, instance=instance,
+        provider_route_identity=identity or instance.provider_id,
+    )
+    if not fingerprint:
+        return False
+    evidence = repository.get_capability_evidence(
+        instance_id=instance.instance_id, capability=capability, route_fingerprint=fingerprint,
+    )
+    return capability_evidence_is_current(evidence, route_fingerprint=fingerprint, now=now)

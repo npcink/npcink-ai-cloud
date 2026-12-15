@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Sequence
 from datetime import UTC, datetime
 
 from app.adapters.repositories.catalog_repository import CatalogRepository
@@ -8,16 +7,11 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.domain.catalog.pricing import catalog_cache_price
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
-from app.domain.model_capabilities.evidence import capability_evidence_is_current
-from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
-    image_generation_probe_fingerprint,
-    text_model_probe_fingerprint,
-    vision_probe_fingerprint,
-)
+from app.domain.model_capabilities.evidence import route_has_current_evidence
 from app.domain.provider_connections.model_allowlist import (
     ProviderModelAllowlist,
     build_provider_model_allowlist,
+    hosted_candidate_catalog_block,
 )
 from app.domain.routing.errors import (
     RoutingExecutionKindMismatchError,
@@ -79,11 +73,20 @@ class RoutingService:
             needs_evidence = uses_text_model or execution_kind in {
                 "vision", "image_generation", "audio_generation",
             }
-            evidence_by_instance = self._current_capability_evidence(
-                repository,
-                instances=instances,
-                capability="text" if uses_text_model else execution_kind,
-            ) if needs_evidence else {}
+            evidence_by_instance: dict[str, bool] = {}
+            if needs_evidence:
+                now = datetime.now(UTC)
+                identities = repository.provider_route_identities(
+                    include_connection_config=uses_text_model,
+                )
+                evidence_by_instance = {
+                    instance.instance_id: route_has_current_evidence(
+                        repository, instance=instance,
+                        capability="text" if uses_text_model else execution_kind,
+                        route_identities=identities, now=now,
+                    )
+                    for instance in instances
+                }
 
         candidates = [
             RoutingCandidate(
@@ -108,13 +111,8 @@ class RoutingService:
                 capability_tags=instance.capability_tags,
             )
             for instance in instances
-            if instance.health_status != "unhealthy"
-            and instance.model_id in models_by_id
-            and models_by_id[instance.model_id].status == "available"
-            and not models_by_id[instance.model_id].is_deprecated
-            and provider_model_allowlist.allows(
-                provider_id=instance.provider_id,
-                model_id=instance.model_id,
+            if not hosted_candidate_catalog_block(
+                instance, models_by_id.get(instance.model_id), provider_model_allowlist,
             )
             and self._provider_is_executable(instance.provider_id)
             and (not needs_evidence or evidence_by_instance.get(instance.instance_id, False))
@@ -137,49 +135,6 @@ class RoutingService:
             router_version=ROUTER_VERSION,
             configured_candidate_ids=tuple(binding.candidate_instance_ids),
         )
-
-    @staticmethod
-    def _current_capability_evidence(
-        repository: CatalogRepository,
-        *,
-        instances: Sequence[object],
-        capability: str,
-    ) -> dict[str, bool]:
-        fingerprint_builder = {
-            "text": text_model_probe_fingerprint,
-            "vision": vision_probe_fingerprint,
-            "image_generation": image_generation_probe_fingerprint,
-            "audio_generation": audio_generation_probe_fingerprint,
-        }.get(capability)
-        if fingerprint_builder is None:
-            return {}
-        current: dict[str, bool] = {}
-        now = datetime.now(UTC)
-        connection_ids_by_provider = repository.provider_route_identities(
-            include_connection_config=capability == "text"
-        )
-        for raw_instance in instances:
-            instance = raw_instance
-            instance_id = str(getattr(instance, "instance_id", "") or "")
-            provider_id = str(getattr(instance, "provider_id", "") or "")
-            if capability == "text" and provider_id not in connection_ids_by_provider:
-                continue
-            fingerprint = fingerprint_builder(
-                provider_connection_id=connection_ids_by_provider.get(provider_id, provider_id),
-                model_id=str(getattr(instance, "model_id", "") or ""),
-                endpoint_variant=str(getattr(instance, "endpoint_variant", "") or ""),
-            )
-            evidence = repository.get_capability_evidence(
-                instance_id=instance_id,
-                capability=capability,
-                route_fingerprint=fingerprint,
-            )
-            current[instance_id] = capability_evidence_is_current(
-                evidence,
-                route_fingerprint=fingerprint,
-                now=now,
-            )
-        return current
 
     def _provider_is_executable(self, provider_id: str) -> bool:
         if not self.execution_provider_ids:
