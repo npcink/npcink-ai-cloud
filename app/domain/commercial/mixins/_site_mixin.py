@@ -2628,6 +2628,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
 
     def get_admin_site(self, site_id: str) -> dict[str, object]:
         relink_policy = resolve_site_relink_policy(self.database_url)
+        service = cast(Any, self)
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
             site = repository.get_site(site_id)
@@ -2646,14 +2647,14 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
             site_count = repository.count_sites_by_account(
                 account_ids=[str(site.account_id or "")]
             ).get(site.account_id or "", 0)
-
-        service = cast(Any, self)
-        usage_meter = service.inspect_usage_meter(site_id, limit=20)
-        billing_snapshots = service.list_billing_snapshots(site_id)
-        reconciliation = (
-            service.reconcile_billing_snapshot(site_id) if subscription is not None else None
-        )
-        commercial_policy = service.inspect_commercial_policy(site_id)
+            now = self.now_factory()
+            billing = service._read_admin_site_billing(
+                repository=repository,
+                site=site,
+                subscription=subscription,
+                snapshot=snapshot,
+                now=now,
+            )
         ownership_released_at = _as_utc(site.ownership_released_at)
         relink_cooldown_until = _as_utc(site.relink_cooldown_until)
         cross_account_relink_ready = bool(
@@ -2661,7 +2662,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
             and site.status == SITE_STATUS_ARCHIVED
             and ownership_released_at is not None
             and relink_cooldown_until is not None
-            and relink_cooldown_until <= self.now_factory()
+            and relink_cooldown_until <= now
         )
         return {
             "site": self._serialize_site(site),
@@ -2682,10 +2683,7 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 site_count=site_count,
                 site_limit=int(getattr(snapshot, "site_limit", 0) or 0),
             ),
-            "usage_meter": usage_meter,
-            "billing_snapshots": billing_snapshots,
-            "billing_reconciliation": reconciliation,
-            "commercial_policy": commercial_policy,
+            **billing,
         }
 
     def get_portal_site_diagnostics(self, site_id: str) -> dict[str, object]:

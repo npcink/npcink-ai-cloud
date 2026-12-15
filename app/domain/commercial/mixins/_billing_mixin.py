@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import isfinite
@@ -37,6 +38,7 @@ from app.core.models import (
     PlanVersion,
     ServiceSetting,
     Site,
+    UsageMeterEvent,
 )
 from app.domain.commercial.credits import (
     AI_CREDIT_RATE_VERSION,
@@ -261,6 +263,14 @@ def _subscription_counts_as_covered(subscription: object | None) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class _SiteMeterRead:
+    period_start_at: datetime
+    period_end_at: datetime
+    events: list[UsageMeterEvent]
+    totals: dict[str, float]
+
+
 class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
     def upsert_plan(
         self,
@@ -469,6 +479,55 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             session.commit()
             return payload
 
+    def _read_site_meter(
+        self,
+        repository: CommercialRepository,
+        site_id: str,
+        subscription: AccountSubscription | None,
+        now: datetime,
+    ) -> _SiteMeterRead:
+        period_start_at, period_end_at = self._resolve_period(subscription, now)
+        events = repository.list_usage_meter_events(
+            site_id,
+            subscription_id=subscription.subscription_id if subscription else None,
+            period_start_at=period_start_at,
+            period_end_at=period_end_at,
+            limit=None,
+        )
+        totals = self._aggregate_meter_events(events)
+        totals.update(self._aggregate_accounting_costs(events))
+        return _SiteMeterRead(period_start_at, period_end_at, events, totals)
+
+    def _read_admin_site_billing(
+        self,
+        *,
+        repository: CommercialRepository,
+        site: Site,
+        subscription: AccountSubscription | None,
+        snapshot: AccountEntitlementSnapshot | None,
+        now: datetime,
+    ) -> dict[str, object]:
+        # Share the loaded ledger cohort, not a database-wide snapshot.
+        meter = self._read_site_meter(repository, site.site_id, subscription, now)
+        snapshots = repository.list_billing_snapshots(site.site_id)
+        plan_version = self._resolve_current_subscription_plan_version(repository, subscription)
+        policy = self._normalize_commercial_policy(getattr(plan_version, "policy_json", None))
+        return {
+            "usage_meter": self._build_usage_meter(
+                repository, site.site_id, subscription, meter, limit=20,
+            ),
+            "billing_snapshots": self._serialize_billing_snapshot_list(site.site_id, snapshots),
+            "billing_reconciliation": (
+                self._build_site_billing_reconciliation(
+                    site.site_id, subscription, meter, snapshots, policy,
+                ) if subscription is not None else None
+            ),
+            "commercial_policy": self._build_site_commercial_policy(
+                repository=repository, site=site, subscription=subscription,
+                snapshot=snapshot, plan_version=plan_version, policy=policy, meter=meter, now=now,
+            ),
+        }
+
     def list_billing_snapshots(self, site_id: str) -> dict[str, object]:
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
@@ -478,10 +537,15 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     f"site '{site_id}' was not found",
                 )
             snapshots = repository.list_billing_snapshots(site_id)
-            return {
-                "site_id": site_id,
-                "items": [self._serialize_billing_snapshot(item) for item in snapshots],
-            }
+            return self._serialize_billing_snapshot_list(site_id, snapshots)
+
+    def _serialize_billing_snapshot_list(
+        self, site_id: str, snapshots: Sequence[BillingSnapshot],
+    ) -> dict[str, object]:
+        return {
+            "site_id": site_id,
+            "items": [self._serialize_billing_snapshot(item) for item in snapshots],
+        }
 
     def inspect_commercial_policy(self, site_id: str) -> dict[str, object]:
         now = self.now_factory()
@@ -499,69 +563,69 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 site.account_id or "",
                 subscription_id=subscription.subscription_id if subscription else None,
             )
-            plan_version = self._resolve_current_subscription_plan_version(
-                repository,
-                subscription,
-            )
+            plan_version = self._resolve_current_subscription_plan_version(repository, subscription)
             policy = self._normalize_commercial_policy(getattr(plan_version, "policy_json", None))
-            period_start_at, period_end_at = self._resolve_period(subscription, now)
-            meter_events = repository.list_usage_meter_events(
-                site_id,
-                subscription_id=subscription.subscription_id if subscription else None,
-                period_start_at=period_start_at,
-                period_end_at=period_end_at,
-                limit=None,
-            )
-            totals = self._aggregate_meter_events(meter_events)
-            totals.update(self._aggregate_accounting_costs(meter_events))
-            budgets = self._resolve_effective_subscription_budgets(
-                plan_version=plan_version,
-                subscription=subscription,
-            )
-            budget_state = self._build_budget_policy_state(
-                repository=repository,
-                subscription=subscription,
-                policy=policy,
-                budgets=budgets,
-                totals=totals,
-                period_start_at=period_start_at,
-            )
-            batch_limits = self._resolve_runtime_batch_limits(
-                snapshot=None,
-                plan_version=plan_version,
-            )
-            pro_cloud_runtime = self._build_pro_cloud_runtime_state(
-                meter_events,
-                batch_limits=batch_limits,
+            meter = self._read_site_meter(repository, site_id, subscription, now)
+            return self._build_site_commercial_policy(
+                repository=repository, site=site, subscription=subscription,
+                snapshot=snapshot, plan_version=plan_version, policy=policy, meter=meter, now=now,
             )
 
-            return {
-                "site_id": site_id,
-                "generated_at": self._serialize_datetime(now),
-                "site": cast(Any, self)._serialize_site(site),
-                "subscription": (
-                    self._serialize_subscription(subscription) if subscription else None
-                ),
-                "plan_version": (
-                    self._serialize_plan_version(plan_version) if plan_version else None
-                ),
-                "entitlement_snapshot": (
-                    self._serialize_entitlement_snapshot(snapshot) if snapshot else None
-                ),
-                "policy": policy,
-                "period_start_at": self._serialize_datetime(period_start_at),
-                "period_end_at": self._serialize_datetime(period_end_at),
-                "usage_totals": totals,
-                "batch_limits": batch_limits,
-                "pro_cloud_runtime": pro_cloud_runtime,
-                "subscription_grace": self._build_subscription_grace_state(
-                    subscription=subscription,
-                    policy=policy,
-                    period_end_at=period_end_at,
-                    now=now,
-                ),
-                "budget_state": budget_state,
-            }
+    def _build_site_commercial_policy(
+        self,
+        *,
+        repository: CommercialRepository,
+        site: Site,
+        subscription: AccountSubscription | None,
+        snapshot: AccountEntitlementSnapshot | None,
+        plan_version: PlanVersion | None,
+        policy: dict[str, object],
+        meter: _SiteMeterRead,
+        now: datetime,
+    ) -> dict[str, object]:
+        budgets = self._resolve_effective_subscription_budgets(
+            plan_version=plan_version,
+            subscription=subscription,
+        )
+        budget_state = self._build_budget_policy_state(
+            repository=repository,
+            subscription=subscription,
+            policy=policy,
+            budgets=budgets,
+            totals=meter.totals,
+            period_start_at=meter.period_start_at,
+        )
+        batch_limits = self._resolve_runtime_batch_limits(
+            snapshot=None,
+            plan_version=plan_version,
+        )
+        pro_cloud_runtime = self._build_pro_cloud_runtime_state(
+            meter.events,
+            batch_limits=batch_limits,
+        )
+        return {
+            "site_id": site.site_id,
+            "generated_at": self._serialize_datetime(now),
+            "site": cast(Any, self)._serialize_site(site),
+            "subscription": self._serialize_subscription(subscription) if subscription else None,
+            "plan_version": self._serialize_plan_version(plan_version) if plan_version else None,
+            "entitlement_snapshot": (
+                self._serialize_entitlement_snapshot(snapshot) if snapshot else None
+            ),
+            "policy": policy,
+            "period_start_at": self._serialize_datetime(meter.period_start_at),
+            "period_end_at": self._serialize_datetime(meter.period_end_at),
+            "usage_totals": meter.totals,
+            "batch_limits": batch_limits,
+            "pro_cloud_runtime": pro_cloud_runtime,
+            "subscription_grace": self._build_subscription_grace_state(
+                subscription=subscription,
+                policy=policy,
+                period_end_at=meter.period_end_at,
+                now=now,
+            ),
+            "budget_state": budget_state,
+        }
 
     def reconcile_billing_snapshot(self, site_id: str) -> dict[str, object]:
         now = self.now_factory()
@@ -581,55 +645,53 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     f"no subscription was found for site '{site_id}'",
                 )
 
-            period_start_at, period_end_at = self._resolve_period(subscription, now)
-            meter_events = repository.list_usage_meter_events(
-                site_id,
-                subscription_id=subscription.subscription_id,
-                period_start_at=period_start_at,
-                period_end_at=period_end_at,
-                limit=None,
-            )
-            ledger_totals = self._aggregate_meter_events(meter_events)
-            ledger_totals.update(self._aggregate_accounting_costs(meter_events))
+            meter = self._read_site_meter(repository, site_id, subscription, now)
             snapshots = repository.list_billing_snapshots(site_id)
-            current_snapshot = next(
-                (
-                    item
-                    for item in snapshots
-                    if item.subscription_id == subscription.subscription_id
-                    and self._normalize_datetime(item.period_start_at) == period_start_at
-                    and self._normalize_datetime(item.period_end_at) == period_end_at
-                ),
-                None,
-            )
-            snapshot_payload = (
-                self._serialize_billing_snapshot(current_snapshot) if current_snapshot else None
-            )
-            snapshot_totals = current_snapshot.totals_json if current_snapshot is not None else {}
-            plan_version = self._resolve_current_subscription_plan_version(
-                repository,
-                subscription,
-            )
+            plan_version = self._resolve_current_subscription_plan_version(repository, subscription)
             policy = self._normalize_commercial_policy(getattr(plan_version, "policy_json", None))
-            tolerance = self._normalize_reconciliation_tolerance(
-                policy.get("reconciliation") if isinstance(policy, dict) else None
+            return self._build_site_billing_reconciliation(
+                site_id, subscription, meter, snapshots, policy,
             )
-            mismatch = self._build_billing_mismatch(
-                ledger_totals=ledger_totals,
-                snapshot_totals=snapshot_totals if isinstance(snapshot_totals, dict) else {},
-                tolerance=tolerance,
-                snapshot_present=current_snapshot is not None,
-            )
-            return {
-                "site_id": site_id,
-                "subscription_id": subscription.subscription_id,
-                "plan_version_id": subscription.plan_version_id,
-                "period_start_at": self._serialize_datetime(period_start_at),
-                "period_end_at": self._serialize_datetime(period_end_at),
-                "ledger_totals": ledger_totals,
-                "snapshot": snapshot_payload,
-                "reconciliation": mismatch,
-            }
+
+    def _build_site_billing_reconciliation(
+        self,
+        site_id: str,
+        subscription: AccountSubscription,
+        meter: _SiteMeterRead,
+        snapshots: Sequence[BillingSnapshot],
+        policy: dict[str, object],
+    ) -> dict[str, object]:
+        current_snapshot = next(
+            (
+                item
+                for item in snapshots
+                if item.subscription_id == subscription.subscription_id
+                and self._normalize_datetime(item.period_start_at) == meter.period_start_at
+                and self._normalize_datetime(item.period_end_at) == meter.period_end_at
+            ),
+            None,
+        )
+        snapshot_payload = (
+            self._serialize_billing_snapshot(current_snapshot) if current_snapshot else None
+        )
+        snapshot_totals = current_snapshot.totals_json if current_snapshot is not None else {}
+        tolerance = self._normalize_reconciliation_tolerance(policy.get("reconciliation"))
+        mismatch = self._build_billing_mismatch(
+            ledger_totals=meter.totals,
+            snapshot_totals=snapshot_totals if isinstance(snapshot_totals, dict) else {},
+            tolerance=tolerance,
+            snapshot_present=current_snapshot is not None,
+        )
+        return {
+            "site_id": site_id,
+            "subscription_id": subscription.subscription_id,
+            "plan_version_id": subscription.plan_version_id,
+            "period_start_at": self._serialize_datetime(meter.period_start_at),
+            "period_end_at": self._serialize_datetime(meter.period_end_at),
+            "ledger_totals": meter.totals,
+            "snapshot": snapshot_payload,
+            "reconciliation": mismatch,
+        }
 
     def list_operator_managed_points_packs(
         self,
@@ -1530,30 +1592,32 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     f"site '{site_id}' was not found",
                 )
             subscription = repository.get_latest_account_subscription(site.account_id or "")
-            period_start_at, period_end_at = self._resolve_period(subscription, self.now_factory())
-            all_events = repository.list_usage_meter_events(
-                site_id,
-                subscription_id=subscription.subscription_id if subscription else None,
-                period_start_at=period_start_at,
-                period_end_at=period_end_at,
-                limit=None,
-            )
-            events = all_events[: max(1, limit)]
-            rate_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
-            accounting_fx = resolve_accounting_fx_rate(
-                rate_row.config_json if rate_row is not None and rate_row.enabled else None
-            )
-            totals = self._aggregate_meter_events(all_events)
-            totals.update(self._aggregate_accounting_costs(all_events))
-            return {
-                "site_id": site_id,
-                "subscription_id": subscription.subscription_id if subscription else "",
-                "period_start_at": self._serialize_datetime(period_start_at),
-                "period_end_at": self._serialize_datetime(period_end_at),
-                "totals": totals,
-                "accounting_fx": accounting_fx.as_dict(),
-                "items": [self._serialize_meter_event(event) for event in events],
-            }
+            meter = self._read_site_meter(repository, site_id, subscription, self.now_factory())
+            return self._build_usage_meter(repository, site_id, subscription, meter, limit=limit)
+
+    def _build_usage_meter(
+        self,
+        repository: CommercialRepository,
+        site_id: str,
+        subscription: AccountSubscription | None,
+        meter: _SiteMeterRead,
+        *,
+        limit: int,
+    ) -> dict[str, object]:
+        events = meter.events[: max(1, limit)]
+        rate_row = repository.session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
+        accounting_fx = resolve_accounting_fx_rate(
+            rate_row.config_json if rate_row is not None and rate_row.enabled else None
+        )
+        return {
+            "site_id": site_id,
+            "subscription_id": subscription.subscription_id if subscription else "",
+            "period_start_at": self._serialize_datetime(meter.period_start_at),
+            "period_end_at": self._serialize_datetime(meter.period_end_at),
+            "totals": meter.totals,
+            "accounting_fx": accounting_fx.as_dict(),
+            "items": [self._serialize_meter_event(event) for event in events],
+        }
 
     def _ensure_free_version_in_session(
         self,
