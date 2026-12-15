@@ -43,6 +43,7 @@ from app.domain.usage.value_helpers import (
 from app.domain.usage.value_helpers import (
     _safe_rate as _safe_rate_value,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
 
 
 def _coerce_int(value: object, default: int = 0) -> int:
@@ -377,6 +378,41 @@ class UsageService:
             },
         }
 
+    def _hosted_catalog(
+        self, *, include_unbound_instances: bool,
+    ) -> tuple[list[dict[str, Any]], list[CatalogInstance]]:
+        with get_session(self.database_url) as session:
+            repository = StatsRepository(session)
+            profiles = repository.list_profiles()
+            bindings = {
+                row.profile_id: row.candidate_instance_ids
+                for row in repository.list_routing_bindings()
+            }
+            slots = {}
+            for profile in profiles:
+                source = runtime_candidate_source_profile_id(profile.profile_id)
+                slots[profile.profile_id] = list(bindings.get(source, []))
+            if include_unbound_instances:
+                instances = repository.list_instances()
+            else:
+                bound_ids = dict.fromkeys(key for chain in slots.values() for key in chain)
+                instances = repository.list_instances_by_ids(list(bound_ids))
+
+        # Keep missing and repeated slots in the evidence. Only existing instances count.
+        providers = {row.instance_id: str(row.provider_id or "").strip() for row in instances}
+        items = []
+        for profile in profiles:
+            ids = slots[profile.profile_id]
+            candidates = [providers[key] for key in ids if key in providers]
+            items.append({
+                "profile_id": profile.profile_id,
+                "execution_kind": profile.execution_kind,
+                "candidate_total": len(candidates),
+                "candidate_instance_ids": ids,
+                "provider_ids": sorted({provider for provider in candidates if provider}),
+            })
+        return items, instances
+
     def get_hosted_discovery(
         self,
         *,
@@ -384,43 +420,7 @@ class UsageService:
     ) -> dict[str, Any]:
         now = self.now_factory()
 
-        with get_session(self.database_url) as session:
-            repository = StatsRepository(session)
-            profiles = repository.list_profiles()
-            instances = repository.list_instances()
-
-        instances_by_id = {instance.instance_id: instance for instance in instances}
-        profile_items: list[dict[str, Any]] = []
-
-        with get_session(self.database_url) as session:
-            repository = StatsRepository(session)
-            for profile in profiles:
-                binding = repository.get_routing_binding(profile.profile_id)
-                candidate_instance_ids = (
-                    list(binding.candidate_instance_ids) if binding is not None else []
-                )
-                candidate_instances = [
-                    instances_by_id[instance_id]
-                    for instance_id in candidate_instance_ids
-                    if instance_id in instances_by_id
-                ]
-                provider_ids = sorted(
-                    {
-                        str(instance.provider_id or "").strip()
-                        for instance in candidate_instances
-                        if str(instance.provider_id or "").strip()
-                    }
-                )
-                profile_items.append(
-                    {
-                        "profile_id": profile.profile_id,
-                        "execution_kind": profile.execution_kind,
-                        "candidate_total": len(candidate_instances),
-                        "candidate_instance_ids": candidate_instance_ids,
-                        "provider_ids": provider_ids,
-                    }
-                )
-
+        profile_items, instances = self._hosted_catalog(include_unbound_instances=True)
         instance_items = [
             {
                 "instance_id": instance.instance_id,
@@ -690,41 +690,10 @@ class UsageService:
             }
         )
 
-        with get_session(self.database_url) as session:
-            repository = StatsRepository(session)
-            profiles = repository.list_profiles()
-            bindings = {
-                profile.profile_id: repository.get_routing_binding(profile.profile_id)
-                for profile in profiles
-            }
-            instance_ids = [
-                instance_id
-                for binding in bindings.values()
-                if binding is not None
-                for instance_id in list(binding.candidate_instance_ids or [])
-            ]
-            instances = repository.list_instances_by_ids(instance_ids)
-
-        instances_by_id = {instance.instance_id: instance for instance in instances}
+        profiles, _ = self._hosted_catalog(include_unbound_instances=False)
         profile_matches: list[dict[str, Any]] = []
-
         for profile in profiles:
-            binding = bindings.get(profile.profile_id)
-            candidate_instance_ids = (
-                list(binding.candidate_instance_ids) if binding is not None else []
-            )
-            candidate_instances = [
-                instances_by_id[instance_id]
-                for instance_id in candidate_instance_ids
-                if instance_id in instances_by_id
-            ]
-            candidate_provider_ids = sorted(
-                {
-                    str(instance.provider_id or "").strip()
-                    for instance in candidate_instances
-                    if str(instance.provider_id or "").strip()
-                }
-            )
+            candidate_provider_ids = profile["provider_ids"]
             matched_provider_ids = [
                 provider_id
                 for provider_id in candidate_provider_ids
@@ -737,9 +706,9 @@ class UsageService:
             ]
             profile_matches.append(
                 {
-                    "profile_id": profile.profile_id,
-                    "execution_kind": profile.execution_kind,
-                    "candidate_instance_ids": candidate_instance_ids,
+                    "profile_id": profile["profile_id"],
+                    "execution_kind": profile["execution_kind"],
+                    "candidate_instance_ids": profile["candidate_instance_ids"],
                     "candidate_provider_ids": candidate_provider_ids,
                     "matched_provider_ids": matched_provider_ids,
                     "degraded_provider_ids": degraded_match_ids,
