@@ -1,4 +1,5 @@
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
@@ -9,12 +10,18 @@ from app.adapters.providers.base import ProviderExecutionRequest
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.core.db import get_session
 from app.core.models import (
+    CatalogInstance,
     CreditLedgerEntry,
     ProviderBudgetClaim,
     ProviderCallRecord,
     ProviderConnection,
+    RoutingBinding,
     RunRecord,
     UsageMeterEvent,
 )
@@ -27,12 +34,15 @@ from app.domain.catalog.pricing import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.commercial.mixins import _runtime_mixin
+from app.domain.model_capabilities.evidence import capability_route_fingerprint
 from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
     ProviderConnectionAdminService,
 )
+from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.runtime.models import RuntimeRequest
+from tests.conftest import seed_verified_text_model_evidence
 from tests.domain.test_runtime_provider_execution_characterization import (
     runtime_harness,
     runtime_request,
@@ -135,9 +145,11 @@ def test_connection_write_does_not_accept_native_price_or_relabel_legacy_rate(
             assert session.get(ProviderConnection, "fixture_quote") is None
 
 
-@pytest.mark.parametrize("damaged_snapshot", [False, True])
+@pytest.mark.parametrize(("feature", "damaged_snapshot"), [
+    ("text", False), ("text", True), ("vision", False), ("text_generation", False),
+])
 def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, damaged_snapshot: bool,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, feature: str, damaged_snapshot: bool,
 ) -> None:
     adapter = provider(outcomes=[{
         "output": {"output_text": "fixture draft"}, "tokens_in": 1_000,
@@ -156,7 +168,8 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
             if quote is not None:
                 raw[TEXT_PRICE_CNY] = quote
             catalog.store_provider_snapshot(replace(snapshot, models=[replace(
-                snapshot.models[0], price_input=price_input, price_output=1.20, raw_json=raw,
+                snapshot.models[0], feature=feature, price_input=price_input,
+                price_output=1.20, raw_json=raw,
             )]))
 
         def queued_request(key: str) -> RuntimeRequest:
@@ -250,3 +263,110 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
         with get_session(harness.database_url) as session:
             assert session.scalars(select(ProviderCallRecord.run_id)).all() == [legacy.run_id]
             assert session.scalars(select(ProviderBudgetClaim.run_id)).all() == [legacy.run_id] * 2
+
+
+def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_path: Path) -> None:
+    adapter = provider()
+    adapter.model_id = "deepseek-flash"
+    adapter.before_execute = lambda request: pytest.fail("unexpected Provider dispatch")
+    shared = {
+        "wp-ai.short-text": "text",
+        "wp-ai.editorial": "text",
+        "wp-ai.classification": "text",
+        "text.ai": "text",
+        "vision.ai": "vision",
+    }
+    independent = {
+        "vision.default": ("vision", adapter.instance_id),
+        "grok-imagine-image-quality": ("image_generation", "fixture-image"),
+        "embed.default": ("embedding", "fixture-embed"),
+    }
+    with runtime_harness(tmp_path, [adapter]) as harness:
+        service = harness.service
+        enable_spend_budget(harness.database_url)
+        snapshot = adapter.fetch_catalog()
+        base = snapshot.models[0]
+        instance = base.instances[0]
+        models = [
+            replace(
+                base, model_id=model_id, feature=feature, raw_json={TEXT_PRICE_CNY: QUOTE},
+                instances=[replace(
+                    instance, instance_id=instance_id, endpoint_variant=endpoint,
+                    capability_tags=[feature, "balanced"],
+                )],
+            )
+            for model_id, feature, instance_id, endpoint in (
+                (adapter.model_id, "vision", adapter.instance_id, "responses"),
+                ("fixture-image", "image_generation", "fixture-image", "image_generations"),
+                ("fixture-embed", "embedding", "fixture-embed", "embeddings"),
+            )
+        ]
+        catalog = CatalogService(harness.database_url, providers={adapter.provider_id: adapter})
+        catalog.store_provider_snapshot(replace(snapshot, models=models))
+        with get_session(harness.database_url) as session:
+            session.add(ProviderConnection(
+                connection_id=adapter.provider_id, provider_type="openai_compatible",
+                display_name="Synthetic provider", base_url="https://fixture.invalid/v1",
+                enabled=True, secret_ciphertext="fixture", source_role="execution_source",
+                config_json={
+                    "model_namespace_prefix": "", "model_ids": [model.model_id for model in models],
+                },
+            ))
+            bindings = {
+                "wp-ai.short-text": adapter.instance_id,
+                **{profile: instance_id for profile, (_, instance_id) in independent.items()},
+            }
+            for profile, instance_id in bindings.items():
+                session.merge(RoutingBinding(
+                    profile_id=profile, candidate_instance_ids=[instance_id], revision="fixture",
+                ))
+            session.commit()
+
+        for profile_id, execution_kind in shared.items():
+            with pytest.raises(RoutingNoCandidatesError):
+                service.routing_service.resolve(profile_id=profile_id, execution_kind=execution_kind)
+        seed_verified_text_model_evidence(harness.database_url)
+        for profile_id, execution_kind in shared.items():
+            request = replace(runtime_request(
+                idempotency_key=f"pricing-{profile_id}", allow_fallback=False, retry_max=0,
+            ), profile_id=profile_id, execution_kind=execution_kind)
+            result = service.resolve(request)
+            saved = result["candidates"]
+            assert len(saved) == 1 and saved[0]["model_id"] == "deepseek-flash"
+            assert saved[0]["endpoint_variant"] == "responses"
+            assert saved[0].get(TEXT_PRICE_CNY) == QUOTE, profile_id
+            with pytest.raises(RuntimeErrorBase, match="native CNY pricing") as blocked:
+                service.execute(request)
+            assert blocked.value.status_code == 503
+
+        # Shared composite text proof must not qualify the same Flash for independent vision.
+        with pytest.raises(RoutingNoCandidatesError):
+            service.routing_service.resolve(profile_id="vision.default", execution_kind="vision")
+        with get_session(harness.database_url) as session:
+            repository = CatalogRepository(session)
+            identities = provider_route_identities(repository.list_enabled_provider_connections())
+            for capability, instance_id in independent.values():
+                if capability == "embedding":
+                    continue  # This legacy profile has no route proof requirement.
+                current = session.get(CatalogInstance, instance_id)
+                assert current is not None
+                fingerprint = capability_route_fingerprint(
+                    capability=capability, instance=current, route_identities=identities,
+                )
+                assert fingerprint
+                repository.upsert_capability_evidence(
+                    instance_id=instance_id, capability=capability, state="verified",
+                    route_fingerprint=fingerprint, source="test_fixture", revision="test-fixture",
+                    checked_at=datetime.now(UTC), error_code=None,
+                )
+            session.commit()
+        for profile_id, (execution_kind, instance_id) in independent.items():
+            selected = service.routing_service.resolve(
+                profile_id=profile_id, execution_kind=execution_kind,
+            ).selected_candidate
+            assert selected.instance_id == instance_id and selected.text_price_cny is None
+
+        with get_session(harness.database_url) as session:
+            for model in (RunRecord, CreditLedgerEntry, ProviderBudgetClaim, ProviderCallRecord):
+                assert session.scalar(select(func.count()).select_from(model)) == 0
+            assert session.scalar(select(func.count()).select_from(UsageMeterEvent)) == 0

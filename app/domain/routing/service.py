@@ -62,6 +62,8 @@ class RoutingService:
             models_by_id = repository.models_by_id({row.model_id for row in instances})
             # The full text qualification includes the same vision request path.
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
+            # The shared chain includes vision.ai, not independent vision routes.
+            uses_text_pricing = uses_text_model or execution_kind == "text"
             needs_evidence = uses_text_model or execution_kind in {
                 "vision", "image_generation", "audio_generation",
             }
@@ -87,7 +89,8 @@ class RoutingService:
                 continue
             if needs_evidence and instance.instance_id not in verified:
                 continue
-            if uses_text_model and not model_supports_execution_kind(model.feature, "text"):
+            supports_text = model_supports_execution_kind(model.feature, "text")
+            if uses_text_model and not supports_text:
                 continue
             candidates.append(RoutingCandidate(
                 provider_id=instance.provider_id,
@@ -104,7 +107,8 @@ class RoutingService:
                 price_cache_write=catalog_cache_price(model, "cache_write"),
                 capability_tags=instance.capability_tags,
                 text_price_cny=(
-                    read_text_price_cny(model.raw_json) if model.feature == "text" else None
+                    read_text_price_cny(model.raw_json)
+                    if uses_text_pricing and supports_text else None
                 ),
             ))
 

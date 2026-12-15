@@ -479,4 +479,11 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 
 **本地门禁。** `pnpm run check:changed -- --base 7a1eafb2` 指定本批七文件，发布策略、Ruff correctness/import、5 个应用文件 mypy、原生报价 `pytest` 20 项通过。隔离 SQLite + 模拟上游的相邻回归 373 项通过：原生报价、候选选择、运行事务、连接注册、预算、DeepSeek 缓存价、图片 USD、商业历史快照及失败留账、WordPress Connector（含 1 条既有 Starlette TestClient 弃用警告）。文档链接检查通过。开发共享环境未运行，即使门禁计划提示 M4 同步，本批也不执行。
 
+#### CNY-02a：按用途与能力保留报价（2026-12-15，仅本机）
+
+- **基线复现（`ae6fc9ff`）：** SQLite 的单槽 `deepseek-flash / responses` 标为 `feature=vision`，人工种入合成报价及现有复合文本证明。`wp-ai.short-text`、`wp-ai.editorial`、`wp-ai.classification`、`text.ai`、`vision.ai` 都能选中它，但五个快照都无 `text_price_cny`。一个新短文本请求在本机模拟适配器走通旧路径，产生两条 USD 预占、一条调用及原有 `cost`／`cost_cny` 事件。普通文本对 `feature=text_generation` 旧目录别名也漏标；改前定向测试 3 失败、2 通过。不是 M4 或供应商调用事实。
+- **最小修正：** [Router](../../app/domain/routing/service.py) 仅在「普通 `text` 用途或五个共享候选用途」且模型通过现有 `model_supports_execution_kind(feature, "text")` 时复制报价。`vision.ai` 是共享用途，保留标记是为了让现有拦截生效，不代表可以把文本报价用于独立视觉结算。独立 `vision.default` 仍需自己的视觉证明，补证让它可路由也不继承报价；图片和向量同样不携带文本报价。没改绑定、候选顺序、证明或发起派发的规则。
+- **改后证据：** 五用途均保留同一合成报价、在商业接纳前返回 503；隔离库无新增 run、运行积分、预占、调用或计量。普通文本 `text`、`vision` 及 `text_generation` 型号沿用同一快照边界，`¥0.001820` 不变；旧队列仍用旧价，旧金额和幂等回执不变。保存拦截与预算／入账阻断保留，不进入 CNY-03。
+- **窄门禁：** `pnpm run check:changed -- --base ae6fc9ff` 指定本批四文件通过，包含发布策略、Ruff、Router mypy、报价用例 23 项。报价、路由、运行事务、预算与五个共享链／Connector 定向用例合计 105 项通过，1 条既有 Starlette TestClient 弃用警告；未运行 M4。
+
 **下一批阻碍：** 让已验证的人民币金额和未知状态安全通过 Provider 预占／结算及单写 `cost_cny`，并证明已有 `cost`／FX 写入器无法重入；不要先开放目录保存或移除拦截。预算上限、无价保护、旧任务与跨周期处置、历史／客户端读兼容，仍按第 43 节逐批核定。M4、PostgreSQL 并发、部署互斥、真实额度与账单均未验证。
