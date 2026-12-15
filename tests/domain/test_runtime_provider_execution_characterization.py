@@ -292,6 +292,10 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 11,
                 "tokens_out": 0,
                 "cost": 0.12,
+                "provider_cost_cny": {
+                    "amount": 0.864, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                },
                 "retry_count": 0,
                 "fallback_used": False,
                 "error_code": "provider.rate_limited",
@@ -307,6 +311,10 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 8,
                 "tokens_out": 5,
                 "cost": 0.34,
+                "provider_cost_cny": {
+                    "amount": 2.448, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                },
                 "retry_count": 1,
                 "fallback_used": False,
                 "error_code": None,
@@ -413,6 +421,10 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             ),
             ("provider_fallback", None, "", False, True),
         ]
+        assert result["provider_calls"][0]["provider_cost_cny"] == {
+            "amount": 0.576, "status": "complete", "known_count": 1,
+            "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+        }
         assert result["provider_calls"][1] == {
             "provider_id": "provider_fallback",
             "model_id": "model_fallback",
@@ -422,6 +434,10 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             "tokens_in": 7,
             "tokens_out": 6,
             "cost": 0.27,
+            "provider_cost_cny": {
+                "amount": 1.944, "status": "complete", "known_count": 1,
+                "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+            },
             "retry_count": 0,
             "fallback_used": True,
             "error_code": None,

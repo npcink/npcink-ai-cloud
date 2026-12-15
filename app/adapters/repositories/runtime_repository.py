@@ -26,6 +26,7 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, NATIVE_TEXT_COST
+from app.domain.commercial.provider_cost import ProviderCostCny, cny_cost_from_calls
 from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.models import (
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
@@ -378,13 +379,16 @@ class RuntimeRepository:
 
     def list_provider_calls_with_cny(
         self, run_id: str,
-    ) -> list[tuple[ProviderCallRecord, int | None]]:
+    ) -> list[tuple[ProviderCallRecord, ProviderCostCny]]:
         statement, ticks = with_provider_cost_cny(select(ProviderCallRecord))
         rows = self.session.execute(
             statement.add_columns(ticks).where(ProviderCallRecord.run_id == run_id)
             .order_by(ProviderCallRecord.id.asc())
         )
-        return [(call, amount_ticks) for call, amount_ticks in rows]
+        return [
+            (call, cny_cost_from_calls([(amount_ticks, call.cost)]))
+            for call, amount_ticks in rows
+        ]
 
     def purge_expired_run_results(
         self,

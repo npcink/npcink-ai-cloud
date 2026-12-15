@@ -19,7 +19,6 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import RunRecord
-from app.domain.commercial.provider_cost import cny_cost_from_calls
 from app.domain.media_artifacts.projection import project_media_artifact_lifecycle
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.errors import (
@@ -499,14 +498,14 @@ class RuntimeRunLifecycleService:
                     "tokens_in": call.tokens_in,
                     "tokens_out": call.tokens_out,
                     "cost": call.cost,
-                    "provider_cost_cny": cny_cost_from_calls([(cost_ticks, call.cost)]),
+                    "provider_cost_cny": cost_cny,
                     "retry_count": call.retry_count,
                     "fallback_used": call.fallback_used,
                     "error_code": call.error_code,
                     "error_stage": get_error_taxonomy(call.error_code).error_stage,
                     "retryable": get_error_taxonomy(call.error_code).retryable,
                 }
-                for call, cost_ticks in provider_calls
+                for call, cost_cny in provider_calls
             ],
         }
 
