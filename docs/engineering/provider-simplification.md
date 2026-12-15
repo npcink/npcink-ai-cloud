@@ -566,3 +566,13 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **不启用入口、不提前改读方。** 连接保存、请求接纳、队列及真实派发拦截保持。本批不改 schema、额度、FX、套餐／积分策略、推理、API/Admin/CLI、外仓或历史。既有 `SUM(provider_call_records.cost)` 仍只见 USD；既有汇总的六位舍入可能把亚微元原生金额显示为零，须在读方批次处理，不能据此否认已存入计量事件的金额。已用量之后的信息更正不由同一回执重交隐式触发。
 
 **窄门禁：** `pnpm run check:changed -- --base 91ccf7e0` 指定本批 9 文件，通过发行策略、Ruff、mypy 和 45 项定向测试（含私有 socket PostgreSQL 三事务逆序重交）。扩展到旧日/月预算、`0095` SQLite／PG 迁移与回退、原生报价／预占及运行执行共 147 项通过、零跳过；5 条 SQLite 既有弃用警告。私有 PostgreSQL 已停止并清理。当前计量用量为显式合成证据；真实接线还得核对供应商缺字段、无回执与确知未派发的区分，不把默认补零当计费用量证明。
+
+### 47. CNY-05：费用只读契约（仅本机，真实入口仍关闭）
+
+#### CNY-05a1：商业账本与 Stats／Usage（2026-12-16）
+
+- **人民币只读真相是已存 `cost_cny`。** 一次调用选首条合法已存人民币快照，既含原生价，也含旧时已固化的人民币影子；重复旧记录不累加，明确零是已知，无金额不回算 FX。调用型查询须匹配真实 run 所属 site，并拒绝事件显式指向其他 run；旧事件未存 run_id 仍可凭同站点与调用 ID 读取。商业账本用原 `provider_calls`（历史仅有 `cost` 则用它）的所有权证据拒绝矛盾事件，不依赖仍保存调用行。仅一个损坏费用事件且无任何归属凭证的孤立历史粒度不能事后恢复归属。
+- **API 不重标美元。** 用量与实例窗口新增 `provider_cost_cny={amount,status,known_count,unknown_count,legacy_missing_snapshot_count}`：完全未知/无样本 `amount=null` 并由 `status` 区分，`partial` 是已知小计而非完整支出，明确零 `amount=0`。原 `cost_total` 仍为历史 USD；只作既有消费者兼容。商业 `totals.cost_cny` 继续是数值小计（零需结合新增已知／未知数），`cost_cny_snapshot_missing_count` 仍单算旧 USD 证据缺人民币快照，不把原生未知塞进去。账本序列化和汇总保留 9 位，小额例 `¥0.00000004`；金额格点复用 04c 的常量。
+- **保留边界。** Stats 在相同调用窗口和站点筛选内用单条 SQL 关联至多一条事件，不用事件发生时间替换调用时间，不改变调用、失败与 token 分母。计量账本订阅/账期、账户权益、积分和权限不变。已有 billing snapshot 写方仍走原快照兼容形状和六位舍入；不回写历史。CNY-06 仅在 05c 盘清所有消费者、已迁往明确 CNY 完整性字段、历史快照只读且旧写入者排净后，才收口旧 USD 字段和快照兼容分支；以前不能改标、重算或长期双写。
+
+**窄门禁：** `pnpm run check:changed -- --base 6b649448` 指定 14 文件，通过发行策略、Ruff、mypy 和 60 项定向测试；追加 Stats API、UsageService、rollup、商业和原生计量回归共 115 项、零跳过（1 条既有 Starlette 弃用警告）。私有 PostgreSQL 与 SQLite 都覆盖同 ID 错 run、同 run 错站点及旧缺 run 凭证，临时 PostgreSQL 已停止并清理。

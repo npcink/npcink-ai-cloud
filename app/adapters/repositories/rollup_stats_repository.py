@@ -87,8 +87,8 @@ class RollupStatsRepository(StatsRepository):
             ProviderCallRecord.instance_id
         )
         if self.site_id:
-            call_statement = call_statement.join(
-                RunRecord, RunRecord.run_id == ProviderCallRecord.run_id
+            call_statement = call_statement.join_from(
+                ProviderCallRecord, RunRecord, RunRecord.run_id == ProviderCallRecord.run_id
             ).where(RunRecord.site_id == self.site_id)
         call_statement = self._apply_provider_call_window_filters(
             call_statement, **window

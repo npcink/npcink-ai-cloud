@@ -15,6 +15,7 @@ from app.core.models import (
     ProviderCallRecord,
     RunRecord,
 )
+from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.health.scoring import assess_instance_health
 from app.domain.usage import value_helpers
 from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
@@ -1605,6 +1606,7 @@ class UsageService:
             "fallback_total": 0,
             "fallback_rate": 0.0,
             "last_seen_at": "",
+            "provider_cost_cny": provider_cost_cny(0, known=0, samples=0),
         }
 
     def _build_provider_window_from_metrics(
@@ -1631,6 +1633,7 @@ class UsageService:
             "fallback_total": fallback_total,
             "fallback_rate": self._safe_rate(fallback_total, calls_total),
             "last_seen_at": self._format_datetime_or_empty(last_seen_at),
+            "provider_cost_cny": metrics["provider_cost_cny"],
         }
 
     def _build_run_window_from_metrics(
@@ -1683,6 +1686,7 @@ class UsageService:
             "tokens_in_total": _coerce_int(provider_metrics.get("tokens_in_total")),
             "tokens_out_total": _coerce_int(provider_metrics.get("tokens_out_total")),
             "cost_total": round(_coerce_float(provider_metrics.get("cost_total")), 6),
+            "provider_cost_cny": provider_metrics["provider_cost_cny"],
             "active_sites_total": _coerce_int(run_metrics.get("active_sites_total")),
             "latency_ms_p50": self._calculate_percentile(latency_values, 50.0),
             "latency_ms_p95": self._calculate_percentile(latency_values, 95.0),

@@ -6,6 +6,8 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
 
 ACCOUNTING_CURRENCY = "CNY"
+CNY_AMOUNT_DECIMAL_PLACES = 9
+CNY_AMOUNT_QUANTUM = Decimal(1).scaleb(-CNY_AMOUNT_DECIMAL_PLACES)
 PROVIDER_COST_CURRENCY = "USD"
 SERVICE_SETTING_ACCOUNTING_FX = "commercial_accounting_fx"
 

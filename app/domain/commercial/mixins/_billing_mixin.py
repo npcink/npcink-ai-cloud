@@ -41,6 +41,7 @@ from app.domain.commercial.credits import (
     SUBSCRIPTION_TOPUP_SOURCE_TYPE,
 )
 from app.domain.commercial.currency import (
+    CNY_AMOUNT_DECIMAL_PLACES,
     SERVICE_SETTING_ACCOUNTING_FX,
     AccountingFxRate,
     resolve_accounting_fx_rate,
@@ -62,6 +63,13 @@ from app.domain.commercial.plan_catalog import (
     DEFAULT_FREE_PLAN_VERSION_ID,
     DEFAULT_PLAN_TIER_ID,
     PLAN_TIER_REGISTRY,
+)
+from app.domain.commercial.provider_cost import (
+    CNY_COST_METER,
+    CNY_TICKS_PER_YUAN,
+    cny_meter_ticks,
+    contradicts_ledger_call,
+    ledger_call_owners,
 )
 
 ALLOWED_ABILITY_FAMILIES = {
@@ -2238,34 +2246,73 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
     def _aggregate_accounting_costs(
         self,
         events: Sequence[object],
+        *,
+        snapshot_compat: bool = False,
     ) -> dict[str, float]:
         cost_usd = 0.0
-        snapshotted_cost_cny = 0.0
+        legacy_cny = 0.0
         cost_provider_calls: set[int] = set()
-        snapshotted_provider_calls: set[int] = set()
+        metered_calls: set[int] = set()
+        snapshots: dict[int, tuple[int, int]] = {}
         cost_events_without_provider_call = 0
+        unlinked_metered_calls = 0
+        unlinked_cny_count = 0
+        unlinked_cny_ticks = 0
+        owners = {} if snapshot_compat else ledger_call_owners(events)
         for event in events:
-            meter_key = str(getattr(event, "meter_key", "") or "")
-            quantity = max(0.0, float(getattr(event, "quantity", 0.0) or 0.0))
+            meter_key = getattr(event, "meter_key", "")
+            if meter_key not in ("provider_calls", "cost", CNY_COST_METER):
+                continue
             provider_call_id = int(getattr(event, "provider_call_id", 0) or 0)
+            if meter_key == "provider_calls":
+                if provider_call_id > 0:
+                    metered_calls.add(provider_call_id)
+                else:
+                    unlinked_metered_calls += 1
+                continue
+            quantity = float(getattr(event, "quantity", 0.0) or 0.0)
             if meter_key == "cost":
-                cost_usd += quantity
+                cost_usd += max(0.0, quantity)
                 if provider_call_id > 0:
                     cost_provider_calls.add(provider_call_id)
                 else:
                     cost_events_without_provider_call += 1
-            elif meter_key == "cost_cny":
-                snapshotted_cost_cny += quantity
+                continue
+            if snapshot_compat:
+                # Preserve the billing snapshot writer's previous totals/rounding.
+                legacy_cny += max(0.0, quantity)
                 if provider_call_id > 0:
-                    snapshotted_provider_calls.add(provider_call_id)
+                    snapshots.setdefault(provider_call_id, (0, 0))
+                continue
+            if contradicts_ledger_call(event, owners.get(provider_call_id)):
+                continue
+            ticks = cny_meter_ticks(quantity, getattr(event, "currency", None))
+            if ticks is None:
+                continue
+            if provider_call_id > 0:
+                persisted_id = int(getattr(event, "id", 0) or 0)
+                prior = snapshots.get(provider_call_id)
+                if prior is None or persisted_id < prior[0]:
+                    snapshots[provider_call_id] = (persisted_id, ticks)
+            else:
+                unlinked_cny_count += 1
+                unlinked_cny_ticks += ticks
         missing_snapshot_count = (
-            len(cost_provider_calls - snapshotted_provider_calls)
-            + cost_events_without_provider_call
+            len(cost_provider_calls - snapshots.keys()) + cost_events_without_provider_call
         )
-        return {
+        totals = {
             "cost_usd": round(cost_usd, 6),
-            "cost_cny": round(snapshotted_cost_cny, 6),
             "cost_cny_snapshot_missing_count": float(missing_snapshot_count),
+        }
+        if snapshot_compat:
+            return {**totals, "cost_cny": round(legacy_cny, 6)}
+        return {
+            **totals,
+            "cost_cny": (sum(ticks for _, ticks in snapshots.values()) + unlinked_cny_ticks)
+            / CNY_TICKS_PER_YUAN,
+            "cost_cny_known_count": len(snapshots) + unlinked_cny_count,
+            "cost_cny_unknown_count": len((metered_calls | cost_provider_calls) - snapshots.keys())
+            + cost_events_without_provider_call + unlinked_metered_calls,
         }
 
     def _aggregate_meter_breakdown(self, events: Sequence[object]) -> dict[str, object]:
@@ -2432,6 +2479,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         }
 
     def _serialize_meter_event(self, event: object) -> dict[str, object]:
+        meter_key = str(getattr(event, "meter_key", "") or "")
         return {
             "event_id": int(getattr(event, "id", 0) or 0),
             "site_id": str(getattr(event, "site_id", "") or ""),
@@ -2439,8 +2487,11 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "run_id": str(getattr(event, "run_id", "") or ""),
             "provider_call_id": int(getattr(event, "provider_call_id", 0) or 0),
             "event_kind": str(getattr(event, "event_kind", "") or ""),
-            "meter_key": str(getattr(event, "meter_key", "") or ""),
-            "quantity": round(float(getattr(event, "quantity", 0.0) or 0.0), 6),
+            "meter_key": meter_key,
+            "quantity": round(
+                float(getattr(event, "quantity", 0.0) or 0.0),
+                CNY_AMOUNT_DECIMAL_PLACES if meter_key == CNY_COST_METER else 6,
+            ),
             "ability_family": str(getattr(event, "ability_family", "") or ""),
             "channel": str(getattr(event, "channel", "") or ""),
             "execution_kind": str(getattr(event, "execution_kind", "") or ""),
@@ -3432,7 +3483,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         accounting_fx = resolve_accounting_fx_rate(
             rate_row.config_json if rate_row is not None and rate_row.enabled else None
         )
-        totals.update(self._aggregate_accounting_costs(events))
+        totals.update(self._aggregate_accounting_costs(events, snapshot_compat=True))
         breakdown["accounting_fx"] = accounting_fx.as_dict()
         return repository.upsert_billing_snapshot(
             snapshot_id=self._build_billing_snapshot_id(

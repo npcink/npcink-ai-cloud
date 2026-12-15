@@ -194,6 +194,7 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         assert not list(session.scalars(select(ProviderBudgetClaim)))
         assert commercial._aggregate_accounting_costs([*prior.values(), *native.values()]) == {
             "cost_usd": 0.000273, "cost_cny": 0.003786, "cost_cny_snapshot_missing_count": 0,
+            "cost_cny_known_count": 2, "cost_cny_unknown_count": 0,
         }
         now = datetime.now(UTC)
         metrics = StatsRepository(session).aggregate_provider_calls_window(
@@ -286,6 +287,7 @@ def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
         events = _events(session, call_id)
         assert commercial._aggregate_accounting_costs(list(events.values())) == {
             "cost_usd": 0.000273, "cost_cny": 0, "cost_cny_snapshot_missing_count": 1,
+            "cost_cny_known_count": 0, "cost_cny_unknown_count": 1,
         }
 
 
