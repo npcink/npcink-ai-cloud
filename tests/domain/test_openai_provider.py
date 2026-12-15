@@ -299,6 +299,21 @@ def test_stale_text_protocol_rejected_without_dispatch(endpoint: str) -> None:
     assert not error.value.retryable
 
 
+@pytest.mark.parametrize(("payload", "feature"), [
+    ({"id": "vendor-vl", "mode": "text"}, "text"),
+    ({"id": "private-name", "metadata": {"mode": "embedding"}}, "embedding"),
+    ({"id": "gpt-image-encoder", "capabilities": ["embeddings"]}, "embedding"),
+    ({"id": "private-name", "metadata": {"input_modalities": ["text", "image"]}}, "vision"),
+    ({"id": "model-embedding", "metadata": {"output_modalities": ["image"]}}, "image_generation"),
+    ({"id": "vendor-vl", "feature": "text", "mode": "vision"}, "text"),
+    ({"id": "vendor-vl", "mode": "unknown", "capability_tags": None}, "vision"),
+])
+def test_catalog_declarations_precede_model_name_hints(payload: dict, feature: str) -> None:
+    seed = OpenAIProviderAdapter()._build_catalog_model_seed(payload)
+    assert seed is not None and seed.feature == feature
+    assert seed.instances[0].capability_tags[0] == feature
+
+
 def test_openai_adapter_classifies_qwen_vl_catalog_models_as_vision() -> None:
     adapter = OpenAIProviderAdapter(
         api_key="",

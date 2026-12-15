@@ -626,6 +626,9 @@ class CatalogService:
                 if spec and instance.instance_id not in hosted_instance_ids:
                     continue
                 tags = set(instance.capability_tags)
+                # Unlike text, embed.default also ranks the bare feature tag.
+                if execution_kind == "embedding" and "upstream_missing" in tags:
+                    continue
                 if execution_kind not in tags and not (include_vision and "vision" in tags):
                     continue
                 if required_capability and required_capability not in provider_capabilities.get(

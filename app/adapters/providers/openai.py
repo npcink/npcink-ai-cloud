@@ -2070,69 +2070,58 @@ class OpenAIProviderAdapter:
         )
         return (feature_rank, tier_rank, model_seed.model_id)
 
+    @staticmethod
+    def _catalog_values(payload: dict[str, Any], *keys: str) -> set[str]:
+        values: set[str] = set()
+        for source in (payload, payload.get("metadata")):
+            if not isinstance(source, dict):
+                continue
+            for key in keys:
+                items = source.get(key)
+                if isinstance(items, list):
+                    values.update(item.strip().lower() for item in items if isinstance(item, str))
+        return values
+
     def _infer_catalog_feature(self, model_id: str, payload: dict[str, Any]) -> str:
-        model_key = model_id.lower()
-        explicit_feature = self._lookup_nested(
-            payload,
-            ("feature",),
-            ("type",),
-            ("metadata", "feature"),
-        )
-        if isinstance(explicit_feature, str):
-            normalized_feature = explicit_feature.strip().lower()
-            if normalized_feature in {"embedding", "text", "vision", "image_generation"}:
-                return normalized_feature
-            if normalized_feature in {"image", "images"}:
+        # A validated operator feature has already replaced payload["feature"].
+        for value in (
+            payload.get("feature"), payload.get("type"),
+            self._lookup_nested(payload, ("metadata", "feature")),
+            payload.get("mode"), self._lookup_nested(payload, ("metadata", "mode")),
+        ):
+            if not isinstance(value, str):
+                continue
+            feature = value.strip().lower()
+            if feature in {"embedding", "text", "vision", "image_generation"}:
+                return feature
+            if feature in {"image", "images"}:
                 return "image_generation"
 
-        mode = self._lookup_nested(payload, ("mode",), ("metadata", "mode"))
-        if isinstance(mode, str) and mode.strip().lower() in {
-            "image",
-            "image_generation",
-        }:
+        outputs = self._catalog_values(payload, "output_modalities")
+        if "image" in outputs:
             return "image_generation"
-
-        image_generation_keywords = (
-            "grok-imagine",
-            "image-quality",
-            "gpt-image",
-            "kolors",
-            "qwen-image",
-            "z-image",
-            "ernie-image",
-            "image-generation",
-        )
-        if any(keyword in model_key for keyword in image_generation_keywords):
-            return "image_generation"
-
-        output_modalities = set(self._collect_catalog_output_modalities(payload))
-        if "image" in output_modalities:
-            return "image_generation"
-
-        capability_values = set(self._collect_catalog_capability_values(payload))
-        if capability_values.intersection({"embedding", "embeddings"}):
+        capabilities = self._catalog_values(payload, "capabilities", "capability_tags")
+        if capabilities.intersection({"embedding", "embeddings"}):
             return "embedding"
-        if "image_generation" in capability_values:
+        if "image_generation" in capabilities:
             return "image_generation"
 
-        if "embedding" in model_key or self._looks_like_embedding_model(model_key):
+        # Legacy ID-only catalogs. Image input alone cannot distinguish a generator
+        # or an embedding model from a vision chat model.
+        model_key = model_id.lower()
+        if any(keyword in model_key for keyword in (
+            "grok-imagine", "image-quality", "gpt-image", "kolors", "qwen-image",
+            "z-image", "ernie-image", "image-generation",
+        )):
+            return "image_generation"
+        if "embedding" in model_key or "bge" in re.split(r"[^a-z0-9]+", model_key):
             return "embedding"
-
-        modalities = set(self._collect_catalog_modalities(payload))
-        if "image" in modalities or "vision" in modalities:
-            return "vision"
-
-        if any(
-            keyword in model_key
-            for keyword in ("vision", "multimodal", "omni", "qwen3-vl", "-vl", ":vl")
+        modalities = outputs | self._catalog_values(payload, "modalities", "input_modalities")
+        if modalities.intersection({"image", "vision"}) or any(
+            keyword in model_key for keyword in ("vision", "multimodal", "omni", "-vl", ":vl")
         ):
             return "vision"
-
         return "text"
-
-    def _looks_like_embedding_model(self, model_key: str) -> bool:
-        tokens = [token for token in re.split(r"[^a-z0-9]+", model_key) if token]
-        return "bge" in tokens
 
     def _infer_catalog_tier(
         self,
@@ -2293,30 +2282,6 @@ class OpenAIProviderAdapter:
                     tags.append(tag)
 
         return tags
-
-    def _collect_catalog_output_modalities(self, payload: dict[str, Any]) -> list[str]:
-        values: list[str] = []
-        raw = payload.get("output_modalities")
-        if isinstance(raw, list):
-            values.extend(str(item).strip().lower() for item in raw if str(item).strip())
-        metadata = payload.get("metadata")
-        if isinstance(metadata, dict):
-            raw = metadata.get("output_modalities")
-            if isinstance(raw, list):
-                values.extend(str(item).strip().lower() for item in raw if str(item).strip())
-        return values
-
-    def _collect_catalog_capability_values(self, payload: dict[str, Any]) -> list[str]:
-        values: list[str] = []
-        for raw in (
-            payload.get("capabilities"),
-            payload.get("capability_tags"),
-            self._lookup_nested(payload, ("metadata", "capabilities")),
-            self._lookup_nested(payload, ("metadata", "capability_tags")),
-        ):
-            if isinstance(raw, list):
-                values.extend(str(item).strip().lower() for item in raw if str(item).strip())
-        return values
 
     def _catalog_weight_for_tier(self, tier: str) -> int:
         return {
@@ -2717,27 +2682,6 @@ class OpenAIProviderAdapter:
 
     def _bounded_error_message(self, message: str) -> str:
         return _truncate_upstream_error_message(message)
-
-    def _collect_catalog_modalities(self, payload: dict[str, Any]) -> list[str]:
-        values: list[str] = []
-        for key in ("modalities", "input_modalities", "output_modalities"):
-            raw_value = payload.get(key)
-            if isinstance(raw_value, list):
-                values.extend(
-                    value.strip().lower()
-                    for value in raw_value
-                    if isinstance(value, str) and value.strip()
-                )
-
-        metadata_modalities = self._lookup_nested(payload, ("metadata", "modalities"))
-        if isinstance(metadata_modalities, list):
-            values.extend(
-                value.strip().lower()
-                for value in metadata_modalities
-                if isinstance(value, str) and value.strip()
-            )
-
-        return values
 
     def _lookup_nested(
         self,

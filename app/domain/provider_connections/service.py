@@ -1912,8 +1912,7 @@ def _merge_configured_catalog_candidates(
                 selected_model_id, preview=preview_model,
             )
             if candidate is not None and (
-                candidate.feature == "image_generation"
-                or (adapter.adapter_type == "openai" and candidate.feature in {"text", "vision"})
+                adapter.adapter_type == "openai" or candidate.feature == "image_generation"
             ):
                 configured_candidates.append(candidate)
                 continue

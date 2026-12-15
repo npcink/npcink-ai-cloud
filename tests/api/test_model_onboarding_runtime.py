@@ -314,3 +314,34 @@ def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
                 assert model.raw_json["text_endpoint_source"] == "stored"
             else:
                 assert instance.is_default and "balanced" in instance.capability_tags
+
+
+
+def test_partial_catalog_does_not_turn_a_declared_embedding_into_text(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    body = supplier(config={
+        "model_ids": ["zeta", "fixture-gateway/zeta"],
+        "model_metadata_overrides": {"zeta": {
+            "feature": "embedding", "source": "operator", "revision": "v1",
+        }},
+    })
+    assert mutate(client, "POST", "", "save-vector", body).is_success
+    for n, listed in enumerate((["alpha", "zeta"], ["alpha"], ["alpha", "zeta"])):
+        upstream[0]["fixture-key-a"] = listed
+        result = mutate(client, "POST", "/first-gateway/test", f"sync-vector-{n}")
+        assert result.json()["data"]["catalog"]["model_count"] == 2
+        with get_session(db) as session:
+            model = session.get(CatalogModel, "fixture-gateway/zeta")
+            assert model is not None and model.feature == "embedding"
+            instance = session.scalar(select(CatalogInstance).where(
+                CatalogInstance.model_id == model.model_id,
+            ))
+            assert instance is not None and instance.endpoint_variant == "embeddings"
+            for profile in ["embed.default", "text.balanced", SHORT_TEXT]:
+                binding = session.get(RoutingBinding, profile)
+                assert binding is not None
+                assert (instance.instance_id in binding.candidate_instance_ids) == (
+                    profile == "embed.default" and "zeta" in listed
+                )
