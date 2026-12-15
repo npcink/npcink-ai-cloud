@@ -111,6 +111,13 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - `resolve`、`execute` 原来各自拼八个字段，现在与结果查询和回调共用 `build_execution_context_payload`。预解析取请求值，执行和重放取记录（包括存储方式）；不要把当前请求值用来覆盖历史。合并同一接口内相同的异常映射，路由错误仍为 400，业务错误保留原状态码。认证范围、幂等要求和线程限流保持独立。
 - [请求映射对照](../../tests/api/test_runtime_request_mapping.py)改前改后 11 项通过；[上下文对照](../../tests/domain/test_runtime_run_projection.py)覆盖内部执行模式、存储差异和白名单输出。含执行、队列、事务与契约共六文件 196 项通过，Ruff 与 4 个应用文件 mypy 通过。回退本节一起恢复 API 与投影接口；只有对外契约确需分化时才拆字段，不恢复形同空转的解析器。
 
+## 11. 策略可收窄，不能改写用来校验的原始契约（2026-12-15）
+
+- 本地发现：`apply_execution_contract` 在策略和 `execution_contract` 中引用同一份 `task_backend`。原先 `_apply_commercial_policy_overrides` 浅拷贝顶层后对内层执行 `update`，同时改掉了校验依据。旧测试直接构造两份独立字典，没覆盖这条实际路径。没有检查生产配置，不推断生产影响。
+- [RuntimeService](../../app/domain/runtime/service.py) 现在用字典合并产生新的生效值，不就地修改请求、默认策略或原始契约。哪些覆盖允许生效仍只由 [enforce_policy_within_execution_contract](../../app/domain/runtime/contract_validation.py) 判断；不改变商业授权、额度、价格、回调登记与计费时序。旧队列快照不回填。
+- [事务反例](../../tests/domain/test_runtime_provider_transactions.py)：模拟授权返回打开已关闭的后端、替换队列模式、扩大回调模式，普通和 worker 会话的 `resolve`、`execute` 均须返回 `runtime.contract_override_out_of_range`，执行不创建 Run 或调用记录。合法关闭后端仍保留原始证据。改前 8 个用例均失败，改后含事务、队列、契约、执行器与执行 API 五文件 193 项通过，Ruff/mypy 通过。
+- 代价：曾依赖越界覆盖的配置将明确失败。发布前检查实际覆盖项，按原契约纠正配置；回退本提交会重新引入引用共享风险。只有明确修订契约时才允许扩大覆盖，不得通过修改原字典绕开校验。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。

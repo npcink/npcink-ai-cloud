@@ -20,6 +20,7 @@ from app.core.models import (
 )
 from app.domain.runtime.errors import (
     RuntimeConcurrencyExceededError,
+    RuntimeExecutionContractError,
     RuntimeQuotaExceededError,
 )
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
@@ -85,6 +86,48 @@ def enable_spend_budget(database_url: str) -> None:
             )
         )
         session.commit()
+
+
+@pytest.mark.parametrize("override", [
+    {"enabled": True}, {"mode": "inline"}, {"callback_mode": "terminal_callback_required"},
+])
+def test_backend_overrides_cannot_rewrite_the_contract_before_validation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, override: dict[str, object],
+) -> None:
+    adapter = provider()
+    adapter.before_execute = lambda request: pytest.fail("dispatch before contract validation")
+    with runtime_harness(tmp_path, [adapter]) as harness:
+        service = harness.service
+        request = runtime_request(idempotency_key="bounds", allow_fallback=False, retry_max=0)
+        request.task_backend = {
+            "enabled": "enabled" not in override,
+            "mode": "queue", "callback_mode": "polling_preferred",
+        }
+        monkeypatch.setattr(service.commercial_service, "authorize_runtime_request", lambda **kw: {
+            "runtime_policy_overrides": {"task_backend": override},
+        })
+        for operation in (service.resolve, service.execute):
+            with pytest.raises(RuntimeExecutionContractError) as error:
+                operation(request)
+            assert error.value.error_code == "runtime.contract_override_out_of_range"
+        with get_session(harness.database_url) as session:
+            assert session.scalar(select(RunRecord)) is None
+            assert session.scalar(select(ProviderCallRecord)) is None
+
+
+def test_restricted_backend_keeps_original_contract_for_evidence(tmp_path: Path) -> None:
+    with runtime_harness(tmp_path, [provider()]) as harness:
+        service = harness.service
+        backend = {"enabled": True, "mode": "queue", "polling_interval_sec": 5}
+        original = service.contract_validator.apply_execution_contract(
+            {}, execution_contract={"task_backend": backend},
+        )
+        effective = service._apply_commercial_policy_overrides(original, commercial_decision={
+            "runtime_policy_overrides": {"task_backend": {"enabled": False}},
+        })
+        assert effective["task_backend"] == {**backend, "enabled": False}
+        assert original["task_backend"]["enabled"] is True
+        assert effective["execution_contract"]["task_backend"]["enabled"] is True
 
 
 def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(

@@ -6619,20 +6619,14 @@ class RuntimeService:
         *,
         commercial_decision: dict[str, object],
     ) -> dict[str, object]:
-        policy = dict(merged_policy)
         overrides = commercial_decision.get("runtime_policy_overrides")
         overrides = overrides if isinstance(overrides, dict) else {}
-        for key, value in overrides.items():
-            if (
-                key == "task_backend"
-                and isinstance(policy.get("task_backend"), dict)
-                and isinstance(value, dict)
-            ):
-                task_backend = self._dict_or_empty(policy.get("task_backend"))
-                task_backend.update(value)
-                policy["task_backend"] = task_backend
-                continue
-            policy[key] = value
+        policy = {**merged_policy, **overrides}
+        backend = merged_policy.get("task_backend")
+        backend_override = overrides.get("task_backend")
+        if isinstance(backend, dict) and isinstance(backend_override, dict):
+            # Never mutate the original backend: it also defines the contract ceiling.
+            policy["task_backend"] = {**backend, **backend_override}
         policy = self.contract_validator.enforce_policy_within_execution_contract(policy)
         execution_contract = policy.get("execution_contract")
         if (
