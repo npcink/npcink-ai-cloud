@@ -139,10 +139,6 @@ def _release_unexecuted_commercial_claim(request: Request) -> None:
         request.state.portal_idempotency_claim = None
 
 
-def _portal_new_order_guard(request: Request, account_id: str) -> None:
-    enforce_portal_subscription_order_rate_limit(request, account_id=account_id)
-
-
 def _portal_commercial_sales_guard(request: Request) -> JSONResponse | None:
     if get_cloud_services(request).settings.commercial_emergency_stop:
         _release_unexecuted_commercial_claim(request)
@@ -3750,7 +3746,9 @@ async def create_portal_account_subscription_order(
             site_id=selected_site_id,
             audit_context=_build_portal_audit_context(request, auth.principal_id),
             replay_only=bool(getattr(request.state, "portal_idempotency_reconciliation", False)),
-            new_order_guard=lambda: _portal_new_order_guard(request, account_id),
+            new_order_guard=lambda: enforce_portal_subscription_order_rate_limit(
+                request, account_id=account_id,
+            ),
         )
     except PortalBearerTokenError as error:
         _release_unexecuted_commercial_claim(request)
@@ -4390,7 +4388,9 @@ async def create_portal_account_credit_pack_order(
             site_id=selected_site_id,
             audit_context=_build_portal_audit_context(request, auth.principal_id),
             replay_only=bool(getattr(request.state, "portal_idempotency_reconciliation", False)),
-            new_order_guard=lambda: _portal_new_order_guard(request, account_id),
+            new_order_guard=lambda: enforce_portal_subscription_order_rate_limit(
+                request, account_id=account_id,
+            ),
         )
     except PortalBearerTokenError as error:
         _release_unexecuted_commercial_claim(request)
@@ -5946,8 +5946,8 @@ async def create_portal_site_credit_pack_order(
             provider=payload.provider,
             audit_context=_build_portal_audit_context(request, auth.principal_id),
             replay_only=bool(getattr(request.state, "portal_idempotency_reconciliation", False)),
-            new_order_guard=lambda: _portal_new_order_guard(
-                request, str(access.get("account_id") or "")
+            new_order_guard=lambda: enforce_portal_subscription_order_rate_limit(
+                request, account_id=str(access.get("account_id") or ""),
             ),
         )
     except PortalBearerTokenError as error:
