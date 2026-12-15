@@ -134,14 +134,16 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
     )
 
     reads = 0
-    load = CatalogRepository.list_enabled_provider_connections
+    load = CatalogRepository.list_provider_connections
 
-    def count_reads(repository: CatalogRepository) -> list[ProviderConnection]:
+    def count_reads(
+        repository: CatalogRepository, *, enabled_only: bool,
+    ) -> list[ProviderConnection]:
         nonlocal reads
         reads += 1
-        return load(repository)
+        return load(repository, enabled_only=enabled_only)
 
-    monkeypatch.setattr(CatalogRepository, "list_enabled_provider_connections", count_reads)
+    monkeypatch.setattr(CatalogRepository, "list_provider_connections", count_reads)
     refresh_result = service.refresh_catalog(provider_ids=["openai", "tei"])
     assert reads == 1
 

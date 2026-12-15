@@ -3,8 +3,9 @@ from __future__ import annotations
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import Any
 
-from sqlalchemy import func, select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
@@ -206,13 +207,14 @@ class CatalogRepository:
             evidence.error_detail = error_detail
         return evidence
 
-    def list_enabled_provider_connections(self) -> list[ProviderConnection]:
-        statement = (
-            select(ProviderConnection)
-            .where(ProviderConnection.enabled.is_(True))
-            .order_by(ProviderConnection.connection_id.asc())
-        )
+    def list_provider_connections(self, *, enabled_only: bool) -> list[ProviderConnection]:
+        statement = select(ProviderConnection).order_by(ProviderConnection.connection_id.asc())
+        if enabled_only:
+            statement = statement.where(ProviderConnection.enabled.is_(True))
         return list(self.session.scalars(statement))
+
+    def list_enabled_provider_connections(self) -> list[ProviderConnection]:
+        return self.list_provider_connections(enabled_only=True)
 
     def list_models(
         self,
@@ -405,6 +407,28 @@ class CatalogRepository:
                 metadata["text_endpoint_source"] = "unconfirmed"
                 model.status = "unavailable"
                 model.instances = []
+
+    def lock_publish_footprint(
+        self, provider_ids: set[str], model_ids: set[str], instance_ids: set[str],
+    ) -> tuple[set[str], list[tuple[str, dict[str, Any] | None]]]:
+        # A publish can delete omitted IDs under its provider or merge a global ID
+        # already owned by someone else. Inspect both, including models with no instances.
+        targets = self.session.execute(select(
+            CatalogInstance.provider_id, CatalogInstance.model_id,
+        ).where(or_(
+            CatalogInstance.provider_id.in_(provider_ids),
+            CatalogInstance.instance_id.in_(instance_ids),
+        )))
+        owners = set(provider_ids)
+        touched_models = set(model_ids)
+        for owner, model_id in targets:
+            owners.add(owner)
+            touched_models.add(model_id)
+        statement = select(CatalogModel.provider_id, CatalogModel.raw_json).where(or_(
+            CatalogModel.provider_id.in_(provider_ids),
+            CatalogModel.model_id.in_(touched_models),
+        )).order_by(CatalogModel.model_id).with_for_update(of=CatalogModel)
+        return owners, list(self.session.execute(statement).tuples())
 
     def upsert_provider_snapshot(self, snapshot: ProviderCatalogSnapshot, revision: str) -> None:
         incoming_model_ids = [model_seed.model_id for model_seed in snapshot.models]

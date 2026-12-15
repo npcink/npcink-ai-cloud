@@ -45,7 +45,7 @@ from app.core.models import (
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
 from app.domain.catalog.pricing import TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.image_generation.materialization import (
     ImageGenerationArtifactMaterializationError,
     clean_provider_image,
@@ -1207,7 +1207,16 @@ class ProviderConnectionAdminService:
             snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
             result = CatalogService(
                 self.database_url, providers={}, settings=self.settings,
-            ).store_provider_snapshot(snapshot, notes=f"connection={row.connection_id}")
+            ).store_provider_snapshot(
+                snapshot, notes=f"connection={row.connection_id}",
+                expected_provider_id=connection_runtime_provider_id(
+                    row.connection_id, _dict(row.config_json),
+                ),
+            )
+        except CatalogPublishConflict as error:
+            raise ProviderConnectionAdminError(
+                error.error_code, str(error), status_code=409,
+            ) from error
         except Exception:
             return _test_result(
                 connection=serialized,

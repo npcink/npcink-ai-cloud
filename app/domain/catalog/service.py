@@ -14,7 +14,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, ProviderConnection
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, project_text_price_cny
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, project_text_price_cny, read_text_price_cny
 from app.domain.health.scoring import assess_instance_health
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
@@ -29,9 +29,11 @@ from app.domain.hosted_model_defaults import (
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
+from app.domain.provider_connections.cost_evidence import native_quote_overrides
 from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
+from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.wordpress_ai_connector.routing_profiles import (
     ADMIN_PROFILE_REVISION_PREFIX,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
@@ -77,6 +79,14 @@ WP_AI_EXECUTION_CAPABILITY_BY_KIND = {
     "image_generation": "image_generation",
     "audio_generation": "audio_generation",
 }
+
+
+class CatalogPublishConflict(RuntimeError):
+    """The prepared batch cannot be published without crossing the pricing boundary."""
+
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class CatalogService:
@@ -234,9 +244,13 @@ class CatalogService:
         *,
         source: str = "provider_connection_test",
         notes: str | None = None,
+        expected_provider_id: str | None = None,
     ) -> dict[str, Any]:
-        """Store a prepared snapshot as-is, without inferring another connection."""
-        provider_id = str(snapshot.provider_id or "").strip()
+        """Publish a prepared snapshot for its selected provider, without inferring a connection."""
+        provider_id = (
+            str(snapshot.provider_id or "").strip()
+            if expected_provider_id is None else expected_provider_id
+        )
         return self._store_snapshots(
             [(provider_id, snapshot)], source=source, notes=notes, single_provider_id=provider_id,
         )
@@ -253,20 +267,33 @@ class CatalogService:
         refreshed = [key for key, _ in snapshots if key]
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
-            connections = repository.list_enabled_provider_connections()
+            # Disabled or diagnostic rows can still hold price evidence, but only
+            # enabled rows participated in routing before this publication guard.
+            all_connections = repository.list_provider_connections(enabled_only=False)
+            connections = [row for row in all_connections if row.enabled]
             by_provider: dict[str, ProviderConnection] = {}
             if single_provider_id is None:
                 # Refresh uses the first enabled connection in repository order.
                 for row in connections:
                     config = row.config_json if isinstance(row.config_json, dict) else {}
-                    key = str(config.get("provider_id") or row.connection_id or "").strip()
+                    key = connection_runtime_provider_id(row.connection_id, config)
                     by_provider.setdefault(key, row)
 
+            prepared = []
             for key, snapshot in snapshots:
+                if not key or snapshot.provider_id != key:
+                    raise CatalogPublishConflict(
+                        "catalog.snapshot_identity_conflict",
+                        "catalog snapshot does not match the selected provider",
+                    )
                 if connection := by_provider.get(key):
                     snapshot = merge_configured_catalog_candidates(
                         connection, snapshot, adapter=self.providers[key],
                     )
+                prepared.append(snapshot)
+
+            self._assert_publish_preserves_cost_evidence(repository, prepared, all_connections)
+            for snapshot in prepared:
                 repository.upsert_provider_snapshot(snapshot, revision)
 
             repository.create_revision(
@@ -277,6 +304,39 @@ class CatalogService:
             session.commit()
 
         return {"revision": revision, "providers": refreshed, "refreshed_count": len(refreshed)}
+
+    @staticmethod
+    def _assert_publish_preserves_cost_evidence(
+        repository: CatalogRepository,
+        snapshots: list[ProviderCatalogSnapshot],
+        connections: list[ProviderConnection],
+    ) -> None:
+        if not snapshots:
+            return
+        models = [model for snapshot in snapshots for model in snapshot.models]
+        if any(read_text_price_cny(model.raw_json) is not None for model in models):
+            raise CatalogPublishConflict(
+                "catalog.untrusted_text_price",
+                "ordinary catalog publication cannot accept native pricing",
+            )
+
+        provider_ids, existing_models = repository.lock_publish_footprint(
+            {snapshot.provider_id for snapshot in snapshots},
+            {model.model_id for model in models},
+            {instance.instance_id for model in models for instance in model.instances},
+        )
+        provider_ids.update(owner for owner, _ in existing_models)
+        if any(read_text_price_cny(raw) is not None for _, raw in existing_models) or any(
+            (native_quote_overrides(row.config_json) or native_quote_overrides(row.metadata_json))
+            and connection_runtime_provider_id(
+                row.connection_id, row.config_json if isinstance(row.config_json, dict) else {},
+            ) in provider_ids
+            for row in connections
+        ):
+            raise CatalogPublishConflict(
+                "catalog.cost_evidence_protected",
+                "catalog publication would replace stored provider pricing evidence",
+            )
 
     def _build_catalog_revision(self) -> str:
         timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")

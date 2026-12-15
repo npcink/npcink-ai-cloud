@@ -17,6 +17,7 @@ from app.adapters.repositories.catalog_repository import (
 from app.core.db import get_session
 from app.core.models import (
     CatalogInstance,
+    CatalogModel,
     CreditLedgerEntry,
     ProviderBudgetClaim,
     ProviderCallRecord,
@@ -32,7 +33,7 @@ from app.domain.catalog.pricing import (
     estimate_cny_text_cost,
     read_text_price_cny,
 )
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.model_capabilities.evidence import capability_route_fingerprint
 from app.domain.provider_connections.service import (
@@ -78,7 +79,9 @@ def test_cny_quote_amount_and_completeness() -> None:
         CnyTextCostEstimate(0.002800, "conservative_input_rate")
     )
     missing_usage = NormalizedProviderUsage(0, 0, 0, 0, 0)
-    assert estimate_cny_text_cost(missing_usage, QUOTE) == CnyTextCostEstimate(None, "usage_missing")
+    assert estimate_cny_text_cost(missing_usage, QUOTE) == CnyTextCostEstimate(
+        None, "usage_missing",
+    )
 
 
 
@@ -167,16 +170,19 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
         service = harness.service
         enable_spend_budget(harness.database_url)
         catalog = CatalogService(harness.database_url, providers={adapter.provider_id: adapter})
-        snapshot = adapter.fetch_catalog()
 
-        def publish(price_input: float, quote: dict | None = None) -> None:
+        def seed_catalog_pricing(price_input: float, quote: dict | None = None) -> None:
+            # This fixture represents stored operator evidence, not an accepted upstream price.
             raw = {"runtime_pricing": {"cache_read": 0.006}}
             if quote is not None:
                 raw[TEXT_PRICE_CNY] = quote
-            catalog.store_provider_snapshot(replace(snapshot, models=[replace(
-                snapshot.models[0], feature=feature, price_input=price_input,
-                price_output=1.20, raw_json=raw,
-            )]))
+            with get_session(harness.database_url) as session:
+                model = session.get_one(CatalogModel, adapter.model_id)
+                model.feature = feature
+                model.price_input = price_input
+                model.price_output = 1.20
+                model.raw_json = raw
+                session.commit()
 
         def queued_request(key: str) -> RuntimeRequest:
             request = runtime_request(idempotency_key=key, allow_fallback=False, retry_max=0)
@@ -191,12 +197,15 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
                             UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
                         ).order_by(UsageMeterEvent.id))]
 
-        publish(0.30)
+        seed_catalog_pricing(0.30)
         legacy_request = queued_request("legacy-quote")
         legacy = service.execute(legacy_request)
         assert legacy.status == "queued"
-        # Publish a new quote after admission. The old run executes using its old snapshot.
-        publish(99.0, QUOTE)
+        # Seed new operator evidence after admission; the old run keeps its old snapshot.
+        seed_catalog_pricing(99.0, QUOTE)
+        with pytest.raises(CatalogPublishConflict) as blocked_publish:
+            catalog.refresh_catalog()
+        assert blocked_publish.value.error_code == "catalog.cost_evidence_protected"
         processed = service.process_next_queued_run(timeout_seconds=0)
         assert processed and processed["status"] == "succeeded"
         sent, = requests
@@ -233,7 +242,7 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
 
         # No public writer accepts this quote. Inject the real serialized candidate into
         # a legacy-admitted SQLite fixture to check the worker fence independently.
-        publish(123.0)
+        seed_catalog_pricing(123.0)
         marked = service.execute(marked_request)
         assert marked.status == "queued"
         with get_session(harness.database_url) as session:
@@ -250,7 +259,9 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
                 CnyTextCostEstimate(0.001820, "cache_rates")
             )
             if damaged_snapshot:
-                row.policy_json = {**row.policy_json, "routing_candidates": [{TEXT_PRICE_CNY: None}]}
+                row.policy_json = {
+                    **row.policy_json, "routing_candidates": [{TEXT_PRICE_CNY: None}],
+                }
                 session.commit()
 
         monkeypatch.setattr(
@@ -264,7 +275,10 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
             (marked_request, marked.run_id, "failed"),
         ):
             replay = service.execute(original_request)
-            assert replay.idempotent_replay and replay.run_id == original_id and replay.status == status
+            assert (
+                replay.idempotent_replay and replay.run_id == original_id
+                and replay.status == status
+            )
         assert len(requests) == 1 and amounts() == old_amounts
         with get_session(harness.database_url) as session:
             assert session.scalars(select(ProviderCallRecord.run_id)).all() == [legacy.run_id]
@@ -295,7 +309,7 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
         instance = base.instances[0]
         models = [
             replace(
-                base, model_id=model_id, feature=feature, raw_json={TEXT_PRICE_CNY: QUOTE},
+                base, model_id=model_id, feature=feature,
                 instances=[replace(
                     instance, instance_id=instance_id, endpoint_variant=endpoint,
                     capability_tags=[feature, "balanced"],
@@ -310,6 +324,8 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
         catalog = CatalogService(harness.database_url, providers={adapter.provider_id: adapter})
         catalog.store_provider_snapshot(replace(snapshot, models=models))
         with get_session(harness.database_url) as session:
+            for model in models:
+                session.get_one(CatalogModel, model.model_id).raw_json = {TEXT_PRICE_CNY: QUOTE}
             session.add(ProviderConnection(
                 connection_id=adapter.provider_id, provider_type="openai_compatible",
                 display_name="Synthetic provider", base_url="https://fixture.invalid/v1",
@@ -330,7 +346,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
 
         for profile_id, execution_kind in shared.items():
             with pytest.raises(RoutingNoCandidatesError):
-                service.routing_service.resolve(profile_id=profile_id, execution_kind=execution_kind)
+                service.routing_service.resolve(
+                    profile_id=profile_id, execution_kind=execution_kind,
+                )
         seed_verified_text_model_evidence(harness.database_url)
         for profile_id, execution_kind in shared.items():
             request = replace(runtime_request(

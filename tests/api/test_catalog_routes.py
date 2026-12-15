@@ -13,7 +13,8 @@ from app.adapters.providers.base import CatalogModelSeed, ProviderCatalogSnapsho
 from app.api.main import create_app
 from app.api.routes import internal as internal_routes
 from app.core.config import Settings
-from app.core.db import dispose_engine, init_schema
+from app.core.db import dispose_engine, get_session, init_schema
+from app.core.models import CatalogModel
 from app.core.services import CloudServices
 from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
@@ -224,10 +225,7 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
         provider_id="fixture", display_name="Fixture", adapter_type="openai",
         models=[CatalogModelSeed(
             "fixture/cny", "fixture", "vision", "available", price_input=0.30,
-            price_output=1.20, raw_json={TEXT_PRICE_CNY: {
-                "unit": "per_million_tokens_cny", "source": "quote-private-marker",
-                "revision": "quote-private-marker", "price_input": 2.0, "price_output": 8.0,
-            }},
+            price_output=1.20,
         )],
     ))
     seed_site_auth(database_url, site_id="site_catalog", scopes=["catalog:read"])
@@ -238,6 +236,12 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
         database_url=database_url,
         redis_url="redis://localhost:6379/0",
     )
+    with get_session(database_url) as session:
+        session.get_one(CatalogModel, "fixture/cny").raw_json = {TEXT_PRICE_CNY: {
+            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+            "revision": "quote-private-marker", "price_input": 2.0, "price_output": 8.0,
+        }}
+        session.commit()
     client = TestClient(create_app(CloudServices(settings=settings)))
 
     list_response = client.get(

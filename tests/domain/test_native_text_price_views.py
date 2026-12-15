@@ -74,14 +74,16 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
             ]
         ])
         session.commit()
+    catalog.store_provider_snapshot(replace(snapshot, models=[replace(
+        model_seed, feature="vision", price_input=0.30, price_output=1.20,
+    )]))
     for value, status, is_free, rates in cases:
-        catalog.store_provider_snapshot(replace(snapshot, models=[replace(
-            model_seed, feature="vision", price_input=0.30, price_output=1.20,
-            raw_json={} if value is None else {TEXT_PRICE_CNY: value},
-        )]))
         with get_session(database_url) as session:
+            model = session.get_one(CatalogModel, model_id)
+            model.raw_json = {} if value is None else {TEXT_PRICE_CNY: value}
+            session.commit()
             admin = _serialize_hosted_runtime_instance(
-                session.get(CatalogInstance, instance_id), session.get(CatalogModel, model_id),
+                session.get_one(CatalogInstance, instance_id), model,
             )
         profile = usage.get_hosted_profile_metadata(shared_profile)
         rows = [catalog.get_model(model_id), catalog.list_models()["items"][0], admin,
@@ -101,9 +103,12 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
         for key, rate in zip(TEXT_PRICE_FIELDS, rates, strict=True):
             assert pricing["ranges"][key] == {"min": rate, "max": rate}
 
-    catalog.store_provider_snapshot(replace(snapshot, models=[replace(
-        model_seed, feature="vision", raw_json={TEXT_PRICE_CNY: quote},
-    )]))
+    with get_session(database_url) as session:
+        model = session.get_one(CatalogModel, model_id)
+        model.price_input = model_seed.price_input
+        model.price_output = model_seed.price_output
+        model.raw_json = {TEXT_PRICE_CNY: quote}
+        session.commit()
     for key in TEXT_MODEL_PROFILE_IDS:
         pricing = usage.get_hosted_profile_metadata(key)["pricing_cny"]
         assert pricing["status"] == "partial"
@@ -128,9 +133,9 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
     assert len(sql) == 4  # profile, binding, batched instances and batched models
 
     for feature in ("text", "text_generation", "image_generation", "embedding"):
-        catalog.store_provider_snapshot(replace(snapshot, models=[replace(
-            model_seed, feature=feature, raw_json={TEXT_PRICE_CNY: quote},
-        )]))
+        with get_session(database_url) as session:
+            session.get_one(CatalogModel, model_id).feature = feature
+            session.commit()
         projected = catalog.get_model(model_id)[TEXT_PRICE_CNY]
         pricing = usage.get_hosted_profile_metadata("fixture.text")["pricing_cny"]
         if feature in {"text", "text_generation"}:
@@ -139,14 +144,22 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
         else:
             assert projected is None
             assert pricing["status"] == "unavailable"
-    primary = replace(model_seed, raw_json={TEXT_PRICE_CNY: quote})
-    secondary = replace(
-        model_seed, model_id="fixture/another-text",
-        instances=[replace(model_seed.instances[0], instance_id="other-instance")],
-        raw_json={TEXT_PRICE_CNY: dict(quote, price_input=0, price_output=None)},
-    )
-    catalog.store_provider_snapshot(replace(snapshot, models=[primary, secondary]))
     with get_session(database_url) as session:
+        primary = session.get_one(CatalogModel, model_id)
+        primary.feature = model_seed.feature
+        session.add(CatalogModel(
+            model_id="fixture/another-text", provider_id=primary.provider_id,
+            family=primary.family, feature=primary.feature, status=primary.status,
+            revision=primary.revision,
+            raw_json={TEXT_PRICE_CNY: dict(quote, price_input=0, price_output=None)},
+        ))
+        session.flush()
+        instance = session.get_one(CatalogInstance, instance_id)
+        session.add(CatalogInstance(
+            instance_id="other-instance", model_id="fixture/another-text",
+            provider_id=instance.provider_id, endpoint_variant=instance.endpoint_variant,
+            region=instance.region,
+        ))
         binding = session.get(RoutingBinding, "fixture.text")
         binding.candidate_instance_ids = [instance_id, "other-instance", instance_id]
         session.commit()
