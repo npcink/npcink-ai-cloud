@@ -28,12 +28,11 @@ from app.domain.hosted_model_defaults import (
 from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
-from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-    WP_AI_CONNECTOR_PROFILE_SPECS,
+    WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
     wordpress_ai_profile_supports_endpoint,
 )
@@ -51,6 +50,14 @@ DEFAULT_RECOMMENDED_PROFILE_IDS = (
     GROK_IMAGINE_IMAGE_PROFILE_ID,
     "embed.default",
 )
+
+_PREFERRED_MODEL_BY_PROFILE = {
+    GROK_IMAGINE_IMAGE_PROFILE_ID: GROK_IMAGINE_IMAGE_MODEL_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID: GROK_IMAGINE_IMAGE_MODEL_ID,
+    AUDIO_NARRATION_PROFILE_ID: AUDIO_NARRATION_MODEL_ID,
+    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID: AUDIO_NARRATION_MODEL_ID,
+    AUDIO_NARRATION_QUALITY_PROFILE_ID: AUDIO_NARRATION_QUALITY_MODEL_ID,
+}
 
 WP_AI_EXECUTION_CAPABILITY_BY_KIND = {
     "text": "text_generation",
@@ -552,58 +559,13 @@ class CatalogService:
                 if str(capability_id or "").strip()
             )
 
-        def select_candidates(
-            execution_kind: str,
-            ordered_tiers: list[str],
-            *,
-            exact_model_id: str | None = None,
-            include_vision_models: bool = False,
-            required_provider_capability: str | None = None,
-            eligible_instance_ids: set[str] | None = None,
-        ) -> list[str]:
-            scored: list[tuple[int, int, str]] = []
-            instances_by_id = {instance.instance_id: instance for instance in instances}
-
-            for instance in instances:
-                if eligible_instance_ids is not None and instance.instance_id not in (
-                    eligible_instance_ids
-                ):
-                    continue
-                tags = set(instance.capability_tags)
-                if execution_kind not in tags and not (include_vision_models and "vision" in tags):
-                    continue
-                if required_provider_capability and required_provider_capability not in (
-                    provider_capabilities.get(instance.provider_id) or set()
-                ):
-                    continue
-
-                tier_rank = next(
-                    (rank for rank, tier in enumerate(ordered_tiers) if tier in tags),
-                    None,
-                )
-                if tier_rank is None:
-                    continue
-
-                scored.append((tier_rank, -instance.weight, instance.instance_id))
-
-            if exact_model_id:
-                exact_scored = [
-                    item for item in scored if instances_by_id[item[2]].model_id == exact_model_id
-                ]
-                if exact_scored:
-                    exact_scored.sort()
-                    return [instance_id for _, _, instance_id in exact_scored]
-
-            scored.sort()
-            return [instance_id for _, _, instance_id in scored]
-
+        instances_by_id = {instance.instance_id: instance for instance in instances}
         profile_specs: dict[str, tuple[str, list[str]]] = {
             TEXT_AI_PROFILE_ID: ("text", []),
             FREE_GPT55_TEXT_PROFILE_ID: ("text", ["free-gpt55"]),
             "text.economy": ("text", ["economy", "balanced"]),
             "text.balanced": ("text", ["balanced", "economy", "quality"]),
             "text.quality": ("text", ["quality", "balanced"]),
-            VISION_AI_PROFILE_ID: ("vision", ["default", "quality"]),
             "vision.default": ("vision", ["default", "quality"]),
             AUDIO_NARRATION_PROFILE_ID: (
                 "audio_generation",
@@ -622,115 +584,77 @@ class CatalogService:
         profile_specs.update(
             {
                 spec.profile_id: (spec.execution_kind, list(spec.ordered_tiers))
-                for spec in WP_AI_CONNECTOR_PROFILE_SPECS
+                for spec in WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.values()
             }
         )
 
         for profile_id, (execution_kind, ordered_tiers) in profile_specs.items():
-            wp_ai_spec = next(
-                (spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS if spec.profile_id == profile_id),
-                None,
+            spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
+            if spec is not None:
+                binding = repository.get_routing_binding(profile_id)
+                if binding and str(binding.revision or "").startswith("runtime-profiles-admin-"):
+                    # An explicitly empty Admin chain is also a decision.
+                    continue
+
+            managed = spec.managed_policy_fields() if spec else {}
+            repository.upsert_routing_profile(
+                profile_id=profile_id,
+                execution_kind=execution_kind,
+                default_policy_json={
+                    "allow_fallback": spec.allow_fallback if spec else True,
+                    "max_retries": spec.max_retries if spec else 0,
+                    "timeout_ms": spec.timeout_ms if spec else 30000,
+                    **managed,
+                    **({"tasks": list(spec.tasks)} if spec else {}),
+                },
             )
-            candidate_instance_ids = select_candidates(
-                execution_kind,
-                ordered_tiers,
-                include_vision_models=profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-                eligible_instance_ids=hosted_instance_ids if wp_ai_spec is not None else None,
-                exact_model_id=(
-                    GROK_IMAGINE_IMAGE_MODEL_ID
-                    if profile_id
-                    in {
-                        GROK_IMAGINE_IMAGE_PROFILE_ID,
-                        WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-                    }
-                    else AUDIO_NARRATION_MODEL_ID
-                    if profile_id
-                    in {
-                        AUDIO_NARRATION_PROFILE_ID,
-                        WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-                    }
-                    else AUDIO_NARRATION_QUALITY_MODEL_ID
-                    if profile_id == AUDIO_NARRATION_QUALITY_PROFILE_ID
-                    else None
-                ),
-                required_provider_capability=(
-                    WP_AI_EXECUTION_CAPABILITY_BY_KIND.get(execution_kind)
-                    if wp_ai_spec is not None and provider_capabilities
-                    else None
-                ),
+            # Consumers own technical policies only, never an independent candidate list.
+            if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+                continue
+
+            required_capability = (
+                WP_AI_EXECUTION_CAPABILITY_BY_KIND.get(execution_kind)
+                if spec and provider_capabilities else None
             )
-            if wp_ai_spec is not None:
-                # An image-generation route cannot satisfy the edit contract:
-                # it has no multipart reference-image field. Keep the hosted
-                # edit profile visibly unconfigured until an operator supplies
-                # a catalog instance explicitly marked endpoint_variant=image_edits.
-                candidate_instance_ids = [
-                    instance_id
-                    for instance_id in candidate_instance_ids
-                    if wordpress_ai_profile_supports_endpoint(
-                        profile_id,
-                        next(
-                            (
-                                instance.endpoint_variant
-                                for instance in instances
-                                if instance.instance_id == instance_id
-                            ),
-                            "",
-                        ),
-                    )
+            include_vision = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            scored: list[tuple[int, int, str]] = []
+            for instance in instances:
+                if spec and instance.instance_id not in hosted_instance_ids:
+                    continue
+                tags = set(instance.capability_tags)
+                if execution_kind not in tags and not (include_vision and "vision" in tags):
+                    continue
+                if required_capability and required_capability not in provider_capabilities.get(
+                    instance.provider_id, set(),
+                ):
+                    continue
+                tier_rank = next(
+                    (rank for rank, tier in enumerate(ordered_tiers) if tier in tags), None,
+                )
+                if tier_rank is not None:
+                    scored.append((tier_rank, -instance.weight, instance.instance_id))
+
+            candidates = [instance_id for _, _, instance_id in sorted(scored)]
+            preferred_model = _PREFERRED_MODEL_BY_PROFILE.get(profile_id)
+            if preferred_model:
+                exact = [
+                    key for key in candidates if instances_by_id[key].model_id == preferred_model
                 ]
-            if wp_ai_spec is not None:
-                candidate_instance_ids = candidate_instance_ids[:2]
-            default_policy_json: dict[str, object] = {
-                "allow_fallback": True,
-                "max_retries": 0,
-                "timeout_ms": 30000,
-            }
-            if wp_ai_spec is not None:
-                default_policy_json = {
-                    "allow_fallback": wp_ai_spec.allow_fallback,
-                    "max_retries": wp_ai_spec.max_retries,
-                    "timeout_ms": wp_ai_spec.timeout_ms,
-                    "managed_surface": "hosted_runtime_profiles",
-                    "platform_kind": "wordpress",
-                    "connector_id": "wordpress_ai_connector",
-                    "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
-                    "task_group": wp_ai_spec.group_id,
-                    "tasks": list(wp_ai_spec.tasks),
-                }
-            existing_binding = repository.get_routing_binding(profile_id)
-            preserve_hosted_admin_state = bool(
-                wp_ai_spec is not None
-                and existing_binding is not None
-                and str(existing_binding.revision or "").startswith("runtime-profiles-admin-")
+                candidates = exact or candidates
+            if spec:
+                # Keep exact-model preference before endpoint filtering, and cap only
+                # afterwards. An edit-only match must not promote another generator.
+                candidates = [
+                    key for key in candidates
+                    if wordpress_ai_profile_supports_endpoint(
+                        profile_id, instances_by_id[key].endpoint_variant,
+                    )
+                ][:2]
+            repository.upsert_routing_binding(
+                profile_id=profile_id,
+                candidate_instance_ids=candidates,
+                selection_policy_json={
+                    "strategy": "ordered", "ordered_tiers": ordered_tiers, **managed,
+                },
+                revision=revision,
             )
-            if not preserve_hosted_admin_state:
-                repository.upsert_routing_profile(
-                    profile_id=profile_id,
-                    execution_kind=execution_kind,
-                    default_policy_json=default_policy_json,
-                )
-            if (
-                not preserve_hosted_admin_state
-                and profile_id not in TEXT_MODEL_CONSUMER_PROFILE_IDS
-            ):
-                repository.upsert_routing_binding(
-                    profile_id=profile_id,
-                    candidate_instance_ids=candidate_instance_ids,
-                    selection_policy_json={
-                        "strategy": "ordered",
-                        "ordered_tiers": ordered_tiers,
-                        **(
-                            {
-                                "managed_surface": "hosted_runtime_profiles",
-                                "platform_kind": "wordpress",
-                                "connector_id": "wordpress_ai_connector",
-                                "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
-                                "task_group": wp_ai_spec.group_id,
-                            }
-                            if wp_ai_spec is not None
-                            else {}
-                        ),
-                    },
-                    revision=revision,
-                )

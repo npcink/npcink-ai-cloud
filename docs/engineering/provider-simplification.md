@@ -71,3 +71,10 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 **仍待决定：不要把质量档当成协议。** 本地用模拟 `openai_compatible` 连接、默认区域、仅含 ID 的目录与另一次只返回其他型号的非空目录对照。在 [连接测试与目录补全](../../app/domain/provider_connections/service.py) `_merge_configured_catalog_candidates` 路径，已选但漏列的非图片模型不复用适配器生成的候选。无历史预览时，`deepseek-v4-flash`、`qwen4-max` 从 `balanced / chat_completions` 变为 `text / responses`，实例 ID 可不变；`example-pro` 本来就会因名字进入 `quality / responses`。这只说明代码会生成不同候选，不证明厂家支持、已发请求或生产受影响。补位标记为 `unknown`，不能当作当前验证通过。
 
 下一步优先核对存量端点、配置和精确路由证据，再决定少数型号是否在现有覆盖项中显式指定文本协议。现有正规化**不接受** `chat_completions` 或 `responses` 作为覆盖值；不能只填字段就声称生效。缺目录时优先保留可追溯的同一路由，否则建议只展示、待复核，不能重新猜协议、补造验证或遇错换协议。未获切换确认前不改现有推断、绑定或验证条件，遵守 [ADR-054](../decisions/054-responses-output-boundary-and-no-silent-downgrade.md)。
+
+### 7. 先确认谁拥有候选，再排序；托管策略只组装一次
+
+- [目录刷新](../../app/domain/catalog/service.py)原来为全部 17 个 profile 排序，最后才丢弃消费者和已有人工配置的结果。现在优先跳过带 `runtime-profiles-admin-` 回执的托管配置（包括主动留空）；`text.ai`、`vision.ai`、编辑、分类只更新各自技术策略，不再计算四条不会保存的候选链。它们使用 `wp-ai.short-text` 的候选，任务、超时、预算及证据约束仍各自生效。没有把其它旧推荐档位改成受托管的链。
+- 复用已有 spec 索引和一次实例索引，去掉被覆盖的视觉定义、逐候选扫描和嵌套型号选择。`_PREFERRED_MODEL_BY_PROFILE` 仅整理既有图像及音频偏好，不是增加文本型号的入口。托管候选继续先筛可见性、健康及供应商能力，按档位、权重、ID 排序；有精确匹配先限型号，再筛端点，最后取两个。改顺序可能把编辑端点当生成端点或意外换型号，禁止用提前截断替代。
+- [routing_profiles.py](../../app/domain/wordpress_ai_connector/routing_profiles.py) 从同一组定义派生 ID，复用相同文本档位；分类的不同元数据保留。`managed_policy_fields()` 是目录初始化与 [Admin 保存](../../app/api/routes/service.py) 写入配置、绑定的公共字段；保存专属的意图与备注仍只在保存时加入。请求模型先去空白且保序，校验和落库直接用同一列表，重复项仍报错。技术策略只接受空候选回执，不另建链。新独立候选链须先证明真实执行需求、迁移与回退方案。
+- 本地 SQLite 两轮刷新（初始、人工清空后）各 17 个 profile 的执行类型、默认策略、候选和选择策略改前改后一致。新图像端点顺序、保存空白测试在改前改后均通过；目录、路由、Connector、接入、供应商和契约等 8 个文件 364 项通过，追加重复 ID 断言后单测复跑通过。变更文件 Ruff、3 个应用文件 mypy 通过。

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID
+from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 
 WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
 WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
@@ -36,17 +37,6 @@ def wordpress_ai_profile_supports_endpoint(profile_id: str, endpoint_variant: st
     return True
 
 
-WP_AI_CONNECTOR_PROFILE_IDS = (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
-    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
-    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-)
-
-
 @dataclass(frozen=True, slots=True)
 class WordPressAIConnectorProfileSpec:
     profile_id: str
@@ -62,6 +52,18 @@ class WordPressAIConnectorProfileSpec:
     max_retries: int
     description: str
 
+    def managed_policy_fields(self) -> dict[str, object]:
+        """Shared by the profile and binding, for both bootstrap and Admin saves."""
+        return {
+            "managed_surface": "hosted_runtime_profiles",
+            "platform_kind": "wordpress",
+            "connector_id": "wordpress_ai_connector",
+            "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+            "task_group": self.group_id,
+        }
+
+
+_TEXT_TIERS = ("free-gpt55", "hosted-free", "balanced", "economy", "quality")
 
 WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
     WordPressAIConnectorProfileSpec(
@@ -71,7 +73,7 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Short text",
         execution_kind="text",
         tasks=("text_generation",),
-        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy", "quality"),
+        ordered_tiers=_TEXT_TIERS,
         timeout_ms=45_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -85,7 +87,7 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Editorial text",
         execution_kind="text",
         tasks=(),
-        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy", "quality"),
+        ordered_tiers=_TEXT_TIERS,
         timeout_ms=60_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -185,6 +187,8 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
 WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID = {
     spec.profile_id: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS
 }
+
+WP_AI_CONNECTOR_PROFILE_IDS = tuple(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
 
 WP_AI_CONNECTOR_PROFILE_SPECS_BY_TASK = {
     task: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS for task in spec.tasks

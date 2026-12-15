@@ -3052,7 +3052,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         if profile["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID:
             profile.update(
                 {
-                    "candidate_instance_ids": ["openai-wp-ai-connector-test"],
+                    "candidate_instance_ids": [" ", " openai-wp-ai-connector-test ", ""],
                     "timeout_ms": 12000,
                     "allow_fallback": True,
                     "max_retries": 1,
@@ -3430,6 +3430,9 @@ def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_
         probe(instance_id, f"text-model-probe-{index}")
 
     assert patch("retired-mode", source, ids, share_text_candidates=False).status_code == 422
+    duplicate = patch("duplicate-slots", source, [primary, f" {primary} "])
+    assert duplicate.status_code == 400
+    assert "duplicate candidate instances" in duplicate.json()["message"]
     saved = patch("text-model-chain-save", source, ids)
     assert saved.status_code == 200, saved.text
     assert not provider.requests

@@ -450,6 +450,44 @@ def test_grok_image_quality_profile_filters_to_exact_image_model(
     dispose_engine(database_url)
 
 
+def test_hosted_image_prefers_exact_model_before_endpoint_filter(tmp_path: Path) -> None:
+    db = _sqlite_url(tmp_path)
+    init_schema(db)
+    exact = CatalogModelSeed(
+        model_id=GROK_IMAGINE_IMAGE_MODEL_ID, family="image", feature="image_generation",
+        status="available", instances=[
+            CatalogInstanceSeed(
+                f"edit-{n}", "image_edits", "global", ["image_generation", "quality"],
+            )
+            for n in range(2)
+        ],
+    )
+    other = CatalogModelSeed(
+        model_id="other", family="image", feature="image_generation", status="available",
+        instances=[CatalogInstanceSeed(
+            "other-gen", "image_generations", "global", ["image_generation", "quality"],
+        )],
+    )
+    snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [exact, other])
+    service = CatalogService(db, providers={"openai": SequenceCatalogProvider([snapshot])})
+
+    def check_bindings(expected: list[str]) -> None:
+        service.refresh_catalog()
+        with get_session(db) as session:
+            generation = session.get(RoutingBinding, "wp-ai.image-generation")
+            editing = session.get(RoutingBinding, "wp-ai.image-editing")
+            assert generation is not None and generation.candidate_instance_ids == expected
+            assert editing is not None and editing.candidate_instance_ids == ["edit-0", "edit-1"]
+
+    check_bindings([])
+    # A compatible route below two higher-ranked edits must still be selected.
+    exact.instances.append(CatalogInstanceSeed(
+        "exact-gen", "image_generations", "global", ["image_generation", "quality"], weight=50,
+    ))
+    check_bindings(["exact-gen"])
+    dispose_engine(db)
+
+
 def test_audio_narration_profile_filters_to_minimax_audio_model(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)

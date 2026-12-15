@@ -8,7 +8,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import literal, select
 from starlette.concurrency import run_in_threadpool
 
@@ -891,6 +891,12 @@ class HostedRuntimeProfilePayload(BaseModel):
     allow_fallback: bool = True
     max_retries: int = Field(default=0, ge=0, le=1)
     note: str = Field(default="", max_length=512)
+
+    @field_validator("candidate_instance_ids")
+    @classmethod
+    def normalize_candidates(cls, values: list[str]) -> list[str]:
+        # Keep duplicates for the explicit validation error; order defines the slots.
+        return [value.strip() for value in values if value.strip()]
 
 
 class HostedRuntimeProfileSettingsPayload(BaseModel):
@@ -1831,25 +1837,15 @@ def _validate_hosted_runtime_profile_payload(
             if profile_id in seen_profile_ids:
                 return [], f"duplicate hosted runtime profile: {profile_id}"
             seen_profile_ids.add(profile_id)
-            candidate_instance_ids = [
-                str(instance_id or "").strip()
-                for instance_id in profile_payload.candidate_instance_ids
-                if str(instance_id or "").strip()
-            ]
+            candidate_instance_ids = profile_payload.candidate_instance_ids
             if len(candidate_instance_ids) != len(set(candidate_instance_ids)):
                 return [], f"profile {profile_id} includes duplicate candidate instances"
             if len(candidate_instance_ids) > 2:
                 return [], f"profile {profile_id} supports at most two candidate instances"
-            if (
-                profile_payload.timeout_ms
-                > WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id].max_timeout_ms
-            ):
-                return [], (
-                    f"profile {profile_id} timeout_ms exceeds max "
-                    f"{WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id].max_timeout_ms}"
-                )
-
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
+            if profile_payload.timeout_ms > spec.max_timeout_ms:
+                return [], f"profile {profile_id} timeout_ms exceeds max {spec.max_timeout_ms}"
+
             is_text_source = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
             if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
                 # A technical policy update can omit candidates; consumers never own slots.
@@ -6691,11 +6687,11 @@ async def update_admin_hosted_runtime_profiles(
         for profile_payload in profiles:
             profile_id = profile_payload.profile_id.strip()
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
-            candidate_instance_ids = [
-                str(instance_id or "").strip()
-                for instance_id in profile_payload.candidate_instance_ids
-                if str(instance_id or "").strip()
-            ]
+            managed = {
+                **spec.managed_policy_fields(),
+                "routing_intent": spec.routing_intent,
+                "operator_note": profile_payload.note.strip(),
+            }
             repository.upsert_routing_profile(
                 profile_id=profile_id,
                 execution_kind=spec.execution_kind,
@@ -6703,32 +6699,15 @@ async def update_admin_hosted_runtime_profiles(
                     "allow_fallback": profile_payload.allow_fallback,
                     "max_retries": profile_payload.max_retries,
                     "timeout_ms": profile_payload.timeout_ms,
-                    "managed_surface": "hosted_runtime_profiles",
-                    "platform_kind": payload.platform_kind,
-                    "connector_id": payload.connector_id,
-                    "operation_contract_version": payload.operation_contract_version,
-                    "task_group": spec.group_id,
-                    "routing_intent": spec.routing_intent,
+                    **managed,
                     "tasks": list(spec.tasks),
-                    "operator_note": profile_payload.note.strip(),
                 },
             )
-            # Technical policy saves keep an empty binding receipt, never another chain.
-            if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
-                candidate_instance_ids = []
+            # Validation requires an empty receipt for technical-policy consumers.
             repository.upsert_routing_binding(
                 profile_id=profile_id,
-                candidate_instance_ids=candidate_instance_ids,
-                selection_policy_json={
-                    "strategy": "ordered",
-                    "managed_surface": "hosted_runtime_profiles",
-                    "platform_kind": payload.platform_kind,
-                    "connector_id": payload.connector_id,
-                    "operation_contract_version": payload.operation_contract_version,
-                    "task_group": spec.group_id,
-                    "routing_intent": spec.routing_intent,
-                    "operator_note": profile_payload.note.strip(),
-                },
+                candidate_instance_ids=profile_payload.candidate_instance_ids,
+                selection_policy_json={"strategy": "ordered", **managed},
                 revision=revision,
             )
         session.commit()
