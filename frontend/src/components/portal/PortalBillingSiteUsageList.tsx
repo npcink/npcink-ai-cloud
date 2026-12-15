@@ -3,28 +3,13 @@
 import type { Site } from '@/lib/portal-client';
 import {
   getPortalSiteDisplayName,
+  siteConnectionLabel,
   getPortalSiteUrlDisplay,
   getVisiblePortalSites,
 } from '@/lib/portal-site-display';
 import { PortalStatusBadge, PortalStatusInline } from '@/components/portal/PortalStatusBadge';
 
 type TranslateFn = (key: string, params?: Record<string, string>, fallback?: string) => string;
-
-function siteConnectionLabel(site: Site, t: TranslateFn): string {
-  if (site.status === 'active') {
-    return t('portal.sites.table_ready', {}, 'Connected');
-  }
-  if (site.status === 'inactive') {
-    return t('portal.site_status_inactive', {}, 'Inactive');
-  }
-  if (site.status === 'provisioning') {
-    return t('portal.site_status_provisioning', {}, 'Provisioning');
-  }
-  if (site.status === 'suspended') {
-    return t('portal.site_status_suspended', {}, 'Suspended');
-  }
-  return t('portal.site_status_unknown', {}, 'Unknown');
-}
 
 export type PortalBillingSiteUsageListProps = {
   sites: readonly Site[] | null | undefined;

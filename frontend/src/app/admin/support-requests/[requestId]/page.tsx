@@ -1,5 +1,5 @@
 'use client';
-import { supportCustomerLabel, supportSiteLabel } from '@/features/admin/support-requests/display';
+import { statusTone, supportCustomerLabel, supportSiteLabel } from '@/features/admin/support-requests/display';
 
 import Link from 'next/link';
 import { useParams, useSearchParams } from 'next/navigation';
@@ -19,6 +19,7 @@ import { readSupportDownload, type SupportAttachment } from '@/features/admin/su
 import { useSupportDraftNavigation } from '@/features/admin/support-requests/use-support-draft-navigation';
 import { hasSupportMessage } from '@/features/admin/support-requests/support-text';
 import { resolveUiErrorMessage } from '@/lib/errors';
+import { downloadAttachmentFile } from '@/lib/support-download';
 import { formatDate } from '@/lib/utils';
 import {
   ADMIN_QUEUE_PATHNAMES,
@@ -26,28 +27,6 @@ import {
 } from '@/lib/admin-return-context';
 
 const NEXT_STATUSES = ['open', 'in_progress', 'resolved', 'closed'];
-
-function statusTone(status: string): string {
-  if (status === 'open') return 'warning';
-  if (status === 'resolved') return 'success';
-  if (status === 'closed') return 'inactive';
-  return 'read_only';
-}
-
-function downloadAttachmentFile(attachment: SupportAttachment): void {
-  if (!attachment.content_base64) return;
-  const binary = atob(attachment.content_base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  const url = URL.createObjectURL(new Blob([bytes], { type: attachment.content_type || 'application/octet-stream' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = attachment.filename || 'support-attachment';
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
 
 function authorLabel(authorKind: string, visibility: string, t: ReturnType<typeof useLocale>['t']): string {
   if (visibility === 'internal') return t('admin.support_message_internal_note', {}, 'Internal note');

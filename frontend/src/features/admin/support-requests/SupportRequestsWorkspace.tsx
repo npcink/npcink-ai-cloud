@@ -11,7 +11,7 @@ import { AdminQueueKeyboardHint } from '@/components/admin/AdminQueueKeyboardHin
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { SupportRequestEditor } from './SupportRequestEditor';
 import { BackofficeFilterPill } from '@/components/backoffice/BackofficeFilterPill';
-import { supportCustomerLabel, supportSiteLabel } from './display';
+import { statusTone, supportCustomerLabel, supportSiteLabel } from './display';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import {
@@ -51,15 +51,7 @@ import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import type {
   SupportRequest,
   SupportRequestAttention,
-  SupportRequestStatus,
 } from './types';
-
-function statusTone(status: SupportRequestStatus): string {
-  if (status === 'open') return 'warning';
-  if (status === 'resolved') return 'success';
-  if (status === 'closed') return 'inactive';
-  return 'read_only';
-}
 
 export function SupportRequestsWorkspace() {
   const { t } = useLocale();

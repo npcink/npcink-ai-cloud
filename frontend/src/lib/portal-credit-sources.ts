@@ -25,7 +25,7 @@ export function isPortalAcquisitionLedgerEntry(entry: PortalCreditLedgerEntry): 
   return delta > 0;
 }
 
-function parseUsageDate(value: string): Date | null {
+export function parseUsageDate(value: string): Date | null {
   const normalizedValue = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
     ? value
     : `${value.replace(' ', 'T')}Z`;

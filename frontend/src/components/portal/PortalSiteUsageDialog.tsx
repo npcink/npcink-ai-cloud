@@ -25,6 +25,7 @@ import { PORTAL_USAGE_CREDIT_EVENT_FILTER_FEATURES } from '@/lib/portal-usage-cr
 import { formatPortalErrorMessage } from '@/lib/portal-error';
 import type { Locale } from '@/lib/i18n';
 import { formatNumber } from '@/lib/utils';
+import { formatPortalCreditEventTime, parseUsageDate } from '@/lib/portal-credit-sources';
 import { buildPortalDayTrend } from '@/lib/portal-day-usage';
 import { joinSummaryParts } from '@/lib/portal-summary-text';
 import {
@@ -101,33 +102,6 @@ function creditEventRangeParams(range: PortalCreditTrendWindow) {
   const endAt = new Date();
   const startAt = new Date(endAt.getTime() - 60 * 60 * 1000);
   return { window: '24h' as const, startAt: startAt.toISOString(), endAt: endAt.toISOString() };
-}
-
-function parseUsageDate(value: string): Date | null {
-  const normalizedValue = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)
-    ? value
-    : `${value.replace(' ', 'T')}Z`;
-  const date = new Date(normalizedValue);
-  return Number.isNaN(date.getTime()) ? null : date;
-}
-
-function formatCreditEventTime(value: string, locale: Locale): string {
-  const date = parseUsageDate(value);
-  if (!date) return '-';
-  const now = new Date();
-  const sameDay = date.toDateString() === now.toDateString();
-  const time = new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
-  if (sameDay) return locale === 'en' ? `Today ${time}` : `今天 ${time}`;
-  return new Intl.DateTimeFormat(locale === 'en' ? 'en-US' : 'zh-CN', {
-    ...(date.getFullYear() !== now.getFullYear() ? { year: 'numeric' as const } : {}),
-    month: locale === 'en' ? 'short' : 'numeric',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
 }
 
 function formatUsagePeriodEnd(value: string, locale: Locale): string {
@@ -604,7 +578,7 @@ export function PortalSiteUsageDialog({
                                   data-portal-usage="records-row"
                                 >
                                   <th scope="row" className={`whitespace-nowrap py-3 font-normal ${nested ? 'pl-6 pr-2' : 'px-2'} text-slate-600 dark:text-slate-300`}>
-                                    {timeMode === 'time' ? formatClockTime(entry.created_at, locale) : formatCreditEventTime(entry.created_at, locale)}
+                                    {timeMode === 'time' ? formatClockTime(entry.created_at, locale) : formatPortalCreditEventTime(entry.created_at, locale)}
                                   </th>
                                   <td className="break-words px-2 py-3 text-slate-900 dark:text-slate-100">{eventFeatureText(entry, 'title')}</td>
                                   <td className="whitespace-nowrap px-2 py-3 text-right font-semibold tabular-nums">
