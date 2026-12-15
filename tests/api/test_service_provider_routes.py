@@ -879,6 +879,10 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         row.config_json = {
             **row.config_json,
             "model_ids": ["gpt-5.4-mini", "gpt-5.5", "gpt-5.6-sol"],
+            "model_metadata_overrides": {"gpt-5.4-mini": {
+                "endpoint_variant": "chat_completions", "source": "admin", "revision": "1",
+                "price_input": 1.25, "price_output": 2.5,
+            }},
         }
         session.commit()
 
@@ -901,7 +905,14 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         for item in runtime_response.json()["data"]["available_instances"]["text"]
         if item["provider_id"] == "openai"
     }
-    assert set(candidates) == {"gpt-5.4-mini", "gpt-5.5", "gpt-5.6-sol"}
+    assert set(candidates) == {"gpt-5.4-mini", "gpt-5.5"}
+    assert candidates["gpt-5.4-mini"]["endpoint_variant"] == "chat_completions"
+    assert candidates["gpt-5.4-mini"]["price_input"] == 1.25
+    assert candidates["gpt-5.4-mini"]["capability_evidence"] == {}
+    assert any(
+        item["model_id"] == "gpt-5.6-sol" and item["reason"] == "not_in_runtime_catalog"
+        for item in runtime_response.json()["data"]["unavailable_models"]
+    )
     assert candidates["gpt-5.5"]["upstream_status"] == "current"
     assert candidates["gpt-5.4-mini"]["upstream_status"] == ("missing_from_latest_catalog")
     assert candidates["gpt-5.4-mini"]["catalog_source"] == "configured_selection"

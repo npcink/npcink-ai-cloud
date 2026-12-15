@@ -1973,10 +1973,16 @@ class OpenAIProviderAdapter:
             ],
         )
 
-    def build_configured_catalog_candidate(self, model_id: str) -> CatalogModelSeed | None:
+    def build_configured_catalog_candidate(
+        self, model_id: str, *, preview: dict[str, Any] | None = None,
+    ) -> CatalogModelSeed | None:
         """Reuse declarations for enabled models missing from a partial list."""
-        upstream_id = self._resolve_runtime_model_id(model_id)
-        seed = self._build_catalog_model_seed({"id": upstream_id})
+        payload: dict[str, Any] = {"id": self._resolve_runtime_model_id(model_id)}
+        if preview and preview.get("feature") in ("text", "vision", "embedding"):
+            payload["feature"] = preview["feature"]
+            payload["context_window"] = preview.get("context_window")
+            payload["deprecated"] = bool(preview.get("is_deprecated"))
+        seed = self._build_catalog_model_seed(payload)
         if seed is None:
             return None
         seed.raw_json = {
@@ -1985,6 +1991,11 @@ class OpenAIProviderAdapter:
             "upstream_status": "missing_from_latest_catalog",
         }
         for instance in seed.instances:
+            if seed.feature in {"text", "vision"}:
+                # A missing entry must not win a fresh automatic tier selection.
+                seed.fallback_candidate = False
+                instance.capability_tags = [seed.feature]
+                instance.weight = 50
             instance.health_status = "unknown"
             instance.is_default = False
             instance.capability_tags = [

@@ -9,7 +9,14 @@ from sqlalchemy import select
 
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import get_session
-from app.core.models import ProviderCallRecord, ProviderConnection, RoutingBinding, Site
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    ProviderCallRecord,
+    ProviderConnection,
+    RoutingBinding,
+    Site,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
@@ -238,3 +245,26 @@ def test_invalid_endpoint_rejected_before_fetch(
     assert response.status_code == 400
     assert response.json()["error_code"] == "provider_connection.endpoint_variant_invalid"
     assert not upstream[1]
+
+
+def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "new", supplier()).is_success
+    assert mutate(client, "POST", "/first-gateway/test", "full").is_success
+    for n, models in enumerate((["alpha"], ["alpha"], ["alpha", "zeta"])):
+        upstream[0]["fixture-key-a"] = models
+        assert mutate(client, "POST", "/first-gateway/test", f"sync-{n}").is_success
+        with get_session(db) as session:
+            model = session.get(CatalogModel, "fixture-gateway/zeta")
+            assert model is not None and model.status == "available"
+            instance = session.get(CatalogInstance, "fixture-gateway-global-fixture-gateway-zeta")
+            assert instance is not None and instance.endpoint_variant == "chat_completions"
+            if "zeta" not in models:
+                assert instance.health_status == "unknown" and not instance.is_default
+                assert not model.fallback_candidate
+                assert "balanced" not in instance.capability_tags
+                assert model.raw_json["text_endpoint_source"] == "stored"
+            else:
+                assert instance.is_default and "balanced" in instance.capability_tags

@@ -1933,8 +1933,13 @@ def _merge_configured_catalog_candidates(
             {},
         )
         if isinstance(adapter, OpenAIProviderAdapter):
-            candidate = adapter.build_configured_catalog_candidate(selected_model_id)
-            if candidate is not None and candidate.feature == "image_generation":
+            candidate = adapter.build_configured_catalog_candidate(
+                selected_model_id, preview=preview_model,
+            )
+            if candidate is not None and (
+                candidate.feature == "image_generation"
+                or (adapter.adapter_type == "openai" and candidate.feature in {"text", "vision"})
+            ):
                 configured_candidates.append(candidate)
                 continue
         feature = _configured_candidate_feature(selected_model_id, preview_model)

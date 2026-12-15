@@ -296,14 +296,54 @@ class CatalogRepository:
     def get_runtime_routing_binding(self, profile_id: str) -> RoutingBinding | None:
         return self.get_routing_binding(runtime_candidate_source_profile_id(profile_id))
 
+    def _resolve_text_endpoints(
+        self, snapshot: ProviderCatalogSnapshot, existing: dict[str, CatalogInstance],
+        prior_models: dict[str, CatalogModel],
+    ) -> None:
+        """Apply operator > saved route > new default, never guess for a missing model."""
+        routes: dict[str, list[CatalogInstance]] = {}
+        for instance in existing.values():
+            routes.setdefault(instance.model_id, []).append(instance)
+        for model in snapshot.models:
+            metadata = model.raw_json or {}
+            source = metadata.get("text_endpoint_source")
+            if not source or len(model.instances) != 1:
+                continue
+            candidate = model.instances[0]
+            previous = None
+            missing = metadata.get("upstream_status") == "missing_from_latest_catalog"
+            prior = prior_models.get(model.model_id)
+            if prior is not None:
+                previous = existing.get(candidate.instance_id)
+                old = prior.raw_json or {}
+                if missing:
+                    model.is_deprecated |= prior.is_deprecated
+                    model.status = prior.status
+                    if len(routes[model.model_id]) == 1:
+                        previous = routes[model.model_id][0]
+                        candidate.instance_id = previous.instance_id
+                        candidate.region = previous.region
+                # Legacy partial entries hardcoded Responses, not an observed protocol.
+                if old.get("catalog_source") == "configured_selection" and not old.get(
+                    "text_endpoint_source"
+                ):
+                    previous = None
+            if source == "operator":
+                continue
+            if (
+                previous is not None and previous.model_id == model.model_id
+                and previous.endpoint_variant in {"chat_completions", "responses"}
+            ):
+                candidate.endpoint_variant = previous.endpoint_variant
+                metadata["text_endpoint_source"] = "stored"
+            elif missing:
+                # Keep the saved choice visible, without inventing a callable endpoint.
+                metadata["text_endpoint_source"] = "unconfirmed"
+                model.status = "unavailable"
+                model.instances = []
+
     def upsert_provider_snapshot(self, snapshot: ProviderCatalogSnapshot, revision: str) -> None:
         incoming_model_ids = [model_seed.model_id for model_seed in snapshot.models]
-        incoming_instance_ids = [
-            instance_seed.instance_id
-            for model_seed in snapshot.models
-            for instance_seed in model_seed.instances
-        ]
-
         self.session.merge(
             CatalogProvider(
                 provider_id=snapshot.provider_id,
@@ -316,22 +356,20 @@ class CatalogRepository:
         )
         self.session.flush()
 
-        saved = select(CatalogInstance).where(CatalogInstance.provider_id == snapshot.provider_id)
-        existing = {item.instance_id: item for item in self.session.scalars(saved)}
-        # A new default must never silently migrate a saved Chat/Responses route.
-        for model in snapshot.models:
-            metadata = model.raw_json or {}
-            if metadata.get("text_endpoint_source") != "default":
-                continue
-            for candidate in model.instances:
-                previous = existing.get(candidate.instance_id)
-                if (
-                    previous is not None and previous.model_id == model.model_id
-                    and previous.endpoint_variant in {"chat_completions", "responses"}
-                ):
-                    candidate.endpoint_variant = previous.endpoint_variant
-                    metadata["text_endpoint_source"] = "stored"
-        for stale_id in existing.keys() - set(incoming_instance_ids):
+        saved = select(CatalogInstance, CatalogModel).join(CatalogModel).where(
+            CatalogInstance.provider_id == snapshot.provider_id,
+        )
+        existing: dict[str, CatalogInstance] = {}
+        prior_models: dict[str, CatalogModel] = {}
+        for instance, prior in self.session.execute(saved):
+            existing[instance.instance_id] = instance
+            if prior.provider_id == snapshot.provider_id:
+                prior_models[prior.model_id] = prior
+        self._resolve_text_endpoints(snapshot, existing, prior_models)
+        incoming_instance_ids = {
+            item.instance_id for model in snapshot.models for item in model.instances
+        }
+        for stale_id in existing.keys() - incoming_instance_ids:
             self.session.delete(existing[stale_id])
 
         stale_models_statement = select(CatalogModel).where(
