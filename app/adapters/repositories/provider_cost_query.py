@@ -8,7 +8,7 @@ from app.domain.commercial.currency import ACCOUNTING_CURRENCY, CNY_AMOUNT_MAX
 from app.domain.commercial.provider_cost import CNY_COST_METER, CNY_TICKS_PER_YUAN
 
 
-def _call_meter_scope(meter_key: str) -> tuple[ColumnElement[bool], ...]:
+def call_meter_ownership() -> tuple[ColumnElement[bool], ...]:
     call_site_id = (
         select(RunRecord.site_id)
         .where(RunRecord.run_id == ProviderCallRecord.run_id)
@@ -19,7 +19,6 @@ def _call_meter_scope(meter_key: str) -> tuple[ColumnElement[bool], ...]:
         UsageMeterEvent.provider_call_id == ProviderCallRecord.id,
         UsageMeterEvent.site_id == call_site_id,
         or_(UsageMeterEvent.run_id.is_(None), UsageMeterEvent.run_id == ProviderCallRecord.run_id),
-        UsageMeterEvent.meter_key == meter_key,
     )
 
 
@@ -36,7 +35,8 @@ def with_provider_cost_cny(statement: Select) -> tuple[Select, ColumnElement[int
     first_meter_id = (
         select(UsageMeterEvent.id)
         .where(
-            *_call_meter_scope(CNY_COST_METER),
+            *call_meter_ownership(),
+            UsageMeterEvent.meter_key == CNY_COST_METER,
             or_(
                 UsageMeterEvent.currency.is_(None), UsageMeterEvent.currency == ACCOUNTING_CURRENCY,
             ),
@@ -64,7 +64,7 @@ def legacy_call_cost_estimate_mode() -> ColumnElement[str]:
     # Only for the old USD display. Never used to supply a CNY amount or status.
     return (
         select(UsageMeterEvent.payload_json["cost_estimate_mode"].as_string())
-        .where(*_call_meter_scope("provider_calls"))
+        .where(*call_meter_ownership(), UsageMeterEvent.meter_key == "provider_calls")
         .order_by(UsageMeterEvent.id)
         .limit(1)
         .correlate(ProviderCallRecord)

@@ -1,7 +1,10 @@
 from datetime import UTC, datetime
 
+from app.core.db import get_session
+from app.core.models import RunRecord
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_auth_headers, build_internal_headers, seed_site_auth
+from tests.domain.test_native_call_metering import RUN_ID
 from tests.domain.test_provider_cny_reads import seed_read_costs
 
 
@@ -78,3 +81,34 @@ def test_provider_resource_and_economics_routes_expose_cny_without_relabeling_us
     empty = client.get(economics_path, params={"month": "2001-01"}, headers=headers)
     assert empty.status_code == 200
     assert empty.json()["data"]["provider_cost_cny"]["status"] == "no_samples"
+
+
+def test_runtime_cost_stays_in_existing_run_and_internal_read_scopes(tmp_path):
+    url, client = _build_client(tmp_path)
+    now = datetime.now(UTC)
+    seed_read_costs(url, now)
+    seed_site_auth(url, site_id="site_alpha", scopes=["runtime:read"], key_id="key-owner")
+    seed_site_auth(url, site_id="site_other", scopes=["runtime:read"], key_id="key-other")
+    with get_session(url) as session:
+        run = session.get(RunRecord, RUN_ID)
+        run.status, run.result_json, run.finished_at = "succeeded", {"text": "fixture"}, now
+        session.commit()
+    path = f"/v1/runs/{RUN_ID}/result"
+    owner = build_auth_headers("GET", path, site_id="site_alpha", key_id="key-owner")
+    other = build_auth_headers("GET", path, site_id="site_other", key_id="key-other")
+    out = client.get(path, headers=owner)
+    assert out.status_code == 200
+    assert out.json()["data"]["provider_calls"][0]["provider_cost_cny"]["amount"] == 0.00182
+    assert client.get(path, headers=other).status_code == 404
+    assert client.get(path).status_code == 401
+    for path in ("runtime/provider-evidence/summary", "admin/runtime-telemetry"):
+        url_path = f"/internal/service/{path}"
+        assert client.get(url_path, headers=owner).status_code == 401
+        out = client.get(
+            url_path, headers=build_internal_headers(), params={"site_id": "site_alpha"},
+        )
+        assert out.status_code == 200
+        data = out.json()["data"]
+        row = data["summary"] if "lanes" in data else data["profile_groups"][0]
+        assert row["provider_cost_cny"]["status"] == "partial"
+        assert row["provider_cost_cny"]["amount"] == 0.00378604

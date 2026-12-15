@@ -8,6 +8,10 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.adapters.repositories.provider_cost_query import (
+    call_meter_ownership,
+    with_provider_cost_cny,
+)
 from app.core.models import (
     RUN_CALLBACK_STATUS_DELIVERED,
     RUN_CALLBACK_STATUS_DISPATCHING,
@@ -372,6 +376,16 @@ class RuntimeRepository:
         )
         return list(self.session.scalars(statement))
 
+    def list_provider_calls_with_cny(
+        self, run_id: str,
+    ) -> list[tuple[ProviderCallRecord, int | None]]:
+        statement, ticks = with_provider_cost_cny(select(ProviderCallRecord))
+        rows = self.session.execute(
+            statement.add_columns(ticks).where(ProviderCallRecord.run_id == run_id)
+            .order_by(ProviderCallRecord.id.asc())
+        )
+        return [(call, amount_ticks) for call, amount_ticks in rows]
+
     def purge_expired_run_results(
         self,
         *,
@@ -484,12 +498,8 @@ class RuntimeRepository:
         model_id: str | None = None,
         ability_name: str | None = None,
     ) -> tuple[list[ProviderEvidenceRecord], bool]:
-        statement = (
-            select(
-                ProviderCallRecord,
-                RunRecord.site_id,
-                RunRecord.ability_name,
-            )
+        statement, ticks = with_provider_cost_cny(
+            select(ProviderCallRecord, RunRecord.site_id, RunRecord.ability_name)
             .join(RunRecord, RunRecord.run_id == ProviderCallRecord.run_id)
             .where(ProviderCallRecord.created_at >= since)
         )
@@ -506,8 +516,8 @@ class RuntimeRepository:
             ProviderCallRecord.id.desc(),
         ).limit(max(1, limit) + 1)
         records: list[ProviderEvidenceRecord] = []
-        for call, resolved_site_id, resolved_ability_name in self.session.execute(
-            statement
+        for call, resolved_site_id, resolved_ability_name, cost_ticks in self.session.execute(
+            statement.add_columns(ticks)
         ):
             records.append(
                 ProviderEvidenceRecord(
@@ -526,6 +536,7 @@ class RuntimeRepository:
                     fallback_used=bool(call.fallback_used),
                     error_code=str(call.error_code or ""),
                     created_at=call.created_at,
+                    cost_cny_ticks=cost_ticks,
                 )
             )
         truncated = len(records) > max(1, limit)
@@ -556,7 +567,9 @@ class RuntimeRepository:
                     UsageMeterEvent.quantity,
                     UsageMeterEvent.payload_json,
                 )
+                .join(ProviderCallRecord, ProviderCallRecord.id == UsageMeterEvent.provider_call_id)
                 .where(
+                    *call_meter_ownership(),
                     UsageMeterEvent.provider_call_id.in_(chunk),
                     UsageMeterEvent.meter_key.in_(PROVIDER_EVIDENCE_METER_KEYS),
                 )

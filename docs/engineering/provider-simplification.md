@@ -604,3 +604,18 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **后续与回退：** 05c 只核对/迁移 UI、CLI 与外仓消费者：明确区分报价、已发生费用、预算和历史美元；不得用旧美元补缺失人民币。06 在消费者验收、可靠发布报价、真实入口互斥、旧在途和回退均有证据后，移除旧 USD 表单／覆盖保护、旧费率投影、新计价 FX 回退及临时阻断，保留历史需要的旧只读证据。此批仅本地增量输出，可单独回退，不改历史账、额度、真实配置、推理、迁移或实际 CNY 写入。
 
 **窄门禁：** `pnpm run check:changed -- --base 95c4adcf` 指定本批 13 文件，通过发布策略、Ruff、mypy 和 90 项定向 API／契约／投影测试。追加目录、原生报价、用量、选路、试跑参考和预算保护处共 128 项，零跳过；两批均在隔离 SQLite 和私有 socket PostgreSQL 18.4 运行，只各有一条既有 Starlette 弃用警告。覆盖五处相同报价、两组公开别名、坏／缺／部分／零、正缓存、真实绑定缺失和重复、用途中立及原有查询次数。私有 PostgreSQL 已停止并清理。
+
+### CNY-05c1：运行结果、诊断和消费者盘点（2026-12-16）
+
+| 消费者 | 处置 |
+|---|---|
+| `GET /v1/runs/{id}/result`、内部 Provider 证据总览与 lane、运行诊断四组 | 迁移：同样本按 call/run/site 读取最早有效 `cost_cny`，给 `provider_cost_cny` 金额和完整性；旧 `cost`／`total_usd` 只供临时兼容，绝不改标。保留现有鉴权、站点、窗口和样本上限。|
+| `cli/npcink_cli` | 现有 `diagnostics runtime` 在既有令牌范围内，默认 JSON 透传 API 的 `data`；不改 CLI、不新增内部路由权限。独立 Provider 证据接口仍按原内部边界。|
+| Admin 套餐评估、旧商业影子报价 | 05c2 只修已存在的只读评估，不重开已退休的影子报价路由、不改套餐。旧 USD 影子费率与财务历史保留原义。|
+| Admin 订阅、服务设置、目录／AI 资源、Economics、Portal 用量 | 页面和 TS 未改，05c3。已独立复现：订阅把 USD 1／已固化 ¥7.20 显示 ¥1.00；服务设置把 CNY 两期当不可用并置零；Economics 把原生 ¥.001820 报零。Portal 受限在已授权账户/站点现有字段，检查显示回退，不扩权。|
+| 图片来源 metrics、`scripts/runtime_hot_path_explain.py` | 前者是独立图片能力的旧 `SUM(cost)`，后者是同一查询的只读 EXPLAIN 样本，不是计量真相；两者留 06 跟随非文本写方核对单位，不把历史 USD 改标。模型试跑继续区分 *参考* USD 和账证，切换旁路留 06。暂停模块不复活，旧证据只读。|
+| 外仓 | 只读核对本机已提交源码：Addon `5fdbf93` 的 Runtime Client 获取已有 run/result，使用原授权；本机 Toolbox `79a65914`、AI Client Adapter `366e3fb`、Eval Lab `80fa0de` 的已跟踪 PHP/Python/TS 未命中本批字段或直接调用对应读端点。不是所有部署版/动态外部消费者证明；05c3／切换前再按兼容矩阵对账，不动外仓。|
+
+**改前隔离 PostgreSQL：** Stats 有 ¥0.001820，但运行结果、Provider 证据与四个诊断分组仍读 USD 占位零；原生缓存计价判 `unreported`。另合成重复与错单位 CNY 后，通用 `meter_totals.cost_cny` 报 143.003786，还可被 NaN 打断整份 JSON。现在三处复用 [05a 完整性与 tick 汇总](../../app/domain/commercial/provider_cost.py) 和 [关联 SQL](../../app/adapters/repositories/provider_cost_query.py)，不读 FX、保留失败和不同重试，不加逐调用查询。通用 `meter_totals` 移除这一个重复金额键（未找到产品或 CLI 消费者），事件数及其他表项保留。取费率模式时原生只读同归属的 `native_text_cost.estimate_mode` 白名单；没有有效金额不能确认原生缓存货币证据。明确正 CNY 或有用量不能通过预检零用量判定；原生明确未知单独计数，不改老 USD 的零用量语义。此批仅本地、无写入变更；旧 USD 投影在 06 确认消费者和旧窗口后退出。
+
+**窄门禁：** `pnpm run check:changed -- --base 62e9c3ad` 指定 11 文件，通过发布策略、Ruff、mypy、17 项 API／契约／投影测试与诊断夹具的前端类型门禁；追加 SQLite／私有 PostgreSQL 18.4 运行、计量、诊断和费用读方共 80 项、零跳过。独立合成污染样本在重复、错归属、错单位和 NaN 下，仍和 Stats 同为 ¥0.003786001、4 已知/1 未知；三面查询数仍为运行结果 2／Provider 证据 2／四组诊断 6，CLI JSON 保留金额，响应可序列化。未改 CLI 或前端运行源码，只同步诊断契约夹具。私有实例已停止清理。

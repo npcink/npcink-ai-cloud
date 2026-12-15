@@ -482,6 +482,13 @@
         "data_classifications": [
           "internal"
         ],
+        "provider_cost_cny": {
+          "amount": null,
+          "status": "no_samples",
+          "known_count": 0,
+          "unknown_count": 0,
+          "legacy_missing_snapshot_count": 0
+        },
         "ai_evidence_required_runs": 1,
         "provider_evidence_required_runs": 1,
         "provider_call_gap_runs": 1,
@@ -521,6 +528,13 @@
         "data_classifications": [
           "internal"
         ],
+        "provider_cost_cny": {
+          "amount": null,
+          "status": "no_samples",
+          "known_count": 0,
+          "unknown_count": 0,
+          "legacy_missing_snapshot_count": 0
+        },
         "ai_evidence_required_runs": 1,
         "provider_evidence_required_runs": 1,
         "provider_call_gap_runs": 1,
@@ -560,6 +574,13 @@
         "data_classifications": [
           "internal"
         ],
+        "provider_cost_cny": {
+          "amount": null,
+          "status": "no_samples",
+          "known_count": 0,
+          "unknown_count": 0,
+          "legacy_missing_snapshot_count": 0
+        },
         "ai_evidence_required_runs": 1,
         "provider_evidence_required_runs": 1,
         "provider_call_gap_runs": 1,

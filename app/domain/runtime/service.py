@@ -23,6 +23,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.registry import build_provider_adapters
 from app.adapters.queue.base import RuntimeQueue
+from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
@@ -64,6 +65,7 @@ from app.domain.commercial.credits import (
     classify_provider_credit_component,
     estimate_runtime_request_ai_credits,
 )
+from app.domain.commercial.provider_cost import CNY_COST_METER, cny_cost_from_calls
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.connector_runtime.contracts import (
     CONNECTOR_RUNTIME_ABILITIES,
@@ -1456,7 +1458,7 @@ class RuntimeService:
                 )
             } if display_site_ids else {}
 
-            call_statement = (
+            call_statement, cost_ticks = with_provider_cost_cny(
                 select(ProviderCallRecord, RunRecord)
                 .join(RunRecord, ProviderCallRecord.run_id == RunRecord.run_id)
                 .where(
@@ -1467,7 +1469,7 @@ class RuntimeService:
             )
             provider_call_rows = list(
                 session.execute(
-                    call_statement.order_by(
+                    call_statement.add_columns(cost_ticks).order_by(
                         ProviderCallRecord.created_at.desc(),
                         ProviderCallRecord.id.desc(),
                     ).limit(10000)
@@ -1542,10 +1544,10 @@ class RuntimeService:
             for group in run_dimensions(run):
                 self._update_hosted_governance_run_group(group, run)
 
-        for call, run in provider_call_rows:
+        for call, run, amount_ticks in provider_call_rows:
             provider_model_key = f"{call.provider_id or 'unknown'}::{call.model_id or 'unknown'}"
             for group in (*run_dimensions(run), group_for("provider_model", provider_model_key)):
-                self._update_hosted_governance_provider_call_group(group, call)
+                self._update_hosted_governance_provider_call_group(group, call, amount_ticks)
 
         for event in meter_events:
             owner = cohort_runs.get(str(event.run_id or ""))
@@ -1613,7 +1615,7 @@ class RuntimeService:
                     len(ai_evidence_required_run_ids),
                 ),
             },
-            "provider_failures": provider_failure_evidence(provider_call_rows, limit=max_items),
+            "provider_failures": provider_failure_evidence(provider_call_pairs, limit=max_items),
             "evidence_limits": {
                 "runs_truncated": len(runs) >= 5000,
                 "provider_calls_truncated": len(provider_call_rows) >= 10000,
@@ -1810,6 +1812,7 @@ class RuntimeService:
             "tokens_in": 0,
             "tokens_out": 0,
             "cost": 0.0,
+            "cny_samples": [],
             "meter_events": 0,
             "meter_totals": {},
             "profile_ids": set(),
@@ -1850,6 +1853,7 @@ class RuntimeService:
         self,
         group: dict[str, object],
         call: ProviderCallRecord,
+        cost_ticks: int | None,
     ) -> None:
         cast(set[str], group["run_ids"]).add(call.run_id)
         group["provider_calls"] = runtime_int(group.get("provider_calls")) + 1
@@ -1862,6 +1866,7 @@ class RuntimeService:
         group["tokens_out"] = runtime_int(group.get("tokens_out")) + runtime_int(call.tokens_out)
         cost = self._coerce_float(group.get("cost")) or 0.0
         group["cost"] = round(cost + float(call.cost or 0.0), 8)
+        cast(list[tuple[int | None, float]], group["cny_samples"]).append((cost_ticks, call.cost))
         self._add_nonempty(cast(set[str], group["provider_ids"]), call.provider_id)
         self._add_nonempty(cast(set[str], group["model_ids"]), call.model_id)
         self._add_nonempty(cast(set[str], group["instance_ids"]), call.instance_id)
@@ -1873,6 +1878,8 @@ class RuntimeService:
     ) -> None:
         group["meter_events"] = runtime_int(group.get("meter_events")) + 1
         meter_key = str(event.meter_key or "unknown").strip() or "unknown"
+        if meter_key == CNY_COST_METER:
+            return  # Amount instead comes from the owned call join; keep the event count.
         meter_totals = cast(dict[str, float], group["meter_totals"])
         meter_totals[meter_key] = round(
             float(meter_totals.get(meter_key, 0.0)) + float(event.quantity or 0.0),
@@ -1903,6 +1910,9 @@ class RuntimeService:
             tokens_in = runtime_int(group.get("tokens_in"))
             tokens_out = runtime_int(group.get("tokens_out"))
             group["runs_total"] = runs_total
+            group["provider_cost_cny"] = cny_cost_from_calls(
+                cast(list[tuple[int | None, float]], group.pop("cny_samples")),
+            )
             group_ai_evidence_required_run_ids = run_ids & ai_evidence_required_run_ids
             group["ai_evidence_required_runs"] = len(group_ai_evidence_required_run_ids)
             group_provider_evidence_ids = run_ids & provider_evidence_required_run_ids

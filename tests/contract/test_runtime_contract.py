@@ -399,6 +399,7 @@ def test_runtime_execute_response_shape_is_stable(tmp_path: Path) -> None:
         "tokens_in",
         "tokens_out",
         "cost",
+        "provider_cost_cny",
         "retry_count",
         "fallback_used",
         "error_code",
