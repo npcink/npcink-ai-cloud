@@ -7,12 +7,16 @@ import pytest
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
-from app.adapters.providers.openrouter import OpenRouterProviderAdapter
-from app.adapters.providers.registry import build_provider_adapters
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.registry import (
+    build_provider_adapter_from_connection,
+    build_provider_adapters,
+)
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.providers.tei import TEIProviderAdapter
-from app.adapters.providers.vllm import VLLMProviderAdapter
 from app.core.config import Settings
+from app.core.models import ProviderConnection
+from app.core.secrets import encrypt_provider_connection_secret
 
 
 def _build_request(
@@ -126,12 +130,20 @@ def test_vllm_provider_works_without_api_key_and_namespaces_model_ids() -> None:
             },
         )
 
-    adapter = VLLMProviderAdapter(
-        base_url="http://vllm.local/v1",
-        transport=httpx.MockTransport(handler),
+    adapter = build_provider_adapter_from_connection(
+        Settings(_env_file=None, environment="test"),
+        ProviderConnection(
+            connection_id="local-qwen", provider_type="vllm", base_url="http://vllm.local/v1",
+            config_json={"secretless": True},
+        ),
     )
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert not adapter.prompt_cache_affinity_enabled
+    adapter.transport = httpx.MockTransport(handler)
 
     snapshot = adapter.fetch_catalog()
+    assert snapshot.provider_id == "local-qwen"
+    assert snapshot.adapter_type == "vllm"
     assert [model.model_id for model in snapshot.models] == ["vllm/Qwen/Qwen2.5-7B-Instruct"]
 
     result = adapter.execute(
@@ -308,13 +320,22 @@ def test_openrouter_provider_sets_router_headers_and_namespaces_model_ids() -> N
             json={"data": [{"id": "openai/gpt-4.1-mini"}]},
         )
 
-    adapter = OpenRouterProviderAdapter(
-        api_key="or-key",
-        site_url="https://magick.example.com",
-        transport=httpx.MockTransport(handler),
+    settings = Settings(_env_file=None, environment="test")
+    adapter = build_provider_adapter_from_connection(
+        settings,
+        ProviderConnection(
+            connection_id="router", provider_type="openrouter",
+            config_json={"site_url": "https://magick.example.com"},
+            secret_ciphertext=encrypt_provider_connection_secret("or-key", settings=settings),
+        ),
     )
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert not adapter.prompt_cache_affinity_enabled
+    adapter.transport = httpx.MockTransport(handler)
 
     snapshot = adapter.fetch_catalog()
+    assert snapshot.provider_id == "router"
+    assert snapshot.adapter_type == "openrouter"
     assert [model.model_id for model in snapshot.models] == ["openrouter/openai/gpt-4.1-mini"]
 
 

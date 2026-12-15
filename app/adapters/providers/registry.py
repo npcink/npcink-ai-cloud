@@ -11,10 +11,8 @@ from app.adapters.providers.base import ProviderAdapter
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.adapters.providers.openrouter import OpenRouterProviderAdapter
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.providers.tei import TEIProviderAdapter
-from app.adapters.providers.vllm import VLLMProviderAdapter
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ProviderConnection
@@ -392,17 +390,29 @@ def _instantiate_connection_adapter(
             display_name=display_name,
         )
 
-    if kind == "vllm" and base_url:
-        return _with_connection_identity(
-            VLLMProviderAdapter(
-                base_url=base_url,
-                api_key=credential or None,
-                timeout_seconds=timeout_seconds,
-                app_name=settings.project_name,
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
+    # Saved connections use the original protocol namespace, not their custom provider ID.
+    if kind in {"vllm", "openrouter"}:
+        headers = {}
+        if kind == "openrouter":
+            base_url = base_url or settings.openrouter_base_url
+            headers["X-Title"] = settings.project_name
+            site_url = _coerce_string(config.get("site_url")) or settings.openrouter_site_url
+            if site_url:
+                headers["HTTP-Referer"] = site_url
+        elif not base_url:
+            return None
+        adapter = OpenAIProviderAdapter(
+            base_url=base_url,
+            api_key=credential or None,
+            timeout_seconds=timeout_seconds,
+            app_name=settings.project_name,
+            allow_http_without_api_key=kind == "vllm",
+            model_namespace_prefix=kind,
+            extra_headers=headers,
+            prompt_cache_affinity_enabled=False,
         )
+        adapter.adapter_type = kind
+        return _with_connection_identity(adapter, provider_id=provider_id, display_name=display_name)
 
     if kind == "tei" and base_url:
         model_ids = _coerce_string_list(config.get("model_ids") or config.get("models"))
@@ -419,19 +429,6 @@ def _instantiate_connection_adapter(
                     config.get("context_window"),
                     settings.tei_context_window,
                 ),
-                app_name=settings.project_name,
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
-        )
-
-    if kind == "openrouter":
-        return _with_connection_identity(
-            OpenRouterProviderAdapter(
-                base_url=base_url or settings.openrouter_base_url,
-                api_key=credential,
-                timeout_seconds=timeout_seconds,
-                site_url=_coerce_string(config.get("site_url")) or settings.openrouter_site_url,
                 app_name=settings.project_name,
             ),
             provider_id=provider_id,

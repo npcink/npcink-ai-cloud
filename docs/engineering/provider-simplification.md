@@ -34,3 +34,9 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 | 管理入口 | [连接服务](../../app/domain/provider_connections/service.py) 校验 kind，AI 资源有新建预设、技术类型和编辑回显三处。只收窄新建选择，不拒绝旧 API 或在编辑时替换类型。 |
 
 本地可用 `tests/domain/test_provider_connection_registry.py` 的隔离 SQLite 夹具核对注册、模型限制与投影；不是实际存量证明。上述检查有缺口就保留数据兼容，不另外造一套开关。
+
+### 3. 两个只传构造参数的适配器并回通用实现
+
+删除 `vllm.py` 与 `openrouter.py`：二者没有独立请求实现，改由 [registry.py](../../app/adapters/providers/registry.py) 的存量类型分支直接创建 `OpenAIProviderAdapter`。保持自定义 provider_id、原 adapter_type、固定模型前缀、默认关闭 prompt cache key、vLLM 必填地址和显式免密入口、OpenRouter 鉴权与站点头。不把这两个 kind 加进普通兼容类型集合，不向旧连接注入新默认值。LiteLLM 仍由专用目录解析器处理。
+
+两个原有 MockTransport 用例改经真实连接构造入口，改前和改后均通过，额外核对自定义身份、模型命名空间和缓存行为。上游、连接、发布模式、投影、OpenAI 和供应商 API 六个测试文件 223 项通过。若确需不同协议行为，先用失败样例证明参数无法表达；不要仅为名字恢复子类。
