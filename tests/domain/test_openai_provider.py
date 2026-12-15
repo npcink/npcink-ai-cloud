@@ -13,6 +13,31 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
 
 
+@pytest.mark.parametrize("endpoint", ["responses", "chat_completions"])
+@pytest.mark.parametrize("model", ["Qwen3-VL:2b", "qwen4-max"])
+def test_legacy_think_switch_is_specific_to_the_runtime_model(endpoint: str, model: str) -> None:
+    adapter = OpenAIProviderAdapter(model_namespace_prefix="qwen3-vl-gateway")
+    path, payload = adapter._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant=endpoint, model_id=f"qwen3-vl-gateway/{model}",
+        input_payload={
+            "input": "Describe", "temperature": 0, "max_tokens": 41, "max_output_tokens": 42,
+            "extra": {"reasoning_effort": "low"},
+        },
+    ))
+    assert payload["model"] == model and payload["temperature"] == 0
+    assert payload["reasoning_effort"] == "low"
+    if model == "Qwen3-VL:2b":
+        assert payload["think"] is False
+    else:
+        assert "think" not in payload
+    if endpoint == "responses":
+        assert path == "/responses" and payload["max_output_tokens"] == 42
+        assert "max_tokens" not in payload and "messages" not in payload
+    else:
+        assert path == "/chat/completions" and payload["max_tokens"] == 41
+        assert "max_output_tokens" not in payload and "input" not in payload
+
+
 @pytest.mark.parametrize("effort", ["none", "high"])
 def test_deepseek_chat_preserves_explicit_provider_reasoning_effort(effort: str) -> None:
     adapter = OpenAIProviderAdapter(default_reasoning_effort=effort)

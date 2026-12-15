@@ -8,7 +8,7 @@ from app.adapters.providers.base import (
     CatalogModelSeed,
     ProviderCatalogSnapshot,
 )
-from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.openai import LEGACY_IMAGE_MODEL_HINTS, OpenAIProviderAdapter
 from app.core.models import ProviderConnection
 from app.domain.provider_connections.model_allowlist import PROJECTED_ID_LIMIT, connection_model_ids
 from app.domain.provider_connections.model_identity import (
@@ -122,17 +122,7 @@ def _configured_candidate_feature(model_id: str, preview_model: dict[str, Any]) 
     if preview_feature in {"text", "vision", "embedding", "image_generation", "audio_generation"}:
         return preview_feature
     model_key = model_id.lower()
-    if any(
-        keyword in model_key
-        for keyword in (
-            "grok-imagine",
-            "gpt-image",
-            "image-quality",
-            "kolors",
-            "qwen-image",
-            "image-generation",
-        )
-    ):
+    if any(keyword in model_key for keyword in LEGACY_IMAGE_MODEL_HINTS):
         return "image_generation"
     return "text"
 

@@ -102,6 +102,23 @@ def test_legacy_endpoint_declaration_without_provenance_is_ignored() -> None:
     assert [item.endpoint_variant for item in seed.instances] == ["image_generations"]
 
 
+def test_legacy_image_hints_do_not_expand_dedicated_missing_model_fallback() -> None:
+    models = ["gpt-image-demo", "Z-Image-Turbo", "ernie-image", "qwen-image-demo"]
+    row = ProviderConnection(
+        connection_id="legacy", provider_type="legacy", config_json={"model_ids": models},
+        metadata_json={"model_catalog_preview": {"models": [
+            {"model_id": "qwen-image-demo", "feature": "vision"},
+        ]}},
+    )
+    snapshot = ProviderCatalogSnapshot("legacy", "Legacy", "legacy", [])
+    dedicated = merge_configured_catalog_candidates(row, snapshot)
+    assert [seed.feature for seed in dedicated.models] == [
+        "image_generation", "text", "text", "vision",
+    ]
+    adapter = OpenAIProviderAdapter()
+    assert all(adapter._infer_catalog_feature(model, {}) == "image_generation" for model in models)
+
+
 def test_partial_catalog_retains_manual_endpoints_without_verification() -> None:
     overrides = {
         MODEL: {

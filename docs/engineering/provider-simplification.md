@@ -164,3 +164,11 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - [连接测试](../../app/domain/provider_connections/service.py)必须先检查上游非空，再按本次连接补全，不用别家的账号，也不把预览补成成功；`store_provider_snapshot` 接收成品，不重复拉取或补全。保留来源、连接备注、原始与补全数量、样例和同步回执。删掉只包装状态再拆开的 `_store_model_provider_catalog`，补全或写入异常都按 `catalog_sync_failed` 脱敏；抓取失败、空目录仍在 `catalog_fetch` 返回。
 - 取舍：先在内存持有本批快照再写库，适合少数厂家；一批内用同一次读取的连接状态，不宣称跨网络请求锁定配置。只有实际目录规模或并发变更证明有问题时再讨论分批；回退本节需同时恢复两个入口和默认路由的读取方式，不拆成逐家提交。
 - 本地 SQLite + MockTransport：[批量测试](../../tests/domain/test_catalog_service.py)两家供应商改前读取启用连接 3 次、改后 1 次，第二次写入故障未留下模型、版本或绑定。[双入口对照](../../tests/api/test_model_onboarding_runtime.py)完整 → 连续两次漏列 → 恢复，每步仅拉取一次，核对端点、默认资格与版本归属。9 文件 218 项通过，另测空目录与两种异常脱敏 3 项通过；Ruff、2 个应用文件 mypy 通过。
+
+### 19. 区分型号提示、请求参数和真正的路由（2026-12-15）
+
+- [兼容请求组装](../../app/adapters/providers/openai.py)原来在 Chat 与 Responses 各检查一次 `qwen3-vl`，随后共 6 次删除尚未写入的推理字段。实测 `extra`、`thinking` 和 Chat 的连接默认值在这之后才合并，旧代码没有过滤这些参数。现在 `_build_http_request` 只对去掉 Cloud 前缀的实际型号判断一次，保留原有 `think=false` 优先级、共用温度和缓存亲和设置，删除无效操作。两种协议仍各自处理消息、输出上限和工具；Ollama 原生、图片和向量在此前独立返回。
+- **没有**把这个旧兼容项推广到 Qwen 全系列，也不声称上游一定关闭思考。若实际部署有冲突，先取得明确的请求约束和反例再决定是否拒绝或清除显式参数，不要把无效的 `pop` 移到末尾悄悄改变调用语义。
+- [专用补位](../../app/domain/catalog/configured_candidates.py)与兼容目录重复的六个生图提示合为 `LEGACY_IMAGE_MODEL_HINTS`；`z-image`、`ernie-image` 仍只扩展兼容目录识别，不给其它适配器的裸 ID 增加能力。新型号优先提供带来源的明确声明。LiteLLM `/model/info` 对视觉、向量和不支持的图片有独立约束，不强行合并。
+- 不删 `_infer_catalog_tier` 的 balanced 提示：`pro-v3` 等同时命中 quality，去掉优先级会影响历史推荐顺序。`gpt-5.5` 免费标记、GPT-6.1 Sol 继承默认参数、旧 DeepSeek 价格各自有不同契约，不混入通信协议或新厂商名单。
+- 本地改前改后对照 5 个型号 × 2 个协议 × 3 种连接默认值 × 4 组请求参数，120 组路径和 JSON 内容相同（忽略对象键顺序）。新增前缀含关键词、专用补位与独立 token 上限对照；适配器、连接、目录、Connector 等 9 文件 505 项通过，Ruff、2 个应用文件 mypy 通过。回退只还原本节组装与提示表；未测试真实厂家。

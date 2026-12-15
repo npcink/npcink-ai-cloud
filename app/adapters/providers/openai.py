@@ -45,6 +45,13 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
 
+# Frozen ID-only fallback. Dedicated adapters without a preview recognize only
+# the shared subset; prefer a declared feature instead of extending either list.
+LEGACY_IMAGE_MODEL_HINTS = (
+    "grok-imagine", "image-quality", "gpt-image", "kolors", "qwen-image", "image-generation",
+)
+_OPENAI_IMAGE_MODEL_HINTS = (*LEGACY_IMAGE_MODEL_HINTS, "z-image", "ernie-image")
+
 # Frozen compatibility only for previously priced IDs without a complete catalog rate.
 # Do not add models here. See docs/engineering/provider-simplification.md.
 _LEGACY_FLASH_RATES = (0.14, 0.28, 0.0028)  # input, output, cached input per million
@@ -988,47 +995,29 @@ class OpenAIProviderAdapter:
                         native_payload["format"] = schema["schema"]
             return "/api/chat", native_payload
 
-        if request.endpoint_variant == "responses":
-            responses_payload: dict[str, Any] = {
-                "model": runtime_model_id,
-                "input": self._resolve_responses_input(options),
-            }
-            # Ollama's Qwen-VL models emit reasoning until the output budget is
-            # exhausted unless thinking is explicitly disabled.  The OpenAI
-            # compatible endpoint accepts this provider extension and keeps the
-            # final text available to the WordPress vision contract.
-            if "qwen3-vl" in runtime_model_id.lower():
-                responses_payload["think"] = False
-                responses_payload.pop("reasoning_effort", None)
-                responses_payload.pop("reasoning", None)
-                responses_payload.pop("max_reasoning_tokens", None)
-            if isinstance(options.get("temperature"), (int, float)):
-                responses_payload["temperature"] = options["temperature"]
-            if isinstance(options.get("max_output_tokens"), int):
-                responses_payload["max_output_tokens"] = options["max_output_tokens"]
-            self._apply_responses_request_options(responses_payload, options)
-            self._apply_prompt_cache_affinity(responses_payload, request)
-            return "/responses", responses_payload
-
-        chat_payload: dict[str, Any] = {
-            "model": runtime_model_id,
-            "messages": self._resolve_chat_messages(options),
-        }
+        payload: dict[str, Any] = {"model": runtime_model_id}
+        # Preserve the legacy Ollama Qwen3-VL switch before merging extra options.
+        # This does not select the protocol or discard explicit reasoning options.
         if "qwen3-vl" in runtime_model_id.lower():
-            chat_payload["think"] = False
-            # Ollama's OpenAI-compatible Qwen-VL route uses `think` as the
-            # provider switch. Do not send the generic reasoning fields as
-            # they can re-enable hidden reasoning on older Ollama builds.
-            chat_payload.pop("reasoning_effort", None)
-            chat_payload.pop("reasoning", None)
-            chat_payload.pop("max_reasoning_tokens", None)
+            payload["think"] = False
         if isinstance(options.get("temperature"), (int, float)):
-            chat_payload["temperature"] = options["temperature"]
-        if isinstance(options.get("max_tokens"), int):
-            chat_payload["max_tokens"] = options["max_tokens"]
-        self._apply_chat_request_options(chat_payload, options)
-        self._apply_prompt_cache_affinity(chat_payload, request)
-        return "/chat/completions", chat_payload
+            payload["temperature"] = options["temperature"]
+
+        if request.endpoint_variant == "responses":
+            path = "/responses"
+            payload["input"] = self._resolve_responses_input(options)
+            if isinstance(options.get("max_output_tokens"), int):
+                payload["max_output_tokens"] = options["max_output_tokens"]
+            self._apply_responses_request_options(payload, options)
+        else:
+            path = "/chat/completions"
+            payload["messages"] = self._resolve_chat_messages(options)
+            if isinstance(options.get("max_tokens"), int):
+                payload["max_tokens"] = options["max_tokens"]
+            self._apply_chat_request_options(payload, options)
+
+        self._apply_prompt_cache_affinity(payload, request)
+        return path, payload
 
     def _apply_prompt_cache_affinity(
         self,
@@ -2109,10 +2098,7 @@ class OpenAIProviderAdapter:
         # Legacy ID-only catalogs. Image input alone cannot distinguish a generator
         # or an embedding model from a vision chat model.
         model_key = model_id.lower()
-        if any(keyword in model_key for keyword in (
-            "grok-imagine", "image-quality", "gpt-image", "kolors", "qwen-image",
-            "z-image", "ernie-image", "image-generation",
-        )):
+        if any(keyword in model_key for keyword in _OPENAI_IMAGE_MODEL_HINTS):
             return "image_generation"
         if "embedding" in model_key or "bge" in re.split(r"[^a-z0-9]+", model_key):
             return "embedding"
