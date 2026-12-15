@@ -16,33 +16,7 @@ from app.core.models import (
     RunRecord,
 )
 from app.domain.health.scoring import assess_instance_health
-from app.domain.usage.value_helpers import (
-    _average_latency as _average_latency_value,
-)
-from app.domain.usage.value_helpers import (
-    _calculate_percentile as _calculate_percentile_value,
-)
-from app.domain.usage.value_helpers import (
-    _coerce_non_negative_int as _coerce_non_negative_int_value,
-)
-from app.domain.usage.value_helpers import (
-    _format_datetime as _format_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _format_datetime_or_empty as _format_datetime_or_empty_value,
-)
-from app.domain.usage.value_helpers import (
-    _normalize_datetime as _normalize_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _normalize_required_datetime as _normalize_required_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _parse_logs_analytics_datetime as _parse_logs_analytics_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _safe_rate as _safe_rate_value,
-)
+from app.domain.usage import value_helpers
 from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
 
 
@@ -123,31 +97,31 @@ class UsageService:
         )
 
     def _average_latency(self, latencies: list[int]) -> int:
-        return _average_latency_value(latencies)
+        return value_helpers._average_latency(latencies)
 
     def _safe_rate(self, numerator: int, denominator: int) -> float:
-        return _safe_rate_value(numerator, denominator)
+        return value_helpers._safe_rate(numerator, denominator)
 
     def _normalize_datetime(self, value: datetime | None) -> datetime | None:
-        return _normalize_datetime_value(value)
+        return value_helpers._normalize_datetime(value)
 
     def _normalize_required_datetime(self, value: datetime) -> datetime:
-        return _normalize_required_datetime_value(value)
+        return value_helpers._normalize_required_datetime(value)
 
     def _format_datetime(self, value: datetime) -> str:
-        return _format_datetime_value(value)
+        return value_helpers._format_datetime(value)
 
     def _format_datetime_or_empty(self, value: datetime | None) -> str:
-        return _format_datetime_or_empty_value(value)
+        return value_helpers._format_datetime_or_empty(value)
 
     def _parse_logs_analytics_datetime(self, value: str) -> datetime | None:
-        return _parse_logs_analytics_datetime_value(value)
+        return value_helpers._parse_logs_analytics_datetime(value)
 
     def _coerce_non_negative_int(self, value: Any) -> int:
-        return _coerce_non_negative_int_value(value)
+        return value_helpers._coerce_non_negative_int(value)
 
     def _calculate_percentile(self, values: list[int], percentile: float) -> int:
-        return _calculate_percentile_value(values, percentile)
+        return value_helpers._calculate_percentile(values, percentile)
 
     def get_instance_stats(
         self,

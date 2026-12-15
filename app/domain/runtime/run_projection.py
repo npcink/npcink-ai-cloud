@@ -16,6 +16,7 @@ from app.domain.cloud_batch_runtime.contracts import CLOUD_BATCH_RUNTIME_ABILITI
 from app.domain.runtime.models import (
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
     RuntimeExecutionContext,
+    RuntimeExecutionResponse,
     RuntimeFailureDetails,
     RuntimeRequest,
     model_max_retries,
@@ -91,6 +92,33 @@ class RuntimeRunProjector:
             "execution_pattern": context.execution_pattern,
             "data_classification": context.data_classification,
             "storage_mode": context.storage_mode,
+        }
+
+    def build_execution_response_payload(
+        self, result: RuntimeExecutionResponse,
+    ) -> dict[str, object]:
+        return {
+            "run_id": result.run_id,
+            "canonical_run_id": result.canonical_run_id,
+            "status": result.status,
+            "trace_id": result.trace_id,
+            "profile_id": result.profile_id,
+            "provider_id": result.provider_id,
+            "model_id": result.model_id,
+            "instance_id": result.instance_id,
+            "fallback_used": result.fallback_used,
+            "idempotent_replay": result.idempotent_replay,
+            "error_code": result.error_code,
+            "error_message": result.error_message,
+            "error_stage": result.error_stage,
+            "retryable": result.retryable,
+            "retry_exhausted": result.retry_exhausted,
+            "provider_call_count": result.provider_call_count,
+            "execution_context": self.build_execution_context_payload(result.execution_context),
+            "task_backend": result.task_backend,
+            "run_lifecycle": result.run_lifecycle,
+            "run_state": result.run_state,
+            "result": result.result,
         }
 
     def build_task_backend_payload(self, run: RunRecord) -> dict[str, object]:

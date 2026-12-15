@@ -31,17 +31,14 @@ def _normalize_required_datetime(value: datetime) -> datetime:
 
 
 def _format_datetime(value: datetime) -> str:
-        normalized = _normalize_datetime(value)
-        if normalized is None:
-            return ""
-        return normalized.strftime("%Y-%m-%d %H:%M:%S")
+    return _format_datetime_or_empty(value)
 
 
 def _format_datetime_or_empty(value: datetime | None) -> str:
-        normalized = _normalize_datetime(value)
-        if normalized is None:
-            return ""
-        return normalized.strftime("%Y-%m-%d %H:%M:%S")
+    normalized = _normalize_datetime(value)
+    if normalized is None:
+        return ""
+    return normalized.strftime("%Y-%m-%d %H:%M:%S")
 
 
 def _parse_logs_analytics_datetime(value: str) -> datetime | None:

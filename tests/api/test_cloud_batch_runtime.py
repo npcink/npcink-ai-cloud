@@ -600,6 +600,10 @@ def test_cloud_batch_runtime_exposes_partial_success_retry_guidance(tmp_path: Pa
     retry_data = retry_response.json()["data"]
     assert retry_data["source_run_id"] == run_id
     assert retry_data["retry_run"]["status"] == "queued"
+    executed = execute_response.json()["data"]
+    assert retry_data["retry_run"].keys() == executed.keys()
+    assert retry_data["retry_run"]["execution_context"] == executed["execution_context"]
+    assert retry_data["retry_run"]["run_id"] != run_id
     assert retry_data["retry_run"]["run_state"]["idempotency"]["idempotency_key"] == (
         "cloud-batch-partial-retry"
     )

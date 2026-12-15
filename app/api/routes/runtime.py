@@ -9,9 +9,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 
-from app.adapters.providers.registry import resolve_execution_provider_adapters
-from app.api.auth import authorize_public_request, get_cloud_services
+from app.api.auth import authorize_public_request
 from app.api.envelope import build_envelope
+from app.api.runtime_route_support import runtime_service_for_request
 from app.core.logging import get_logger
 from app.core.security import PUBLIC_RUNTIME_MAX_BODY_BYTES, RequestAuthContext
 from app.domain.audio_generation.contracts import (
@@ -78,7 +78,6 @@ from app.domain.runtime.models import (
     RuntimeRequest,
     polling_queue_backend,
 )
-from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.contracts import (
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
     SITE_KNOWLEDGE_ABILITIES,
@@ -286,22 +285,6 @@ def _validate_runtime_json_shape(
         return
     if isinstance(value, str) and len(value) > MAX_RUNTIME_STRING_CHARS:
         raise ValueError(f"{field_name} contains an oversized string")
-
-
-def _get_runtime_service(request: Request) -> RuntimeService:
-    services = get_cloud_services(request)
-    return RuntimeService(
-        services.settings.database_url,
-        settings=services.settings,
-        providers=resolve_execution_provider_adapters(
-            services.settings,
-            base_providers=services.providers,
-        ),
-        runtime_queue=services.runtime_queue,
-        callback_dispatcher=services.callback_dispatcher,
-        callback_max_attempts=services.settings.runtime_callback_max_attempts,
-        callback_retry_backoff_seconds=services.settings.runtime_callback_retry_backoff_seconds,
-    )
 
 
 def _build_runtime_request(
@@ -544,21 +527,30 @@ def _resolve_trace_id(
     return auth.trace_id or uuid4().hex
 
 
-def _runtime_error_response(
-    *,
-    status_code: int,
-    error_code: str,
-    message: str,
-    trace_id: str,
-    data: dict[str, Any] | None = None,
-) -> JSONResponse:
+def _site_mismatch_response(auth: RequestAuthContext) -> JSONResponse:
     return JSONResponse(
-        status_code=status_code,
+        status_code=400,
         content=build_envelope(
             status="error",
-            error_code=error_code,
-            message=message,
-            data=data or {},
+            error_code="auth.site_mismatch",
+            message="payload site_id does not match authenticated site",
+            data={},
+            trace_id=auth.trace_id,
+            revision="m2",
+        ),
+    )
+
+
+def _runtime_error_response(
+    error: RoutingError | RuntimeErrorBase, *, trace_id: str, profile_id: str,
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=400 if isinstance(error, RoutingError) else error.status_code,
+        content=build_envelope(
+            status="error",
+            error_code=error.error_code,
+            message=error.message,
+            data={"profile_id": profile_id},
             trace_id=trace_id,
             revision="m2",
         ),
@@ -578,14 +570,9 @@ async def resolve_runtime(
     if isinstance(auth, JSONResponse):
         return auth
 
-    service = _get_runtime_service(request)
+    service = runtime_service_for_request(request, resolve_providers=True)
     if payload.site_id and payload.site_id != auth.site_id:
-        return _runtime_error_response(
-            status_code=400,
-            error_code="auth.site_mismatch",
-            message="payload site_id does not match authenticated site",
-            trace_id=auth.trace_id,
-        )
+        return _site_mismatch_response(auth)
 
     runtime_request: RuntimeRequest | None = None
     try:
@@ -593,11 +580,9 @@ async def resolve_runtime(
         resolved = await run_in_threadpool(service.resolve, runtime_request)
     except (RoutingError, RuntimeErrorBase) as error:
         return _runtime_error_response(
-            status_code=400 if isinstance(error, RoutingError) else error.status_code,
-            error_code=error.error_code,
-            message=error.message,
+            error,
             trace_id=(runtime_request.trace_id if runtime_request else auth.trace_id) or "",
-            data={"profile_id": payload.profile_id},
+            profile_id=payload.profile_id,
         )
 
     return JSONResponse(
@@ -629,14 +614,9 @@ async def execute_runtime(
     if isinstance(auth, JSONResponse):
         return auth
 
-    service = _get_runtime_service(request)
+    service = runtime_service_for_request(request, resolve_providers=True)
     if payload.site_id and payload.site_id != auth.site_id:
-        return _runtime_error_response(
-            status_code=400,
-            error_code="auth.site_mismatch",
-            message="payload site_id does not match authenticated site",
-            trace_id=auth.trace_id,
-        )
+        return _site_mismatch_response(auth)
 
     runtime_request: RuntimeRequest | None = None
     try:
@@ -651,17 +631,15 @@ async def execute_runtime(
         result = await to_thread.run_sync(service.execute, runtime_request, limiter=limiter)
     except (RoutingError, RuntimeErrorBase) as error:
         return _runtime_error_response(
-            status_code=400 if isinstance(error, RoutingError) else error.status_code,
-            error_code=error.error_code,
-            message=error.message,
+            error,
             trace_id=(runtime_request.trace_id if runtime_request else auth.trace_id) or "",
-            data={"profile_id": payload.profile_id},
+            profile_id=payload.profile_id,
         )
 
-    success_statuses = {"queued", "running", "succeeded"}
-    status = "ok" if result.status in success_statuses else "error"
-    error_code = "" if result.status in success_statuses else result.error_code
-    if result.status in success_statuses:
+    accepted = result.status in {"queued", "running", "succeeded"}
+    status = "ok" if accepted else "error"
+    error_code = "" if accepted else result.error_code
+    if accepted:
         logger.info(
             "runtime execute completed status=%s run_id=%s trace_id=%s",
             result.status,
@@ -684,34 +662,10 @@ async def execute_runtime(
             error_code=error_code,
             message=(
                 _runtime_execute_success_message(payload, result.status)
-                if result.status in success_statuses
+                if accepted
                 else result.error_message or "runtime execution failed"
             ),
-            data={
-                "run_id": result.run_id,
-                "canonical_run_id": result.canonical_run_id,
-                "status": result.status,
-                "trace_id": result.trace_id,
-                "profile_id": result.profile_id,
-                "provider_id": result.provider_id,
-                "model_id": result.model_id,
-                "instance_id": result.instance_id,
-                "fallback_used": result.fallback_used,
-                "idempotent_replay": result.idempotent_replay,
-                "error_code": result.error_code,
-                "error_message": result.error_message,
-                "error_stage": result.error_stage,
-                "retryable": result.retryable,
-                "retry_exhausted": result.retry_exhausted,
-                "provider_call_count": result.provider_call_count,
-                "execution_context": service.run_projector.build_execution_context_payload(
-                    result.execution_context,
-                ),
-                "task_backend": result.task_backend,
-                "run_lifecycle": result.run_lifecycle,
-                "run_state": result.run_state,
-                "result": result.result,
-            },
+            data=service.run_projector.build_execution_response_payload(result),
             trace_id=result.trace_id,
             revision="m2",
         ),
