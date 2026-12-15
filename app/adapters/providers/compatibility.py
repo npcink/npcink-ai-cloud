@@ -5,6 +5,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any
 
 WORDPRESS_SCENE_MARKER = "\n\nScene input:\n"
@@ -191,6 +192,7 @@ def estimate_token_cost(
     price_output: float | None,
     price_cache_read: float | None,
     price_cache_write: float | None,
+    exact: bool = False,
 ) -> TokenCostEstimate:
     relevant_rates = (
         price_input,
@@ -226,12 +228,23 @@ def estimate_token_cost(
         and price_input is not None
     )
 
-    total_cost = (
-        ((price_input or 0.0) * usage.uncached_input_tokens)
-        + ((cache_read_rate or 0.0) * usage.cache_read_tokens)
-        + ((cache_write_rate or 0.0) * usage.cache_write_tokens)
-        + ((price_output or 0.0) * usage.output_tokens)
-    ) / 1_000_000
+    terms = (
+        (price_input, usage.uncached_input_tokens),
+        (cache_read_rate, usage.cache_read_tokens),
+        (cache_write_rate, usage.cache_write_tokens),
+        (price_output, usage.output_tokens),
+    )
+    if exact:
+        total = sum((Decimal(str(rate or 0)) * tokens for rate, tokens in terms), Decimal(0))
+        total /= 1_000_000
+        total_cost = float(total)
+        if Decimal(str(total_cost)) != total:
+            raise ValueError("exact token cost cannot round-trip through the stored amount")
+    else:
+        total_cost = 0.0
+        for rate, tokens in terms:
+            total_cost += (rate or 0.0) * tokens
+        total_cost = round(total_cost / 1_000_000, 6)
 
     if missing_required_rate:
         mode = "partial_rates"
@@ -241,7 +254,7 @@ def estimate_token_cost(
         mode = "cache_rates"
     else:
         mode = "standard_rates"
-    return TokenCostEstimate(total_cost=round(total_cost, 6), mode=mode)
+    return TokenCostEstimate(total_cost=total_cost, mode=mode)
 
 
 def build_prompt_cache_key(

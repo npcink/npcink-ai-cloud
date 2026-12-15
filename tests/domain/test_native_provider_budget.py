@@ -1,0 +1,203 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.core.db import dispose_engine, get_session, init_schema
+from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, RunRecord, ServiceSetting
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, cny_amount
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    NativeTextBudgetClaimReceipt,
+    ProviderBudgetService,
+)
+from tests.domain.test_native_text_pricing import QUOTE
+from tests.domain.test_provider_budget import _budget_run
+
+
+@pytest.fixture
+def native_budget_url(tmp_path: Path) -> Iterator[str]:
+    url = f"sqlite+pysqlite:///{tmp_path / 'cny-native-budget.sqlite3'}"
+    init_schema(url)
+    try:
+        yield url
+    finally:
+        dispose_engine(url)
+
+
+def native_request(
+    run_id: str, *, quote: dict[str, object] | None = QUOTE,
+) -> tuple[RunRecord, ProviderExecutionRequest]:
+    run, request = _budget_run(run_id)
+    run.execution_kind = "text"
+    candidate: dict[str, object] = {
+        "provider_id": "openai", "model_id": request.model_id, "instance_id": request.instance_id,
+    }
+    if quote is not None:
+        candidate[TEXT_PRICE_CNY] = quote
+    run.policy_json = {"routing_candidates": [candidate]}
+    return run, replace(request, execution_kind="text", policy={"max_output_tokens": 1})
+
+
+def seed_native_budget(session: Session, **policy: float) -> None:
+    session.add(ServiceSetting(
+        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+        enabled=True, status="ready", config_json={"providers": {"openai": policy}},
+    ))
+    session.commit()
+
+
+def reserve(
+    session: Session, run: RunRecord, request: ProviderExecutionRequest,
+    service: ProviderBudgetService | None = None,
+) -> NativeTextBudgetClaimReceipt:
+    return (service or ProviderBudgetService()).claim_native_text(
+        session=session, run=run, request=request, provider_id="openai",
+    )
+
+
+def test_native_cap_exactly_filled_and_one_grid_unit_above_is_rejected(
+    native_budget_url: str,
+) -> None:
+    quote = {**QUOTE, "price_input": 0, "price_output": 50_000, "price_cache_read": 0}
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=0.15, monthly_cny=0.15)
+        for index in range(3):
+            run, request = native_request(f"exact-{index}", quote=quote)
+            assert reserve(session, run, request).estimated_cost_cny == 0.05
+            session.commit()
+        run, request = native_request("over-tick", quote={**quote, "price_output": 0.001})
+        with pytest.raises(ProviderExecutionError) as error:
+            reserve(session, run, request)
+        assert error.value.error_code == "provider.budget_exceeded"
+        session.commit()
+        assert len(list(session.scalars(select(ProviderBudgetClaim)))) == 6
+        counters = session.scalars(select(ProviderBudgetCounter))
+        assert {(r.unit, r.reserved_cost) for r in counters} == {
+            ("CNY", 0.15),
+        }
+
+
+def test_native_reservation_uses_chinese_input_max_cache_rate_and_all_output_bounds(
+    native_budget_url: str,
+) -> None:
+    run, request = native_request("bounds", quote={
+        **QUOTE, "price_input": 2, "price_cache_read": 3, "price_cache_write": 4,
+    })
+    request = replace(
+        request, endpoint_variant="responses",
+        input_payload={"input": "汉" * 50, "max_tokens": 20, "params": {"max_output_tokens": 100}},
+        policy={"max_output_tokens": 5, "max_completion_tokens": 90, TEXT_PRICE_CNY: {}},
+    )
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        assert reserve(session, run, request).estimated_cost_cny == 0.001
+
+
+@pytest.mark.parametrize("quote", [
+    None, {**QUOTE, "price_input": None}, {**QUOTE, "price_output": None},
+    {**QUOTE, "unit": "per_token_cny"}, {**QUOTE, "price_cache_read": 0.0001},
+])
+def test_native_preflight_rejects_missing_partial_or_damaged_quotes(
+    native_budget_url: str, quote: dict[str, object] | None,
+) -> None:
+    run, request = native_request("no-price", quote=quote)
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError, match="frozen CNY text quote"):
+            reserve(session, run, request)
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+
+
+def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
+    native_budget_url: str,
+) -> None:
+    free = {**QUOTE, "price_input": 0, "price_cache_read": 0, "price_output": 0}
+    run, request = native_request("zero", quote=free)
+    service = ProviderBudgetService()
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_usd=1, monthly_usd=1, daily_cny=1)
+        with pytest.raises(ProviderExecutionError, match="CNY day and month limits"):
+            reserve(session, run, request)
+        setting = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        assert setting is not None
+        setting.config_json["providers"]["openai"]["monthly_cny"] = 1
+        session.flush()
+        old = service.claim_before_dispatch(
+            session=session, run=run, request=request, provider_id="openai",
+            model_id=request.model_id,
+        )
+        assert old is not None and old.estimated_cost_usd == 0.05
+        first = reserve(session, run, request)
+        assert first.estimated_cost_cny == 0.0
+        assert reserve(session, run, request) == replace(first, replayed=True)
+        retry = reserve(session, run, replace(request, retry_count=1))
+        assert not set(retry.claim_ids) & set(first.claim_ids)
+        copy = dict(run.policy_json["routing_candidates"][0], instance_id="other-slot")
+        run.policy_json["routing_candidates"].append(copy)
+        switch = reserve(session, run, replace(request, instance_id="other-slot"))
+        assert not set(switch.claim_ids) & set(first.claim_ids + retry.claim_ids)
+        counters = session.scalars(select(ProviderBudgetCounter))
+        assert {(r.unit, r.reserved_cost) for r in counters} == {
+            ("USD", 0.05), ("CNY", 0.0),
+        }
+        run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY] = {**free, "revision": "changed"}
+        with pytest.raises(ProviderExecutionError, match="frozen claims"):
+            reserve(session, run, request)
+        assert len(list(session.scalars(select(ProviderBudgetClaim)))) == 8
+
+
+def test_native_grid_can_carry_a_tick_after_a_large_balance() -> None:
+    assert cny_amount(cny_amount(10_000) + Decimal("0.000000001")) == Decimal("10000.000000001")
+    assert cny_amount(Decimal("3999999.999999999")) == Decimal("3999999.999999999")
+
+
+@pytest.mark.parametrize(("endpoint", "payload", "wire_key", "value"), [
+    ("responses", {"input": "字", "extra": {"max_output_tokens": 4096}},
+     "max_output_tokens", 4096),
+    ("responses", {"input": "字", "params": {"extra": {"max_output_tokens": 4096}}},
+     "max_output_tokens", 4096),
+    ("chat_completions", {"input": "字", "max_tokens": 10, "n": 4}, "n", 4),
+    ("chat_completions", {"input": "字", "max_tokens": 10, "params": {"n": 4}}, "n", 4),
+])
+def test_native_reservation_rejects_unbounded_wire_options(
+    native_budget_url: str, endpoint: str, payload: dict[str, object], wire_key: str, value: int,
+) -> None:
+    run, request = native_request("unsafe-wire")
+    request = replace(request, endpoint_variant=endpoint, input_payload=payload)
+    adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture")
+    _, body = adapter._build_http_request(request)  # construct only, never send
+    assert body[wire_key] == value
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError, match="unbounded CNY text options"):
+            reserve(session, run, request)
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+
+
+def test_native_reservation_accepts_single_completion_and_normal_wp_options(
+    native_budget_url: str,
+) -> None:
+    run, request = native_request("bounded-wire")
+    request = replace(
+        request, endpoint_variant="responses",
+        input_payload={"input": "字", "params": {"max_output_tokens": 10, "temperature": 0},
+                       "n": 1, "extra": {}},
+    )
+    adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture")
+    path, body = adapter._build_http_request(request)
+    assert path == "/responses" and body["max_output_tokens"] == 10
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        assert reserve(session, run, request).estimated_cost_cny == 0.000082

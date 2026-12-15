@@ -177,3 +177,34 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
         counters = _counter_state(session)
         assert len(counters) == 2
         assert {state[1] for state in counters.values()} == {0.09 if reserved else 0.04}
+
+
+def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
+    disposable_pg: str,
+) -> None:
+    from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
+
+    with get_session(disposable_pg) as session:
+        seed_native_budget(session, daily_cny=0.05, monthly_cny=0.05)
+    start = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+    barrier = Barrier(3)
+
+    def attempt(index: int) -> tuple[str, ...]:
+        run, request = native_request("pg-cny-month-replay")
+        service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=2 * index))
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            barrier.wait(timeout=10)
+            ids = reserve(session, run, request, service).claim_ids
+            session.commit()
+            return ids
+
+    with ThreadPoolExecutor(max_workers=3) as threads:
+        results = list(threads.map(attempt, range(3)))
+    assert len(set(results)) == 1
+    with get_session(disposable_pg) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert {(row.claim_id, row.unit) for row in claims} == {
+            (claim_id, "CNY") for claim_id in results[0]
+        }
+        assert len(_counter_state(session)) == 2

@@ -81,6 +81,12 @@ def test_cny_quote_amount_and_completeness() -> None:
     assert estimate_cny_text_cost(missing_usage, QUOTE) == CnyTextCostEstimate(None, "usage_missing")
 
 
+
+def test_one_cny_cache_hit_keeps_positive_cost() -> None:
+    usage = NormalizedProviderUsage(1, 0, 0, 1, 0)
+    assert estimate_cny_text_cost(usage, QUOTE) == CnyTextCostEstimate(0.00000004, "cache_rates")
+
+
 @pytest.mark.parametrize("override", [
     {"unit": "per_million_tokens_usd"}, {"unit": "unknown"}, {"unit": "per_token_cny"},
     {"unit": "per_second_cny"}, {"unit": None}, {"source": ""}, {"revision": 1},

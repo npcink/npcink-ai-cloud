@@ -4,6 +4,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 from sqlalchemy import select, text
@@ -12,7 +13,11 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
-from app.adapters.providers.compatibility import NormalizedProviderUsage, estimate_token_cost
+from app.adapters.providers.compatibility import (
+    NormalizedProviderUsage,
+    estimate_provider_input_tokens,
+    estimate_token_cost,
+)
 from app.core.db import build_postgres_advisory_lock_material
 from app.core.models import (
     ProviderBudgetClaim,
@@ -21,12 +26,19 @@ from app.core.models import (
     RunRecord,
     ServiceSetting,
 )
+from app.domain.catalog.pricing import (
+    cny_amount,
+    cny_text_rates,
+    estimate_cny_text_cost,
+    read_text_price_cny,
+)
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
 DEFAULT_CONSERVATIVE_UNPRICED_COST_USD = 0.05
 DEFAULT_WARNING_RATIO = 0.8
 DEFAULT_REQUIRE_PROVIDER_CONFIGURATION = True
 _USD = "USD"
+_CNY = "CNY"
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +46,22 @@ class ProviderBudgetClaimReceipt:
     claim_ids: tuple[str, ...]
     estimated_cost_usd: float
     warning: bool
+
+
+@dataclass(frozen=True, slots=True)
+class NativeTextBudgetAttempt:
+    provider_id: str
+    model_id: str
+    instance_id: str
+    retry_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class NativeTextBudgetClaimReceipt:
+    claim_ids: tuple[str, ...]
+    estimated_cost_cny: float
+    warning: bool
+    replayed: bool = False  # an existing receipt is not a new dispatch permit
 
 
 class ProviderBudgetService:
@@ -79,44 +107,114 @@ class ProviderBudgetService:
             return None
 
         dispatch_key = self._dispatch_key(run, provider_id, model_id, request.retry_count)
-        self._lock_dispatch(session, dispatch_key)
-        # Read after serialization: the winner may have used a different UTC period,
-        # and a replay must not be rejected against a cap it already occupied.
-        existing_claims = list(
-            session.execute(
-                select(ProviderBudgetClaim, ProviderBudgetCounter.unit)
-                .outerjoin(
-                    ProviderBudgetCounter,
-                    ProviderBudgetCounter.scope_key == ProviderBudgetClaim.scope_key,
-                )
-                .where(
-                    ProviderBudgetClaim.dispatch_key.in_(
-                        (f"{dispatch_key}:day", f"{dispatch_key}:month")
-                    )
-                )
-                .order_by(ProviderBudgetClaim.period_kind)
-                .execution_options(populate_existing=True)
-            )
-        )
-        if existing_claims:
-            for claim, counter_unit in existing_claims:
-                self._require_usd(claim.unit)
-                if counter_unit is not None:
-                    self._require_usd(counter_unit)
-            return ProviderBudgetClaimReceipt(
-                claim_ids=tuple(claim.claim_id for claim, _ in existing_claims),
-                estimated_cost_usd=max(float(claim.reserved_cost) for claim, _ in existing_claims),
-                warning=False,
-            )
+        prior = self._replay(session, dispatch_key, unit=_USD)
+        if prior is not None:
+            return ProviderBudgetClaimReceipt(*prior, warning=False)
         estimated_cost = self._estimate_dispatch_cost(request, config)
-        # The caller may catch an admission error and commit its run failure. Only
-        # the budget changes belong to this savepoint, not that outer transaction.
         with session.begin_nested():
-            return self._reserve_new_dispatch(
+            claim_ids, warning = self._reserve_new_dispatch(
                 session=session, run=run, dispatch_key=dispatch_key, provider_id=provider_id,
                 account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
-                estimated_cost=estimated_cost, warning_ratio=self._warning_ratio(config),
+                estimated_cost=estimated_cost, warning_ratio=self._warning_ratio(config), unit=_USD,
             )
+        return ProviderBudgetClaimReceipt(claim_ids, estimated_cost, warning)
+
+    def claim_native_text(
+        self, *, session: Session, run: RunRecord, provider_id: str,
+        request: ProviderExecutionRequest,
+    ) -> NativeTextBudgetClaimReceipt:
+        """Isolated CNY admission seam; not called by a Provider dispatch path."""
+        attempt = NativeTextBudgetAttempt(
+            provider_id, request.model_id, request.instance_id, request.retry_count,
+        )
+        if (
+            request.run_id != run.run_id or request.site_id != run.site_id
+            or request.execution_kind != "text"
+        ):
+            raise self._native_budget_error("CNY reservation requires a matching text request")
+        output_tokens = self._output_bound(request, native=True)
+        dispatch_key, quote, quote_tag = self._native_identity(run, attempt)
+        row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        config = row.config_json if row is not None and row.enabled else None
+        if not isinstance(config, dict):
+            raise self._native_budget_error("CNY day and month limits are required")
+        policy = self._resolve_policy(session, config, provider_id)
+        if policy is None:
+            raise self._native_budget_error("CNY day and month limits are required")
+        try:
+            daily_limit = self._native_limit(policy.get("daily_cny"))
+            monthly_limit = self._native_limit(policy.get("monthly_cny"))
+        except (InvalidOperation, ValueError):
+            raise self._native_budget_error(
+                "valid explicit CNY day and month limits are required",
+            ) from None
+        account_class = str(policy.get("account_class") or "paid").strip()
+        if account_class not in {"paid", "test"}:
+            raise self._native_budget_error("invalid CNY budget account class")
+        prior = self._replay(session, dispatch_key, unit=_CNY, quote_tag=quote_tag)
+        if prior is not None:
+            return NativeTextBudgetClaimReceipt(*prior, warning=False, replayed=True)
+        rates = cny_text_rates(quote)
+        # Reserve at the worst input rate even when the vendor reports a cache hit/write.
+        max_input_rate = max(
+            rate for key, rate in rates.items() if key != "price_output" and rate is not None
+        )
+        input_tokens = max(1, estimate_provider_input_tokens(
+            request.input_payload, endpoint_variant=request.endpoint_variant,
+        ))
+        usage = NormalizedProviderUsage(
+            total_input_tokens=input_tokens, uncached_input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            cache_read_tokens=0, cache_write_tokens=0,
+        )
+        estimate = estimate_cny_text_cost(usage, {**quote, "price_input": max_input_rate})
+        if estimate.amount_cny is None:
+            raise self._native_budget_error("CNY reservation has no exact cost estimate")
+        # Only budget changes belong to this savepoint, not the outer run transaction.
+        with session.begin_nested():
+            claim_ids, warning = self._reserve_new_dispatch(
+                session=session, run=run, dispatch_key=dispatch_key, provider_id=provider_id,
+                account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
+                estimated_cost=cny_amount(estimate.amount_cny),
+                warning_ratio=self._warning_ratio(config),
+                unit=_CNY, quote_tag=quote_tag,
+            )
+        return NativeTextBudgetClaimReceipt(claim_ids, estimate.amount_cny, warning)
+
+    def _replay(
+        self, session: Session, dispatch_key: str, *, unit: str, quote_tag: str = "",
+    ) -> tuple[tuple[str, ...], float] | None:
+        self._lock_dispatch(session, dispatch_key)
+        # Read after serialization: the winner may have used a different UTC period.
+        prior = list(session.execute(
+            select(ProviderBudgetClaim, ProviderBudgetCounter.unit)
+            .outerjoin(
+                ProviderBudgetCounter,
+                ProviderBudgetCounter.scope_key == ProviderBudgetClaim.scope_key,
+            )
+            .where(ProviderBudgetClaim.dispatch_key.in_(
+                (f"{dispatch_key}:day", f"{dispatch_key}:month"),
+            ))
+            .order_by(ProviderBudgetClaim.period_kind)
+            .execution_options(populate_existing=True)
+        ))
+        if not prior:
+            return None
+        for claim, counter_unit in prior:
+            self._require_unit(claim.unit, unit)
+            if counter_unit is not None:
+                self._require_unit(counter_unit, unit)
+        if unit == _CNY and (
+            len(prior) != 2 or any(
+                counter_unit is None
+                or claim.claim_id != self._claim_id(dispatch_key, period, quote_tag)
+                for (claim, counter_unit), period in zip(prior, ("day", "month"), strict=True)
+            )
+        ):
+            raise self._native_budget_error("CNY replay does not match the two frozen claims")
+        return tuple(claim.claim_id for claim, _ in prior), max(
+            float(claim.reserved_cost) for claim, _ in prior
+        )
 
     def _reserve_new_dispatch(
         self,
@@ -126,13 +224,15 @@ class ProviderBudgetService:
         dispatch_key: str,
         provider_id: str,
         account_class: str,
-        daily_limit: float,
-        monthly_limit: float,
-        estimated_cost: float,
+        daily_limit: float | Decimal,
+        monthly_limit: float | Decimal,
+        estimated_cost: float | Decimal,
         warning_ratio: float,
-    ) -> ProviderBudgetClaimReceipt:
+        unit: str,
+        quote_tag: str = "",
+    ) -> tuple[tuple[str, ...], bool]:
         now = self.now_factory().astimezone(UTC)
-        periods: list[tuple[str, datetime, datetime, float]] = []
+        periods: list[tuple[str, datetime, datetime, float | Decimal]] = []
         day_start = datetime(now.year, now.month, now.day, tzinfo=UTC)
         periods.append(("day", day_start, day_start + timedelta(days=1), daily_limit))
         month_start = datetime(now.year, now.month, 1, tzinfo=UTC)
@@ -142,7 +242,7 @@ class ProviderBudgetService:
             next_month = datetime(now.year, now.month + 1, 1, tzinfo=UTC)
         periods.append(("month", month_start, next_month, monthly_limit))
 
-        counters: list[ProviderBudgetCounter] = []
+        proposed: list[tuple[ProviderBudgetCounter, float | Decimal, float | Decimal]] = []
         for period_kind, period_start, period_end, limit in periods:
             if limit <= 0:
                 continue
@@ -150,7 +250,7 @@ class ProviderBudgetService:
                 provider_id=provider_id,
                 account_class=account_class,
                 period_kind=period_kind,
-                period_start=period_start,
+                period_start=period_start, unit=unit,
             )
             self._ensure_counter(
                 session,
@@ -160,7 +260,7 @@ class ProviderBudgetService:
                 period_kind=period_kind,
                 period_start=period_start,
                 period_end=period_end,
-                limit=limit,
+                limit=float(limit), unit=unit,
             )
             counter = session.scalar(
                 select(ProviderBudgetCounter)
@@ -174,16 +274,15 @@ class ProviderBudgetService:
                     "provider spend budget counter could not be initialized",
                     retryable=False,
                 )
-            self._require_usd(counter.unit)
-            # Policy edits apply to the current period without resetting usage.
-            counter.limit_cost = limit
-            counters.append(counter)
+            self._require_unit(counter.unit, unit)
+            occupied = float(counter.reserved_cost or 0.0)
+            next_total = (
+                cny_amount(occupied) + estimated_cost
+                if isinstance(estimated_cost, Decimal) else occupied + estimated_cost
+            )
+            proposed.append((counter, next_total, limit))
 
-        if any(
-            float(counter.reserved_cost or 0.0) + estimated_cost
-            > float(counter.limit_cost or 0.0)
-            for counter in counters
-        ):
+        if any(total > limit for _, total, limit in proposed):
             raise ProviderExecutionError(
                 "provider.budget_exceeded",
                 f"provider spend budget exhausted for {provider_id}",
@@ -192,17 +291,19 @@ class ProviderBudgetService:
 
         warning = False
         claim_ids: list[str] = []
-        for counter in counters:
-            counter.reserved_cost = round(
-                float(counter.reserved_cost or 0.0) + estimated_cost,
-                6,
-            )
-            ratio = float(counter.reserved_cost) / max(float(counter.limit_cost), 1e-9)
-            period_warning = ratio >= warning_ratio
+        for counter, total, limit in proposed:
+            # Policy edits apply to the current period without resetting usage.
+            counter.limit_cost = float(limit)
+            if isinstance(total, Decimal):
+                counter.reserved_cost = self._store_cny(total)
+                period_warning = total >= Decimal(str(warning_ratio)) * Decimal(str(limit))
+            else:
+                counter.reserved_cost = round(total, 6)
+                period_warning = counter.reserved_cost / max(float(limit), 1e-9) >= warning_ratio
             warning = warning or period_warning
             if period_warning:
                 counter.warning_emitted = True
-            claim_id = f"pclaim_{self._stable_id(dispatch_key + ':' + counter.period_kind)}"
+            claim_id = self._claim_id(dispatch_key, counter.period_kind, quote_tag)
             session.add(
                 ProviderBudgetClaim(
                     claim_id=claim_id,
@@ -213,8 +314,8 @@ class ProviderBudgetService:
                     provider_id=provider_id,
                     account_class=account_class,
                     period_kind=counter.period_kind,
-                    unit=_USD,
-                    reserved_cost=estimated_cost,
+                    unit=unit,
+                    reserved_cost=float(estimated_cost),
                     actual_cost=None,
                     status="claimed",
                 )
@@ -231,11 +332,7 @@ class ProviderBudgetService:
                 account_class,
             )
         session.flush()
-        return ProviderBudgetClaimReceipt(
-            claim_ids=tuple(claim_ids),
-            estimated_cost_usd=estimated_cost,
-            warning=warning,
-        )
+        return tuple(claim_ids), warning
 
     def reconcile(
         self,
@@ -274,7 +371,7 @@ class ProviderBudgetService:
         ))
         # Reject the entire unit mismatch before applying either period's delta.
         for row in [*counters.values(), *claims]:
-            self._require_usd(row.unit)
+            self._require_unit(row.unit, _USD)
         now = self.now_factory().astimezone(UTC)
         for claim in claims:
             if claim.status == "reconciled":
@@ -444,11 +541,11 @@ class ProviderBudgetService:
         return provider_policy if isinstance(provider_policy, dict) else None
 
     @staticmethod
-    def _require_usd(unit: str) -> None:
-        if unit != _USD:
+    def _require_unit(unit: str, expected: str) -> None:
+        if unit != expected:
             raise ProviderExecutionError(
                 "provider.budget_configuration_missing",
-                "USD Provider budget cannot use a non-USD record",
+                f"{expected} Provider budget cannot use a non-{expected} record",
                 retryable=False,
             )
 
@@ -486,6 +583,7 @@ class ProviderBudgetService:
         period_start: datetime,
         period_end: datetime,
         limit: float,
+        unit: str,
     ) -> None:
         values = {
             "scope_key": scope_key,
@@ -494,7 +592,7 @@ class ProviderBudgetService:
             "period_kind": period_kind,
             "period_start_at": period_start,
             "period_end_at": period_end,
-            "unit": _USD,
+            "unit": unit,
             "limit_cost": limit,
             "reserved_cost": 0.0,
             "warning_emitted": False,
@@ -519,15 +617,7 @@ class ProviderBudgetService:
             )
         except (TypeError, ValueError):
             input_tokens = 1024
-        output_tokens = max(1, int(request.policy.get("max_output_tokens") or 1024))
-        # Keep the policy floor. Adapters differ in which output field they use,
-        # so reserve against the largest bound carried by the dispatch payload.
-        params = request.input_payload.get("params")
-        for options in (request.input_payload, params if isinstance(params, dict) else {}):
-            for key in ("max_output_tokens", "max_completion_tokens", "max_tokens"):
-                value = options.get(key)
-                if isinstance(value, int) and not isinstance(value, bool):
-                    output_tokens = max(output_tokens, value)
+        output_tokens = ProviderBudgetService._output_bound(request)
         estimate = estimate_token_cost(
             NormalizedProviderUsage(
                 total_input_tokens=input_tokens,
@@ -552,14 +642,100 @@ class ProviderBudgetService:
         )
 
     @staticmethod
+    def _output_bound(request: ProviderExecutionRequest, *, native: bool = False) -> int:
+        output_tokens = (
+            (1 if "max_output_tokens" in request.policy else 1024) if native
+            else max(1, int(request.policy.get("max_output_tokens") or 1024))
+        )
+        params = request.input_payload.get("params")
+        sources = (request.input_payload, params if isinstance(params, dict) else {})
+        for options in (*sources, request.policy) if native else sources:
+            # Arbitrary wire extras bypass bounded inputs/outputs. Fail closed
+            # rather than duplicate the adapter's option merging and defaults.
+            if native and (options.get("extra") not in (None, {}) or (
+                "n" in options and (type(options["n"]) is not int or options["n"] != 1)
+            )):
+                raise ProviderBudgetService._native_budget_error("unbounded CNY text options")
+            for key in ("max_output_tokens", "max_completion_tokens", "max_tokens"):
+                if key not in options:
+                    continue
+                value = options[key]
+                if native and (type(value) is not int or not 1 <= value <= 2_147_483_647):
+                    raise ProviderBudgetService._native_budget_error("unbounded CNY text options")
+                if isinstance(value, int) and not isinstance(value, bool):
+                    output_tokens = max(output_tokens, value)
+        return output_tokens
+
+    @staticmethod
+    def _native_budget_error(message: str) -> ProviderExecutionError:
+        return ProviderExecutionError(
+            "provider.budget_configuration_missing", message, retryable=False,
+        )
+
+    @staticmethod
+    def _native_limit(value: object) -> Decimal:
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError("CNY cap must be an explicit number")
+        limit = cny_amount(value)
+        if not 0 < limit <= 1_000_000:
+            raise ValueError("CNY cap must be positive and at most one million yuan")
+        return limit
+
+    def _store_cny(self, amount: Decimal) -> float:
+        try:
+            return float(cny_amount(amount))
+        except (InvalidOperation, ValueError):
+            raise self._native_budget_error("CNY budget total cannot be stored exactly") from None
+
+    def _native_identity(
+        self, run: RunRecord, attempt: NativeTextBudgetAttempt,
+    ) -> tuple[str, dict[str, object], str]:
+        route = (attempt.provider_id, attempt.model_id, attempt.instance_id)
+        if not all(route) or attempt.retry_count < 0:
+            raise self._native_budget_error("CNY attempt requires a complete route and retry")
+        saved = (run.policy_json or {}).get("routing_candidates")
+        snapshots = [
+            item for item in (saved if isinstance(saved, list) else [])
+            if isinstance(item, dict) and (
+                item.get("provider_id"), item.get("model_id"), item.get("instance_id"),
+            ) == route
+        ]
+        quote = read_text_price_cny(snapshots[0]) if len(snapshots) == 1 else None
+        try:
+            if quote is None:
+                raise ValueError("missing snapshot")
+            rates = cny_text_rates(quote)
+            if rates["price_input"] is None or rates["price_output"] is None:
+                raise ValueError("partial snapshot")
+        except (InvalidOperation, OverflowError, ValueError):
+            raise self._native_budget_error("missing or invalid frozen CNY text quote") from None
+        identity = json.dumps((
+            run.run_id, *route, attempt.retry_count,
+        ), ensure_ascii=False, separators=(",", ":"))
+        quote_tag = self._stable_id(json.dumps(
+            {
+                "rates": rates, "source": quote["source"], "revision": quote["revision"],
+                "unit": quote["unit"],
+            },
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ))
+        return f"cny:{self._stable_id(identity)}", quote, quote_tag
+
+    def _claim_id(self, dispatch_key: str, period: str, quote_tag: str = "") -> str:
+        tag = f":{quote_tag}" if quote_tag else ""
+        return f"pclaim_{self._stable_id(f'{dispatch_key}:{period}{tag}')}"
+
+    @staticmethod
     def _scope_key(
         *,
         provider_id: str,
         account_class: str,
         period_kind: str,
         period_start: datetime,
+        unit: str = _USD,
     ) -> str:
-        return f"{provider_id}:{account_class}:{period_kind}:{period_start.isoformat()}"
+        prefix = "cny:" if unit == _CNY else ""
+        return f"{prefix}{provider_id}:{account_class}:{period_kind}:{period_start.isoformat()}"
 
     @staticmethod
     def _dispatch_key(

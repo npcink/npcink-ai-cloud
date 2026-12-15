@@ -2,6 +2,7 @@
 
 import math
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 from app.adapters.providers.compatibility import NormalizedProviderUsage, estimate_token_cost
 from app.core.models import CatalogModel
@@ -9,6 +10,8 @@ from app.core.models import CatalogModel
 TEXT_PRICE_CNY = "text_price_cny"
 CNY_TEXT_PRICE_UNIT = "per_million_tokens_cny"
 TEXT_PRICE_FIELDS = ("price_input", "price_output", "price_cache_read", "price_cache_write")
+CNY_AMOUNT_QUANTUM = Decimal("0.000000001")
+_CNY_RATE_QUANTUM = CNY_AMOUNT_QUANTUM * 1_000_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,33 +34,50 @@ def read_text_price_cny(container: object) -> dict[str, object] | None:
     }
 
 
+def cny_amount(value: float | int | Decimal) -> Decimal:
+    """Use a fixed yuan grid and reject loss on the existing float storage boundary."""
+    amount = Decimal(str(value))
+    if (
+        not amount.is_finite() or amount < 0 or amount > 4_000_000
+        or amount % CNY_AMOUNT_QUANTUM != 0
+        or Decimal(str(float(amount))) != amount
+    ):
+        raise ValueError("CNY amount is outside the exact storage range or precision")
+    return amount
+
+
+def cny_text_rates(quote: dict[str, object]) -> dict[str, float | None]:
+    if quote.get("unit") != CNY_TEXT_PRICE_UNIT or not all(
+        isinstance(value, str) and 0 < len(value.strip()) <= 191
+        for value in (quote.get("source"), quote.get("revision"))
+    ):
+        raise ValueError("missing CNY text quote provenance")
+    rates: dict[str, float | None] = dict.fromkeys(TEXT_PRICE_FIELDS)
+    for key in TEXT_PRICE_FIELDS:
+        value = quote.get(key)
+        if value is None:
+            continue
+        if isinstance(value, bool) or not isinstance(value, int | float):
+            raise ValueError("invalid CNY text rate")
+        rate = float(value)
+        if not math.isfinite(rate) or rate < 0 or rate > 1_000_000:
+            raise ValueError("CNY text rate is outside the exact storage range")
+        if Decimal(str(rate)) % _CNY_RATE_QUANTUM != 0:
+            raise ValueError("CNY text rate exceeds three decimal places per million")
+        rates[key] = rate
+    return rates
+
+
 def estimate_cny_text_cost(
     usage: NormalizedProviderUsage, quote: dict[str, object] | None,
 ) -> CnyTextCostEstimate:
     """Estimate only from an operator-priced catalog quote or its saved copy."""
     if quote is None:
         return CnyTextCostEstimate(None, "unpriced")
-    if quote.get("unit") != CNY_TEXT_PRICE_UNIT or not all(
-        isinstance(value, str) and 0 < len(value.strip()) <= 191
-        for value in (quote.get("source"), quote.get("revision"))
-    ):
-        return CnyTextCostEstimate(None, "invalid_quote")
-    rates: dict[str, float | None] = dict.fromkeys(TEXT_PRICE_FIELDS)
     try:
-        for field in TEXT_PRICE_FIELDS:
-            value = quote.get(field)
-            if value is None:
-                continue
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                return CnyTextCostEstimate(None, "invalid_quote")
-            rate = float(value)
-            if not math.isfinite(rate) or rate < 0:
-                return CnyTextCostEstimate(None, "invalid_quote")
-            rates[field] = rate
-        estimate = estimate_token_cost(usage, **rates)
-    except OverflowError:
-        return CnyTextCostEstimate(None, "invalid_quote")
-    if not math.isfinite(estimate.total_cost):
+        estimate = estimate_token_cost(usage, **cny_text_rates(quote), exact=True)
+        cny_amount(estimate.total_cost)
+    except (InvalidOperation, OverflowError, ValueError):
         return CnyTextCostEstimate(None, "invalid_quote")
     if estimate.mode in {"unpriced", "partial_rates"}:
         return CnyTextCostEstimate(None, estimate.mode)
