@@ -1,6 +1,6 @@
 # 文本供应商简化决策与变更记录
 
-2026-12-15 操作者确认方向。先读本页，再改接入、定价、选模或恢复旧入口。**合并前查第 35–37 节：主选已是 Flash，备用旧验证无法沿用，旧版勿先改价，真实摘要未通过。** 这里是开发约束，不是线上清单或切换授权。
+2026-12-15 操作者确认方向。先读本页，再改接入、定价、选模或恢复旧入口。**合并前查第 35–38 节：主选已是 Flash，备用旧验证无法沿用，旧版勿先改价，真实摘要未通过。** 这里是开发约束，不是线上清单或切换授权。
 
 ## 决策：少数官方直连，一条常用文本调用路径
 
@@ -18,7 +18,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
-- 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
+- 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节，Flash Responses 推理参数见第 38 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
 - 预解析与实际选模不一致时，查 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py) 和保存的候选快照（第 21 节）。
 
 ## 依次执行的记录
@@ -323,6 +323,17 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 
 两次 `max_output_tokens` 都为 663，均未传 `reasoning`。[官方 Responses](https://api-docs.deepseek.com/api/create-response/) 默认开启推理，推理与可见输出共用上限。本次摘要的输出额度全部用于推理；隔离脚本仅保留完成与否和用量，未留具体 `status` 字符串或 `incomplete_details.reason`，不能断言确切终止码。它在响应进入适配器解析前停止，因此没有完整的第二次 Cloud 失败落库和 WordPress 错误回执。离线用同用量构造 `incomplete` 验证得到 `provider.output_contract_invalid` 并保留用量，不代替真实回执。
 
-**下次先做离线最小修改评估**：[适配器](../../app/adapters/providers/openai.py)现有连接参数 `default_reasoning_effort=none` 仅在 Chat 生效。离线组包确认 Responses 仍无 `reasoning`；内部显式 `thinking.budget=none` 可生成 `reasoning.effort=none`，但不属于 WordPress 标准请求字段。优先评估在 Responses 组包处复用已有连接选项，保留显式值与未配置行为，不加标题/摘要专线、型号开关或静默重试。先查其他连接及协议兼容；该配置参与文本指纹，改值不能沿用旧证明。若改变现存配置的实际发包语义，也须复核既有证明，不能只看配置是否变动。本批未改运行代码、未验证关闭推理后的实际效果。
+**当时的实现（后续见第 38 节）**：[适配器](../../app/adapters/providers/openai.py)现有连接参数 `default_reasoning_effort=none` 仅在 Chat 生效。离线组包确认 Responses 仍无 `reasoning`；内部显式 `thinking.budget=none` 可生成 `reasoning.effort=none`，但不属于 WordPress 标准请求字段。优先评估在 Responses 组包处复用已有连接选项，保留显式值与未配置行为，不加标题/摘要专线、型号开关或静默重试。先查其他连接及协议兼容；该配置参与文本指纹，改值不能沿用旧证明。若改变现存配置的实际发包语义，也须复核既有证明，不能只看配置是否变动。本批未改运行代码、未验证关闭推理后的实际效果。
 
 收尾：账本关闭，M4 临时目录残留 0；共享双槽与备用许可未变，主选仍为 Flash / Responses，目录基础价仍空，原 6 条同名调用未增加。已清理本机临时站点，未同步、部署或提升共享预览。离线供应商及槽位定向测试 34 通过、325 未选、1 条 Starlette 弃用告警。
+
+### 38. Flash Responses 复用连接的显式关闭推理选项（2026-12-15，仅本地）
+
+**只改连接的 `config.default_reasoning_effort`，不改 WordPress。** 第 37 节的 663 个输出 token 全部用于推理。[官方 Responses 参数](https://api-docs.deepseek.com/api/create-response/)确认 `reasoning.effort=none` 可关闭推理。这不是所有兼容网关的通用约定，按 [ADR-054](../decisions/054-responses-output-boundary-and-no-silent-downgrade.md) 只实现有证据的这一种映射：
+
+- [注册器](../../app/adapters/providers/registry.py)区分连接保存地址和环境缺省地址。只有兼容连接明确保存 `https://api.deepseek.com` 或其 `/v1`（可有尾斜线），配置 `none`，去掉一层 Cloud 命名空间后精确为 `deepseek-flash`，才在 Responses 发 `reasoning: {effort: none}`。未设置、其他值、同名代理、环境补地址、旧名和其他型号保持原样。Chat 仍走自己的规则，不能给 Responses 自动加 `reasoning_effort`。
+- 唯一匹配规则在[适配器](../../app/adapters/providers/openai.py) `responses_nonthinking_model`。`_apply_responses_request_options` 在公共参数合并后才补默认；请求已有 `thinking` 选择或 `extra` 里的推理字段就不补。所有走该连接和型号的 Responses 调用共用，不识别标题/摘要，不改输出上限、重试、备用、计价或结果契约。若只想影响一个任务，不要直接改共享连接。
+- [ProviderRoute.identity_for](../../app/adapters/repositories/catalog_repository.py) 与组包共用匹配规则。旧代码即使配置 `none` 也没发，因此同配置升级时，仅该型号的 Responses 文本复合验证和独立视觉验证加 `responses-effort-none:v1` 标记再计算[指纹](../../app/domain/model_capabilities/evidence.py)。不双读、不改写旧证明。**改连接值**仍遵守第 11 节的连接级文本失效规则，不能把代码升级的影响范围当成改配置的影响范围。
+- 先核对目标环境绑定、受影响型号和有效证明；没有可用路线就暂缓。回退时将请求和指纹一起撤回，若另改过配置须还原，再按原规则核验，不保证旧证明仍有效。上游协议变化或移除该型号时重审此映射，不按名称猜别名。
+
+离线对照：`pytest tests/domain/test_openai_provider.py tests/domain/test_provider_connection_registry.py -k flash_responses_default` 改前 2 失败（请求缺字段），只改组包仍有 1 失败（旧证明被复用），补上指纹后 17 通过。模拟 `incomplete` 仍只发一次，保留 663 输出用量并报 `provider.output_contract_invalid`。`check:changed`（含上述两文件 214 项、发布策略、Ruff、4 个应用文件 mypy）及完整变更文件 Ruff 通过；另跑能力契约、Connector、WordPress 操作和选路 319 项通过，1 条 Starlette 弃用告警。未改真实连接或验证真实摘要，额度及下一步只看[总表](system-simplification.md#真实编辑证据与下一步)。

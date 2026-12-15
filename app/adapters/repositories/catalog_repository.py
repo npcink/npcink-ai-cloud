@@ -11,6 +11,7 @@ from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import (
     model_metadata_override,
     normalize_model_metadata_overrides,
+    responses_nonthinking_model,
     text_endpoint_matches,
 )
 from app.core.models import (
@@ -50,17 +51,26 @@ class ProviderRoute:
     text_identity: str
     namespace: str
     overrides: dict[str, dict[str, object]]
+    responses_nonthinking_model: str | None
 
-    def text_identity_for(self, instance: CatalogInstance) -> str | None:
-        # The probe already fingerprints the actual endpoint. A pending protocol
-        # change must block the old instance even before the catalog is refreshed.
-        override = model_metadata_override(
-            self.overrides, resolve_runtime_model_id(instance.model_id, self.namespace),
-            instance.model_id,
-        )
-        if not text_endpoint_matches(instance.endpoint_variant, override):
-            return None
-        return self.text_identity
+    def identity_for(self, instance: CatalogInstance, capability: str) -> str | None:
+        if capability not in {"text", "vision"}:
+            return self.identity
+        upstream_id = resolve_runtime_model_id(instance.model_id, self.namespace)
+        identity = self.identity
+        if capability == "text":
+            # Block a pending protocol change even before catalog refresh.
+            override = model_metadata_override(self.overrides, upstream_id, instance.model_id)
+            if not text_endpoint_matches(instance.endpoint_variant, override):
+                return None
+            identity = self.text_identity
+        # Older probes did not send the opt-out even with identical saved config.
+        if (
+            instance.endpoint_variant == "responses"
+            and upstream_id == self.responses_nonthinking_model
+        ):
+            return f"{identity}:responses-effort-none:v1"
+        return identity
 
 
 def provider_route_identities(connections: list[ProviderConnection]) -> dict[str, ProviderRoute]:
@@ -71,8 +81,9 @@ def provider_route_identities(connections: list[ProviderConnection]) -> dict[str
         provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
         if not provider_id or provider_id in routes:
             continue
-        base_url = str(connection.base_url or "")
+        base_url = str(connection.base_url or "").strip()
         kind = str(config.get("kind") or connection.provider_type).strip().lower()
+        compatible = kind in OPENAI_COMPATIBLE_CONNECTION_KINDS
         routes[provider_id] = ProviderRoute(
             identity=(
                 provider_id if connection.connection_id == provider_id else
@@ -90,7 +101,11 @@ def provider_route_identities(connections: list[ProviderConnection]) -> dict[str
             namespace=connection_model_namespace(provider_id, config, kind),
             overrides=(
                 normalize_model_metadata_overrides(config.get("model_metadata_overrides"))
-                if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS else {}
+                if compatible else {}
+            ),
+            responses_nonthinking_model=(
+                responses_nonthinking_model(base_url, config.get("default_reasoning_effort"))
+                if compatible else None
             ),
         )
     return routes

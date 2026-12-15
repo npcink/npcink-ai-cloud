@@ -22,13 +22,21 @@ from app.adapters.providers.registry import (
     build_provider_adapters,
     resolve_execution_provider_adapters,
 )
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import ProviderConnection, RunRecord, Site
+from app.core.models import CatalogInstance, ProviderConnection, RunRecord, Site
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage
+from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.probes import (
+    text_model_probe_fingerprint,
+    vision_probe_fingerprint,
+)
 from app.domain.provider_connections.model_allowlist import (
     PROJECTED_ID_LIMIT,
     connection_model_ids,
@@ -308,6 +316,60 @@ def test_connection_timeout_precedence_and_identity(
     assert adapter.timeout_seconds == expected
     assert adapter.organization == "test-org"
     assert adapter.display_name == "Local test"
+
+
+@pytest.mark.parametrize("url, model, endpoint, effort, changed", [
+    ("https://api.deepseek.com/v1/", "deepseek-flash", "responses", " NONE ", True),
+    ("https://api.deepseek.com", "deepseek-flash", "responses", None, False),
+    ("https://api.deepseek.com", "deepseek-flash", "responses", "high", False),
+    ("https://api.deepseek.com", "deepseek-flash", "chat_completions", "none", False),
+    ("https://api.deepseek.com", "deepseek-v4-flash", "responses", "none", False),
+    ("https://api.deepseek.com", "other/deepseek-flash", "responses", "none", False),
+    ("https://api.deepseek.com.example", "deepseek-flash", "responses", "none", False),
+    ("", "deepseek-flash", "responses", "none", False),
+])
+def test_flash_responses_default_only_expires_evidence_for_changed_requests(
+    url: str, model: str, endpoint: str, effort: str | None, changed: bool,
+) -> None:
+    settings = _settings("sqlite+pysqlite:///:memory:")
+    settings.openai_base_url = "https://api.deepseek.com"
+    connection = ProviderConnection(
+        connection_id="direct", provider_type="openai_compatible", base_url=url,
+        config_json={"secretless": True, "default_reasoning_effort": effort},
+    )
+    adapter = build_provider_adapter_from_connection(settings, connection)
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert adapter.base_url == (url or settings.openai_base_url).rstrip("/")
+    routes = provider_route_identities([connection])
+    route = routes["direct"]
+    instance = CatalogInstance(
+        provider_id="direct", model_id=f"direct/{model}", endpoint_variant=endpoint,
+    )
+    for capability, builder, old_identity in (
+        ("text", text_model_probe_fingerprint, route.text_identity),
+        ("vision", vision_probe_fingerprint, route.identity),
+    ):
+        _, body = adapter._build_http_request(ProviderExecutionRequest(
+            run_id="probe", site_id="site", ability_name="probe", profile_id="text.probe",
+            execution_kind=capability, model_id=instance.model_id, instance_id="instance",
+            endpoint_variant=endpoint, trace_id="trace", input_payload={"input": "test"},
+            policy={}, timeout_ms=5000,
+        ))
+        assert body["model"] == model
+        if changed:
+            assert body["reasoning"] == {"effort": "none"}
+        else:
+            assert "reasoning" not in body
+        if endpoint == "chat_completions":
+            assert body["reasoning_effort"] == "none"
+        old = builder(
+            provider_connection_id=old_identity, model_id=instance.model_id,
+            endpoint_variant=endpoint,
+        )
+        current = capability_route_fingerprint(
+            capability=capability, instance=instance, route_identities=routes,
+        )
+        assert current and (current != old) is changed
 
 
 def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fallback(

@@ -220,6 +220,16 @@ def text_endpoint_matches(endpoint: str, override: dict[str, object]) -> bool:
     return endpoint != "ollama_chat"  # Native Ollama always needs an explicit declaration.
 
 
+def responses_nonthinking_model(base_url: str, default_effort: object) -> str | None:
+    """ADR-054: only map an explicit opt-out on the documented direct route."""
+    if (
+        str(default_effort or "").strip().lower() == "none"
+        and base_url.rstrip("/") in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+    ):
+        return "deepseek-flash"
+    return None
+
+
 def normalize_provider_output_hosts(value: Iterable[str]) -> tuple[str, ...]:
     """Normalize exact provider-owned hosts for private media fetch seams."""
 
@@ -258,6 +268,7 @@ class OpenAIProviderAdapter:
         self,
         *,
         base_url: str = "https://api.openai.com/v1",
+        environment_base_url: str = "",
         api_key: str | None = None,
         organization: str | None = None,
         timeout_seconds: float = 30.0,
@@ -276,7 +287,11 @@ class OpenAIProviderAdapter:
         model_metadata_overrides: object = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        # Environment fallback is not part of the saved, verifiable connection.
+        self.base_url = (base_url or environment_base_url).rstrip("/")
+        self._responses_nonthinking_model = responses_nonthinking_model(
+            base_url, default_reasoning_effort,
+        )
         self.api_key = api_key
         self.organization = organization
         self.timeout_seconds = timeout_seconds
@@ -736,7 +751,9 @@ class OpenAIProviderAdapter:
                 del payload["metadata"]
             elif (
                 "response_format" in payload and "response_format" in detail_text
-                and any(word in detail_text for word in ("unavailable", "not available", "unsupported"))
+                and any(
+                    word in detail_text for word in ("unavailable", "not available", "unsupported")
+                )
             ):
                 # Drop only the transport hint; the Cloud output contract still applies.
                 del payload["response_format"]
@@ -1472,6 +1489,14 @@ class OpenAIProviderAdapter:
         options: dict[str, Any],
     ) -> None:
         self._apply_common_request_options(payload, options)
+        if (
+            payload["model"] == self._responses_nonthinking_model
+            and options.get("thinking") is None
+            and not payload.keys() & {
+                "reasoning", "reasoning_effort", "thinking", "think", "max_reasoning_tokens",
+            }
+        ):
+            payload["reasoning"] = {"effort": "none"}
         response_format = self._normalize_responses_text_format(options.get("response_format"))
         if response_format is not None:
             payload["text"] = {"format": response_format}

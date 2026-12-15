@@ -75,12 +75,11 @@ def capability_route_fingerprint(
     if builder is None:
         return None
     route = route_identities.get(instance.provider_id)
-    if capability == "text":
-        identity = route.text_identity_for(instance) if route else None
-        if not identity:
-            return None
-    else:
-        identity = route.identity if route else instance.provider_id
+    if route is None and capability == "text":
+        return None
+    identity = route.identity_for(instance, capability) if route else instance.provider_id
+    if not identity:
+        return None
     return builder(
         provider_connection_id=identity,
         model_id=instance.model_id,

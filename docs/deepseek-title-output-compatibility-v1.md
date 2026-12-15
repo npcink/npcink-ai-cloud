@@ -2,6 +2,8 @@
 
 日期：2026-10-18；验收更新：2026-10-19。
 
+> 2026-12-15：以下是旧 `title_generation` 的历史验收。当前官方标题和摘要均走 `text_generation`，不要恢复按标题分支。Flash Responses 的连接参数、验证与实测缺口见[供应商决策第 37–38 节](engineering/provider-simplification.md)。
+
 Status: implemented and deployed; one real DeepSeek title run and operator adoption/save/reload passed; formal smoke blocked before runtime by the public/internal health access mismatch; fallback acceptance pending.
 
 生产已部署冻结版本 `b8cc6049da7d1c33cbfffc9f8e5521f332a1adb5`。

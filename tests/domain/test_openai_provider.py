@@ -164,6 +164,58 @@ def test_chat_completions_complete_finish_reason_returns_result() -> None:
     assert result.output["output_text"] == "complete"
 
 
+def test_flash_responses_default_keeps_output_limit_and_rejects_incomplete() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.deepseek.com/responses"
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 539, "output_tokens": 663},
+        })
+
+    adapter = OpenAIProviderAdapter(
+        base_url="https://api.deepseek.com/", api_key="mock-key",
+        default_reasoning_effort="none", transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses", model_id="deepseek-flash",
+            input_payload={"input": "摘要", "max_output_tokens": 663},
+        ))
+    assert error.value.error_code == "provider.output_contract_invalid"
+    assert error.value.tokens_out == 663
+    assert len(sent) == 1
+    assert sent[0]["reasoning"] == {"effort": "none"}
+    assert sent[0]["max_output_tokens"] == 663
+    assert not {"thinking", "reasoning_effort", "max_tokens"}.intersection(sent[0])
+
+
+@pytest.mark.parametrize("options, expected", [
+    ({"params": {"thinking": {"budget": "high"}}}, {"reasoning": {"effort": "high"}}),
+    ({"thinking": {}}, {}),
+    ({"extra": {"reasoning": {"effort": "max"}}}, {"reasoning": {"effort": "max"}}),
+    ({"extra": {"reasoning": None}}, {"reasoning": None}),
+    ({"extra": {"thinking": {"type": "enabled"}}}, {"thinking": {"type": "enabled"}}),
+    ({"extra": {"reasoning_effort": "low"}}, {"reasoning_effort": "low"}),
+    ({"extra": {"think": True}}, {"think": True}),
+    ({"extra": {"max_reasoning_tokens": 50}}, {"max_reasoning_tokens": 50}),
+])
+def test_flash_responses_default_never_overwrites_explicit_options(
+    options: dict[str, object], expected: dict[str, object],
+) -> None:
+    adapter = OpenAIProviderAdapter(
+        base_url="https://api.deepseek.com", default_reasoning_effort="none",
+    )
+    _, payload = adapter._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="deepseek-flash",
+        input_payload={"input": "test", **options},
+    ))
+    assert payload == {"model": "deepseek-flash", "input": "test", **expected}
+
+
 @pytest.mark.parametrize("budget", [48, 140])
 def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int) -> None:
     adapter = OpenAIProviderAdapter(

@@ -305,7 +305,8 @@ def _instantiate_connection_adapter(
     if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS:
         return _with_connection_identity(
             OpenAIProviderAdapter(
-                base_url=base_url or settings.openai_base_url,
+                base_url=base_url,
+                environment_base_url=settings.openai_base_url,
                 api_key=credential or None,
                 organization=_coerce_string(config.get("organization")) or None,
                 timeout_seconds=timeout_seconds,
