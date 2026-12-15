@@ -2023,13 +2023,24 @@ def test_m4_tunnel_fails_closed_and_stops_ssh_when_local_health_times_out(
         """#!/bin/sh
 trap 'printf "tunnel-stopped\\n" >> "${FAKE_EVENT_LOG}"; exit 0' TERM
 printf 'tunnel-started\n' >> "${FAKE_EVENT_LOG}"
-while :; do :; done
+while :; do sleep 0.05; done
 """,
         encoding="utf-8",
     )
     fake_ssh.chmod(0o755)
     fake_curl = fake_bin / "curl"
-    fake_curl.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    # Bash SECONDS can cross the timeout boundary on the first probe. Let the
+    # fake SSH process install its TERM trap before reporting failed health.
+    fake_curl.write_text(
+        """#!/bin/bash
+for _ in {1..100}; do
+  [ -s "${FAKE_EVENT_LOG}" ] && break
+  sleep 0.01
+done
+exit 1
+""",
+        encoding="utf-8",
+    )
     fake_curl.chmod(0o755)
     runtime_env = {
         **os.environ,
