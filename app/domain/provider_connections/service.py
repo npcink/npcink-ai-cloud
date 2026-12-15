@@ -44,6 +44,7 @@ from app.core.models import (
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.materialization import (
     ImageGenerationArtifactMaterializationError,
@@ -1437,6 +1438,14 @@ class ProviderConnectionAdminService:
         for model_id, override in overrides.items():
             if not isinstance(override, dict):
                 continue
+            if TEXT_PRICE_CNY in override or (
+                ("unit" in override or "price_unit" in override or "currency" in override)
+                and any(key in override for key in TEXT_PRICE_FIELDS)
+            ):
+                raise ProviderConnectionAdminError(
+                    "provider_connection.price_unit_not_supported",
+                    "native pricing is not enabled; do not attach units to legacy price fields",
+                )
             validated = normalized_overrides.get(_string(model_id), {})
             if "endpoint_variant" in override and "endpoint_variant" not in validated:
                 raise ProviderConnectionAdminError(

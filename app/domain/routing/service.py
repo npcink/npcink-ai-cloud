@@ -7,7 +7,7 @@ from app.adapters.repositories.catalog_repository import (
     provider_route_identities,
 )
 from app.core.db import get_session
-from app.domain.catalog.pricing import catalog_cache_price
+from app.domain.catalog.pricing import catalog_cache_price, read_text_price_cny
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import verified_route_instance_ids
 from app.domain.provider_connections.model_allowlist import (
@@ -103,6 +103,9 @@ class RoutingService:
                 price_cache_read=catalog_cache_price(model, "cache_read"),
                 price_cache_write=catalog_cache_price(model, "cache_write"),
                 capability_tags=instance.capability_tags,
+                text_price_cny=(
+                    read_text_price_cny(model.raw_json) if model.feature == "text" else None
+                ),
             ))
 
         if not candidates:

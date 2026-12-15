@@ -51,6 +51,7 @@ from app.domain.audio_generation.artifacts import (
 from app.domain.audio_generation.contracts import (
     AUDIO_GENERATION_ABILITIES,
 )
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, read_text_price_cny
 from app.domain.cloud_batch_runtime.contracts import (
     CLOUD_BATCH_RUNTIME_ABILITIES,
     CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
@@ -315,6 +316,16 @@ class _ManagedLookupExecutor(Protocol):
         repository: RuntimeRepository,
         input_payload: dict[str, Any],
     ) -> None: ...
+
+
+_CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
+
+
+def _has_saved_text_price_cny(policy: dict[str, object]) -> bool:
+    candidates = policy.get("routing_candidates")
+    return isinstance(candidates, list) and any(
+        isinstance(item, dict) and TEXT_PRICE_CNY in item for item in candidates
+    )
 
 
 class RuntimeService:
@@ -589,6 +600,9 @@ class RuntimeService:
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
+            if _has_saved_text_price_cny(merged_policy):
+                # Refuse before commercial admission can consume run credits.
+                raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
             selected_candidate = resolution.selected_candidate
 
             if connector_envelope is not None:
@@ -2785,15 +2799,23 @@ class RuntimeService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
-        if not candidates:
-            # Compatibility for missing snapshots, not a durable migration of old identities.
+        if not candidates and not _has_saved_text_price_cny(policy):
+            # Compatibility for missing snapshots, never a repair of malformed native pricing.
             resolution = self.routing_service.resolve(
                 profile_id=run.profile_id,
                 execution_kind=run.execution_kind,
             )
             policy = self._apply_routing_snapshot(policy, resolution)
-            run.policy_json = policy
             candidates = resolution.candidates
+        if _has_saved_text_price_cny(policy):
+            # Includes damaged native snapshots. Block before grounding or any Provider write.
+            self.run_lifecycle_service.fail_run(
+                repository, run, error_code="runtime.execute_failed",
+                error_message=_CNY_PRICING_NOT_READY,
+            )
+            return
+        if run.policy_json is not policy:
+            run.policy_json = policy
 
         try:
             input_payload = self._get_execution_input_payload(run)
@@ -6262,6 +6284,10 @@ class RuntimeService:
             "price_cache_read": candidate.price_cache_read,
             "price_cache_write": candidate.price_cache_write,
             "capability_tags": candidate.capability_tags,
+            **(
+                {TEXT_PRICE_CNY: dict(candidate.text_price_cny)}
+                if candidate.text_price_cny is not None else {}
+            ),
         }
 
     def _deserialize_routing_candidates(self, policy: dict[str, object]) -> list[RoutingCandidate]:
@@ -6287,6 +6313,7 @@ class RuntimeService:
                 price_output=self._coerce_float(item.get("price_output")),
                 price_cache_read=self._coerce_float(item.get("price_cache_read")),
                 price_cache_write=self._coerce_float(item.get("price_cache_write")),
+                text_price_cny=read_text_price_cny(item),
                 capability_tags=[
                     str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
                 ],

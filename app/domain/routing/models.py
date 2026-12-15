@@ -19,6 +19,7 @@ class RoutingCandidate:
     price_cache_read: float | None = None
     price_cache_write: float | None = None
     capability_tags: list[str] = field(default_factory=list)
+    text_price_cny: dict[str, object] | None = None
 
 
 @dataclass(slots=True)
