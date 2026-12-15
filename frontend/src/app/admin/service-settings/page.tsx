@@ -26,6 +26,12 @@ import { adminWriteOutcomeUnknown } from '@/lib/admin-write-outcome';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import {
+  budgetLimitIssue,
+  buildProviderBudgetForm,
+  newProviderBudgetRow,
+  RELINK_DAYS_FALLBACK,
+  SMTP_PORT_FALLBACK,
+  SMTP_TIMEOUT_FALLBACK,
   projectServiceSettingsForms,
   assertServiceSetting,
   type AccountingFxForm,
@@ -359,13 +365,13 @@ export default function AdminServiceSettingsPage() {
   const [emailForm, setEmailForm] = useState<EmailForm>({
     enabled: true,
     smtp_host: '',
-    smtp_port: '465',
+    smtp_port: SMTP_PORT_FALLBACK,
     smtp_username: '',
     smtp_username_same_as_from_email: false,
     smtp_password: '',
     smtp_use_ssl: true,
     smtp_use_starttls: false,
-    smtp_timeout_seconds: '20',
+    smtp_timeout_seconds: SMTP_TIMEOUT_FALLBACK,
     from_email: '',
     from_name: '',
     reply_to: '',
@@ -380,7 +386,7 @@ export default function AdminServiceSettingsPage() {
   });
   const [siteRelinkPolicyForm, setSiteRelinkPolicyForm] = useState<SiteRelinkPolicyForm>({
     enabled: true,
-    cooldown_days: '90',
+    cooldown_days: RELINK_DAYS_FALLBACK,
   });
   const [accountingFxForm, setAccountingFxForm] = useState<AccountingFxForm>({
     usd_cny_rate: '7.200000',
@@ -391,21 +397,9 @@ export default function AdminServiceSettingsPage() {
   const [platformPreferencesForm, setPlatformPreferencesForm] = useState<PlatformPreferencesForm>({
     timezone: 'Asia/Shanghai',
   });
-  const [providerBudgetForm, setProviderBudgetForm] = useState<ProviderBudgetForm>({
-    enabled: false,
-    warning_ratio: '80',
-    conservative_unpriced_cost_usd: '0.05',
-    require_provider_configuration: true,
-    providers: [],
-  });
+  const [providerBudgetForm, setProviderBudgetForm] = useState<ProviderBudgetForm>(buildProviderBudgetForm);
   const [providerBudgetAddOpen, setProviderBudgetAddOpen] = useState(false);
-  const [providerBudgetAddForm, setProviderBudgetAddForm] = useState<ProviderBudgetProviderForm>({
-    row_id: '',
-    provider_id: '',
-    account_class: 'paid',
-    daily_usd: '5',
-    monthly_usd: '100',
-  });
+  const [providerBudgetAddForm, setProviderBudgetAddForm] = useState<ProviderBudgetProviderForm>(newProviderBudgetRow);
   const [providerBudgetAddError, setProviderBudgetAddError] = useState('');
   const [savedForms, setSavedForms] = useState<SavedServiceSettingsForms | null>(null);
   const savedFormsRef = useRef<SavedServiceSettingsForms | null>(null);
@@ -795,13 +789,9 @@ export default function AdminServiceSettingsPage() {
   }
 
   function addProviderBudgetRow() {
-    setProviderBudgetAddForm({
-      row_id: `provider-budget-row-new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      provider_id: '',
-      account_class: 'paid',
-      daily_usd: '5',
-      monthly_usd: '100',
-    });
+    setProviderBudgetAddForm(newProviderBudgetRow(
+      `provider-budget-row-new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    ));
     setProviderBudgetAddError('');
     setProviderBudgetAddOpen(true);
   }
@@ -813,8 +803,6 @@ export default function AdminServiceSettingsPage() {
 
   function submitProviderBudgetAdd(_formData: FormData) {
     const providerId = providerBudgetAddForm.provider_id.trim();
-    const daily = Number(providerBudgetAddForm.daily_usd);
-    const monthly = Number(providerBudgetAddForm.monthly_usd);
     if (!providerId) {
       setProviderBudgetAddError(t('admin.service_settings.provider_budget_add_provider_required', {}, 'Select a supplier before adding it.'));
       return;
@@ -823,11 +811,13 @@ export default function AdminServiceSettingsPage() {
       setProviderBudgetAddError(t('admin.service_settings.provider_budget_add_duplicate', {}, 'This supplier already has a budget row.'));
       return;
     }
-    if (!providerBudgetAddForm.daily_usd.trim() || !providerBudgetAddForm.monthly_usd.trim() || !Number.isFinite(daily) || daily < 0 || !Number.isFinite(monthly) || monthly < 0) {
+    const issues = [providerBudgetAddForm.daily_usd, providerBudgetAddForm.monthly_usd]
+      .map((raw) => budgetLimitIssue(raw, providerBudgetAddForm.account_class));
+    if (issues.includes('invalid')) {
       setProviderBudgetAddError(t('admin.service_settings.provider_budget_add_limits_invalid', {}, 'Enter non-negative daily and monthly estimated limits.'));
       return;
     }
-    if (providerBudgetAddForm.account_class === 'paid' && (daily <= 0 || monthly <= 0)) {
+    if (issues.includes('paid-zero')) {
       setProviderBudgetAddError(t('admin.service_settings.provider_budget_add_paid_limits_invalid', {}, 'Paid suppliers need positive daily and monthly estimated limits.'));
       return;
     }
@@ -931,13 +921,13 @@ export default function AdminServiceSettingsPage() {
     const payload: Record<string, unknown> = {
       enabled: emailForm.enabled,
       smtp_host: emailForm.smtp_host,
-      smtp_port: Number(emailForm.smtp_port || 465),
+      smtp_port: Number(emailForm.smtp_port || SMTP_PORT_FALLBACK),
       smtp_username: emailForm.smtp_username_same_as_from_email
         ? emailForm.from_email
         : emailForm.smtp_username,
       smtp_use_ssl: emailForm.smtp_use_ssl,
       smtp_use_starttls: emailForm.smtp_use_starttls,
-      smtp_timeout_seconds: Number(emailForm.smtp_timeout_seconds || 20),
+      smtp_timeout_seconds: Number(emailForm.smtp_timeout_seconds || SMTP_TIMEOUT_FALLBACK),
       from_email: emailForm.from_email,
       from_name: emailForm.from_name,
       reply_to: emailForm.reply_to,
@@ -1144,17 +1134,16 @@ export default function AdminServiceSettingsPage() {
       const seen = new Set<string>();
       providerBudgetForm.providers.forEach((provider) => {
         const providerId = provider.provider_id.trim();
-        const daily = Number(provider.daily_usd);
-        const monthly = Number(provider.monthly_usd);
         if (!providerId) addIssue(`provider-${provider.row_id}-provider_id`, t('admin.service_settings.validation_provider_budget_provider_id', {}, 'Select a supplier for each budget row.'));
         if (providerId) {
           if (seen.has(providerId)) addIssue(`provider-${provider.row_id}-provider_id`, t('admin.service_settings.validation_provider_budget_duplicate', {}, 'Each supplier can have only one budget row.'));
           seen.add(providerId);
         }
-        for (const [field, value] of [['daily_usd', daily], ['monthly_usd', monthly]] as const) {
-          if (!provider[field].trim() || !Number.isFinite(value) || value < 0) {
+        for (const field of ['daily_usd', 'monthly_usd'] as const) {
+          const issue = budgetLimitIssue(provider[field], provider.account_class);
+          if (issue === 'invalid') {
             addIssue(`provider-${provider.row_id}-${field}`, t('admin.service_settings.validation_provider_budget_limits', {}, 'Daily and monthly estimated limits must be non-negative numbers.'));
-          } else if (provider.account_class === 'paid' && value <= 0) {
+          } else if (issue === 'paid-zero') {
             addIssue(`provider-${provider.row_id}-${field}`, t('admin.service_settings.validation_provider_budget_paid_limits', {}, 'Paid suppliers need positive daily and monthly estimated limits.'));
           }
         }
@@ -1251,7 +1240,7 @@ export default function AdminServiceSettingsPage() {
   const emailSetting = data?.settings.portal_email;
   const emailStatus = emailSetting?.status || 'missing_config';
   const emailServerSummary = emailForm.smtp_host
-    ? `${emailForm.smtp_host}:${emailForm.smtp_port || '465'}`
+    ? `${emailForm.smtp_host}:${emailForm.smtp_port || SMTP_PORT_FALLBACK}`
     : t('admin.service_settings.email_summary_not_configured', {}, 'Not configured');
   const emailSenderSummary = emailForm.from_email
     ? `${emailForm.from_name || 'Npcink AI Cloud'} <${emailForm.from_email}>`
@@ -1349,7 +1338,7 @@ export default function AdminServiceSettingsPage() {
       description: activeTab === 'site-relink' && activeGroupDirty
         ? t('admin.service_settings.unsaved_short', {}, 'Unsaved')
         : data?.settings.site_relink_policy.enabled
-          ? `${stringValue(data.settings.site_relink_policy.config.cooldown_days) || '90'} ${t('common.days', {}, 'days')}`
+          ? `${stringValue(data.settings.site_relink_policy.config.cooldown_days) || RELINK_DAYS_FALLBACK} ${t('common.days', {}, 'days')}`
           : t('admin.service_settings.site_relink_disabled', {}, 'Cross-account disabled'),
       tone: activeTab === 'site-relink' && activeGroupDirty
         ? 'attention'

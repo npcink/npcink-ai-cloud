@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  budgetLimitIssue,
+  buildProviderBudgetForm,
+  newProviderBudgetRow,
   projectServiceSettingsForms,
   providerBudgetOptions,
   type ProviderBudgetSetting,
@@ -184,6 +187,7 @@ describe('service settings response projection', () => {
       configured: false,
       status: 'disabled',
     });
+    expect(projection.savedForms.providerBudget).toEqual(buildProviderBudgetForm());
     expect(projection.savedForms.providerBudget).toEqual({
       enabled: false,
       warning_ratio: '80',
@@ -329,4 +333,25 @@ it.each([
   expect(projection.data.settings.provider_budget.runtime).toBeUndefined();
   expect(projection.savedForms.providerBudget.providers[0].provider_id).toBe('openai');
   expect(projection.savedForms.portal.public_base_url).toBe('https://cloud.example.com');
+});
+
+
+describe('provider budget drafts', () => {
+  it('starts every add dialog with a separate paid draft, not a stored row', () => {
+    expect(newProviderBudgetRow('fresh')).toEqual({
+      row_id: 'fresh', provider_id: '', account_class: 'paid', daily_usd: '5', monthly_usd: '100',
+    });
+    expect(buildProviderBudgetForm().providers).not.toBe(buildProviderBudgetForm().providers);
+  });
+
+  it('distinguishes missing limits, test zero and paid zero for both form paths', () => {
+    for (const kind of ['paid', 'test'] as const) {
+      for (const invalid of ['', ' ', '-1', 'bad', 'Infinity']) {
+        expect(budgetLimitIssue(invalid, kind)).toBe('invalid');
+      }
+      expect(budgetLimitIssue('0.01', kind)).toBeNull();
+    }
+    expect(budgetLimitIssue('0', 'paid')).toBe('paid-zero');
+    expect(budgetLimitIssue('0', 'test')).toBeNull();
+  });
 });

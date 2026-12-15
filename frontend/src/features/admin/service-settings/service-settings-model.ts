@@ -235,6 +235,28 @@ function providerBudgetProviders(value: unknown): ProviderBudgetProviderForm[] {
   });
 }
 
+// Client-only placeholders and compatibility for older responses, not server policy.
+export const SMTP_PORT_FALLBACK = '465';
+export const SMTP_TIMEOUT_FALLBACK = '20';
+export const RELINK_DAYS_FALLBACK = '90';
+
+const BUDGET_FALLBACK = {
+  warning_ratio: 0.8,
+  conservative_unpriced_cost_usd: 0.05,
+  require_provider_configuration: true,
+};
+
+export function newProviderBudgetRow(row_id = ''): ProviderBudgetProviderForm {
+  return { row_id, provider_id: '', account_class: 'paid', daily_usd: '5', monthly_usd: '100' };
+}
+
+export function budgetLimitIssue(raw: string, accountClass: ProviderBudgetProviderForm['account_class']) {
+  const value = Number(raw);
+  if (!raw.trim() || !Number.isFinite(value) || value < 0) return 'invalid';
+  if (accountClass === 'paid' && value === 0) return 'paid-zero';
+  return null;
+}
+
 function fallbackProviderBudget(): ProviderBudgetSetting {
   return {
     setting_id: 'provider_account_spend_budget',
@@ -243,9 +265,7 @@ function fallbackProviderBudget(): ProviderBudgetSetting {
     configured: false,
     status: 'disabled',
     config: {
-      warning_ratio: 0.8,
-      conservative_unpriced_cost_usd: 0.05,
-      require_provider_configuration: true,
+      ...BUDGET_FALLBACK,
       providers: [],
     },
     secrets: {},
@@ -255,11 +275,22 @@ function fallbackProviderBudget(): ProviderBudgetSetting {
   };
 }
 
-function providerBudgetWarningPercent(config: unknown): string {
-  const raw = (config as { warning_ratio?: unknown } | null | undefined)?.warning_ratio;
-  const parsed = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0.8;
-  const bounded = Math.min(1, Math.max(0.01, parsed));
-  return String(Math.round(bounded * 1000) / 10);
+export function buildProviderBudgetForm(
+  { enabled, config }: ServiceSetting = fallbackProviderBudget(),
+): ProviderBudgetForm {
+  const raw = config.warning_ratio;
+  const ratio = typeof raw === 'number' && Number.isFinite(raw) ? raw : BUDGET_FALLBACK.warning_ratio;
+  const bounded = Math.min(1, Math.max(0.01, ratio));
+  return {
+    enabled,
+    warning_ratio: String(Math.round(bounded * 1000) / 10),
+    conservative_unpriced_cost_usd: stringValue(config.conservative_unpriced_cost_usd)
+      || String(BUDGET_FALLBACK.conservative_unpriced_cost_usd),
+    require_provider_configuration: boolValue(
+      config.require_provider_configuration, BUDGET_FALLBACK.require_provider_configuration,
+    ),
+    providers: providerBudgetProviders(config.providers),
+  };
 }
 
 function fallbackAccountingFx(): ServiceSetting {
@@ -338,13 +369,13 @@ export function projectServiceSettingsForms(
     email: {
       enabled: email.enabled,
       smtp_host: stringValue(email.config.smtp_host),
-      smtp_port: stringValue(email.config.smtp_port) || '465',
+      smtp_port: stringValue(email.config.smtp_port) || SMTP_PORT_FALLBACK,
       smtp_username: emailUsernameSameAsFromEmail ? emailFromAddress : emailSmtpUsername,
       smtp_username_same_as_from_email: emailUsernameSameAsFromEmail,
       smtp_password: '',
       smtp_use_ssl: boolValue(email.config.smtp_use_ssl, true),
       smtp_use_starttls: boolValue(email.config.smtp_use_starttls, false),
-      smtp_timeout_seconds: stringValue(email.config.smtp_timeout_seconds) || '20',
+      smtp_timeout_seconds: stringValue(email.config.smtp_timeout_seconds) || SMTP_TIMEOUT_FALLBACK,
       from_email: emailFromAddress,
       from_name: stringValue(email.config.from_name),
       reply_to: stringValue(email.config.reply_to),
@@ -366,24 +397,12 @@ export function projectServiceSettingsForms(
     },
     siteRelink: {
       enabled: siteRelinkPolicy.enabled,
-      cooldown_days: stringValue(siteRelinkPolicy.config.cooldown_days) || '90',
+      cooldown_days: stringValue(siteRelinkPolicy.config.cooldown_days) || RELINK_DAYS_FALLBACK,
     },
     platformPreferences: {
       timezone: platformTimezone(platformPreferences.config),
     },
-    providerBudget: {
-      enabled: providerBudget.enabled,
-      warning_ratio: providerBudgetWarningPercent(providerBudget.config),
-      conservative_unpriced_cost_usd:
-        stringValue((providerBudget.config as { conservative_unpriced_cost_usd?: unknown } | null | undefined)?.conservative_unpriced_cost_usd) || '0.05',
-      require_provider_configuration: boolValue(
-        (providerBudget.config as { require_provider_configuration?: unknown } | null | undefined)?.require_provider_configuration,
-        true,
-      ),
-      providers: providerBudgetProviders(
-        (providerBudget.config as { providers?: unknown } | null | undefined)?.providers,
-      ),
-    },
+    providerBudget: buildProviderBudgetForm(providerBudget),
   };
 
   return {

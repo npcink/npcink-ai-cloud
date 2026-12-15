@@ -30,7 +30,7 @@
 | 11 | 专项业务 | 已处理：11a [搜索与图片响应](../cloud-web-search-provider-integration-standard-v1.md#maintenance-note-2026-12-15-simplification-11a)；11b 合并媒体和知识统计的六个纯函数 |
 | 12 | 健康与后台任务 | 已处理：12a 健康扫描与 worker 共用规则；12b 出站回调签名，见下方 |
 | 13 | 观测与 CLI | 已处理：[R] 27，共享运行范围、去掉无效分组和完整明细加载；保留网页独有证据 |
-| 14 | Admin | 待查：请求、表单、状态与重复业务判断；沿用信息层级台账 |
+| 14 | Admin | 已处理：[服务设置](../provider-account-spend-budget-implementation-v1.md)、[台账](../admin-information-hierarchy-implementation-ledger.md#服务设置等价简化2026-12-15)；跨端重合转 15 |
 | 15 | Portal、登录、公共站点 | 待查：请求、组件、配置及状态转换 |
 | 16 | 账户与商业链路 | 受保护审查：授权、订阅、支付、额度，不改变能力 |
 | 17 | 测试 | 待查：准备、模拟、失效依赖；不删保护性断言 |
@@ -79,3 +79,8 @@
 
 - 六条只读命令、服务路由参数、令牌白名单与 M4 代理静态契约由 `cli/tests` 核对；本地假服务器验证 GET，没有连接 M4。CLI 和 Cloud 须分进程跑 pytest，混跑时 `cli/tests/conftest.py` 会遮蔽 `tests.conftest`（转 17）。分开跑 50 + 77 项通过，1 条 Starlette 弃用告警。
 - [既有分工](../cloud-admin-visual-information-architecture-review-standard-v1.md#operational-web-and-cli-boundary) 不变：异常交接保留问题、范围、样本和精确运行。四类异常只对调用缺口取 context 对照；反馈只有聚合，审计只读元数据，不能替代编辑质量分母、审计详情或运行逐笔费用。没有移走网页入口、改 CLI 安装包或扩权。异常筛选的边界样本转 19。
+- 11–13 阶段门禁：`7b210c5a` 的 `pnpm run check:changed` 本地通过，1,152 项、1 条 Starlette 弃用告警、66 文件 mypy、Ruff 及命中的前端和策略检查通过。
+
+## 14 Admin（2026-12-15）
+
+- 对 `frontend/src` 进行 TS/TSX 函数体去空白重复初筛（长度 >130 字符共 21 组），另查 09 的设置回退。服务设置已收口。Admin 内部重复的短渲染回调不能证明请求依赖、草稿生命周期、失效条件相同；不做跨页面通用编辑器。开发入口、登录 Cookie、工单附件、Portal 展示转 15。未改已验收的交互和信息层级。

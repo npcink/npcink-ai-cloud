@@ -80,6 +80,12 @@ deployment is part of this evidence.
 
 ## 默认值的维护入口（2026-12-15，简化 09）
 
-HTTP 空载荷、内部保存、后台读取和执行器原来分别写预警比例、无价预占金额及是否要求配置。后端只改 [provider_budget.py](../app/domain/runtime/provider_budget.py) 的 `DEFAULT_WARNING_RATIO`、`DEFAULT_CONSERVATIVE_UNPRICED_COST_USD`、`DEFAULT_REQUIRE_PROVIDER_CONFIGURATION`。未改既有值、显式 false、存量设置、实际扣费或阈值。输入拒绝、历史脏值投影、运行时保守处理不是一个动作。前端在无响应时的表单占位/旧响应兜底留到总表 14 核查，不让浏览器成为执行策略来源。
+HTTP 空载荷、内部保存、后台读取和执行器原来分别写预警比例、无价预占金额及是否要求配置。后端只改 [provider_budget.py](../app/domain/runtime/provider_budget.py) 的 `DEFAULT_WARNING_RATIO`、`DEFAULT_CONSERVATIVE_UNPRICED_COST_USD`、`DEFAULT_REQUIRE_PROVIDER_CONFIGURATION`。未改既有值、显式 false、存量设置、实际扣费或阈值。输入拒绝、历史脏值投影、运行时保守处理不是一个动作。前端占位与旧响应兜底见下方 14，不让浏览器成为执行策略来源。
 
 空 PATCH 与未配置读取的默认值对照改前后通过，API schema 未变，验证范围见[全仓进度表](engineering/system-simplification.md) 09。回退同批 API、设置与预算实现，不写库。只有版本化契约明确不同才拆出独立缺省值。
+
+## 前端表单（2026-12-15，简化 14）
+
+原来页面初始化、旧响应和字段缺省各写一份值，新增和保存再分别判断日/月上限。现在只改 [service-settings-model.ts](../frontend/src/features/admin/service-settings/service-settings-model.ts)：`BUDGET_FALLBACK` 和 `buildProviderBudgetForm` 给旧数据及初始占位；`newProviderBudgetRow` 每次创建独立草稿；`budgetLimitIssue` 只判断单个限额。新增仍先报任一格式错误，再报付费零值；页面保存仍逐字段反馈，允许测试账户显式零值，不接受空白。SMTP 端口、超时和站点重连天数的表单缺省同样在此维护。缺省不是校验上下界，也不是服务端授权。读取失败、运行统计不可用、显式 false 和保存后待回读绝不改成正常默认值。
+
+改前模型测试 22 项、改后 24 项；PC 证据见[台账](admin-information-hierarchy-implementation-ledger.md#服务设置等价简化2026-12-15)。回退本批仅还原浏览器实现；仅在新增与保存产品规则分化时拆开校验。不要为同步旧客户端常数增加配置 API。
