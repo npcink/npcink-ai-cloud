@@ -256,3 +256,57 @@ def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
         assert len(claims) == 2 and {r.actual_cost for r in claims} == {0.00182}
         counters = _counter_state(session)
         assert len(counters) == 2 and {row[1] for row in counters.values()} == {0.00182}
+
+
+@pytest.mark.parametrize("case", ["aliased", "ambiguous", "mixed"])
+def test_native_budget_sources_agree_with_admission_on_postgres(
+    disposable_pg: str, case: str,
+) -> None:
+    from app.core.models import ProviderBudgetCounter, ProviderConnection, ServiceSetting
+    from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
+    from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
+
+    service = ProviderBudgetService()
+    run, request = native_request(f"postgres-native-source-{case}")
+    with get_session(disposable_pg) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=10)
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        setting.config_json = {"providers": {}}
+        session.add_all([
+            ProviderConnection(
+                connection_id="main", display_name="main", provider_type="openai_compatible",
+                config_json={"provider_id": "openai", "spend_budget": {
+                    "daily_cny": 1, "monthly_cny": 10,
+                }},
+            ),
+            ProviderConnection(
+                connection_id="openai", display_name="archive", provider_type="openai_compatible",
+                enabled=case == "ambiguous",
+                config_json={"provider_id": "openai", "spend_budget": {
+                    "daily_cny": 2, "monthly_cny": 20,
+                }},
+            ),
+        ])
+        if case == "mixed":
+            setting.config_json = {"providers": {"openai": {
+                "daily_cny": 1, "monthly_cny": 10, "daily_usd": 2, "monthly_usd": 20,
+            }}}
+        session.commit()
+        view = service.admin_projection(session=session)
+        if case == "aliased":
+            assert [item["limit_cost_cny"] for item in view["items"]] == [1, 10]
+            assert len(reserve(session, run, request, service).claim_ids) == 2
+            session.commit()
+            assert [item["reserved_cost_cny"] for item in
+                    service.admin_projection(session=session)["items"]] == [0.000014, 0.000014]
+        else:
+            assert view["items"] == []
+            assert view["configuration_issues"][0]["status"] == (
+                "invalid_config" if case == "ambiguous" else "mixed_units"
+            )
+            with pytest.raises(ProviderExecutionError) as rejected:
+                reserve(session, run, request, service)
+            assert rejected.value.error_code == "provider.budget_configuration_missing"
+            session.commit()
+            assert not list(session.scalars(select(ProviderBudgetCounter)))
+            assert not list(session.scalars(select(ProviderBudgetClaim)))

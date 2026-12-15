@@ -20,6 +20,7 @@ from app.core.secrets import decrypt_provider_connection_secret
 from app.domain.provider_connections.model_identity import (
     OPENAI_COMPATIBLE_CONNECTION_KINDS,
     connection_model_namespace,
+    connection_runtime_provider_id,
 )
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
@@ -226,7 +227,7 @@ def _build_provider_adapter_from_connection(
     include_uncredentialed: bool = False,
 ) -> ProviderAdapter | None:
     config = connection.config_json if isinstance(connection.config_json, dict) else {}
-    provider_id = _coerce_string(config.get("provider_id") or connection.connection_id)
+    provider_id = connection_runtime_provider_id(connection.connection_id, config)
     if not provider_id:
         return None
 

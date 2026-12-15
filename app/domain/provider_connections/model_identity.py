@@ -13,6 +13,11 @@ OPENAI_COMPATIBLE_CONNECTION_KINDS = frozenset(
 )
 
 
+def connection_runtime_provider_id(connection_id: str, config: Mapping[str, object]) -> str:
+    """The Provider adapter key is not necessarily the stored connection ID."""
+    return str(config.get("provider_id") or connection_id or "").strip()
+
+
 def normalize_namespace(value: object) -> str:
     return str(value or "").strip().strip("/")
 

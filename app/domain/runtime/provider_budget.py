@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -19,6 +19,7 @@ from app.adapters.providers.compatibility import (
     estimate_provider_input_tokens,
     estimate_token_cost,
 )
+from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
 from app.core.db import build_postgres_advisory_lock_material
 from app.core.models import (
     ProviderBudgetClaim,
@@ -34,10 +35,11 @@ from app.domain.catalog.pricing import (
     read_text_price_cny,
 )
 from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, cny_amount
+from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.runtime.provider_budget_policy import (
-    cny_budget_policy_view,
     has_cny_budget_marker,
-    native_budget_limit,
+    invalid_native_budget_container,
+    resolve_native_budget_policy,
 )
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
@@ -150,21 +152,27 @@ class ProviderBudgetService:
         dispatch_key, quote, quote_tag = self._native_identity(run, attempt)
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         config = row.config_json if row is not None and row.enabled else None
-        if not isinstance(config, dict):
-            raise self._native_budget_error("CNY day and month limits are required")
-        policy = self._resolve_policy(session, config, provider_id)
-        if policy is None:
-            raise self._native_budget_error("CNY day and month limits are required")
-        try:
-            daily_limit = native_budget_limit(policy.get("daily_cny"))
-            monthly_limit = native_budget_limit(policy.get("monthly_cny"))
-        except (InvalidOperation, ValueError):
-            raise self._native_budget_error(
-                "valid explicit CNY day and month limits are required",
-            ) from None
-        account_class = str(policy.get("account_class") or "paid").strip()
-        if account_class not in {"paid", "test"}:
-            raise self._native_budget_error("invalid CNY budget account class")
+        if not isinstance(config, dict) or invalid_native_budget_container(config):
+            raise self._native_budget_error("valid explicit CNY day and month limits are required")
+        providers = config.get("providers", {})
+        sources: list[tuple[object, ...]] = []
+        if provider_id not in providers:
+            # Explicit settings, including a bad value, never need a fallback read.
+            connections = session.execute(select(
+                ProviderConnection.connection_id,
+                ProviderConnection.metadata_json,
+                ProviderConnection.config_json,
+            ).where(
+                ProviderConnection.enabled.is_(True),
+                ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
+            )).tuples()
+            sources = self._native_connection_budget_sources(connections).get(provider_id, [])
+        policy = resolve_native_budget_policy(providers, provider_id, sources)
+        if policy is None or policy["status"] != "ready":
+            raise self._native_budget_error("valid explicit CNY day and month limits are required")
+        account_class = policy["account_class"]
+        daily_limit = cny_amount(policy["daily_cny"])
+        monthly_limit = cny_amount(policy["monthly_cny"])
         prior = self._replay(session, dispatch_key, unit=_CNY, quote_tag=quote_tag)
         if prior is not None:
             return NativeTextBudgetClaimReceipt(*prior, warning=False, replayed=True)
@@ -548,7 +556,8 @@ class ProviderBudgetService:
 
     def admin_projection(self, *, session: Session) -> dict[str, Any]:
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        config = row.config_json if row is not None and isinstance(row.config_json, dict) else {}
+        raw_config = row.config_json if row is not None else {}
+        config = raw_config if isinstance(raw_config, dict) else {}
         enabled = bool(row is not None and row.enabled)
         now = self.now_factory().astimezone(UTC)
         periods = self._periods(now)
@@ -561,17 +570,20 @@ class ProviderBudgetService:
         )
         by_id = {connection.connection_id: connection for connection in connections}
 
-        def budget_provider_id(connection: ProviderConnection) -> str:
-            settings = connection.config_json if isinstance(connection.config_json, dict) else {}
-            return str(settings.get("provider_id") or connection.connection_id).strip()
+        native_sources = self._native_connection_budget_sources(
+            (connection.connection_id, connection.metadata_json, connection.config_json)
+            for connection in connections
+            if connection.enabled and connection.source_role in EXECUTION_PROVIDER_SOURCE_ROLES
+        )
 
         raw_providers = config.get("providers")
         providers = raw_providers if isinstance(raw_providers, dict) else {}
         provider_ids = set(providers) | {
-            budget_provider_id(connection) for connection in connections
+            self._connection_provider_id(connection) for connection in connections
         }
         active_ids = {
-            budget_provider_id(connection) for connection in connections if connection.enabled
+            self._connection_provider_id(connection)
+            for connection in connections if connection.enabled
         }
         counters = list(
             session.scalars(
@@ -608,9 +620,12 @@ class ProviderBudgetService:
         items: list[dict[str, Any]] = []
         issues: list[dict[str, Any]] = []
         missing_ids: set[str] = set()
-        malformed_container = has_cny_budget_marker(
-            {key: value for key, value in config.items() if key != "providers"}
-        ) or (not isinstance(raw_providers, dict) and has_cny_budget_marker(raw_providers))
+        malformed_container = invalid_native_budget_container(raw_config) and (
+            bool(cny_counters) or has_cny_budget_marker(raw_config) or any(
+                has_cny_budget_marker(value)
+                for sources in native_sources.values() for source in sources for value in source
+            )
+        )
         if malformed_container:
             issues.append({"provider_id": None, "unit": _CNY, "status": "invalid_config"})
 
@@ -619,36 +634,29 @@ class ProviderBudgetService:
             issues.append({"provider_id": provider_id, "unit": unit, "status": status})
 
         for provider_id in sorted(provider_ids) if not malformed_container else ():
-            saved = providers.get(provider_id)
-            sources = self._connection_budget_sources(by_id.get(provider_id))
-            policy = self._effective_budget_policy(saved, sources)
-            native = cny_budget_policy_view(saved) or cny_budget_policy_view(policy)
-            if native is None and not isinstance(saved, dict):
-                first_source = next(
-                    (v for v in sources if isinstance(v, dict) or has_cny_budget_marker(v)), None
+            native = resolve_native_budget_policy(
+                providers, provider_id, native_sources.get(provider_id, []),
+                has_counter=provider_id in cny_counters,
+            )
+            if native is not None:
+                if native["status"] != "ready":
+                    issue(provider_id, native["unit"], native["status"])
+                    continue
+                policy, unit = native, _CNY
+            else:
+                # Preserve the old USD read fallback, but never consume a
+                # CNY-marked retired or diagnostic row as a USD policy.
+                legacy_policy = self._effective_budget_policy(
+                    providers.get(provider_id),
+                    self._stored_connection_budget_sources(by_id.get(provider_id)),
                 )
-                native = cny_budget_policy_view(first_source)
-            if native is None and (
-                provider_id in cny_counters
-                or any(has_cny_budget_marker(value) for value in (saved, *sources))
-            ):
-                # A legacy override can hide a native policy; never present the
-                # USD fallback as the complete current budget in that case.
-                issue(provider_id, _CNY, "shadowed_cny" if policy is not None else "missing_config")
-                continue
-            if native is not None and native["status"] != "ready":
-                issue(provider_id, native["unit"], native["status"])
-                continue
-            if policy is None:
-                if provider_id in active_ids and bool(
-                    config.get(
-                        "require_provider_configuration",
-                        DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
-                    )
-                ):
-                    missing_ids.add(provider_id)
-                continue
-            unit = _CNY if native is not None else _USD
+                if legacy_policy is None or has_cny_budget_marker(legacy_policy):
+                    if provider_id in active_ids and bool(config.get(
+                        "require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
+                    )):
+                        missing_ids.add(provider_id)
+                    continue
+                policy, unit = legacy_policy, _USD
             account_class = str(policy.get("account_class") or "paid").strip()
             for kind, start, end in periods:
                 if native is not None:
@@ -757,7 +765,7 @@ class ProviderBudgetService:
             "items": items,
             "connections": [
                 {
-                    "provider_id": budget_provider_id(connection),
+                    "provider_id": self._connection_provider_id(connection),
                     "connection_id": connection.connection_id,
                     "display_name": connection.display_name,
                     "enabled": bool(connection.enabled),
@@ -773,17 +781,39 @@ class ProviderBudgetService:
         return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
     @staticmethod
-    def _connection_budget_sources(connection: ProviderConnection | None) -> tuple[object, ...]:
+    def _connection_provider_id(connection: ProviderConnection) -> str:
+        config = connection.config_json if isinstance(connection.config_json, dict) else {}
+        return connection_runtime_provider_id(connection.connection_id, config)
+
+    @classmethod
+    def _native_connection_budget_sources(
+        cls, connections: Iterable[tuple[str, object, object]],
+    ) -> dict[str, list[tuple[object, ...]]]:
+        by_provider: dict[str, list[tuple[object, ...]]] = {}
+        for connection_id, metadata, raw_config in connections:
+            config = raw_config if isinstance(raw_config, dict) else {}
+            provider_id = connection_runtime_provider_id(connection_id, config)
+            if provider_id:
+                by_provider.setdefault(provider_id, []).append(
+                    cls._connection_budget_sources(metadata, config),
+                )
+        return by_provider
+
+    @staticmethod
+    def _connection_budget_sources(metadata: object, config: object) -> tuple[object, ...]:
+        # Distinguish a missing override from an explicitly damaged value.
+        return tuple(
+            value["spend_budget"] for value in (metadata, config)
+            if isinstance(value, dict) and "spend_budget" in value
+        )
+
+    @classmethod
+    def _stored_connection_budget_sources(
+        cls, connection: ProviderConnection | None,
+    ) -> tuple[object, ...]:
         if connection is None:
             return ()
-        return tuple(
-            value.get("spend_budget")
-            for value in (
-                connection.metadata_json,
-                connection.config_json,
-            )
-            if isinstance(value, dict)
-        )
+        return cls._connection_budget_sources(connection.metadata_json, connection.config_json)
 
     @staticmethod
     def _effective_budget_policy(
@@ -804,7 +834,7 @@ class ProviderBudgetService:
         connection = session.get(ProviderConnection, provider_id)
         return ProviderBudgetService._effective_budget_policy(
             saved,
-            ProviderBudgetService._connection_budget_sources(connection),
+            ProviderBudgetService._stored_connection_budget_sources(connection),
         )
 
     @staticmethod
@@ -820,7 +850,7 @@ class ProviderBudgetService:
         if any(
             has_cny_budget_marker(sources)
             for connection in connections
-            for sources in ProviderBudgetService._connection_budget_sources(connection)
+            for sources in ProviderBudgetService._stored_connection_budget_sources(connection)
         ):
             return True
         return bool(

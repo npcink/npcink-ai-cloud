@@ -1,10 +1,17 @@
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select
 
+from app.adapters.providers.base import ProviderExecutionError
 from app.core.db import get_session
-from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, ServiceSetting
+from app.core.models import (
+    ProviderBudgetClaim,
+    ProviderBudgetCounter,
+    ProviderConnection,
+    ServiceSetting,
+)
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from tests.api.test_service_settings_routes import _build_client
 from tests.conftest import build_internal_headers
@@ -21,7 +28,7 @@ OLD_PAYLOAD = {
 def test_budget_views_read_current_cny_claim_at_explicit_unit_and_precision(tmp_path: Path) -> None:
     url, client = _build_client(tmp_path)
     with get_session(url) as session:
-        seed_native_budget(session, daily_cny=1, monthly_cny=10, daily_usd=2, monthly_usd=20)
+        seed_native_budget(session, daily_usd=2, monthly_usd=20)
         run, request = native_request("read-cny-budget")
         setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         # Seed the original USD in-flight counter as well, then isolate the explicit CNY policy.
@@ -121,6 +128,11 @@ def test_incomplete_or_damaged_cny_stays_visible_and_old_patch_never_overwrites(
         setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         assert setting.config_json == config and setting.enabled
         assert setting.updated_at.replace(tzinfo=None) == original_updated.replace(tzinfo=None)
+        run, request = native_request(f"damaged-budget-{expected}")
+        with pytest.raises(ProviderExecutionError) as rejected:
+            reserve(session, run, request)
+        assert rejected.value.error_code == "provider.budget_configuration_missing"
+        session.commit()
         assert not list(session.scalars(select(ProviderBudgetCounter)))
         assert not list(session.scalars(select(ProviderBudgetClaim)))
 
@@ -130,8 +142,6 @@ def test_legacy_form_cannot_disable_or_shadow_cny_connection_fallback(
     tmp_path: Path,
     storage: str,
 ) -> None:
-    from app.core.models import ProviderConnection
-
     url, client = _build_client(tmp_path)
     with get_session(url) as session:
         seed_native_budget(session)
@@ -161,3 +171,110 @@ def test_legacy_form_cannot_disable_or_shadow_cny_connection_fallback(
         setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         assert setting.config_json == {"providers": {}} and setting.enabled
         assert not list(session.scalars(select(ProviderBudgetCounter)))
+
+
+@pytest.mark.parametrize(("case", "expected_caps", "issue"), [
+    ("alias", (1, 10), None),
+    ("disabled_and_diagnostic", (1, 10), None),
+    ("storage_id_owned_by_another_provider", (1, 10), None),
+    ("other_provider_only", None, None),
+    ("two_enabled_sources", None, "invalid_config"),
+    ("explicit_settings", (4, 40), None),
+    ("explicit_usd", None, "shadowed_cny"),
+    ("explicit_mixed", None, "mixed_units"),
+    ("explicit_wrong_unit", None, "invalid_config"),
+    ("explicit_damaged_class", None, "invalid_config"),
+    ("explicit_damaged_row", None, "invalid_config"),
+    ("explicit_null_row", None, "invalid_config"),
+    ("damaged_container", None, "invalid_config"),
+    ("damaged_container_unmarked", None, "invalid_config"),
+    ("metadata_precedence", (5, 50), None),
+    ("invalid_metadata", None, "invalid_config"),
+])
+def test_runtime_read_and_isolated_reserve_agree_on_native_budget_source(
+    tmp_path: Path, case: str, expected_caps: tuple[int, int] | None, issue: str | None,
+) -> None:
+    native = {"daily_cny": 1, "monthly_cny": 10}
+    other = {"daily_cny": 2, "monthly_cny": 20}
+    legacy = {"daily_usd": 3, "monthly_usd": 30}
+    url, client = _build_client(tmp_path)
+
+    def connection(
+        key: str, provider_id: str = "openai", budget: dict[str, int] | None = None, **kwargs: Any,
+    ) -> ProviderConnection:
+        return ProviderConnection(
+            connection_id=key, display_name=key, provider_type="openai_compatible",
+            config_json={
+                "provider_id": provider_id, "spend_budget": native if budget is None else budget,
+            },
+            **kwargs,
+        )
+
+    providers: object = {
+        "explicit_settings": {"openai": {"daily_cny": 4, "monthly_cny": 40}},
+        "explicit_usd": {"openai": legacy},
+        "explicit_mixed": {"openai": {**native, **legacy}},
+        "explicit_wrong_unit": {"openai": {**native, "unit": "USD"}},
+        "explicit_damaged_class": {"openai": {**native, "account_class": False}},
+        "explicit_damaged_row": {"openai": [native]},
+        "explicit_null_row": {"openai": None},
+        "damaged_container": [native],
+        "damaged_container_unmarked": [],
+    }.get(case, {})
+    with get_session(url) as session:
+        seed_native_budget(session, **native)
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        setting.config_json = {"providers": providers}
+        if case != "other_provider_only":
+            if case == "metadata_precedence":
+                session.add(connection(
+                    "main", metadata_json={"spend_budget": {"daily_cny": 5, "monthly_cny": 50}},
+                ))
+            elif case == "invalid_metadata":
+                session.add(connection("main", metadata_json={"spend_budget": None}))
+            else:
+                session.add(connection("main"))
+        if case in {"storage_id_owned_by_another_provider", "other_provider_only"}:
+            session.add(connection("openai", "deepseek", budget=other))
+        elif case == "disabled_and_diagnostic":
+            session.add_all([
+                connection("openai", budget=other, enabled=False),
+                connection("check", budget=other, source_role="diagnostic_source"),
+            ])
+        elif case in {"two_enabled_sources", "explicit_settings"}:
+            session.add(connection("openai", budget=other, source_role="dual_source"))
+        session.commit()
+
+    response = client.get(SETTINGS_PATH, headers=build_internal_headers())
+    assert response.status_code == 200
+    runtime = response.json()["data"]["settings"]["provider_budget"]["runtime"]
+    items = [item for item in runtime["items"] if item["provider_id"] == "openai"]
+    assert runtime["legacy_write_allowed"] is False
+    assert [row["status"] for row in runtime["configuration_issues"]] == ([issue] if issue else [])
+    if case == "other_provider_only":
+        assert [(item["provider_id"], item["limit_cost_cny"]) for item in runtime["items"]] == [
+            ("deepseek", 2), ("deepseek", 20),
+        ]
+    with get_session(url) as session:
+        run, request = native_request(f"budget-source-{case}")
+        if expected_caps is None:
+            assert items == []
+            with pytest.raises(ProviderExecutionError) as rejected:
+                reserve(session, run, request)
+            assert rejected.value.error_code == "provider.budget_configuration_missing"
+            session.commit()  # denial does not rely on rolling back the caller
+            assert not list(session.scalars(select(ProviderBudgetCounter)))
+            assert not list(session.scalars(select(ProviderBudgetClaim)))
+        else:
+            day_and_month = [(i["period_kind"], i["unit"], i["limit_cost_cny"]) for i in items]
+            assert day_and_month == [
+                ("day", "CNY", expected_caps[0]), ("month", "CNY", expected_caps[1]),
+            ]
+            receipt = reserve(session, run, request)
+            session.commit()
+            counters = session.scalars(select(ProviderBudgetCounter))
+            assert {(row.period_kind, row.unit, row.limit_cost) for row in counters} == {
+                ("day", "CNY", expected_caps[0]), ("month", "CNY", expected_caps[1]),
+            }
+            claims = session.scalars(select(ProviderBudgetClaim))
+            assert {row.claim_id for row in claims} == set(receipt.claim_ids)

@@ -131,13 +131,20 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
             reserve(session, run, request)
         setting = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         assert setting is not None
-        setting.config_json["providers"]["openai"]["monthly_cny"] = 1
-        session.flush()
+        setting.config_json = {"providers": {"openai": {
+            "daily_usd": 1, "monthly_usd": 1, "daily_cny": 1, "monthly_cny": 1,
+        }}}
+        with pytest.raises(ProviderExecutionError, match="CNY day and month limits"):
+            reserve(session, run, request)
+        # Exercise the supported USD path before the explicit CNY transition.
+        # Change only the policy fixture, never the existing counter.
+        setting.config_json = {"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}}
         old = service.claim_before_dispatch(
             session=session, run=run, request=request, provider_id="openai",
             model_id=request.model_id,
         )
         assert old is not None and old.estimated_cost_usd == 0.05
+        setting.config_json = {"providers": {"openai": {"daily_cny": 1, "monthly_cny": 1}}}
         first = reserve(session, run, request)
         assert first.estimated_cost_cny == 0.0
         assert reserve(session, run, request) == replace(first, replayed=True)
