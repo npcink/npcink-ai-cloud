@@ -34,7 +34,7 @@
 | 15 | Portal、登录、公共站点 | 已处理：15a 开发入口、Cookie 与本地缺省；15b 展示和下载，见下方 |
 | 16 | 账户与商业链路 | 已审查：只去掉新订单限流的纯转发；授权、试用、结算与历史不变，见下方 |
 | 17 | 测试 | 已处理：合并两组测试准备，修复联合收集与关闭告警；保留保护性断言 |
-| 18 | 工程与部署 | 待查：命令、脚本、构建与部署配置；保留强制门禁与恢复能力 |
+| 18 | 工程与部署 | 已处理：删两处失效调试透传；保留真实主机限制、门禁与恢复能力 |
 | 19 | 兼容与暂停 | 待集中决策；先核 [R] 第三阶段清单、[P] 存量证据、[兼容矩阵](../compatibility-matrix.md) |
 | 20 | 最终验收 | 待逐项反查下列场景、文档一致性和本地回归 |
 
@@ -51,7 +51,7 @@
 
 ## 09 设置与环境（2026-12-15）
 
-- 对 240 个 `Settings` 字段做精确名称初筛，再核非 Python 入口与动态读取。九个未在其他 Python 文件直接命中的名字中，八个是生产禁止非空的旧凭据（动态 `getattr`），`tei_model_ids` 参与启动验证和运维状态读取；都保留。七份 Compose 不能单凭 Settings 无字段删配置：Next、引导、状态脚本、proof 各有消费者。M4 两份 `LOCAL_DEBUG_DOCK_ALLOWED_HOSTS` 未见当前消费者，转 18 核对启动链和真实主机限制区别。
+- 对 240 个 `Settings` 字段做精确名称初筛，再核非 Python 入口与动态读取。九个未在其他 Python 文件直接命中的名字中，八个是生产禁止非空的旧凭据（动态 `getattr`），`tei_model_ids` 参与启动验证和运维状态读取；都保留。七份 Compose 不能单凭 Settings 无字段删配置：Next、引导、状态脚本、proof 各有消费者。M4 两份 `LOCAL_DEBUG_DOCK_ALLOWED_HOSTS` 未见当前消费者，18 已核对启动链并删除透传。
 - [预算默认值](../provider-account-spend-budget-implementation-v1.md) 与站点换绑天数各自复用已有领域常量。媒体识别计划的读取在 Admin 和运行侧重复；只改 `service_settings_values.media_recognition_config`、`platform_timezone`。只返回允许的字段，不合并实际启用条件、写入校验、跨日窗口和时区计算；保留旧服务模块常量导入。回退整批设置代码即可；只有读取契约分化才拆开，不能借此开放存量配置字段。
 - 改前 28 项通过；三项请求 JSON Schema 哈希一致，864 组设置投影与旧版一致。改后设置、预算、图片证据、换绑、部署与安全契约共 164 项通过；补保留常量导入后复验 8 项，1 条 Starlette 弃用警告，Ruff/mypy 通过。无配置写入或发布。
 
@@ -104,3 +104,9 @@
 - AST 函数体筛重后核对断言和故障注入。Portal/Web 的五种邮件记录只改 [RecordingPortalEmailSender](../../tests/api/portal_email_test_support.py)，Portal 子类仍负责工单通知和故障。四处支付宝合成密钥、三处签名只改 [alipay_test_support](../../tests/alipay_test_support.py)，每次新建测试密钥，签名独立于应用，退款不再导入其他用例文件。不合并不同接口的断言、旧配置拒绝与权限反例。
 - 原联合收集出现 7 个导入错误；明确 `tests` 包后 `pytest --collect-only -q tests cli/tests` 收到 6,502 项。媒体 flush 错误测试在析构时第二次抛出中断；测试流先真正关闭再抛出预定中断，仍核对主异常身份，新增已关闭断言。以 `-W error::pytest.PytestUnraisableExceptionWarning` 验证，联合小集 53 项通过；邮件、支付、媒体等定向 400 项通过、1 项缺一次性 PostgreSQL 跳过，仍有 Starlette 弃用告警。十文件 Ruff 通过。
 - 只改测试；包标识、关闭夹具可分别撤回（将重新暴露上述失败），共用夹具与导入方一起撤回。只有模拟协议或故障语义分化才拆；不以放宽断言、过滤告警或删除用例修复。
+
+## 18 工程与部署（2026-12-15）
+
+- [命令清单](../engineering-command-inventory-standard-v1.md)核对根 132、前端 33 个命令，各自无完全相同命令体。构建、预览、发布、回滚的目标、密钥来源和验收责任不同，不把名字相近的入口折成同一脚本；保留 CI 和恢复门禁。
+- 旧调试入口移除后，仓内 `NPCINK_CLOUD_LOCAL_DEBUG_DOCK_ALLOWED_HOSTS` 只剩主预览和前端槽两处透传。核对 `frontend/scripts/m4-preview-start.sh` 的构建/开发分支和槽的直接 Next 命令，删除两行。仍按 [前端开发说明](../../frontend/DEVELOPMENT.md)分别维护 `NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST` 和 `NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST`；没有放宽缺省值。仅恢复有明确读取方的调试入口才恢复相应透传，不导入旧环境或修改主机。
+- 改前后七文件 184 项通过。逐份解析 YAML（保留 `!override`）仅少目标键。工作树没有 `.env`，未解析实际环境；Compose `config --no-env-resolution --quiet` 对 dev + preview 和模拟槽参数均通过，命令清单与发布策略通过。`check:changed -- --plan` 标记 L2，静态验证不代替 M4 构建、部署与人验。
