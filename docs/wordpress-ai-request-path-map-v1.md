@@ -1,10 +1,10 @@
 # WordPress AI 请求链路地图（含代码位置）
 
-Status: active reference map. Cloud 主链于 2026-12-15 按本地实现复核；修改取舍和反例查
+Status: active reference map. 2026-12-15 按本地 Cloud 与 Addon `5fdbf93` 复核；修改取舍和反例查
 [Runtime 维护记录](engineering/runtime-simplification.md)与[供应商维护记录](engineering/provider-simplification.md)。
 
 本文只做一件事：把「用户在编辑器点一下 AI 按钮，到结果回来、采用行为再回流」这条跨仓库链路
-画成一张可对照代码位置的地图。
+画成一张可对照代码位置的地图。**目前标准文本可生成不等于有采用记录**，见第 ⑬ 步。
 
 权威边界与所有权定义不在本文，而在
 [WordPress AI 入口到反馈闭环](current-wordpress-ai-entry-to-feedback-flow-v1.md)；
@@ -24,8 +24,8 @@ Npcink Cloud Addon（连接 / 授权 / 任务投影 / 实现官方 SDK 的 Provi
 Npcink AI Cloud（契约 → 幂等检查 → 路由与授权 → 创建 Run → Provider 执行 → 更新结果）
         ↓  返回建议
 WordPress（官方插件展示建议对话框 → 人工修改 → 保存 / 发布）
-        ↓  采用与质量事件
-Npcink AI Cloud（/v1/agent-feedback/* 接收证据）
+        ↓  仅匹配本地跟踪条件的事件；标准文本存在断点
+Npcink AI Cloud（插件观测、采用反馈和旅程是不同证据）
 ```
 
 ## 分步时序
@@ -49,23 +49,21 @@ Addon 通过 WordPress 过滤器回答，代码在
 | `wpai_preferred_vision_models` | 视觉任务 |
 | `wpai_preferred_image_models` | 图片任务 |
 | `wpai_generated_image_filename` | 生成图片的文件名 |
-| `wpai_feature_ai` / `wpai_features_enabled` | 功能开关 |
 
 效果：**Cloud 成为官方插件可选的 Provider 之一**，官方插件的请求落点因此改变。
 
 ### ③ Addon 实现官方 SDK 的 Provider 接口
 
-同一文件里：
+注册与执行不在同一文件。以下路径均相对 Addon `includes/`：
 
-- `generateTextResult( array $prompt )` — 文本结果
-- `generateImageResult( array $prompt )` — 图片结果
-
-这两个方法是官方 AI Client SDK 的 Provider 契约，Addon 在里面转调 Cloud。
+- 标准文本：`class-cloud-wordpress-ai-text-model.php` 的 `generateTextResult` 读取已授权 Ability 上下文，发送 `text_generation`；`ai/editorial-notes` 另走注册任务投影。不要为标题、摘要再建 Cloud 分派表。
+- ALT：`class-cloud-wordpress-ai-vision-text-model.php` 的 `generateTextResult` → `Npcink_Cloud_WordPress_AI_Alt_Text_Handoff::dispatch`。图片另查 `class-cloud-wordpress-ai-image-model.php` 的 `generateImageResult`，编辑仍受 Cloud 暂停约束。
 
 ### ④ Addon 调 Cloud
 
-`npcink-cloud-addon/includes/class-cloud-runtime-client.php` 的
-`execute_runtime( $payload, $trace_id, $idempotency_key )` → **`POST /v1/runtime/execute`**。
+标准文本新请求走 `execute_with_receipt_recovery` → `bootstrap.php` 的 `npcink_cloud_addon_execute_wordpress_ai_connector_runtime` → `class-cloud-runtime-client.php` 的 `execute_wordpress_ai_connector_runtime` → `normalize_wordpress_ai_connector_request` → 签名 **`POST /v1/runtime/execute`**。不是同文件的通用 `execute_runtime`。
+
+若匹配到待核回执，`recover_text_result` 按原幂等键只读查找，成功后再查结果。找不到回执不授权二次派发；不是并发锁，也不覆盖本地暂存失效后的新操作。
 
 用 `run_id` 串联运行记录、调用与用量。请求可以带 `profile_id`，但对 Connector 文本请求，
 Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中的 `text.balanced` 判断实际选模。
@@ -127,10 +125,10 @@ Cloud 返回 → Addon → 官方插件弹出建议对话框（可编辑文本�
 
 ### ⑬ 采用与质量事件回流
 
-- Addon `includes/class-cloud-editor-assist-quality.php` 在生成时记录**文章 ID + 结果哈希**；
-- 保存时由 `wp_after_insert_post` 按同一文章 ID 匹配：精确匹配记为 `saved_exact_output`，
-  未匹配只记为 `saved_after_generation_unmatched`——**后者不等于「修改后采用」**；
-- 事件上传到 `/v1/agent-feedback/events` 与 `/v1/customer-journey/events`。
+先核[标准文本与本地跟踪键的断点](current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)。下面是满足跟踪条件时的路径，不是每次生成都会发生：
+
+- `class-cloud-editor-assist-quality.php` 的 `record_generation` 在 WordPress 本地保存待匹配记录；`wp_after_insert_post` 按文章、质量会话和任务核对结果哈希。`saved_after_generation_unmatched` 只表示保存但未精确匹配，不等于修改后采用。
+- `class-cloud-observability-collector.php` 的 `capture_event` 走插件观测；精确匹配 `saved_exact_output` 才进入 `capture_editor_adoption`，有运行和生成标识时缓冲采用反馈。`class-cloud-customer-journey.php` 另记旅程。三者都不能用 Cloud 生成成功代替，也不能用本地入缓冲证明送达。
 
 ## Addon 调用的 Cloud 端点
 
@@ -138,12 +136,13 @@ Cloud 返回 → Addon → 官方插件弹出建议对话框（可编辑文本�
 | --- | --- |
 | `POST /v1/runtime/execute` | 核心执行入口 |
 | `GET /v1/runs/{id}` | 查询运行 |
+| `GET /v1/runs/by-idempotency/{key}`、`GET /v1/runs/{id}/result` | 同站点回执与结果恢复 |
 | `GET /v1/entitlements/current` | 当前权益 |
 | `/v1/runtime/media/uploads`、`/v1/runtime/media/artifacts/*`、`/v1/runtime/media/jobs` | 媒体上传与任务 |
 | `/v1/observability/plugin-summary`、`/v1/observability/plugin-events` | 插件观测 |
 | `/v1/customer-journey/summary`、`/v1/customer-journey/events` | 用户旅程 |
 | `/v1/agent-feedback/summary`、`/v1/agent-feedback/events` | 采用与质量反馈 |
-| `/v1/runs/nightly-inspection/recent` | 夜间巡检 |
+| `/v1/runs/nightly-inspection/recent` | 夜间巡检历史，非执行入口 |
 
 ## 边界：谁说了算
 

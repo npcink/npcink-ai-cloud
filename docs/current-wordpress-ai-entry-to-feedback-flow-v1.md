@@ -3,10 +3,17 @@
 Status: current implementation boundary check; verify runtime and connector
 evidence before treating it as acceptance proof.
 
-下一阶段使用[标题生成真实使用与质量观察记录](title-quality-observation-2026-09.md)
-复用已有基线并记录正常编辑中的人工判断；新增样本尚待积累。
+## 标准文本反馈复核（2026-12-15）
 
-## 当前状态（2026-09-09，优先于下方历史状态）
+**当前本地标准文本的生成与采用证据没有接通。** 只核对 Addon `5fdbf93` 源码和内存夹具，未核实已安装版本、真实编辑器或生产。下方 9 月验收保留为当时证据，不能推断当前采用率，也不能把未记录当成未采用。
+
+- [请求链路第 ③–④、⑬ 步](wordpress-ai-request-path-map-v1.md)：Addon `includes/class-cloud-wordpress-ai-text-model.php` 把标准文本的 `$task = text_generation` 同时传给旅程和 `record_generation`。`class-cloud-customer-journey.php` 与 `class-cloud-editor-assist-quality.php` 的 `TRACKED_TASKS` 仍只接收 `title_generation`、`content_summary`、`content_rewrite`，两边均提前返回。单测直接传旧键不能证明真实入口相连。
+- 复验：用 Addon `tests/behavior-wordpress-ai-standard-text.php` 的模拟 HTTP、`$generate` 和 `$success`，启用模拟监测，给不同文章分别运行 `ai/title-generation`、`ai/summarization`；都返回预期 run ID，出站任务均为 `text_generation`，质量 `PENDING_OPTION` 与旅程 `BUFFER_OPTION` 均为 0。再用 `tests/helpers.php` 每轮清空状态，开启监测，以有效文章和会话分别调用 `capture_generation(..., 'started', ...)` 与 `record_generation`；标准键两项 0，三个旧键各为 1。没有发送真实请求或修改外仓。
+- **建议单独决策**：若继续观测，先在 Addon 从已验证的 Ability 上下文确定本地观测类别，确认可比的是最终可见建议而非 JSON 外壳；不能把所有 `text_generation` 当标题，不能恢复旧远程任务、复制提示词或扩充 Cloud 写权。先测关闭监测、未知能力、精确/未匹配保存、重复生成与投递幂等，再按真实 `run_id` 核对接收；若放弃观测，应显式修订验收目标。此记录不授权任何一种变更。
+
+## 历史基线（2026-09-09）
+
+保留[标题生成真实使用与质量观察记录](title-quality-observation-2026-09.md)，新增样本须按上方复核重新确认链路。
 
 日志兼容修复已随 Addon #142 合并；#143–#147 保存真实验收、规范和可复用的
 自然 Cron 检查工具。标题生成、原样采用、草稿保存、正常批次恢复，以及图片生成

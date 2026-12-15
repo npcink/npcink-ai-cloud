@@ -2,13 +2,15 @@
 
 2026-12-15 开始。目标是**一个规则只改一处，拿到一次请求就能追到实际行为**，不以删行数、抽象层数或文件大小验收。这里记进度和证据索引，不另建框架、重复模块决策或改写历史验收。先读 [AGENTS](../../AGENTS.md)、本表和对应模块记录，再补分支或恢复旧入口。
 
+**当前交接：00–20 本地排查和可独立实施的简化已完成。** 查日常修改直接看[场景反查](#20-场景反查与本地验收2026-12-15)；行为取舍集中在[第 19 项](#19-兼容暂停与待决策2026-12-15)。优先核标准文本反馈断点，再核回调旧值。本文不确认真实编辑采用、远端合并或部署。
+
 ## 怎样继续
 
 每次只做一项：盘点入口和数据流 → 核对调用方、动态注册、历史写入和反例 → 判定删除 / 合并 / 简化 / 保留 / 待决策 → 建立改前对照 → 最小修改 → 对照验证 → 同批更新模块记录与本表。没有问题也写明核对依据，不为打勾制造重构。
 
 - 优先删除无消费者且无保留义务的代码、直接调用、复用已有能力。没有变化需求不加配置；未知结果不能靠盲目重发掩盖。不同信任边界、时序、存储和计费语义不强行合并。
 - 每项变更在已有权威文档写：日期与发现、证据、处置和原因、以后改哪里、必须保留的差异、改前后验证与缺口、回退与重新引入条件。若无模块文档，在本页简记。文档与测试不是第二份业务规则。
-- 只自动处理等价简化。功能取舍、外部契约、费用、历史数据、权限变化和证据不足的删除集中列待决策，继续独立项。外仓只核对契约；不操作共享环境，不付费探测，不发布。常规先 `pnpm run check:changed -- --plan <文件...>`，再定向验证和阶段 `pnpm run check:changed`；界面按 PC 规范另验。
+- 本表新发现的问题只自动处理等价简化。功能取舍、外部契约、费用、历史数据、权限变化和证据不足的删除集中列待决策，继续独立项。外仓只核对契约；不操作共享环境，不付费探测，不发布。常规先 `pnpm run check:changed -- --plan <文件...>`，再定向验证和阶段 `pnpm run check:changed`；界面按 PC 规范另验。
 
 ## 顺序与进度
 
@@ -25,18 +27,18 @@
 | 06 | 数据访问 | 已处理：[R] 20、[P] 28–29、[用量目录](../usage-rollup-batch-statistics-v1.md#interactive-catalog-readers-2026-12-15-simplification-06)；专项和商业读写分到 11、16 |
 | 07 | 队列与异步 | 已处理：[R] 17、22、25；入队、领取、终态各一处；旧快照持久修复待决策 |
 | 08 | 用量与费用 | 已处理：[R] 21、[P] 30–31、34；计量归属与用量字段，保留预占和实际费用差异 |
-| 09 | 配置与环境 | 已处理：[P] 24–27 和下方 09；M4 透传、表单旧响应分别转 18、14 |
+| 09 | 配置与环境 | 已处理：[P] 24–27 和下方 09；M4 透传、表单旧响应分别见 18、14 |
 | 10 | API 与服务层 | 已处理：[R] 26，服务装配、公开投影和领域错误；用量见下方 10 |
 | 11 | 专项业务 | 已处理：11a [搜索与图片响应](../cloud-web-search-provider-integration-standard-v1.md#maintenance-note-2026-12-15-simplification-11a)；11b 合并媒体和知识统计的六个纯函数 |
 | 12 | 健康与后台任务 | 已处理：12a 健康扫描与 worker 共用规则；12b 出站回调签名，见下方 |
 | 13 | 观测与 CLI | 已处理：[R] 27，共享运行范围、去掉无效分组和完整明细加载；保留网页独有证据 |
-| 14 | Admin | 已处理：[服务设置](../provider-account-spend-budget-implementation-v1.md)、[台账](../admin-information-hierarchy-implementation-ledger.md#服务设置等价简化2026-12-15)；跨端重合转 15 |
+| 14 | Admin | 已处理：[服务设置](../provider-account-spend-budget-implementation-v1.md)、[台账](../admin-information-hierarchy-implementation-ledger.md#服务设置等价简化2026-12-15)；跨端重合见 15 |
 | 15 | Portal、登录、公共站点 | 已处理：15a 开发入口、Cookie 与本地缺省；15b 展示和下载，见下方 |
 | 16 | 账户与商业链路 | 已审查：只去掉新订单限流的纯转发；授权、试用、结算与历史不变，见下方 |
 | 17 | 测试 | 已处理：合并两组测试准备，修复联合收集与关闭告警；保留保护性断言 |
 | 18 | 工程与部署 | 已处理：删两处失效调试透传；保留真实主机限制、门禁与恢复能力 |
 | 19 | 兼容与暂停 | 已核三仓契约；见下方待决策表。保留已有行为，不授权退役、启用或迁移 |
-| 20 | 最终验收 | 待逐项反查下列场景、文档一致性和本地回归 |
+| 20 | 最终验收 | 已完成本地[场景反查](#20-场景反查与本地验收2026-12-15)；不等于编辑器真实采纳或发布验收 |
 
 ## 证据与边界
 
@@ -44,10 +46,6 @@
 - 04–05：`0a6dadee` 本地 `pnpm run check:changed` 1,061 项通过，1 条 Starlette 弃用警告；Ruff、37 文件 mypy、前端类型、ESLint、Admin 契约和发布策略通过。
 - 06：扫描 `app` 循环内 SQL 和仓储调用，排除单次迭代查询、不同健康并列规则、逐项授权/租约/删除与写入事务，不按文本命中数批改。用量两接口确有逐画像查询，已对照处理。
 - 先保留：少数直连是方向而非厂商白名单。旧开关失效不说明旧连接可删；未重新核实生产存量。旧快照持久修复须单独核对取消和幂等，不通过提前提交改变事务。
-
-## 20 验收清单
-
-每项写权威入口、可执行证据及例外：换主模型、兼容厂家接入、改价不重算历史、超时换算、重试次数、按 `run_id` 定位失败与费用、区分重发/同模型重试/备用/队列重放、同信任边界校验、前后端规则归属、AI 从本表找到下一步。逐项核对全仓覆盖与未决问题；能等价处理的处理完，保留或暂缓写依据和触发条件。分别报告本地、CI、合并、M4 候选/验收、人工及生产。达标后不为重构而重构。
 
 ## 09 设置与环境（2026-12-15）
 
@@ -120,9 +118,46 @@
 
 | 问题 | 建议与再次处理的条件 |
 |---|---|
+| 跨仓反馈（20 反查补充） | 优先确认是否保留标准文本的本地采用观测。Addon 新任务名不被旧质量和旅程键接受；本地正反例、建议修复边界和验收条件见[断点记录](../current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)。不改 Cloud 契约、不恢复旧映射，另立 Addon 任务。 |
 | 12b 回调启用值 | 优先核实写入方与已存类型。仅本地模拟：布尔 `false`、数字 0 两边都停；字符串 `"false"`、`"0"` 在诊断停、性能仍启用。新写入用布尔；统一读取会改变投递，须先核受影响站点、明确旧值迁移和回滚，再单独授权。 |
 | 旧费用、连接与选路 | [P] 2、4、12、20、27：不恢复空开关，也不删旧连接、价格、`timeout`、`metadata.model_ids`、历史档位或人工留空。旧开发样本并非生产；先核启用/停用连接、绑定、队列、完整价格、历史对账与外部调用。图片翻译仍需备用，少数直连不是运行白名单。 |
 | 旧运行和队列 | [R] 17、22：继续兼容旧指纹和缺快照重建。取消复查可刷新掉未落库的补值；有真实待处理样本时，再决定是否持久修复并验证取消、幂等、并发和费用。不能用提前提交换取回填。 |
 | 11a 搜索错误码 | 本地模拟 400/404：Bocha、豆包、Apify、知乎共用 `web_search.tavily_http_error` 兜底，AnySearch 独立；401/403、429、5xx 另分。先按调用身份认厂家；改通用错误码前盘点消费方、告警和历史聚合，不重写旧记录。 |
 | 13 观测 | [R] 27：调用与运行的窗口、空串、截断及分母不同。建议后续先约定未知 `issue_code` 是否拒绝（直接 API 当前未加异常过滤），再定跨窗样例；不暗改结果，不用 CLI 替代采纳分母、审计详情或逐笔账务。 |
 | 暂停功能与音频指定实例 | 继续可逆暂停；若决定永久瘦身，优先评估音频预览指定实例。工作台写入偏好但公开策略只收 `allow_fallback`；两个外仓 `includes` 未检出 `preview_instance_id` 不足以排除已存画像和其他调用方。先核存量、恢复路径与保留义务，不扩大策略白名单。 |
+
+## 20 场景反查与本地验收（2026-12-15）
+
+先找需要改变的**决定**，不是找所有提到它的文件。下列 `test_…` 是可直接复制的完整函数名，仓库根目录执行 `.venv/bin/python -m pytest -q tests -k '函数名'`。不要把 Web 选择、配置持久化、执行校验和历史读数当成同一决定。
+
+| 常见问题 | 只从这里改或查 | 反例和最小复验 |
+|---|---|---|
+| 换日常主模型 | 已接入且已验证时，只改 `wp-ai.short-text` 的人工主备；共享关系改 `runtime_candidate_source_profile_id`（[P] 22–25） | `test_text_ai_follows_current_text_chain_without_reviving_legacy_binding`：下次选路跟随新绑定，不复活旧绑定。`test_admin_runtime_profiles_updates_hosted_candidates`：刷新不覆盖手选。独立超时、视觉资格、图片和旧队列不随之改写。 |
+| 接兼容厂家 | AI 资源建 `openai_compatible` 连接、选完整上游 ID，验证实际端点后再绑定。[P] 5、9–11、13；不新增开关、厂商类或菜单 | `test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supplier`、`test_text_chain_shares_connection_reads_and_requires_exact_evidence`。有目录不等于获准派发；专用协议另证。 |
+| 改普通文本价 | 连接 `config.model_metadata_overrides[上游 ID]`；刷新后核目录和候选。[P] 4、11；不调整历史或展示参考价 | `test_openai_adapter_estimates_deepseek_cache_aware_pricing`：零价、缺价、旧费率有别。`test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots`；另见下方改价对照。 |
+| 改超时 | 托管画像运行值用毫秒，`apply_managed_policy` 投影；普通契约秒转毫秒看 `policy_with_execution_limits`；连接网络超时见 [P] 27 | `test_managed_policy_projects_profile_runtime_controls`：12,001 ms 只在契约显示 13 秒。`test_site_qa_candidates_share_the_provider_time_budget`：切换不能重置总预算。 |
+| 改重试次数 | 普通画像有效上限由 `model_max_retries` 读取，执行看 `execute_candidate_chain`；固定槽约束只改 `enforce_policy_within_execution_contract` | `test_retryable_error_marks_exhaustion_after_the_configured_last_attempt`、`test_commercial_override_cannot_reopen_connector_slot_retries`。上限不是实际次数；显式零与缺省不同。 |
+| 查失败和费用 | 先按站点、时间窗、`run_id` 查，见下方；[R] 21、27 | `test_exact_run_lookup_keeps_site_window_and_auth_boundaries`、`test_failed_run_records_metered_provider_cost_and_purge_keeps_ledger`。失败不等于没消耗。 |
+| 同一请求为何多次出现 | 分清下方四层；有回执先只读恢复，不盲目重发 | `test_receipt_lookup_recovers_lost_acceptance_without_execution`、`test_inflight_replay_reuses_durable_run_without_another_provider_call`。 |
+| 改校验 | `_build_runtime_request` 取公开字段，专项契约负责本域能力名。[R] 10–12、24；商业覆盖、异步重读和站点授权各保留 | `test_untrusted_controls_are_not_copied_to_the_runtime_request`、`test_each_runtime_family_keeps_validation_and_common_limits`、`test_connector_runtime_worker_fails_closed_on_damaged_execution_input`。 |
+| 前后端谁说了算 | [预算默认值](../provider-account-spend-budget-implementation-v1.md)在 `provider_budget.py`；旧响应占位、草稿与输入提示在 `service-settings-model.ts`。前端不授权、不决定扣费 | `test_admin_provider_account_spend_budget_save_and_runtime_projection`；`pnpm --dir frontend exec vitest run tests/vitest/admin-service-settings-model.test.ts`。PC 证据见 14–15。 |
+| 下一位 AI 从哪里开始 | [AGENTS](../../AGENTS.md) 或 [文档目录](../README.md) → 本表模块号 → [R] / [P] 的维护入口或[请求地图](../wordpress-ai-request-path-map-v1.md) | 先对照 19，再复现对应场景。若目标行为已成立，到此停止；若需改行为，先列真实受影响调用方、费用与回滚，不复刻旧路径。 |
+
+**区分四层**（[P] 33、[R] 22–25）：
+
+1. 一次适配器调用内：`_post_with_compatibility_retry` 只处理符合条件的参数拒绝，固定槽等绕过。`test_compatibility_resend_requires_an_eligible_request_and_parameter_error`。调用记录不等于 HTTP 报文数。
+2. 同一实例再次尝试：看 `provider_call_records.retry_count` 及剩余预算。`test_retryable_candidate_recovers_on_same_instance_with_complete_evidence`。
+3. 换备用：看 `instance_id`、`fallback_used` 和当时主槽是否可用。固定槽在允许备用时，上游 503 与 504 的处理不同；主槽不可用也可能只发一次。`test_connector_model_slots_bound_dispatch_and_usage`。
+4. 队列恢复：信号只唤醒，数据库原子领取。`test_claim_next_queued_run_uses_atomic_update_returning`、`test_worker_uses_saved_candidates_before_legacy_resolution`。旧快照重建与幂等重放不是重试次数。
+
+**按一笔运行核账**：在已授权的只读环境用 `npcink diagnostics runs --site-id <站点> --run-id <运行> --recent-minutes 1440`（窗口按需调整）。查 `status`、`error_code`、模型、`provider_call_count`、`has_meter_event`；空结果先查站点、权限和窗口。CLI 不能证明逐笔金额。另有读取授权时按[数据模型](../../app/core/models.py)核同站点 `run_records` → `provider_call_records.run_id` 的所有尝试 → `usage_meter_events`、`credit_ledger_entries` 的 `run_id` 与可空 `provider_call_id`。不能丢掉无调用 ID 的运行级事件，不能把成本、币种快照、预占和积分相加。
+
+本地改价对照：复用上表失败用例的一次性 SQLite 数据，结果正文已清；用 `CatalogService.store_provider_snapshot` 只改同型号合成输入价 0.4 → 123.456，读回新价，原 `run_id` 的 1 条调用、7 条计量与 2 条积分记录的关联及金额不变（`cost=0.42`、`cost_cny=3.024`）。不是官方报价、线上对账或全部历史迁移验证。
+
+### 本地收尾与复核边界
+
+- 从 `8f49b4b8` 对照：`app/` 净减 2,140 行，`frontend/src/` 净减 243 行；不含测试和说明。此前已有的协议推断、候选资格、预解析顺序、固定槽重试及费用估算修正可能改变行为，不能把整个分支视为纯等价替换。集成前须按 [P] 4、9–11、14 和 [R] 11、14–15 核实际连接、定价、验证、覆盖项及旧队列，保留回退路径。
+- `f48f353e` 覆盖全部应用改动的 `pnpm run check:changed`：Python 1,512 通过、1 跳过，mypy 67 文件、Ruff、前端类型、ESLint、Vitest 28 项、Admin 契约及发布策略通过。PC 和页面缺口见台账各批；不累计重复样本。
+- `393c178a` 联合 `pytest -q tests cli/tests -rs --tb=short`：6,296 通过、205 跳过、**1 失败**，另有 8 个子测试通过、1 条 Starlette 弃用告警。跳过为一次性 PostgreSQL 180、隔离 Linux 恢复 20、未配置外部模型 3、隔离 Compose 1、AVIF 反向条件 1。没有启用外部依赖补数。
+- 唯一失败是 10 新增的装配模块未登记 PR 测试范围。`04f24949` 复用三路由并集，见 [R] 26。修正后选择器与 CI 效率契约 119 项、实际选中 16 文件 574 项、本节 23 个函数 74 例分别通过；重新联合收集 6,503 项。**不是修正后全量重跑**。本地复核 00–20 连续、模块入口与改动文档相对链接、提交差异及发布策略。撤回按对应提交逆序、同撤调用方与测试；文档纠错不改写历史回执。
+- 仅本地开发分支。远端 CI、合并、M4 候选、M4 受理、人工验收及生产均无本轮通过结论。旧 M4 只读样本仅作当时依赖判断。外仓只读，未改业务配置或真实订单。
