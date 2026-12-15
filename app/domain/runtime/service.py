@@ -2927,6 +2927,7 @@ class RuntimeService:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
         if not candidates:
+            # Compatibility for missing snapshots, not a durable migration of old identities.
             resolution = self.routing_service.resolve(
                 profile_id=run.profile_id,
                 execution_kind=run.execution_kind,
@@ -6413,32 +6414,27 @@ class RuntimeService:
         for item in raw_candidates:
             if not isinstance(item, dict):
                 continue
-            candidates.append(
-                RoutingCandidate(
-                    provider_id=str(item.get("provider_id") or ""),
-                    model_id=str(item.get("model_id") or ""),
-                    instance_id=str(item.get("instance_id") or ""),
-                    endpoint_variant=str(item.get("endpoint_variant") or ""),
-                    region=str(item.get("region") or ""),
-                    weight=max(0, runtime_int(item.get("weight"))),
-                    health_status=str(item.get("health_status") or "unknown"),
-                    context_window=self._coerce_optional_positive_int(
-                        item.get("context_window")
-                    ),
-                    price_input=self._coerce_float(item.get("price_input")),
-                    price_output=self._coerce_float(item.get("price_output")),
-                    price_cache_read=self._coerce_float(item.get("price_cache_read")),
-                    price_cache_write=self._coerce_float(item.get("price_cache_write")),
-                    capability_tags=[
-                        str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
-                    ],
-                )
+            window = runtime_int(item.get("context_window"))
+            candidate = RoutingCandidate(
+                provider_id=str(item.get("provider_id") or ""),
+                model_id=str(item.get("model_id") or ""),
+                instance_id=str(item.get("instance_id") or ""),
+                endpoint_variant=str(item.get("endpoint_variant") or ""),
+                region=str(item.get("region") or ""),
+                weight=max(0, runtime_int(item.get("weight"))),
+                health_status=str(item.get("health_status") or "unknown"),
+                context_window=window if window > 0 else None,
+                price_input=self._coerce_float(item.get("price_input")),
+                price_output=self._coerce_float(item.get("price_output")),
+                price_cache_read=self._coerce_float(item.get("price_cache_read")),
+                price_cache_write=self._coerce_float(item.get("price_cache_write")),
+                capability_tags=[
+                    str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
+                ],
             )
-        return [
-            candidate
-            for candidate in candidates
-            if candidate.provider_id and candidate.model_id and candidate.instance_id
-        ]
+            if candidate.provider_id and candidate.model_id and candidate.instance_id:
+                candidates.append(candidate)
+        return candidates
 
     def _resolve_run_routing_candidate(self, run: RunRecord) -> RoutingCandidate:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
@@ -6797,10 +6793,6 @@ class RuntimeService:
         if storage_mode == RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL:
             return RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL
         return RUNTIME_STORAGE_MODE_RESULT_ONLY
-
-    def _coerce_optional_positive_int(self, value: object | None) -> int | None:
-        normalized = runtime_int(value)
-        return normalized if normalized > 0 else None
 
     def _coerce_float(self, value: object | None) -> float | None:
         if value is None:

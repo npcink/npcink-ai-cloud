@@ -12,6 +12,7 @@
 - 改候选顺序、托管主备、超时与重试看第 14–15 节（第 8–9 节为原决策）；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
 - 失败归属看 `execute_candidate_chain` 的 `fail_candidate`（第 16 节）；查重复执行看 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的指纹与重放（第 17 节）。
 - 托管画像来源、超时与重试的缺省值看第 18–19 节；不要把模型执行预算当作连接或健康检查超时。
+- 查询多或主备资格异常看第 20 节；同一尝试的费用/失败证据看第 21 节；后台换模型后旧任务为何仍用原模型看第 22 节。
 
 ## 1. 执行契约的六个公共字段
 
@@ -185,6 +186,12 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - [RuntimeService](../../app/domain/runtime/service.py) 的 `_source_call_evidence` 统一七处外部来源记录，身份来自实际来源，不用父运行的模型。图片识别传 token；独立搜索和图片识别显式传原预算凭据。自动搜索保留原记录方式，`source_type` 和 `intent` 都来自同一意图，不再传两次。嵌入的区域、异常延迟及确定性批处理身份不同，仍独立。未改定价、扣费、预算预留/核销、事务提交或失败分派。
 - 不把执行器改成直接依赖路由、图片或商业服务。`ProviderCandidate` 与回调协议在[提取边界测试](../../tests/domain/test_runtime_provider_execution.py)保护下隔离这些依赖；公共运行查询门面另有[生命周期契约](../../tests/domain/test_runtime_run_lifecycle.py)。去掉没有责任的转发，不为减行数删掉隔离边界。
 - `RuntimeService` 改写的 11 个构造点 × 24 组异常码、来源码、预算凭据与重试输入，共 264 组新旧命令一致。拒绝后切备用用例改前改后各记两条，费用与上下文一致。执行器、事务、队列、预算、搜索、图像与 Connector 等十文件 494 项，Ruff/mypy 通过。回退还原命令构造与所有调用方；只有证据语义不同才增加分支，不复制整条记录流程。
+
+## 22. 旧队列的候选只在读入时兼容（2026-12-15）
+
+- 新请求 `RuntimeService._resolve_model_route` 选路，`_apply_routing_snapshot` 明确写入公开候选字段，不把内部对象全部序列化。普通队列 `_execute_existing_run` 先读快照；`_deserialize_routing_candidates` 一次遍历保留有供应商、型号、实例身份的候选和原顺序，旧价格字符串仍转换，非正上下文窗口和缺失的缓存价仍为 `None`。执行器只读 `ProviderCandidate` 已声明字段，不再为同样三个字段重复做动态查找。图像识别另保留缺快照时按 `vision` 解析的差异。
+- **查调用先看 `run_id` 下的 `provider_call_records`**。本地普通文本任务中，快照缺失或无有效身份时会按当前路由补候选发出请求。最初假设补出的快照必定写回，六例中四例不成立：关闭 autoflush 的会话中，取消检查经 `refresh_run` 刷新了未落库的策略。实际发送的模型和记录一致。这里不是迁移保证；不通过提前提交、跳过取消检查或覆盖旧快照来“修复”。旧指纹还依赖历史证据，见第 17 节。未查线上存量。
+- [队列对照](../../tests/domain/test_runtime_provider_transactions.py) `test_worker_uses_saved_candidates_before_legacy_resolution` 在普通/worker 会话各覆盖三种快照，改前改后均验证发送请求与单条持久调用记录；有效旧槽禁止重新选路。864 组历史解析结果一致；执行器、事务、队列、生命周期、图像识别和契约七文件 143 项及 Ruff/mypy 通过。回退还原读取和执行字段访问，不改历史数据。删除缺快照回退前须核查所有可领取、可重试记录和写入版本；若要持久修复，先定义历史幂等、取消和预算的一致性要求，单独验证。
 
 ## 第三阶段：产品取舍清单，不是删除授权
 

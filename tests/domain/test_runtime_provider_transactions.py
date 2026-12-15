@@ -392,3 +392,57 @@ def test_legacy_identity_can_replay_and_upgrade_without_current_candidates(
             run = session.get(RunRecord, first.run_id)
             assert run.policy_json["request_identity_version"] == 2
         assert len(adapter.attempts) == 1
+
+
+@pytest.mark.parametrize("snapshot", ["legacy", "missing", "no_valid_identity"])
+def test_worker_uses_saved_candidates_before_legacy_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot: str,
+) -> None:
+    adapter = provider()
+    requests: list[ProviderExecutionRequest] = []
+    adapter.before_execute = requests.append
+    with runtime_harness(tmp_path, [adapter]) as harness:
+        service = harness.service
+        request = runtime_request(idempotency_key="old-queue", allow_fallback=False, retry_max=0)
+        request.execution_pattern = "whole_run_offload"
+        request.task_backend = {"enabled": True, "mode": "polling"}
+        queued = service.execute(request)
+        assert queued.status == "queued" and not requests
+        with get_session(harness.database_url) as session:
+            run = session.get(RunRecord, queued.run_id)
+            assert run is not None
+            policy = dict(run.policy_json)
+            policy.pop("routing_candidates")
+            if snapshot == "legacy":
+                policy["routing_candidates"] = [None, {}, {
+                    "provider_id": adapter.provider_id, "model_id": "saved-model",
+                    "instance_id": "saved-instance", "endpoint_variant": "chat_completions",
+                    "price_input": "0.125", "price_output": "0.25",
+                }]
+            elif snapshot == "no_valid_identity":
+                policy["routing_candidates"] = [None, {"model_id": "incomplete"}]
+            run.policy_json = policy
+            session.commit()
+
+        if snapshot == "legacy":
+            monkeypatch.setattr(
+                service.routing_service, "resolve",
+                lambda **kw: pytest.fail("re-routed saved slot"),
+            )
+        processed = service.process_next_queued_run(timeout_seconds=0)
+        assert processed and processed["status"] == "succeeded"
+        assert len(requests) == 1
+        sent = requests[0]
+        if snapshot == "legacy":
+            assert (sent.instance_id, sent.model_id) == ("saved-instance", "saved-model")
+            assert (sent.price_input, sent.price_output) == (0.125, 0.25)
+            assert sent.context_window is sent.price_cache_read is sent.price_cache_write is None
+        else:
+            assert (sent.instance_id, sent.model_id) == (adapter.instance_id, adapter.model_id)
+            # The rebuilt snapshot is dispatch input, not a migration of the old run.
+            assert sent.policy["routing_candidates"][0]["instance_id"] == sent.instance_id
+        with get_session(harness.database_url) as session:
+            call = session.scalars(select(ProviderCallRecord).where(
+                ProviderCallRecord.run_id == queued.run_id,
+            )).one()
+            assert (call.instance_id, call.model_id) == (sent.instance_id, sent.model_id)
