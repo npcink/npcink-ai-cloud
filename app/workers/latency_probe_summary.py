@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 from app.adapters.repositories.commercial_account_site_repository import (
     CommercialAccountSiteRepository,
@@ -13,23 +13,7 @@ from app.core.db import get_session, require_database_connection
 from app.core.logging import configure_logging, get_logger
 from app.core.models import SITE_STATUS_ACTIVE
 from app.domain.usage.rollup import UsageRollupService
-
-
-def _coerce_int(value: object, default: int = 0) -> int:
-    try:
-        return int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _dict_items(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [
-        {str(key): item for key, item in candidate.items()}
-        for candidate in value
-        if isinstance(candidate, dict)
-    ]
+from app.workers.support import coerce_int, dict_items
 
 
 def run_once(
@@ -62,7 +46,7 @@ def run_once(
         start_at=since_at,
         end_at=now.astimezone(UTC),
     )
-    site_batches = _dict_items(sink_result.get("site_batches"))
+    site_batches = dict_items(sink_result.get("site_batches"))
 
     return {
         "source": "cloud_latency_probe_worker",
@@ -75,12 +59,12 @@ def run_once(
         "site_limit": settings.latency_probe_worker_site_limit,
         "instance_limit": settings.latency_probe_worker_instance_limit,
         "sites_total": len(site_batches),
-        "stored_batches_total": _coerce_int(sink_result.get("stored_batches_total")),
+        "stored_batches_total": coerce_int(sink_result.get("stored_batches_total")),
         "delivery_owner": str(sink_result.get("delivery_owner") or ""),
         "rollup_scope_kind": str(sink_result.get("scope_kind") or ""),
-        "instances_total": _coerce_int(sink_result.get("instances_total")),
-        "ready_total": _coerce_int(sink_result.get("ready_total")),
-        "healthy_total": _coerce_int(sink_result.get("healthy_total")),
+        "instances_total": coerce_int(sink_result.get("instances_total")),
+        "ready_total": coerce_int(sink_result.get("ready_total")),
+        "healthy_total": coerce_int(sink_result.get("healthy_total")),
         "site_batches": site_batches,
     }
 

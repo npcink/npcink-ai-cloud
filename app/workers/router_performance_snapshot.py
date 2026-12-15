@@ -5,7 +5,7 @@ import hmac
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
@@ -21,27 +21,11 @@ from app.core.db import get_session, require_database_connection
 from app.core.logging import configure_logging, get_logger
 from app.core.models import SITE_STATUS_ACTIVE
 from app.domain.usage.rollup import UsageRollupService
+from app.workers.support import coerce_int, dict_items
 
 CALLBACK_ROUTE = "/npcink/open/v1/router/performance-snapshot/callback"
 CALLBACK_EVENT = "router.performance_snapshot.batch"
 MAX_CALLBACK_RESPONSE_BODY_CHARS = 4000
-
-
-def _coerce_int(value: object, default: int = 0) -> int:
-    try:
-        return int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _dict_items(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [
-        {str(key): item for key, item in candidate.items()}
-        for candidate in value
-        if isinstance(candidate, dict)
-    ]
 
 
 def _truncate_callback_response_body(value: str) -> str:
@@ -209,7 +193,7 @@ def run_once(
         start_at=start_at,
         end_at=end_at,
     )
-    site_batches = _dict_items(sink_result.get("site_batches"))
+    site_batches = dict_items(sink_result.get("site_batches"))
     callback_attempted_total = 0
     callback_delivered_total = 0
     callback_failed_total = 0
@@ -293,13 +277,13 @@ def run_once(
         "site_limit": settings.router_performance_worker_site_limit,
         "window_hours": settings.router_performance_worker_window_hours,
         "sites_total": len(site_batches),
-        "stored_batches_total": _coerce_int(sink_result.get("stored_batches_total")),
+        "stored_batches_total": coerce_int(sink_result.get("stored_batches_total")),
         "delivery_owner": str(sink_result.get("delivery_owner") or ""),
         "rollup_scope_kind": str(sink_result.get("scope_kind") or ""),
-        "rows_total": _coerce_int(sink_result.get("rows_total")),
-        "request_total": _coerce_int(sink_result.get("request_total")),
-        "success_total": _coerce_int(sink_result.get("success_total")),
-        "guard_fail_total": _coerce_int(sink_result.get("guard_fail_total")),
+        "rows_total": coerce_int(sink_result.get("rows_total")),
+        "request_total": coerce_int(sink_result.get("request_total")),
+        "success_total": coerce_int(sink_result.get("success_total")),
+        "guard_fail_total": coerce_int(sink_result.get("guard_fail_total")),
         "callback_attempted_total": callback_attempted_total,
         "callback_delivered_total": callback_delivered_total,
         "callback_failed_total": callback_failed_total,

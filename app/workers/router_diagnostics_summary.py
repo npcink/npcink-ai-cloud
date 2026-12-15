@@ -5,7 +5,7 @@ import hmac
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
@@ -18,32 +18,10 @@ from app.core.db import get_session, require_database_connection
 from app.core.logging import configure_logging, get_logger
 from app.core.models import SITE_STATUS_ACTIVE
 from app.domain.usage.rollup import UsageRollupService
+from app.workers.support import coerce_int, dict_items, dict_value
 
 CALLBACK_ROUTE = "/npcink/open/v1/router/diagnostics/callback"
 CALLBACK_EVENT = "router.diagnostics.batch"
-
-
-def _coerce_int(value: object, default: int = 0) -> int:
-    try:
-        return int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _dict_value(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
-
-
-def _dict_items(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [
-        {str(key): item for key, item in candidate.items()}
-        for candidate in value
-        if isinstance(candidate, dict)
-    ]
 
 
 def _build_trace_id(seed: str) -> str:
@@ -91,9 +69,9 @@ def _build_callback_url(base_url: str) -> str:
 def _resolve_callback_config(site: Any) -> dict[str, str] | None:
     if site is None:
         return None
-    metadata = _dict_value(getattr(site, "metadata_json", None))
-    projection_callbacks = _dict_value(metadata.get("projection_callbacks"))
-    diagnostics_callback = _dict_value(projection_callbacks.get("router_diagnostics"))
+    metadata = dict_value(getattr(site, "metadata_json", None))
+    projection_callbacks = dict_value(metadata.get("projection_callbacks"))
+    diagnostics_callback = dict_value(projection_callbacks.get("router_diagnostics"))
 
     enabled_raw = diagnostics_callback.get(
         "enabled", metadata.get("router_diagnostics_callback_enabled", True)
@@ -208,7 +186,7 @@ def run_once(
         recent_minutes=settings.router_diagnostics_worker_recent_minutes,
         config_revision="cloud_runtime_summary_worker",
     )
-    site_batches = _dict_items(sink_result.get("site_batches"))
+    site_batches = dict_items(sink_result.get("site_batches"))
     sites_by_id = {site.site_id: site for site in sites}
     callback_attempted_total = 0
     callback_delivered_total = 0
@@ -258,11 +236,11 @@ def run_once(
         "recent_minutes": settings.router_diagnostics_worker_recent_minutes,
         "site_limit": settings.router_diagnostics_worker_site_limit,
         "sites_total": len(site_batches),
-        "stored_batches_total": _coerce_int(sink_result.get("stored_batches_total")),
+        "stored_batches_total": coerce_int(sink_result.get("stored_batches_total")),
         "delivery_owner": str(sink_result.get("delivery_owner") or ""),
         "rollup_scope_kind": str(sink_result.get("scope_kind") or ""),
-        "regressions_total": _coerce_int(sink_result.get("regressions_total")),
-        "quality_regressions_total": _coerce_int(sink_result.get("quality_regressions_total")),
+        "regressions_total": coerce_int(sink_result.get("regressions_total")),
+        "quality_regressions_total": coerce_int(sink_result.get("quality_regressions_total")),
         "callback_attempted_total": callback_attempted_total,
         "callback_delivered_total": callback_delivered_total,
         "callback_failed_total": callback_failed_total,
