@@ -16,12 +16,13 @@ from app.adapters.callbacks.base import (
     RuntimeCallbackDispatchRequest,
     RuntimeCallbackDispatchResult,
 )
+from app.adapters.callbacks.signing import signed_callback_headers
 from app.core.callback_security import (
     ResolvedRuntimeCallbackTarget,
     RuntimeCallbackTargetValidationError,
     resolve_runtime_callback_target,
 )
-from app.core.security import build_hmac_signature, derive_stable_secret_digest
+from app.core.security import derive_stable_secret_digest
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -171,59 +172,22 @@ class HttpRuntimeCallbackDispatcher:
         timestamp = request.timestamp or str(int(datetime.now(UTC).timestamp()))
         traceparent = request.traceparent or self._build_traceparent(request.trace_id)
         callback_id = request.callback_id or request.run_id
-        canonical = self._build_callback_canonical(
-            callback_url=request.callback_url,
-            site_id=request.site_id,
-            key_id=request.key_id,
-            timestamp=timestamp,
-            event=request.event,
-            callback_id=callback_id,
-            traceparent=traceparent,
-            body=body,
-        )
+        parsed = urlsplit(request.callback_url)
+        path = parsed.path or "/"
         headers.update(
-            {
-                "X-Npcink-Site-Id": request.site_id,
-                "X-Npcink-Key-Id": request.key_id,
-                "X-Npcink-Timestamp": timestamp,
-                "X-Npcink-Signature": build_hmac_signature(
-                    self._get_signing_key(request),
-                    canonical,
-                ),
-                "X-Npcink-Callback-Id": callback_id,
-                "traceparent": traceparent,
-            }
+            signed_callback_headers(
+                route=path if not parsed.query else f"{path}?{parsed.query}",
+                site_id=request.site_id,
+                key_id=request.key_id,
+                signing_key=self._get_signing_key(request),
+                timestamp=timestamp,
+                event=request.event,
+                callback_id=callback_id,
+                traceparent=traceparent,
+                body=body,
+            )
         )
         return headers
-
-    def _build_callback_canonical(
-        self,
-        *,
-        callback_url: str,
-        site_id: str,
-        key_id: str,
-        timestamp: str,
-        event: str,
-        callback_id: str,
-        traceparent: str,
-        body: bytes,
-    ) -> str:
-        parsed = urlsplit(callback_url)
-        path = parsed.path or "/"
-        route = path if not parsed.query else f"{path}?{parsed.query}"
-        return "\n".join(
-            [
-                "POST",
-                route,
-                site_id,
-                key_id,
-                timestamp,
-                event,
-                callback_id,
-                traceparent,
-                hashlib.sha256(body).hexdigest(),
-            ]
-        )
 
     def _build_traceparent(self, trace_id: str) -> str:
         normalized = str(trace_id or "").lower().replace("-", "")

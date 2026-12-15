@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -9,6 +8,7 @@ from typing import Any
 
 import httpx
 
+from app.adapters.callbacks.signing import projection_callback_headers
 from app.adapters.repositories.commercial_account_site_repository import (
     CommercialAccountSiteRepository,
 )
@@ -22,44 +22,6 @@ from app.workers.support import coerce_int, dict_items, dict_value
 
 CALLBACK_ROUTE = "/npcink/open/v1/router/diagnostics/callback"
 CALLBACK_EVENT = "router.diagnostics.batch"
-
-
-def _build_trace_id(seed: str) -> str:
-    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-
-
-def _build_traceparent(trace_id: str) -> str:
-    normalized = "".join(ch for ch in trace_id.lower() if ch in "0123456789abcdef")
-    if len(normalized) != 32:
-        normalized = hashlib.sha256(trace_id.encode("utf-8")).hexdigest()[:32]
-    parent_id = hashlib.sha256(f"{normalized}|parent".encode()).hexdigest()[:16]
-    return f"00-{normalized}-{parent_id}-01"
-
-
-def _callback_canonical(
-    *,
-    route: str,
-    site_id: str,
-    key_id: str,
-    timestamp: str,
-    event: str,
-    callback_id: str,
-    traceparent: str,
-    raw_body: str,
-) -> str:
-    return "\n".join(
-        [
-            "POST",
-            route,
-            site_id,
-            key_id,
-            timestamp,
-            event,
-            callback_id,
-            traceparent,
-            hashlib.sha256(raw_body.encode("utf-8")).hexdigest(),
-        ]
-    )
 
 
 def _build_callback_url(base_url: str) -> str:
@@ -120,40 +82,25 @@ def _dispatch_callback(
     transport: httpx.BaseTransport | None = None,
 ) -> dict[str, Any]:
     validate_runtime_callback_target(callback_url)
-    raw_body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     timestamp = str(int(datetime.now(UTC).timestamp()))
     callback_id = hashlib.sha256(
         f"{site_id}|{payload.get('generated_at', '')}|{payload.get('config_revision', '')}".encode()
     ).hexdigest()[:32]
-    traceparent = _build_traceparent(_build_trace_id(f"{site_id}|{callback_id}|{CALLBACK_EVENT}"))
-    canonical = _callback_canonical(
+    headers = projection_callback_headers(
         route=CALLBACK_ROUTE,
         site_id=site_id,
         key_id=key_id,
+        secret=secret,
         timestamp=timestamp,
         event=CALLBACK_EVENT,
         callback_id=callback_id,
-        traceparent=traceparent,
-        raw_body=raw_body,
+        trace_seed=f"{site_id}|{callback_id}|{CALLBACK_EVENT}",
+        body=body,
     )
-    signature = hmac.new(
-        hashlib.sha256(secret.encode("utf-8")).hexdigest().encode("utf-8"),
-        canonical.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    headers = {
-        "content-type": "application/json",
-        "X-Npcink-Site-Id": site_id,
-        "X-Npcink-Key-Id": key_id,
-        "X-Npcink-Timestamp": timestamp,
-        "X-Npcink-Signature": signature,
-        "X-Npcink-Cloud-Event": CALLBACK_EVENT,
-        "X-Npcink-Callback-Id": callback_id,
-        "traceparent": traceparent,
-    }
 
     with httpx.Client(transport=transport, timeout=20.0) as client:
-        response = client.post(callback_url, content=raw_body, headers=headers)
+        response = client.post(callback_url, content=body, headers=headers)
         response.raise_for_status()
 
     return {

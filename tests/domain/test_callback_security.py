@@ -288,3 +288,42 @@ def test_signing_batches_are_independent_between_threads_and_dispatchers(
             other._build_headers(_signed_request(), body=b"{}")
         dispatcher._build_headers(_signed_request(), body=b"{}")
     assert len(calls) == 4
+
+
+@pytest.mark.parametrize("performance", [False, True])
+def test_projection_workers_sign_the_wire_body_and_wordpress_route(
+    monkeypatch: pytest.MonkeyPatch, performance: bool,
+) -> None:
+    import hmac
+
+    from app.workers import router_diagnostics_summary, router_performance_snapshot
+
+    worker = router_performance_snapshot if performance else router_diagnostics_summary
+    monkeypatch.setattr(worker, "validate_runtime_callback_target", lambda url: None)
+    captured: list[httpx.Request] = []
+
+    def capture(request: httpx.Request) -> httpx.Response:
+        captured.append(request)
+        return httpx.Response(202)
+
+    route = "/npcink/open/v1/router/" + (
+        "performance-snapshot/callback" if performance else "diagnostics/callback"
+    )
+    worker._dispatch_callback(
+        callback_url="https://wp.example.test/wp-json" + route,
+        site_id="site",
+        key_id="key",
+        secret="synthetic-projection",
+        payload={"message": "本地", "generated_at": "fixed"},
+        transport=httpx.MockTransport(capture),
+        **({"callback_id": "cb", "timeout_seconds": 10.0} if performance else {}),
+    )
+    request, = captured
+    headers = request.headers
+    canonical = "\n".join([
+        "POST", route, "site", "key", headers["X-Npcink-Timestamp"],
+        headers["X-Npcink-Cloud-Event"], headers["X-Npcink-Callback-Id"],
+        headers["traceparent"], hashlib.sha256(request.content).hexdigest(),
+    ])
+    key = hashlib.sha256(b"synthetic-projection").hexdigest().encode()
+    assert headers["X-Npcink-Signature"] == hmac.digest(key, canonical.encode(), "sha256").hex()
