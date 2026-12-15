@@ -17,10 +17,11 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import estimate_text_tokens
 from app.core.config import Settings
+from app.core.models import RunRecord
 from app.domain.media_artifacts.input_loading import LoadedArtifactInput
 from app.domain.runtime.errors import RuntimeExecutionContractError
 from app.domain.runtime.models import model_max_retries, model_timeout_ms, runtime_int
-from app.domain.runtime.provider_execution import ProviderOutputDecision
+from app.domain.runtime.provider_execution import ProviderBudgetGuard, ProviderOutputDecision
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_CONTRACTS,
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -278,6 +279,8 @@ class WordPressOperationRuntime:
         input_payload: dict[str, Any],
         provider_input: dict[str, Any],
         embedding_usage_callback: EmbeddingUsageCallback,
+        budget_guard: ProviderBudgetGuard | None = None,
+        budget_run: RunRecord | None = None,
     ) -> dict[str, Any]:
         operation_contract = self._dict_or_empty(input_payload.get("operation_contract"))
         scene_request = self._dict_or_empty(operation_contract.get("request"))
@@ -287,6 +290,7 @@ class WordPressOperationRuntime:
                 site_id=site_id, run_id=run_id, session=session,
                 scene_request=scene_request, provider_input=provider_input,
                 embedding_usage_callback=embedding_usage_callback,
+                budget_guard=budget_guard, budget_run=budget_run,
             )
         return provider_input
 
@@ -294,6 +298,8 @@ class WordPressOperationRuntime:
         self, *, site_id: str, run_id: str, session: Session,
         scene_request: dict[str, Any], provider_input: dict[str, Any],
         embedding_usage_callback: EmbeddingUsageCallback,
+        budget_guard: ProviderBudgetGuard | None = None,
+        budget_run: RunRecord | None = None,
     ) -> dict[str, Any]:
         reference = self._dict_or_empty(scene_request.get("site_knowledge_reference"))
         if reference.get("enabled") is not True or reference.get("mode") != "site_factual_evidence":
@@ -304,6 +310,7 @@ class WordPressOperationRuntime:
             result = SiteKnowledgeService(
                 session, settings=self.settings, providers=self.providers,
                 embedding_usage_callback=embedding_usage_callback,
+                budget_guard=budget_guard, budget_run=budget_run,
             ).execute(
                 site_id=site_id, run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,

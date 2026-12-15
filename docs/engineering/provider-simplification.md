@@ -707,7 +707,7 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 1. **连接写权**：06a1 关闭通用保存这个第二写方，06a1v 同样保护两个向量专用固定槽；06a1p 修正既有 embedding 验证的尝试身份，不改变向量计价。
 2. **目录刷新与试跑**：06a2 已堵普通目录发布丢报价标记、退回裸 USD 的路径；06a3 已移除 Admin 试跑独立 USD 估价及旧价展示，原生／混合／坏 CNY 证据在未切换期明确阻断。下一步验证原有非文本边界及共用派发身份，不能把本机阻断当成真实 CNY 接入。
-3. **实际派发**：验证冻结候选与实际连接／协议同一身份，实际出站请求受同一输出上限约束；一次预占只授予一次派发许可，证明单次请求、真实 usage 及失败边界，不能以本机幂等声称厂商只调一次。本机合成反例待查（本批未改）：同一站点知识同步的一个 run 连发 3 段向量只占 1 笔；WebSearch 同秒两个合法连接测试只占 1 笔，异秒各记一笔；WordPress `site_answer` 内联和队列 factual-evidence 检索尚未把 `budget_guard`／`budget_run` 传入实际调用，限额不足时仍可出站。
+3. **实际派发**：验证冻结候选与实际连接／协议同一身份，实际出站请求受同一输出上限约束；一次预占只授予一次派发许可，证明单次请求、真实 usage 及失败边界，不能以本机幂等声称厂商只调一次。本机合成反例待查（本批未改）：同一站点知识同步的一个 run 连发 3 段向量只占 1 笔；WebSearch 同秒两个合法连接测试只占 1 笔，异秒各记一笔。CNY-06b2 已补 WordPress `site_answer` 内联和队列 factual-evidence 检索的同一 `budget_guard`／真实父 `budget_run` 接线；SiteKnowledge 多段向量尝试仍待 CNY-06b3。
 4. **预算、结算和计量**：接入已经隔离验证的同一预占、结算与单写。真实入口另行授权；先确认旧写方已停、在途和旧预占已妥善结束、消费者与兼容窗口落实，再退出活跃新 USD／FX 计价。最后做 07 的定向回归与独立切换门禁。
 
 退出时删除旧 USD 表单及其覆盖保护、已失效的旧运行拦截和试跑退路。连接内旧字段的原样保留／冻结只保护存量，等受控入口接管或确认存量清零再删除这段兼容，不能在通用入口恢复写权。旧 USD 读投影须等受支持消费者迁完；`snapshot_compat` 须等旧快照写方退役且历史兼容验收后才从新写链去掉。历史美元实值、已固化人民币、快照 FX 与对账证据仍按原义只读，不回填、改标或重算。
@@ -749,3 +749,11 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **验证：** 固定同一 UTC 秒的 Admin 隔离测试中，两次成功试跑各生成独立 ID，第三次在日／月上限拒绝且不出站；另以每次 `0.01`、日／月 `0.015` 的隔离 WebSearch 预算确认第二次被拦截、provider 仅调用一次。`tests/api/test_service_provider_routes.py` 定向用例和 `tests/domain/test_web_search_budget.py` 共 5 项通过（1 条既有 Starlette 弃用告警）。未调用真实供应商，未改真实额度或共享环境。
 - **边界：** 本批只修 Admin WebSearch 试跑身份；WordPress `site_answer` 取证预算接线和 SiteKnowledge 同 run 多段向量尝试另批处理。回退本提交会恢复秒级 ID 并重新打开同秒重用风险，不应在后续共用派发前回退。
 - **验证限制：** 私有 PostgreSQL 默认池的并发 `test_connection` 夹具曾在外层读取和 WebSearch probe 前会合，约 20 秒后得到 3 个 `network_error`、0 出站；释放外层事务后的隔离预算对照 5/5 通过。该现象记录为嵌套会话争用的测试环境限制，不作线上结论，本批不调池容量。
+
+#### CNY-06b2：WordPress site_answer 取证复用父运行预算上下文（2026-12-16，仅本机隔离）
+
+- **改前反例：** WordPress `site_answer` 的内联和队列 factual-evidence 路径在构造 `SiteKnowledgeService` 时没有传入 `budget_guard` 与 `budget_run`。因此 embedding 取证可绕过已有日／月预算守卫直接出站，且不产生对应预算 claim；普通 SiteKnowledge search／sync 的既有预算接线不受影响。
+- **最小处置：** `RuntimeService._prepare_wordpress_operation_execution_input` 将既有 `ProviderBudgetService` guard 与当前真实父 `RunRecord` 传给 `WordPressOperationRuntime.apply_site_knowledge_reference`，再由 factual-evidence 内部传给同一 `SiteKnowledgeService`。不复制预算解析、金额估算器、策略或任务路由；内联与队列共用该准备路径，保留既有取证失败安全降级、错误码、脱敏和文本 provider 未出站语义。
+- **本机验证：** 仓内内联／队列回归确认取证服务收到非空 guard，`budget_run.run_id` 与当前父运行一致，且取证失败时文本 provider 不出站；主会话另以隔离 SQLite、模拟 embedding provider 覆盖有命中／无命中、日月不足、strict 缺配置、预算关闭、provider 故障、重放及无存储路径；日／月不足和 strict 缺配置为 0 次向量／文本出站且无残留 claim，预算关闭命中为 1 次向量／文本出站但无 claim，provider 故障为 1 次向量／0 次文本出站并保留日／月两条保守 claim。未调用真实供应商。
+- **边界与缺口：** 仅修复参数接线，不改变实际 CNY 写入、报价接纳、派发开关或推理策略；普通 search 路径不替代、不回退。`SiteKnowledgeService` 仍在同一 repository session 中 claim／reconcile，外层运行事务的提交时点和进程崩溃后的原子恢复未在本批验证，不能据此宣称崩溃安全。多段／多文档向量在同一父 run 下的尝试身份和单次预占仍由 CNY-06b3 处理。
+- **回退：** 回退本提交会恢复 WordPress factual-evidence 绕过预算守卫的路径，不应在后续共用派发前回退或开放真实入口；不涉及迁移、历史账、真实额度或共享环境。

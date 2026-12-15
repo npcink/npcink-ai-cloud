@@ -5859,6 +5859,8 @@ class RuntimeService:
             input_payload=connector_envelope,
             provider_input=provider_input,
             embedding_usage_callback=record_embedding_usage,
+            budget_guard=self.provider_execution_service.budget_guard,
+            budget_run=run,
         )
         # Grounding content is transient; providers cannot supply citation identities.
         setattr(  # noqa: B010 - per-execution evidence, never an ORM column.

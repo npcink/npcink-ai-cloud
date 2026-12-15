@@ -4,7 +4,7 @@
 
 **当前交接：00–20 本地排查和可独立实施的简化已完成。** 日常修改查[场景反查](#20-场景反查与本地验收2026-12-15)，功能取舍查[第 19 项](#19-兼容暂停与待决策2026-12-15)。[M4 开发候选](#m4-单主切换回执2026-12-15)已切为 Flash 单主并补价。**勿直接退到旧版或用不含新指纹规则的分支覆盖 M4。** [切换与恢复](provider-simplification.md#41-m4-单主与静态估价2026-12-15)。未改默认推理，隔离实测的[同稿摘要](#真实编辑证据与下一步)待人工审核，两批额度均关闭。
 
-**人民币进度**：[立项与推理边界](provider-simplification.md#42-人民币单币种与推理取舍2026-12-15)；04c 已隔离验证原生预占、结算和单写，[05](provider-simplification.md#47-cny-05费用只读契约仅本机真实入口仍关闭) 已核对费用、预算、报价及运行／Admin／Portal 读方。[06](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链) 已收通用连接、两个向量固定槽和普通目录发布的预算／报价第二写权，并修正既有 embedding 验证的尝试身份；06a3 已删除 Admin 单模型试跑独立 USD 估价及旧价展示，原生／混合／坏 CNY 证据在未切换期明确阻断。剩余是派发身份／请求上限／usage、接入同一预算与计量链、退出活跃 USD／FX、做 07 回归；旧表单／保护、旧 USD 投影和快照写兼容须在对应退出条件满足后删除，历史只读不改义。当前未开启真实 CNY 保存／派发，未改默认推理。
+**人民币进度**：[立项与推理边界](provider-simplification.md#42-人民币单币种与推理取舍2026-12-15)；04c 已隔离验证原生预占、结算和单写，[05](provider-simplification.md#47-cny-05费用只读契约仅本机真实入口仍关闭) 已核对费用、预算、报价及运行／Admin／Portal 读方。[06](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链) 已收通用连接、两个向量固定槽和普通目录发布的预算／报价第二写权，并修正既有 embedding 验证的尝试身份；06a3 已删除 Admin 单模型试跑独立 USD 估价及旧价展示，06b2 已让 WordPress `site_answer` 内联／队列取证复用真实父运行的同一预算守卫，避免 embedding 在限额不足时绕过预算出站。剩余是多段向量尝试身份、派发身份／请求上限／usage、接入同一预算与计量链、退出活跃 USD／FX、做 07 回归；旧表单／保护、旧 USD 投影和快照写兼容须在对应退出条件满足后删除，历史只读不改义。当前未开启真实 CNY 保存／派发，未改默认推理。
 
 ## 怎样继续
 
@@ -342,3 +342,6 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-06b1 WebSearch 连接试跑预算身份（2026-12-16，仅本机）
 
 [供应商 §48／CNY-06b1](provider-simplification.md#cny-06b1websearch-连接试跑使用独立预算尝试-id2026-12-16仅本机隔离) 已将 Admin WebSearch 连接试跑从秒级 `run_id` 改为每次 `uuid4` 独立尝试；预算和实际请求复用同一 ID，保留授权与同键重放。固定同秒隔离测试覆盖两次独立成功、第三次预算拒绝；`0.015` 日／月上限与每次 `0.01` 的 WebSearch 预算回归确认第二次不出站。WordPress 取证和 SiteKnowledge 多段向量预算尚未接线，未改真实派发、生产或共享额度。
+### CNY-06b2 WordPress site_answer 取证预算接线（2026-12-16，仅本机）
+
+[供应商 §48／CNY-06b2](provider-simplification.md#cny-06b2wordpress-site_answer-取证复用父运行预算上下文2026-12-16仅本机隔离)：修复 WordPress `site_answer` 内联和队列 factual-evidence embedding 构造漏传 `budget_guard`／`budget_run` 的旁路。现在由 RuntimeService 的既有准备路径把同一预算守卫和真实父 `RunRecord` 传入 WordPressOperationRuntime，再传给 SiteKnowledgeService；不复制预算算法，不替代普通 search，保留失败安全降级、错误码、脱敏和文本 provider 不出站。仓内内联／队列回归通过；隔离模拟矩阵另证日／月不足与 strict 缺配置时 0 向量／0 文本出站且无 claim，预算关闭命中时 1 向量／1 文本出站但无 claim，向量请求失败时 1 向量／0 文本出站并保留日／月两条保守 claim。未调用真实供应商，外层事务提交／崩溃恢复未验证；CNY-06b3 继续处理同一父 run 多段／多文档的尝试身份。

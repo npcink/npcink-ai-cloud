@@ -4817,6 +4817,9 @@ def test_grounded_answer_fails_before_text_provider_and_retains_run(
     def search(self, **kwargs):
         assert kwargs["site_id"] == "site_alpha"
         assert kwargs["input_payload"]["evidence_policy"]["no_hit_policy"] == "abstain"
+        assert self.budget_guard is not None
+        assert self.budget_run is not None
+        assert self.budget_run.run_id == kwargs["run_id"]
         if failure == "exception":
             raise RuntimeError("private provider diagnostic must not reach customer")
         return {"status": "not_ready" if failure == "not_ready" else "ready",
@@ -4925,8 +4928,16 @@ def test_grounded_queued_failure_has_same_evidence_semantics(tmp_path, monkeypat
         "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
         "polling_interval_sec": 1,
     }
-    monkeypatch.setattr(SiteKnowledgeService, "execute", lambda self, **kwargs: {
-        "status": "ready", "evidence_gate": {"status": "insufficient_evidence"}, "results": []})
+    def execute(self, **kwargs):
+        assert self.budget_guard is not None
+        assert self.budget_run is not None
+        assert self.budget_run.run_id == kwargs["run_id"]
+        return {
+            "status": "ready", "evidence_gate": {"status": "insufficient_evidence"},
+            "results": [],
+        }
+
+    monkeypatch.setattr(SiteKnowledgeService, "execute", execute)
     response = _execute(client, payload, idempotency_key="grounded-queued")
     assert response.status_code == 200
     data = response.json()["data"]
