@@ -37,6 +37,7 @@ from app.domain.catalog.pricing import (
 from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, cny_amount
 from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.runtime.provider_budget_policy import (
+    CONNECTION_SPEND_BUDGET,
     has_cny_budget_marker,
     invalid_native_budget_container,
     resolve_native_budget_policy,
@@ -803,8 +804,8 @@ class ProviderBudgetService:
     def _connection_budget_sources(metadata: object, config: object) -> tuple[object, ...]:
         # Distinguish a missing override from an explicitly damaged value.
         return tuple(
-            value["spend_budget"] for value in (metadata, config)
-            if isinstance(value, dict) and "spend_budget" in value
+            value[CONNECTION_SPEND_BUDGET] for value in (metadata, config)
+            if isinstance(value, dict) and CONNECTION_SPEND_BUDGET in value
         )
 
     @classmethod

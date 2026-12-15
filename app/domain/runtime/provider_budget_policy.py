@@ -5,6 +5,7 @@ from typing import Any
 
 from app.domain.commercial.currency import cny_amount
 
+CONNECTION_SPEND_BUDGET = "spend_budget"
 CNY_BUDGET_LIMIT_KEYS = ("daily_cny", "monthly_cny")
 
 

@@ -65,6 +65,7 @@ from app.domain.provider_connections.model_allowlist import (
 )
 from app.domain.provider_connections.model_identity import (
     catalog_model_namespace,
+    connection_runtime_provider_id,
     resolve_catalog_model_id,
 )
 from app.domain.provider_connections.projection import (
@@ -79,6 +80,7 @@ from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.availability import paused_runtime_feature
 from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget_policy import CONNECTION_SPEND_BUDGET
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS,
 )
@@ -270,6 +272,7 @@ class ProviderConnectionAdminService:
                     "provider connection was not found",
                     status_code=404,
                 )
+            _preserve_connection_cost_fields(row, payload, normalized)
             config = normalized["config_json"]
             model_connection = (
                 config["kind"].lower() not in _RUNTIME_CONFIG_CONNECTION_KINDS
@@ -476,7 +479,7 @@ class ProviderConnectionAdminService:
     ) -> dict[str, Any]:
         normalized_id = _normalize_identifier(connection_id, field="connection_id")
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, normalized_id)
+            row = session.get(ProviderConnection, normalized_id, with_for_update=True)
             if row is None:
                 raise ProviderConnectionAdminError(
                     "provider_connection.not_found",
@@ -487,6 +490,12 @@ class ProviderConnectionAdminService:
                 raise ProviderConnectionAdminError(
                     "provider_connection.delete_conflict",
                     "provider connection changed after deletion preflight",
+                    status_code=409,
+                )
+            if _has_connection_cost_evidence(row):
+                raise ProviderConnectionAdminError(
+                    "provider_connection.cost_evidence_protected",
+                    "a connection with saved budget or pricing evidence cannot be deleted here",
                     status_code=409,
                 )
             serialized = self._serialize(row)
@@ -1026,6 +1035,8 @@ class ProviderConnectionAdminService:
             return False
 
     def preview_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if _native_quote_overrides(_dict(payload.get("config"))):
+            raise _unsupported_price_unit()
         normalized = self._normalize_payload(payload, connection_id=None)
         saved_ciphertext = ""
         if normalized["credential"] is None and not normalized["config_json"].get("secretless"):
@@ -1438,14 +1449,11 @@ class ProviderConnectionAdminService:
         for model_id, override in overrides.items():
             if not isinstance(override, dict):
                 continue
-            if TEXT_PRICE_CNY in override or (
+            if (
                 ("unit" in override or "price_unit" in override or "currency" in override)
                 and any(key in override for key in TEXT_PRICE_FIELDS)
             ):
-                raise ProviderConnectionAdminError(
-                    "provider_connection.price_unit_not_supported",
-                    "native pricing is not enabled; do not attach units to legacy price fields",
-                )
+                raise _unsupported_price_unit()
             validated = normalized_overrides.get(_string(model_id), {})
             if "endpoint_variant" in override and "endpoint_variant" not in validated:
                 raise ProviderConnectionAdminError(
@@ -2205,14 +2213,125 @@ def _normalize_image_delivery_config(config: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _native_quote_overrides(container: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    return {
+        model_id: override
+        for model_id, override in _dict(container.get("model_metadata_overrides")).items()
+        if isinstance(override, dict) and TEXT_PRICE_CNY in override
+    }
+
+
+def _has_connection_cost_evidence(row: ProviderConnection) -> bool:
+    return any(
+        CONNECTION_SPEND_BUDGET in container or _native_quote_overrides(container)
+        for container in (_dict(row.config_json), _dict(row.metadata_json))
+    )
+
+
+def _unsupported_price_unit() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "provider_connection.price_unit_not_supported",
+        "native pricing is not enabled; do not attach units to legacy price fields",
+    )
+
+
+def _preserve_connection_cost_fields(
+    row: ProviderConnection | None, payload: dict[str, Any], normalized: dict[str, Any],
+) -> None:
+    """The connection form can echo these fields, but never owns their values."""
+    protected_budget = False
+    originals = {
+        "config": _dict(row.config_json) if row is not None else {},
+        "metadata": _dict(row.metadata_json) if row is not None else {},
+    }
+    saved_quotes = {key: _native_quote_overrides(value) for key, value in originals.items()}
+    quoted_models = saved_quotes["config"].keys() | saved_quotes["metadata"].keys()
+    override_key = "model_metadata_overrides"
+    for key, original in originals.items():
+        incoming = _dict(payload.get(key))
+        target = normalized[f"{key}_json"]
+        if CONNECTION_SPEND_BUDGET in incoming and (
+            CONNECTION_SPEND_BUDGET not in original
+            or incoming[CONNECTION_SPEND_BUDGET] != original[CONNECTION_SPEND_BUDGET]
+        ):
+            raise ProviderConnectionAdminError(
+                "provider_connection.spend_budget_managed",
+                "provider spend limits are managed by the budget settings, not the connection form",
+                status_code=409,
+            )
+        if CONNECTION_SPEND_BUDGET in original:
+            protected_budget = True
+            target[CONNECTION_SPEND_BUDGET] = original[CONNECTION_SPEND_BUDGET]
+
+        for model, quote in _native_quote_overrides(incoming).items():
+            if (
+                model not in saved_quotes[key]
+                or quote[TEXT_PRICE_CNY] != saved_quotes[key][model][TEXT_PRICE_CNY]
+            ):
+                raise _unsupported_price_unit()
+        if quoted_models:
+            # Freeze the raw table, not a single key. The adapter resolves aliases
+            # and considers only a bounded prefix, so other keys can change its meaning.
+            if (
+                override_key in incoming
+                and incoming[override_key] != original.get(override_key, {})
+            ):
+                raise _cost_identity_conflict()
+            if override_key in original:
+                target[override_key] = original[override_key]
+            else:
+                target.pop(override_key, None)
+
+    if row is None or not (protected_budget or quoted_models):
+        return
+    before, after = _dict(row.config_json), normalized["config_json"]
+    # group_id is not echoed by the public connection form. Omission must not
+    # move a saved budget to the adapter's default organization/group.
+    account_fields = ("organization", "group_id")
+    for key in account_fields:
+        if key in before and key not in after:
+            after[key] = before[key]
+    before_provider = connection_runtime_provider_id(row.connection_id, before)
+    namespace = catalog_model_namespace(before_provider, before, row.provider_type)
+    next_namespace = catalog_model_namespace(
+        normalized["provider_id"], after, normalized["provider_type"],
+    )
+    if (
+        before_provider != normalized["provider_id"]
+        or row.provider_type != normalized["provider_type"]
+        or _string(before.get("kind") or row.provider_type).lower() != after["kind"].lower()
+        or (row.base_url or "") != normalized["base_url"]
+        or row.source_role != normalized["source_role"]
+        or normalized["credential"] is not None
+        or bool(before.get("secretless")) != bool(after.get("secretless"))
+        or any(_string(before.get(key)) != _string(after.get(key)) for key in account_fields)
+        or namespace != next_namespace
+    ):
+        raise _cost_identity_conflict()
+    if quoted_models:
+        quoted = {resolve_catalog_model_id(model, namespace) for model in quoted_models}
+        old_selection = set(connection_model_ids(before, _dict(row.metadata_json)))
+        new_selection = set(connection_model_ids(after, normalized["metadata_json"]))
+        if any(
+            resolve_catalog_model_id(model, namespace) in quoted
+            for model in old_selection ^ new_selection
+        ):
+            raise _cost_identity_conflict()
+
+
+def _cost_identity_conflict() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "provider_connection.cost_identity_conflict",
+        "saved budget or pricing evidence cannot be moved to another connection or model identity",
+        status_code=409,
+    )
+
+
 def _reject_duplicate_model_provider(session: Session, normalized: dict[str, Any]) -> None:
     provider_id = normalized["provider_id"]
     for row in session.scalars(
         select(ProviderConnection)
-        .where(
-            ProviderConnection.enabled.is_(True),
-            ProviderConnection.connection_id != normalized["connection_id"],
-        )
+        .where(ProviderConnection.connection_id != normalized["connection_id"])
         .order_by(ProviderConnection.connection_id)
     ):
         config = _dict(row.config_json)
@@ -2220,7 +2339,11 @@ def _reject_duplicate_model_provider(session: Session, normalized: dict[str, Any
             _RUNTIME_CONFIG_CONNECTION_KINDS
         ):
             continue
-        if _string(config.get("provider_id") or row.connection_id) == provider_id:
+        if connection_runtime_provider_id(row.connection_id, config) != provider_id:
+            continue
+        if not row.enabled and _has_connection_cost_evidence(row):
+            raise _cost_identity_conflict()
+        if row.enabled:
             raise ProviderConnectionAdminError(
                 "provider_connection.provider_id_conflict",
                 "provider ID is already used by another enabled model connection",
