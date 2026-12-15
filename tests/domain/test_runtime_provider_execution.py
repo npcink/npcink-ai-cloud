@@ -21,6 +21,7 @@ from app.adapters.providers.base import (
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderCallRecord, RunRecord, Site
+from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     ProviderOutputDecision,
@@ -40,6 +41,7 @@ class RecordingUsageRecorder:
         run: RunRecord,
         provider_call: ProviderCallRecord,
         usage_context: dict[str, object] | None = None,
+        native_text_cost: CnyTextCostEstimate | None = None,
     ) -> None:
         self.calls.append(
             {

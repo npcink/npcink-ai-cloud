@@ -29,12 +29,13 @@ class CommercialUsageRepository(CommercialUsageQueries):
         currency: str | None,
         dedupe_key: str,
         payload_json: dict[str, object] | None = None,
-    ) -> UsageMeterEvent:
+    ) -> tuple[UsageMeterEvent, bool]:
+        """Return the immutable event and whether this call inserted it."""
         existing = self.session.scalar(
             select(UsageMeterEvent).where(UsageMeterEvent.dedupe_key == dedupe_key)
         )
         if existing is not None:
-            return existing
+            return existing, False
 
         event = UsageMeterEvent(
             account_id=account_id,
@@ -58,4 +59,4 @@ class CommercialUsageRepository(CommercialUsageQueries):
         )
         self.session.add(event)
         self.session.flush()
-        return event
+        return event, True

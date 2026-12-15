@@ -311,7 +311,7 @@ def test_usage_repository_preserves_record_dedupe_and_flush_semantics(
         session.flush()
         repository = repository_type(session)
 
-        event = repository.record_usage_meter_event(
+        event, inserted = repository.record_usage_meter_event(
             account_id="account-usage-record",
             site_id="site-usage-record",
             subscription_id="subscription-usage-record",
@@ -330,7 +330,7 @@ def test_usage_repository_preserves_record_dedupe_and_flush_semantics(
             dedupe_key="usage-record-dedupe",
             payload_json={"source": "first"},
         )
-        duplicate = repository.record_usage_meter_event(
+        duplicate, inserted_duplicate = repository.record_usage_meter_event(
             account_id="different-account",
             site_id="site-usage-record",
             subscription_id=None,
@@ -351,6 +351,7 @@ def test_usage_repository_preserves_record_dedupe_and_flush_semantics(
         )
 
         assert event.id is not None
+        assert inserted and not inserted_duplicate
         assert duplicate is event
         assert event.account_id == "account-usage-record"
         assert event.quantity == 2.5

@@ -1,0 +1,310 @@
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.adapters.providers.compatibility import NormalizedProviderUsage
+from app.adapters.repositories.runtime_repository import RuntimeRepository
+from app.adapters.repositories.stats_repository import StatsRepository
+from app.core.db import dispose_engine, get_session, init_schema
+from app.core.models import (
+    AccountEntitlementSnapshot,
+    AccountSubscription,
+    CreditLedgerEntry,
+    ProviderBudgetClaim,
+    ProviderCallRecord,
+    RunRecord,
+    ServiceSetting,
+    UsageMeterEvent,
+)
+from app.domain.catalog.pricing import estimate_cny_text_cost
+from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX
+from app.domain.commercial.mixins import _runtime_mixin
+from app.domain.commercial.service import CommercialService
+from app.domain.runtime.provider_execution import (
+    ProviderCallEvidenceCommand,
+    RuntimeProviderExecutionService,
+)
+from tests.conftest import seed_site_auth
+from tests.domain.test_native_text_pricing import QUOTE, USAGE
+from tests.domain.test_runtime_provider_execution import create_run
+
+RUN_ID = "run-native-call-metering"
+COMMAND = ProviderCallEvidenceCommand(
+    provider_id="fixture-provider", model_id="fixture-model", instance_id="fixture-instance",
+    region="fixture-region", latency_ms=27, tokens_in=USAGE.total_input_tokens,
+    tokens_out=USAGE.output_tokens, cost=0, retry_count=0, fallback_used=False,
+)
+USAGE_CONTEXT = {
+    "input_tokens_uncached": USAGE.uncached_input_tokens,
+    "cache_read_tokens": USAGE.cache_read_tokens,
+}
+
+
+@pytest.fixture
+def database_url(tmp_path: Path) -> Iterator[str]:
+    url = f"sqlite+pysqlite:///{tmp_path / 'native-call-metering.sqlite3'}"
+    init_schema(url)
+    seed_site_auth(url, site_id="site_alpha")
+    with get_session(url) as session:
+        subscription = session.scalars(select(AccountSubscription)).one()
+        run = create_run(RuntimeRepository(session), run_id=RUN_ID)
+        run.account_id = subscription.account_id
+        run.subscription_id = subscription.subscription_id
+        run.plan_version_id = subscription.plan_version_id
+        session.commit()
+    try:
+        yield url
+    finally:
+        dispose_engine(url)
+
+
+def _deny_fx(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_get = Session.get
+
+    def no_fx_lookup(self: Session, entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
+        assert (entity, ident) != (ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX), "FX row read"
+        return original_get(self, entity, ident, *args, **kwargs)
+
+    monkeypatch.setattr(Session, "get", no_fx_lookup)
+    monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a: pytest.fail("FX"))
+
+
+def _record(
+    session: Session, commercial: CommercialService, command: ProviderCallEvidenceCommand,
+    context: dict[str, object] | None = None,
+) -> ProviderCallRecord:
+    run = session.get(RunRecord, RUN_ID)
+    assert run is not None
+    return RuntimeProviderExecutionService(usage_recorder=commercial).record_provider_call(
+        repository=RuntimeRepository(session), run=run, command=command, usage_context=context,
+    )
+
+
+def _events(session: Session, call_id: int) -> dict[str, UsageMeterEvent]:
+    events = list(session.scalars(select(UsageMeterEvent).where(
+        UsageMeterEvent.provider_call_id == call_id,
+    )))
+    by_meter = {event.meter_key: event for event in events}
+    assert len(by_meter) == len(events), "duplicate provider meter for the same call"
+    return by_meter
+
+
+def _entitlements(session: Session) -> tuple[object, ...]:
+    snapshot = session.scalars(select(AccountEntitlementSnapshot)).one()
+    return (
+        snapshot.id, snapshot.plan_version_id, snapshot.entitlements_json, snapshot.budgets_json,
+        snapshot.concurrency_json, snapshot.policy_json, snapshot.site_limit,
+    )
+
+
+def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commercial = CommercialService(database_url)
+    with get_session(database_url) as session:
+        entitlements_before = _entitlements(session)
+        old = _record(session, commercial, replace(COMMAND, cost=0.000273), {
+            **USAGE_CONTEXT, "native_text_cost": "spoofed-legacy-context",
+            "cost_estimate_mode": "cache_rates",
+        })
+        old_id = old.id
+        prior = _events(session, old_id)
+        assert "native_text_cost" not in prior["provider_calls"].payload_json
+        old_costs = [
+            (prior[key].id, prior[key].quantity, prior[key].currency, prior[key].payload_json)
+            for key in ("cost", "cost_cny")
+        ]
+        assert [(amount, currency) for _, amount, currency, _ in old_costs] == [
+            (0.000273, "USD"), (0.001966, "CNY"),
+        ]
+        session.commit()
+
+    _deny_fx(monkeypatch)
+    estimate = estimate_cny_text_cost(USAGE, QUOTE)
+    with get_session(database_url) as session:
+        new = _record(session, commercial, replace(COMMAND, native_text_cost=estimate), {
+            **USAGE_CONTEXT, "cost_estimate_mode": "provider_reported", "cost_usd": 99,
+            "accounting_fx": "spoofed", "native_text_cost": "spoofed",
+        })
+        new_id = new.id
+        assert new.cost == 0
+        session.commit()
+
+    with get_session(database_url) as session:
+        run = session.get(RunRecord, RUN_ID)
+        old = session.get(ProviderCallRecord, old_id)
+        new = session.get(ProviderCallRecord, new_id)
+        assert run is not None and old is not None and new is not None
+        # Same persisted IDs, including an untyped replay by the current legacy caller.
+        for call in (new, old):
+            commercial.record_provider_call_usage(session=session, run=run, provider_call=call)
+        commercial.record_provider_call_usage(
+            session=session, run=run, provider_call=new,
+            native_text_cost=estimate_cny_text_cost(USAGE, {**QUOTE, "price_output": 80}),
+        )
+        session.commit()
+
+        prior = _events(session, old_id)
+        assert old.cost == 0.000273
+        assert [
+            (prior[key].id, prior[key].quantity, prior[key].currency, prior[key].payload_json)
+            for key in ("cost", "cost_cny")
+        ] == old_costs
+        native = _events(session, new_id)
+        assert native["provider_calls"].payload_json["native_text_cost"] == {
+            "estimate_mode": "cache_rates",
+        }
+        assert native["cost_cny"].quantity == 0.001820 and native["cost_cny"].currency == "CNY"
+        assert "cost" not in native
+        for key in ("provider_calls", "cost_cny"):
+            payload = native[key].payload_json
+            assert not {"cost_usd", "accounting_fx", "cost_estimate_mode"} & payload.keys()
+        assert {k: v.quantity for k, v in native.items() if k != "cost_cny"} == {
+            "provider_calls": 1, "tokens_in": 1000, "tokens_out": 100, "tokens_total": 1100,
+            "input_tokens_uncached": 500, "cache_read_tokens": 500,
+        }
+        credits = list(session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.provider_call_id.in_([new_id, old_id]),
+        ).order_by(CreditLedgerEntry.provider_call_id)))
+        assert [credit.provider_call_id for credit in credits] == [old_id, new_id]
+        assert credits[0].source_type == credits[1].source_type == "tokens_total"
+        assert credits[0].ai_credit_delta == credits[1].ai_credit_delta < 0
+        assert _entitlements(session) == entitlements_before
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert commercial._aggregate_accounting_costs([*prior.values(), *native.values()]) == {
+            "cost_usd": 0.000273, "cost_cny": 0.003786, "cost_cny_snapshot_missing_count": 0,
+        }
+        now = datetime.now(UTC)
+        metrics = StatsRepository(session).aggregate_provider_calls_window(
+            start_at=now - timedelta(minutes=5), end_at=now + timedelta(minutes=5),
+        )
+        assert (metrics["calls_total"], metrics["tokens_in_total"], metrics["cost_total"]) == (
+            2, 2000, 0.000273,
+        )  # Putting CNY in the old SUM(cost) would instead report 0.002093 as USD.
+
+
+@pytest.mark.parametrize(("kind", "mode", "amount"), [
+    ("no_quote", "unpriced", None),
+    ("partial", "partial_rates", None),
+    ("no_usage", "usage_missing", None),
+    ("free", "cache_rates", 0.0),
+])
+def test_native_meter_keeps_unknown_and_free_distinct(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, kind: str, mode: str, amount: float | None,
+) -> None:
+    _deny_fx(monkeypatch)
+    quote = {
+        "no_quote": None,
+        "partial": {**QUOTE, "price_output": None},
+        "no_usage": QUOTE,
+        "free": {**QUOTE, "price_input": 0, "price_output": 0, "price_cache_read": 0},
+    }[kind]
+    usage = NormalizedProviderUsage(0, 0, 0, 0, 0) if kind == "no_usage" else USAGE
+    commercial = CommercialService(database_url)
+    with get_session(database_url) as session:
+        call = _record(session, commercial, replace(
+            COMMAND, tokens_in=usage.total_input_tokens, tokens_out=usage.output_tokens,
+            native_text_cost=estimate_cny_text_cost(usage, quote),
+        ))
+        events = _events(session, call.id)
+        assert events["provider_calls"].payload_json["native_text_cost"] == {"estimate_mode": mode}
+        run = session.get(RunRecord, RUN_ID)
+        assert run is not None
+        commercial.record_provider_call_usage(
+            session=session, run=run, provider_call=call,
+            native_text_cost=estimate_cny_text_cost(USAGE, QUOTE),
+        )
+        events = _events(session, call.id)
+        assert events["provider_calls"].payload_json["native_text_cost"] == {"estimate_mode": mode}
+        assert "cost" not in events
+        if amount is None:
+            assert "cost_cny" not in events
+        else:
+            assert events["cost_cny"].quantity == amount and events["cost_cny"].currency == "CNY"
+        if kind == "no_usage":
+            assert set(events) == {"provider_calls"}
+        else:
+            assert events["tokens_total"].quantity == 1100
+
+
+def test_failed_attempt_with_usage_and_its_retry_have_distinct_cny_costs(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _deny_fx(monkeypatch)
+    commercial = CommercialService(database_url)
+    command = replace(COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE))
+    with get_session(database_url) as session:
+        failure = replace(command, error_code="provider.upstream_error")
+        failed = _record(session, commercial, failure)
+        retry = _record(session, commercial, replace(command, retry_count=1))
+        assert failed.id != retry.id and failed.error_code == "provider.upstream_error"
+        assert retry.retry_count == 1 and retry.error_code is None
+        rows = [event for call in (failed, retry) for event in _events(session, call.id).values()]
+        assert [event.quantity for event in rows if event.meter_key == "cost_cny"] == [0.001820] * 2
+        assert commercial._aggregate_accounting_costs(rows)["cost_cny"] == 0.003640
+        assert not any(event.meter_key == "cost" for event in rows)
+
+
+def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    commercial = CommercialService(database_url)
+    with get_session(database_url) as session:
+        call = _record(session, commercial, replace(COMMAND, cost=0.000273))
+        call_id = call.id
+        # Reproduce historical evidence with only a USD event, not an FX conversion today.
+        session.delete(_events(session, call_id)["cost_cny"])
+        session.commit()
+
+    _deny_fx(monkeypatch)
+    with get_session(database_url) as session:
+        run = session.get(RunRecord, RUN_ID)
+        call = session.get(ProviderCallRecord, call_id)
+        assert run is not None and call is not None
+        commercial.record_provider_call_usage(session=session, run=run, provider_call=call)
+        events = _events(session, call_id)
+        assert commercial._aggregate_accounting_costs(list(events.values())) == {
+            "cost_usd": 0.000273, "cost_cny": 0, "cost_cny_snapshot_missing_count": 1,
+        }
+
+
+@pytest.mark.parametrize("legacy_fields", [
+    {"cost": 0.000273}, {"budget_claim_ids": ("usd-claim",)},
+])
+def test_native_command_rejects_usd_fields_before_writing(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, legacy_fields: dict[str, Any],
+) -> None:
+    _deny_fx(monkeypatch)
+    with get_session(database_url) as session:
+        with pytest.raises(ValueError, match="USD cost or budget claim"):
+            _record(session, CommercialService(database_url), replace(
+                COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE), **legacy_fields,
+            ))
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(UsageMeterEvent)))
+
+
+def test_native_call_and_meter_do_not_survive_caller_rollback(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _deny_fx(monkeypatch)
+    with get_session(database_url) as session:
+        call = _record(session, CommercialService(database_url), replace(
+            COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE),
+        ))
+        assert _events(session, call.id)["cost_cny"].quantity == 0.001820
+        session.rollback()
+    with get_session(database_url) as session:
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(UsageMeterEvent)))
+        assert not list(session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.provider_call_id.is_not(None),
+        )))

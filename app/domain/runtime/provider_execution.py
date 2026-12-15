@@ -22,6 +22,7 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
+from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.runtime.models import model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     ProviderBudgetClaimReceipt,
@@ -42,6 +43,8 @@ class ProviderCallEvidenceCommand:
     fallback_used: bool
     error_code: str | None = None
     budget_claim_ids: tuple[str, ...] = ()
+    # Explicit trusted estimate; existing result/error constructors remain USD-only.
+    native_text_cost: CnyTextCostEstimate | None = None
 
     @classmethod
     def from_result(
@@ -84,6 +87,7 @@ class ProviderUsageRecorder(Protocol):
         run: RunRecord,
         provider_call: ProviderCallRecord,
         usage_context: dict[str, object] | None = None,
+        native_text_cost: CnyTextCostEstimate | None = None,
     ) -> None: ...
 
 
@@ -303,6 +307,8 @@ class RuntimeProviderExecutionService:
         command: ProviderCallEvidenceCommand,
         usage_context: dict[str, object] | None = None,
     ) -> ProviderCallRecord:
+        if command.native_text_cost is not None and (command.cost != 0 or command.budget_claim_ids):
+            raise ValueError("native CNY call evidence cannot include a USD cost or budget claim")
         provider_call = repository.record_provider_call(
             run_id=run.run_id,
             provider_id=command.provider_id,
@@ -322,6 +328,7 @@ class RuntimeProviderExecutionService:
             run=run,
             provider_call=provider_call,
             usage_context=usage_context,
+            native_text_cost=command.native_text_cost,
         )
         if self.budget_guard is not None and command.budget_claim_ids:
             unknown_cost = command.error_code in {
