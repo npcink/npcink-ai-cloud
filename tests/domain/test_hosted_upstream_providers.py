@@ -5,7 +5,12 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.anthropic import AnthropicProviderAdapter
+from app.adapters.providers.base import (
+    ProviderCatalogRefreshError,
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+)
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import (
@@ -42,6 +47,42 @@ def _build_request(
         price_input=0.4,
         price_output=1.6,
     )
+
+
+@pytest.mark.parametrize(("adapter_type", "path"), [
+    (OpenAIProviderAdapter, "/models"),
+    (AnthropicProviderAdapter, "/v1/models"),
+    (LiteLLMGatewayProviderAdapter, "/model/info"),
+])
+@pytest.mark.parametrize(("status", "body", "failure", "detail"), [
+    (0, "", "timeout", "timed out"),
+    (-1, "", "network_error", "offline"),
+    (503, '{"error":{"message":"busy"}}', "http_503", "503: busy"),
+    (200, "not-json", "invalid_response", "not valid JSON"),
+    (200, "[]", "invalid_response", "missing data list"),
+    (200, '{"data":[null,{}]}', "invalid_response", "no usable models"),
+])
+def test_catalog_failure_is_not_a_sample_or_execution_retry(
+    adapter_type: type[OpenAIProviderAdapter], path: str, status: int, body: str,
+    failure: str, detail: str,
+) -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if status == 0:
+            raise httpx.ReadTimeout("late")
+        if status < 0:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(status, text=body)
+
+    adapter = adapter_type(
+        base_url="https://mock.invalid", api_key="test", transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(ProviderCatalogRefreshError, match=detail) as exc:
+        adapter.fetch_catalog()
+    assert (exc.value.provider_id, exc.value.failure_type) == (adapter.provider_id, failure)
+    assert calls == [("GET", path)]
 
 
 def test_litellm_provider_fetches_model_info_and_executes_with_raw_model_id() -> None:

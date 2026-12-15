@@ -257,3 +257,11 @@ M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不�
 ### 31. 当前绑定不是历史调用证据（2026-12-15）
 
 `wp-ai.short-text` 的修改只影响之后的选路，不应重排已有候选的任务。无有效候选时的旧队列回退、未必回填策略的实测限制、回退与退役门槛见 [Runtime 第 22 节](runtime-simplification.md)。不要在适配器或旧任务中再加一层默认厂商判断。
+
+### 32. 目录请求的失败只处理一次（2026-12-15，04a）
+
+OpenAI 兼容、Anthropic 和存量 LiteLLM 原先各复制目录 GET、异常转换、`data` 校验、空目录拒绝、排序与快照。现在统一改 [OpenAIProviderAdapter._read_http_catalog](../../app/adapters/providers/openai.py)，三个 `_fetch_http_catalog` 各自只指定路径与单项解析器。不能把 LiteLLM 的 `model_name` 解析器直接覆盖到通用 `_build_catalog_model_seed`：手工补候选仍传 `id`。目录失败不是一次模型执行，不能转样例或消耗重试。
+
+Anthropic 沿用父类客户端、超时上限、截断和通用 HTTP 映射，只自定请求头、错误类型优先级及 524/529。它按错误码决定重试，不补写 OpenAI 的 HTTP 状态证据。MiniMax 的业务码和 5xx 意义不同，保留。OpenAI 去掉不曾替换请求的别名和与默认结果相同的 422 分支。
+
+本地 MockTransport：新增 18 个目录失败和 6 个 Anthropic 错误优先级案例改前后通过；两个适配器 100–599 共 1,000 个状态码改前后一致；9 文件 288 项、Ruff/mypy 通过。回退本批即可，不改存量。只有目录分页、封装或错误协议确有不同才分离对应差异，不恢复整条复制链。

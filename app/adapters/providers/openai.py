@@ -5,7 +5,7 @@ import binascii
 import math
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -489,9 +489,14 @@ class OpenAIProviderAdapter:
         )
 
     def _fetch_http_catalog(self) -> ProviderCatalogSnapshot:
+        return self._read_http_catalog("/models", self._build_catalog_model_seed)
+
+    def _read_http_catalog(
+        self, path: str, build_model: Callable[[Any], CatalogModelSeed | None],
+    ) -> ProviderCatalogSnapshot:
         try:
             with self._build_catalog_client() as client:
-                response = client.get("/models")
+                response = client.get(path)
                 response.raise_for_status()
         except httpx.TimeoutException as error:
             raise ProviderCatalogRefreshError(
@@ -529,7 +534,7 @@ class OpenAIProviderAdapter:
 
         catalog_models: list[CatalogModelSeed] = []
         for raw_model in raw_models:
-            model_seed = self._build_catalog_model_seed(raw_model)
+            model_seed = build_model(raw_model)
             if model_seed is None:
                 continue
             catalog_models.append(model_seed)
@@ -612,7 +617,6 @@ class OpenAIProviderAdapter:
 
     def _execute_http(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
         endpoint_path, payload = self._build_http_request(request)
-        result_request = request
         started_at = time.monotonic()
 
         try:
@@ -644,10 +648,10 @@ class OpenAIProviderAdapter:
             )
             error_message = (
                 IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE
-                if result_request.endpoint_variant in {"image_generations", "image_edits"}
+                if request.endpoint_variant in {"image_generations", "image_edits"}
                 else (
                     VISION_PROVIDER_ERROR_MESSAGE
-                    if result_request.execution_kind == "vision"
+                    if request.execution_kind == "vision"
                     else upstream_error_message
                 )
             )
@@ -676,13 +680,13 @@ class OpenAIProviderAdapter:
                 "provider response must be a JSON object",
             )
         latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
-        result = self._build_http_result(result_request, response_json, latency_ms)
-        if result_request.endpoint_variant in {"responses", "chat_completions", "ollama_chat"}:
+        result = self._build_http_result(request, response_json, latency_ms)
+        if request.endpoint_variant in {"responses", "chat_completions", "ollama_chat"}:
             result.cache_affinity_applied = bool(
                 payload.get("prompt_cache_key")
                 and self._prompt_cache_key_supported
             )
-        if result_request.endpoint_variant == "responses" and result.output.get(
+        if request.endpoint_variant == "responses" and result.output.get(
             "response_status"
         ) in {"incomplete", "failed", "cancelled"}:
             raise ProviderExecutionError(
@@ -696,7 +700,7 @@ class OpenAIProviderAdapter:
                     "response_status": result.output.get("response_status", "unknown"),
                 },
             )
-        if result_request.endpoint_variant == "chat_completions":
+        if request.endpoint_variant == "chat_completions":
             self._validate_chat_completion_finish_reason(result)
         return result
 
@@ -2623,8 +2627,6 @@ class OpenAIProviderAdapter:
             return "provider.endpoint_not_found"
         if status_code == 408:
             return "provider.timeout"
-        if status_code == 422:
-            return "provider.invalid_request"
         if status_code == 429:
             return "provider.rate_limited"
         if status_code in {502, 503, 504}:

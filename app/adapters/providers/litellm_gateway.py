@@ -7,7 +7,6 @@ import httpx
 from app.adapters.providers.base import (
     CatalogInstanceSeed,
     CatalogModelSeed,
-    ProviderCatalogRefreshError,
     ProviderCatalogSnapshot,
 )
 from app.adapters.providers.openai import DEFAULT_TEXT_ENDPOINT, OpenAIProviderAdapter
@@ -40,65 +39,7 @@ class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
         )
 
     def _fetch_http_catalog(self) -> ProviderCatalogSnapshot:
-        try:
-            with self._build_catalog_client() as client:
-                response = client.get("/model/info")
-                response.raise_for_status()
-        except httpx.TimeoutException as error:
-            raise ProviderCatalogRefreshError(
-                self.provider_id, "timeout", "provider catalog refresh timed out"
-            ) from error
-        except httpx.HTTPStatusError as error:
-            message = self._extract_http_error_message(error.response)
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                f"http_{error.response.status_code}",
-                f"provider catalog refresh failed with {error.response.status_code}: {message}",
-            ) from error
-        except httpx.RequestError as error:
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "network_error",
-                f"provider catalog refresh network error: {error}",
-            ) from error
-
-        try:
-            response_json = response.json()
-        except ValueError as error:
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "invalid_response",
-                "provider catalog response was not valid JSON",
-            ) from error
-        raw_models = response_json.get("data") if isinstance(response_json, dict) else None
-        if not isinstance(raw_models, list):
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "invalid_response",
-                "provider catalog response missing data list",
-            )
-
-        catalog_models: list[CatalogModelSeed] = []
-        for raw_model in raw_models:
-            model_seed = self._build_litellm_catalog_model_seed(raw_model)
-            if model_seed is None:
-                continue
-            catalog_models.append(model_seed)
-
-        if not catalog_models:
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "invalid_response",
-                "provider catalog refresh returned no usable models",
-            )
-
-        catalog_models.sort(key=self._catalog_sort_key)
-        return ProviderCatalogSnapshot(
-            provider_id=self.provider_id,
-            display_name=self.display_name,
-            adapter_type=self.adapter_type,
-            models=catalog_models,
-        )
+        return self._read_http_catalog("/model/info", self._build_litellm_catalog_model_seed)
 
     def _build_litellm_catalog_model_seed(
         self,
