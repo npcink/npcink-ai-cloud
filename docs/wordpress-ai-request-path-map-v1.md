@@ -24,7 +24,7 @@ Npcink Cloud Addon（连接 / 授权 / 任务投影 / 实现官方 SDK 的 Provi
 Npcink AI Cloud（契约 → 幂等检查 → 路由与授权 → 创建 Run → Provider 执行 → 更新结果）
         ↓  返回建议
 WordPress（官方插件展示建议对话框 → 人工修改 → 保存 / 发布）
-        ↓  仅匹配本地跟踪条件的事件；标准文本存在断点
+        ↓  仅已同意监测且满足本地跟踪条件的事件，先核 Addon 版本
 Npcink AI Cloud（插件观测、采用反馈和旅程是不同证据）
 ```
 
@@ -120,14 +120,13 @@ Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中�
 
 ### ⑫ 结果返回并展示
 
-Cloud 返回 → Addon → 官方插件弹出建议对话框（可编辑文本框 + 重新生成 + 插入）。
-用户在编辑器里人工修改或直接插入。
+Cloud 返回 → Addon → 官方插件处理建议。标题可进入审阅，正文摘要可能直接插入编辑器草稿；是否保留、修改、保存或发布由 WordPress 和用户决定。
 
 ### ⑬ 采用与质量事件回流
 
-先核[标准文本与本地跟踪键的断点](current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)。下面是满足跟踪条件时的路径，不是每次生成都会发生：
+先核[标准文本断点、Addon 修复版本和证据边界](current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)。下面是满足跟踪条件时的路径，不是每次生成都会发生：
 
-- `class-cloud-editor-assist-quality.php` 的 `record_generation` 在 WordPress 本地保存待匹配记录；`wp_after_insert_post` 按文章、质量会话和任务核对结果哈希。`saved_after_generation_unmatched` 只表示保存但未精确匹配，不等于修改后采用。
+- Addon `6406492`：`class-cloud-editor-assist-quality.php::observation_task` 只选本地类别。`remember_editor_run` 暂存当前调用的元数据，`end_wordpress_ai_ability_context` → `record_ability_result` → `record_generation` 留下待匹配指纹；`wp_after_insert_post` 按文章、作者、质量会话和任务核对。`saved_after_generation_unmatched` 只表示保存但未精确匹配，不等于修改后采用。
 - `class-cloud-observability-collector.php` 的 `capture_event` 走插件观测；精确匹配 `saved_exact_output` 才进入 `capture_editor_adoption`，有运行和生成标识时缓冲采用反馈。`class-cloud-customer-journey.php` 另记旅程。三者都不能用 Cloud 生成成功代替，也不能用本地入缓冲证明送达。
 
 ## Addon 调用的 Cloud 端点

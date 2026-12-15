@@ -5,11 +5,12 @@ evidence before treating it as acceptance proof.
 
 ## 标准文本反馈复核（2026-12-15）
 
-**当前本地标准文本的生成与采用证据没有接通。** 只核对 Addon `5fdbf93` 源码和内存夹具，未核实已安装版本、真实编辑器或生产。下方 9 月验收保留为当时证据，不能推断当前采用率，也不能把未记录当成未采用。
+**Addon `6406492` 已在隔离开发分支接通标题与正文摘要；不等于已安装、上线或人工采用。** 原 `5fdbf93` 把 `text_generation` 同时交给远程操作和本地跟踪，旅程与质量均不认该键。开启模拟监测，用 `tests/behavior-wordpress-ai-standard-text.php` 的模型入口分别执行两种能力，均有 run ID 而两缓冲均为 0。直接给记录器传旧键各有 1 条，掩盖了断点。下方 9 月验收只是历史，不能据此补记采用或拒绝。
 
-- [请求链路第 ③–④、⑬ 步](wordpress-ai-request-path-map-v1.md)：Addon `includes/class-cloud-wordpress-ai-text-model.php` 把标准文本的 `$task = text_generation` 同时传给旅程和 `record_generation`。`class-cloud-customer-journey.php` 与 `class-cloud-editor-assist-quality.php` 的 `TRACKED_TASKS` 仍只接收 `title_generation`、`content_summary`、`content_rewrite`，两边均提前返回。单测直接传旧键不能证明真实入口相连。
-- 复验：用 Addon `tests/behavior-wordpress-ai-standard-text.php` 的模拟 HTTP、`$generate` 和 `$success`，启用模拟监测，给不同文章分别运行 `ai/title-generation`、`ai/summarization`；都返回预期 run ID，出站任务均为 `text_generation`，质量 `PENDING_OPTION` 与旅程 `BUFFER_OPTION` 均为 0。再用 `tests/helpers.php` 每轮清空状态，开启监测，以有效文章和会话分别调用 `capture_generation(..., 'started', ...)` 与 `record_generation`；标准键两项 0，三个旧键各为 1。没有发送真实请求或修改外仓。
-- **建议单独决策**：若继续观测，先在 Addon 从已验证的 Ability 上下文确定本地观测类别，确认可比的是最终可见建议而非 JSON 外壳；不能把所有 `text_generation` 当标题，不能恢复旧远程任务、复制提示词或扩充 Cloud 写权。先测关闭监测、未知能力、精确/未匹配保存、重复生成与投递幂等，再按真实 `run_id` 核对接收；若放弃观测，应显式修订验收目标。此记录不授权任何一种变更。
+- **维护入口**：Addon `docs/editor-assist-quality-correlation-v1.md` 和[请求地图 ③、④、⑬](wordpress-ai-request-path-map-v1.md)。远程一直是 `text_generation`。本地只从已验证的 Ability 上下文选观察类别；同一调用返回时取 WordPress 清理后的标题或摘要，不解析模型 JSON 外壳。只在连接已验证且同意监测时记录。不能用本地 UUID 冒充 Cloud 运行号，也不把摘录、未知能力或 Content Resizing 塞进这两类。
+- **分层复验**：Addon 两层行为测试覆盖监测关闭、非目标能力、错误、回执恢复、重复生成、跨作者保存、未匹配和分段摘要。独立 Playground（WP 7.1.4 / AI 1.5.0 / PHP 8.4）用官方 Ability 类替换生成方法，真实钩子和区块解析器对复制的文章对象匹配 2/2，未写文章。标准兼容通道第一次未到达探针，重跑通过；激活冒烟 WP 7.0.4 / PHP 8.2 通过。不是一次真实浏览器端到端操作。
+- **跨仓签名联调**：一次性进程桥复用上述 PHP 测试的模型、模拟 WordPress 结果及保存，把 `wp_remote_request` 回调的原方法、路径、签名头和正文原样交给 `tests/api/test_wordpress_ai_connector_runtime.py::_build_client` 的 TestClient。仅用配对的合成站点、测试凭据和临时 SQLite，观测与旅程需 `stats:read`。分别把假 Provider 主模型标识设为 `deepseek-v4-flash` / `qwen4-max`，每组各一标题、一正文摘要，均走 `wp-ai.short-text`。**每组** 2 个 run、2 次模拟执行；首次反馈已入库但模拟 Addon 收到 503，重投后 4 次请求、2 个幂等键、2 条 `agent.feedback`，动作分别为 `title_generation`、`content_summary`。插件观测含监测状态 5/5、旅程 8/8 接收并存储。不是厂商协议、效果、速度、费用或授权实测。
+- **下一次自然使用**：先确认实际加载版本、站点、同意状态和批准的调用预算；核编辑器候选 → 人工判断与保存 → 同一 `run_id` 的本地匹配、自然 Cron、Cloud 接收和观测。哈希相同不是人工满意证明；未匹配只记未知。不要为补样本调用模型。回退只撤 Addon 该提交，不回放历史事件、不恢复旧远程任务。
 
 ## 历史基线（2026-09-09）
 
