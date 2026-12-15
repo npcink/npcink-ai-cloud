@@ -1751,16 +1751,6 @@ class UsageService:
                 latest_by_instance[snapshot.instance_id] = snapshot
         return latest_by_instance
 
-    def _run_latency_ms(self, run: RunRecord) -> int | None:
-        started_at = self._normalize_datetime(run.started_at)
-        finished_at = self._normalize_datetime(run.finished_at)
-        if started_at is None or finished_at is None:
-            return None
-        delta_ms = int(round((finished_at - started_at).total_seconds() * 1000))
-        return max(0, delta_ms)
-
-
-
     def _is_in_window(self, value: datetime | None, start_at: datetime, end_at: datetime) -> bool:
         normalized = self._normalize_datetime(value)
         if normalized is None:

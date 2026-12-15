@@ -1141,16 +1141,6 @@ def _normalize_public_base_url(value: str) -> str:
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), "", "", ""))
 
 
-def _normalize_url(value: str) -> str:
-    raw = _string(value)
-    if not raw:
-        return ""
-    parsed = urlsplit(raw)
-    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        return ""
-    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "", "", ""))
-
-
 def _clock_minutes(value: str) -> int:
     hour, minute = (int(part) for part in value.split(":"))
     return hour * 60 + minute

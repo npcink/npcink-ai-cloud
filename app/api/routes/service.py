@@ -1824,21 +1824,6 @@ def _validate_hosted_runtime_profile_payload(
     return payload.profiles, ""
 
 
-def _normalize_runtime_id_list(value: object) -> list[str]:
-    if isinstance(value, str):
-        raw_items: tuple[object, ...] = tuple(value.split(","))
-    elif isinstance(value, list):
-        raw_items = tuple(value)
-    else:
-        raw_items = ()
-    normalized: list[str] = []
-    for item in raw_items:
-        text = str(item or "").strip()
-        if text and text not in normalized:
-            normalized.append(text)
-    return normalized
-
-
 def _build_runtime_explanations(
     runtime_diagnostics: dict[str, Any] | None,
     *,

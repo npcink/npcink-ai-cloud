@@ -26,7 +26,6 @@ from app.domain.provider_connections.runtime_settings import (
 )
 
 EXECUTION_PROVIDER_SOURCE_ROLES = frozenset({"execution_source", "dual_source"})
-PRODUCTION_LIKE_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
 _RUNTIME_CONFIG_CONNECTION_KINDS = frozenset(
     {
         "web_search_provider",
@@ -486,11 +485,6 @@ def _default_timeout_seconds(settings: Settings, kind: str) -> float:
     if kind == "siliconflow":
         return settings.siliconflow_timeout_seconds
     return 30.0
-
-
-def _is_production_like(settings: Settings) -> bool:
-    environment = str(settings.environment or "").strip().lower()
-    return environment in PRODUCTION_LIKE_ENVIRONMENTS
 
 
 def _coerce_string(value: object) -> str:

@@ -1550,10 +1550,6 @@ def _portal_qq_config(request: Request) -> dict[str, Any]:
     return resolve_portal_qq_runtime_config(settings.database_url, settings)
 
 
-def _portal_qq_redirect_uri(request: Request) -> str:
-    return str(_portal_qq_config(request).get("redirect_uri") or "").strip()
-
-
 def _portal_qq_oauth_nonce(request: Request, payload_nonce: str = "") -> str:
     return str(payload_nonce or request.cookies.get(COOKIE_PORTAL_QQ_OAUTH_NONCE) or "").strip()
 

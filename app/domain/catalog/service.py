@@ -77,19 +77,6 @@ WP_AI_EXECUTION_CAPABILITY_BY_KIND = {
     "audio_generation": "audio_generation",
 }
 
-ALLOWED_MODEL_COST_TIERS = {"budget", "balanced", "premium"}
-ALLOWED_MODEL_VISIBILITY = {"default", "advanced", "hidden"}
-ALLOWED_ADMIN_MODEL_SORT_FIELDS = {
-    "provider_id",
-    "model_id",
-    "confidence",
-    "updated_at",
-    "recommended",
-    "cost_tier",
-    "visibility",
-}
-ALLOWED_ADMIN_MODEL_SORT_DIRECTIONS = {"asc", "desc"}
-
 
 class CatalogService:
     def __init__(
@@ -455,45 +442,6 @@ class CatalogService:
         if deprecated_only:
             filtered = [model for model in filtered if model.is_deprecated]
         return filtered
-
-    def _normalize_admin_model_sort_by(self, value: str | None) -> str:
-        normalized = str(value or "").strip().lower() or "provider_id"
-        if normalized not in ALLOWED_ADMIN_MODEL_SORT_FIELDS:
-            raise ValueError(f"unsupported sort_by: {normalized}")
-        return normalized
-
-    def _normalize_admin_model_sort_dir(self, value: str | None) -> str:
-        normalized = str(value or "").strip().lower() or "asc"
-        if normalized not in ALLOWED_ADMIN_MODEL_SORT_DIRECTIONS:
-            raise ValueError(f"unsupported sort_dir: {normalized}")
-        return normalized
-
-    def _sort_admin_models(
-        self,
-        items: list[dict[str, Any]],
-        *,
-        sort_by: str,
-        sort_dir: str,
-    ) -> list[dict[str, Any]]:
-        reverse = sort_dir == "desc"
-
-        def key(item: dict[str, Any]) -> Any:
-            if sort_by == "model_id":
-                return str(item.get("model_id", "")).lower()
-            if sort_by == "updated_at":
-                return str(item.get("updated_at", "") or "")
-            return str(item.get("provider_id", "")).lower()
-
-        sorted_items = sorted(
-            items,
-            key=lambda item: (
-                key(item),
-                str(item.get("provider_id", "")).lower(),
-                str(item.get("model_id", "")).lower(),
-            ),
-            reverse=reverse,
-        )
-        return sorted_items
 
     def _sync_default_routing(
         self,

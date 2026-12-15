@@ -851,21 +851,6 @@ def _candidate_risk_score(candidate: dict[str, Any]) -> int:
     return 1 if any(term in text for term in high_risk_terms) else 0
 
 
-def _candidate_quality_score(candidate: dict[str, Any]) -> int:
-    width = _coerce_int(candidate.get("width") or candidate.get("image_width"), default=0)
-    height = _coerce_int(candidate.get("height") or candidate.get("image_height"), default=0)
-    score = 0
-    if width and height and width >= height:
-        score += 3
-    if width >= 1200 and height >= 600:
-        score += 2
-    if candidate.get("source_url") and candidate.get("download_url"):
-        score += 2
-    if candidate.get("thumbnail_url") or candidate.get("thumb_url"):
-        score += 1
-    return score
-
-
 def _candidate_duplicate_keys(candidate: dict[str, Any]) -> set[str]:
     keys: set[str] = set()
     for field in ("id", "source_url", "download_url", "thumbnail_url", "thumb_url"):
