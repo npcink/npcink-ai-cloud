@@ -69,7 +69,7 @@ LiteLLM、vLLM、OpenRouter 的开关虽不直接注册模型，仍有启动校�
 
 ## 8. 重试决策与真实调用次数
 
-`resolve` 和 `execute` 以前分别应用契约、托管配置和路由快照；快照构造还偷偷把重试清零。
+`resolve` 和 `execute` 以前分别应用契约、托管配置和路由快照；快照构造还会将固定槽位重试清零。
 现在 [RuntimeService._build_model_policy](../../app/domain/runtime/service.py) 统一两条路径的策略顺序，
 不再让快照决定重试。商业覆盖仍在原授权位置执行并经 `enforce_policy_within_execution_contract`
 校验，不能把授权、幂等重放和提交顺序也合并。专项路径零次重试仍是有效的显式值。
@@ -80,7 +80,7 @@ LiteLLM、vLLM、OpenRouter 的开关虽不直接注册模型，仍有启动校�
 
 `test_connector_model_slots_bound_dispatch_and_usage` 现同时核对预解析不调模型、计划与落库策略、
 实际请求和用量。改前 13 个案例已通过；改后连同契约、事务、执行器及执行 API 回归 177 项通过，
-本批筛掉两个回调 worker 用例（最终复验需包含）。
+本批筛掉两个回调 worker 用例，已在第 9 步完整复验。
 
 ## 9. 超时与备用模型
 
@@ -97,3 +97,21 @@ LiteLLM、vLLM、OpenRouter 的开关虽不直接注册模型，仍有启动校�
 本地 14 个主备案例改前通过，新增关闭备用遇 503、无可用槽的预解析对照。最终定向回归
 602 项通过（执行 API 含两个回调 worker、请求映射和边界、Connector API、托管操作、
 事务、契约、暂停及执行器），含 12,001 毫秒投影为 13 秒的测试；4,800 组原始对照仍一致。
+
+## 第三阶段：产品取舍清单，不是删除授权
+
+以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。
+
+| 候选 | 建议、依据与重新评估条件 |
+| --- | --- |
+| 低频自定义：音频预览指定实例 | 优先请操作者决定是否放弃。暂停的 [音频工作台](../../app/domain/audio_generation/workbench.py) 校验 `preview_instance_id` 并写入偏好，但 [RuntimeRequest](../../app/domain/runtime/models.py) 仅放行 `allow_fallback`。这不证明数据库默认策略没有偏好。先查已存 profile 和外部调用方；不为旧预览扩大公开策略白名单。 |
+| 长期暂停的音频、夜间巡检和批量媒体 | 继续[可逆暂停](../reversible-feature-pauses-v1.md)，不据此删除实现、历史查询、计费证据或单图另存例外。永久退役须另行确认调用方、历史记录读取和恢复方案；不新建开关。 |
+| Admin 运行观测与 CLI | [CLI](../../cli/README.md) 已有运行趋势、错误和 Agent 反馈聚合，不在 Web 重建。`/admin/editor-assist-quality` 不在 [CLI 只读白名单](../../app/api/admin_cli_auth.py)，有独立的待定会话和采纳分母；保留 Web。只有同范围、样本、精确 ID 的证据等价才另议删除，遵循[原台账](../admin-information-hierarchy-implementation-ledger.md)。 |
+| 历史幂等兼容 | 保留 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的旧指纹匹配。它可在当前候选失效后识别旧请求并升级记录，删掉会破坏重放。先证明保留窗口内无旧记录，核对[兼容约定](../compatibility-matrix.md)并重跑 `test_legacy_identity_can_replay_and_upgrade_without_current_candidates`。 |
+
+## 本地复验入口
+
+应用改动截至 `f12c10d1`，`pnpm run check:changed` 通过（含发布策略检查、Ruff、六个应用文件的
+mypy 和 419 项测试）。另查网页搜索、图片来源、批量媒体、站点分析、文章审阅、内容格式、
+上游适配与安全配置共 158 项，以及可维护性和健康契约 15 项。各轮测试存在重叠，不相加；
+FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、共享环境验收或生产变更。
