@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
+import { formatCnyCost } from '@/lib/currency';
 import {
   budgetLimitIssue,
   buildProviderBudgetForm,
   newProviderBudgetRow,
   projectServiceSettingsForms,
   providerBudgetOptions,
+  providerBudgetReadRows,
   type ProviderBudgetSetting,
   type ServiceSetting,
   type ServiceSettingsData,
@@ -231,7 +233,11 @@ describe('service settings response projection', () => {
       },
     });
 
-    expect(() => projectServiceSettingsForms(malformed)).toThrow('Service setting provider_budget is invalid.');
+    const projection = projectServiceSettingsForms(malformed);
+    expect(projection.providerBudgetLegacyWriteAllowed).toBe(false);
+    expect(projection.providerBudgetRuntimeUnavailable).toBe(true);
+    expect(projection.savedForms.providerBudget.providers).toEqual([]);
+    expect(projection.savedForms.portal.public_base_url).toBe('https://cloud.example.com');
   });
 
   it('supplies the accepted accounting fallback when an older response omits it', () => {
@@ -354,4 +360,41 @@ describe('provider budget drafts', () => {
     expect(budgetLimitIssue('0', 'paid')).toBe('paid-zero');
     expect(budgetLimitIssue('0', 'test')).toBeNull();
   });
+});
+
+it('keeps native CNY runtime evidence without generating legacy USD rows', () => {
+  const source = response();
+  const budget = source.settings.provider_budget;
+  Object.assign(budget.config, { providers: [
+    { provider_id: 'openai', account_class: 'paid', unit: 'CNY', status: 'ready', daily_cny: 1, monthly_cny: 10 },
+  ] });
+  Object.assign(budget.runtime!, { legacy_write_allowed: false, items: [
+    { provider_id: 'openai', account_class: 'paid', period_kind: 'day', unit: 'CNY',
+      limit_cost_cny: 1, reserved_cost_cny: 0.000000001, remaining_cost_cny: 0.999999999,
+      utilization_ratio: 0, warning: false, exceeded: false },
+  ] });
+  const projection = projectServiceSettingsForms(source);
+  expect(projection.providerBudgetRuntimeUnavailable).toBe(false);
+  expect(projection.data.settings.provider_budget.runtime?.items[0]).toMatchObject({ reserved_cost_cny: 0.000000001 });
+  expect(projection.providerBudgetLegacyWriteAllowed).toBe(false);
+  expect(projection.savedForms.providerBudget.providers).toEqual([]);
+  expect(providerBudgetReadRows(projection.data.settings.provider_budget)).toMatchObject([
+    { unit: 'CNY', reserved: 1e-9, limit: 1 },
+    { unit: 'CNY', reserved: null, limit: 10, remaining: null },
+  ]);
+  expect(formatCnyCost(1e-9)).toBe('¥0.000000001');
+  expect(formatCnyCost(0)).toBe('¥0.00');
+  expect(formatCnyCost(null)).toBe('—');
+});
+
+it.each([
+  { unit: 'USD', daily_cny: 1 }, { unit: null, status: 'mixed_units' },
+  { unit: 'CNY', status: 'invalid_config' }, { daily_usd: null },
+])('protects invalid or contradictory saved budget evidence %j even with an allow marker', (patch) => {
+  const source = response();
+  Object.assign(source.settings.provider_budget.config.providers[0], patch);
+  source.settings.provider_budget.runtime!.legacy_write_allowed = true;
+  const projection = projectServiceSettingsForms(source);
+  expect(projection.providerBudgetLegacyWriteAllowed).toBe(false);
+  expect(projection.savedForms.providerBudget.providers).toEqual([]);
 });

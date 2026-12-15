@@ -23,6 +23,7 @@ import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { adminWriteOutcomeUnknown } from '@/lib/admin-write-outcome';
+import { formatCnyCost } from '@/lib/currency';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
 import { cn } from '@/lib/utils';
 import {
@@ -39,6 +40,7 @@ import {
   type EmailForm,
   type PlatformPreferencesForm,
   providerBudgetOptions,
+  providerBudgetReadRows,
   type ProviderBudgetForm,
   type ProviderBudgetProviderForm,
   type NormalizedServiceSettingsData,
@@ -114,7 +116,9 @@ function statusTone(status: SettingStatus): string {
 }
 
 function providerBudgetRuntimeStatus(status: string, t: Translator): string {
-  if (status === 'ok') return t('admin.service_settings.provider_budget_runtime_ok', {}, 'Within estimated budget');
+  if (status === 'unknown') return t('admin.service_settings.awaiting_read', {}, 'Awaiting confirmation');
+  if (status === 'error') return statusLabel('error', t);
+  if (status === 'ok' || status === 'ready') return t('admin.service_settings.provider_budget_runtime_ok', {}, 'Within estimated budget');
   if (status === 'warning') return t('admin.service_settings.provider_budget_runtime_warning', {}, 'Near estimated limit');
   if (status === 'exceeded') return t('admin.service_settings.provider_budget_runtime_exceeded', {}, '已停止新调用');
   if (status === 'missing_config') return t('admin.service_settings.provider_budget_runtime_missing', {}, '待配置');
@@ -122,19 +126,32 @@ function providerBudgetRuntimeStatus(status: string, t: Translator): string {
 }
 
 function providerBudgetRuntimeTone(status: string | undefined): 'neutral' | 'attention' {
-  if (status === 'exceeded') return 'attention';
-  if (status === 'warning' || status === 'missing_config') return 'attention';
+  if (status && ['unknown', 'error', 'exceeded', 'warning', 'missing_config'].includes(status)) return 'attention';
   return 'neutral';
 }
 
-function providerBudgetPercent(value: number): string {
-  if (!Number.isFinite(value) || value < 0) return '—';
-  return `${Math.round(value * 100)}%`;
+function providerBudgetIssueLabel(status: string, t: Translator): string {
+  switch (status) {
+    case 'mixed_units': return t('admin.service_settings.provider_budget_issue_mixed', {}, 'Conflicting currency units');
+    case 'invalid_config': return t('admin.service_settings.provider_budget_issue_config', {}, 'Invalid budget configuration');
+    case 'invalid_counter': return t('admin.service_settings.provider_budget_issue_counter', {}, 'Invalid occupancy data for a period');
+    case 'shadowed_cny': return t('admin.service_settings.provider_budget_issue_shadowed', {}, 'CNY evidence is obscured by a legacy setting');
+    case 'missing_config': return t('admin.service_settings.provider_budget_issue_missing', {}, 'Budget configuration is incomplete');
+    default: return t('admin.service_settings.provider_budget_issue_config', {}, 'Invalid budget configuration');
+  }
 }
 
-function providerBudgetUsd(value: number | undefined | null): string {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed.toFixed(4) : '—';
+function providerBudgetPercent(value: number, reserved: number | null, limit: number | null): string {
+  if (!Number.isFinite(value) || value < 0) return '—';
+  const rounded = Math.round(value * 100);
+  if (rounded === 0 && reserved != null && reserved > 0) return '<1%';
+  if (rounded === 100 && reserved != null && limit != null && reserved < limit) return '<100%';
+  return `${rounded}%`;
+}
+
+function formatBudgetAmount(unit: 'CNY' | 'USD', value: number | null): string {
+  if (unit === 'CNY') return formatCnyCost(value);
+  return value == null ? '—' : `$${value.toFixed(4)}`;
 }
 
 function fieldClassName(): string {
@@ -332,6 +349,9 @@ export default function AdminServiceSettingsPage() {
   const [providerBudgetRuntimeUnavailable, setProviderBudgetRuntimeUnavailable] = useState(false);
   const [providerBudgetRuntimeLoading, setProviderBudgetRuntimeLoading] = useState(false);
   const providerBudgetRuntimeReadActive = useRef(false);
+  const providerBudgetProtectedRef = useRef(false);
+  const providerBudgetReadReadyRef = useRef(false);
+  const [providerBudgetProtected, setProviderBudgetProtected] = useState(false);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
   const previewRequestRef = useRef(0);
@@ -418,6 +438,23 @@ export default function AdminServiceSettingsPage() {
     setNotice('');
   }, [notice, showSuccessToast, t]);
 
+  const protectProviderBudget = useCallback(() => {
+    // Never re-arm a pre-cutover USD draft in the same page, even if a later
+    // response looks legacy again. A new page starts from a fresh baseline.
+    providerBudgetProtectedRef.current = true;
+    setProviderBudgetProtected(true);
+    setProviderBudgetDisableConfirmOpen(false);
+    setProviderBudgetAddOpen(false);
+  }, []);
+
+  const applyProviderBudgetRead = useCallback((projection: ReturnType<typeof projectServiceSettingsForms>) => {
+    if (!projection.providerBudgetLegacyWriteAllowed) protectProviderBudget();
+    const unavailable = projection.providerBudgetRuntimeUnavailable
+      || (providerBudgetProtectedRef.current && projection.providerBudgetLegacyWriteAllowed);
+    providerBudgetReadReadyRef.current = !unavailable && !providerBudgetProtectedRef.current;
+    setProviderBudgetRuntimeUnavailable(unavailable);
+  }, [protectProviderBudget]);
+
   const loadSettings = useCallback(async function loadSettings() {
     if (settingsRequestActiveRef.current) return false;
     const t = translatorRef.current;
@@ -441,8 +478,11 @@ export default function AdminServiceSettingsPage() {
       setData(projection.data);
       setSnapshotCurrent(true);
       setPendingReadMessage('');
-      setProviderBudgetRuntimeUnavailable(projection.providerBudgetRuntimeUnavailable);
+      applyProviderBudgetRead(projection);
       const nextSavedForms = projection.savedForms;
+      if (providerBudgetProtectedRef.current && savedFormsRef.current) {
+        nextSavedForms.providerBudget = savedFormsRef.current.providerBudget;
+      }
       savedFormsRef.current = nextSavedForms;
       setSavedForms(nextSavedForms);
       if (!preserveDraft) {
@@ -457,7 +497,7 @@ export default function AdminServiceSettingsPage() {
         setAccountingFxForm(nextSavedForms.accounting);
         setSiteRelinkPolicyForm(nextSavedForms.siteRelink);
         setPlatformPreferencesForm(nextSavedForms.platformPreferences);
-        setProviderBudgetForm(nextSavedForms.providerBudget);
+        if (!providerBudgetProtectedRef.current) setProviderBudgetForm(nextSavedForms.providerBudget);
         setQqCredentialRevealed(false);
         setEmailCredentialRevealed(false);
         setAlipayPrivateKeyRevealed(false);
@@ -479,23 +519,36 @@ export default function AdminServiceSettingsPage() {
         }
       }
     }
-  }, []);
+  }, [applyProviderBudgetRead]);
 
-  async function loadProviderBudgetRuntime() {
-    if (operationRef.current || settingsRequestActiveRef.current || providerBudgetRuntimeReadActive.current) return;
+  async function loadProviderBudgetRuntime(recoveringWrite = false) {
+    if ((!recoveringWrite && operationRef.current) || settingsRequestActiveRef.current || providerBudgetRuntimeReadActive.current) return false;
     providerBudgetRuntimeReadActive.current = true;
     const sequence = settingsRequestSequenceRef.current;
     setProviderBudgetRuntimeLoading(true);
     try {
       const response = await serviceSettingsClient.request<ServiceSettingsData>('/api/admin/service-settings');
       const projection = projectServiceSettingsForms(response.data);
-      if (!settingsMountedRef.current || settingsRequestSequenceRef.current !== sequence) return;
+      if (!settingsMountedRef.current || settingsRequestSequenceRef.current !== sequence) return false;
+      applyProviderBudgetRead(projection);
       setData((current) => current ? { ...current, settings: { ...current.settings,
-        provider_budget: { ...current.settings.provider_budget, runtime: projection.data.settings.provider_budget.runtime },
+        provider_budget: projection.data.settings.provider_budget,
       } } : current);
-      setProviderBudgetRuntimeUnavailable(projection.providerBudgetRuntimeUnavailable);
+      const previous = savedFormsRef.current;
+      if (!providerBudgetProtectedRef.current && previous) {
+        const next = { ...previous, providerBudget: projection.savedForms.providerBudget };
+        savedFormsRef.current = next;
+        setSavedForms(next);
+        setProviderBudgetForm((draft) => JSON.stringify(draft) === JSON.stringify(previous.providerBudget)
+          ? next.providerBudget : draft);
+      }
+      return providerBudgetReadReadyRef.current;
     } catch {
-      if (settingsMountedRef.current && settingsRequestSequenceRef.current === sequence) setProviderBudgetRuntimeUnavailable(true);
+      if (settingsMountedRef.current && settingsRequestSequenceRef.current === sequence) {
+        providerBudgetReadReadyRef.current = false;
+        setProviderBudgetRuntimeUnavailable(true);
+      }
+      return false;
     } finally {
       providerBudgetRuntimeReadActive.current = false;
       if (settingsMountedRef.current) setProviderBudgetRuntimeLoading(false);
@@ -514,6 +567,15 @@ export default function AdminServiceSettingsPage() {
     setBrowserPublicBaseUrl(inferBrowserPublicBaseUrl());
   }, []);
 
+  const budgetRuntime = data?.settings.provider_budget.runtime;
+  const budgetIssues = budgetRuntime?.configuration_issues ?? [];
+  const budgetMissing = (budgetRuntime?.missing_provider_ids ?? [])
+    .filter((id) => !budgetIssues.some((issue) => issue.provider_id === id));
+  const budgetHasConfigIssues = budgetIssues.length > 0 || budgetMissing.length > 0;
+  const budgetStatus = providerBudgetRuntimeUnavailable ? 'unknown'
+    : data?.settings.provider_budget.status === 'error' ? 'error'
+      : budgetRuntime?.status ?? data?.settings.provider_budget.status ?? 'unknown';
+
   const metrics = useMemo(() => {
     if (!data || !snapshotCurrent) return [];
     const groups = [
@@ -526,6 +588,7 @@ export default function AdminServiceSettingsPage() {
       ['provider_budget', t('admin.service_settings.metric_provider_budget', {}, 'AI budget')],
     ] as const;
     const attention = groups.filter(([id]) => {
+      if (id === 'provider_budget') return budgetHasConfigIssues || ['unknown', 'error', 'missing_config', 'exceeded'].includes(budgetStatus);
       const status = data.settings[id].status;
       return status !== 'ready' && status !== 'disabled';
     });
@@ -535,7 +598,7 @@ export default function AdminServiceSettingsPage() {
       toneClassName: 'text-amber-700 dark:text-amber-300',
       size: 'compact' as const,
     }] : [];
-  }, [data, snapshotCurrent, t]);
+  }, [budgetHasConfigIssues, budgetStatus, data, snapshotCurrent, t]);
 
   const qqRedirectUri = useMemo(() => {
     return buildQqRedirectUri(portalPublicForm.public_base_url);
@@ -617,7 +680,13 @@ export default function AdminServiceSettingsPage() {
       if (confirmed) setNotice(successMessage);
       else setPendingReadMessage(t('admin.service_settings.saved_read_failed', {}, 'Settings saved, but the latest state could not be read. Retry the read; do not save again.'));
     } catch (saveError) {
-      if (adminWriteOutcomeUnknown(saveError)) {
+      if (savingKey === 'provider-budget' && saveError instanceof ApiError && saveError.statusCode === 409
+        && saveError.errorCode === 'service_settings.provider_budget_cny_protected') {
+        protectProviderBudget();
+        providerBudgetReadReadyRef.current = false;
+        setProviderBudgetRuntimeUnavailable(true);
+        await loadProviderBudgetRuntime(true);
+      } else if (adminWriteOutcomeUnknown(saveError)) {
         preserveDraftOnReadRef.current = true;
         setSnapshotCurrent(false);
         setWriteRecoveryNotice(true);
@@ -788,7 +857,14 @@ export default function AdminServiceSettingsPage() {
     );
   }
 
+  function canWriteLegacyBudget() {
+    return providerBudgetReadReadyRef.current && !providerBudgetProtectedRef.current
+      && !providerBudgetRuntimeReadActive.current && !settingsRequestActiveRef.current
+      && !operationRef.current && snapshotCurrent && !loading;
+  }
+
   function addProviderBudgetRow() {
+    if (!canWriteLegacyBudget()) return;
     setProviderBudgetAddForm(newProviderBudgetRow(
       `provider-budget-row-new-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     ));
@@ -802,6 +878,7 @@ export default function AdminServiceSettingsPage() {
   }
 
   function submitProviderBudgetAdd(_formData: FormData) {
+    if (!canWriteLegacyBudget()) return;
     const providerId = providerBudgetAddForm.provider_id.trim();
     if (!providerId) {
       setProviderBudgetAddError(t('admin.service_settings.provider_budget_add_provider_required', {}, 'Select a supplier before adding it.'));
@@ -848,6 +925,7 @@ export default function AdminServiceSettingsPage() {
   }
 
   function saveProviderBudget() {
+    if (!canWriteLegacyBudget()) return;
     void saveJson(
       '/api/admin/service-settings/provider-account-spend-budget',
       {
@@ -869,6 +947,7 @@ export default function AdminServiceSettingsPage() {
 
   function submitProviderBudget(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (!canWriteLegacyBudget()) return;
     if (activeValidationIssues.length > 0) {
       setValidationAttempted(true);
       setEditingField('');
@@ -974,6 +1053,8 @@ export default function AdminServiceSettingsPage() {
     alipayPrivateKey: Boolean(data?.settings.alipay_payment.secrets.private_key?.configured),
     alipayPublicKey: Boolean(data?.settings.alipay_payment.secrets.public_key?.configured),
   };
+  const budgetRows = providerBudgetReadRows(data?.settings.provider_budget);
+
   const activeGroupDirty = (() => {
     if (!savedForms || !snapshotCurrent) return false;
     if (activeTab === 'portal') return JSON.stringify(portalPublicForm) !== JSON.stringify(savedForms.portal);
@@ -987,7 +1068,7 @@ export default function AdminServiceSettingsPage() {
       return JSON.stringify(accountingFxForm) !== JSON.stringify(savedForms.accounting);
     }
     if (activeTab === 'provider-budget') {
-      return JSON.stringify(providerBudgetForm) !== JSON.stringify(savedForms.providerBudget);
+      return !providerBudgetProtected && JSON.stringify(providerBudgetForm) !== JSON.stringify(savedForms.providerBudget);
     }
     if (activeTab === 'system') {
       return platformPreferencesForm.timezone !== savedForms.platformPreferences.timezone;
@@ -1122,7 +1203,7 @@ export default function AdminServiceSettingsPage() {
         );
       }
     }
-    if (activeTab === 'provider-budget') {
+    if (activeTab === 'provider-budget' && !providerBudgetProtected) {
       const warningRatio = Number(providerBudgetForm.warning_ratio);
       const conservativeCost = Number(providerBudgetForm.conservative_unpriced_cost_usd);
       if (!Number.isFinite(warningRatio) || warningRatio < 1 || warningRatio > 100) {
@@ -1327,10 +1408,8 @@ export default function AdminServiceSettingsPage() {
       label: t('admin.service_settings.tab_provider_budget', {}, 'AI 估算预算'),
       description: activeTab === 'provider-budget' && activeGroupDirty
         ? t('admin.service_settings.unsaved_short', {}, 'Unsaved')
-        : statusLabel(data?.settings.provider_budget.status || 'disabled', t),
-      tone: activeTab === 'provider-budget' && activeGroupDirty
-        ? 'attention'
-        : settingTone(data?.settings.provider_budget.status || 'disabled'),
+        : budgetStatus === 'ok' ? t('common.enabled', {}, 'Enabled') : providerBudgetRuntimeStatus(budgetStatus, t),
+      tone: activeTab === 'provider-budget' && activeGroupDirty ? 'attention' : providerBudgetRuntimeTone(budgetStatus),
     },
     {
       id: 'site-relink',
@@ -1380,6 +1459,77 @@ export default function AdminServiceSettingsPage() {
       label: t('admin.service_settings.email_preview_test', {}, '测试邮件'),
     },
   ];
+  const providerBudgetReadout = providerBudgetRuntimeUnavailable ? (
+    <div role="status" data-ui="provider-budget-runtime-unavailable" className="border-l-2 border-amber-300 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+      <p>{t('admin.service_settings.provider_budget_runtime_unavailable', {}, 'Current budget evidence is unavailable. Budget saves are paused; other settings remain available.')}</p>
+      <button type="button" className="btn btn-secondary btn-sm mt-2" disabled={providerBudgetRuntimeLoading || Boolean(saving)} onClick={() => void loadProviderBudgetRuntime()}>{t('common.retry')}</button>
+    </div>
+  ) : (
+    <section data-ui="provider-budget-runtime-state" className="grid gap-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h3 className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white">
+            {t('admin.service_settings.provider_budget_runtime_title', {}, 'Current budget occupancy')}
+            <span data-ui="provider-budget-runtime-hint">
+              <AdminHelpTip label={[
+                t('admin.service_settings.provider_budget_runtime_desc', {}, 'Changing a limit does not reset occupancy.'),
+              ].join(' ')}>
+                {t('admin.service_settings.provider_budget_runtime_desc', {}, 'Changing a limit does not reset occupancy.')}
+              </AdminHelpTip>
+            </span>
+          </h3>
+          <span className={`text-xs font-medium ${providerBudgetRuntimeTone(budgetStatus) === 'attention' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>
+            {providerBudgetRuntimeStatus(budgetStatus, t)}
+          </span>
+        </div>
+        <button type="button" className="btn btn-secondary btn-sm" disabled={providerBudgetRuntimeLoading || Boolean(saving)} onClick={() => void loadProviderBudgetRuntime()}>
+          {providerBudgetRuntimeLoading ? t('common.refreshing') : t('common.refresh')}
+        </button>
+      </div>
+      <p className="text-xs text-slate-600 dark:text-slate-300">{t('admin.service_settings.provider_budget_runtime_basis', {}, 'UTC periods. Occupancy includes estimated costs and pending reservations; remaining budget is not the supplier account balance. A dash means unknown, not zero.')}</p>
+      {budgetIssues.length ? (
+        <ul data-ui="provider-budget-configuration-issues" className="space-y-1 text-sm text-amber-800 dark:text-amber-200">
+          {budgetIssues.map((issue) => (
+            <li key={`${issue.provider_id}-${issue.unit}-${issue.status}`}>
+              {[issue.provider_id, issue.unit].filter(Boolean).join(' · ')}{issue.provider_id || issue.unit ? ' — ' : ''}{providerBudgetIssueLabel(issue.status, t)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {budgetMissing.length ? (
+        <p className="text-sm text-amber-800 dark:text-amber-200">{t('admin.service_settings.provider_budget_missing_detail', { ids: budgetMissing.join(', ') }, 'These enabled suppliers need budget configuration: {{ids}}')}</p>
+      ) : null}
+      {budgetRows.length ? (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="text-slate-600 dark:text-slate-300">
+              <tr>
+                <th className="py-2 pr-3 font-medium" scope="col">{t('admin.service_settings.provider_budget_provider_id', {}, 'Supplier')}</th>
+                <th className="py-2 pr-3 font-medium" scope="col">{t('admin.service_settings.provider_budget_period', {}, 'Period')}</th>
+                <th className="py-2 pr-3 text-right font-medium" scope="col">{t('admin.service_settings.provider_budget_used', {}, 'Occupied / limit')}</th>
+                <th className="py-2 pr-3 text-right font-medium" scope="col">{t('admin.service_settings.provider_budget_remaining', {}, 'Remaining')}</th>
+                <th className="py-2 text-right font-medium" scope="col">{t('admin.service_settings.provider_budget_utilization', {}, 'Budget occupancy')}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {budgetRows.map(({ provider_id, unit, period_kind, reserved, limit, remaining, evidence }) => (
+                <tr key={`${provider_id}-${unit}-${period_kind}`} className="border-t border-slate-100 dark:border-slate-800">
+                  <th scope="row" className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100">{provider_id} <span className="text-slate-500 dark:text-slate-400">· {unit}</span></th>
+                  <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{period_kind === 'day' ? t('admin.service_settings.provider_budget_day', {}, 'Today (UTC)') : t('admin.service_settings.provider_budget_month', {}, 'This month (UTC)')}</td>
+                  <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums text-slate-700 dark:text-slate-200">{formatBudgetAmount(unit, reserved)} / {formatBudgetAmount(unit, limit)}</td>
+                  <td className="whitespace-nowrap py-2 pr-3 text-right tabular-nums text-slate-700 dark:text-slate-200">{formatBudgetAmount(unit, remaining)}</td>
+                  <td className={`py-2 text-right font-medium ${evidence?.exceeded ? 'text-rose-700 dark:text-rose-300' : evidence?.warning ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{evidence ? providerBudgetPercent(evidence.utilization_ratio, reserved, limit) : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.service_settings.provider_budget_runtime_empty_short', {}, 'No current-period budget counters.')}</p>
+      )}
+    </section>
+  );
+
   const activeStateNotice = (activeGroupDirty || visibleValidationIssues.length > 0 || error) && snapshotCurrent ? (
     <div
       data-ui="service-settings-active-state"
@@ -1764,6 +1914,16 @@ export default function AdminServiceSettingsPage() {
               {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
             </p>
             {activeStateNotice}
+            {providerBudgetProtected ? (
+              <div role="status" data-ui="provider-budget-readonly" className="space-y-1 border-l-2 border-amber-300 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
+                <p>{t('admin.service_settings.provider_budget_readonly', {}, 'Budget is read-only here. This page cannot save new CNY settings or overwrite protected budget data with USD settings.')}</p>
+                {savedForms && JSON.stringify(providerBudgetForm) !== JSON.stringify(savedForms.providerBudget) ? (
+                  <p>{t('admin.service_settings.provider_budget_draft_retained', {}, 'Your previous USD draft remains in this page but cannot be submitted.')}</p>
+                ) : null}
+              </div>
+            ) : null}
+            {providerBudgetProtected ? providerBudgetReadout : null}
+            {!providerBudgetProtected ? (
             <form className="grid gap-3" noValidate
               onFocusCapture={handleValidationInput} onInputCapture={handleValidationInput}
               onBlurCapture={handleValidationBlur} onSubmit={submitProviderBudget}>
@@ -1817,7 +1977,7 @@ export default function AdminServiceSettingsPage() {
                   <span className="text-xs font-medium text-slate-600 dark:text-slate-300">{`${providerBudgetForm.providers.length} ${t('admin.service_settings.provider_budget_provider_count', {}, '个')}`}</span>
                 </div>
                 <div className="flex justify-end">
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={addProviderBudgetRow}>
+                  <button type="button" className="btn btn-secondary btn-sm" disabled={providerBudgetRuntimeLoading || providerBudgetRuntimeUnavailable} onClick={addProviderBudgetRow}>
                     {t('admin.service_settings.provider_budget_add_provider', {}, 'Add supplier')}
                   </button>
                 </div>
@@ -1893,62 +2053,7 @@ export default function AdminServiceSettingsPage() {
                 )}
               </section>
 
-              {providerBudgetRuntimeUnavailable ? (
-                <div role="status" data-ui="provider-budget-runtime-unavailable" className="border-l-2 border-amber-300 px-3 py-2 text-sm text-amber-800 dark:text-amber-200">
-                  <p>{t('admin.service_settings.provider_budget_runtime_unavailable', {}, 'Current budget usage and connection choices are unknown. Saved budget configuration is retained; other settings remain available.')}</p>
-                  <button type="button" className="btn btn-secondary btn-sm mt-2" disabled={providerBudgetRuntimeLoading} onClick={() => void loadProviderBudgetRuntime()}>{t('common.retry')}</button>
-                </div>
-              ) : null}
-              <section data-ui="provider-budget-runtime-state" className="grid gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h3 className="inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white">
-                    {t('admin.service_settings.provider_budget_runtime_title', {}, 'Current budget occupancy')}
-                    <span data-ui="provider-budget-runtime-hint">
-                      <AdminHelpTip label={[
-                        t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.'),
-                        data?.settings.provider_budget.runtime?.items?.length ? '' : t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.'),
-                      ].filter(Boolean).join(' ')}>
-                        {t('admin.service_settings.provider_budget_runtime_desc', {}, 'Includes reconciled call costs and outstanding reservations, not the supplier bill. Limits use UTC day/month periods; changing a limit does not reset occupancy.')}
-                        {data?.settings.provider_budget.runtime?.items?.length ? '' : ` ${t('admin.service_settings.provider_budget_runtime_empty', {}, 'No current-period budget counters are available. This does not establish that the supplier charged nothing.')}`}
-                      </AdminHelpTip>
-                    </span>
-                  </h3>
-                  <span className={`text-xs font-medium ${providerBudgetRuntimeUnavailable || providerBudgetRuntimeTone(data?.settings.provider_budget.runtime?.status) === 'attention' ? 'text-amber-700 dark:text-amber-300' : 'text-slate-600 dark:text-slate-300'}`}>{providerBudgetRuntimeUnavailable ? t('admin.service_settings.awaiting_read', {}, 'Awaiting confirmation') : providerBudgetRuntimeStatus(data?.settings.provider_budget.runtime?.status || 'disabled', t)}</span>
-                </div>
-                {data?.settings.provider_budget.runtime?.missing_provider_ids?.length ? (
-                  <p className="text-sm text-amber-700 dark:text-amber-300">
-                    {t('admin.service_settings.provider_budget_missing_detail', { ids: data.settings.provider_budget.runtime.missing_provider_ids.join(', ') }, '以下启用连接还没有预算：{{ids}}')}
-                  </p>
-                ) : null}
-                {data?.settings.provider_budget.runtime?.items?.length ? (
-                  <div className="overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="text-slate-500 dark:text-slate-400">
-                        <tr>
-                          <th className="py-2 pr-3 font-medium">{t('admin.service_settings.provider_budget_provider_id', {}, 'Supplier')}</th>
-                          <th className="py-2 pr-3 font-medium">{t('admin.service_settings.provider_budget_period', {}, '周期')}</th>
-                          <th className="py-2 pr-3 text-right font-medium">{t('admin.service_settings.provider_budget_used', {}, 'Occupied / limit (USD)')}</th>
-                          <th className="py-2 pr-3 text-right font-medium">{t('admin.service_settings.provider_budget_remaining', {}, 'Remaining (USD)')}</th>
-                          <th className="py-2 text-right font-medium">{t('admin.service_settings.provider_budget_utilization', {}, 'Budget occupancy')}</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.settings.provider_budget.runtime.items.map((item) => (
-                          <tr key={`${item.provider_id}-${item.period_kind}`} className="border-t border-slate-100 dark:border-slate-800">
-                            <td className="py-2 pr-3 font-medium text-slate-800 dark:text-slate-100">{item.provider_id}</td>
-                            <td className="py-2 pr-3 text-slate-600 dark:text-slate-300">{item.period_kind === 'day' ? t('admin.service_settings.provider_budget_day', {}, 'Today (UTC)') : t('admin.service_settings.provider_budget_month', {}, 'This month (UTC)')}</td>
-                            <td className="py-2 pr-3 text-right text-slate-600 dark:text-slate-300">${providerBudgetUsd(item.reserved_cost_usd)} / ${providerBudgetUsd(item.limit_cost_usd)}</td>
-                            <td className="py-2 pr-3 text-right text-slate-600 dark:text-slate-300">${providerBudgetUsd(item.remaining_cost_usd)}</td>
-                            <td className={`py-2 text-right font-semibold ${item.exceeded ? 'text-rose-700 dark:text-rose-300' : item.warning ? 'text-amber-700 dark:text-amber-300' : 'text-emerald-700 dark:text-emerald-300'}`}>{providerBudgetPercent(item.utilization_ratio)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : providerBudgetRuntimeUnavailable ? null : (
-                  <p className="text-sm text-slate-500 dark:text-slate-400">{t('admin.service_settings.provider_budget_runtime_empty_short', {}, 'No current-period budget counters.')}</p>
-                )}
-              </section>
+              {providerBudgetReadout}
 
               <AdminSettingsDisclosure
                 dataUi="provider-budget-advanced"
@@ -2007,24 +2112,25 @@ export default function AdminServiceSettingsPage() {
               </AdminSettingsDisclosure>
 
               <div className="flex justify-end">
-                <button type="submit" className="btn btn-primary btn-sm" disabled={saving === 'provider-budget' || !activeGroupDirty}>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={Boolean(saving) || providerBudgetRuntimeUnavailable || providerBudgetRuntimeLoading || !activeGroupDirty}>
                   {saving === 'provider-budget'
                     ? t('admin.service_settings.saving', {}, 'Saving')
                     : t('admin.service_settings.provider_budget_save', {}, 'Save estimated budget')}
                 </button>
               </div>
             </form>
+            ) : null}
             <AdminSettingsDisclosure
               dataUi="provider-budget-help"
               title={t('admin.service_settings.provider_budget_help_title', {}, 'How estimated budgets work')}
               description={t('admin.service_settings.provider_budget_help_desc', {}, 'Calculation, example and period boundaries. Customer prices and credits are unchanged.')}
             >
               <ol className="list-decimal space-y-2 pl-5 text-sm text-slate-600 dark:text-slate-300">
-                <li>{t('admin.service_settings.provider_budget_help_before', {}, 'Before a call: estimate the cost from the configured model prices and expected usage, then reserve budget. If no positive estimate is available, use the per-call reserve in advanced settings.')}</li>
+                <li>{providerBudgetProtected ? t('admin.service_settings.provider_budget_help_before_readonly', {}, 'Before a call, reserve the estimated cost under the supplier limits. Incomplete budget evidence is not a zero cost or available budget.') : t('admin.service_settings.provider_budget_help_before', {}, 'Before a call: estimate the cost from the configured model prices and expected usage, then reserve budget. If no positive estimate is available, use the per-call reserve in advanced settings.')}</li>
                 <li>{t('admin.service_settings.provider_budget_help_after', {}, 'After a call: recalculate from returned usage when available and replace the reservation, without counting it twice. Tokens multiplied by model prices are still an estimate, not confirmed supplier charges.')}</li>
                 <li>{t('admin.service_settings.provider_budget_help_unknown', {}, 'If a timeout or incomplete cost data leaves the charge unknown, the reserve remains occupied. Remaining budget is the limit minus total occupancy; it is not your API account balance.')}</li>
               </ol>
-              <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.service_settings.provider_budget_help_example', {}, 'Example: with daily $0.50, monthly $2.50 and an 80% warning, warn at $0.40 today or $2.00 this month. With protection enabled, block a call that would take either estimate over its limit, even if the other still has room.')}</p>
+              {!providerBudgetProtected ? <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.service_settings.provider_budget_help_example', {}, 'Example: with daily $0.50, monthly $2.50 and an 80% warning, warn at $0.40 today or $2.00 this month. With protection enabled, block a call that would take either estimate over its limit, even if the other still has room.')}</p> : null}
               <p className="text-sm text-slate-600 dark:text-slate-300">{t('admin.service_settings.provider_budget_help_period', {}, 'Periods follow UTC: a new day starts at 00:00 UTC and a new month at 00:00 UTC on the first. In Beijing time, these are 08:00 daily and 08:00 on the first of each month.')}</p>
             </AdminSettingsDisclosure>
           </div>
@@ -2910,7 +3016,7 @@ export default function AdminServiceSettingsPage() {
       </fieldset>
 
       <AdminWorkbenchDialog
-        open={providerBudgetAddOpen}
+        open={providerBudgetAddOpen && !providerBudgetProtected}
         error={providerBudgetAddError}
         title={t('admin.service_settings.provider_budget_add_title', {}, 'Add supplier budget')}
         titleId="provider-budget-add-dialog-title"
@@ -3045,7 +3151,7 @@ export default function AdminServiceSettingsPage() {
       />
 
       <ConfirmModal
-        isOpen={providerBudgetDisableConfirmOpen}
+        isOpen={providerBudgetDisableConfirmOpen && !providerBudgetProtected}
         title={t(
           'admin.service_settings.provider_budget_disable_title',
           {},
@@ -3066,7 +3172,11 @@ export default function AdminServiceSettingsPage() {
         onClose={() => setProviderBudgetDisableConfirmOpen(false)}
         onConfirm={() => {
           setProviderBudgetDisableConfirmOpen(false);
-          saveProviderBudget();
+          // Protection can change while the confirmation is open. Read the
+          // authoritative policy again before authorizing a disable PATCH.
+          void loadProviderBudgetRuntime().then((allowed) => {
+            if (allowed) saveProviderBudget();
+          });
         }}
       />
     </BackofficePageStack>

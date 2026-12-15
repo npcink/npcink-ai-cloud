@@ -206,7 +206,7 @@ assert.match(
 
 assert.match(
   source,
-  /AdminWorkbenchDialog[\s\S]*open=\{providerBudgetAddOpen\}[\s\S]*titleId="provider-budget-add-dialog-title"[\s\S]*onSubmit=\{submitProviderBudgetAdd\}/,
+  /AdminWorkbenchDialog[\s\S]*open=\{providerBudgetAddOpen && !providerBudgetProtected\}[\s\S]*titleId="provider-budget-add-dialog-title"[\s\S]*onSubmit=\{submitProviderBudgetAdd\}/,
   'supplier budget creation must use the shared dialog and submit only after the modal form is complete'
 );
 

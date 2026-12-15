@@ -1289,3 +1289,179 @@ test('accounting rate keeps its minimum while input feedback waits for submit', 
   await rate.fill('7.1');
   await expect(panel.getByRole('alert')).toHaveCount(0);
 });
+
+function cnyBudgetFixture(kind: 'legacy' | 'native' | 'partial') {
+  const legacy = kind === 'legacy';
+  const provider_id = 'openai';
+  const configRow = legacy ? { provider_id, account_class: 'paid', daily_usd: 2, monthly_usd: 22 }
+    : { provider_id, account_class: 'paid', unit: 'CNY', status: 'ready', daily_cny: 1, monthly_cny: 10 };
+  const items = ['day', 'month'].flatMap((period_kind) => {
+    if (kind === 'partial' && period_kind === 'day') return [];
+    const cap = period_kind === 'day' ? 1 : 10;
+    const occupied = period_kind === 'day' ? 1e-9 : 0;
+    return [{ provider_id, period_kind, account_class: 'paid', utilization_ratio: 0, warning: false, exceeded: false,
+      ...(legacy ? { unit: 'USD', reserved_cost_usd: 0, limit_cost_usd: cap, remaining_cost_usd: cap }
+        : { unit: 'CNY', reserved_cost_cny: occupied, limit_cost_cny: cap, remaining_cost_cny: cap - occupied }),
+    }];
+  });
+  return { ...setting('provider_account_spend_budget', 'ready', { providers: [configRow], warning_ratio: 0.8 }),
+    runtime: { status: kind === 'partial' ? 'missing_config' : 'ok', warning_ratio: 0.8, configured_provider_count: 1,
+      legacy_write_allowed: legacy, missing_provider_ids: kind === 'partial' ? [provider_id] : [],
+      configuration_issues: kind === 'partial' ? [{ provider_id, unit: 'CNY', status: 'invalid_counter' }] : [],
+      items, connections: [], generated_at: '2026-12-15T12:00:00Z', period_timezone: 'UTC',
+    },
+  };
+}
+
+for (const [width, kind] of [[1440, 'native'], [1024, 'partial']] as const) {
+  test(`CNY budget ${kind} only displays known evidence at ${width}px PC`, async ({ page }, testInfo) => {
+    const state = await installSettingsRecoveryHarness(page);
+    const fixture = cnyBudgetFixture(kind);
+    // The setting can lack a saved row while valid runtime evidence comes from
+    // a connection fallback. Conversely a saved row doesn't prove a healthy counter.
+    if (kind === 'native') Object.assign(fixture, { status: 'missing_config', configured: false, config: { providers: [] } });
+    Object.assign(state.settings, { provider_budget: fixture });
+    await page.setViewportSize({ width, height: 1050 });
+    await page.goto('/admin/service-settings?tab=provider-budget');
+    const panel = page.getByRole('tabpanel');
+    await expect(panel.locator('[data-ui="provider-budget-readonly"]')).toBeVisible();
+    const table = panel.getByRole('table');
+    await expect(table.getByRole('row')).toHaveCount(3);
+    const header = page.locator('[data-ui="backoffice-page-header-summary"]');
+    const budgetMetric = /AI budget|AI 估算预算/i;
+    await expect(table).toContainText('¥0.00 / ¥10.00');
+    if (kind === 'native') {
+      await expect(table).toContainText('¥0.000000001 / ¥1.00');
+      await expect(header).not.toContainText(budgetMetric);
+    } else {
+      await expect(header).toContainText(budgetMetric);
+      await expect(table).toContainText('— / ¥1.00');
+      await expect(panel.locator('[data-ui="provider-budget-configuration-issues"]')).toContainText(/Invalid occupancy data|占用数据无效/);
+    }
+    await expect(panel.getByRole('spinbutton')).toHaveCount(0);
+    await expect(panel.locator('form')).toHaveCount(0);
+    await expect(panel.locator('[data-ui="provider-budget-runtime-unavailable"]')).toHaveCount(0);
+    await expect(table).not.toContainText('$');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`cny-budget-${kind}-${width}.png`), fullPage: true });
+    if (kind === 'native') {
+      fixture.runtime.status = 'warning';
+      Object.assign(fixture.runtime.items[0], { limit_cost_cny: 0.000014001, reserved_cost_cny: 0.000014,
+        remaining_cost_cny: 1e-9, utilization_ratio: 0.999929, warning: true });
+      await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
+      await expect(panel.locator('[data-ui="provider-budget-runtime-state"]')).toContainText(/Near estimated limit|接近估算上限/);
+      await expect(table).toContainText('<100%');
+      await expect(header).not.toContainText(budgetMetric);
+      fixture.runtime.status = 'ok';
+      Object.assign(fixture, { status: 'error' });
+      await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
+      await expect(header).toContainText(budgetMetric);
+    } else {
+      for (const [status, label] of [['exceeded', /New calls blocked|已停止新调用/], ['disabled', /Disabled|已停用|未启用/]] as const) {
+        fixture.runtime.status = status;
+        await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
+        await expect(panel.locator('[data-ui="provider-budget-runtime-state"]')).toContainText(label);
+        await expect(panel.locator('[data-ui="provider-budget-configuration-issues"]')).toContainText(/Invalid occupancy data|占用数据无效/);
+        await expect(header).toContainText(budgetMetric);
+      }
+    }
+    expect(state.writes).toBe(0);
+  });
+}
+
+for (const trigger of ['refresh', 'disable-confirm', '409'] as const) {
+  test(`CNY budget ${trigger} protects an existing USD draft while other settings remain available`, async ({ page }, testInfo) => {
+    const state = await installSettingsRecoveryHarness(page);
+    let kind: 'legacy' | 'native' = 'legacy';
+    let patches = 0;
+    await page.route('**/api/admin/service-settings', (route) => route.fulfill({ json: buildAdminApiEnvelope({
+      settings: { ...state.settings, provider_budget: cnyBudgetFixture(kind) },
+    }) }));
+    await page.route('**/api/admin/service-settings/provider-account-spend-budget', async (route) => {
+      patches += 1;
+      expect(route.request().postDataJSON().warning_ratio).toBe(0.75);
+      kind = 'native';
+      await route.fulfill({ status: 409, json: buildAdminApiErrorEnvelope('CNY protected', 'service_settings.provider_budget_cny_protected') });
+    });
+    await page.goto('/admin/service-settings?tab=provider-budget');
+    const panel = page.getByRole('tabpanel');
+    const save = panel.getByRole('button', { name: /Save estimated budget|保存估算预算/ });
+    await panel.getByRole('spinbutton', { name: /Warn at|用到多少时提醒/ }).fill('75');
+    if (trigger === 'refresh') {
+      kind = 'native';
+      await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
+    } else if (trigger === 'disable-confirm') {
+      await panel.getByRole('switch', { name: /Enable estimated budget protection|启用估算预算保护/ }).click();
+      await save.click();
+      const dialog = page.getByRole('dialog');
+      await expect(dialog).toBeVisible();
+      kind = 'native';
+      await dialog.getByRole('button', { name: /Disable protection|停用保护|关闭保护/ }).click();
+      await expect(dialog).toHaveCount(0);
+    } else {
+      await save.click();
+    }
+    const readonly = panel.locator('[data-ui="provider-budget-readonly"]');
+    await expect(readonly).toContainText(/previous USD draft|先前的美元草稿/);
+    await expect(panel.getByRole('table')).toContainText('¥0.000000001');
+    await expect(save).toHaveCount(0);
+    expect(patches).toBe(trigger === '409' ? 1 : 0);
+    // Even a later response with the old shape cannot re-arm a protected draft.
+    kind = 'legacy';
+    const readback = page.waitForResponse((response) => response.url().endsWith('/api/admin/service-settings'));
+    await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
+    await readback;
+    await expect(panel.locator('[data-ui="provider-budget-runtime-unavailable"]')).toBeVisible();
+    await expect(panel.getByRole('table')).toHaveCount(0);
+    kind = 'native';
+    await panel.getByRole('button', { name: /^Retry$|^重试$/ }).click();
+    await expect(panel.getByRole('table')).toContainText('¥0.000000001');
+    await expect(readonly).toContainText(/previous USD draft|先前的美元草稿/);
+    await expect(save).toHaveCount(0);
+    await page.getByRole('tab', { name: /Portal URL|门户地址/ }).click();
+    await expect(page.getByRole('textbox', { name: /^Base URL$|^基础 URL$/i })).toBeEnabled();
+    expect(state.writes).toBe(0);
+    expect(patches).toBe(trigger === '409' ? 1 : 0);
+    await page.getByRole('tab', { name: /AI budget|AI 估算预算/i }).click();
+    await expect(readonly).toContainText(/previous USD draft|先前的美元草稿/);
+    await page.screenshot({ path: testInfo.outputPath(`cny-budget-${trigger}-protected.png`), fullPage: true });
+  });
+}
+
+test('CNY budget ignores a late scoped USD response after a newer full settings read', async ({ page }) => {
+  const state = await installSettingsRecoveryHarness(page);
+  let delayNext = false;
+  let native = false;
+  let unblock!: () => void;
+  let observed!: () => void;
+  const observedOldRead = new Promise<void>((resolve) => { observed = resolve; });
+  const finishOldRead = new Promise<void>((resolve) => { unblock = resolve; });
+  await page.route('**/api/admin/service-settings', async (route) => {
+    const snapshot = buildAdminApiEnvelope({ settings: { ...state.settings, provider_budget: cnyBudgetFixture(native ? 'native' : 'legacy') } });
+    if (delayNext) {
+      delayNext = false;
+      observed();
+      await finishOldRead;
+    }
+    await route.fulfill({ json: snapshot });
+  });
+  await page.goto('/admin/service-settings?tab=provider-budget');
+  const refresh = page.getByRole('button', { name: /^Refresh$|^刷新$/ });
+  const budgetTable = page.locator('[data-ui="provider-budget-runtime-state"]').getByRole('table');
+  await expect(budgetTable).toContainText('USD');
+  delayNext = true;
+  await refresh.click();
+  await observedOldRead;
+  native = true;
+  await page.getByRole('tab', { name: /Portal URL|门户地址/ }).click();
+  await page.getByRole('textbox', { name: /^Base URL$|^基础 URL$/i }).fill('https://new.example.test');
+  await page.getByRole('tabpanel').locator('button[type="submit"]').click();
+  await expect(page.getByRole('tabpanel').locator('button[type="submit"]')).toBeDisabled();
+  await page.getByRole('tab', { name: /AI budget|AI 估算预算/i }).click();
+  await expect(budgetTable).toContainText('¥0.000000001');
+  unblock();
+  await expect(refresh).toBeEnabled();
+  await expect(budgetTable).not.toContainText('USD');
+  await expect(budgetTable).toContainText('¥0.000000001');
+  expect(state.writes).toBe(1); // The Portal write, not a budget PATCH.
+});
