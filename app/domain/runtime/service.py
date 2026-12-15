@@ -181,6 +181,7 @@ from app.domain.runtime.models import (
     normalize_runtime_task_backend,
     polling_queue_backend,
     runtime_int,
+    uses_run_queue,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.provider_execution import (
@@ -502,7 +503,7 @@ class RuntimeService:
             merged_policy,
             commercial_decision=commercial_decision,
         )
-        should_enqueue = self._should_enqueue(request, merged_policy)
+        should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
 
         # The routing snapshot already contains the public candidates in dispatch order.
         candidates = cast(list[dict[str, object]], merged_policy["routing_candidates"])
@@ -616,7 +617,7 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
-            should_enqueue = self._should_enqueue(request, merged_policy)
+            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             prepared_input = self._prepare_input_for_storage(
                 request.input_payload,
@@ -718,7 +719,6 @@ class RuntimeService:
             request,
             merged_policy,
         )
-        should_enqueue = self._should_enqueue(request, merged_policy)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -763,7 +763,7 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
-            should_enqueue = self._should_enqueue(request, merged_policy)
+            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             execution_input_ciphertext = None
             if should_enqueue:
@@ -843,7 +843,6 @@ class RuntimeService:
             request,
             merged_policy,
         )
-        should_enqueue = self._should_enqueue(request, merged_policy)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -886,7 +885,7 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
-            should_enqueue = self._should_enqueue(request, merged_policy)
+            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             execution_input_ciphertext = None
             if should_enqueue:
@@ -6450,15 +6449,6 @@ class RuntimeService:
             ),
         )
         return resolution.selected_candidate
-
-    def _should_enqueue(
-        self,
-        request: RuntimeRequest,
-        merged_policy: dict[str, object],
-    ) -> bool:
-        if request.execution_pattern == "whole_run_offload":
-            return self.run_projector.is_task_backend_enabled(merged_policy)
-        return False
 
     def _build_execution_response(
         self,

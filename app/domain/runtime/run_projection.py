@@ -20,6 +20,7 @@ from app.domain.runtime.models import (
     RuntimeRequest,
     model_max_retries,
     runtime_int,
+    uses_run_queue,
 )
 
 
@@ -343,7 +344,7 @@ class RuntimeRunProjector:
         }
 
     def get_queue_mode(self, execution_pattern: str, policy: dict[str, object]) -> str:
-        if execution_pattern == "whole_run_offload" and self.is_task_backend_enabled(policy):
+        if uses_run_queue(execution_pattern, policy):
             return "queue_backed"
         return "inline"
 
@@ -378,7 +379,7 @@ class RuntimeRunProjector:
         contract = policy.get("execution_contract")
         if isinstance(contract, dict) and contract.get("public_cancel") is False:
             return False
-        return self.get_queue_mode(execution_pattern, policy) == "queue_backed"
+        return uses_run_queue(execution_pattern, policy)
 
     def resolve_cancel_state(self, run: RunRecord, *, supported: bool) -> str:
         if not supported:
@@ -418,10 +419,6 @@ class RuntimeRunProjector:
 
     def has_callback_target(self, policy: dict[str, object]) -> bool:
         return bool(self.get_callback_target(policy))
-
-    def is_task_backend_enabled(self, policy: dict[str, object]) -> bool:
-        task_backend = policy.get("task_backend")
-        return isinstance(task_backend, dict) and bool(task_backend.get("enabled"))
 
     def serialize_timestamp(self, value: datetime | None) -> str | None:
         if value is None:

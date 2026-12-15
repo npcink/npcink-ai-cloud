@@ -128,6 +128,15 @@ SITE_KNOWLEDGE_POLL_SECONDS = 5
 CLOUD_BATCH_POLL_SECONDS = 10
 
 
+def uses_run_queue(execution_pattern: str, policy: dict[str, object]) -> bool:
+    backend = policy.get("task_backend")
+    return (
+        execution_pattern == "whole_run_offload"
+        and isinstance(backend, dict)
+        and bool(backend.get("enabled"))
+    )
+
+
 def polling_queue_backend(interval_seconds: int) -> dict[str, object]:
     return {
         "enabled": True,

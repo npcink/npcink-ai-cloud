@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -251,6 +251,37 @@ def test_creation_command_maps_every_durable_field_and_processing_timestamp(
         assert running.selected_instance_id == running_command.selected_instance_id
         assert running.processing_started_at is not None
         assert queued.processing_started_at is None
+
+
+@pytest.mark.parametrize(("mode", "ttl", "keeps_input"), [
+    ("no_store", "60", False), ("result_only", 0, False),
+    ("full_store_with_ttl", 60, True), ("legacy", "bad", True),
+])
+def test_terminal_storage_and_expiry_apply_to_every_outcome(
+    database_url: str, mode: str, ttl: object, keeps_input: bool,
+) -> None:
+    service = _service(database_url)
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        for status in ("succeeded", "failed", "canceled"):
+            command = replace(_creation_command(f"storage_{status}"), policy_json={
+                "storage_mode": mode, "retention_ttl": ttl,
+            })
+            run = service.create_durable_run(repository=repository, command=command)
+            if status == "succeeded":
+                RecordingExecutor()(run, repository=repository)
+            elif status == "failed":
+                repository.mark_run_failed(run, error_code="test", error_message="failure")
+            else:
+                repository.mark_run_canceled(run)
+            session.refresh(run)
+            assert run.status == status and run.finished_at is not None
+            assert run.input_json == (command.input_json if keeps_input else {})
+            assert run.execution_input_ciphertext is None
+            assert run.callback_status == "not_requested"
+            assert run.callback_next_attempt_at is None
+            expires = run.finished_at + timedelta(seconds=60) if str(ttl) == "60" else None
+            assert run.retention_expires_at == expires
 
 
 def test_terminal_transition_seams_preserve_evidence_retention_and_callback(
