@@ -9,6 +9,7 @@ test('site detail keeps the PC first screen focused on one conclusion and one ne
 
   await expect(page.getByRole('heading', { name: 'MVP Site' })).toBeVisible();
   await expect(page.getByRole('heading', { name: /Commercial coverage needs follow-up|商业覆盖需要跟进/i })).toHaveCount(1);
+  await expect(page.locator('[data-ui=site-commercial-watch]')).toContainText(/Cost limit evidence unavailable|费用额度证据不可用/);
   await expect(page.getByRole('link', { name: /Open coverage|打开覆盖/i })).toBeVisible();
   await expect(page.locator('a[href^="/api/admin/audit-events"]')).toBeHidden();
   // The persistent desktop sidebar keeps one unscoped subscriptions destination.
@@ -76,9 +77,12 @@ test('site details label independent states and keep released ownership controls
   await page.route('**/api/admin/sites/site_mvp', route => route.fulfill({
     json: buildAdminApiEnvelope({
       site: { site_id: 'site_mvp', account_id: 'acct_fixture', name: 'MVP Site', status: archived ? 'archived' : 'active' },
-      subscription: { subscription_id: 'sub_mvp', status: 'active', plan_id: 'pro' },
-      commercial_policy: { subscription_grace: { active: true } },
-      usage_meter: { totals: { cost_cny: 6.8, cost_usd: 1 }, accounting_fx: { usd_cny_rate: '6.8', rate_version: 'fixture-fx-v1' } },
+      subscription: { subscription_id: 'sub_mvp', status: 'active', plan_id: 'pro',
+        current_period_start_at: '2026-07-01T00:00:00Z', current_period_end_at: '2026-08-01T00:00:00Z' },
+      commercial_policy: { subscription_grace: { active: true }, budget_state: { cost: { current_total: 37, limit: archived ? 0 : 50 } } },
+      usage_meter: { site_id: 'site_mvp', subscription_id: 'sub_mvp', period_start_at: '2026-07-01T00:00:00Z', period_end_at: '2026-08-01T00:00:00Z',
+        totals: { runs: 1, tokens_total: 4400, cost_cny: 6.8, cost_usd: 1, cost_cny_known_count: 1, cost_cny_unknown_count: 0, cost_cny_snapshot_missing_count: 0 },
+        accounting_fx: { usd_cny_rate: '6.8', rate_version: 'fixture-fx-v1' } },
       runtime_operator_explanations: [{ state: 'ok', explain_text: 'Current runtime summary does not show an immediate operator blocker.' }],
       site_relink_policy: { enabled: true, default_cooldown_days: 90, ownership_released_at: archived ? '2026-07-01T00:00:00Z' : null, cross_account_relink_ready: false },
     }),
@@ -93,8 +97,16 @@ test('site details label independent states and keep released ownership controls
   const subscription = primary.locator('dd').filter({ hasText: /^Active$|^活跃$/i });
   await expect(subscription).toHaveCount(1);
   await expect(subscription).not.toHaveClass(/text-red-/);
-  await expect(primary).toContainText(/US\$1.00|\$1.00/);
-  await expect(primary).not.toContainText('fixture-fx-v1');
+  const cost = primary.locator('[data-ui="provider-cost-cny"]');
+  await expect(cost).toHaveText('¥6.80');
+  await expect(primary).toContainText('¥50.00');
+  await expect(primary).not.toContainText('¥37.00');
+  const advanced = page.locator('details').filter({ hasText: /Advanced site operational evidence|高级站点运营证据/i });
+  await advanced.locator(':scope > summary').click();
+  await expect(advanced).toContainText('4,400');
+  await expect(advanced).not.toContainText('¥6.80');
+  await expect(page.locator('body')).not.toContainText(/fixture-fx-v1|US\$|USD/);
+  await advanced.locator(':scope > summary').click();
   await expect(page.locator('[data-ui="site-relink-policy"]')).not.toHaveAttribute('open', '');
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 1050 });
@@ -110,6 +122,7 @@ test('site details label independent states and keep released ownership controls
   await page.reload();
   const ownership = page.locator('[data-ui="site-relink-policy"]');
   await expect(ownership).toHaveAttribute('open', '');
+  await expect(page.locator('[data-ui=site-commercial-watch]')).toContainText(/Cost limit not configured|未配置费用额度/);
   await expect(ownership.getByRole('button', { name: /Allow now|立即允许/ })).toBeVisible();
   await expect(ownership.getByRole('button', { name: /Save unlock time|保存解锁时间/ })).toBeVisible();
 });

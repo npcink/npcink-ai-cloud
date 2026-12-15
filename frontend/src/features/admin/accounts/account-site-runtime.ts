@@ -2,6 +2,9 @@ import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { createApiClient } from '@/lib/api-client';
 
+import { normalizeSiteUtc } from '@/features/admin/sites/site-operation-model';
+import { readMeterCostCny, type MeterCostCny } from '@/features/admin/provider-cost-cny';
+
 export type BudgetStateMetric = {
   current_total?: number;
   limit?: number;
@@ -12,7 +15,7 @@ export type SiteRuntimeData = {
   totalRuns: number;
   failedRuns: number;
   lastRunAt: string | null;
-  costEstimate: number;
+  costCny: MeterCostCny | null;
   tokensTotal: number;
   providerCalls: number;
   budgetState: Record<string, BudgetStateMetric>;
@@ -23,7 +26,15 @@ export type SiteRuntimeData = {
   packageLabel: string;
 };
 
+type RuntimeSubscription = {
+  status?: string;
+  subscription_id?: string;
+  current_period_start_at?: string | null;
+  current_period_end_at?: string | null;
+};
+
 export type SiteRuntimeApiPayload = {
+  site?: { site_id?: string; account_id?: string };
   usage_summary?: {
     cost_estimate?: number;
     tokens_total?: number;
@@ -34,9 +45,16 @@ export type SiteRuntimeApiPayload = {
     last_run_at?: string | null;
   };
   commercial_policy?: {
+    site_id?: string;
+    site?: SiteRuntimeApiPayload['site'];
+    subscription?: RuntimeSubscription | null;
+    period_start_at?: string;
+    period_end_at?: string;
     usage_totals?: {
-      cost_usd?: number;
       cost_cny?: number;
+      cost_cny_known_count?: number;
+      cost_cny_unknown_count?: number;
+      cost_cny_snapshot_missing_count?: number;
       tokens_total?: number;
       provider_calls?: number;
     };
@@ -50,7 +68,7 @@ export type SiteRuntimeApiPayload = {
     display_package_label?: string;
   };
   site_keys?: Array<{ status?: string }>;
-  subscription?: { status?: string };
+  subscription?: RuntimeSubscription | null;
 };
 
 export type AccountSiteRuntimeResult = {
@@ -83,8 +101,13 @@ export const accountSiteRuntimeKeys = {
     ] as const,
 };
 
+function matchingDates(...dates: unknown[]) {
+  try { return new Set(dates.filter(date => date != null).map(normalizeSiteUtc)).size <= 1; }
+  catch { return false; }
+}
+
 export function normalizeSiteRuntimeData(
-  siteData: SiteRuntimeApiPayload
+  siteData: SiteRuntimeApiPayload, siteId: string, accountId: string
 ): SiteRuntimeData {
   const usageSummary = siteData.usage_summary || {};
   const runtimeSummary = siteData.runtime_summary || {};
@@ -99,16 +122,25 @@ export function normalizeSiteRuntimeData(
   const coverage = siteData.coverage || {};
   const siteKeys = Array.isArray(siteData.site_keys) ? siteData.site_keys : [];
 
+  const sites = [siteData.site, commercialPolicy.site];
+  const matchesSite = commercialPolicy.site_id === siteId && sites.every(site =>
+    (!site?.site_id || site.site_id === siteId) && (!site?.account_id || site.account_id === accountId));
+
+  const subscription = siteData.subscription;
+  const policySubscription = commercialPolicy.subscription;
+  const sameSubscription = !(subscription === null && policySubscription) && !(policySubscription === null && subscription)
+    && (subscription?.subscription_id == null || policySubscription?.subscription_id == null
+      || subscription.subscription_id === policySubscription.subscription_id);
+  const samePeriod = matchingDates(commercialPolicy.period_start_at,
+    subscription?.current_period_start_at, policySubscription?.current_period_start_at)
+    && matchingDates(commercialPolicy.period_end_at,
+      subscription?.current_period_end_at, policySubscription?.current_period_end_at);
+
   return {
     totalRuns: Number(runtimeSummary.total_runs ?? 0),
     failedRuns: Number(runtimeSummary.failed_runs ?? 0),
     lastRunAt: runtimeSummary.last_run_at || null,
-    costEstimate: Number(
-      budgetState.cost?.current_total ??
-        usageSummary.cost_estimate ??
-        policyUsageTotals.cost_cny ??
-        0
-    ),
+    costCny: matchesSite && sameSubscription && samePeriod ? readMeterCostCny(policyUsageTotals) : null,
     tokensTotal: Number(
       budgetState.tokens?.current_total ??
         usageSummary.tokens_total ??
@@ -144,6 +176,7 @@ async function requestSiteRuntime(
 }
 
 export async function fetchAccountSiteRuntime(
+  accountId: string,
   siteIds: string[],
   signal: AbortSignal,
   request: SiteRuntimeRequest = requestSiteRuntime
@@ -152,7 +185,7 @@ export async function fetchAccountSiteRuntime(
   const settled = await Promise.allSettled(
     normalizedSiteIds.map(async (siteId) => ({
       siteId,
-      runtime: normalizeSiteRuntimeData(await request(siteId, signal)),
+      runtime: normalizeSiteRuntimeData(await request(siteId, signal), siteId, accountId),
     }))
   );
 
@@ -202,7 +235,7 @@ export function useAccountSiteRuntime(
   const query = useQuery({
     queryKey: accountSiteRuntimeKeys.detail(accountId, normalizedSiteIds),
     queryFn: ({ signal }) =>
-      fetchAccountSiteRuntime(normalizedSiteIds, signal),
+      fetchAccountSiteRuntime(accountId, normalizedSiteIds, signal),
     enabled: enabled && normalizedSiteIds.length > 0,
   });
   const invalidate = useCallback(

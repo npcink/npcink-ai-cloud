@@ -47,13 +47,9 @@ export function readProviderCostCny(value: unknown, callCount: unknown): Provide
 }
 
 /** Ledger coverage includes orphaned meter evidence, so provider_calls is not its denominator. */
-export function readMeterCostCny(totals: {
-  cost_cny?: unknown;
-  cost_cny_known_count?: unknown;
-  cost_cny_unknown_count?: unknown;
-  cost_cny_snapshot_missing_count?: unknown;
-}): MeterCostCny | null {
-  const { cost_cny, cost_cny_known_count, cost_cny_unknown_count, cost_cny_snapshot_missing_count } = totals;
+export function readMeterCostCny(totals: unknown): MeterCostCny | null {
+  if (!totals || typeof totals !== 'object' || Array.isArray(totals)) return null;
+  const { cost_cny, cost_cny_known_count, cost_cny_unknown_count, cost_cny_snapshot_missing_count } = totals as Record<string, unknown>;
   // Older ledger replies can confirm a legacy gap but not how many calls were priced.
   // In that shape only a positive recorded amount supports a known subtotal.
   if (cost_cny_known_count === undefined && cost_cny_unknown_count === undefined

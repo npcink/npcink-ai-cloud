@@ -72,7 +72,9 @@ import {
   type SavedAccountOperatorProfile,
 } from '@/features/admin/accounts/account-operator-profile';
 import { localizePackageAlias } from '@/lib/admin-plan-copy';
-import { formatAdminCurrency } from '@/lib/currency';
+import { formatAdminCurrency, formatCnyCost } from '@/lib/currency';
+import { AdminProviderCostCny } from '@/components/admin/AdminProviderCostCny';
+import { readMeterCostCny } from '@/features/admin/provider-cost-cny';
 import { cn, formatDate, formatNumber as formatInteger } from '@/lib/utils';
 import { ApiError, resolveUiErrorMessage } from '@/lib/errors';
 import { translateStatusLabel } from '@/lib/status-display';
@@ -2657,9 +2659,17 @@ function AccountDetailContent() {
                   {internalLimitRows.map((metric) => (
                     <div key={metric.key} className="flex items-center justify-between gap-4">
                       <span>{quotaMetricLabel(metric, t)}</span>
-                      <span className={cn('font-semibold text-gray-950 dark:text-white', quotaMetricToneClass(metric))}>
-                        {formatQuotaMetricValue(metric)} / {formatQuotaMetricLimit(metric)}
-                      </span>
+                      {metric.key === 'cost' ? (
+                        <div className={cn('text-right font-semibold text-gray-950 dark:text-white', quotaMetricToneClass(metric))}>
+                          <AdminProviderCostCny cost={readMeterCostCny(quotaSummary?.totals)} />
+                          <span className="block text-xs font-normal">{t('common.limit')}: {metric.unlimited ? unlimitedLabel
+                            : metric.unit === 'cny' ? formatCnyCost(metric.limit) : t('common.not_available', {}, 'N/A')}</span>
+                        </div>
+                      ) : (
+                        <span className={cn('font-semibold text-gray-950 dark:text-white', quotaMetricToneClass(metric))}>
+                          {formatQuotaMetricValue(metric)} / {formatQuotaMetricLimit(metric)}
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -2950,9 +2960,9 @@ function AccountDetailContent() {
                       <p className="admin-meta-label text-gray-500 dark:text-gray-400">
                         {t('admin.cost_estimate', undefined, 'Cost estimate')}
                       </p>
-                      <p className="mt-1 text-sm font-semibold text-gray-950 dark:text-white">
-                        {formatAdminCurrency(runtime.costEstimate)}
-                      </p>
+                      <div className="mt-1 text-sm font-semibold text-gray-950 dark:text-white">
+                        <AdminProviderCostCny cost={runtime.costCny} />
+                      </div>
                     </div>
                     <div>
                       <p className="admin-meta-label text-gray-500 dark:text-gray-400">
