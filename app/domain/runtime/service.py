@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
@@ -9,7 +10,7 @@ from time import perf_counter
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters.callbacks.base import RuntimeCallbackDispatcher
@@ -205,8 +206,11 @@ from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.telemetry_evidence import (
     PENDING_PROVIDER_EVIDENCE_STATUSES,
     ai_evidence_condition,
+    capability_condition,
     confirmed_index_cleanup_condition,
+    metered_runs,
     observation_since,
+    observed_runs,
     provider_evidence_state,
     requires_ai_evidence,
 )
@@ -1410,19 +1414,11 @@ class RuntimeService:
         current_time = datetime.now(UTC)
         recent_since = observation_since(current_time, recent_minutes, since)
         max_items = max(1, min(100, limit))
-        capability_condition = or_(
-            RunRecord.ability_family == capability,
-            RunRecord.ability_name == capability,
-            RunRecord.profile_id == capability,
+        run_scope = observed_runs(
+            since=recent_since, until=current_time, site_id=site_id, capability=capability,
         )
         with get_session(self.database_url) as session:
-            run_statement = select(RunRecord, confirmed_index_cleanup_condition()).where(
-                RunRecord.started_at >= recent_since, RunRecord.started_at <= current_time
-            )
-            if site_id:
-                run_statement = run_statement.where(RunRecord.site_id == site_id)
-            if capability:
-                run_statement = run_statement.where(capability_condition)
+            run_statement = select(RunRecord, confirmed_index_cleanup_condition()).where(run_scope)
             run_rows = session.execute(
                 run_statement.order_by(
                     RunRecord.started_at.desc(),
@@ -1452,14 +1448,9 @@ class RuntimeService:
                 .where(
                     ProviderCallRecord.created_at >= recent_since,
                     ProviderCallRecord.created_at <= current_time,
-                    RunRecord.started_at >= recent_since,
-                    RunRecord.started_at <= current_time,
+                    run_scope,
                 )
             )
-            if site_id:
-                call_statement = call_statement.where(RunRecord.site_id == site_id)
-            if capability:
-                call_statement = call_statement.where(capability_condition)
             provider_call_rows = list(
                 session.execute(
                     call_statement.order_by(
@@ -1479,7 +1470,7 @@ class RuntimeService:
                 meter_statement = meter_statement.where(
                     exists(select(RunRecord.run_id).where(
                         RunRecord.run_id == UsageMeterEvent.run_id,
-                        capability_condition,
+                        capability_condition(capability),
                     ))
                 )
             meter_events = list(
@@ -1490,29 +1481,23 @@ class RuntimeService:
                     ).limit(10000)
                 )
             )
-            provider_cohort_run_ids = set(
+            cohort_runs = {run.run_id: run for run in runs}
+            # Coverage is by run, independent of the two 10,000-event display limits.
+            cohort_ids = list(cohort_runs)
+            provider_call_run_ids = set(
                 session.scalars(
                     select(ProviderCallRecord.run_id)
-                    .where(ProviderCallRecord.run_id.in_([run.run_id for run in runs]))
+                    .where(ProviderCallRecord.run_id.in_(cohort_ids))
                     .distinct()
                 )
             )
-            # Coverage belongs to the bounded run cohort, not the latest 10,000
-            # event rows. Multiple meters per run must not hide older associations.
-            metered_cohort_run_ids = set(
-                session.scalars(
-                    select(UsageMeterEvent.run_id)
-                    .where(UsageMeterEvent.run_id.in_([run.run_id for run in runs]))
-                    .distinct()
-                )
-            )
+            meter_run_ids = metered_runs(session, cohort_ids)
 
         ai_evidence_required_run_ids = {
             run.run_id
             for run in runs
             if requires_ai_evidence(run)
         }
-        provider_call_run_ids = {str(run_id) for run_id in provider_cohort_run_ids}
         provider_evidence_pending_run_ids = {
             run.run_id for run in runs
             if run.run_id in ai_evidence_required_run_ids
@@ -1524,155 +1509,62 @@ class RuntimeService:
             - provider_evidence_pending_run_ids
             - provider_evidence_exempt_run_ids
         )
-        meter_run_ids = {str(run_id) for run_id in metered_cohort_run_ids if run_id}
-        run_groups: dict[str, dict[str, object]] = {}
-        profile_groups: dict[str, dict[str, object]] = {}
-        execution_kind_groups: dict[str, dict[str, object]] = {}
-        provider_model_groups: dict[str, dict[str, object]] = {}
+        groups: dict[str, dict[str, dict[str, object]]] = defaultdict(dict)
+
+        def group_for(kind: str, key: str) -> dict[str, object]:
+            bucket = groups[kind]
+            if key not in bucket:
+                bucket[key] = self._empty_hosted_governance_group(group_kind=kind, group_id=key)
+            return bucket[key]
+
+        def run_dimensions(run: RunRecord) -> tuple[dict[str, object], ...]:
+            return (
+                group_for("ability_family", str(run.ability_family or "").strip() or "unknown"),
+                group_for("profile_id", str(run.profile_id or "").strip() or "unknown"),
+                group_for("execution_kind", str(run.execution_kind or "").strip() or "unknown"),
+            )
 
         for run in runs:
-            family = str(run.ability_family or "unknown").strip() or "unknown"
-            profile_id = str(run.profile_id or "unknown").strip() or "unknown"
-            execution_kind = str(run.execution_kind or "unknown").strip() or "unknown"
-            self._update_hosted_governance_run_group(
-                run_groups.setdefault(
-                    family,
-                    self._empty_hosted_governance_group(
-                        group_kind="ability_family",
-                        group_id=family,
-                    ),
-                ),
-                run,
-            )
-            self._update_hosted_governance_run_group(
-                profile_groups.setdefault(
-                    profile_id,
-                    self._empty_hosted_governance_group(
-                        group_kind="profile_id",
-                        group_id=profile_id,
-                    ),
-                ),
-                run,
-            )
-            self._update_hosted_governance_run_group(
-                execution_kind_groups.setdefault(
-                    execution_kind,
-                    self._empty_hosted_governance_group(
-                        group_kind="execution_kind",
-                        group_id=execution_kind,
-                    ),
-                ),
-                run,
-            )
+            for group in run_dimensions(run):
+                self._update_hosted_governance_run_group(group, run)
 
         for call, run in provider_call_rows:
-            family = str(run.ability_family or "unknown").strip() or "unknown"
-            profile_id = str(run.profile_id or "unknown").strip() or "unknown"
-            execution_kind = str(run.execution_kind or "unknown").strip() or "unknown"
             provider_model_key = f"{call.provider_id or 'unknown'}::{call.model_id or 'unknown'}"
-            for group in (
-                run_groups.setdefault(
-                    family,
-                    self._empty_hosted_governance_group(
-                        group_kind="ability_family",
-                        group_id=family,
-                    ),
-                ),
-                profile_groups.setdefault(
-                    profile_id,
-                    self._empty_hosted_governance_group(
-                        group_kind="profile_id",
-                        group_id=profile_id,
-                    ),
-                ),
-                execution_kind_groups.setdefault(
-                    execution_kind,
-                    self._empty_hosted_governance_group(
-                        group_kind="execution_kind",
-                        group_id=execution_kind,
-                    ),
-                ),
-                provider_model_groups.setdefault(
-                    provider_model_key,
-                    self._empty_hosted_governance_group(
-                        group_kind="provider_model",
-                        group_id=provider_model_key,
-                    ),
-                ),
-            ):
+            for group in (*run_dimensions(run), group_for("provider_model", provider_model_key)):
                 self._update_hosted_governance_provider_call_group(group, call)
 
-        cohort_runs = {run.run_id: run for run in runs}
         for event in meter_events:
             owner = cohort_runs.get(str(event.run_id or ""))
             family = str(owner.ability_family if owner else event.ability_family or "unknown")
             execution_kind = str(
                 owner.execution_kind if owner else event.execution_kind or "unknown"
             )
-            for group in (
-                run_groups.setdefault(
-                    family,
-                    self._empty_hosted_governance_group(
-                        group_kind="ability_family",
-                        group_id=family,
-                    ),
-                ),
-                execution_kind_groups.setdefault(
-                    execution_kind,
-                    self._empty_hosted_governance_group(
-                        group_kind="execution_kind",
-                        group_id=execution_kind,
-                    ),
-                ),
-            ):
-                self._update_hosted_governance_meter_group(group, event)
+            self._update_hosted_governance_meter_group(group_for("ability_family", family), event)
+            self._update_hosted_governance_meter_group(
+                group_for("execution_kind", execution_kind), event,
+            )
 
-        capability_items = self._finalize_hosted_governance_groups(
-            run_groups.values(),
-            limit=max(1, len(run_groups)),
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
-        profile_items = self._finalize_hosted_governance_groups(
-            profile_groups.values(),
-            limit=max_items,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
-        execution_kind_items = self._finalize_hosted_governance_groups(
-            execution_kind_groups.values(),
-            limit=max_items,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
-        provider_model_items = self._finalize_hosted_governance_groups(
-            provider_model_groups.values(),
-            limit=max_items,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
+        coverage = {
+            "provider_call_run_ids": provider_call_run_ids,
+            "meter_run_ids": meter_run_ids,
+            "ai_evidence_required_run_ids": ai_evidence_required_run_ids,
+            "provider_evidence_required_run_ids": provider_evidence_required_run_ids,
+        }
+
+        def finalize(kind: str, limit: int = max_items) -> list[dict[str, object]]:
+            return self._finalize_hosted_governance_groups(
+                groups[kind].values(), limit=limit, **coverage,
+            )
+
+        # Alerts need every capability, even if the display limit hides a rare failure.
+        capability_items = finalize("ability_family", len(groups["ability_family"]))
         governance_gaps = self._build_hosted_governance_gap_summary(
-            capability_items=capability_items,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
+            capability_items=capability_items, **coverage,
         )
         issue_daily_counts = self._build_hosted_governance_issue_daily_counts(
             runs=runs,
             provider_call_rows=provider_call_pairs,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
+            **coverage,
             since=recent_since,
             until=current_time,
         )
@@ -1719,9 +1611,9 @@ class RuntimeService:
                 runs, since=recent_since, until=current_time
             ),
             "capability_groups": capability_items[:max_items],
-            "profile_groups": profile_items,
-            "execution_kind_groups": execution_kind_items,
-            "provider_model_groups": provider_model_items,
+            "profile_groups": finalize("profile_id"),
+            "execution_kind_groups": finalize("execution_kind"),
+            "provider_model_groups": finalize("provider_model"),
             "governance_gaps": governance_gaps,
             "issue_daily_counts": issue_daily_counts,
             "boundary": {
@@ -1758,20 +1650,12 @@ class RuntimeService:
         with get_session(self.database_url) as session:
             is_index_cleanup = confirmed_index_cleanup_condition()
             statement = select(RunRecord, is_index_cleanup).where(
-                RunRecord.started_at >= recent_since, RunRecord.started_at <= current_time
+                observed_runs(
+                    since=recent_since, until=current_time, site_id=site_id, capability=capability,
+                )
             )
-            if site_id:
-                statement = statement.where(RunRecord.site_id == site_id)
             if run_id:
                 statement = statement.where(RunRecord.run_id == run_id)
-            if capability:
-                statement = statement.where(
-                    or_(
-                        RunRecord.ability_family == capability,
-                        RunRecord.ability_name == capability,
-                        RunRecord.profile_id == capability,
-                    )
-                )
             if issue_code == "hosted_model.failed_runs":
                 statement = statement.where(RunRecord.status == "failed")
             elif issue_code == "hosted_model.provider_errors":
@@ -1813,32 +1697,16 @@ class RuntimeService:
             has_more = len(run_rows) > max_items
             run_rows = run_rows[:max_items]
             run_ids = [run.run_id for run, _ in run_rows]
-            provider_calls = (
-                list(
-                    session.scalars(
-                        select(ProviderCallRecord).where(
-                            ProviderCallRecord.run_id.in_(run_ids)
-                        )
-                    )
-                )
-                if run_ids
-                else []
-            )
-            meter_events = (
-                list(
-                    session.scalars(
-                        select(UsageMeterEvent).where(
-                            UsageMeterEvent.run_id.in_(run_ids)
-                        )
-                    )
-                )
-                if run_ids
-                else []
-            )
-        calls_by_run: dict[str, int] = {}
-        for call in provider_calls:
-            calls_by_run[call.run_id] = calls_by_run.get(call.run_id, 0) + 1
-        metered_run_ids = {str(event.run_id) for event in meter_events if event.run_id}
+            calls_by_run: dict[str, int] = {}
+            metered_run_ids: set[str] = set()
+            if run_ids:
+                for key, count in session.execute(
+                    select(ProviderCallRecord.run_id, func.count())
+                    .where(ProviderCallRecord.run_id.in_(run_ids))
+                    .group_by(ProviderCallRecord.run_id)
+                ):
+                    calls_by_run[key] = count
+                metered_run_ids = metered_runs(session, run_ids)
 
         def timestamp(value: datetime | None) -> str | None:
             return value.astimezone(UTC).isoformat() if value else None
@@ -1916,8 +1784,6 @@ class RuntimeService:
             "group_kind": group_kind,
             "group_id": group_id,
             "run_ids": set(),
-            "provider_call_run_ids": set(),
-            "meter_run_ids": set(),
             "runs_total": 0,
             "succeeded": 0,
             "failed": 0,
@@ -1972,7 +1838,6 @@ class RuntimeService:
         call: ProviderCallRecord,
     ) -> None:
         cast(set[str], group["run_ids"]).add(call.run_id)
-        cast(set[str], group["provider_call_run_ids"]).add(call.run_id)
         group["provider_calls"] = runtime_int(group.get("provider_calls")) + 1
         if call.error_code:
             group["provider_errors"] = runtime_int(group.get("provider_errors")) + 1
@@ -1992,9 +1857,6 @@ class RuntimeService:
         group: dict[str, object],
         event: UsageMeterEvent,
     ) -> None:
-        run_id = str(event.run_id or "").strip()
-        if run_id:
-            cast(set[str], group["meter_run_ids"]).add(run_id)
         group["meter_events"] = runtime_int(group.get("meter_events")) + 1
         meter_key = str(event.meter_key or "unknown").strip() or "unknown"
         meter_totals = cast(dict[str, float], group["meter_totals"])
@@ -2017,8 +1879,6 @@ class RuntimeService:
         for raw_group in groups:
             group = dict(raw_group)
             run_ids = cast(set[str], group.pop("run_ids", set()))
-            group.pop("provider_call_run_ids", set())
-            group.pop("meter_run_ids", set())
             runs_total = max(
                 runtime_int(group.get("runs_total")),
                 len(run_ids),

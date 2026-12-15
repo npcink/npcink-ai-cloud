@@ -29,7 +29,7 @@
 | 10 | API 与服务层 | 已处理：[R] 26，服务装配、公开投影和领域错误；用量见下方 10 |
 | 11 | 专项业务 | 已处理：11a [搜索与图片响应](../cloud-web-search-provider-integration-standard-v1.md#maintenance-note-2026-12-15-simplification-11a)；11b 合并媒体和知识统计的六个纯函数 |
 | 12 | 健康与后台任务 | 已处理：12a 健康扫描与 worker 共用规则；12b 出站回调签名，见下方 |
-| 13 | 观测与 CLI | 待查：同范围、分母、精确 ID 和证据覆盖，不搬走独有事实 |
+| 13 | 观测与 CLI | 已处理：[R] 27，共享运行范围、去掉无效分组和完整明细加载；保留网页独有证据 |
 | 14 | Admin | 待查：请求、表单、状态与重复业务判断；沿用信息层级台账 |
 | 15 | Portal、登录、公共站点 | 待查：请求、组件、配置及状态转换 |
 | 16 | 账户与商业链路 | 受保护审查：授权、订阅、支付、额度，不改变能力 |
@@ -74,3 +74,8 @@
 - 17 个原函数逐份比正文、两段扫描逐字对照；workers、连接恢复、健康评分、目录、模型成本和心跳 135 项通过，1 项因本机支持 AVIF 跳过，Ruff/mypy 通过。
 - 12b：三个出站回调各拼九行签名原文。现在只改 [signed_callback_headers](../../app/adapters/callbacks/signing.py)。Runtime 仍在 `callbacks/http.py` 取实际路径和查询串，使用稳定派生密钥、批内缓存、独立 trace 与目标固定；未签名分支不变。两个投影 worker 走 `projection_callback_headers`，签 WordPress 固定路由（不含 `/wp-json`），用 SHA-256 派生和各自种子，摘要本身已是 32 位十六进制。诊断按事件、性能按时间戳；保留启用值解析、回调 ID、超时和非 2xx 处置差别。字符串 `false` 的历史解析差异转 19，未改开关。与 `/open` 入站登录和支付无关。
 - 改前签名测试和新增两条独立重算断言通过；固定时钟的模拟请求、响应与运行头部 252 行摘要前后一致，未访问外网。workers、签名、队列投递、执行 190 项通过，AVIF 跳过 1 项、Starlette 弃用告警 1 条，Ruff/mypy 通过。回退需同时恢复三处计算；只有签名协议分版才拆开，不能统一密钥派生。
+
+## 13 观测与 CLI（2026-12-15）
+
+- 六条只读命令、服务路由参数、令牌白名单与 M4 代理静态契约由 `cli/tests` 核对；本地假服务器验证 GET，没有连接 M4。CLI 和 Cloud 须分进程跑 pytest，混跑时 `cli/tests/conftest.py` 会遮蔽 `tests.conftest`（转 17）。分开跑 50 + 77 项通过，1 条 Starlette 弃用告警。
+- [既有分工](../cloud-admin-visual-information-architecture-review-standard-v1.md#operational-web-and-cli-boundary) 不变：异常交接保留问题、范围、样本和精确运行。四类异常只对调用缺口取 context 对照；反馈只有聚合，审计只读元数据，不能替代编辑质量分母、审计详情或运行逐笔费用。没有移走网页入口、改 CLI 安装包或扩权。异常筛选的边界样本转 19。
