@@ -42,7 +42,7 @@ from app.domain.runtime.provider_execution import (
 from tests.conftest import seed_site_auth
 from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
 from tests.domain.test_native_text_pricing import QUOTE, USAGE
-from tests.domain.test_provider_budget import _budget_run
+from tests.domain.test_provider_budget import _budget_run, _save_budget_limits
 from tests.domain.test_runtime_provider_execution import create_run
 
 RUN_ID = "run-native-call-metering"
@@ -375,6 +375,24 @@ def test_native_meter_cannot_settle_legacy_claims_across_utc_boundary(
         assert _events(session, call_id)["cost_cny"].quantity == 0.001820
 
 
+def reserve_usd_then_set_cny(
+    session: Session, budget: ProviderBudgetService, run_id: str, *, cny_limit: float,
+) -> tuple[str, ...]:
+    _save_budget_limits(session)
+    old_run, old_request = _budget_run(run_id)
+    old = budget.claim_before_dispatch(
+        session=session, run=old_run, provider_id="openai", model_id=old_request.model_id,
+        request=old_request,
+    )
+    assert old is not None
+    # Replace the policy, not the existing USD claims or their counters.
+    setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+    setting.config_json = {"providers": {"openai": {
+        "daily_cny": cny_limit, "monthly_cny": cny_limit,
+    }}}
+    return old.claim_ids
+
+
 def reserve_bound(
     session: Session, budget: ProviderBudgetService, *, quote: dict[str, object] = QUOTE,
     retry: int = 0, usage: NormalizedProviderUsage | None = USAGE,
@@ -429,15 +447,7 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         before = _entitlements(session)
-        seed_native_budget(
-            session, daily_cny=0.0001, monthly_cny=0.0001, daily_usd=1, monthly_usd=1,
-        )
-        old_run, old_request = _budget_run("unchanged-usd-inflight")
-        old = budget.claim_before_dispatch(
-            session=session, run=old_run, provider_id="openai", model_id=old_request.model_id,
-            request=old_request,
-        )
-        assert old is not None
+        reserve_usd_then_set_cny(session, budget, "unchanged-usd-inflight", cny_limit=0.0001)
         command, ids, reserved = reserve_bound(session, budget)
         assert reserved < 0.0001
         session.commit()
@@ -592,7 +602,11 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
     budget = ProviderBudgetService()
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
-        seed_native_budget(session, daily_cny=1, monthly_cny=1, daily_usd=1, monthly_usd=1)
+        if corruption == "usd-pair":
+            usd_ids = reserve_usd_then_set_cny(session, budget, RUN_ID, cny_limit=1)
+        else:
+            seed_native_budget(session, daily_cny=1, monthly_cny=1)
+            usd_ids = None
         command, ids, _ = reserve_bound(session, budget)
         run = session.get_one(RunRecord, RUN_ID)
         day = session.get_one(ProviderBudgetClaim, ids[0])
@@ -609,13 +623,8 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
             _, retry_ids, _ = reserve_bound(session, budget, retry=1)
             ids = (ids[0], retry_ids[1])
         elif corruption == "usd-pair":
-            old_run, old_request = _budget_run(RUN_ID)
-            old = budget.claim_before_dispatch(
-                session=session, run=old_run, provider_id="openai", model_id=old_request.model_id,
-                request=old_request,
-            )
-            assert old is not None
-            ids = old.claim_ids
+            assert usd_ids is not None
+            ids = usd_ids
         elif corruption == "counter-unit":
             session.get_one(ProviderBudgetCounter, month.scope_key).unit = "USD"
         elif corruption == "claim-unit":

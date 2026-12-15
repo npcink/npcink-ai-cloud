@@ -644,3 +644,5 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - 回归用纯 USD 预占和独立纯 CNY 设置验证同窗口分别记账，将混币测试改为明确拒绝；外层捕获后提交，拒绝无新增 counter/claim。私有 SQLite 读取真 API 与合成立账对验；私有 PostgreSQL 验证别名、歧义、混币及现有并发与结算。生产凭证和真正派发资格继续由现有流程判断，不以本地角色夹具替代；06 才处理实际接线与撤除兼容路径。
 
 **本机门禁：** 05c3a 前端 `check:changed`（含 Vitest 29、类型、ESLint、Admin 契约）、视觉治理、服务设置 Playwright 40 项通过。补漏 `check:changed -- --base 1e53de8b` 通过 Ruff／mypy 及 SQLite、私有 PostgreSQL 47 项；定向扩围覆盖服务设置、registry、路由与运行回执、金额及预算事务共 235 项通过、零跳过。隔离重跑来源反例 12 组，显式预算连接查询三次均为 0；未同步 M4，未改共享库或部署。
+
+**计量夹具补漏：** 独立 340 项复核中，19 项在 `reserve_bound` 准备阶段因混币配置被正确拒绝，尚未执行原结算/拒绝断言。`test_native_call_metering.py` 现先用纯 USD 生成旧预占，再替换为纯 CNY 设置；不改已有 counter/claim。`usd-pair` 仍注入真实旧 USD claim IDs，其余损坏组合仅用 CNY 构造。原精确断言、跨 UTC 年月、失败仍按用量入账、旧预占未结及外层提交无副作用均保留。检索到的其他混币夹具均为显式拒绝验证；未改产品代码或放松混币拒绝。`check:changed -- --base c5091385`（含该文件 38 项）及私有 SQLite／PostgreSQL 定向扩围 85 项通过、零跳过；未重跑独立 340 项。
