@@ -5,7 +5,7 @@ from pathlib import Path
 
 import httpx
 import pytest
-from sqlalchemy import select
+from sqlalchemy import event, select
 
 import app.domain.catalog.service as catalog_service_module
 from app.adapters.providers.base import (
@@ -19,7 +19,7 @@ from app.adapters.providers.minimax import (
 )
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
-from app.core.db import dispose_engine, get_session, init_schema
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
 from app.core.models import CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
@@ -254,6 +254,39 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     }
 
     dispose_engine(database_url)
+
+
+def test_recommendations_read_bindings_and_instances_once_in_saved_order(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    service = CatalogService(database_url, providers={"openai": OpenAIProviderAdapter()})
+    service.refresh_catalog()
+    ids = ["openai-us-east-text-economy", "missing", "openai-us-east-text-balanced"]
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        assert binding is not None
+        binding.candidate_instance_ids = ids + ids[:1]
+        session.commit()
+
+    statements: list[str] = []
+    engine = get_engine(database_url)
+
+    def capture(conn: object, cursor: object, statement: str, *args: object) -> None:
+        statements.append(statement.lower())
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        result = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
+        for profile_id in (TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID):
+            recommended = result["recommended_sets"][profile_id]
+            assert recommended["instance_ids"] == ids + ids[:1]
+            assert recommended["model_ids"] == ["gpt-4.1-mini"]
+        assert [item["model_id"] for item in result["items"]] == ["gpt-4.1-mini"]
+        for table in ("routing_bindings", "catalog_instances"):
+            assert sum(f"from {table}" in sql for sql in statements) == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+        dispose_engine(database_url)
 
 
 def test_free_gpt55_profile_filters_to_free_hosted_model(tmp_path: Path) -> None:

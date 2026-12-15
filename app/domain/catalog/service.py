@@ -38,6 +38,7 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
 
@@ -136,16 +137,10 @@ class CatalogService:
             revision = repository.get_latest_revision()
 
             if recommended_for:
-                recommended_profile = recommended_sets.get(
-                    recommended_for,
-                    {
-                        "profile_id": recommended_for,
-                        "model_ids": [],
-                        "instance_ids": [],
-                    },
-                )
+                model_ids = recommended_sets.get(recommended_for, {}).get("model_ids", [])
+                by_id = repository.models_by_id(model_ids)
                 models = self._filter_models(
-                    repository.list_models_by_ids(recommended_profile["model_ids"]),
+                    [by_id[key] for key in model_ids if key in by_id],
                     provider_id=provider_id,
                     feature=feature,
                     status=status,
@@ -396,23 +391,27 @@ class CatalogService:
         self,
         repository: CatalogRepository,
     ) -> dict[str, dict[str, Any]]:
+        sources = {
+            profile_id: runtime_candidate_source_profile_id(profile_id)
+            for profile_id in DEFAULT_RECOMMENDED_PROFILE_IDS
+        }
+        bindings = repository.bindings_by_id(set(sources.values()))
+        model_by_instance = repository.model_ids_by_instance({
+            key for binding in bindings.values() for key in binding.candidate_instance_ids
+        })
         recommended_sets: dict[str, dict[str, Any]] = {}
-
-        for profile_id in DEFAULT_RECOMMENDED_PROFILE_IDS:
-            binding = repository.get_runtime_routing_binding(profile_id)
-            instance_ids = binding.candidate_instance_ids if binding is not None else []
-            instances = repository.list_instances_by_ids(instance_ids)
-            model_ids: list[str] = []
-            for instance in instances:
-                if instance.model_id not in model_ids:
-                    model_ids.append(instance.model_id)
-
+        for profile_id, source in sources.items():
+            binding = bindings.get(source)
+            instance_ids = list(binding.candidate_instance_ids) if binding else []
+            # Preserve saved slots, including missing instances, but rank each known model once.
+            model_ids = dict.fromkeys(
+                model_by_instance[key] for key in instance_ids if key in model_by_instance
+            )
             recommended_sets[profile_id] = {
                 "profile_id": profile_id,
-                "model_ids": model_ids,
+                "model_ids": list(model_ids),
                 "instance_ids": instance_ids,
             }
-
         return recommended_sets
 
     def _build_recommended_index(
@@ -507,7 +506,7 @@ class CatalogService:
         model_allowlist = provider_model_allowlist_from_connections(connections)
         available_model_ids = {
             model.model_id
-            for model in repository.list_models_by_ids(list({row.model_id for row in instances}))
+            for model in repository.models_by_id({row.model_id for row in instances}).values()
             if model.status == "available" and not model.is_deprecated
         }
         # Respect declared visibility before ranking and truncation. Undeclared

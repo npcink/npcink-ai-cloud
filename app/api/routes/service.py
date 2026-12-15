@@ -130,6 +130,7 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
 from app.workers.ops_cadence import build_cadence_summary
@@ -1419,13 +1420,11 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
             if (repair := runtime_image_host_repair(connection)) is not None
         }
         instances = repository.list_instances_for_provider()
-        models = repository.list_models_by_ids([instance.model_id for instance in instances])
-        models_by_id = {model.model_id: model for model in models}
-        providers = repository.list_providers_by_ids(list({
-            *[instance.provider_id for instance in instances],
-            *provider_model_allowlist.allowed_model_ids_by_provider.keys(),
-        }))
-        providers_by_id = {provider.provider_id: provider for provider in providers}
+        models_by_id = repository.models_by_id({row.model_id for row in instances})
+        providers_by_id = repository.providers_by_id(
+            {item.provider_id for item in instances}
+            | set(provider_model_allowlist.allowed_model_ids_by_provider)
+        )
         instances_by_id = {instance.instance_id: instance for instance in instances}
         capability_evidence_by_capability = {
             capability: repository.list_capability_evidence_for_instances(
@@ -1509,11 +1508,14 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
                 item["health_observation"] = "no_recent_calls"
 
         profiles: list[dict[str, Any]] = []
+        profile_ids = set(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
+        profiles_by_id = repository.profiles_by_id(profile_ids)
+        bindings = repository.bindings_by_id(profile_ids)
         for spec in WP_AI_CONNECTOR_PROFILE_SPECS:
-            profile = repository.get_routing_profile(spec.profile_id)
-            own_binding = repository.get_routing_binding(spec.profile_id)
+            profile = profiles_by_id.get(spec.profile_id)
+            own_binding = bindings.get(spec.profile_id)
             uses_text_model = spec.profile_id in TEXT_MODEL_PROFILE_IDS
-            binding = repository.get_runtime_routing_binding(spec.profile_id)
+            binding = bindings.get(runtime_candidate_source_profile_id(spec.profile_id))
             policy = profile.default_policy_json if profile is not None else {}
             if not isinstance(policy, dict):
                 policy = {}
@@ -1745,8 +1747,7 @@ def _validate_hosted_runtime_profile_payload(
                 )
                 return [], f"profile {profile_id} references unknown instance: {missing}"
 
-            models = repository.list_models_by_ids([instance.model_id for instance in instances])
-            models_by_id = {model.model_id: model for model in models}
+            models_by_id = repository.models_by_id({row.model_id for row in instances})
             evidence_capability = spec.execution_kind
             for instance in instances:
                 model = models_by_id.get(instance.model_id)

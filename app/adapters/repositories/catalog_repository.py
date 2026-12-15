@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
@@ -236,19 +237,11 @@ class CatalogRepository:
         )
         return list(self.session.scalars(statement))
 
-    def list_providers_by_ids(self, provider_ids: list[str]) -> list[CatalogProvider]:
+    def providers_by_id(self, provider_ids: set[str]) -> dict[str, CatalogProvider]:
         if not provider_ids:
-            return []
-
+            return {}
         statement = select(CatalogProvider).where(CatalogProvider.provider_id.in_(provider_ids))
-        providers_by_id = {
-            provider.provider_id: provider for provider in self.session.scalars(statement)
-        }
-        return [
-            providers_by_id[provider_id]
-            for provider_id in provider_ids
-            if provider_id in providers_by_id
-        ]
+        return {row.provider_id: row for row in self.session.scalars(statement)}
 
     def get_model(self, model_id: str) -> CatalogModel | None:
         return self.session.get(CatalogModel, model_id)
@@ -287,13 +280,19 @@ class CatalogRepository:
             if instance_id in instances_by_id
         ]
 
-    def list_models_by_ids(self, model_ids: list[str]) -> list[CatalogModel]:
+    def models_by_id(self, model_ids: Collection[str]) -> dict[str, CatalogModel]:
         if not model_ids:
-            return []
-
+            return {}
         statement = select(CatalogModel).where(CatalogModel.model_id.in_(model_ids))
-        models_by_id = {model.model_id: model for model in self.session.scalars(statement)}
-        return [models_by_id[model_id] for model_id in model_ids if model_id in models_by_id]
+        return {row.model_id: row for row in self.session.scalars(statement)}
+
+    def model_ids_by_instance(self, instance_ids: set[str]) -> dict[str, str]:
+        if not instance_ids:
+            return {}
+        statement = select(CatalogInstance.instance_id, CatalogInstance.model_id).where(
+            CatalogInstance.instance_id.in_(instance_ids)
+        )
+        return {key: value for key, value in self.session.execute(statement)}
 
     def list_provider_calls_for_instances(
         self,
@@ -321,6 +320,14 @@ class CatalogRepository:
             ProviderCallRecord.id.asc(),
         )
         return list(self.session.scalars(statement))
+
+    def profiles_by_id(self, profile_ids: set[str]) -> dict[str, RoutingProfile]:
+        statement = select(RoutingProfile).where(RoutingProfile.profile_id.in_(profile_ids))
+        return {row.profile_id: row for row in self.session.scalars(statement)}
+
+    def bindings_by_id(self, profile_ids: set[str]) -> dict[str, RoutingBinding]:
+        statement = select(RoutingBinding).where(RoutingBinding.profile_id.in_(profile_ids))
+        return {row.profile_id: row for row in self.session.scalars(statement)}
 
     def get_routing_profile(self, profile_id: str) -> RoutingProfile | None:
         return self.session.get(RoutingProfile, profile_id)

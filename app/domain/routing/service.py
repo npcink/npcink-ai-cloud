@@ -62,8 +62,7 @@ class RoutingService:
                 raise RoutingNoCandidatesError(profile_id)
 
             instances = repository.list_instances_by_ids(binding.candidate_instance_ids)
-            models = repository.list_models_by_ids([instance.model_id for instance in instances])
-            models_by_id = {model.model_id: model for model in models}
+            models_by_id = repository.models_by_id({row.model_id for row in instances})
             # The full text qualification includes the same vision request path.
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
             needs_evidence = uses_text_model or execution_kind in {

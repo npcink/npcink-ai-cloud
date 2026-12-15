@@ -173,6 +173,10 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - `model_timeout_ms` 最低 1 ms，`model_max_retries` 最低 0；只负责读取，不决定是否允许重试。普通执行缺省见 `DEFAULT_MODEL_TIMEOUT_MS`。图片翻译与规划在 `_resolve_image_prompt_planner_candidate` 共用缺省 12 秒，仅在缺失或不可解析时采用，不截断已配预算。Connector 留存精确毫秒，派生秒数向上取整。固定主备仍按第 15 节限制。
 - 不改公开请求中零值的继承语义、工作租约、孤儿宽限、回调和探测超时。各层优先级见[供应商第 23 节](provider-simplification.md)。本地执行/诊断/队列等 15 文件 368 项通过，补充后台读出与预算边界后三文件 68 项通过（有重复），Ruff、12 个应用文件 mypy 通过。回退同步还原规划返回值与两处调用；除非需要不同解析语义，不再复制转换方法。
 
+## 20. 从绑定到可执行候选（2026-12-15）
+
+[RoutingService.resolve](../../app/domain/routing/service.py)按保存顺序读取实例，模型只按 ID 查。改目录查询与推荐排序先查[供应商第 28 节](provider-simplification.md)。不得将数据库返回顺序当作主备顺序。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。
