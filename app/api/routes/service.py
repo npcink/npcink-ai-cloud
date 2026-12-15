@@ -116,8 +116,9 @@ from app.domain.site_knowledge.vector_profile import (
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
 )
-from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    ADMIN_PROFILE_REVISION_PREFIX,
+    HOSTED_PROFILE_CONTRACT,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     TEXT_MODEL_PROFILE_IDS,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
@@ -1689,9 +1690,7 @@ def _build_hosted_runtime_profile_projection(
         "surface": "admin_hosted_runtime_profiles",
         "projection_kind": "hosted_runtime_profile_configuration",
         "owner": "cloud_runtime",
-        "platform_kind": "wordpress",
-        "connector_id": "wordpress_ai_connector",
-        "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+        **HOSTED_PROFILE_CONTRACT,
         "available_instances": available_instances_by_kind,
         "unavailable_models": unavailable_models,
         "profiles": profiles,
@@ -6563,7 +6562,7 @@ async def update_admin_hosted_runtime_profiles(
             ),
         )
 
-    revision = f"runtime-profiles-admin-{uuid4().hex}"
+    revision = f"{ADMIN_PROFILE_REVISION_PREFIX}{uuid4().hex}"
     with get_session(services.settings.database_url) as session:
         repository = CatalogRepository(session)
         for profile_payload in profiles:

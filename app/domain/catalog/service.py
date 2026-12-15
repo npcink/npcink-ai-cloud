@@ -31,6 +31,7 @@ from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    ADMIN_PROFILE_REVISION_PREFIX,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
@@ -577,7 +578,9 @@ class CatalogService:
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
             if spec is not None:
                 binding = repository.get_routing_binding(profile_id)
-                if binding and str(binding.revision or "").startswith("runtime-profiles-admin-"):
+                if binding and str(binding.revision or "").startswith(
+                    ADMIN_PROFILE_REVISION_PREFIX
+                ):
                     # An explicitly empty Admin chain is also a decision.
                     continue
 

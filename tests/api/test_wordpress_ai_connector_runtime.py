@@ -2980,6 +2980,16 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     ]
     assert data["boundary"]["direct_wordpress_write"] is False
     assert len(data["profiles"]) == 7
+    # Bootstrap and the public Admin projection must describe the same contract.
+    with get_session(database_url) as session:
+        for item in data["profiles"]:
+            profile = session.get(RoutingProfile, item["profile_id"])
+            assert profile is not None
+            policy = profile.default_policy_json
+            for key in ("platform_kind", "connector_id", "operation_contract_version"):
+                assert policy[key] == data[key]
+            for key in ("timeout_ms", "max_retries", "allow_fallback", "tasks"):
+                assert policy[key] == item[key]
     assert {profile["availability_state"] for profile in data["profiles"]} <= {"active", "paused"}
     audio_profile = next(
         profile for profile in data["profiles"] if profile["execution_kind"] == "audio_generation"

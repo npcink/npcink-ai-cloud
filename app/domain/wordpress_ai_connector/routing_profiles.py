@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
 from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
+
+# The revision prefix protects operator choices (including empty slots) on refresh.
+ADMIN_PROFILE_REVISION_PREFIX = "runtime-profiles-admin-"
+HOSTED_PROFILE_SURFACE = "hosted_runtime_profiles"
+HOSTED_PROFILE_CONTRACT = MappingProxyType({
+    "platform_kind": "wordpress",
+    "connector_id": "wordpress_ai_connector",
+    "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+})
 
 WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
 WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
@@ -55,10 +65,8 @@ class WordPressAIConnectorProfileSpec:
     def managed_policy_fields(self) -> dict[str, object]:
         """Shared by the profile and binding, for both bootstrap and Admin saves."""
         return {
-            "managed_surface": "hosted_runtime_profiles",
-            "platform_kind": "wordpress",
-            "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+            "managed_surface": HOSTED_PROFILE_SURFACE,
+            **HOSTED_PROFILE_CONTRACT,
             "task_group": self.group_id,
         }
 

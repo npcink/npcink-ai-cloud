@@ -19,6 +19,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
 - 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
 - 预解析与实际选模不一致时，查 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py) 和保存的候选快照（第 21 节）。
+- 画像归属与人工保存标记查 [routing_profiles.py](../../app/domain/wordpress_ai_connector/routing_profiles.py)（第 22 节）；当前运行值查数据库中的画像与绑定，不把目录初始值当作现场配置。
 
 ## 依次执行的记录
 
@@ -185,3 +186,9 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 ### 21. 不再分别维护预解析和执行排序（2026-12-15）
 
 普通画像实例偏好曾只影响执行。现两条路径共用 `_resolve_model_route`，不把偏好提升为连接选项或新档位。固定主备顺序、候选资格和旧队列不变。反例、验证及回退见 [Runtime 第 14 节](runtime-simplification.md)。
+
+### 22. 画像来源：初始化、人工保存和运行消费各负其责（2026-12-15）
+
+- 以前 Admin、目录刷新和 M4 初始化脚本各写 `runtime-profiles-admin-`。前缀一旦漂移，刷新就可能误覆盖人工选择。现在共用 `ADMIN_PROFILE_REVISION_PREFIX`，实际字符串不变。人工保存（含主动留空）优先，目录只初始化或更新非人工配置；读取仍按原 `runtime_candidate_source_profile_id` 找真实候选。历史迁移保留原字面量，不能依赖会变化的应用常量。未运行 M4 初始化脚本。
+- 平台、连接器和操作契约在启动配置、Admin 读出、运行校验与运行证据间重复维护。现在共用只读 `HOSTED_PROFILE_CONTRACT`。`HOSTED_PROFILE_SURFACE` 只标记持久化托管策略，不能混入公开请求。Admin 输入的 Literal 仍锁定 v1 契约；正式升级要走迁移，不能只改常量。
+- [七项画像对照](../../tests/api/test_wordpress_ai_connector_runtime.py)逐项比较目录初始值和后台返回，覆盖人工修改后刷新及错版本拒绝。两项改前改后通过；目录、路由、Connector、M4 脚本单测与两类迁移等七文件 338 项通过，Ruff/mypy 通过。回退同步恢复读写各点，不变更已有记录；没有新版本契约时不再复制判断。

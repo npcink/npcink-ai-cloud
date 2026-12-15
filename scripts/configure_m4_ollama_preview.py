@@ -34,6 +34,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_NAME,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    ADMIN_PROFILE_REVISION_PREFIX,
     WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
     WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -292,7 +293,7 @@ def configure(settings: Settings) -> dict[str, object]:
     if embedding_test_result.get("status") != "ready":
         raise RuntimeError("M4 Ollama embedding catalog test did not become ready")
 
-    revision = f"runtime-profiles-admin-m4-ollama-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+    revision = f"{ADMIN_PROFILE_REVISION_PREFIX}m4-ollama-{datetime.now(UTC):%Y%m%d%H%M%S}"
     with get_session(settings.database_url) as session:
         text_instance = session.scalar(select(CatalogInstance).where(
             CatalogInstance.provider_id == PROVIDER_ID,

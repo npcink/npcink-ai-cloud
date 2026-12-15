@@ -38,6 +38,8 @@ from app.domain.wordpress_ai_connector.grounded_context import (
     requires_evidence,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    HOSTED_PROFILE_CONTRACT,
+    HOSTED_PROFILE_SURFACE,
     resolve_wordpress_ai_connector_profile_spec,
 )
 
@@ -595,13 +597,9 @@ class WordPressOperationRuntime:
         default_policy: dict[str, object],
         profile_id: str,
     ) -> dict[str, object]:
-        if default_policy.get("managed_surface") != "hosted_runtime_profiles":
+        if default_policy.get("managed_surface") != HOSTED_PROFILE_SURFACE:
             return merged_policy
-        if (
-            default_policy.get("platform_kind") != "wordpress"
-            or default_policy.get("connector_id") != "wordpress_ai_connector"
-            or default_policy.get("operation_contract_version") != WORDPRESS_OPERATION_CONTRACT
-        ):
+        if any(default_policy.get(k) != v for k, v in HOSTED_PROFILE_CONTRACT.items()):
             raise RuntimeExecutionContractError(
                 "runtime_profiles.managed_contract_invalid",
                 (
@@ -624,10 +622,8 @@ class WordPressOperationRuntime:
         managed: dict[str, object] = {
             "timeout_seconds": timeout_seconds,
             "retry_max": max_retries,
-            "managed_surface": "hosted_runtime_profiles",
-            "platform_kind": "wordpress",
-            "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+            "managed_surface": HOSTED_PROFILE_SURFACE,
+            **HOSTED_PROFILE_CONTRACT,
         }
         if task_group:
             managed["task_group"] = task_group
