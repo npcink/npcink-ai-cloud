@@ -1,6 +1,6 @@
 # 文本供应商简化决策与变更记录
 
-2026-12-15 操作者确认方向。先读本页，再改接入、定价、选模或恢复旧入口。**合并前查第 35–38 节：主选已是 Flash，备用旧验证无法沿用，旧版勿先改价，真实摘要未通过。** 这里是开发约束，不是线上清单或切换授权。
+2026-12-15 操作者确认方向。先读本页，再改接入、定价、选模或恢复旧入口。**合并前查第 35–39 节：主选已是 Flash，备用旧验证无法沿用，旧版勿先改价。关闭推理后同稿摘要在隔离副本返回，未切换共享环境。** 这里是开发约束，不是线上清单或切换授权。
 
 ## 决策：少数官方直连，一条常用文本调用路径
 
@@ -18,7 +18,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
 - 有目录不等于可执行：查连接许可、实际端点、精确验证与人工绑定（第 7–11 节）。WordPress 标题选路查 `operation_contract.task` 而不是老档位（第 16 节）。
-- 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节，Flash Responses 推理参数见第 38 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
+- 调请求参数查 [OpenAIProviderAdapter._build_http_request](../../app/adapters/providers/openai.py)（第 19 节，Flash Responses 推理参数与实测见第 38–39 节）；查图片翻译备用看 `_resolve_image_prompt_planner_candidate`（第 20 节）。不要把旧档位、推理开关或生图提示当成常用文本的厂商选择器。
 - 预解析与实际选模不一致时，查 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py) 和保存的候选快照（第 21 节）。
 
 ## 依次执行的记录
@@ -336,4 +336,23 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 - [ProviderRoute.identity_for](../../app/adapters/repositories/catalog_repository.py) 与组包共用匹配规则。旧代码即使配置 `none` 也没发，因此同配置升级时，仅该型号的 Responses 文本复合验证和独立视觉验证加 `responses-effort-none:v1` 标记再计算[指纹](../../app/domain/model_capabilities/evidence.py)。不双读、不改写旧证明。**改连接值**仍遵守第 11 节的连接级文本失效规则，不能把代码升级的影响范围当成改配置的影响范围。
 - 先核对目标环境绑定、受影响型号和有效证明；没有可用路线就暂缓。回退时将请求和指纹一起撤回，若另改过配置须还原，再按原规则核验，不保证旧证明仍有效。上游协议变化或移除该型号时重审此映射，不按名称猜别名。
 
-离线对照：`pytest tests/domain/test_openai_provider.py tests/domain/test_provider_connection_registry.py -k flash_responses_default` 改前 2 失败（请求缺字段），只改组包仍有 1 失败（旧证明被复用），补上指纹后 17 通过。模拟 `incomplete` 仍只发一次，保留 663 输出用量并报 `provider.output_contract_invalid`。`check:changed`（含上述两文件 214 项、发布策略、Ruff、4 个应用文件 mypy）及完整变更文件 Ruff 通过；另跑能力契约、Connector、WordPress 操作和选路 319 项通过，1 条 Starlette 弃用告警。未改真实连接或验证真实摘要，额度及下一步只看[总表](system-simplification.md#真实编辑证据与下一步)。
+离线对照：`pytest tests/domain/test_openai_provider.py tests/domain/test_provider_connection_registry.py -k flash_responses_default` 改前 2 失败（请求缺字段），只改组包仍有 1 失败（旧证明被复用），补上指纹后 17 通过。模拟 `incomplete` 仍只发一次，保留 663 输出用量并报 `provider.output_contract_invalid`。`check:changed`（含上述两文件 214 项、发布策略、Ruff、4 个应用文件 mypy）及完整变更文件 Ruff 通过；另跑能力契约、Connector、WordPress 操作和选路 319 项通过，1 条 Starlette 弃用告警。该批只做离线测试，后续实测见第 39 节。额度及下一步只看[总表](system-simplification.md#真实编辑证据与下一步)。
+
+### 39. 关闭推理后同稿摘要返回（2026-12-15，隔离实测）
+
+**结论：这篇稿子不必增加上限或加备用。** 同一篇 289 字符草稿、同一官方摘要 Ability（`length=short`）与 663 输出上限，第 37 节 539 输入、663 输出全是推理，没有摘要；这次 514 输入、65 输出、0 推理，WordPress 返回 106 字符。两次输入计数不同，未证明请求逐字节一致，单次结果不代表通用质量、稳定性或人工采用。标题未在新配置下重跑。
+
+- Cloud `dc2584c0` 归档在 M4 开发 API 容器临时内存目录运行，原库事务只读并回滚。先核第一槽、名单、原证明和地址；只在隔离副本按第 36 节补估价（指纹未变），再设 `default_reasoning_effort=none`（指纹改变）。独立 SQLite 保留原证明作反例。零厂商发包预演跑完全部步骤；实测逐次核对输入与预演摘要、官方地址、实际 `deepseek-flash`、`reasoning.effort=none`、无工具和输出上限，派发前逐项占用额度。
+- 经 Admin `capability-probe` 的 `text` 复合验证，实际 4 次，均上限 512，合计 2,074 ms，`verified`、`cache_hit=false`，核对新指纹的证明已写入隔离库。再以 Admin 接口保存仅主选、无备用、无重试、45 秒，复查五个用途只剩主选。临时 WP 7.1.4 / AI 1.5.0 / Addon `6406492` 通过内部 REST、签名进程桥和 Cloud TestClient 执行摘要。不是浏览器或共享 Admin 保存验收。
+
+| 顺序 | 厂商 HTTP 往返 | 输入 / 输出 token | 结果 |
+|---|---:|---:|---|
+| 普通文本 | 371 ms | 12 / 2 | 命中预期词 |
+| 结构化输出 | 409 ms | 69 / 5 | JSON 内容匹配 |
+| 圆形图片 | 430 ms | 205 / 1 | 识别正确 |
+| 方形图片 | 462 ms | 205 / 1 | 识别正确 |
+| 官方正文摘要 | 795 ms | 514 / 65 | Cloud 成功，WordPress 收到建议 |
+
+五次均 HTTP 200、`completed`，无 `incomplete_details.reason`，返回型号匹配、缓存命中和推理均 0。摘要 Cloud 请求 955 ms，其中 Provider 记录 853 ms；仅 1 条调用记录，输入输出与厂商一致，峰值估算记录 USD 0.000232，非账单。草稿内容、标题和状态未变，未开监测或上报反馈。总额和剩余授权见[总表](system-simplification.md#真实编辑证据与下一步)。
+
+临时 M4 目录残留 0，本机临时站点清理。共享开发库只读复核仍为双槽且允许备用、Flash / Responses、未设推理默认值、目录基础价未填，同名调用记录仍为 6 条。**隔离证明已随副本清理，不可复制到共享环境。** 不据此同步整支、自动改连接或再跑探测。
