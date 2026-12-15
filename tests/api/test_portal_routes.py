@@ -7496,6 +7496,7 @@ def test_portal_account_routes_use_selected_site_account_for_multi_account_sessi
 
     selected_account = "acct_portal_multi_selected"
     selected_site = "site_portal_multi_selected"
+    other_account = "acct_portal_multi_other"
     other_site = "site_portal_multi_other"
     with get_session(database_url) as session:
         for account_id, site_id, event_kind, outcome, trace_id in (
@@ -7503,7 +7504,7 @@ def test_portal_account_routes_use_selected_site_account_for_multi_account_sessi
             (selected_account, selected_site, "fixture.audit_scope", "success", "audit-site"),
             (selected_account, selected_site, "fixture.audit_scope", "error", "audit-error"),
             (selected_account, selected_site, "fixture.other_kind", "success", "audit-other-kind"),
-            ("acct_portal_multi_other", other_site, "fixture.audit_scope", "success", "audit-other"),
+            (other_account, other_site, "fixture.audit_scope", "success", "audit-other"),
         ):
             session.add(
                 ServiceAuditEvent(
