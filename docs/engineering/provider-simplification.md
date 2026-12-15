@@ -305,3 +305,7 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 **本地证据**：[Connector 测试](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_single_text_primary_survives_refresh_and_fails_without_fallback` 通过两次 PATCH 从双槽改成单槽，刷新后五个画像只保留主选。客户端允许备用、主选模拟 503 时，标准文本请求失败，只派发一次、无重试、仅一条失败记录。测试的 PATCH 信封收为一处。
 
 另用临时 SQLite、合成连接和 `MockTransport` 走真实适配器：3 次模拟读目录，无证明保存被拒；4 次模拟验证后改为单主，同协议加价刷新命中验证缓存。模拟结构化标题、纯文本摘要各成功一次，503 一次失败，三次均无备用。按峰值示例，每百万 token 的 `price_input / price_cache_read / price_output` 为 USD `0.30 / 0.006 / 1.20`，每次成功 500 未命中 + 500 命中 + 100 输出，估算 USD `0.000273`。此对照直接注入配置，未验证连接保存、真实厂商或 WordPress 编辑采纳。
+
+**真实调用前的停线条件**：旧基线 `8f49b4b8` 和候选的 [apply_managed_policy](../../app/domain/wordpress_ai_connector/runtime.py) 均按服务端画像取 `allow_fallback`；即便客户端传 `false`，双槽仍可能在 503 时派发第二次（`test_connector_model_slots_bound_dispatch_and_usage`）。不能把“点击两次”当作“最多调用两次”，也不能借用共享双槽做单主验收。
+
+[官方 Ability 隔离联调](../current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)两次模拟 Responses 正文分别为 2,423 / 2,832 字节，`max_output_tokens` 均为 663，无工具。与上面手工构造的结构化标题不同。此样本可按每次正文 ≤ 8,192 字节、输出上限 ≤ 1,024 预检；若按每次 16,384 输入 token 留量、全未命中和峰值价格，两次估算 USD 0.012288。字节不是 token，预检不是账单或硬限额。真实请求前复核账户单价、输入及输出限制，不能确认在限额内则停；不得因模拟通过放宽真实路由验证。额度及状态只更新[总表](system-simplification.md#真实编辑证据与下一步)。
