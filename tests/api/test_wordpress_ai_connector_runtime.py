@@ -1262,6 +1262,8 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         "task": "text_generation", "request": request_data,
     })
     payload["policy"] = {"allow_fallback": not enabled}
+    planned = _resolve(client, payload, idempotency_key="connector-slot-plan")
+    assert provider.requests == []
     response = _execute(client, payload, idempotency_key="connector-two-slots")
     body = response.json()
     actual_instances = [item.instance_id for item in provider.requests]
@@ -1273,6 +1275,16 @@ def test_connector_model_slots_bound_dispatch_and_usage(
     with get_session(database_url) as session:
         run = session.get(RunRecord, run_id)
         assert run is not None
+        assert planned.status_code == 200, planned.json()
+        plan = planned.json()["data"]["policy"]
+        for field in (
+            "retry_max", "max_retries", "timeout_ms", "timeout_seconds", "allow_fallback",
+            "connector_primary_instance_id", "routing_candidates", "execution_contract",
+        ):
+            assert run.policy_json[field] == plan[field], field
+        assert plan["max_retries"] == plan["retry_max"] == 0
+        assert plan["allow_fallback"] is enabled
+        assert plan["connector_primary_instance_id"] == primary_id
         assert run.fallback_used is (expected_slots[-1] == 1)
         calls = session.scalars(select(ProviderCallRecord).where(
             ProviderCallRecord.run_id == run_id,

@@ -445,18 +445,8 @@ class RuntimeService:
             session.commit()
 
         merged_policy = self._merge_policy(resolution.default_policy, request.policy)
-        merged_policy = self.contract_validator.apply_execution_contract(
-            merged_policy,
-            execution_contract=execution_contract,
-        )
-        if self._is_wordpress_ai_connector_managed_request(request):
-            merged_policy = self.wordpress_operation_runtime.apply_managed_policy(
-                merged_policy,
-                default_policy=resolution.default_policy,
-                profile_id=resolution.profile_id,
-            )
-        merged_policy = self._apply_routing_snapshot(
-            merged_policy, resolution, fixed_slots=fixed_slots,
+        merged_policy = self._build_model_policy(
+            request, resolution, merged_policy, execution_contract, fixed_slots=fixed_slots,
         )
         merged_policy = self._apply_commercial_policy_overrides(
             merged_policy,
@@ -575,18 +565,8 @@ class RuntimeService:
                 resolution=resolution,
                 site=site,
             )
-            merged_policy = self.contract_validator.apply_execution_contract(
-                merged_policy,
-                execution_contract=execution_contract,
-            )
-            if self._is_wordpress_ai_connector_managed_request(request):
-                merged_policy = self.wordpress_operation_runtime.apply_managed_policy(
-                    merged_policy,
-                    default_policy=resolution.default_policy,
-                    profile_id=resolution.profile_id,
-                )
-            merged_policy = self._apply_routing_snapshot(
-                merged_policy, resolution, fixed_slots=fixed_slots,
+            merged_policy = self._build_model_policy(
+                request, resolution, merged_policy, execution_contract, fixed_slots=fixed_slots,
             )
             merged_policy["request_identity_version"] = 2
             selected_candidate = resolution.selected_candidate
@@ -6466,9 +6446,8 @@ class RuntimeService:
         if request.timeout_seconds > 0:
             updated["timeout_seconds"] = max(0, int(request.timeout_seconds))
             updated["timeout_ms"] = max(0, int(request.timeout_seconds)) * 1000
-        if request.retry_max > 0 or request.retry_max == 0:
-            updated["retry_max"] = max(0, int(request.retry_max))
-            updated["max_retries"] = max(0, int(request.retry_max))
+        if request.retry_max >= 0:
+            updated["retry_max"] = updated["max_retries"] = int(request.retry_max)
         if request.retention_ttl > 0:
             updated["retention_ttl"] = max(0, int(request.retention_ttl))
         normalized_task_backend = normalize_runtime_task_backend(request.task_backend)
@@ -6548,12 +6527,35 @@ class RuntimeService:
             return "media_nightly_image_optimize"
         return ""
 
+    def _build_model_policy(
+        self,
+        request: RuntimeRequest,
+        resolution: RoutingResolution,
+        merged_policy: dict[str, object],
+        execution_contract: dict[str, object],
+        *,
+        fixed_slots: bool,
+    ) -> dict[str, object]:
+        """Resolve and execute share policy precedence, not admission or commit order."""
+        policy = self.contract_validator.apply_execution_contract(
+            merged_policy, execution_contract=execution_contract,
+        )
+        if self._is_wordpress_ai_connector_managed_request(request):
+            policy = self.wordpress_operation_runtime.apply_managed_policy(
+                policy, default_policy=resolution.default_policy, profile_id=resolution.profile_id,
+            )
+        policy = self._apply_routing_snapshot(policy, resolution)
+        if fixed_slots:
+            # Keep the managed contract ceiling separate from per-slot attempts.
+            policy["connector_primary_instance_id"] = resolution.configured_candidate_ids[0]
+            policy["allow_fallback"] = resolution.default_policy.get("allow_fallback") is True
+            policy["max_retries"] = policy["retry_max"] = 0
+        return policy
+
     def _apply_routing_snapshot(
         self,
         merged_policy: dict[str, object],
         resolution: RoutingResolution,
-        *,
-        fixed_slots: bool = False,
     ) -> dict[str, object]:
         policy = dict(merged_policy)
         policy["routing_revision"] = resolution.revision
@@ -6569,13 +6571,7 @@ class RuntimeService:
             "candidate_order": [candidate.instance_id for candidate in resolution.candidates],
             "selection_basis": "resolved_candidate_order",
         }
-        if fixed_slots:
-            policy["connector_primary_instance_id"] = resolution.configured_candidate_ids[0]
-            policy["allow_fallback"] = resolution.default_policy.get("allow_fallback") is True
-            policy["max_retries"] = 0
-            policy["retry_max"] = 0
-        else:
-            policy.pop("connector_primary_instance_id", None)
+        policy.pop("connector_primary_instance_id", None)
         return policy
 
     def _uses_connector_model_slots(

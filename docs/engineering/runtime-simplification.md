@@ -66,3 +66,18 @@ LiteLLM、vLLM、OpenRouter 的开关虽不直接注册模型，仍有启动校�
 本地 `test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter` 加入反例：
 旧开关为真不能凭空注册，旧开关为假不阻断已启用连接。注册、上游、音频、供应商 API、
 暂停及安全配置六个测试文件合计 290 项通过。
+
+## 8. 重试决策与真实调用次数
+
+`resolve` 和 `execute` 以前分别应用契约、托管配置和路由快照；快照构造还偷偷把重试清零。
+现在 [RuntimeService._build_model_policy](../../app/domain/runtime/service.py) 统一两条路径的策略顺序，
+不再让快照决定重试。商业覆盖仍在原授权位置执行并经 `enforce_policy_within_execution_contract`
+校验，不能把授权、幂等重放和提交顺序也合并。专项路径零次重试仍是有效的显式值。
+
+排障时区分契约上限 `execution_contract.retry_max`、策略对外字段 `retry_max` 和执行器消费的
+`max_retries`。固定槽位在商业覆盖前将后两者同时归零，不篡改托管契约上限。单槽位不重试
+不等于不可切备用；Toolbox 显式单次调用还要阻止适配器内部重发，不能与省略重试参数等同。
+
+`test_connector_model_slots_bound_dispatch_and_usage` 现同时核对预解析不调模型、计划与落库策略、
+实际请求和用量。改前 13 个案例已通过；改后连同契约、事务、执行器及执行 API 回归 177 项通过，
+本批筛掉两个回调 worker 用例（最终复验需包含）。
