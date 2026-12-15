@@ -81,7 +81,7 @@ Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中�
 
 [RuntimeService.execute](../app/domain/runtime/service.py) 先做 `_validate_runtime_ingress`。
 专项任务各走原有入口；普通模型走 `_prepare_model_request`。Connector 校验外层与 WordPress
-操作契约后，以规范化输入生成客户端指纹，核对站点绑定，查 `get_idempotent_replay`。
+操作契约后，以规范化输入生成[客户端指纹](../app/domain/runtime/run_lifecycle.py)（不传路由策略），核对站点绑定，查 `get_idempotent_replay`。
 命中时返回已存结果，不重选模型、不重新消费可能过期的制品。未命中才走下面的步骤。
 
 ### ⑦ 路由解析和授权
@@ -92,8 +92,9 @@ Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中�
 `text.ai`、`vision.ai` 保留各自契约，通过 `runtime_candidate_source_profile_id` 共用短文本候选。
 图片生成和编辑分属 `wp-ai.image-generation`、`wp-ai.image-editing`。有画像不代表产品入口开放。
 
-`_select_connector_slots` 处理固定主备，`_build_model_policy` 记录候选和限制。执行前还要检查
-输入制品、商业授权、批量限制和覆盖后的策略；`resolve` 的校验和事务顺序不等同于 `execute`。
+`resolve` 与 `execute` 共用 `_resolve_model_route`：固定主备按 `_select_connector_slots`，其余模型可按画像偏好调整已有候选。
+`_build_model_policy` 保存候选顺序。执行前还要检查
+输入制品、商业授权、批量限制和覆盖后的策略。`enforce_policy_within_execution_contract` 校验覆盖后，对固定槽位禁止同槽重试，仍按策略和错误类型决定是否切备用。`resolve` 的校验和事务顺序不等同于 `execute`。
 
 ### ⑧ 创建 Run
 
@@ -116,7 +117,7 @@ Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中�
 
 ### ⑪ Run 收尾
 
-`succeed_run()` / `fail_run()` / `cancel_run_durably()` 把状态落为 `succeeded` / `failed` / `canceled`。
+模型执行失败由 `fail_candidate` 关联实际候选和备用标记；`succeed_run()` / `fail_run()` / `cancel_run_durably()` 把状态落为 `succeeded` / `failed` / `canceled`。
 [RuntimeRunProjector](../app/domain/runtime/run_projection.py) 统一公开执行上下文；重放取历史记录，不按当前请求重算。
 
 ### ⑫ 结果返回并展示

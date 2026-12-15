@@ -188,6 +188,7 @@ from app.domain.runtime.result_normalization import (
     set_transient_runtime_result,
 )
 from app.domain.runtime.run_lifecycle import (
+    CLIENT_REQUEST_IDENTITY_VERSION,
     RuntimeRunCreationCommand,
     RuntimeRunLifecycleService,
 )
@@ -520,11 +521,7 @@ class RuntimeService:
         connector_envelope = self._prepare_model_request(request)
         trace_id = request.trace_id or uuid4().hex
         run_id = f"run_{uuid4().hex}"
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
-            request,
-            {},
-            client_identity=True,
-        )
+        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(request)
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
             site = self._require_active_site(repository, request.site_id)
@@ -557,7 +554,7 @@ class RuntimeService:
             merged_policy = self._build_model_policy(
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
-            merged_policy["request_identity_version"] = 2
+            merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
             selected_candidate = resolution.selected_candidate
 
             if connector_envelope is not None:

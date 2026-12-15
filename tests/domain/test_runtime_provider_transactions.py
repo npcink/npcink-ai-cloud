@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -21,6 +22,7 @@ from app.core.models import (
 from app.domain.runtime.errors import (
     RuntimeConcurrencyExceededError,
     RuntimeExecutionContractError,
+    RuntimeIdempotencyConflictError,
     RuntimeQuotaExceededError,
 )
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
@@ -318,10 +320,6 @@ def test_unknown_dispatch_failure_preserves_evidence_and_never_automatically_rep
 def test_idempotency_rejects_changed_client_execution_contract(
     tmp_path: Path, changes: dict
 ) -> None:
-    from dataclasses import replace
-
-    from app.domain.runtime.errors import RuntimeIdempotencyConflictError
-
     adapter = provider()
     adapter.before_execute = lambda request: None
     with runtime_harness(tmp_path, [adapter]) as harness:
@@ -381,6 +379,13 @@ def test_legacy_identity_can_replay_and_upgrade_without_current_candidates(
         monkeypatch.setattr(
             service.routing_service, "resolve", lambda **kw: pytest.fail("resolved legacy route")
         )
+        # Legacy hashes excluded controls. A conflict must not upgrade the saved identity.
+        with pytest.raises(RuntimeIdempotencyConflictError):
+            service.execute(replace(request, timeout_seconds=12))
+        with get_session(harness.database_url) as session:
+            run = session.get(RunRecord, first.run_id)
+            assert "request_identity_version" not in run.policy_json
+            assert run.request_fingerprint == old_hash
         replay = service.execute(request)
         assert replay.run_id == first.run_id and replay.idempotent_replay
         with get_session(harness.database_url) as session:

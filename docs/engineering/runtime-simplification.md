@@ -10,6 +10,7 @@
 - 改 HTTP 输入看 [RuntimePayload 与 _build_runtime_request](../../app/api/routes/runtime.py)，改公开控制字段看 [RuntimeRequest](../../app/domain/runtime/models.py)（第 2、3、10 节）。改执行上下文回显只看 [RuntimeRunProjector](../../app/domain/runtime/run_projection.py)。
 - [RuntimeService](../../app/domain/runtime/service.py) 中，策略覆盖看 `_apply_commercial_policy_overrides`（第 11 节）；入口与模型校验看 `_validate_runtime_ingress`、`_prepare_model_request`（第 12 节）；队列分派看 `_execute_existing_run`，制品处理看 [artifact_coordination.py](../../app/domain/runtime/artifact_coordination.py)（第 13 节）。
 - 改候选顺序、托管主备、超时与重试看第 14–15 节（第 8–9 节为原决策）；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
+- 失败归属看 `execute_candidate_chain` 的 `fail_candidate`（第 16 节）；查重复执行看 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的指纹与重放（第 17 节）。
 
 ## 1. 执行契约的六个公共字段
 
@@ -152,6 +153,12 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - 同步与队列模型调用已共用 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)，不需要新状态机。缺适配器、预算拒绝、上游错误、输出拒绝、制品失败、候选耗尽六处各自拼接终态。现在由内部 `fail_candidate` 记录同一份厂商、型号、实例和备用标记；耗尽时取最后实际失败的候选。数据库状态和回调仍由原生命周期服务管理。
 - 输出被拒时，截断和过大只判断一次，两者均不重试、不换备用。不合并不同阶段的错误脱敏、是否产生用量、预算对账及取消检查。制品落地失败仍保留已经成功的模型调用证据。回退只还原失败写入点；除非字段语义不同，不要重建分支各自的归属逻辑。
 - [备用输出反例](../../tests/domain/test_runtime_provider_execution.py)：主适配器缺失、第二候选返回不完整或过大、仍有第三候选时，改前改后均只有一次调用，失败证据归第二候选。执行器、事务、生命周期、队列、投影、派发与执行 API 等八文件 213 项通过，Ruff/mypy 通过。
+
+## 17. 幂等指纹去掉冗余开关，保留有消费者的旧算法（2026-12-15）
+
+- 普通模型原来要传空策略再用 `client_identity=True` 表示忽略它。现在 [build_request_fingerprint](../../app/domain/runtime/run_lifecycle.py) 不传策略即取请求自身与控制字段；显式传策略（包括 `{}`）仍按策略快照计算。版本值只定义在 `CLIENT_REQUEST_IDENTITY_VERSION`，供生成、新记录标记、重放和升级共用。不要只改常量就升级版本，须先设计旧记录匹配与迁移。
+- 旧算法仍用于专项请求（含内容格式化）、旧模型重放校验。旧记录要核验原路由证据、画像和控制字段，匹配才升级；路由候选不可用不应阻断重放，控制字段不符也不能借机升级。媒体衍生指纹另含源文件校验和，保持独立。回退只还原调用签名与版本引用，不改持久化数据。移除条件见下方历史幂等条目，专项算法需要另查调用方。
+- [三份固定摘要](../../tests/domain/test_runtime_run_lifecycle.py)取自改前普通请求、非空与空策略；[旧记录事务测试](../../tests/domain/test_runtime_provider_transactions.py)先改超时触发冲突，确认原指纹未变，再禁止当前路由查询并重放原请求，只调用一次模型。三项改前改后通过；生命周期、事务、队列、制品、执行与专项 API 八文件 239 项通过；整理读取后含内容格式化三文件复跑 64 项通过，Ruff/mypy 通过。
 
 ## 第三阶段：产品取舍清单，不是删除授权
 

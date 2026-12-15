@@ -350,12 +350,18 @@ def test_fingerprints_and_idempotent_replay_are_canonical_and_conflict_exactly(
         request,
         {**policy, "retention_ttl": 120},
     )
-    identity = service.build_request_fingerprint(request, policy, client_identity=True)
-    assert identity != service.build_request_fingerprint(
-        replace(request, storage_mode="no_store"), policy, client_identity=True,
+    identity = service.build_request_fingerprint(request)
+    # Frozen pre-refactor digests: policy snapshots (even empty) differ from client identity.
+    assert fingerprint == "36883ceb35effea421137e9dfc17c16b5295bc9fa54190189ba9fef190335f65"
+    assert identity == "57cb1bcbb14ce4886522a8adfa7fd8b4f886c20f61e0647c393a7c4924481b8e"
+    assert service.build_request_fingerprint(request, {}) == (
+        "21afa3af3b7d372d0b728b367b61d98e20d338f5db12215a741b1e130d931a5d"
     )
     assert identity != service.build_request_fingerprint(
-        replace(request, timeout_seconds=1), policy, client_identity=True,
+        replace(request, storage_mode="no_store"),
+    )
+    assert identity != service.build_request_fingerprint(
+        replace(request, timeout_seconds=1),
     )
     # The legacy hash must remain byte-compatible for saved pre-v2 requests.
     assert fingerprint == service.build_request_fingerprint(
