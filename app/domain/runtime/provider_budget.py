@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -27,6 +28,7 @@ from app.core.models import (
     ServiceSetting,
 )
 from app.domain.catalog.pricing import (
+    CnyTextCostEstimate,
     cny_amount,
     cny_text_rates,
     estimate_cny_text_cost,
@@ -62,6 +64,13 @@ class NativeTextBudgetClaimReceipt:
     estimated_cost_cny: float
     warning: bool
     replayed: bool = False  # an existing receipt is not a new dispatch permit
+
+
+@dataclass(frozen=True, slots=True)
+class NativeTextBudgetSettlement:
+    day_claim_id: str
+    estimate: CnyTextCostEstimate | None
+    replayed: bool
 
 
 class ProviderBudgetService:
@@ -344,6 +353,71 @@ class ProviderBudgetService:
         if not claim_ids:
             return
         self._begin_sqlite_budget_write(session)
+        counters, claims = self._lock_claims(session, claim_ids)
+        self._apply_settlement(counters, claims, unit=_USD, amount=actual_cost_usd)
+        session.flush()
+
+    @contextmanager
+    def native_text_settlement(
+        self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
+        claim_ids: tuple[str, ...], usage: NormalizedProviderUsage | None,
+        dispatched: bool = True,
+    ) -> Iterator[NativeTextBudgetSettlement]:
+        """Hold the attempt and its original periods through local result metering."""
+        dispatch_key, quote, quote_tag = self._native_identity(run, attempt)
+        expected = tuple(self._claim_id(dispatch_key, period, quote_tag)
+                         for period in ("day", "month"))
+        if len(claim_ids) != 2 or set(claim_ids) != set(expected):
+            raise self._native_budget_error(
+                "CNY settlement requires the two claims for this attempt",
+            )
+        if not dispatched and usage is not None:
+            raise ValueError("a CNY attempt with reported usage cannot be released")
+        self._lock_dispatch(session, dispatch_key)
+        # Begin the write transaction before the savepoint on SQLite. As in
+        # admission, an outer failure receipt must not commit partial changes.
+        with session.begin_nested():
+            counters, claims = self._lock_claims(session, expected)
+            status = self._validate_native_pair(run, attempt, dispatch_key, counters, claims)
+            terminal = "reconciled" if dispatched else "released"
+            if status == terminal:
+                yield NativeTextBudgetSettlement(expected[0], None, replayed=True)
+                return
+            if status != "claimed":
+                raise self._native_budget_error("CNY attempt already has a different disposition")
+            estimate = None
+            if dispatched:
+                if usage is not None:
+                    self._validate_native_usage(usage)
+                estimate = (estimate_cny_text_cost(usage, quote) if usage is not None
+                            else CnyTextCostEstimate(None, "usage_missing"))
+                if estimate.mode == "invalid_quote":
+                    raise self._native_budget_error(
+                        "actual CNY cost exceeds exact storage capacity",
+                    )
+            self._apply_settlement(
+                counters, claims, unit=_CNY,
+                amount=estimate.amount_cny if estimate is not None else 0.0,
+                status=terminal,
+            )
+            session.flush()
+            yield NativeTextBudgetSettlement(expected[0], estimate, replayed=False)
+
+    def release_native_text_before_dispatch(
+        self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
+        claim_ids: tuple[str, ...],
+    ) -> None:
+        """Use only when the caller can prove there was no dispatch, not on timeout."""
+        with self.native_text_settlement(
+            session=session, run=run, attempt=attempt, claim_ids=claim_ids,
+            usage=None, dispatched=False,
+        ):
+            pass
+
+    @staticmethod
+    def _lock_claims(
+        session: Session, claim_ids: tuple[str, ...],
+    ) -> tuple[dict[str, ProviderBudgetCounter], list[ProviderBudgetClaim]]:
         # Match reservation's order: lock all counters (day then month, stable
         # scope order) before any claim. The scope lookup itself is non-locking.
         claim_filter = ProviderBudgetClaim.claim_id.in_(claim_ids)
@@ -369,29 +443,98 @@ class ProviderBudgetService:
             .with_for_update(of=ProviderBudgetClaim)
             .execution_options(populate_existing=True)
         ))
+        return counters, claims
+
+    def _validate_native_pair(
+        self, run: RunRecord, attempt: NativeTextBudgetAttempt, dispatch_key: str,
+        counters: dict[str, ProviderBudgetCounter], claims: list[ProviderBudgetClaim],
+    ) -> str:
+        def invalid() -> ProviderExecutionError:
+            return self._native_budget_error("incomplete or inconsistent CNY budget evidence")
+
+        if len(counters) != 2 or [row.period_kind for row in claims] != ["day", "month"]:
+            raise invalid()
+        day, month = claims
+        if (
+            day.status != month.status or day.reserved_cost != month.reserved_cost
+            or day.actual_cost != month.actual_cost or day.account_class != month.account_class
+            or (day.status == "claimed" and day.actual_cost is not None)
+            or (day.status == "released" and day.actual_cost != 0.0)
+        ):
+            raise invalid()
+        starts = []
+        for claim in claims:
+            counter = counters.get(claim.scope_key)
+            if counter is None or (
+                claim.unit != _CNY or counter.unit != _CNY
+                or claim.dispatch_key != f"{dispatch_key}:{claim.period_kind}"
+                or (claim.run_id, claim.account_id) != (run.run_id, run.account_id)
+                or claim.provider_id != attempt.provider_id
+                or counter.provider_id != claim.provider_id
+                or counter.account_class != claim.account_class
+                or counter.period_kind != claim.period_kind
+            ):
+                raise invalid()
+            start = counter.period_start_at
+            start = start.astimezone(UTC) if start.tzinfo else start.replace(tzinfo=UTC)
+            starts.append(start)
+            if start != start.replace(hour=0, minute=0, second=0, microsecond=0) or (
+                self._scope_key(provider_id=claim.provider_id, account_class=claim.account_class,
+                                period_kind=claim.period_kind, period_start=start, unit=_CNY)
+                != claim.scope_key
+            ):
+                raise invalid()
+        if starts[0].replace(day=1) != starts[1]:
+            raise invalid()
+        return day.status
+
+    def _validate_native_usage(self, usage: NormalizedProviderUsage) -> None:
+        input_parts = (
+            usage.uncached_input_tokens, usage.cache_read_tokens, usage.cache_write_tokens,
+        )
+        if any(type(value) is not int or value < 0 for value in (
+            usage.total_input_tokens, usage.output_tokens, *input_parts,
+        )) or sum(input_parts) != usage.total_input_tokens:
+            raise self._native_budget_error("invalid normalized CNY usage")
+
+    def _apply_settlement(
+        self, counters: dict[str, ProviderBudgetCounter], claims: list[ProviderBudgetClaim],
+        *, unit: str, amount: float | None, status: str = "reconciled",
+    ) -> None:
         # Reject the entire unit mismatch before applying either period's delta.
         for row in [*counters.values(), *claims]:
-            self._require_unit(row.unit, _USD)
+            self._require_unit(row.unit, unit)
         now = self.now_factory().astimezone(UTC)
         for claim in claims:
             if claim.status == "reconciled":
                 continue
             counter = counters.get(claim.scope_key)
-            actual = (
-                float(claim.reserved_cost or 0.0)
-                if actual_cost_usd is None
-                else max(0.0, float(actual_cost_usd))
-            )
-            if counter is not None:
-                reserved = max(0.0, float(claim.reserved_cost or 0.0))
-                counter.reserved_cost = round(
-                    max(0.0, float(counter.reserved_cost or 0.0) - reserved + actual),
-                    6,
-                )
-            claim.actual_cost = round(actual, 6)
-            claim.status = "reconciled"
+            if unit == _CNY:
+                if counter is None:
+                    raise self._native_budget_error("missing CNY budget counter")
+                occupied = cny_amount(counter.reserved_cost)
+                reserved = cny_amount(claim.reserved_cost)
+                if occupied < reserved:
+                    raise self._native_budget_error(
+                        "CNY budget no longer holds the reserved amount",
+                    )
+                if amount is not None:
+                    # No policy cap here: measured spend may exceed its estimate and limits.
+                    total = occupied - reserved + cny_amount(amount)
+                    counter.reserved_cost = self._store_cny(total)
+                claim.actual_cost = amount
+            else:
+                # Preserve the frozen USD contract, including unknown and missing counter.
+                actual = (float(claim.reserved_cost or 0.0) if amount is None
+                          else max(0.0, float(amount)))
+                if counter is not None:
+                    reserved_usd = max(0.0, float(claim.reserved_cost or 0.0))
+                    counter.reserved_cost = round(
+                        max(0.0, float(counter.reserved_cost or 0.0) - reserved_usd + actual), 6,
+                    )
+                claim.actual_cost = round(actual, 6)
+            claim.status = status
             claim.reconciled_at = now
-        session.flush()
 
     def admin_projection(self, *, session: Session) -> dict[str, Any]:
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
@@ -691,9 +834,10 @@ class ProviderBudgetService:
         self, run: RunRecord, attempt: NativeTextBudgetAttempt,
     ) -> tuple[str, dict[str, object], str]:
         route = (attempt.provider_id, attempt.model_id, attempt.instance_id)
-        if not all(route) or attempt.retry_count < 0:
+        if run.execution_kind != "text" or not all(route) or attempt.retry_count < 0:
             raise self._native_budget_error("CNY attempt requires a complete route and retry")
-        saved = (run.policy_json or {}).get("routing_candidates")
+        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+        saved = policy.get("routing_candidates")
         snapshots = [
             item for item in (saved if isinstance(saved, list) else [])
             if isinstance(item, dict) and (

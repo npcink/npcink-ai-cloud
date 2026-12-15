@@ -8,6 +8,8 @@ from app.adapters.providers.compatibility import NormalizedProviderUsage, estima
 from app.core.models import CatalogModel
 
 TEXT_PRICE_CNY = "text_price_cny"
+NATIVE_TEXT_COST = "native_text_cost"
+NATIVE_BUDGET_DAY_CLAIM_ID = "budget_day_claim_id"
 CNY_TEXT_PRICE_UNIT = "per_million_tokens_cny"
 TEXT_PRICE_FIELDS = ("price_input", "price_output", "price_cache_read", "price_cache_write")
 CNY_AMOUNT_QUANTUM = Decimal("0.000000001")

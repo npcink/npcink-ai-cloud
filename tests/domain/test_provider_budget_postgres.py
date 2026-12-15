@@ -208,3 +208,51 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
             (claim_id, "CNY") for claim_id in results[0]
         }
         assert len(_counter_state(session)) == 2
+
+
+def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
+    disposable_pg: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.core.models import ProviderCallRecord
+    from app.domain.commercial.service import CommercialService
+    from tests.domain.test_native_call_metering import (
+        _deny_fx,
+        assert_single_native_write,
+        finish_bound,
+        reserve_bound,
+        seed_metering_run,
+    )
+    from tests.domain.test_native_provider_budget import seed_native_budget
+
+    seed_metering_run(disposable_pg)
+    _deny_fx(monkeypatch)
+    budget = ProviderBudgetService()
+    commercial = CommercialService(disposable_pg)
+    with get_session(disposable_pg) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, ids, _ = reserve_bound(session, budget)
+        session.commit()
+    barrier = Barrier(3)
+
+    def write(index: int) -> int:
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            # Prime pre-winner ORM state to exercise populate_existing under locks.
+            held = list(session.scalars(select(ProviderBudgetClaim)))
+            assert {row.status for row in held} == {"claimed"}
+            barrier.wait(timeout=10)
+            call = finish_bound(session, commercial, budget, command, ids[::-1] if index else ids)
+            sleep(0.08)
+            assert {row.status for row in held} == {"reconciled"}
+            session.commit()
+            return call.id
+
+    with ThreadPoolExecutor(max_workers=3) as threads:
+        call_ids = set(threads.map(write, range(3)))
+    assert len(call_ids) == 1
+    with get_session(disposable_pg) as session:
+        assert_single_native_write(session, session.get_one(ProviderCallRecord, call_ids.pop()))
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 and {r.actual_cost for r in claims} == {0.00182}
+        counters = _counter_state(session)
+        assert len(counters) == 2 and {row[1] for row in counters.values()} == {0.00182}

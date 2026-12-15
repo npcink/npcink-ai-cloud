@@ -31,7 +31,11 @@ from app.core.models import (
 )
 from app.core.secrets import encrypt_site_api_signing_secret
 from app.core.security import build_secret_hash
-from app.domain.catalog.pricing import CnyTextCostEstimate
+from app.domain.catalog.pricing import (
+    NATIVE_BUDGET_DAY_CLAIM_ID,
+    NATIVE_TEXT_COST,
+    CnyTextCostEstimate,
+)
 from app.domain.commercial.credits import (
     SITE_KNOWLEDGE_INDEX_METERING_CLASS,
     package_credit_net_delta,
@@ -72,8 +76,6 @@ from app.domain.runtime.errors import (
 )
 from app.domain.runtime.models import RUNTIME_INLINE_RUN_LEASE_SECONDS
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_SYNC_ABILITY
-
-_NATIVE_TEXT_COST = "native_text_cost"
 
 
 class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
@@ -762,8 +764,11 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         provider_call: ProviderCallRecord,
         usage_context: dict[str, object] | None = None,
         native_text_cost: CnyTextCostEstimate | None = None,
+        native_budget_claim_id: str | None = None,
     ) -> None:
         """Record all meters for a newly inserted call in its caller's transaction."""
+        if native_budget_claim_id is not None and native_text_cost is None:
+            raise ValueError("a CNY budget correlation requires native call evidence")
         native_amount = native_text_cost.amount_cny if native_text_cost is not None else None
         if native_text_cost is not None and (
             provider_call.cost != 0
@@ -782,7 +787,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             },
         )
         normalized_usage_context = usage_context if isinstance(usage_context, dict) else {}
-        reserved_fields = {"ability_name", "metering_class", _NATIVE_TEXT_COST}
+        reserved_fields = {"ability_name", "metering_class", NATIVE_TEXT_COST}
         if native_text_cost is not None:
             reserved_fields.update({"cost_estimate_mode", "cost_usd", "cost_cny", "accounting_fx"})
         for key, value in normalized_usage_context.items():
@@ -817,10 +822,12 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 self._record_credit_for_usage_meter_event(repository=repository, event=event)
             return inserted
 
-        call_payload = base_payload if native_text_cost is None else {
-            **base_payload,
-            _NATIVE_TEXT_COST: {"estimate_mode": native_text_cost.mode},
-        }
+        call_payload = base_payload
+        if native_text_cost is not None:
+            evidence = {"estimate_mode": native_text_cost.mode}
+            if native_budget_claim_id is not None:
+                evidence[NATIVE_BUDGET_DAY_CLAIM_ID] = native_budget_claim_id
+            call_payload = {**base_payload, NATIVE_TEXT_COST: evidence}
         if not record_metric("provider_calls", 1.0, None, call_payload):
             # Call, meters and credits commit together. Do not retry pricing (or
             # backfill a missing historical CNY snapshot) for an already metered ID.

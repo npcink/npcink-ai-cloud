@@ -21,6 +21,7 @@ from app.core.models import (
     Site,
     UsageMeterEvent,
 )
+from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, NATIVE_TEXT_COST
 from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.models import (
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
@@ -349,6 +350,19 @@ class RuntimeRepository:
         self.session.add(record)
         self.session.flush()
         return record
+
+    def get_native_budget_call(self, run_id: str, day_claim_id: str) -> ProviderCallRecord | None:
+        return self.session.scalars(
+            select(ProviderCallRecord)
+            .join(UsageMeterEvent, UsageMeterEvent.provider_call_id == ProviderCallRecord.id)
+            .where(
+                ProviderCallRecord.run_id == run_id,
+                UsageMeterEvent.run_id == run_id,
+                UsageMeterEvent.meter_key == "provider_calls",
+                UsageMeterEvent.payload_json[NATIVE_TEXT_COST][NATIVE_BUDGET_DAY_CLAIM_ID]
+                .as_string() == day_claim_id,
+            )
+        ).one_or_none()
 
     def list_provider_calls(self, run_id: str) -> list[ProviderCallRecord]:
         statement = (
