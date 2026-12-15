@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 
 from app.adapters.notifications.base import PortalEmailDeliveryError, PortalEmailSender
+from app.adapters.providers.base import CatalogModelSeed, ProviderCatalogSnapshot
 from app.api.main import create_app
 from app.api.routes import internal as internal_routes
 from app.core.config import Settings
@@ -146,7 +147,11 @@ def test_catalog_routes_return_seeded_models(tmp_path: Path) -> None:
     dispose_engine(database_url)
 
 
-def test_catalog_routes_support_recommended_profile_filter(tmp_path: Path) -> None:
+@pytest.mark.parametrize("route", ["models", "platform-models"])
+@pytest.mark.parametrize("profile", ["text.economy", "text.balanced", "text.quality"])
+def test_catalog_routes_support_recommended_profile_filter(
+    tmp_path: Path, route: str, profile: str,
+) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
@@ -161,26 +166,52 @@ def test_catalog_routes_support_recommended_profile_filter(tmp_path: Path) -> No
     )
     client = TestClient(create_app(CloudServices(settings=settings)))
 
+    path = f"/v1/catalog/{route}"
     response = client.get(
-        "/v1/catalog/models",
-        params={"recommended_for": "text.balanced"},
+        path,
+        params={"recommended_for": profile},
         headers=build_auth_headers(
             "GET",
-            "/v1/catalog/models",
+            path,
             site_id="site_catalog",
             trace_id="tracecatalog0020000000000000000",
-            query="recommended_for=text.balanced",
+            query=f"recommended_for={profile}",
         ),
     )
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["data"]["recommended_for"] == "text.balanced"
-    assert payload["data"]["platform_models"]["recommended_for"] == "text.balanced"
+    assert payload["data"]["recommended_for"] == profile
+    assert payload["data"]["platform_models"]["recommended_for"] == profile
     assert payload["data"]["total"] == 1
     assert payload["data"]["items"][0]["model_id"] == "gpt-4.1-mini"
     assert payload["data"]["items"][0]["recommended_rank"] == 1
 
+    dispose_engine(database_url)
+
+
+@pytest.mark.parametrize("route", ["models", "platform-models"])
+def test_catalog_detail_accepts_exact_namespaced_ids(tmp_path: Path, route: str) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    model_id = "qwen/Qwen/Max"
+    CatalogService(database_url).store_provider_snapshot(ProviderCatalogSnapshot(
+        provider_id="qwen", display_name="Fixture", adapter_type="openai",
+        models=[CatalogModelSeed(model_id, "fixture", "text", "available")],
+    ))
+    seed_site_auth(database_url, site_id="site_catalog", scopes=["catalog:read"])
+    client = TestClient(create_app(CloudServices(settings=Settings(
+        _env_file=None, environment="test", database_url=database_url,
+    ))))
+    root = f"/v1/catalog/{route}"
+    assert client.get(f"{root}/", follow_redirects=False).status_code == 307
+    for value, status in [(model_id, 200), ("qwen/qwen/Max", 404), ("Max", 404)]:
+        path = f"{root}/{value}"
+        headers = build_auth_headers("GET", path, site_id="site_catalog")
+        response = client.get(path, headers=headers)
+        assert response.status_code == status, response.text
+        assert response.json()["data"]["model_id"] == value
+    assert client.get(f"{root}/{model_id}").status_code == 401
     dispose_engine(database_url)
 
 

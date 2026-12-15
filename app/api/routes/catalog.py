@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, cast
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 
 from app.adapters.providers.registry import resolve_live_provider_adapters
 from app.api.auth import authorize_public_request
@@ -30,6 +30,7 @@ def _get_catalog_service(request: Request) -> CatalogService:
     )
 
 
+@router.get("/platform-models/revision", name="get_platform_models_revision")
 @router.get("/revision")
 async def get_catalog_revision(request: Request) -> Any:
     auth = await authorize_public_request(
@@ -51,11 +52,7 @@ async def get_catalog_revision(request: Request) -> Any:
     )
 
 
-@router.get("/platform-models/revision")
-async def get_platform_models_revision(request: Request) -> Any:
-    return await get_catalog_revision(request)
-
-
+@router.get("/platform-models", name="list_platform_models")
 @router.get("/models")
 async def list_catalog_models(
     request: Request,
@@ -98,35 +95,12 @@ async def list_catalog_models(
     )
 
 
-@router.get("/platform-models")
-async def list_platform_models(
-    request: Request,
-    provider_id: str | None = None,
-    feature: str | None = None,
-    status: str | None = None,
-    search: str | None = None,
-    fallback_candidate: bool | None = None,
-    recommended_for: str | None = None,
-    deprecated_only: bool = False,
-    limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
-) -> Any:
-    return await list_catalog_models(
-        request=request,
-        provider_id=provider_id,
-        feature=feature,
-        status=status,
-        search=search,
-        fallback_candidate=fallback_candidate,
-        recommended_for=recommended_for,
-        deprecated_only=deprecated_only,
-        limit=limit,
-        offset=offset,
-    )
-
-
-@router.get("/models/{model_id}")
-async def get_catalog_model(request: Request, model_id: str) -> JSONResponse:
+@router.get("/platform-models/{model_id:path}", name="get_platform_model")
+@router.get("/models/{model_id:path}")
+async def get_catalog_model(request: Request, model_id: str) -> Response:
+    # The path converter also matches an empty ID. Preserve the list redirect.
+    if not model_id:
+        return RedirectResponse(request.url.replace(path=request.url.path.rstrip("/")))
     auth = await authorize_public_request(
         request,
         require_idempotency=False,
@@ -158,8 +132,3 @@ async def get_catalog_model(request: Request, model_id: str) -> JSONResponse:
             revision=str(result["revision"]),
         ),
     )
-
-
-@router.get("/platform-models/{model_id}")
-async def get_platform_model(request: Request, model_id: str) -> JSONResponse:
-    return await get_catalog_model(request, model_id)

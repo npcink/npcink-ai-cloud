@@ -705,6 +705,29 @@ def _resolve(
     return client.post("/v1/runtime/resolve", content=body, headers=headers)
 
 
+@pytest.mark.parametrize("legacy", [None, "text.economy", "text.balanced", "text.quality"])
+def test_connector_text_does_not_depend_on_legacy_tier_bindings(
+    tmp_path: Path, legacy: str | None,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    with get_session(database_url) as session:
+        for tier in ("text.economy", "text.balanced", "text.quality"):
+            binding = session.get(RoutingBinding, tier)
+            assert binding is not None
+            session.delete(binding)
+        session.commit()
+    payload = _payload()
+    if legacy is None:
+        payload.pop("profile_id")
+    else:
+        payload["profile_id"] = legacy
+    response = _execute(client, payload)
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    assert len(provider.requests) == 1
+    assert provider.requests[0].profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+
+
 @pytest.mark.asyncio
 async def test_inline_provider_wait_does_not_block_runtime_resolve(
     tmp_path: Path,
