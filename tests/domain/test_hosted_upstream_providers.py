@@ -318,19 +318,18 @@ def test_openrouter_provider_sets_router_headers_and_namespaces_model_ids() -> N
     assert [model.model_id for model in snapshot.models] == ["openrouter/openai/gpt-4.1-mini"]
 
 
-def test_provider_registry_does_not_register_optional_upstreams_from_env_flags() -> None:
+def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Old deployments may still export these without an endpoint or a key.
+    for name in ("LITELLM", "VLLM", "OPENROUTER"):
+        monkeypatch.setenv(f"NPCINK_CLOUD_{name}_PROVIDER_ENABLED", "true")
     settings = Settings(
         _env_file=None,
         environment="development",
-        litellm_provider_enabled=True,
-        litellm_base_url="http://litellm.local",
-        vllm_provider_enabled=True,
-        vllm_base_url="http://vllm.local/v1",
         tei_provider_enabled=True,
         tei_base_url="http://tei.local",
         tei_model_ids="BAAI/bge-m3, jinaai/jina-embeddings-v3",
-        openrouter_provider_enabled=True,
-        openrouter_api_key="or-key",
         siliconflow_provider_enabled=True,
         siliconflow_api_key="sf-key",
     )

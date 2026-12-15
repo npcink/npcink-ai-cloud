@@ -232,12 +232,8 @@ class Settings(BaseSettings):
     audio_generation_artifact_ttl_minutes: int = Field(default=60)
     audio_generation_artifact_max_bytes: int = Field(default=24 * 1024 * 1024)
     audio_generation_artifact_download_timeout_seconds: float = Field(default=20.0)
-    litellm_provider_enabled: bool = Field(default=False)
-    litellm_base_url: str | None = Field(default=None)
     litellm_api_key: str | None = Field(default=None)
     litellm_timeout_seconds: float = Field(default=30.0)
-    vllm_provider_enabled: bool = Field(default=False)
-    vllm_base_url: str | None = Field(default=None)
     vllm_api_key: str | None = Field(default=None)
     vllm_timeout_seconds: float = Field(default=30.0)
     tei_provider_enabled: bool = Field(default=False)
@@ -323,7 +319,6 @@ class Settings(BaseSettings):
     image_source_timeout_seconds: float = Field(default=15.0)
     image_source_cost_per_query: float = Field(default=0.0)
     image_source_admin_env_path: str = Field(default=".env.local")
-    openrouter_provider_enabled: bool = Field(default=False)
     openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1")
     openrouter_api_key: str | None = Field(default=None)
     openrouter_timeout_seconds: float = Field(default=30.0)
@@ -964,18 +959,10 @@ class Settings(BaseSettings):
             raise ValueError("ollama_timeout_seconds must be greater than 0")
         if self.ollama_catalog_limit <= 0:
             raise ValueError("ollama_catalog_limit must be greater than 0")
-        if self.litellm_provider_enabled and not str(self.litellm_base_url or "").strip():
-            raise ValueError("litellm_base_url is required when litellm_provider_enabled is true")
-        if self.vllm_provider_enabled and not str(self.vllm_base_url or "").strip():
-            raise ValueError("vllm_base_url is required when vllm_provider_enabled is true")
         if self.tei_provider_enabled and not str(self.tei_base_url or "").strip():
             raise ValueError("tei_base_url is required when tei_provider_enabled is true")
         if self.tei_provider_enabled and not str(self.tei_model_ids or "").strip():
             raise ValueError("tei_model_ids is required when tei_provider_enabled is true")
-        if self.openrouter_provider_enabled and not str(self.openrouter_api_key or "").strip():
-            raise ValueError(
-                "openrouter_api_key is required when openrouter_provider_enabled is true"
-            )
         return self
 
 

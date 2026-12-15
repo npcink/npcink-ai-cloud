@@ -41,10 +41,7 @@ for _provider_env_name in (
 os.environ["NPCINK_CLOUD_WEB_SEARCH_PROVIDER"] = "disabled"
 os.environ["NPCINK_CLOUD_WEB_SEARCH_JINA_READER_ENABLED"] = "false"
 for _provider_flag_name in (
-    "NPCINK_CLOUD_LITELLM_PROVIDER_ENABLED",
-    "NPCINK_CLOUD_VLLM_PROVIDER_ENABLED",
     "NPCINK_CLOUD_TEI_PROVIDER_ENABLED",
-    "NPCINK_CLOUD_OPENROUTER_PROVIDER_ENABLED",
     "NPCINK_CLOUD_SILICONFLOW_PROVIDER_ENABLED",
 ):
     os.environ[_provider_flag_name] = "false"
