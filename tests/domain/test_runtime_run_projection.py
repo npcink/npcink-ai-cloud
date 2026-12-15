@@ -11,6 +11,7 @@ from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.cloud_batch_runtime.contracts import (
     CLOUD_BATCH_RUNTIME_CLOUD_ABILITY,
 )
+from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.run_projection import RuntimeRunProjector
 
 NOW = datetime(2026, 7, 14, 10, 0, tzinfo=UTC)
@@ -327,6 +328,17 @@ def test_execution_context_timestamp_and_expiry_projection() -> None:
         "data_classification": "internal",
         "storage_mode": "result_only",
     }
+    request = RuntimeRequest(
+        site_id="test", ability_name="example", channel="openapi", execution_kind="text",
+        profile_id="test", input_payload={}, skill_id="skill_alpha", workflow_id="workflow_alpha",
+        contract_version="runtime-test.v1", execution_pattern="step_offload",
+        storage_mode="no_store",
+    )
+    assert projector.build_execution_context_payload(request) == {
+        **context, "storage_mode": "no_store",
+    }
+    recorded = projector.build_execution_context(run)
+    assert projector.build_execution_context_payload(recorded) == context
     assert projector.serialize_timestamp(naive_started_at) == "2026-07-14T08:00:00+00:00"
     assert projector.is_run_result_expired(run) is True
     run.result_purged_at = NOW

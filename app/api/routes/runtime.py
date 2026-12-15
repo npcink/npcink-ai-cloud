@@ -70,13 +70,12 @@ from app.domain.media_governance.contracts import (
     MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
 )
 from app.domain.routing.errors import RoutingError
-from app.domain.runtime.errors import RuntimeErrorBase, RuntimeUnsupportedExecutionPatternError
+from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.runtime.models import (
     BLOCKED_RUNTIME_GOVERNANCE_POLICY_KEYS,
     CLOUD_BATCH_POLL_SECONDS,
     SITE_KNOWLEDGE_POLL_SECONDS,
     RuntimeRequest,
-    normalize_runtime_request_policy,
     polling_queue_backend,
 )
 from app.domain.runtime.service import RuntimeService
@@ -152,9 +151,6 @@ class RuntimePolicyPayload(BaseModel):
             )
 
         return value
-
-    def to_runtime_policy(self) -> dict[str, object]:
-        return normalize_runtime_request_policy(self.model_dump(exclude_none=True))
 
 
 class RuntimePayload(BaseModel):
@@ -325,10 +321,7 @@ def _build_runtime_request(
         channel=payload.channel,
         execution_kind=route.execution_kind,
         execution_tier=payload.execution_tier,
-        execution_pattern=_normalize_runtime_execution_pattern(
-            payload.execution_pattern,
-            ability_name=payload.ability_name,
-        ),
+        execution_pattern=payload.execution_pattern,
         data_classification=route.data_classification,
         storage_mode=payload.storage_mode,
         timeout_seconds=max(0, payload.timeout_seconds),
@@ -339,7 +332,7 @@ def _build_runtime_request(
         task_backend=_resolve_task_backend(payload),
         profile_id=route.profile_id,
         input_payload=payload.input,
-        policy=payload.policy.to_runtime_policy(),
+        policy=payload.policy.model_dump(exclude_none=True),
         idempotency_key=_resolve_idempotency_key(request, payload),
         trace_id=_resolve_trace_id(payload, auth),
     )
@@ -551,22 +544,6 @@ def _resolve_trace_id(
     return auth.trace_id or uuid4().hex
 
 
-def _normalize_runtime_execution_pattern(value: str, *, ability_name: str = "") -> str:
-    if value == "whole_run_offload":
-        return "whole_run_offload"
-    if value == "step_offload" and ability_name in IMAGE_SOURCE_ABILITIES:
-        return "step_offload"
-    if value not in ("inline", "whole_run_offload"):
-        raise RuntimeUnsupportedExecutionPatternError(value)
-    return "inline"
-
-
-def _public_runtime_execution_pattern(value: str) -> str:
-    if value == "whole_run_offload":
-        return "whole_run_offload"
-    return "inline"
-
-
 def _runtime_error_response(
     *,
     status_code: int,
@@ -614,17 +591,9 @@ async def resolve_runtime(
     try:
         runtime_request = _build_runtime_request(request, payload, auth)
         resolved = await run_in_threadpool(service.resolve, runtime_request)
-    except RoutingError as error:
+    except (RoutingError, RuntimeErrorBase) as error:
         return _runtime_error_response(
-            status_code=400,
-            error_code=error.error_code,
-            message=error.message,
-            trace_id=(runtime_request.trace_id if runtime_request else auth.trace_id) or "",
-            data={"profile_id": payload.profile_id},
-        )
-    except RuntimeErrorBase as error:
-        return _runtime_error_response(
-            status_code=error.status_code,
+            status_code=400 if isinstance(error, RoutingError) else error.status_code,
             error_code=error.error_code,
             message=error.message,
             trace_id=(runtime_request.trace_id if runtime_request else auth.trace_id) or "",
@@ -637,18 +606,9 @@ async def resolve_runtime(
             message="runtime resolved",
             data={
                 **resolved,
-                "execution_context": {
-                    "skill_id": runtime_request.skill_id,
-                    "workflow_id": runtime_request.workflow_id,
-                    "contract_version": runtime_request.contract_version,
-                    "ability_family": runtime_request.ability_family,
-                    "execution_tier": runtime_request.execution_tier,
-                    "execution_pattern": _public_runtime_execution_pattern(
-                        runtime_request.execution_pattern
-                    ),
-                    "data_classification": runtime_request.data_classification,
-                    "storage_mode": runtime_request.storage_mode,
-                },
+                "execution_context": service.run_projector.build_execution_context_payload(
+                    runtime_request,
+                ),
             },
             trace_id=runtime_request.trace_id or "",
             revision=str(resolved["revision"]),
@@ -689,17 +649,9 @@ async def execute_runtime(
             limiter = CapacityLimiter(RUNTIME_EXECUTE_MAX_IN_FLIGHT)
             request.app.state.runtime_execute_limiter = limiter
         result = await to_thread.run_sync(service.execute, runtime_request, limiter=limiter)
-    except RoutingError as error:
+    except (RoutingError, RuntimeErrorBase) as error:
         return _runtime_error_response(
-            status_code=400,
-            error_code=error.error_code,
-            message=error.message,
-            trace_id=(runtime_request.trace_id if runtime_request else auth.trace_id) or "",
-            data={"profile_id": payload.profile_id},
-        )
-    except RuntimeErrorBase as error:
-        return _runtime_error_response(
-            status_code=error.status_code,
+            status_code=400 if isinstance(error, RoutingError) else error.status_code,
             error_code=error.error_code,
             message=error.message,
             trace_id=(runtime_request.trace_id if runtime_request else auth.trace_id) or "",
@@ -752,18 +704,9 @@ async def execute_runtime(
                 "retryable": result.retryable,
                 "retry_exhausted": result.retry_exhausted,
                 "provider_call_count": result.provider_call_count,
-                "execution_context": {
-                    "skill_id": result.execution_context.skill_id,
-                    "workflow_id": result.execution_context.workflow_id,
-                    "contract_version": result.execution_context.contract_version,
-                    "ability_family": result.execution_context.ability_family,
-                    "execution_tier": result.execution_context.execution_tier,
-                    "execution_pattern": _public_runtime_execution_pattern(
-                        result.execution_context.execution_pattern
-                    ),
-                    "data_classification": result.execution_context.data_classification,
-                    "storage_mode": result.execution_context.storage_mode,
-                },
+                "execution_context": service.run_projector.build_execution_context_payload(
+                    result.execution_context,
+                ),
                 "task_backend": result.task_backend,
                 "run_lifecycle": result.run_lifecycle,
                 "run_state": result.run_state,

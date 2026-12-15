@@ -17,6 +17,7 @@ from app.domain.runtime.models import (
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
     RuntimeExecutionContext,
     RuntimeFailureDetails,
+    RuntimeRequest,
 )
 
 
@@ -54,8 +55,12 @@ class RuntimeRunProjector:
             return "whole_run_offload"
         return "inline"
 
-    def build_execution_context(self, run: RunRecord) -> RuntimeExecutionContext:
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+    def build_execution_context(self, run: RunRecord | RuntimeRequest) -> RuntimeExecutionContext:
+        if isinstance(run, RuntimeRequest):
+            storage_mode = run.storage_mode
+        else:
+            policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+            storage_mode = str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY)
         return RuntimeExecutionContext(
             skill_id=run.skill_id or "",
             workflow_id=run.workflow_id or "",
@@ -64,11 +69,16 @@ class RuntimeRunProjector:
             execution_tier=run.execution_tier,
             execution_pattern=self.public_execution_pattern(run.execution_pattern),
             data_classification=run.data_classification,
-            storage_mode=str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY),
+            storage_mode=storage_mode,
         )
 
-    def build_execution_context_payload(self, run: RunRecord) -> dict[str, str]:
-        context = self.build_execution_context(run)
+    def build_execution_context_payload(
+        self, run: RunRecord | RuntimeRequest | RuntimeExecutionContext,
+    ) -> dict[str, str]:
+        """Resolve uses the request; execute and replay report the recorded context."""
+        context = (
+            run if isinstance(run, RuntimeExecutionContext) else self.build_execution_context(run)
+        )
         return {
             "skill_id": context.skill_id,
             "workflow_id": context.workflow_id,

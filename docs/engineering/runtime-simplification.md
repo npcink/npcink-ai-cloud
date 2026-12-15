@@ -4,6 +4,12 @@
 每次改变规则归属时，在同一提交记录原因、替代入口、不可合并的差异与验证方法。
 需要撤销时按提交反向回退并重跑对应测试；本页不代表部署、生产或人工验收。
 
+## 后续 AI 先查这里
+
+- 跨仓请求顺序查[请求链路地图](../wordpress-ai-request-path-map-v1.md)，供应商、价格、型号身份与旧档位查[供应商简化决策](provider-simplification.md)。历史步骤是决策依据，不代表生产状态。
+- 改 HTTP 输入看 [RuntimePayload 与 _build_runtime_request](../../app/api/routes/runtime.py)，改公开控制字段看 [RuntimeRequest](../../app/domain/runtime/models.py)（第 2、3、10 节）。改执行上下文回显只看 [RuntimeRunProjector](../../app/domain/runtime/run_projection.py)。
+- 改托管主备、超时与重试看第 8–9 节；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
+
 ## 1. 执行契约的六个公共字段
 
 普通模型和八个专项路径各自拼装相同的能力名、契约版本、存储模式、超时、重试、保留时间，
@@ -98,6 +104,13 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 602 项通过（执行 API 含两个回调 worker、请求映射和边界、Connector API、托管操作、
 事务、契约、暂停及执行器），含 12,001 毫秒投影为 13 秒的测试；4,800 组原始对照仍一致。
 
+## 10. HTTP 请求不重复解析，公开上下文只有一份（2026-12-15）
+
+- `execution_pattern` 已由 `RuntimePayload` 的枚举和跨字段校验决定。删掉第二个逐值判断及仅供该判断使用的异常、无调用的公开模式常量。非法模式和非图片来源的 `step_offload` 仍在 HTTP 校验阶段拒绝（422）；仅两种图片来源允许该内部模式，公开仍显示 `inline`。不支持绕过验证构造 HTTP 对象。
+- `policy` 原来在 API、请求对象、默认策略合并处重复过滤。移除 API 的 `to_runtime_policy`，直接排除空值。`RuntimeRequest` 明确只接受 `allow_fallback`，保留显式 false 与未传的区别；任务后端只构造允许的四个字段，不再对构造结果重复过滤。删除两份重复字段集合。保留 HTTP 未知字段和治理字段拒绝、内部可变对象在合并和契约边界的防御性过滤。勿将客户端字典整包覆盖路由策略。
+- `resolve`、`execute` 原来各自拼八个字段，现在与结果查询和回调共用 `build_execution_context_payload`。预解析取请求值，执行和重放取记录（包括存储方式）；不要把当前请求值用来覆盖历史。合并同一接口内相同的异常映射，路由错误仍为 400，业务错误保留原状态码。认证范围、幂等要求和线程限流保持独立。
+- [请求映射对照](../../tests/api/test_runtime_request_mapping.py)改前改后 11 项通过；[上下文对照](../../tests/domain/test_runtime_run_projection.py)覆盖内部执行模式、存储差异和白名单输出。含执行、队列、事务与契约共六文件 196 项通过，Ruff 与 4 个应用文件 mypy 通过。回退本节一起恢复 API 与投影接口；只有对外契约确需分化时才拆字段，不恢复形同空转的解析器。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。
@@ -109,7 +122,7 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 | Admin 运行观测与 CLI | [CLI](../../cli/README.md) 已有运行趋势、错误和 Agent 反馈聚合，不在 Web 重建。`/admin/editor-assist-quality` 不在 [CLI 只读白名单](../../app/api/admin_cli_auth.py)，有独立的待定会话和采纳分母；保留 Web。只有同范围、样本、精确 ID 的证据等价才另议删除，遵循[原台账](../admin-information-hierarchy-implementation-ledger.md)。 |
 | 历史幂等兼容 | 保留 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的旧指纹匹配。它可在当前候选失效后识别旧请求并升级记录，删掉会破坏重放。先证明保留窗口内无旧记录，核对[兼容约定](../compatibility-matrix.md)并重跑 `test_legacy_identity_can_replay_and_upgrade_without_current_candidates`。 |
 
-## 本地复验入口
+## 第 1–9 节本地复验入口
 
 应用改动截至 `f12c10d1`，`pnpm run check:changed` 通过（含发布策略检查、Ruff、六个应用文件的
 mypy 和 419 项测试）。另查网页搜索、图片来源、批量媒体、站点分析、文章审阅、内容格式、

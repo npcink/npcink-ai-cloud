@@ -73,6 +73,9 @@ Cloud must **not** become a second WordPress control plane, ability/workflow
 registry, approval/preflight/audit truth, prompt/router/preset owner, or
 WordPress write owner. See [cloud-content-generation-boundary-v1.md](docs/cloud-content-generation-boundary-v1.md).
 
+Before changing the runtime request or execution path, read and update the
+[runtime simplification decisions](docs/engineering/runtime-simplification.md).
+
 Before changing provider connections, pricing or model selection, read the
 [provider simplification decisions](docs/engineering/provider-simplification.md).
 Record removals and changed behavior there with rationale, replacement and verification.

@@ -81,3 +81,34 @@ def test_queue_defaults_do_not_replace_explicit_backend_or_apply_to_inline() -> 
         ability_name=name, execution_pattern="whole_run_offload", task_backend=backend,
     )
     assert request.task_backend == backend
+
+
+@pytest.mark.parametrize("value", [None, False, True])
+def test_policy_preserves_omitted_vs_disabled_fallback(value: bool | None) -> None:
+    request = _mapped(ability_name="example", policy={"allow_fallback": value})
+    assert request.policy == ({} if value is None else {"allow_fallback": value})
+    assert _mapped(ability_name="example").policy == {}
+
+
+def test_untrusted_controls_are_not_copied_to_the_runtime_request() -> None:
+    request = RuntimeRequest(
+        site_id="test", ability_name="example", channel="openapi", execution_kind="text",
+        profile_id="test", input_payload={},
+        policy={"preferred_instance_id": "other", "allow_fallback": False, "max_retries": 9},
+        task_backend={"enabled": True, "polling_interval_sec": -1, "unknown": "drop"},
+    )
+    assert request.policy == {"allow_fallback": False}
+    assert request.task_backend == {"enabled": True, "polling_interval_sec": 0}
+    with pytest.raises(ValueError, match="local governance"):
+        _mapped(ability_name="example", policy={"final_write_target": "post"})
+    with pytest.raises(ValueError, match="Extra inputs"):
+        _mapped(ability_name="example", policy={"preferred_instance_id": "other"})
+
+
+def test_only_image_source_accepts_step_offload() -> None:
+    for ability in ("npcink-cloud/search-image-source", "npcink-toolbox/search-image-source"):
+        request = _mapped(ability_name=ability, execution_pattern="step_offload")
+        assert request.execution_pattern == "step_offload"
+    for pattern in ("step_offload", "other"):
+        with pytest.raises(ValueError, match="execution_pattern"):
+            _mapped(ability_name="example", execution_pattern=pattern)
