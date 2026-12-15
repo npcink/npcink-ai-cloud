@@ -56,6 +56,10 @@ from app.domain.image_generation.provider_fetch import (
     fetch_provider_image_url,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
+from app.domain.provider_connections.cost_evidence import (
+    has_connection_cost_evidence,
+    native_quote_overrides,
+)
 from app.domain.provider_connections.model_allowlist import (
     PROJECTED_ID_LIMIT,
     connection_model_ids,
@@ -492,7 +496,7 @@ class ProviderConnectionAdminService:
                     "provider connection changed after deletion preflight",
                     status_code=409,
                 )
-            if _has_connection_cost_evidence(row):
+            if has_connection_cost_evidence(row.config_json, row.metadata_json):
                 raise ProviderConnectionAdminError(
                     "provider_connection.cost_evidence_protected",
                     "a connection with saved budget or pricing evidence cannot be deleted here",
@@ -1035,7 +1039,7 @@ class ProviderConnectionAdminService:
             return False
 
     def preview_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
-        if _native_quote_overrides(_dict(payload.get("config"))):
+        if native_quote_overrides(_dict(payload.get("config"))):
             raise _unsupported_price_unit()
         normalized = self._normalize_payload(payload, connection_id=None)
         saved_ciphertext = ""
@@ -2213,21 +2217,6 @@ def _normalize_image_delivery_config(config: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
-def _native_quote_overrides(container: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    return {
-        model_id: override
-        for model_id, override in _dict(container.get("model_metadata_overrides")).items()
-        if isinstance(override, dict) and TEXT_PRICE_CNY in override
-    }
-
-
-def _has_connection_cost_evidence(row: ProviderConnection) -> bool:
-    return any(
-        CONNECTION_SPEND_BUDGET in container or _native_quote_overrides(container)
-        for container in (_dict(row.config_json), _dict(row.metadata_json))
-    )
-
-
 def _unsupported_price_unit() -> ProviderConnectionAdminError:
     return ProviderConnectionAdminError(
         "provider_connection.price_unit_not_supported",
@@ -2244,7 +2233,7 @@ def _preserve_connection_cost_fields(
         "config": _dict(row.config_json) if row is not None else {},
         "metadata": _dict(row.metadata_json) if row is not None else {},
     }
-    saved_quotes = {key: _native_quote_overrides(value) for key, value in originals.items()}
+    saved_quotes = {key: native_quote_overrides(value) for key, value in originals.items()}
     quoted_models = saved_quotes["config"].keys() | saved_quotes["metadata"].keys()
     override_key = "model_metadata_overrides"
     for key, original in originals.items():
@@ -2263,7 +2252,7 @@ def _preserve_connection_cost_fields(
             protected_budget = True
             target[CONNECTION_SPEND_BUDGET] = original[CONNECTION_SPEND_BUDGET]
 
-        for model, quote in _native_quote_overrides(incoming).items():
+        for model, quote in native_quote_overrides(incoming).items():
             if (
                 model not in saved_quotes[key]
                 or quote[TEXT_PRICE_CNY] != saved_quotes[key][model][TEXT_PRICE_CNY]
@@ -2341,7 +2330,7 @@ def _reject_duplicate_model_provider(session: Session, normalized: dict[str, Any
             continue
         if connection_runtime_provider_id(row.connection_id, config) != provider_id:
             continue
-        if not row.enabled and _has_connection_cost_evidence(row):
+        if not row.enabled and has_connection_cost_evidence(row.config_json, row.metadata_json):
             raise _cost_identity_conflict()
         if row.enabled:
             raise ProviderConnectionAdminError(

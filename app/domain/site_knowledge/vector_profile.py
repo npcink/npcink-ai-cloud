@@ -22,6 +22,7 @@ from app.core.models import (
     SiteKnowledgeSearchMetric,
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
+from app.domain.provider_connections.cost_evidence import has_connection_cost_evidence
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
@@ -56,6 +57,15 @@ class SiteKnowledgeVectorProfileAdminError(ValueError):
         self.error_code = error_code
         self.message = message
         self.status_code = status_code
+
+
+def _reject_cost_evidence(row: ProviderConnection | None) -> None:
+    if row is not None and has_connection_cost_evidence(row.config_json, row.metadata_json):
+        raise SiteKnowledgeVectorProfileAdminError(
+            "site_knowledge_vector_profile.cost_evidence_protected",
+            "a fixed vector slot with saved budget or pricing evidence cannot be replaced here",
+            status_code=409,
+        )
 
 
 @dataclass(slots=True)
@@ -168,6 +178,7 @@ class SiteKnowledgeVectorProfileAdminService:
 
     def save_and_verify(self, credential: str | None) -> dict[str, Any]:
         current = self._load_connection()
+        _reject_cost_evidence(current)
         resolved_credential = str(credential or "").strip()
         if not resolved_credential and current is not None:
             resolved_credential = self._decrypt_credential(current)
@@ -195,7 +206,10 @@ class SiteKnowledgeVectorProfileAdminService:
             "site_knowledge_probe_metric": SITE_KNOWLEDGE_VECTOR_METRIC,
         }
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
+            row = session.get(
+                ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID, with_for_update=True,
+            )
+            _reject_cost_evidence(row)
             if row is None:
                 row = ProviderConnection(
                     connection_id=SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
@@ -258,6 +272,7 @@ class SiteKnowledgeVectorProfileAdminService:
         token: str | None,
     ) -> dict[str, Any]:
         current = self._load_vector_store_connection()
+        _reject_cost_evidence(current)
         resolved_endpoint = _normalized_zilliz_endpoint(
             endpoint or (current.base_url if current is not None else "")
         )
@@ -296,7 +311,10 @@ class SiteKnowledgeVectorProfileAdminService:
             "site_knowledge_index_lifecycle": lifecycle,
         }
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID)
+            row = session.get(
+                ProviderConnection, SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID, with_for_update=True,
+            )
+            _reject_cost_evidence(row)
             if row is None:
                 row = ProviderConnection(
                     connection_id=SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID,
