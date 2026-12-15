@@ -72,7 +72,7 @@ from app.domain.media_derivatives.errors import (
 from app.domain.media_derivatives.metrics import record_media_derivative_job_metric
 from app.domain.media_derivatives.processor import process_media_derivative
 from app.domain.media_governance.service import build_media_governance_canary_result
-from app.domain.runtime.models import RuntimeExecutionResponse
+from app.domain.runtime.models import RuntimeExecutionResponse, runtime_int
 from app.domain.runtime.run_lifecycle import RuntimeRunCreationCommand
 
 
@@ -728,9 +728,9 @@ class RuntimeArtifactCoordinationService:
             "source_media_type": str(transform_params.get("source_media_type") or "image"),
             "batch_context": {
                 "batch_id": str(batch_context.get("batch_id") or ""),
-                "item_index": self._coerce_int(batch_context.get("item_index"), default=1),
-                "item_count": self._coerce_int(batch_context.get("item_count"), default=1),
-                "chunk_size": self._coerce_int(
+                "item_index": runtime_int(batch_context.get("item_index"), default=1),
+                "item_count": runtime_int(batch_context.get("item_count"), default=1),
+                "chunk_size": runtime_int(
                     batch_context.get("chunk_size"),
                     default=int(self.config.media_derivative_batch_default_chunk_size),
                 ),
@@ -743,8 +743,8 @@ class RuntimeArtifactCoordinationService:
                 "candidate_id": str(governance.get("candidate_id") or ""),
                 "snapshot_id": str(governance.get("snapshot_id") or ""),
                 "evidence_revision": str(governance.get("evidence_revision") or ""),
-                "minimum_savings_basis_points": self._coerce_int(
-                    governance.get("minimum_savings_basis_points"), default=0
+                "minimum_savings_basis_points": runtime_int(
+                    governance.get("minimum_savings_basis_points")
                 ),
                 "preview_only": True,
                 "retain_originals": True,
@@ -763,21 +763,6 @@ class RuntimeArtifactCoordinationService:
     @staticmethod
     def _dict_or_empty(value: object) -> dict[str, Any]:
         return value if isinstance(value, dict) else {}
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
 
     @staticmethod
     def _normalize_sha256(value: object | None) -> str:

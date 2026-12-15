@@ -19,6 +19,7 @@ from app.adapters.providers.compatibility import estimate_text_tokens
 from app.core.config import Settings
 from app.domain.media_artifacts.input_loading import LoadedArtifactInput
 from app.domain.runtime.errors import RuntimeExecutionContractError
+from app.domain.runtime.models import model_max_retries, model_timeout_ms, runtime_int
 from app.domain.runtime.provider_execution import ProviderOutputDecision
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_CONTRACTS,
@@ -185,7 +186,7 @@ class WordPressOperationRuntime:
             fragments.append(str(request["system_instruction"]).strip())
         if prompt:
             fragments.append(f"Scene input:\n{prompt}")
-        tokens = self._coerce_int(request.get("max_tokens"), default=0)
+        tokens = runtime_int(request.get("max_tokens"))
         if tokens <= 0:
             tokens = {"classification": 220, "transformation": 512, "analysis": 220}.get(
                 family, 160
@@ -611,9 +612,9 @@ class WordPressOperationRuntime:
 
         policy = dict(merged_policy)
         spec = resolve_wordpress_ai_connector_profile_spec(profile_id)
-        timeout_ms = max(1, self._coerce_int(default_policy.get("timeout_ms"), default=30_000))
+        timeout_ms = model_timeout_ms(default_policy)
         timeout_seconds = max(1, int((timeout_ms + 999) / 1000))
-        max_retries = max(0, self._coerce_int(default_policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(default_policy)
         task_group = str(default_policy.get("task_group") or (spec.group_id if spec else ""))
         routing_intent = str(
             default_policy.get("routing_intent") or (spec.routing_intent if spec else "")
@@ -820,22 +821,6 @@ class WordPressOperationRuntime:
         if punctuation_index >= 80:
             return candidate[: punctuation_index + 1].strip()
         return candidate[: max(0, limit - 3)].rstrip("，,；;：:、 ") + "..."
-
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
 
 
     @staticmethod

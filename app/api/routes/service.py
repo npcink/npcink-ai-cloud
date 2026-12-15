@@ -57,7 +57,11 @@ from app.domain.audio_generation.workbench import (
 from app.domain.catalog.service import CatalogService
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
-from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID, TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import (
+    DEFAULT_MODEL_TIMEOUT_MS,
+    FREE_GPT55_MODEL_ID,
+    TEXT_AI_PROFILE_ID,
+)
 from app.domain.image_sources.metrics import ImageSourceMetricsService
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.model_capabilities.contracts import (
@@ -99,6 +103,7 @@ from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.models import (
     RUNTIME_BACKLOG_SCOPE_KIND_PATTERN,
     RUNTIME_DIAGNOSTIC_ISSUE_KIND_PATTERN,
+    runtime_int,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.run_projection import RuntimeRunProjector
@@ -202,7 +207,7 @@ def _build_admin_overview_operator_projection(
     else:
         resolved_readiness_status = "unknown"
 
-    checks_failed = max(0, _coerce_int(readiness.get("checks_failed"), default=0))
+    checks_failed = max(0, runtime_int(readiness.get("checks_failed")))
     raw_failure_scopes = readiness.get("failure_scopes")
     failure_scopes = (
         [str(scope) for scope in raw_failure_scopes]
@@ -210,17 +215,17 @@ def _build_admin_overview_operator_projection(
         else []
     )
     readiness_href = str(readiness.get("href") or "/admin/troubleshooting")
-    callback_failed = max(0, _coerce_int(callback.get("failed"), default=0))
-    callback_pending = max(0, _coerce_int(callback.get("pending"), default=0))
-    guard_events = max(0, _coerce_int(guard.get("recent_events"), default=0))
-    expiring_in_7_days = max(0, _coerce_int(expiring.get("within_7_days"), default=0))
-    sites_active = max(0, _coerce_int(counts.get("sites_active"), default=0))
+    callback_failed = max(0, runtime_int(callback.get("failed")))
+    callback_pending = max(0, runtime_int(callback.get("pending")))
+    guard_events = max(0, runtime_int(guard.get("recent_events")))
+    expiring_in_7_days = max(0, runtime_int(expiring.get("within_7_days")))
+    sites_active = max(0, runtime_int(counts.get("sites_active")))
     telemetry_status = str(telemetry_summary.get("status") or "inactive").strip().lower()
     telemetry_alerts = _dict_list(telemetry_summary.get("alerts"))
     first_telemetry_alert = telemetry_alerts[0] if telemetry_alerts else {}
     telemetry_alert_count = max(
         0,
-        _coerce_int(telemetry_summary.get("alert_count"), default=len(telemetry_alerts)),
+        runtime_int(telemetry_summary.get("alert_count"), default=len(telemetry_alerts)),
     )
     provider_budget_status = str(provider_budget.get("status") or "disabled").strip().lower()
     provider_budget_items = _dict_list(provider_budget.get("items"))
@@ -448,21 +453,6 @@ def _build_admin_overview_operator_projection(
         "follow_up_focus": "runtime" if has_runtime_watch_item else "commercial",
         "watch_items": ordered_watch_items,
     }
-
-
-def _coerce_int(value: object, *, default: int) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default
 
 
 class AccountPayload(BaseModel):
@@ -885,7 +875,7 @@ class HostedRuntimeProfilePayload(BaseModel):
 
     profile_id: str = Field(max_length=64)
     candidate_instance_ids: list[str] = Field(default_factory=list)
-    timeout_ms: int = Field(default=30000, ge=1000, le=120000)
+    timeout_ms: int = Field(default=DEFAULT_MODEL_TIMEOUT_MS, ge=1000, le=120000)
     allow_fallback: bool = True
     max_retries: int = Field(default=0, ge=0, le=1)
     note: str = Field(default="", max_length=512)
@@ -1842,7 +1832,7 @@ def _build_runtime_explanations(
     guard = _dict_value(diagnostics.get("guard"))
     items: list[dict[str, str]] = []
 
-    if _coerce_int(callback.get("failed"), default=0) > 0 or callback.get("pressure_state") in {
+    if runtime_int(callback.get("failed")) > 0 or callback.get("pressure_state") in {
         "attention",
         "critical",
     }:
@@ -1858,7 +1848,7 @@ def _build_runtime_explanations(
                 "next_step_ref": str(site_id or ""),
             }
         )
-    if _coerce_int(queue.get("queued_runs"), default=0) > 0 or queue.get("pressure_state") in {
+    if runtime_int(queue.get("queued_runs")) > 0 or queue.get("pressure_state") in {
         "attention",
         "critical",
     }:
@@ -1874,7 +1864,7 @@ def _build_runtime_explanations(
                 "next_step_ref": str(site_id or ""),
             }
         )
-    if _coerce_int(guard.get("recent_events"), default=0) > 0:
+    if runtime_int(guard.get("recent_events")) > 0:
         items.append(
             {
                 "state": "policy_gated",

@@ -11,6 +11,7 @@
 - [RuntimeService](../../app/domain/runtime/service.py) 中，策略覆盖看 `_apply_commercial_policy_overrides`（第 11 节）；入口与模型校验看 `_validate_runtime_ingress`、`_prepare_model_request`（第 12 节）；队列分派看 `_execute_existing_run`，制品处理看 [artifact_coordination.py](../../app/domain/runtime/artifact_coordination.py)（第 13 节）。
 - 改候选顺序、托管主备、超时与重试看第 14–15 节（第 8–9 节为原决策）；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
 - 失败归属看 `execute_candidate_chain` 的 `fail_candidate`（第 16 节）；查重复执行看 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的指纹与重放（第 17 节）。
+- 托管画像来源、超时与重试的缺省值看第 18–19 节；不要把模型执行预算当作连接或健康检查超时。
 
 ## 1. 执行契约的六个公共字段
 
@@ -163,6 +164,12 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 ## 18. 托管画像从哪里来（2026-12-15）
 
 `WordPressOperationRuntime.apply_managed_policy` 只核验已标记的托管策略。目录、Admin 和执行共用同一份平台契约，仍拒绝缺字段或版本漂移，不把普通画像当作托管画像。人工保存的优先级、M4 脚本边界与验证见[供应商第 22 节](provider-simplification.md)。
+
+## 19. 读取模型预算和运行数字（2026-12-15）
+
+- 九处同体转换（含 Connector、诊断和后台读出）收回 [runtime_int](../../app/domain/runtime/models.py)。布尔转 0/1，浮点截断，字符串按整数读，无法识别时取调用方缺省值。不替换请求校验、金额或其他不同的解析器。每份原实现用 15 种输入 × 5 个缺省值对照，共 675 组一致。
+- `model_timeout_ms` 最低 1 ms，`model_max_retries` 最低 0；只负责读取，不决定是否允许重试。普通执行缺省见 `DEFAULT_MODEL_TIMEOUT_MS`。图片翻译与规划在 `_resolve_image_prompt_planner_candidate` 共用缺省 12 秒，仅在缺失或不可解析时采用，不截断已配预算。Connector 留存精确毫秒，派生秒数向上取整。固定主备仍按第 15 节限制。
+- 不改公开请求中零值的继承语义、工作租约、孤儿宽限、回调和探测超时。各层优先级见[供应商第 23 节](provider-simplification.md)。本地执行/诊断/队列等 15 文件 368 项通过，补充后台读出与预算边界后三文件 68 项通过（有重复），Ruff、12 个应用文件 mypy 通过。回退同步还原规划返回值与两处调用；除非需要不同解析语义，不再复制转换方法。
 
 ## 第三阶段：产品取舍清单，不是删除授权
 

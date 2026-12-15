@@ -10,7 +10,7 @@ import pytest
 from app.domain.routing.models import RoutingResolution
 from app.domain.runtime.contract_validation import RuntimeContractValidator
 from app.domain.runtime.errors import RuntimeExecutionContractError
-from app.domain.runtime.models import RuntimeRequest
+from app.domain.runtime.models import RuntimeRequest, model_max_retries, model_timeout_ms
 
 
 class RecordingCallbackDelivery:
@@ -714,3 +714,19 @@ def test_zero_timeout_inherits_but_explicit_zero_retries_disables_retries(
     )
     assert policy["timeout_ms"] == 12001 and policy["max_retries"] == retries
     assert defaults == {"timeout_ms": 12001, "max_retries": 2}
+
+
+@pytest.mark.parametrize(
+    ("raw", "timeout", "retries", "planner_timeout"),
+    [
+        (None, 30_000, 0, 12_000), ("bad", 30_000, 0, 12_000), (" 12 ", 12, 12, 12),
+        (0, 1, 0, 1), (-3, 1, 0, 1), (2.9, 2, 2, 2), (30_000, 30_000, 30_000, 30_000),
+    ],
+)
+def test_model_policy_reads_use_the_same_legacy_numbers_and_distinct_floors(
+    raw: object, timeout: int, retries: int, planner_timeout: int,
+) -> None:
+    policy = {"timeout_ms": raw, "max_retries": raw}
+    assert model_timeout_ms(policy) == timeout
+    assert model_max_retries(policy) == retries
+    assert model_timeout_ms(policy, default=12_000) == planner_timeout

@@ -170,9 +170,12 @@ from app.domain.runtime.models import (
     SITE_KNOWLEDGE_POLL_SECONDS,
     RuntimeExecutionResponse,
     RuntimeRequest,
+    model_max_retries,
+    model_timeout_ms,
     normalize_runtime_request_policy,
     normalize_runtime_task_backend,
     polling_queue_backend,
+    runtime_int,
 )
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.provider_execution import (
@@ -1178,9 +1181,9 @@ class RuntimeService:
             execution_pattern=str(retry_run_context["execution_pattern"]),
             data_classification=str(retry_run_context["data_classification"]),
             storage_mode=str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY),
-            timeout_seconds=self._coerce_int(policy.get("timeout_seconds"), default=0),
-            retry_max=self._coerce_int(policy.get("retry_max"), default=0),
-            retention_ttl=self._coerce_int(policy.get("retention_ttl"), default=0),
+            timeout_seconds=runtime_int(policy.get("timeout_seconds")),
+            retry_max=runtime_int(policy.get("retry_max")),
+            retention_ttl=runtime_int(policy.get("retention_ttl")),
             task_backend=self._dict_or_empty(policy.get("task_backend")),
             profile_id=str(retry_run_context["profile_id"]),
             input_payload=retry_input,
@@ -1918,18 +1921,18 @@ class RuntimeService:
         run: RunRecord,
     ) -> None:
         cast(set[str], group["run_ids"]).add(run.run_id)
-        group["runs_total"] = self._coerce_int(group.get("runs_total"), default=0) + 1
+        group["runs_total"] = runtime_int(group.get("runs_total")) + 1
         status = str(run.status or "unknown")
         if status == "succeeded":
-            group["succeeded"] = self._coerce_int(group.get("succeeded"), default=0) + 1
+            group["succeeded"] = runtime_int(group.get("succeeded")) + 1
         elif status == "failed":
-            group["failed"] = self._coerce_int(group.get("failed"), default=0) + 1
+            group["failed"] = runtime_int(group.get("failed")) + 1
         elif status == "queued":
-            group["queued"] = self._coerce_int(group.get("queued"), default=0) + 1
+            group["queued"] = runtime_int(group.get("queued")) + 1
         elif status == "running":
-            group["running"] = self._coerce_int(group.get("running"), default=0) + 1
+            group["running"] = runtime_int(group.get("running")) + 1
         elif status == "canceled":
-            group["canceled"] = self._coerce_int(group.get("canceled"), default=0) + 1
+            group["canceled"] = runtime_int(group.get("canceled")) + 1
 
         self._add_nonempty(cast(set[str], group["profile_ids"]), run.profile_id)
         self._add_nonempty(cast(set[str], group["execution_kinds"]), run.execution_kind)
@@ -1945,18 +1948,14 @@ class RuntimeService:
     ) -> None:
         cast(set[str], group["run_ids"]).add(call.run_id)
         cast(set[str], group["provider_call_run_ids"]).add(call.run_id)
-        group["provider_calls"] = self._coerce_int(group.get("provider_calls"), default=0) + 1
+        group["provider_calls"] = runtime_int(group.get("provider_calls")) + 1
         if call.error_code:
-            group["provider_errors"] = self._coerce_int(group.get("provider_errors"), default=0) + 1
-        group["latency_ms_total"] = self._coerce_int(
-            group.get("latency_ms_total"), default=0
-        ) + self._coerce_int(call.latency_ms, default=0)
-        group["tokens_in"] = self._coerce_int(group.get("tokens_in"), default=0) + self._coerce_int(
-            call.tokens_in, default=0
+            group["provider_errors"] = runtime_int(group.get("provider_errors")) + 1
+        group["latency_ms_total"] = (
+            runtime_int(group.get("latency_ms_total")) + runtime_int(call.latency_ms)
         )
-        group["tokens_out"] = self._coerce_int(
-            group.get("tokens_out"), default=0
-        ) + self._coerce_int(call.tokens_out, default=0)
+        group["tokens_in"] = runtime_int(group.get("tokens_in")) + runtime_int(call.tokens_in)
+        group["tokens_out"] = runtime_int(group.get("tokens_out")) + runtime_int(call.tokens_out)
         cost = self._coerce_float(group.get("cost")) or 0.0
         group["cost"] = round(cost + float(call.cost or 0.0), 8)
         self._add_nonempty(cast(set[str], group["provider_ids"]), call.provider_id)
@@ -1971,7 +1970,7 @@ class RuntimeService:
         run_id = str(event.run_id or "").strip()
         if run_id:
             cast(set[str], group["meter_run_ids"]).add(run_id)
-        group["meter_events"] = self._coerce_int(group.get("meter_events"), default=0) + 1
+        group["meter_events"] = runtime_int(group.get("meter_events")) + 1
         meter_key = str(event.meter_key or "unknown").strip() or "unknown"
         meter_totals = cast(dict[str, float], group["meter_totals"])
         meter_totals[meter_key] = round(
@@ -1996,14 +1995,14 @@ class RuntimeService:
             group.pop("provider_call_run_ids", set())
             group.pop("meter_run_ids", set())
             runs_total = max(
-                self._coerce_int(group.get("runs_total"), default=0),
+                runtime_int(group.get("runs_total")),
                 len(run_ids),
             )
-            provider_calls = self._coerce_int(group.get("provider_calls"), default=0)
-            provider_errors = self._coerce_int(group.get("provider_errors"), default=0)
-            latency_total = self._coerce_int(group.pop("latency_ms_total", 0), default=0)
-            tokens_in = self._coerce_int(group.get("tokens_in"), default=0)
-            tokens_out = self._coerce_int(group.get("tokens_out"), default=0)
+            provider_calls = runtime_int(group.get("provider_calls"))
+            provider_errors = runtime_int(group.get("provider_errors"))
+            latency_total = runtime_int(group.pop("latency_ms_total", 0))
+            tokens_in = runtime_int(group.get("tokens_in"))
+            tokens_out = runtime_int(group.get("tokens_out"))
             group["runs_total"] = runs_total
             group_ai_evidence_required_run_ids = run_ids & ai_evidence_required_run_ids
             group["ai_evidence_required_runs"] = len(group_ai_evidence_required_run_ids)
@@ -2037,8 +2036,8 @@ class RuntimeService:
 
         items.sort(
             key=lambda item: (
-                -self._coerce_int(item.get("runs_total"), default=0),
-                -self._coerce_int(item.get("provider_calls"), default=0),
+                -runtime_int(item.get("runs_total")),
+                -runtime_int(item.get("provider_calls")),
                 -(self._coerce_float(item.get("cost")) or 0.0),
                 str(item.get("group_id") or ""),
             )
@@ -2057,13 +2056,13 @@ class RuntimeService:
         unmetered_capabilities = [
             str(item.get("group_id") or "")
             for item in capability_items
-            if self._coerce_int(item.get("ai_evidence_required_runs"), default=0) > 0
+            if runtime_int(item.get("ai_evidence_required_runs")) > 0
             and (self._coerce_float(item.get("metered_run_coverage_rate")) or 0.0) < 1.0
         ]
         missing_provider_call_capabilities = [
             str(item.get("group_id") or "")
             for item in capability_items
-            if self._coerce_int(item.get("provider_call_gap_runs"), default=0) > 0
+            if runtime_int(item.get("provider_call_gap_runs")) > 0
         ]
         ai_runs_total = len(ai_evidence_required_run_ids)
         return {
@@ -2163,24 +2162,18 @@ class RuntimeService:
         capability_items = [
             self._dict_or_empty(item) for item in raw_capability_items if isinstance(item, dict)
         ]
-        runs_total = self._coerce_int(totals.get("runs"), default=0)
-        ai_evidence_required_runs = self._coerce_int(
+        runs_total = runtime_int(totals.get("runs"))
+        ai_evidence_required_runs = runtime_int(
             totals.get("ai_evidence_required_runs"),
             default=runs_total,
         )
-        non_ai_zero_credit_runs = self._coerce_int(
-            totals.get("non_ai_zero_credit_runs"),
-            default=0,
-        )
-        provider_calls = self._coerce_int(totals.get("provider_calls"), default=0)
-        meter_events = self._coerce_int(totals.get("usage_meter_events"), default=0)
+        non_ai_zero_credit_runs = runtime_int(totals.get("non_ai_zero_credit_runs"))
+        provider_calls = runtime_int(totals.get("provider_calls"))
+        meter_events = runtime_int(totals.get("usage_meter_events"))
         metered_rate = self._coerce_float(totals.get("metered_run_coverage_rate")) or 0.0
         provider_rate = self._coerce_float(totals.get("provider_call_run_coverage_rate")) or 0.0
-        unmetered_run_count = self._coerce_int(gaps.get("unmetered_run_count"), default=0)
-        runs_without_provider_call_count = self._coerce_int(
-            gaps.get("runs_without_provider_call_count"),
-            default=0,
-        )
+        unmetered_run_count = runtime_int(gaps.get("unmetered_run_count"))
+        runs_without_provider_call_count = runtime_int(gaps.get("runs_without_provider_call_count"))
         raw_issue_daily = diagnostics.get("issue_daily_counts")
         issue_daily: dict[str, list[dict[str, object]]] = {
             str(code): [
@@ -2238,7 +2231,7 @@ class RuntimeService:
             str(item.get("group_id") or "")
             for item in capability_items
             if isinstance(item, dict)
-            and self._coerce_int(item.get("provider_call_gap_runs"), default=0) > 0
+            and runtime_int(item.get("provider_call_gap_runs")) > 0
         ]
         if runs_without_provider_call_count > 0 or provider_gap_capabilities:
             add_alert(
@@ -2255,10 +2248,10 @@ class RuntimeService:
             str(item.get("group_id") or "")
             for item in capability_items
             if isinstance(item, dict)
-            and self._coerce_int(item.get("provider_errors"), default=0) > 0
+            and runtime_int(item.get("provider_errors")) > 0
         ]
         provider_errors = sum(
-            self._coerce_int(item.get("provider_errors"), default=0)
+            runtime_int(item.get("provider_errors"))
             for item in capability_items
             if isinstance(item, dict)
         )
@@ -2276,10 +2269,10 @@ class RuntimeService:
         failed_groups = [
             str(item.get("group_id") or "")
             for item in capability_items
-            if isinstance(item, dict) and self._coerce_int(item.get("failed"), default=0) > 0
+            if isinstance(item, dict) and runtime_int(item.get("failed")) > 0
         ]
         failed_runs = sum(
-            self._coerce_int(item.get("failed"), default=0)
+            runtime_int(item.get("failed"))
             for item in capability_items
             if isinstance(item, dict)
         )
@@ -2297,7 +2290,7 @@ class RuntimeService:
         alerts.sort(
             key=lambda item: (
                 0 if item["severity"] == "error" else 1,
-                -self._coerce_int(item.get("count"), default=0),
+                -runtime_int(item.get("count")),
                 str(item.get("code") or ""),
             )
         )
@@ -2771,10 +2764,10 @@ class RuntimeService:
 
     def _stale_running_auto_fail_after_seconds(self, run: RunRecord) -> int:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        timeout_seconds = max(0, self._coerce_int(policy.get("timeout_ms"), default=0)) // 1000
+        timeout_seconds = max(0, runtime_int(policy.get("timeout_ms"))) // 1000
         retry_max = max(
-            self._coerce_int(policy.get("retry_max"), default=0),
-            self._coerce_int(policy.get("max_retries"), default=0),
+            runtime_int(policy.get("retry_max")),
+            runtime_int(policy.get("max_retries")),
         )
         attempts_per_candidate = max(1, retry_max + 1)
         # A run may legitimately consume its timeout across two candidate chains.
@@ -3014,7 +3007,7 @@ class RuntimeService:
             return input_payload
 
         try:
-            candidate, profile_id, default_policy = self._resolve_image_prompt_planner_candidate()
+            candidate, profile_id, timeout_ms = self._resolve_image_prompt_planner_candidate()
         except RoutingError:
             self.run_lifecycle_service.fail_run(
                 repository,
@@ -3033,7 +3026,6 @@ class RuntimeService:
             )
             return input_payload
 
-        timeout_ms = max(1, self._coerce_int(default_policy.get("timeout_ms"), default=12_000))
         request = ProviderExecutionRequest(
             run_id=run.run_id,
             site_id=run.site_id,
@@ -3067,7 +3059,7 @@ class RuntimeService:
             price_cache_write=candidate.price_cache_write,
         )
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(policy)
         result: ProviderExecutionResult | None = None
         successful_retry_count = 0
         for retry_count in range(max_retries + 1):
@@ -4787,7 +4779,7 @@ class RuntimeService:
             return
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        timeout_ms = max(1, self._coerce_int(policy.get("timeout_ms"), default=30_000))
+        timeout_ms = model_timeout_ms(policy)
         requested_count = self._image_context_evidence_item_count(payload)
         progress_started_at = datetime.now(UTC)
         progress_estimate = self._media_recognition_progress_estimate(
@@ -5021,7 +5013,7 @@ class RuntimeService:
         for raw_item in items:
             if not isinstance(raw_item, dict):
                 continue
-            attachment_id = self._coerce_int(raw_item.get("attachment_id"), default=0)
+            attachment_id = runtime_int(raw_item.get("attachment_id"))
             is_refresh = attachment_id > 0 and knowledge_repository.document_exists(
                 site_id=site_id,
                 source_type="media",
@@ -5643,16 +5635,13 @@ class RuntimeService:
             }
 
         visual_context = self._dict_or_empty(input_payload.get("visual_context"))
-        current_post_id = self._coerce_int(
-            visual_context.get("post_id") or input_payload.get("post_id"),
-            default=0,
-        )
+        current_post_id = runtime_int(visual_context.get("post_id") or input_payload.get("post_id"))
         candidate_limits = self._dict_or_empty(visual_context.get("candidate_limits"))
         max_results = min(
             4,
             max(
                 1,
-                self._coerce_int(
+                runtime_int(
                     candidate_limits.get("max_site_context_results"),
                     default=3,
                 ),
@@ -5748,7 +5737,7 @@ class RuntimeService:
             }
 
         try:
-            candidate, profile_id, default_policy = self._resolve_image_prompt_planner_candidate()
+            candidate, profile_id, timeout_ms = self._resolve_image_prompt_planner_candidate()
         except RoutingError as error:
             return {
                 "status": "unavailable",
@@ -5769,7 +5758,6 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        timeout_ms = max(1, self._coerce_int(default_policy.get("timeout_ms"), default=12_000))
         request = ProviderExecutionRequest(
             run_id=run.run_id,
             site_id=run.site_id,
@@ -5867,7 +5855,7 @@ class RuntimeService:
 
     def _resolve_image_prompt_planner_candidate(
         self,
-    ) -> tuple[RoutingCandidate, str, dict[str, object]]:
+    ) -> tuple[RoutingCandidate, str, int]:
         try:
             resolution = self.routing_service.resolve(
                 profile_id=FREE_GPT55_TEXT_PROFILE_ID, execution_kind="text",
@@ -5877,7 +5865,8 @@ class RuntimeService:
             resolution = self.routing_service.resolve(
                 profile_id=LEGACY_BALANCED_TEXT_PROFILE_ID, execution_kind="text",
             )
-        return resolution.selected_candidate, resolution.profile_id, resolution.default_policy
+        timeout_ms = model_timeout_ms(resolution.default_policy, default=12_000)
+        return resolution.selected_candidate, resolution.profile_id, timeout_ms
 
     def _build_image_prompt_planner_input(
         self,
@@ -6322,7 +6311,7 @@ class RuntimeService:
     ) -> None:
         batch_limits = commercial_decision.get("batch_limits")
         batch_limits = batch_limits if isinstance(batch_limits, dict) else {}
-        max_batch_items = max(0, self._coerce_int(batch_limits.get("max_batch_items"), default=0))
+        max_batch_items = max(0, runtime_int(batch_limits.get("max_batch_items")))
         requested_items = self._resolve_batch_request_size(request)
         if requested_items <= 0:
             return
@@ -6347,7 +6336,7 @@ class RuntimeService:
             items = input_payload.get("items")
             if isinstance(items, list):
                 return len([item for item in items if isinstance(item, dict)])
-            return max(0, self._coerce_int(input_payload.get("per_page"), default=0))
+            return max(0, runtime_int(input_payload.get("per_page")))
         if feature_id == "nightly_site_inspection":
             items = input_payload.get("items")
             if isinstance(items, list):
@@ -6522,7 +6511,7 @@ class RuntimeService:
                     instance_id=str(item.get("instance_id") or ""),
                     endpoint_variant=str(item.get("endpoint_variant") or ""),
                     region=str(item.get("region") or ""),
-                    weight=max(0, self._coerce_int(item.get("weight"), default=0)),
+                    weight=max(0, runtime_int(item.get("weight"))),
                     health_status=str(item.get("health_status") or "unknown"),
                     context_window=self._coerce_optional_positive_int(
                         item.get("context_window")
@@ -6702,20 +6691,14 @@ class RuntimeService:
             "error_code": run.error_code or "",
             "error_message": run.error_message or "",
             "summary": {
-                "items_scanned": self._coerce_int(summary.get("items_scanned"), default=0),
-                "items_succeeded": self._coerce_int(
+                "items_scanned": runtime_int(summary.get("items_scanned")),
+                "items_succeeded": runtime_int(
                     summary.get("items_succeeded"),
-                    default=self._coerce_int(summary.get("items_scanned"), default=0),
+                    default=runtime_int(summary.get("items_scanned")),
                 ),
-                "items_failed": self._coerce_int(summary.get("items_failed"), default=0),
-                "reviewable_count": self._coerce_int(
-                    operator_summary.get("reviewable_count"),
-                    default=0,
-                ),
-                "blocked_count": self._coerce_int(
-                    operator_summary.get("blocked_count"),
-                    default=0,
-                ),
+                "items_failed": runtime_int(summary.get("items_failed")),
+                "reviewable_count": runtime_int(operator_summary.get("reviewable_count")),
+                "blocked_count": runtime_int(operator_summary.get("blocked_count")),
                 "average_score": self._coerce_float(summary.get("average_score")) or 0.0,
                 "score_version": str(summary.get("score_version") or ""),
             },
@@ -6906,22 +6889,8 @@ class RuntimeService:
             return RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL
         return RUNTIME_STORAGE_MODE_RESULT_ONLY
 
-    def _coerce_int(self, value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
-
     def _coerce_optional_positive_int(self, value: object | None) -> int | None:
-        normalized = self._coerce_int(value, default=0)
+        normalized = runtime_int(value)
         return normalized if normalized > 0 else None
 
     def _coerce_float(self, value: object | None) -> float | None:

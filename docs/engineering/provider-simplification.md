@@ -13,6 +13,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 ## 后续 AI 从哪里改（先看这里，再查下方历史）
 
+- 选主模型只看 `wp-ai.short-text` 的人工绑定；初始化、保存、运行的来源与缺省值看第 22–23 节。
 - 修改型号选择或价格：改连接 `config.model_ids` 或 `model_metadata_overrides[上游完整 ID]`，不要增厂商开关。目录 ID、上游 ID 和前缀例外只查 [model_identity.py](../../app/domain/provider_connections/model_identity.py)（第 13、17 节）。
 - 列表少了型号：先区分原始预览和写入后的目录。只在 [configured_candidates.py](../../app/domain/catalog/configured_candidates.py) 补齐保存的选择；是否能沿用端点查 [CatalogRepository._resolve_text_endpoints](../../app/adapters/repositories/catalog_repository.py)，不要到连接管理里再造候选。
 - 改同步写入：[CatalogService._store_snapshots](../../app/domain/catalog/service.py) 负责写目录、记版本、同步默认绑定、一次提交。连接测试传已补全快照，普通刷新按启用连接补全（第 18 节）。
@@ -192,3 +193,15 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 - 以前 Admin、目录刷新和 M4 初始化脚本各写 `runtime-profiles-admin-`。前缀一旦漂移，刷新就可能误覆盖人工选择。现在共用 `ADMIN_PROFILE_REVISION_PREFIX`，实际字符串不变。人工保存（含主动留空）优先，目录只初始化或更新非人工配置；读取仍按原 `runtime_candidate_source_profile_id` 找真实候选。历史迁移保留原字面量，不能依赖会变化的应用常量。未运行 M4 初始化脚本。
 - 平台、连接器和操作契约在启动配置、Admin 读出、运行校验与运行证据间重复维护。现在共用只读 `HOSTED_PROFILE_CONTRACT`。`HOSTED_PROFILE_SURFACE` 只标记持久化托管策略，不能混入公开请求。Admin 输入的 Literal 仍锁定 v1 契约；正式升级要走迁移，不能只改常量。
 - [七项画像对照](../../tests/api/test_wordpress_ai_connector_runtime.py)逐项比较目录初始值和后台返回，覆盖人工修改后刷新及错版本拒绝。两项改前改后通过；目录、路由、Connector、M4 脚本单测与两类迁移等七文件 338 项通过，Ruff/mypy 通过。回退同步恢复读写各点，不变更已有记录；没有新版本契约时不再复制判断。
+
+### 23. 缺省值按使用时机区分（2026-12-15）
+
+同样叫“默认超时”，值却不一定相同。只合并原来一致的兜底值，不把已保存的画像改成全局默认。
+
+| 场景 | 改哪里 / 保留什么 |
+| --- | --- |
+| 托管画像初始化、后台 GET 读到缺字段 | [画像规格](../../app/domain/wordpress_ai_connector/routing_profiles.py)的 `timeout_ms`、`max_retries`、`allow_fallback`。共享候选不等于共享执行预算。 |
+| 普通目录初始化、v1 写入包含的画像缺字段、Connector 读取旧策略缺字段 | [DEFAULT_MODEL_TIMEOUT_MS](../../app/domain/hosted_model_defaults.py) 30 秒；重试 0、允许备用 true。PATCH 保留其他画像，不是对已提交画像逐字段合并；后台发送完整字段。不要据此给空主备补模型。 |
+| 执行前 | 先按原流程应用策略约束。固定槽位只有显式 true 才允许备用，不能用普通链的缺省 true 推断可切换；单次尝试、总预算和限额另行约束。见 [Runtime 第 15、19 节](runtime-simplification.md)。 |
+
+M4 脚本中分类 60 秒是开发初始化覆盖，不是规格默认值，不据此调整目录或赋予人工保存优先级。未运行脚本或改库。测试与回退同 Runtime 第 19 节；若改变公开缺省语义，先明确版本与旧客户端行为。

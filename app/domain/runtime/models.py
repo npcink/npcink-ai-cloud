@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from app.domain.hosted_model_defaults import DEFAULT_MODEL_TIMEOUT_MS
+
 BLOCKED_RUNTIME_GOVERNANCE_POLICY_KEYS = frozenset(
     {
         "requires_confirm",
@@ -90,6 +92,30 @@ RUNTIME_MAX_TIMEOUT_SECONDS = 3600
 RUNTIME_MAX_RETRY_MAX = 5
 RUNTIME_MAX_RETENTION_TTL = 604800
 RUNTIME_CALLBACK_EVENT = "runtime.run.terminal"
+
+
+def runtime_int(value: object, *, default: int = 0) -> int:
+    """Read runtime JSON with the historical numeric and integer-string semantics."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def model_timeout_ms(policy: dict[str, object], *, default: int = DEFAULT_MODEL_TIMEOUT_MS) -> int:
+    return max(1, runtime_int(policy.get("timeout_ms"), default=default))
+
+
+def model_max_retries(policy: dict[str, object]) -> int:
+    return max(0, runtime_int(policy.get("max_retries")))
 
 
 def normalize_runtime_request_policy(policy: dict[str, Any] | None) -> dict[str, object]:

@@ -57,6 +57,7 @@ from app.domain.runtime.models import (
     SENSITIVE_RUNTIME_DATA_CLASSIFICATIONS,
     RuntimeRequest,
     normalize_runtime_task_backend,
+    runtime_int,
 )
 from app.domain.site_knowledge.contracts import (
     SiteKnowledgeContractViolation,
@@ -543,15 +544,15 @@ class RuntimeContractValidator:
     ) -> dict[str, object]:
         timeout_seconds = max(
             0,
-            self._coerce_int(execution_contract.get("timeout_seconds"), default=0),
+            runtime_int(execution_contract.get("timeout_seconds")),
         )
         retry_max = max(
             0,
-            self._coerce_int(execution_contract.get("retry_max"), default=0),
+            runtime_int(execution_contract.get("retry_max")),
         )
         retention_ttl = max(
             0,
-            self._coerce_int(execution_contract.get("retention_ttl"), default=0),
+            runtime_int(execution_contract.get("retention_ttl")),
         )
         task_backend = execution_contract.get("task_backend")
         callback_target = execution_contract.get("callback_target")
@@ -607,10 +608,10 @@ class RuntimeContractValidator:
         if not execution_contract:
             return policy
 
-        timeout_seconds = max(0, self._coerce_int(policy.get("timeout_seconds"), default=0))
+        timeout_seconds = max(0, runtime_int(policy.get("timeout_seconds")))
         contract_timeout_seconds = max(
             0,
-            self._coerce_int(execution_contract.get("timeout_seconds"), default=0),
+            runtime_int(execution_contract.get("timeout_seconds")),
         )
         if contract_timeout_seconds > 0 and timeout_seconds > contract_timeout_seconds:
             raise RuntimeExecutionContractError(
@@ -619,10 +620,10 @@ class RuntimeContractValidator:
                 "execution contract",
             )
 
-        retry_max = max(0, self._coerce_int(policy.get("retry_max"), default=0))
+        retry_max = max(0, runtime_int(policy.get("retry_max")))
         contract_retry_max = max(
             0,
-            self._coerce_int(execution_contract.get("retry_max"), default=0),
+            runtime_int(execution_contract.get("retry_max")),
         )
         if retry_max > contract_retry_max:
             raise RuntimeExecutionContractError(
@@ -635,10 +636,10 @@ class RuntimeContractValidator:
             # A fixed slot gets one attempt even if an override fits the profile ceiling.
             policy = {**policy, "retry_max": 0, "max_retries": 0}
 
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
         contract_retention_ttl = max(
             0,
-            self._coerce_int(execution_contract.get("retention_ttl"), default=0),
+            runtime_int(execution_contract.get("retention_ttl")),
         )
         if contract_retention_ttl > 0 and retention_ttl > contract_retention_ttl:
             raise RuntimeExecutionContractError(
@@ -699,18 +700,3 @@ class RuntimeContractValidator:
                 "runtime.contract_retention_exceeded",
                 f"retention_ttl exceeds max allowed value {RUNTIME_MAX_RETENTION_TTL}",
             )
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default

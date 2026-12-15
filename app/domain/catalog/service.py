@@ -20,6 +20,7 @@ from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_PROFILE_ID,
     AUDIO_NARRATION_QUALITY_MODEL_ID,
     AUDIO_NARRATION_QUALITY_PROFILE_ID,
+    DEFAULT_MODEL_TIMEOUT_MS,
     FREE_GPT55_TEXT_PROFILE_ID,
     GROK_IMAGINE_IMAGE_MODEL_ID,
     GROK_IMAGINE_IMAGE_PROFILE_ID,
@@ -591,7 +592,7 @@ class CatalogService:
                 default_policy_json={
                     "allow_fallback": spec.allow_fallback if spec else True,
                     "max_retries": spec.max_retries if spec else 0,
-                    "timeout_ms": spec.timeout_ms if spec else 30000,
+                    "timeout_ms": spec.timeout_ms if spec else DEFAULT_MODEL_TIMEOUT_MS,
                     **managed,
                     **({"tasks": list(spec.tasks)} if spec else {}),
                 },

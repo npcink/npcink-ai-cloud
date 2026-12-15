@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+DEFAULT_MODEL_TIMEOUT_MS = 30_000
+
 FREE_GPT55_MODEL_ID = "gpt-5.5"
 FREE_GPT55_TEXT_PROFILE_ID = "text.free-gpt55"
 # Legacy catalog, image prompt fallback and generic smoke only. Not a WordPress default.

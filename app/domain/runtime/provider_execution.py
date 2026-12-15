@@ -22,6 +22,7 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
+from app.domain.runtime.models import model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     ProviderBudgetClaimReceipt,
 )
@@ -348,13 +349,13 @@ class RuntimeProviderExecutionService:
             return
         allow_fallback = bool(policy.get("allow_fallback", True))
         connector_primary = policy.get("connector_primary_instance_id")
-        max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(policy)
         execution_contract = policy.get("execution_contract")
         single_provider_attempt = (
             isinstance(execution_contract, dict)
             and execution_contract.get("single_provider_attempt") is True
         )
-        timeout_ms = max(1, self._coerce_int(policy.get("timeout_ms"), default=30_000))
+        timeout_ms = model_timeout_ms(policy)
         last_error_code = "runtime.execute_failed"
         last_error_message = "runtime execution failed"
         last_fallback_used = False
@@ -678,18 +679,3 @@ class RuntimeProviderExecutionService:
             ),
             usage_context=usage_context,
         )
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default

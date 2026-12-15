@@ -18,6 +18,8 @@ from app.domain.runtime.models import (
     RuntimeExecutionContext,
     RuntimeFailureDetails,
     RuntimeRequest,
+    model_max_retries,
+    runtime_int,
 )
 
 
@@ -31,7 +33,7 @@ class RuntimeRunProjector:
     ) -> RuntimeFailureDetails:
         error_taxonomy = get_error_taxonomy(run.error_code)
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(policy)
         last_provider_call = provider_calls[-1] if provider_calls else None
         retry_exhausted = False
         if (
@@ -104,7 +106,7 @@ class RuntimeRunProjector:
             "canceled": "terminal",
         }
         callback_requested = self.has_callback_target(policy)
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
         terminal_status = run.status if run.status in {"succeeded", "failed", "canceled"} else ""
         cancel_supported = self.supports_public_cancel(run.execution_pattern, policy)
 
@@ -266,7 +268,7 @@ class RuntimeRunProjector:
         initial_phase: str,
     ) -> dict[str, object]:
         callback_requested = self.has_callback_target(policy)
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
         cancel_supported = self.supports_public_cancel(execution_pattern, policy)
         return {
             "phase": "requested",
@@ -305,9 +307,9 @@ class RuntimeRunProjector:
         raw_task_backend = raw_task_backend if isinstance(raw_task_backend, dict) else {}
         enabled = bool(raw_task_backend.get("enabled"))
         callback_target = self.get_callback_target(policy)
-        timeout_seconds = max(0, self._coerce_int(policy.get("timeout_seconds"), default=0))
-        retry_max = max(0, self._coerce_int(policy.get("retry_max"), default=0))
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        timeout_seconds = max(0, runtime_int(policy.get("timeout_seconds")))
+        retry_max = max(0, runtime_int(policy.get("retry_max")))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
 
         if (
             not raw_task_backend
@@ -331,7 +333,7 @@ class RuntimeRunProjector:
             "callback_mode": str(raw_task_backend.get("callback_mode") or ""),
             "polling_interval_sec": max(
                 0,
-                self._coerce_int(raw_task_backend.get("polling_interval_sec"), default=0),
+                runtime_int(raw_task_backend.get("polling_interval_sec")),
             ),
             "callback_url": "",
             "timeout_seconds": timeout_seconds,
@@ -430,18 +432,3 @@ class RuntimeRunProjector:
         if value.tzinfo is None:
             return value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default

@@ -13,6 +13,7 @@ from app.domain.runtime.models import (
     RUNTIME_DIAGNOSTIC_CANCEL_STUCK_AFTER_SECONDS,
     RUNTIME_DIAGNOSTIC_QUEUED_STALE_AFTER_SECONDS,
     RUNTIME_DIAGNOSTIC_RUNNING_STALE_AFTER_SECONDS,
+    runtime_int,
 )
 from app.domain.runtime.run_projection import RuntimeRunProjector
 
@@ -88,12 +89,12 @@ class RuntimeDiagnosticsProjector:
         )
 
         callback = self._dict_or_empty(summary.get("callback"))
-        pending = max(0, self._coerce_int(callback.get("pending"), default=0))
-        due_now = max(0, self._coerce_int(callback.get("due_now"), default=0))
-        failed = max(0, self._coerce_int(callback.get("failed"), default=0))
-        dispatching = max(0, self._coerce_int(callback.get("dispatching"), default=0))
+        pending = max(0, runtime_int(callback.get("pending")))
+        due_now = max(0, runtime_int(callback.get("due_now")))
+        failed = max(0, runtime_int(callback.get("failed")))
+        dispatching = max(0, runtime_int(callback.get("dispatching")))
         recoverable_dispatching = max(
-            0, self._coerce_int(callback.get("recoverable_dispatching"), default=0)
+            0, runtime_int(callback.get("recoverable_dispatching"))
         )
         oldest_due_age_seconds = self._calculate_age_seconds(
             current_time,
@@ -158,10 +159,10 @@ class RuntimeDiagnosticsProjector:
         )
 
         failures = self._dict_or_empty(summary.get("failures"))
-        failed_recent = max(0, self._coerce_int(failures.get("failed_recent"), default=0))
+        failed_recent = max(0, runtime_int(failures.get("failed_recent")))
         provider_error_calls_recent = max(
             0,
-            self._coerce_int(failures.get("provider_error_calls_recent"), default=0),
+            runtime_int(failures.get("provider_error_calls_recent")),
         )
         failures["pressure_state"], failures["pressure_reasons"] = self._classify_runtime_pressure(
             (
@@ -213,7 +214,7 @@ class RuntimeDiagnosticsProjector:
 
         def sort_key(item: dict[str, object]) -> tuple[int, str]:
             return (
-                self._coerce_int(item.get("count"), default=0),
+                runtime_int(item.get("count")),
                 str(item.get("last_seen_at") or ""),
             )
 
@@ -223,7 +224,7 @@ class RuntimeDiagnosticsProjector:
         return {
             "error_code": error_code,
             "error_stage": taxonomy.error_stage,
-            "count": self._coerce_int(dominant.get("count"), default=0),
+            "count": runtime_int(dominant.get("count")),
             "provider_id": str(dominant.get("provider_id") or ""),
             "last_seen_at": str(dominant.get("last_seen_at") or ""),
         }
@@ -304,7 +305,7 @@ class RuntimeDiagnosticsProjector:
                 mode="operator_review",
                 priority=40,
             )
-        if self._coerce_int(retention.get("due_purge"), default=0) > 0:
+        if runtime_int(retention.get("due_purge")) > 0:
             add_candidate(
                 reason="retention_due",
                 state="attention",
@@ -314,7 +315,7 @@ class RuntimeDiagnosticsProjector:
                 priority=50,
             )
 
-        candidates.sort(key=lambda item: self._coerce_int(item.get("priority"), default=0))
+        candidates.sort(key=lambda item: runtime_int(item.get("priority")))
         primary = (
             candidates[0]
             if candidates
@@ -404,8 +405,8 @@ class RuntimeDiagnosticsProjector:
                 {
                     "scope_kind": str(item["scope_kind"]),
                     "scope_id": str(item["scope_id"]),
-                    "total_runs": self._coerce_int(item_queued.get("runs"), default=0)
-                    + self._coerce_int(item_running.get("runs"), default=0),
+                    "total_runs": runtime_int(item_queued.get("runs"))
+                    + runtime_int(item_running.get("runs")),
                     "queued": item_queued,
                     "running": item_running,
                     "bottleneck_state": self._classify_backlog_bottleneck(
@@ -415,15 +416,11 @@ class RuntimeDiagnosticsProjector:
                     "pressure_state": pressure_state,
                     "pressure_reasons": pressure_reasons,
                     "lease_recovery_inputs": {
-                        "queued_stale_runs": self._coerce_int(
-                            item_queued.get("stale_runs"), default=0
-                        ),
-                        "running_stale_runs": self._coerce_int(
-                            item_running.get("stale_runs"), default=0
-                        ),
+                        "queued_stale_runs": runtime_int(item_queued.get("stale_runs")),
+                        "running_stale_runs": runtime_int(item_running.get("stale_runs")),
                         "total_stale_runs": (
-                            self._coerce_int(item_queued.get("stale_runs"), default=0)
-                            + self._coerce_int(item_running.get("stale_runs"), default=0)
+                            runtime_int(item_queued.get("stale_runs"))
+                            + runtime_int(item_running.get("stale_runs"))
                         ),
                     },
                 }
@@ -437,8 +434,8 @@ class RuntimeDiagnosticsProjector:
                 else 1
                 if item.get("pressure_state") == "attention"
                 else 2,
-                -self._coerce_int(lease_recovery_inputs.get("total_stale_runs"), default=0),
-                -self._coerce_int(item.get("total_runs"), default=0),
+                -runtime_int(lease_recovery_inputs.get("total_stale_runs")),
+                -runtime_int(item.get("total_runs")),
                 str(item.get("scope_id") or ""),
             )
 
@@ -449,19 +446,17 @@ class RuntimeDiagnosticsProjector:
         stale_scope_count = sum(
             1
             for item in items
-            if self._coerce_int(
-                self._dict_or_empty(item.get("lease_recovery_inputs")).get("total_stale_runs"),
-                default=0,
-            )
-            > 0
+            if runtime_int(
+                self._dict_or_empty(item.get("lease_recovery_inputs")).get("total_stale_runs")
+            ) > 0
         )
         total_active_runs = max(
             1,
-            self._coerce_int(total_queued.get("runs"), default=0)
-            + self._coerce_int(total_running.get("runs"), default=0),
+            runtime_int(total_queued.get("runs"))
+            + runtime_int(total_running.get("runs")),
         )
         dominant_scope_share = (
-            round(self._coerce_int(items[0].get("total_runs"), default=0) / total_active_runs, 3)
+            round(runtime_int(items[0].get("total_runs")) / total_active_runs, 3)
             if items
             else 0.0
         )
@@ -493,12 +488,8 @@ class RuntimeDiagnosticsProjector:
                 "pressure_state": total_pressure_state,
                 "pressure_reasons": total_pressure_reasons,
                 "lease_recovery_inputs": {
-                    "queued_stale_runs": self._coerce_int(
-                        total_queued.get("stale_runs"), default=0
-                    ),
-                    "running_stale_runs": self._coerce_int(
-                        total_running.get("stale_runs"), default=0
-                    ),
+                    "queued_stale_runs": runtime_int(total_queued.get("stale_runs")),
+                    "running_stale_runs": runtime_int(total_running.get("stale_runs")),
                     "stale_scope_count": stale_scope_count,
                 },
             },
@@ -675,17 +666,3 @@ class RuntimeDiagnosticsProjector:
 
     def _dict_or_empty(self, value: object | None) -> dict[str, object]:
         return value if isinstance(value, dict) else {}
-
-    def _coerce_int(self, value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
