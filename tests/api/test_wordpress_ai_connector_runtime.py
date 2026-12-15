@@ -3372,7 +3372,7 @@ def test_text_model_probe_records_composite_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
-@pytest.mark.parametrize("changed_route", ["base_url", "endpoint"])
+@pytest.mark.parametrize("changed_route", ["base_url", "endpoint", "reasoning"])
 def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_route: str,
 ) -> None:
@@ -3497,7 +3497,12 @@ def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_
         else:
             connection = session.get(ProviderConnection, "openai")
             assert connection is not None
-            connection.base_url = "https://changed.example.test/v1"
+            if changed_route == "reasoning":
+                connection.config_json = {
+                    **connection.config_json, "default_reasoning_effort": "low",
+                }
+            else:
+                connection.base_url = "https://changed.example.test/v1"
         session.commit()
     rejected = patch("changed-text-route", source, [fallback])
     assert rejected.status_code == 400
@@ -3783,6 +3788,22 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
     assert routing.resolve(
         profile_id=VISION_AI_PROFILE_ID, execution_kind="vision"
     ).selected_candidate.instance_id == "openai-wp-ai-connector-test"
+    # Catalog facts and a sibling's protocol do not change this model's request.
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "openai_local")
+        assert connection is not None
+        connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+            "gpt-wp-ai-connector-test": {
+                "source": "operator", "revision": "rates-v2", "price_input": 0.15,
+                "endpoint_variant": "responses",
+            },
+            "gpt-wp-ai-connector-fallback-test": {
+                "source": "operator", "revision": "v2", "price_output": 0.5,
+                "endpoint_variant": "chat_completions",
+            },
+        }}
+        session.commit()
+    assert routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision").candidates
     assert probe("aliased-vision-cached")["cache_hit"] is True
     assert len(calls) == 1
 
@@ -3832,6 +3853,71 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
     assert refreshed["route_fingerprint"] != first["route_fingerprint"]
     assert len(calls) == 2
     assert routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision").candidates
+
+
+def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "openai")
+        assert connection is not None
+        connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+            "gpt-wp-ai-connector-test": {
+                "source": "operator", "revision": "v2", "endpoint_variant": "chat_completions",
+            },
+        }}
+        session.commit()
+    decision = RoutingService(database_url).resolve(
+        profile_id=VISION_AI_PROFILE_ID, execution_kind="vision",
+    )
+    assert [c.instance_id for c in decision.candidates] == [
+        "zz-openai-wp-ai-connector-fallback-test",
+    ]
+    projection = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+    ).json()["data"]
+    instance = next(
+        item for item in projection["available_instances"]["text"]
+        if item["instance_id"] == "openai-wp-ai-connector-test"
+    )
+    assert instance["capability_evidence"].get("text") is None
+    response = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=merge_json_headers(build_internal_headers(idempotency_key="pending-protocol")),
+        json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
+    )
+    assert response.status_code == 409
+    assert not provider.requests
+
+
+def test_text_protocol_change_during_probe_discards_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, _ = _build_client(tmp_path, qualify_text=False)
+
+    def switch_protocol(**kwargs: Any) -> CapabilityProbeResult:
+        with get_session(database_url) as session:
+            connection = session.get(ProviderConnection, "openai")
+            assert connection is not None
+            connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+                kwargs["model_id"]: {
+                    "source": "operator", "revision": "v2", "endpoint_variant": "chat_completions",
+                },
+            }}
+            session.commit()
+        return CapabilityProbeResult(state="verified")
+
+    monkeypatch.setattr("app.api.routes.service.probe_text_model", switch_protocol)
+    response = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=build_internal_headers(idempotency_key="protocol-changed-during-probe"),
+        json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
+    )
+    assert response.status_code == 409
+    assert response.json()["error_code"] == "runtime_profiles.capability_probe_stale"
+    with get_session(database_url) as session:
+        assert session.scalar(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.capability == "text",
+        )) is None
 
 
 def test_capability_probe_summary_aggregates_metadata_only_events(tmp_path: Path) -> None:

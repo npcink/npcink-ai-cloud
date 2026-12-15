@@ -194,6 +194,28 @@ def normalize_model_metadata_overrides(
     return normalized
 
 
+def resolve_runtime_model_id(model_id: str, namespace: str) -> str:
+    normalized = str(model_id or "").strip()
+    prefix = f"{namespace}/"
+    if namespace and normalized.lower().startswith(prefix.lower()):
+        return normalized[len(prefix):]
+    return normalized
+
+
+def model_metadata_override(
+    overrides: dict[str, dict[str, object]], upstream_id: str, catalog_id: str,
+) -> dict[str, object]:
+    # Select a whole record: never mix declarations from different revisions.
+    return overrides.get(upstream_id, overrides.get(catalog_id, {}))
+
+
+def text_endpoint_matches(endpoint: str, override: dict[str, object]) -> bool:
+    declared = override.get("endpoint_variant")
+    if declared in TEXT_ENDPOINTS:
+        return endpoint == declared
+    return endpoint != "ollama_chat"  # Native Ollama always needs an explicit declaration.
+
+
 def normalize_provider_output_hosts(value: Iterable[str]) -> tuple[str, ...]:
     """Normalize exact provider-owned hosts for private media fetch seams."""
 
@@ -529,12 +551,12 @@ class OpenAIProviderAdapter:
             name for name, endpoint in IMAGE_ENDPOINTS.items()
             if endpoint == request.endpoint_variant
         ), None)
-        upstream_id = self._resolve_runtime_model_id(request.model_id)
-        override = self._model_metadata_override(upstream_id, request.model_id)
-        declared = override.get("endpoint_variant")
-        if (
-            request.endpoint_variant in TEXT_ENDPOINTS and declared in TEXT_ENDPOINTS
-            and request.endpoint_variant != declared
+        upstream_id = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
+        override = model_metadata_override(
+            self.model_metadata_overrides, upstream_id, request.model_id,
+        )
+        if request.endpoint_variant in TEXT_ENDPOINTS and not text_endpoint_matches(
+            request.endpoint_variant, override,
         ):
             raise ProviderExecutionError(
                 "provider.invalid_request", "text endpoint changed; refresh the model catalog",
@@ -879,7 +901,7 @@ class OpenAIProviderAdapter:
         request: ProviderExecutionRequest,
     ) -> tuple[str, dict[str, Any]]:
         options = self._resolve_request_options(request.input_payload)
-        runtime_model_id = self._resolve_runtime_model_id(request.model_id)
+        runtime_model_id = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
         if request.endpoint_variant == "ollama_embeddings":
             image = request.input_payload.get("image_base64")
             return "/api/embed", {
@@ -1652,8 +1674,8 @@ class OpenAIProviderAdapter:
             if isinstance(value, str) and value.strip():
                 payload[key] = value.strip()
         model_id = str(payload["model"])
-        model_override = self._model_metadata_override(
-            model_id, self._namespace_catalog_model_id(model_id),
+        model_override = model_metadata_override(
+            self.model_metadata_overrides, model_id, self._namespace_catalog_model_id(model_id),
         )
         response_format = model_override.get("image_response_format", self.image_response_format)
         if response_format and response_format != "provider_default":
@@ -1847,7 +1869,9 @@ class OpenAIProviderAdapter:
         if not isinstance(model_id, str) or not model_id:
             return None
         catalog_model_id = self._namespace_catalog_model_id(model_id)
-        metadata_override = self._model_metadata_override(model_id, catalog_model_id)
+        metadata_override = model_metadata_override(
+            self.model_metadata_overrides, model_id, catalog_model_id,
+        )
         effective_payload = {
             **payload,
             **{
@@ -1977,7 +2001,9 @@ class OpenAIProviderAdapter:
         self, model_id: str, *, preview: dict[str, Any] | None = None,
     ) -> CatalogModelSeed | None:
         """Reuse declarations for enabled models missing from a partial list."""
-        payload: dict[str, Any] = {"id": self._resolve_runtime_model_id(model_id)}
+        payload: dict[str, Any] = {
+            "id": resolve_runtime_model_id(model_id, self.model_namespace_prefix),
+        }
         if preview and preview.get("feature") in ("text", "vision", "embedding"):
             payload["feature"] = preview["feature"]
             payload["context_window"] = preview.get("context_window")
@@ -2176,14 +2202,6 @@ class OpenAIProviderAdapter:
             return parts[0]
         return model_id
 
-    def _model_metadata_override(
-        self, upstream_id: str, catalog_id: str,
-    ) -> dict[str, object]:
-        # Select a whole record: never mix declarations from different revisions.
-        if upstream_id in self.model_metadata_overrides:
-            return self.model_metadata_overrides[upstream_id]
-        return self.model_metadata_overrides.get(catalog_id, {})
-
     def _namespace_catalog_model_id(self, model_id: str) -> str:
         normalized = str(model_id or "").strip()
         if not normalized or not self.model_namespace_prefix:
@@ -2192,15 +2210,6 @@ class OpenAIProviderAdapter:
         if normalized.lower().startswith(prefix.lower()):
             return normalized
         return f"{self.model_namespace_prefix}/{normalized}"
-
-    def _resolve_runtime_model_id(self, model_id: str) -> str:
-        normalized = str(model_id or "").strip()
-        if not normalized or not self.model_namespace_prefix:
-            return normalized
-        prefix = f"{self.model_namespace_prefix}/"
-        if normalized.lower().startswith(prefix.lower()):
-            return normalized[len(prefix) :]
-        return normalized
 
     def _infer_catalog_region(self, payload: dict[str, Any]) -> str:
         region = self._lookup_nested(

@@ -76,9 +76,7 @@ class RoutingService:
             evidence_by_instance: dict[str, bool] = {}
             if needs_evidence:
                 now = datetime.now(UTC)
-                identities = repository.provider_route_identities(
-                    include_connection_config=uses_text_model,
-                )
+                identities = repository.provider_route_identities()
                 evidence_by_instance = {
                     instance.instance_id: route_has_current_evidence(
                         repository, instance=instance,

@@ -18,7 +18,8 @@ from app.core.models import (
     RoutingProfile,
 )
 from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
-from app.domain.model_capabilities.probes import probe_text_model, text_model_probe_fingerprint
+from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.probes import probe_text_model
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.routing.service import RoutingService
 from app.domain.site_knowledge.vector_profile_contract import (
@@ -196,11 +197,12 @@ def _probe_text_chain(settings: Settings, instance: CatalogInstance) -> None:
         connection = session.get(ProviderConnection, CONNECTION_ID)
         if connection is None:
             raise RuntimeError("M4 Ollama text model connection is missing")
-        route_identity = CatalogRepository(session).provider_route_identities(
-            include_connection_config=True
-        ).get(PROVIDER_ID)
+        fingerprint = capability_route_fingerprint(
+            capability="text", instance=instance,
+            route_identities=CatalogRepository(session).provider_route_identities(),
+        )
         adapter = build_provider_adapter_from_connection(settings, connection)
-    if adapter is None or not route_identity:
+    if adapter is None or not fingerprint:
         raise RuntimeError("M4 Ollama text model adapter is unavailable")
     result = probe_text_model(
         provider=adapter,
@@ -211,11 +213,6 @@ def _probe_text_chain(settings: Settings, instance: CatalogInstance) -> None:
         endpoint_variant=instance.endpoint_variant,
         trace_id="m4-preview-ollama-text-probe",
         timeout_ms=120_000,
-    )
-    fingerprint = text_model_probe_fingerprint(
-        provider_connection_id=route_identity,
-        model_id=instance.model_id,
-        endpoint_variant=instance.endpoint_variant,
     )
     with get_session(settings.database_url) as session:
         repository = CatalogRepository(session)

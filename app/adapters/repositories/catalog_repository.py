@@ -1,11 +1,22 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
+from app.adapters.providers.openai import (
+    model_metadata_override,
+    normalize_model_metadata_overrides,
+    resolve_runtime_model_id,
+    text_endpoint_matches,
+)
+from app.adapters.providers.registry import (
+    OPENAI_COMPATIBLE_CONNECTION_KINDS,
+    connection_model_namespace_prefix,
+)
 from app.core.models import (
     CatalogCapabilityEvidence,
     CatalogInstance,
@@ -28,8 +39,27 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 # capability labels and image-delivery settings must not expire text evidence.
 _TEXT_ROUTE_CONFIG_KEYS = frozenset({
     "kind", "organization", "group_id", "api_version", "model_namespace_prefix",
-    "model_metadata_overrides", "default_reasoning_effort", "supports_prompt_cache_key",
+    "default_reasoning_effort", "supports_prompt_cache_key",
 })
+
+
+@dataclass(frozen=True)
+class ProviderRoute:
+    identity: str
+    text_identity: str
+    namespace: str
+    overrides: dict[str, dict[str, object]]
+
+    def text_identity_for(self, instance: CatalogInstance) -> str | None:
+        # The probe already fingerprints the actual endpoint. A pending protocol
+        # change must block the old instance even before the catalog is refreshed.
+        override = model_metadata_override(
+            self.overrides, resolve_runtime_model_id(instance.model_id, self.namespace),
+            instance.model_id,
+        )
+        if not text_endpoint_matches(instance.endpoint_variant, override):
+            return None
+        return self.text_identity
 
 
 class CatalogRepository:
@@ -129,32 +159,37 @@ class CatalogRepository:
         )
         return list(self.session.scalars(statement))
 
-    def provider_route_identities(
-        self, *, include_connection_config: bool = False
-    ) -> dict[str, str]:
-        """Use the same exact connection identity for probes and runtime admission."""
-        identities: dict[str, str] = {}
+    def provider_route_identities(self) -> dict[str, ProviderRoute]:
+        """Load enabled routes once for projection, probes or admission."""
+        routes: dict[str, ProviderRoute] = {}
         for connection in self.list_enabled_provider_connections():
             config = connection.config_json if isinstance(connection.config_json, dict) else {}
             provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
-            if provider_id:
-                identity = (
+            if not provider_id or provider_id in routes:
+                continue
+            base_url = str(connection.base_url or "")
+            kind = str(config.get("kind") or connection.provider_type).strip().lower()
+            routes[provider_id] = ProviderRoute(
+                identity=(
+                    provider_id if connection.connection_id == provider_id else
                     build_provider_connection_route_identity(
-                        connection_id=connection.connection_id,
-                        base_url=str(connection.base_url or ""),
-                        config=(
-                            {"kind": connection.provider_type, **{
-                                key: value for key, value in config.items()
-                                if key in _TEXT_ROUTE_CONFIG_KEYS
-                            }}
-                            if include_connection_config else config
-                        ),
+                        connection_id=connection.connection_id, base_url=base_url, config=config,
                     )
-                    if include_connection_config or connection.connection_id != provider_id
-                    else provider_id
-                )
-                identities.setdefault(provider_id, identity)
-        return identities
+                ),
+                text_identity=build_provider_connection_route_identity(
+                    connection_id=connection.connection_id, base_url=base_url,
+                    config={"kind": connection.provider_type, **{
+                        key: value for key, value in config.items()
+                        if key in _TEXT_ROUTE_CONFIG_KEYS
+                    }},
+                ),
+                namespace=connection_model_namespace_prefix(provider_id, config).strip("/"),
+                overrides=(
+                    normalize_model_metadata_overrides(config.get("model_metadata_overrides"))
+                    if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS else {}
+                ),
+            )
+        return routes
 
     def list_models(
         self,

@@ -283,13 +283,17 @@ def test_text_protocol_ignores_tier_name_and_upstream_endpoint(model_id: str, ti
         assert body["model"] == model_id
 
 
-def test_explicit_chat_rejects_stale_responses_without_dispatch() -> None:
-    adapter = OpenAIProviderAdapter(model_namespace_prefix="custom", model_metadata_overrides={
-        "custom/model": {"endpoint_variant": "chat_completions", "source": "ops", "revision": "1"},
-    })
+@pytest.mark.parametrize("endpoint", ["responses", "ollama_chat"])
+def test_stale_text_protocol_rejected_without_dispatch(endpoint: str) -> None:
+    overrides = {"custom/model": {
+        "endpoint_variant": "chat_completions", "source": "ops", "revision": "1",
+    }} if endpoint == "responses" else {}
+    adapter = OpenAIProviderAdapter(
+        model_namespace_prefix="custom", model_metadata_overrides=overrides,
+    )
     with pytest.raises(ProviderExecutionError, match="endpoint") as error:
         adapter.execute(_build_request(
-            execution_kind="text", endpoint_variant="responses", model_id="custom/model",
+            execution_kind="text", endpoint_variant=endpoint, model_id="custom/model",
             input_payload={"input": "example"},
         ))
     assert not error.value.retryable
@@ -357,6 +361,9 @@ def test_ollama_native_text_disables_thinking_and_preserves_structured_output(
         })
     adapter = OpenAIProviderAdapter(
         base_url="http://ollama.example/v1", api_key="test-api-key",
+        model_metadata_overrides={"qwen3.5:9b": {
+            "endpoint_variant": "ollama_chat", "source": "operator", "revision": "v1",
+        }},
         default_reasoning_effort="none", transport=httpx.MockTransport(handler),
     )
     result = adapter.execute(ProviderExecutionRequest(

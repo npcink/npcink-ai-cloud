@@ -77,11 +77,11 @@ from app.core.security import (
 )
 from app.domain.commercial.service import CommercialService
 from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
+from app.domain.model_capabilities.evidence import capability_route_fingerprint
 from app.domain.model_capabilities.probes import (
     audio_generation_probe_fingerprint,
     embedding_probe_fingerprint,
     image_generation_probe_fingerprint,
-    text_model_probe_fingerprint,
     vision_probe_fingerprint,
 )
 
@@ -573,20 +573,18 @@ def seed_verified_text_model_evidence(database_url: str) -> None:
     """Explicit fake composite evidence for tests not exercising qualification itself."""
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        identities = repository.provider_route_identities(include_connection_config=True)
+        identities = repository.provider_route_identities()
         for instance in session.query(CatalogInstance).all():
-            identity = identities.get(instance.provider_id)
-            if not identity or not {"text", "vision"}.intersection(instance.capability_tags):
+            fingerprint = capability_route_fingerprint(
+                capability="text", instance=instance, route_identities=identities,
+            )
+            if not fingerprint or not {"text", "vision"}.intersection(instance.capability_tags):
                 continue
             repository.upsert_capability_evidence(
                 instance_id=instance.instance_id,
                 capability="text",
                 state="verified",
-                route_fingerprint=text_model_probe_fingerprint(
-                    provider_connection_id=identity,
-                    model_id=instance.model_id,
-                    endpoint_variant=instance.endpoint_variant,
-                ),
+                route_fingerprint=fingerprint,
                 source="test_fixture",
                 revision="test-fixture",
                 checked_at=datetime.now(UTC),

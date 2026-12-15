@@ -320,10 +320,9 @@ def _instantiate_connection_adapter(
                 allow_http_without_api_key=secretless,
                 allow_sample_catalog=allow_sample_fallback,
                 allow_sample_execution=allow_sample_fallback,
-                model_namespace_prefix=_connection_model_namespace_prefix(
+                model_namespace_prefix=connection_model_namespace_prefix(
                     provider_id,
                     config,
-                    default_provider_id="openai",
                 ),
                 provider_label=display_name,
                 image_output_hosts=image_output_hosts,
@@ -477,16 +476,14 @@ def _with_connection_identity(
     return adapter
 
 
-def _connection_model_namespace_prefix(
+def connection_model_namespace_prefix(
     provider_id: str,
     config: dict[str, Any],
-    *,
-    default_provider_id: str,
 ) -> str:
     if "model_namespace_prefix" in config:
         return _coerce_string(config.get("model_namespace_prefix"))
     normalized_provider_id = _coerce_string(provider_id)
-    if normalized_provider_id == default_provider_id:
+    if normalized_provider_id == "openai":
         return ""
     return normalized_provider_id
 

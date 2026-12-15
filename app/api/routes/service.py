@@ -1426,9 +1426,6 @@ def _build_hosted_runtime_profile_projection(
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         route_identities = repository.provider_route_identities()
-        text_probe_route_identities = repository.provider_route_identities(
-            include_connection_config=True
-        )
         image_host_repairs = {
             repair["instance_id"]: (connection, repair)
             for connection in repository.list_enabled_provider_connections()
@@ -1488,14 +1485,8 @@ def _build_hosted_runtime_profile_projection(
                 evidence = by_instance.get(instance.instance_id)
                 if evidence is None:
                     continue
-                identities = (
-                    text_probe_route_identities if capability == "text" else route_identities
-                )
                 fingerprint = capability_route_fingerprint(
-                    capability=capability, instance=instance,
-                    provider_route_identity=identities.get(
-                        instance.provider_id, instance.provider_id,
-                    ),
+                    capability=capability, instance=instance, route_identities=route_identities,
                 )
                 if fingerprint and capability_evidence_is_fresh(
                     evidence, route_fingerprint=fingerprint, now=evidence_now,
@@ -1565,7 +1556,7 @@ def _build_hosted_runtime_profile_projection(
                     reason = "incompatible_use"
                 elif uses_text_model and not route_has_current_evidence(
                     repository, instance=saved_instance, capability="text",
-                    route_identities=text_probe_route_identities, now=evidence_now,
+                    route_identities=route_identities, now=evidence_now,
                 ):
                     reason = "capability_unverified"
                 if reason:
@@ -1739,7 +1730,6 @@ def _validate_hosted_runtime_profile_payload(
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         route_identities = repository.provider_route_identities()
-        text_route_identities = repository.provider_route_identities(include_connection_config=True)
         for profile_payload in payload.profiles:
             profile_id = profile_payload.profile_id.strip()
             if profile_id not in known_profile_ids:
@@ -1756,7 +1746,6 @@ def _validate_hosted_runtime_profile_payload(
             if profile_payload.timeout_ms > spec.max_timeout_ms:
                 return [], f"profile {profile_id} timeout_ms exceeds max {spec.max_timeout_ms}"
 
-            is_text_source = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
             if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
                 # A technical policy update can omit candidates; consumers never own slots.
                 if candidate_instance_ids:
@@ -1775,7 +1764,6 @@ def _validate_hosted_runtime_profile_payload(
             models = repository.list_models_by_ids([instance.model_id for instance in instances])
             models_by_id = {model.model_id: model for model in models}
             evidence_capability = spec.execution_kind
-            evidence_route_ids = text_route_identities if is_text_source else route_identities
             for instance in instances:
                 model = models_by_id.get(instance.model_id)
                 if model is None:
@@ -1797,7 +1785,7 @@ def _validate_hosted_runtime_profile_payload(
                     "text", "vision", "image_generation", "audio_generation",
                 } and not route_has_current_evidence(
                     repository, instance=instance, capability=evidence_capability,
-                    route_identities=evidence_route_ids,
+                    route_identities=route_identities,
                 ):
                     return [], (
                         f"profile {profile_id} requires current verified "
@@ -6338,15 +6326,19 @@ async def probe_admin_hosted_runtime_capability(
             existing_image_repair is not None
             and existing_image_repair["instance_id"] == payload.instance_id
         )
-        route_identities = repository.provider_route_identities(
-            include_connection_config=payload.capability == "text"
-        )
         fingerprint = capability_route_fingerprint(
-            capability=payload.capability,
-            instance=instance,
-            provider_route_identity=route_identities.get(provider_id, provider_id),
+            capability=payload.capability, instance=instance,
+            route_identities=repository.provider_route_identities(),
         )
-        assert fingerprint is not None
+        if not fingerprint:
+            return JSONResponse(
+                status_code=409,
+                content=build_envelope(
+                    status="error", error_code="runtime_profiles.capability_probe_stale",
+                    message="Check the enabled connection and refresh the model catalog first.",
+                    revision="m6",
+                ),
+            )
         cached_evidence = repository.get_capability_evidence(
             instance_id=payload.instance_id,
             capability=payload.capability,
@@ -6431,16 +6423,13 @@ async def probe_admin_hosted_runtime_capability(
         repository = CatalogRepository(session)
         if payload.capability == "text":
             current_instance = session.get(CatalogInstance, payload.instance_id)
-            current_identities = repository.provider_route_identities(
-                include_connection_config=True
-            )
             if (
                 current_instance is None
                 or current_instance.provider_id != provider_id
                 or capability_route_fingerprint(
                     capability="text",
                     instance=current_instance,
-                    provider_route_identity=current_identities.get(provider_id, provider_id),
+                    route_identities=repository.provider_route_identities(),
                 ) != fingerprint
             ):
                 return JSONResponse(
