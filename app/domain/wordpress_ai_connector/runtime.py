@@ -620,39 +620,27 @@ class WordPressOperationRuntime:
         routing_intent = str(
             default_policy.get("routing_intent") or (spec.routing_intent if spec else "")
         )
-        platform_kind = "wordpress"
-        connector_id = "wordpress_ai_connector"
-        operation_contract_version = WORDPRESS_OPERATION_CONTRACT
-        policy["timeout_ms"] = timeout_ms
-        policy["timeout_seconds"] = timeout_seconds
-        policy["max_retries"] = max_retries
-        policy["retry_max"] = max_retries
-        policy["allow_fallback"] = bool(default_policy.get("allow_fallback", True))
-        policy["managed_surface"] = "hosted_runtime_profiles"
-        policy["platform_kind"] = platform_kind
-        policy["connector_id"] = connector_id
-        policy["operation_contract_version"] = operation_contract_version
+        # Both views describe the same limits; execution keeps millisecond precision.
+        managed: dict[str, object] = {
+            "timeout_seconds": timeout_seconds,
+            "retry_max": max_retries,
+            "managed_surface": "hosted_runtime_profiles",
+            "platform_kind": "wordpress",
+            "connector_id": "wordpress_ai_connector",
+            "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+        }
         if task_group:
-            policy["task_group"] = task_group
+            managed["task_group"] = task_group
         if routing_intent:
-            policy["routing_intent"] = routing_intent
-
+            managed["routing_intent"] = routing_intent
+        policy.update(managed)
+        policy["timeout_ms"] = timeout_ms
+        policy["max_retries"] = max_retries
+        policy["allow_fallback"] = bool(default_policy.get("allow_fallback", True))
         execution_contract = policy.get("execution_contract")
         if isinstance(execution_contract, dict):
-            execution_contract = dict(execution_contract)
-            execution_contract["timeout_seconds"] = timeout_seconds
-            execution_contract["retry_max"] = max_retries
-            execution_contract["managed_surface"] = "hosted_runtime_profiles"
-            execution_contract["platform_kind"] = platform_kind
-            execution_contract["connector_id"] = connector_id
-            execution_contract["operation_contract_version"] = operation_contract_version
-            if task_group:
-                execution_contract["task_group"] = task_group
-            if routing_intent:
-                execution_contract["routing_intent"] = routing_intent
-            policy["execution_contract"] = execution_contract
+            policy["execution_contract"] = {**execution_contract, **managed}
         return policy
-
 
     def _build_alt_text_provider_input(
         self,

@@ -403,9 +403,7 @@ class RuntimeService:
             profile_id=request.profile_id,
             execution_kind=request.execution_kind,
         )
-        fixed_slots = self._uses_connector_model_slots(request, connector_envelope)
-        if fixed_slots:
-            self._limit_connector_model_slots(resolution)
+        slot_policy = self._select_connector_slots(request, connector_envelope, resolution)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -446,7 +444,7 @@ class RuntimeService:
 
         merged_policy = self._merge_policy(resolution.default_policy, request.policy)
         merged_policy = self._build_model_policy(
-            request, resolution, merged_policy, execution_contract, fixed_slots=fixed_slots,
+            request, resolution, merged_policy, execution_contract, slot_policy=slot_policy,
         )
         merged_policy = self._apply_commercial_policy_overrides(
             merged_policy,
@@ -555,10 +553,8 @@ class RuntimeService:
                 execution_kind=request.execution_kind,
             )
             merged_policy = self._merge_policy(resolution.default_policy, request.policy)
-            fixed_slots = self._uses_connector_model_slots(request, connector_envelope)
-            if fixed_slots:
-                self._limit_connector_model_slots(resolution)
-            else:
+            slot_policy = self._select_connector_slots(request, connector_envelope, resolution)
+            if not slot_policy:
                 resolution = self._prefer_routing_candidate(resolution, merged_policy)
             execution_contract = self.contract_validator.build_execution_contract(
                 request=request,
@@ -566,7 +562,7 @@ class RuntimeService:
                 site=site,
             )
             merged_policy = self._build_model_policy(
-                request, resolution, merged_policy, execution_contract, fixed_slots=fixed_slots,
+                request, resolution, merged_policy, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = 2
             selected_candidate = resolution.selected_candidate
@@ -6534,7 +6530,7 @@ class RuntimeService:
         merged_policy: dict[str, object],
         execution_contract: dict[str, object],
         *,
-        fixed_slots: bool,
+        slot_policy: dict[str, object],
     ) -> dict[str, object]:
         """Resolve and execute share policy precedence, not admission or commit order."""
         policy = self.contract_validator.apply_execution_contract(
@@ -6545,11 +6541,8 @@ class RuntimeService:
                 policy, default_policy=resolution.default_policy, profile_id=resolution.profile_id,
             )
         policy = self._apply_routing_snapshot(policy, resolution)
-        if fixed_slots:
-            # Keep the managed contract ceiling separate from per-slot attempts.
-            policy["connector_primary_instance_id"] = resolution.configured_candidate_ids[0]
-            policy["allow_fallback"] = resolution.default_policy.get("allow_fallback") is True
-            policy["max_retries"] = policy["retry_max"] = 0
+        # Slot limits govern dispatch, not the managed contract ceiling.
+        policy.update(slot_policy)
         return policy
 
     def _apply_routing_snapshot(
@@ -6574,16 +6567,21 @@ class RuntimeService:
         policy.pop("connector_primary_instance_id", None)
         return policy
 
-    def _uses_connector_model_slots(
-        self, request: RuntimeRequest, connector_envelope: dict[str, Any] | None,
-    ) -> bool:
+    def _select_connector_slots(
+        self,
+        request: RuntimeRequest,
+        connector_envelope: dict[str, Any] | None,
+        resolution: RoutingResolution,
+    ) -> dict[str, object]:
+        """Filter candidates in place and return the matching dispatch limits."""
         if connector_envelope is not None:
-            return connector_envelope["operation_contract"]["task"] == "text_generation"
-        return self._is_wordpress_ai_connector_managed_request(request)
+            if connector_envelope["operation_contract"]["task"] != "text_generation":
+                return {}
+        elif not self._is_wordpress_ai_connector_managed_request(request):
+            return {}
 
-    @staticmethod
-    def _limit_connector_model_slots(resolution: RoutingResolution) -> None:
-        limit = 2 if resolution.default_policy.get("allow_fallback") is True else 1
+        allow_fallback = resolution.default_policy.get("allow_fallback") is True
+        limit = 2 if allow_fallback else 1
         by_id = {candidate.instance_id: candidate for candidate in resolution.candidates}
         resolution.candidates = [
             by_id[instance_id]
@@ -6592,6 +6590,12 @@ class RuntimeService:
         ]
         if not resolution.candidates:
             raise RoutingNoCandidatesError(resolution.profile_id)
+        return {
+            "connector_primary_instance_id": resolution.configured_candidate_ids[0],
+            "allow_fallback": allow_fallback,
+            "max_retries": 0,
+            "retry_max": 0,
+        }
 
     def _prefer_routing_candidate(
         self,

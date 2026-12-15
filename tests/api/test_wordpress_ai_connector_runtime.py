@@ -1178,6 +1178,7 @@ def test_standard_text_uses_signed_runtime_and_fixed_profile(tmp_path: Path, sit
     ("kind", "error_code", "http_status", "primary_health", "enabled", "expected_slots"),
     [
         ("text", None, None, "healthy", True, [0]),
+        ("text", "provider.upstream_unavailable", 503, "healthy", False, [0]),
         ("text", "provider.upstream_unavailable", 503, "healthy", True, [0, 1]),
         ("text", "provider.upstream_unavailable", 504, "healthy", True, [0]),
         ("text", "provider.timeout", None, "healthy", True, [0]),
@@ -1269,6 +1270,7 @@ def test_connector_model_slots_bound_dispatch_and_usage(
     actual_instances = [item.instance_id for item in provider.requests]
     assert actual_instances == [slots[i] for i in expected_slots], body
     if not expected_slots:
+        assert planned.json()["error_code"] == "routing.no_candidates"
         assert body["error_code"] == "routing.no_candidates"
         return
     run_id = body["data"]["run_id"]
