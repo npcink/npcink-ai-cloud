@@ -503,6 +503,8 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 
 #### 现有边界与复现
 
+下表保留 CNY-04 取证基线；原子性与重放缺陷的修复及 PostgreSQL 复验见本节 CNY-04a。
+
 | 证据 | 本机结果及影响 |
 | --- | --- |
 | 单位与写入者 | [预算服务](../../app/domain/runtime/provider_budget.py)、[初始迁移](../../migrations/versions/20260923_0084_provider_account_spend_budget.py)固定使用 `daily_usd`、`monthly_usd`、`conservative_unpriced_cost_usd` 和四个 `*_cost_usd` 金额列。两张表没有单位字段；唯一键和读取也不分单位。隔离库只配置 `daily_cny`／`monthly_cny` 的付费 Provider，旧服务报 `provider.budget_configuration_missing`；旧写入器既不能读新阈值，也不能替人民币 claim 结算。后台 API、投影、连接覆盖仍是旧口径；运行链之外还有模型测试和能力探测等预算调用者。 |
@@ -519,3 +521,20 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 4. **回退与证据。** CNY 未写入时，可以在停写状态撤回 DDL/代码，不损失旧键及旧原值；第一次 CNY 写入后不能直接降级至旧模型或删掉单位证据，应关入口、保护两代记录并向前修复。本机未找到现成独立可丢弃 PostgreSQL 配置（显式测试 URL 未设置），没有运行 PostgreSQL 并发、共享库、M4 及真实 Provider，不能从 SQLite 推定并发通过。
 
 **窄门禁：** `pnpm run check:changed -- --base 1488a1c4` 指定本批四文件通过（预算／计量 34 项、Ruff、发布策略）；报价、失败、派发、事务与商业相邻回归合计 121 项通过。新增测试只固化可保留的旧账、事务与隔离契约，不把已复现的拒绝副作用或逆序当作预期行为。
+
+#### CNY-04a：预算原子性、锁序与重放（2026-12-16，仅本机）
+
+- **基线复现（`c4f2cd48`）：** 日或月超限时，外层仍可提交失败运行，但新 scope 会遗留空计数器，已有计数器的限额也会被改动；同一 attempt 的重放可能把日/月 ID 反序，结算则先锁 claim 再锁 counter。6 项定向反例在修复前失败。另复现日 `.06`、月 `10`、预占 `.05`、阈值 `.8` 时日/月均被标为已告警，尽管月占用仅 `0.5%`。
+- **预占与重放：** [共用预算服务](../../app/domain/runtime/provider_budget.py)先按 dispatch 身份串行化，再查已有 claim（PostgreSQL 事务级 advisory lock；SQLite 独立写事务）。同一派发即使已占满上限或竞争跨 UTC 日/月，也先返回原回执，不重新预占；首次及重放都返回日→月。新预占用保存点包住双周期改动，拒绝只撤销本次预算写，外层失败回执仍可提交；成功释放保存点也不会替调用方提交。告警标记各期各算，回执仍表示任一周期触线。
+- **结算与锁序：** 先锁 counter，再锁 claim，类别内按日→月及稳定 scope 顺序；反序传入 ID 不改变锁序。锁内刷新 ORM 缓存，按 claim 的原 scope 调整金额，同一 ID 已结算就不再处理。USD 计价、旧金额、未知费用留存、预占键、越界规则及 UTC 周期均未改；重放去重的是预占/结算，不是远程派发。
+- **隔离 PostgreSQL 18.4 复验：** [窄并发用例](../../tests/domain/test_provider_budget_postgres.py)覆盖三并发同键（含 UTC 年月切换）返回同一组双期 ID、三笔各 `.05` 对 `.12` 恰两过一拒、双期拒绝无预算残留，以及反序/重复结算与另一次预占竞争时不重复扣减。SQLite 同时覆盖保存点与外层回执、待提交预占的回滚、ORM 陈旧数据、每期告警与跨期重放。此证据只来自私有 socket 的可丢弃库，不是 M4、混版本或生产并发结论。
+- **复验入口：** 参考 [本机隔离 PostgreSQL 启停示例](../../scripts/media-derivative-batch-pilot-proof.sh)，用已有 `PG_BIN` 在 `/tmp` 的独占 `0700` 目录启动新实例，初始化用户 `budget_fixture`，`listen_addresses=''`、`--auth-host=reject`，以该目录为 `5432` 的 Unix socket 路径。仅将这个路径传给 `NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET`；用例自行创建和清理每项独立 schema，运行结束须停止并清理该实例，不碰全局服务、共享库或编译产物。
+
+```bash
+NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
+  .venv/bin/python -m pytest -q tests/domain/test_provider_budget_postgres.py
+```
+
+本批不改 schema、迁移号、金额单位、连接保存或真实运行拦截；04b 的持久单位及旧写入者切换方案仍须按本节前述边界另行复核。
+
+**窄门禁：** `pnpm run check:changed -- --base c4f2cd48` 指定本批五文件通过（Ruff、mypy、发行策略、SQLite/PG 定向 39 项，其中 PostgreSQL 5 项）；隔离计量、报价、失败与派发事务相邻回归合计 173 项通过，临时 PostgreSQL 库已停止并清理。

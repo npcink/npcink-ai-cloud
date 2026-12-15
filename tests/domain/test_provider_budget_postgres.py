@@ -1,0 +1,174 @@
+"""Opt-in transaction proofs against a private, socket-only disposable PostgreSQL."""
+
+from __future__ import annotations
+
+import os
+import stat
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from threading import Barrier
+from time import sleep
+from uuid import uuid4
+
+import pytest
+from sqlalchemy import select, text
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import Session
+
+from app.adapters.providers.base import ProviderExecutionError
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
+from app.core.models import ProviderBudgetClaim
+from app.domain.runtime.provider_budget import ProviderBudgetService
+from tests.domain.test_provider_budget import _budget_run, _counter_state, _save_budget_limits
+
+
+@pytest.fixture
+def disposable_pg() -> Iterator[str]:
+    raw_socket = os.environ.get("NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET", "")
+    if not raw_socket:
+        pytest.skip("explicit private budget PostgreSQL socket is not configured")
+    socket_dir = Path(raw_socket).resolve(strict=True)
+    directory = socket_dir.stat()
+    if (
+        not socket_dir.is_relative_to(Path("/tmp").resolve())
+        or not stat.S_ISDIR(directory.st_mode)
+        or stat.S_IMODE(directory.st_mode) != 0o700
+        or directory.st_uid != os.geteuid()
+        or not stat.S_ISSOCK((socket_dir / ".s.PGSQL.5432").stat().st_mode)
+    ):
+        pytest.fail("budget PostgreSQL test requires a private temporary Unix socket")
+
+    base = URL.create("postgresql+psycopg", username="budget_fixture", database="postgres",
+                      query={"host": str(socket_dir)})
+    base_url = base.render_as_string()
+    schema = f"budget_{uuid4().hex}"
+    test_url = base.update_query_dict({"options": f"-csearch_path={schema}"}).render_as_string()
+    with get_session(base_url) as session:
+        assert session.scalar(text("SHOW listen_addresses")) == ""
+        session.execute(text(f'CREATE SCHEMA "{schema}"'))
+        session.commit()
+    try:
+        init_schema(test_url)
+        yield test_url
+    finally:
+        dispose_engine(test_url)
+        with get_session(base_url) as session:
+            session.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+            session.commit()
+        dispose_engine(base_url)
+
+
+@pytest.mark.parametrize(("scenario", "limit", "admissions"), [
+    ("same_dispatch", 0.05, 3),
+    ("same_dispatch_rollover", 0.05, 3),
+    ("different_dispatch", 0.12, 2),
+    ("all_rejected", 0.04, 0),
+])
+def test_concurrent_postgres_admission_preserves_identity_and_caps(
+    disposable_pg: str, scenario: str, limit: float, admissions: int,
+) -> None:
+    with get_session(disposable_pg) as session:
+        _save_budget_limits(session, day=1 if scenario == "all_rejected" else limit, month=limit)
+    start = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+    barrier = Barrier(3)
+
+    def attempt(index: int) -> tuple[str, ...] | None:
+        same = scenario.startswith("same_dispatch")
+        run, request = _budget_run(f"postgres-attempt-{0 if same else index}")
+        offset = 2 * index if scenario == "same_dispatch_rollover" else 0
+        service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=offset))
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            barrier.wait(timeout=10)
+            try:
+                receipt = service.claim_before_dispatch(
+                    session=session, run=run, request=request,
+                    provider_id="openai", model_id=request.model_id,
+                )
+            except ProviderExecutionError as error:
+                assert error.error_code == "provider.budget_exceeded"
+                session.commit()  # a failed runtime can still persist its outer receipt
+                return None
+            assert receipt is not None
+            sleep(0.08)  # let peers reach the same advisory and/or period locks before commit
+            session.commit()
+            return receipt.claim_ids
+
+    with ThreadPoolExecutor(max_workers=3) as threads:
+        results = list(threads.map(attempt, range(3)))
+    accepted = [item for item in results if item is not None]
+    assert len(accepted) == admissions
+    distinct = set(accepted)
+    assert len(distinct) == (1 if scenario.startswith("same_dispatch") else admissions)
+    with get_session(disposable_pg) as session:
+        claims = {r.claim_id: r.period_kind for r in session.scalars(select(ProviderBudgetClaim))}
+        assert set(claims) == {key for pair in distinct for key in pair}
+        assert all([claims[key] for key in pair] == ["day", "month"] for pair in accepted)
+        counters = _counter_state(session)
+        assert len(counters) == (2 if admissions else 0)
+        assert all(row[1] == round(0.05 * len(distinct), 6) for row in counters.values())
+
+
+def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_order(
+    disposable_pg: str,
+) -> None:
+    service = ProviderBudgetService()
+    ids: list[tuple[str, ...]] = []
+    with get_session(disposable_pg) as session:
+        _save_budget_limits(session, day=0.12, month=0.12)
+        for index in range(2):
+            run, request = _budget_run(f"first-reserve-{index}")
+            first = service.claim_before_dispatch(
+                session=session, run=run, request=request,
+                provider_id="openai", model_id=request.model_id,
+            )
+            assert first is not None
+            ids.append(first.claim_ids)
+            session.commit()
+    barrier = Barrier(4)
+    # The application pool has only three checkout slots. Exercise four real
+    # concurrent transactions using a test-local pool, not application config.
+    engine = get_engine(disposable_pg, pool_size=4, max_overflow=0)
+
+    def work(index: int) -> bool:
+        with Session(engine, autoflush=False, expire_on_commit=False) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            barrier.wait(timeout=10)
+            if index < 3:
+                # Two workers settle the first pair with opposite argument order,
+                # while a third settles the second attempt against the same scopes.
+                service.reconcile(
+                    session=session, claim_ids=(ids[0], ids[0][::-1], ids[1][::-1])[index],
+                    actual_cost_usd=0.02,
+                )
+                sleep(0.04)
+                session.commit()
+                return True
+            run, request = _budget_run("concurrent-reservation-versus-settlement")
+            try:
+                receipt = service.claim_before_dispatch(
+                    session=session, run=run, request=request,
+                    provider_id="openai", model_id=request.model_id,
+                )
+            except ProviderExecutionError as error:
+                assert error.error_code == "provider.budget_exceeded"
+                session.commit()
+                return False
+            session.commit()
+            return receipt is not None
+
+    try:
+        with ThreadPoolExecutor(max_workers=4) as threads:
+            *settled, reserved = list(threads.map(work, range(4)))
+    finally:
+        engine.dispose()
+    assert all(settled)
+    with get_session(disposable_pg) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == (6 if reserved else 4)
+        assert sum(c.status == "reconciled" and c.actual_cost_usd == 0.02 for c in claims) == 4
+        counters = _counter_state(session)
+        assert len(counters) == 2
+        assert {state[1] for state in counters.values()} == {0.09 if reserved else 0.04}

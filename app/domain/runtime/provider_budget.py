@@ -6,13 +6,14 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.adapters.providers.compatibility import NormalizedProviderUsage, estimate_token_cost
+from app.core.db import build_postgres_advisory_lock_material
 from app.core.models import (
     ProviderBudgetClaim,
     ProviderBudgetCounter,
@@ -76,8 +77,10 @@ class ProviderBudgetService:
         if daily_limit <= 0 and monthly_limit <= 0:
             return None
 
-        estimated_cost = self._estimate_dispatch_cost(request, config)
         dispatch_key = self._dispatch_key(run, provider_id, model_id, request.retry_count)
+        self._lock_dispatch(session, dispatch_key)
+        # Read after serialization: the winner may have used a different UTC period,
+        # and a replay must not be rejected against a cap it already occupied.
         existing_claims = list(
             session.scalars(
                 select(ProviderBudgetClaim)
@@ -86,7 +89,7 @@ class ProviderBudgetService:
                         (f"{dispatch_key}:day", f"{dispatch_key}:month")
                     )
                 )
-                .order_by(ProviderBudgetClaim.claim_id.asc())
+                .order_by(ProviderBudgetClaim.period_kind)
             )
         )
         if existing_claims:
@@ -97,6 +100,29 @@ class ProviderBudgetService:
                 ),
                 warning=False,
             )
+        estimated_cost = self._estimate_dispatch_cost(request, config)
+        # The caller may catch an admission error and commit its run failure. Only
+        # the budget changes belong to this savepoint, not that outer transaction.
+        with session.begin_nested():
+            return self._reserve_new_dispatch(
+                session=session, run=run, dispatch_key=dispatch_key, provider_id=provider_id,
+                account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
+                estimated_cost=estimated_cost, warning_ratio=self._warning_ratio(config),
+            )
+
+    def _reserve_new_dispatch(
+        self,
+        *,
+        session: Session,
+        run: RunRecord,
+        dispatch_key: str,
+        provider_id: str,
+        account_class: str,
+        daily_limit: float,
+        monthly_limit: float,
+        estimated_cost: float,
+        warning_ratio: float,
+    ) -> ProviderBudgetClaimReceipt:
         now = self.now_factory().astimezone(UTC)
         periods: list[tuple[str, datetime, datetime, float]] = []
         day_start = datetime(now.year, now.month, now.day, tzinfo=UTC)
@@ -131,7 +157,8 @@ class ProviderBudgetService:
             counter = session.scalar(
                 select(ProviderBudgetCounter)
                 .where(ProviderBudgetCounter.scope_key == scope_key)
-                .with_for_update()
+                .with_for_update(of=ProviderBudgetCounter)
+                .execution_options(populate_existing=True)
             )
             if counter is None:
                 raise ProviderExecutionError(
@@ -162,8 +189,9 @@ class ProviderBudgetService:
                 6,
             )
             ratio = float(counter.reserved_cost_usd) / max(float(counter.limit_cost_usd), 1e-9)
-            warning = warning or ratio >= self._warning_ratio(config)
-            if warning and not counter.warning_emitted:
+            period_warning = ratio >= warning_ratio
+            warning = warning or period_warning
+            if period_warning:
                 counter.warning_emitted = True
             claim_id = f"pclaim_{self._stable_id(dispatch_key + ':' + counter.period_kind)}"
             session.add(
@@ -206,20 +234,39 @@ class ProviderBudgetService:
         claim_ids: tuple[str, ...],
         actual_cost_usd: float | None,
     ) -> None:
-        now = self.now_factory().astimezone(UTC)
-        for claim_id in claim_ids:
-            claim = session.scalar(
-                select(ProviderBudgetClaim)
-                .where(ProviderBudgetClaim.claim_id == claim_id)
-                .with_for_update()
-            )
-            if claim is None or claim.status == "reconciled":
-                continue
-            counter = session.scalar(
+        if not claim_ids:
+            return
+        self._begin_sqlite_budget_write(session)
+        # Match reservation's order: lock all counters (day then month, stable
+        # scope order) before any claim. The scope lookup itself is non-locking.
+        claim_filter = ProviderBudgetClaim.claim_id.in_(claim_ids)
+        counters = {
+            row.scope_key: row
+            for row in session.scalars(
                 select(ProviderBudgetCounter)
-                .where(ProviderBudgetCounter.scope_key == claim.scope_key)
-                .with_for_update()
+                .where(ProviderBudgetCounter.scope_key.in_(
+                    select(ProviderBudgetClaim.scope_key).where(claim_filter)
+                ))
+                .order_by(ProviderBudgetCounter.period_kind, ProviderBudgetCounter.scope_key)
+                .with_for_update(of=ProviderBudgetCounter)
+                .execution_options(populate_existing=True)
             )
+        }
+        claims = list(session.scalars(
+            select(ProviderBudgetClaim)
+            .where(claim_filter)
+            .order_by(
+                ProviderBudgetClaim.period_kind, ProviderBudgetClaim.scope_key,
+                ProviderBudgetClaim.claim_id,
+            )
+            .with_for_update(of=ProviderBudgetClaim)
+            .execution_options(populate_existing=True)
+        ))
+        now = self.now_factory().astimezone(UTC)
+        for claim in claims:
+            if claim.status == "reconciled":
+                continue
+            counter = counters.get(claim.scope_key)
             actual = (
                 float(claim.reserved_cost_usd or 0.0)
                 if actual_cost_usd is None
@@ -381,6 +428,29 @@ class ProviderBudgetService:
                     )
                     provider_policy = connection_config.get("spend_budget")
         return provider_policy if isinstance(provider_policy, dict) else None
+
+    @staticmethod
+    def _begin_sqlite_budget_write(session: Session) -> None:
+        connection = session.connection()
+        if connection.dialect.name != "sqlite":
+            return
+        if not connection.connection.driver_connection.in_transaction:
+            # SQLite's legacy driver mode does not start a DB transaction for a
+            # SELECT or SAVEPOINT. Start the caller's write transaction explicitly
+            # so releasing a savepoint cannot commit it, and serialize writers.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    def _lock_dispatch(self, session: Session, dispatch_key: str) -> None:
+        if session.get_bind().dialect.name == "postgresql":
+            material = build_postgres_advisory_lock_material(
+                "provider-budget-dispatch.v1", dispatch_key,
+            )
+            session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"),
+                {"material": material},
+            )
+        else:
+            self._begin_sqlite_budget_write(session)
 
     @staticmethod
     def _ensure_counter(
