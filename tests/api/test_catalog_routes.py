@@ -15,6 +15,7 @@ from app.api.routes import internal as internal_routes
 from app.core.config import Settings
 from app.core.db import dispose_engine, init_schema
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from tests.conftest import (
     TEST_INTERNAL_AUTH_TOKEN,
@@ -219,6 +220,16 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
+    CatalogService(database_url).store_provider_snapshot(ProviderCatalogSnapshot(
+        provider_id="fixture", display_name="Fixture", adapter_type="openai",
+        models=[CatalogModelSeed(
+            "fixture/cny", "fixture", "vision", "available", price_input=0.30,
+            price_output=1.20, raw_json={TEXT_PRICE_CNY: {
+                "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+                "revision": "quote-private-marker", "price_input": 2.0, "price_output": 8.0,
+            }},
+        )],
+    ))
     seed_site_auth(database_url, site_id="site_catalog", scopes=["catalog:read"])
 
     settings = Settings(
@@ -265,6 +276,24 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
     assert revision_response.json()["message"] == "platform models revision loaded"
     assert list_response.json()["data"]["platform_models"]["surface"] == "platform_models"
     assert detail_response.json()["data"]["platform_model"]["surface"] == "platform_models"
+
+    for alias in ("models", "platform-models"):
+        path = f"/v1/catalog/{alias}"
+        detail = f"{path}/fixture/cny"
+        listed = client.get(path, headers=build_auth_headers("GET", path, site_id="site_catalog"))
+        loaded = client.get(
+            detail, headers=build_auth_headers("GET", detail, site_id="site_catalog"),
+        )
+        assert loaded.status_code == listed.status_code == 200
+        items = listed.json()["data"]["items"]
+        item = next(row for row in items if row["model_id"] == "fixture/cny")
+        assert "quote-private-marker" not in listed.text + loaded.text
+        assert item[TEXT_PRICE_CNY] == loaded.json()["data"][TEXT_PRICE_CNY] == {
+            "unit": "per_million_tokens_cny", "status": "ready", "is_free": False,
+            "rates": {"price_input": 2, "price_output": 8,
+                      "price_cache_read": None, "price_cache_write": None},
+        }
+        assert (item["price_input"], item["price_output"]) == (0.30, 1.20)
 
     dispose_engine(database_url)
 

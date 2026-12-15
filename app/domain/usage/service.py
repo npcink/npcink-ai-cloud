@@ -11,14 +11,24 @@ from app.adapters.repositories.stats_repository import StatsRepository
 from app.core.db import get_session
 from app.core.models import (
     CatalogInstance,
+    CatalogModel,
     HealthSnapshot,
     ProviderCallRecord,
     RunRecord,
 )
+from app.domain.catalog.pricing import (
+    CNY_TEXT_PRICE_UNIT,
+    TEXT_PRICE_CNY,
+    TEXT_PRICE_FIELDS,
+    project_text_price_cny,
+)
 from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.health.scoring import assess_instance_health
 from app.domain.usage import value_helpers
-from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    profile_uses_text_pricing,
+    runtime_candidate_source_profile_id,
+)
 
 
 def _coerce_int(value: object, default: int = 0) -> int:
@@ -43,6 +53,39 @@ def _dict_value(value: object) -> dict[str, object]:
 
 def _datetime_value(value: object) -> datetime | None:
     return value if isinstance(value, datetime) else None
+
+
+def _profile_text_price_cny(
+    candidate_rows: list[dict[str, Any]], bound_instance_ids: list[str],
+) -> dict[str, Any]:
+    # Keep a vanished slot in coverage. Repeated IDs are one catalog candidate.
+    by_id = {row["instance_id"]: row[TEXT_PRICE_CNY] for row in candidate_rows}
+    counts = dict.fromkeys(("ready", "partial", "missing", "invalid"), 0)
+    rates: dict[str, list[float]] = {field: [] for field in TEXT_PRICE_FIELDS}
+    for key in dict.fromkeys(bound_instance_ids):
+        quote = by_id.get(key)
+        if quote is None:
+            counts["missing"] += 1
+            continue
+        counts[quote["status"]] += 1
+        for field, value in quote["rates"].items():
+            if value is not None:
+                rates[field].append(value)
+    if not bound_instance_ids:
+        status = "no_samples"
+    elif counts["ready"] == sum(counts.values()):
+        status = "complete"
+    elif counts["ready"] or counts["partial"]:
+        status = "partial"
+    else:
+        status = "unavailable"
+    return {
+        "unit": CNY_TEXT_PRICE_UNIT, "status": status, "counts": counts,
+        "ranges": {
+            key: {"min": min(values) if values else None, "max": max(values) if values else None}
+            for key, values in rates.items()
+        },
+    }
 
 
 class UsageInstanceNotFoundError(ValueError):
@@ -444,11 +487,13 @@ class UsageService:
                 ]
             )
 
+        uses_text_pricing = profile_uses_text_pricing(profile.profile_id, profile.execution_kind)
         models_by_id = {model.model_id: model for model in models}
         candidate_rows = [
             self._serialize_hosted_instance_metadata(
                 instance,
                 models_by_id.get(instance.model_id),
+                include_text_pricing=uses_text_pricing,
             )
             for instance in instances
         ]
@@ -497,6 +542,10 @@ class UsageService:
                 "output_min": min(price_outputs) if price_outputs else None,
                 "output_max": max(price_outputs) if price_outputs else None,
             },
+            "pricing_cny": (
+                _profile_text_price_cny(candidate_rows, candidate_instance_ids)
+                if uses_text_pricing else None
+            ),
             "candidates": candidate_rows,
         }
 
@@ -1839,7 +1888,9 @@ class UsageService:
     def _serialize_hosted_instance_metadata(
         self,
         instance: CatalogInstance,
-        model: Any | None,
+        model: CatalogModel | None,
+        *,
+        include_text_pricing: bool = True,
     ) -> dict[str, Any]:
         capability_tags = [
             str(tag).strip() for tag in list(instance.capability_tags or []) if str(tag).strip()
@@ -1854,6 +1905,7 @@ class UsageService:
             "capability_tags": capability_tags,
             "price_input": None if model is None else model.price_input,
             "price_output": None if model is None else model.price_output,
+            TEXT_PRICE_CNY: project_text_price_cny(model) if include_text_pricing else None,
             "revision": "" if model is None else str(model.revision or ""),
             "updated_at": self._format_datetime_or_empty(instance.updated_at),
         }

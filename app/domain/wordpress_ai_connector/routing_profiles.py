@@ -33,6 +33,11 @@ TEXT_MODEL_CONSUMER_PROFILE_IDS = frozenset({
 TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID}
 
 
+def profile_uses_text_pricing(profile_id: str, execution_kind: str) -> bool:
+    # The shared chain includes vision.ai, not independent vision routes.
+    return profile_id in TEXT_MODEL_PROFILE_IDS or execution_kind == "text"
+
+
 def runtime_candidate_source_profile_id(profile_id: str) -> str:
     if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
         return WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID

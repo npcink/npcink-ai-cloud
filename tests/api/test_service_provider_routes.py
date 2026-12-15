@@ -18,6 +18,7 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.api.routes import service as service_routes
 from app.core.db import get_session
 from app.core.models import (
+    CatalogModel,
     ModelReferenceModel,
     ModelReferenceSource,
     ProviderConnection,
@@ -27,6 +28,7 @@ from app.core.models import (
 from app.core.secrets import (
     decrypt_provider_connection_secret,
 )
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_PROFILE_ID,
@@ -634,7 +636,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, client = _build_client(tmp_path)
+    database_url, client = _build_client(tmp_path)
 
     def fake_fetch_catalog(self: Any) -> ProviderCatalogSnapshot:
         provider_id = str(getattr(self, "provider_id", "") or "")
@@ -714,6 +716,17 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert test_data["receipt"]["audit_filters"]["event_kind"] == "provider_connection.test"
     assert "deepseek-secret-value" not in json.dumps(test_response.json())
 
+    # Persist a synthetic quote directly; the real CNY writer remains closed.
+    with get_session(database_url) as session:
+        model = session.get(CatalogModel, "deepseek/deepseek-chat")
+        assert model is not None
+        model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+            "revision": "quote-private-marker", "price_input": 0, "price_output": 0,
+            "price_cache_write": 5,
+        }}
+        session.commit()
+
     routing_response = client.get(
         "/internal/service/admin/runtime-profiles",
         headers=build_internal_headers(),
@@ -730,6 +743,12 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert deepseek_instances[0]["provider_display_name"] == "DeepSeek"
     assert deepseek_instances[0]["adapter_type"] == "openai"
     assert deepseek_instances[0]["model_id"] == "deepseek/deepseek-chat"
+    assert "quote-private-marker" not in routing_response.text
+    native = deepseek_instances[0][TEXT_PRICE_CNY]
+    assert native["status"] == "ready"
+    assert native["rates"]["price_input"] == 0
+    assert native["rates"]["price_cache_write"] == 5
+    assert native["is_free"] is False
 
 
 def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(

@@ -3,10 +3,12 @@
 import math
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from typing import Literal, TypedDict
 
 from app.adapters.providers.compatibility import NormalizedProviderUsage, estimate_token_cost
 from app.core.models import CatalogModel
 from app.domain.commercial.currency import CNY_AMOUNT_QUANTUM, cny_amount
+from app.domain.model_capabilities.contracts import model_supports_execution_kind
 
 TEXT_PRICE_CNY = "text_price_cny"
 NATIVE_TEXT_COST = "native_text_cost"
@@ -56,6 +58,39 @@ def cny_text_rates(quote: dict[str, object]) -> dict[str, float | None]:
             raise ValueError("CNY text rate exceeds three decimal places per million")
         rates[key] = rate
     return rates
+
+
+class TextPriceCnyView(TypedDict):
+    unit: str
+    status: Literal["missing", "invalid", "partial", "ready"]
+    is_free: bool | None
+    rates: dict[str, float | None]
+
+
+def project_text_price_cny(model: CatalogModel | None) -> TextPriceCnyView | None:
+    """Publish catalog rates, not provenance or permission to dispatch."""
+    if model is not None and not model_supports_execution_kind(model.feature, "text"):
+        return None
+    quote = read_text_price_cny(model.raw_json) if model is not None else None
+    view: TextPriceCnyView = {
+        "unit": CNY_TEXT_PRICE_UNIT, "status": "missing", "is_free": None,
+        "rates": dict.fromkeys(TEXT_PRICE_FIELDS),
+    }
+    if quote is None:
+        return view
+    try:
+        rates = cny_text_rates(quote)
+    except (InvalidOperation, OverflowError, ValueError):
+        view["status"] = "invalid"
+        return view
+    view["rates"] = rates
+    if rates["price_input"] is not None and rates["price_output"] is not None:
+        view["status"] = "ready"
+        # Unspecified cache rates use the input rate; explicit positive cache rates aren't free.
+        view["is_free"] = not any(rates.values())
+    elif any(rate is not None for rate in rates.values()):
+        view["status"] = "partial"
+    return view
 
 
 def estimate_cny_text_cost(

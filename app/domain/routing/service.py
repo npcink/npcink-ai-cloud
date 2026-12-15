@@ -21,7 +21,10 @@ from app.domain.routing.errors import (
     RoutingProfileNotFoundError,
 )
 from app.domain.routing.models import RoutingCandidate, RoutingResolution
-from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_PROFILE_IDS
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_PROFILE_IDS,
+    profile_uses_text_pricing,
+)
 
 
 class RoutingService:
@@ -62,8 +65,7 @@ class RoutingService:
             models_by_id = repository.models_by_id({row.model_id for row in instances})
             # The full text qualification includes the same vision request path.
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
-            # The shared chain includes vision.ai, not independent vision routes.
-            uses_text_pricing = uses_text_model or execution_kind == "text"
+            uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
             needs_evidence = uses_text_model or execution_kind in {
                 "vision", "image_generation", "audio_generation",
             }

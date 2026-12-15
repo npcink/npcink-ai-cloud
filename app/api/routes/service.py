@@ -57,6 +57,7 @@ from app.domain.audio_generation.workbench import (
     AudioWorkbenchError,
     AudioWorkbenchService,
 )
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, project_text_price_cny
 from app.domain.catalog.service import CatalogService
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
@@ -1395,6 +1396,7 @@ def _serialize_hosted_runtime_instance(
         "upstream_status": str(model_metadata.get("upstream_status") or "current"),
         "price_input": model.price_input,
         "price_output": model.price_output,
+        TEXT_PRICE_CNY: project_text_price_cny(model),
         "vision_evidence": serialized_capability_evidence.get("vision"),
         "capability_evidence": serialized_capability_evidence,
     }

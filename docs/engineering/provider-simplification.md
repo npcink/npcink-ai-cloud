@@ -594,3 +594,13 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **退出条件：** 05c 只接明确单位读字段及不可旧写状态；06 在确认专一 CNY 保存契约、排净旧 writer/在途并验收新界面后移除旧 USD 表单和本批阻止它覆盖 CNY 的临时兼容路径。没有改真正额度、派发、迁移或共享配置。
 
 **窄门禁：** `pnpm run check:changed -- --base 65aaa811` 指定 8 文件，通过发行策略、Ruff、mypy 和 11 项定向测试。追加已有设置、原生/旧预算、结算、并发与 `0095` SQLite／私有 PostgreSQL 迁移共 141 项、零跳过；6 条既有驱动/Starlette 弃用警告。覆盖 PostgreSQL 已有行和首次插入竞争、SQLite 写锁、两种连接后备、最小格点、跨年及错单位 counter。私有 PostgreSQL 已停止并清理。
+
+### CNY-05b2：人民币文本报价只读投影（2026-12-16）
+
+- **改前 SQLite 对照：** 同一合成供应商留下旧价格 `.30/1.20`，分别写合法 `2/8`、明确全零、基础价为零但缓存写入收费、部分报价、坏单位／精度及没有标记。目录列表／详情、Admin 托管实例、用量单实例及画像候选均只给旧价；画像绑定中已消失一个实例，仍只有旧 USD 范围。
+- **以后改哪里：** [目录报价](../../app/domain/catalog/pricing.py)共用原 `read_text_price_cny`／`cny_text_rates`，只公开 `text_price_cny` 的 `unit=per_million_tokens_cny`、`status`、`is_free`、四个 `rates`。`ready` 指双基础价已知，不代表可派发；`partial` 指有价但基础项缺失，`missing` 指无标记或无已知费率，`invalid` 指坏标记，`null` 指文本报价不适用。基础价全零、有效缓存价也为零才是明确免费；缓存费率未单列时原运行算法沿用输入价，投影仍显示 `null`，不伪造缓存报价。只公开单位、状态和数值，不回传报价来源、修订、备注或凭据。目录两组别名、Admin 托管实例与 Stats hosted 两个元数据接口使用同一投影；旧 `price_input/price_output` 原样保留为 USD，不换标、不换算。
+- [UsageService](../../app/domain/usage/service.py) `pricing_cny` 给画像 `complete/partial/unavailable/no_samples`、报价状态计数和已知明示费率的独立范围。按绑定唯一实例计数，失踪或不适用槽位不能充当已覆盖；实际无绑定不冒充零。使用选路同一用途边界（共享五用途含 `vision.ai`，加普通 text）；不把独立视觉、图片、向量当文本收费。画面可见性、能力证明及选路未改；画像仍仅四次原有批量查询。
+- **06 阻塞，本批不改写方：** 合成标记 `ready` 后用 fixture Adapter 普通 `refresh_catalog()` 刷同模型、不带标记，`ready → missing`；05b2 准确显示缺失，但不能替代后续连接保存／目录刷新防退和队列切换。另用隔离 SQLite 和 mock Adapter 核 Admin 模型试跑：目录仅有标记仍不等于 CNY 门禁；在没有启用 CNY 预算、目录并存旧价时，试跑仍交给旧 USD 请求并返回 `basis=catalog` 的 `amount_usd≈0.0000132`。现有 `basis=reference` 是调用后诊断，仅接受新鲜、同供应商同型号的明确 USD 参考，不是新写入、预占或 CNY 报价。06 必须核实这条独立入口，禁止在切换后经试跑或刷新掉回 USD。未发外部请求。
+- **后续与回退：** 05c 只核对/迁移 UI、CLI 与外仓消费者：明确区分报价、已发生费用、预算和历史美元；不得用旧美元补缺失人民币。06 在消费者验收、可靠发布报价、真实入口互斥、旧在途和回退均有证据后，移除旧 USD 表单／覆盖保护、旧费率投影、新计价 FX 回退及临时阻断，保留历史需要的旧只读证据。此批仅本地增量输出，可单独回退，不改历史账、额度、真实配置、推理、迁移或实际 CNY 写入。
+
+**窄门禁：** `pnpm run check:changed -- --base 95c4adcf` 指定本批 13 文件，通过发布策略、Ruff、mypy 和 90 项定向 API／契约／投影测试。追加目录、原生报价、用量、选路、试跑参考和预算保护处共 128 项，零跳过；两批均在隔离 SQLite 和私有 socket PostgreSQL 18.4 运行，只各有一条既有 Starlette 弃用警告。覆盖五处相同报价、两组公开别名、坏／缺／部分／零、正缓存、真实绑定缺失和重复、用途中立及原有查询次数。私有 PostgreSQL 已停止并清理。

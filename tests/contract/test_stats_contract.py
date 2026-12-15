@@ -10,6 +10,7 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
+    CatalogModel,
     HealthSnapshot,
     ProviderCallRecord,
     ProviderConnection,
@@ -17,6 +18,7 @@ from app.core.models import (
     RuntimeGuardEvent,
 )
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
@@ -98,6 +100,12 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         for health_snapshot in health_snapshots:
             health_snapshot.measured_at = now - timedelta(minutes=5)
 
+        model = session.get(CatalogModel, "gpt-4.1-mini")
+        assert model is not None
+        model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+            "revision": "quote-private-marker", "price_input": 2.0, "price_output": 8.0,
+        }}
         session.commit()
 
     probe_end = now.replace(second=0, microsecond=0)
@@ -403,6 +411,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "provider_ids",
         "capability_tags",
         "pricing",
+        "pricing_cny",
         "candidates",
     }
     assert set(hosted_profile_metadata_payload["data"]["pricing"].keys()) == {
@@ -424,6 +433,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
             "capability_tags",
             "price_input",
             "price_output",
+            TEXT_PRICE_CNY,
             "revision",
             "updated_at",
         }
@@ -443,9 +453,20 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "capability_tags",
         "price_input",
         "price_output",
+        TEXT_PRICE_CNY,
         "revision",
         "updated_at",
     }
+    assert "quote-private-marker" not in (
+        hosted_instance_metadata_response.text + hosted_profile_metadata_response.text
+    )
+    pricing = hosted_profile_metadata_payload["data"]["pricing_cny"]
+    assert set(pricing) == {"unit", "status", "counts", "ranges"}
+    assert pricing["unit"] == "per_million_tokens_cny"
+    assert pricing["ranges"]["price_output"] == {"min": 8, "max": 8}
+    quote = hosted_instance_metadata_payload["data"][TEXT_PRICE_CNY]
+    assert set(quote) == {"unit", "status", "is_free", "rates"}
+    assert quote["rates"]["price_input"] == 2
 
     usage_payload = usage_response.json()
     assert set(usage_payload["data"].keys()) == {
@@ -483,6 +504,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "tokens_in_total",
         "tokens_out_total",
         "cost_total",
+        "provider_cost_cny",
         "active_sites_total",
         "last_seen_at",
     }
