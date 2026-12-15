@@ -663,8 +663,9 @@ class SiteKnowledgeVectorProfileAdminService:
             timeout_seconds=float(self.settings.siliconflow_timeout_seconds),
             app_name=self.settings.project_name,
         )
+        # Distinct authorized probes must not replay the same budget claim.
         request = ProviderExecutionRequest(
-            run_id="site-knowledge-vector-profile-probe",
+            run_id=f"site-knowledge-vector-profile-probe-{uuid4().hex}",
             site_id="admin_site_knowledge_vector_profile",
             ability_name="npcink-cloud/site-knowledge-vector-profile-probe",
             profile_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
@@ -679,7 +680,7 @@ class SiteKnowledgeVectorProfileAdminService:
         )
         budget_guard = ProviderBudgetService()
         budget_run = RunRecord(
-            run_id="site-knowledge-vector-profile-probe",
+            run_id=request.run_id,
             site_id="admin_site_knowledge_vector_profile",
             ability_name="npcink-cloud/site-knowledge-vector-profile-probe",
             profile_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
