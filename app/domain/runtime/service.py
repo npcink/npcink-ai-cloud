@@ -136,7 +136,10 @@ from app.domain.runtime.availability import (
     require_runtime_available,
 )
 from app.domain.runtime.callback_delivery import RuntimeCallbackDeliveryService
-from app.domain.runtime.contract_validation import RuntimeContractValidator
+from app.domain.runtime.contract_validation import (
+    RuntimeContractValidator,
+    build_base_execution_contract,
+)
 from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.errors import (
     RuntimeBatchLimitExceededError,
@@ -6323,15 +6326,10 @@ class RuntimeService:
                     "polling_interval_sec": 5,
                 }
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "task_backend": (
                 policy.get("task_backend") if isinstance(policy.get("task_backend"), dict) else {}
             ),
@@ -6351,15 +6349,10 @@ class RuntimeService:
                     "polling_interval_sec": 10,
                 }
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or CLOUD_BATCH_RUNTIME_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": "cloud_batch_runtime_result.v1",
             "runtime_owner": "npcink-local-automation-runtime",
             "cloud_role": "runtime_detail",
@@ -6375,15 +6368,10 @@ class RuntimeService:
         policy = self._apply_runtime_controls(dict(request.policy), request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or MEDIA_BATCH_PLAN_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "plan_contract": "media_derivative_batch_plan.v1",
             "final_writes": "core_proposal_required",
             "direct_wordpress_write": False,
@@ -6394,15 +6382,10 @@ class RuntimeService:
         policy = self._apply_runtime_controls(dict(request.policy), request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": MEDIA_GOVERNANCE_AUDIT_RESULT_CONTRACT,
             "cloud_role": "runtime_detail",
             "inventory_owner": "local_wordpress_host",
@@ -6417,15 +6400,10 @@ class RuntimeService:
         policy = self._apply_runtime_controls(dict(request.policy), request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or SITE_OPS_ANALYSIS_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": SITE_OPS_ANALYSIS_RESULT_CONTRACT,
             "cloud_role": "runtime_detail",
             "write_posture": "suggestion_only",
@@ -6455,15 +6433,10 @@ class RuntimeService:
                 "polling_interval_sec": 10,
             }
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or IMAGE_CONTEXT_EVIDENCE_PROFILE_ID,
             "execution_pattern": execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": "image_context_evidence.v1",
             "provider_source": "cloud_vision_model",
             "final_writes": "core_proposal_required",
@@ -6481,15 +6454,10 @@ class RuntimeService:
         policy = self._apply_runtime_controls(dict(request.policy), request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or IMAGE_SOURCE_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "provider_source": "cloud_managed",
             "candidate_contract": "image_candidate.v1",
             "final_writes": "core_proposal_required",
@@ -6501,15 +6469,10 @@ class RuntimeService:
         policy = self._apply_runtime_controls(dict(request.policy), request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "provider_source": "cloud_managed",
         }
         return policy

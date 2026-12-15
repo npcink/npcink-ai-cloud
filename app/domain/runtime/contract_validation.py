@@ -79,6 +79,18 @@ from app.domain.wordpress_ai_connector.contracts import (
 )
 
 
+def build_base_execution_contract(request: RuntimeRequest) -> dict[str, object]:
+    """Only fields shared by all paths; profile, dispatch and classification vary."""
+    return {
+        "ability_name": request.ability_name,
+        "contract_version": request.contract_version,
+        "storage_mode": request.storage_mode,
+        "timeout_seconds": max(0, request.timeout_seconds),
+        "retry_max": max(0, request.retry_max),
+        "retention_ttl": max(0, request.retention_ttl),
+    }
+
+
 class CallbackTargetResolver(Protocol):
     def resolve_callback_target(
         self,
@@ -453,15 +465,10 @@ class RuntimeContractValidator:
             )
 
         execution_contract: dict[str, object] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": resolution.profile_id,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "task_backend": task_backend,
             "callback_target": callback_target,
         }
