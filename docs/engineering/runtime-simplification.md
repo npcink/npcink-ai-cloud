@@ -118,6 +118,14 @@ LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](p
 - [事务反例](../../tests/domain/test_runtime_provider_transactions.py)：模拟授权返回打开已关闭的后端、替换队列模式、扩大回调模式，普通和 worker 会话的 `resolve`、`execute` 均须返回 `runtime.contract_override_out_of_range`，执行不创建 Run 或调用记录。合法关闭后端仍保留原始证据。改前 8 个用例均失败，改后含事务、队列、契约、执行器与执行 API 五文件 193 项通过，Ruff/mypy 通过。
 - 代价：曾依赖越界覆盖的配置将明确失败。发布前检查实际覆盖项，按原契约纠正配置；回退本提交会重新引入引用共享风险。只有明确修订契约时才允许扩大覆盖，不得通过修改原字典绕开校验。
 
+## 12. 预解析与执行共享校验，不共享副作用（2026-12-15）
+
+- [RuntimeService](../../app/domain/runtime/service.py) 原来两次维护暂停、文章审阅、敏感数据、图片制品存储和模型契约判断。现在通用入口只改 `_validate_runtime_ingress`；普通模型的音频、图片、Connector 输入只改 `_prepare_model_request`。校验细节仍由 [RuntimeContractValidator](../../app/domain/runtime/contract_validation.py) 负责。执行前先分流确定性格式化等专项任务，不让它们误进模型调用。
+- 新请求与已存 Run 的图片制品判断原来分别写了相同的编辑画像字符串。现在 `_requires_image_artifact` 共用正式画像常量，覆盖直接生图、Connector 编辑，不把所有 Connector 图片任务当成直接生图。输入存储检查、翻译和结果制品处理采用同一范围，不开启暂停入口。
+- 同步执行直接使用已经校验的 Connector 输入，不再重新按能力判型并以空字典兜底。`resolve` 的 `candidates` 和 `selected_candidate` 读刚生成的 `routing_candidates`，不再重新序列化一遍；内存中它们是同一份只读用途的数据，不得单独修改其中一路。对外 JSON 字段不删。
+- **不能合并**：执行先核对站点与幂等重放，再查新候选、校验制品并授权；预解析不创建 Run。Worker 恢复的是跨时间边界的持久化输入，必须重新核对暂停、站点、契约与制品，不得把它当成重复解析删掉。保留旧指纹重放和失败处理。若回退同步恢复两条入口与调用地图；只有新契约确需不同校验次序时才拆分。
+- 同步更正[请求链路地图](../wordpress-ai-request-path-map-v1.md)中已过期的客户端画像决定权、初始队列状态、站点证据顺序和适配器列表，保留原跨仓来源。未做跨仓实机验收。[Connector 双入口对照](../../tests/api/test_wordpress_ai_connector_runtime.py)含无效契约、主备与快照 27 项改前改后通过。执行、队列、重放、格式化、图片、暂停和契约等十文件 451 项通过，Ruff/mypy 通过。
+
 ## 第三阶段：产品取舍清单，不是删除授权
 
 以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。

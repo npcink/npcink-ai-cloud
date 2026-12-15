@@ -1109,14 +1109,10 @@ def test_connector_runtime_contract_fails_closed(
             "object_revision": "7",
         }
 
-    response = _execute(
-        client,
-        payload,
-        idempotency_key=f"connector-contract-{case}",
-    )
-
-    assert response.status_code == 400
-    assert response.json()["error_code"] == expected_error
+    for operation in (_resolve, _execute):
+        response = operation(client, payload, idempotency_key=f"connector-contract-{case}")
+        assert response.status_code == 400
+        assert response.json()["error_code"] == expected_error
     assert provider.requests == []
 
 
@@ -1301,7 +1297,10 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         run = session.get(RunRecord, run_id)
         assert run is not None
         assert planned.status_code == 200, planned.json()
-        plan = planned.json()["data"]["policy"]
+        data = planned.json()["data"]
+        plan = data["policy"]
+        assert data["candidates"] == plan["routing_candidates"]
+        assert data["selected_candidate"] == data["candidates"][0]
         for field in (
             "retry_max", "max_retries", "timeout_ms", "timeout_seconds", "allow_fallback",
             "connector_primary_instance_id", "routing_candidates", "execution_contract",

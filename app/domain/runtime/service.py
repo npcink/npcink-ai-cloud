@@ -242,6 +242,9 @@ from app.domain.web_search.contracts import (
     WebSearchContractViolation,
 )
 from app.domain.web_search.service import WebSearchProviderError, WebSearchService
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+)
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
 __all__ = [
@@ -377,7 +380,7 @@ class RuntimeService:
             budget_guard=ProviderBudgetService(),
         )
 
-    def resolve(self, request: RuntimeRequest) -> dict[str, object]:
+    def _validate_runtime_ingress(self, request: RuntimeRequest) -> None:
         require_runtime_available(
             ability_name=request.ability_name, execution_kind=request.execution_kind,
             contract_version=request.contract_version, profile_id=request.profile_id,
@@ -388,18 +391,29 @@ class RuntimeService:
         ):
             article_review.validate_request(request)
         self.contract_validator.validate_runtime_data_handling_contract(request)
-        self._validate_image_generation_artifact_storage(request)
-        connector_envelope: dict[str, Any] | None = None
-        if self._is_audio_generation_request(request):
-            self.contract_validator.validate_audio_generation_contract(request)
-        if self._is_image_generation_request(request):
-            self.contract_validator.validate_image_generation_contract(request)
-        if self._is_wordpress_ai_connector_request(request):
-            connector_envelope = self.contract_validator.validate_connector_runtime_contract(
-                request
+        if (
+            self._requires_image_artifact(request)
+            and str(request.storage_mode or "").strip() == RUNTIME_STORAGE_MODE_NO_STORE
+        ):
+            raise RuntimeExecutionContractError(
+                "image_generation.artifact_storage_required",
+                "image generation requires result_only or full_store_with_ttl storage",
             )
-            request.input_payload = connector_envelope
 
+    def _prepare_model_request(self, request: RuntimeRequest) -> dict[str, Any] | None:
+        """Normalize the Connector envelope before fingerprinting, never on replayed output."""
+        if request.ability_name in AUDIO_GENERATION_ABILITIES:
+            self.contract_validator.validate_audio_generation_contract(request)
+        if request.ability_name in IMAGE_GENERATION_ABILITIES:
+            self.contract_validator.validate_image_generation_contract(request)
+        if request.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
+            return None
+        request.input_payload = self.contract_validator.validate_connector_runtime_contract(request)
+        return request.input_payload
+
+    def resolve(self, request: RuntimeRequest) -> dict[str, object]:
+        self._validate_runtime_ingress(request)
+        connector_envelope = self._prepare_model_request(request)
         resolution = self.routing_service.resolve(
             profile_id=request.profile_id,
             execution_kind=request.execution_kind,
@@ -453,9 +467,8 @@ class RuntimeService:
         )
         should_enqueue = self._should_enqueue(request, merged_policy)
 
-        candidates = [
-            self._serialize_routing_candidate(candidate) for candidate in resolution.candidates
-        ]
+        # The routing snapshot already contains the public candidates in dispatch order.
+        candidates = cast(list[dict[str, object]], merged_policy["routing_candidates"])
         task_backend_status = "queued" if should_enqueue else "running"
 
         return {
@@ -477,22 +490,9 @@ class RuntimeService:
         }
 
     def execute(self, request: RuntimeRequest) -> RuntimeExecutionResponse:
-        require_runtime_available(
-            ability_name=request.ability_name,
-            execution_kind=request.execution_kind,
-            contract_version=request.contract_version,
-            profile_id=request.profile_id,
-        )
-        if (
-            request.ability_name == article_review.ABILITY
-            or request.contract_version == article_review.REQUEST_CONTRACT
-        ):
-            article_review.validate_request(request)
-        self.contract_validator.validate_runtime_data_handling_contract(request)
+        self._validate_runtime_ingress(request)
         if request.ability_name == CONTENT_FORMAT_ABILITY:
             return execute_formatting(self, request)
-        self._validate_image_generation_artifact_storage(request)
-        connector_envelope: dict[str, Any] | None = None
         if self._is_cloud_batch_runtime_request(request):
             return self._execute_cloud_batch_runtime_request(request)
         if self._is_site_ops_analysis_request(request):
@@ -509,16 +509,8 @@ class RuntimeService:
             return self._execute_site_knowledge_request(request)
         if self._is_web_search_request(request):
             return self._execute_web_search_request(request)
-        if self._is_audio_generation_request(request):
-            self.contract_validator.validate_audio_generation_contract(request)
-        if self._is_image_generation_request(request):
-            self.contract_validator.validate_image_generation_contract(request)
-        if self._is_wordpress_ai_connector_request(request):
-            connector_envelope = self.contract_validator.validate_connector_runtime_contract(
-                request
-            )
-            request.input_payload = connector_envelope
 
+        connector_envelope = self._prepare_model_request(request)
         trace_id = request.trace_id or uuid4().hex
         run_id = f"run_{uuid4().hex}"
         request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
@@ -656,12 +648,12 @@ class RuntimeService:
                 return response
 
             provider_input_payload = request.input_payload
-            if self._is_wordpress_ai_connector_request(request):
+            if connector_envelope is not None:
                 try:
                     provider_input_payload = self._prepare_wordpress_operation_execution_input(
                         run,
                         repository=repository,
-                        connector_envelope=connector_envelope or {},
+                        connector_envelope=connector_envelope,
                     )
                 except RuntimeErrorBase as error:
                     if not error.error_code.startswith("grounded_answer."):
@@ -3016,7 +3008,7 @@ class RuntimeService:
         repository: RuntimeRepository,
         input_payload: dict[str, Any],
     ) -> dict[str, Any]:
-        if not self._is_image_generation_run(run):
+        if not self._requires_image_artifact(run):
             return input_payload
         review = self._dict_or_empty(input_payload.get("review"))
         if str(review.get("prompt_translation_mode") or "") != "required":
@@ -3253,7 +3245,7 @@ class RuntimeService:
         policy: dict[str, object],
         finalization_context: object | None,
     ) -> dict[str, Any]:
-        if self._is_image_generation_run(run):
+        if self._requires_image_artifact(run):
             try:
                 provider_output = self._materialize_image_generation_output(
                     run,
@@ -6047,33 +6039,13 @@ class RuntimeService:
     def _is_image_source_request(self, request: RuntimeRequest) -> bool:
         return request.ability_name in IMAGE_SOURCE_ABILITIES
 
-    def _is_image_generation_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in IMAGE_GENERATION_ABILITIES
-
     @staticmethod
-    def _is_wordpress_ai_image_editing_request(request: RuntimeRequest) -> bool:
-        return (
-            request.ability_name in CONNECTOR_RUNTIME_ABILITIES
-            and request.execution_kind == "image_generation"
-            and request.profile_id == "wp-ai.image-editing"
+    def _requires_image_artifact(subject: RuntimeRequest | RunRecord) -> bool:
+        return subject.ability_name in IMAGE_GENERATION_ABILITIES or (
+            subject.ability_name in CONNECTOR_RUNTIME_ABILITIES
+            and subject.execution_kind == "image_generation"
+            and subject.profile_id == WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID
         )
-
-    def _validate_image_generation_artifact_storage(self, request: RuntimeRequest) -> None:
-        if (
-            (
-                self._is_image_generation_request(request)
-                or self._is_wordpress_ai_image_editing_request(request)
-            )
-            and str(request.storage_mode or RUNTIME_STORAGE_MODE_RESULT_ONLY).strip()
-            == RUNTIME_STORAGE_MODE_NO_STORE
-        ):
-            raise RuntimeExecutionContractError(
-                "image_generation.artifact_storage_required",
-                "image generation requires result_only or full_store_with_ttl storage",
-            )
-
-    def _is_audio_generation_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in AUDIO_GENERATION_ABILITIES
 
     def _is_media_batch_plan_request(self, request: RuntimeRequest) -> bool:
         return request.ability_name in MEDIA_BATCH_PLAN_ABILITIES
@@ -6096,15 +6068,12 @@ class RuntimeService:
     def _is_web_search_request(self, request: RuntimeRequest) -> bool:
         return request.ability_name in WEB_SEARCH_ABILITIES
 
-    def _is_wordpress_ai_connector_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in CONNECTOR_RUNTIME_ABILITIES
-
     def _is_wordpress_ai_connector_managed_request(self, request: RuntimeRequest) -> bool:
-        if self._is_wordpress_ai_connector_request(request):
+        if request.ability_name in CONNECTOR_RUNTIME_ABILITIES:
             return True
         input_payload = request.input_payload if isinstance(request.input_payload, dict) else {}
         return (
-            self._is_image_generation_request(request)
+            request.ability_name in IMAGE_GENERATION_ABILITIES
             and request.channel == "wordpress_ai_connector"
             and str(input_payload.get("source_surface") or "") == "wordpress_ai_connector"
             and str(input_payload.get("connector_id") or "") == "npcink-cloud"
@@ -6113,16 +6082,6 @@ class RuntimeService:
 
     def _is_image_source_run(self, run: RunRecord) -> bool:
         return str(run.ability_name or "") in IMAGE_SOURCE_ABILITIES
-
-    def _is_image_generation_run(self, run: RunRecord) -> bool:
-        return (
-            str(run.ability_name or "") in IMAGE_GENERATION_ABILITIES
-            or (
-                str(run.ability_name or "") in CONNECTOR_RUNTIME_ABILITIES
-                and str(run.execution_kind or "") == "image_generation"
-                and str(run.profile_id or "") == "wp-ai.image-editing"
-            )
-        )
 
     def _is_audio_generation_run(self, run: RunRecord) -> bool:
         return str(run.ability_name or "") in AUDIO_GENERATION_ABILITIES

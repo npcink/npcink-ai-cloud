@@ -1,6 +1,7 @@
 # WordPress AI 请求链路地图（含代码位置）
 
-Status: active reference map.
+Status: active reference map. Cloud 主链于 2026-12-15 按本地实现复核；修改取舍和反例查
+[Runtime 维护记录](engineering/runtime-simplification.md)与[供应商维护记录](engineering/provider-simplification.md)。
 
 本文只做一件事：把「用户在编辑器点一下 AI 按钮，到结果回来、采用行为再回流」这条跨仓库链路
 画成一张可对照代码位置的地图。
@@ -20,7 +21,7 @@ WordPress 编辑器（官方 AI 插件 ai/ai.php 在标题旁画按钮）
         ↓  官方插件经 wpai_* 过滤器选中 Cloud provider
 Npcink Cloud Addon（连接 / 授权 / 任务投影 / 实现官方 SDK 的 Provider 接口）
         ↓  POST /v1/runtime/execute
-Npcink AI Cloud（画像 → 路由 → Provider 执行 → Run 记录）
+Npcink AI Cloud（契约 → 幂等检查 → 路由与授权 → 创建 Run → Provider 执行 → 更新结果）
         ↓  返回建议
 WordPress（官方插件展示建议对话框 → 人工修改 → 保存 / 发布）
         ↓  采用与质量事件
@@ -66,70 +67,57 @@ Addon 通过 WordPress 过滤器回答，代码在
 `npcink-cloud-addon/includes/class-cloud-runtime-client.php` 的
 `execute_runtime( $payload, $trace_id, $idempotency_key )` → **`POST /v1/runtime/execute`**。
 
-payload 里带 `profile_id`（决定走哪个画像）、`trace_id` 和幂等键。
+用 `run_id` 串联运行记录、调用与用量。请求可以带 `profile_id`，但对 Connector 文本请求，
+Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中的 `text.balanced` 判断实际选模。
 
-### ⑤ Cloud 认证与契约校验
+### ⑤ Cloud 认证与请求映射
 
-`app/api/routes/runtime.py` 的 `POST /execute`（第 717 行）：
+[HTTP 入口](../app/api/routes/runtime.py)的 `execute_runtime` 要求 `runtime:execute` 和幂等键；
+`resolve_runtime` 只做预解析，有独立的 `runtime:resolve` 要求。两者均核对认证站点，
+`_build_runtime_request` → `_resolve_runtime_fields` 组装 `RuntimeRequest`。外部站点不匹配返回
+`auth.site_mismatch`。预解析不是实际执行的必经步骤，不会替后续执行锁定候选。
 
-- `authorize_public_request(require_idempotency=True, required_scope="runtime:execute")`
-- 校验 `payload.site_id` 与认证站点一致，不一致返回 `auth.site_mismatch`
+### ⑥ 按请求类型分派，先查重放
 
-### ⑥ 按请求类型分派
+[RuntimeService.execute](../app/domain/runtime/service.py) 先做 `_validate_runtime_ingress`。
+专项任务各走原有入口；普通模型走 `_prepare_model_request`。Connector 校验外层与 WordPress
+操作契约后，以规范化输入生成客户端指纹，核对站点绑定，查 `get_idempotent_replay`。
+命中时返回已存结果，不重选模型、不重新消费可能过期的制品。未命中才走下面的步骤。
 
-`app/domain/runtime/service.py` 的 `RuntimeService.execute()`（第 428 行）先做类型分派。
-WordPress AI 请求走这一支：
+### ⑦ 路由解析和授权
 
-```python
-if self._is_wordpress_ai_connector_request(request):
-    connector_envelope = self.contract_validator.validate_connector_runtime_contract(request)
-    request.input_payload = connector_envelope
-```
+[任务映射](../app/domain/wordpress_ai_connector/routing_profiles.py) 决定技术画像；
+[RoutingService.resolve](../app/domain/routing/service.py) 查可用候选。
+`text_generation`（含标题）走 `wp-ai.short-text`。`wp-ai.editorial`、`wp-ai.classification`、
+`text.ai`、`vision.ai` 保留各自契约，通过 `runtime_candidate_source_profile_id` 共用短文本候选。
+图片生成和编辑分属 `wp-ai.image-generation`、`wp-ai.image-editing`。有画像不代表产品入口开放。
 
-### ⑦ 路由解析（画像在这里生效）
-
-```python
-resolution = self.routing_service.resolve(
-    profile_id=request.profile_id,
-    execution_kind=request.execution_kind,
-)
-```
-
-画像 ID 定义在 `app/domain/wordpress_ai_connector/routing_profiles.py`：
-
-| 画像 ID | 用途 |
-| --- | --- |
-| `wp-ai.short-text` | **标题改写走这个** |
-| `wp-ai.editorial` | 正文编辑 |
-| `wp-ai.classification` | 分类与判定 |
-| `wp-ai.image-generation` | 图片生成 |
-| `wp-ai.audio-generation` | 音频生成 |
-
-候选结构是 `RoutingCandidate`（`app/domain/routing/models.py`），字段含
-`provider_id`、`model_id`、`instance_id`、`region`、`weight`、`health_status`、`context_window` 与各项价格。
+`_select_connector_slots` 处理固定主备，`_build_model_policy` 记录候选和限制。执行前还要检查
+输入制品、商业授权、批量限制和覆盖后的策略；`resolve` 的校验和事务顺序不等同于 `execute`。
 
 ### ⑧ 创建 Run
 
-同一方法里：`build_request_fingerprint()` 生成幂等指纹，`run_id` 形如 `run_<uuid>`，
-再由 `run_lifecycle_service` 落库，初始状态 `queued`。
-实现见 `app/domain/runtime/run_lifecycle.py` 与 `run_records` 表。
+[create_durable_run](../app/domain/runtime/run_lifecycle.py) 写 `run_records`。同步初始为 `running`；
+整次卸载且后端启用时为 `queued`，加密执行输入、提交后通知队列。Worker 进入 `_execute_existing_run`，
+再次检查暂停状态、解码输入并重新核对 Connector 契约与站点。优先用保存的路由快照，没有候选才重新解析。
 
-### ⑨ Provider 执行
+### ⑨ 组装实际模型输入（在文本调用之前）
 
-`app/domain/runtime/provider_execution.py` 的 `execute_candidate_chain()` 按候选链依次尝试，
-每次尝试写一条 `ProviderCallRecord`；`enforce_context_budget()` 管住上下文长度。
-外部服务接入在 `app/adapters/providers/`（openai / anthropic / openrouter / siliconflow / vllm / tei / minimax / litellm）。
+`_prepare_wordpress_operation_execution_input` 读取所需制品，调用
+[WordPressOperationRuntime](../app/domain/wordpress_ai_connector/runtime.py) 的 `build_provider_input`。
+`apply_site_knowledge_reference` 仅在任务契约要求事实证据时走对应检索；无足够证据可在文本调用前失败。
+不能把普通标题请求当成必然发生了检索，也不能把旧的背景注入标记当成当前验收依据。
 
-### ⑩ 站点背景注入（适用时）
+### ⑩ Provider 执行
 
-`app/domain/wordpress_ai_connector/runtime.py` 的 `apply_site_knowledge_reference()`
-会写 `generation_context_status=applied`、`references_applied` 与参考数量到 provider input metadata；
-失败分支也写明确原因。
+同步和队列都直接进入 [execute_candidate_chain](../app/domain/runtime/provider_execution.py)，
+由执行器控制预算、重试、备用及用量记录。查实际 `ProviderCallRecord`，不要把候选数当成调用次数。
+外部服务查[适配器注册](../app/adapters/providers/registry.py)，历史 vLLM / OpenRouter 连接不再各有包装类。
 
 ### ⑪ Run 收尾
 
-`succeed_run()` / `fail_run()` / `cancel_run_durably()` 把状态落为
-`succeeded` / `failed` / `canceled`。完整状态流转：`queued → running → succeeded / failed / canceled`。
+`succeed_run()` / `fail_run()` / `cancel_run_durably()` 把状态落为 `succeeded` / `failed` / `canceled`。
+[RuntimeRunProjector](../app/domain/runtime/run_projection.py) 统一公开执行上下文；重放取历史记录，不按当前请求重算。
 
 ### ⑫ 结果返回并展示
 
@@ -162,10 +150,10 @@ Cloud 返回 → Addon → 官方插件弹出建议对话框（可编辑文本�
 - **Cloud 负责**：Provider 执行、运行状态、用量与权益证据、诊断证据、只读元数据投影。
 - **Cloud 不是**：第二控制面、能力注册表、工作流注册表、提示词真值、审批系统、WordPress 写入方。
 
-## 已知未完成项
+## 历史核对与验收边界
 
 - 站点背景注入的**公开结果投影**曾缺少 generation-context 字段，因此出现过
-  「向量调用确实发生」但「公开结果无法证明注入」的并存事实；补只读证据投影是既定最小改动方向。
+  「向量调用确实发生」但「公开结果无法证明注入」的并存事实；这是原排查背景，不是恢复旧注入机制的授权。
 - 标题任务的端到端证据链已有记录，但**不扩大**为所有 AI 任务、所有页面或生产版本均已通过。
 
 以上两点的完整核对过程、日期与证据状态保留在
