@@ -893,11 +893,9 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
     direct_repository_calls = 0
     direct_commercial_calls = 0
     extracted_calls = 0
-    service_function_names: set[str] = set()
+    delegates_candidates = False
     service_provider_execute_calls = 0
     for node in ast.walk(service_tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            service_function_names.add(node.name)
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         if (
@@ -919,9 +917,11 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
             and isinstance(node.func.value.value, ast.Name)
             and node.func.value.value.id == "self"
             and node.func.value.attr == "provider_execution_service"
-            and node.func.attr == "record_provider_call"
         ):
-            extracted_calls += 1
+            if node.func.attr == "record_provider_call":
+                extracted_calls += 1
+            if node.func.attr == "execute_candidate_chain":
+                delegates_candidates = True
         if (
             isinstance(node.func.value, ast.Name)
             and node.func.value.id == "provider"
@@ -932,7 +932,7 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
     assert direct_repository_calls == 0
     assert direct_commercial_calls == 0
     assert extracted_calls == 14
-    assert {"_execute_existing_run", "_execute_candidate_chain"} <= service_function_names
+    assert delegates_candidates
     assert service_provider_execute_calls == 0
     assert any(
         isinstance(node, ast.Call)
@@ -941,20 +941,6 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
         and node.func.value.id == "provider"
         and node.func.attr == "execute"
         for node in ast.walk(module_tree)
-    )
-    runtime_service = next(
-        node
-        for node in service_tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "RuntimeService"
-    )
-    candidate_method = next(
-        node
-        for node in runtime_service.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_execute_candidate_chain"
-    )
-    assert len(candidate_method.body) == 1
-    assert "provider_execution_service.execute_candidate_chain" in ast.unparse(
-        candidate_method.body[0]
     )
 
 

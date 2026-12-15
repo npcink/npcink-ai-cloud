@@ -697,12 +697,12 @@ class RuntimeService:
                         run, repository=repository, idempotent_replay=False,
                     )
 
-            self._execute_candidate_chain(
-                run,
+            self.provider_execution_service.execute_candidate_chain(
+                run=run,
                 repository=repository,
                 candidates=resolution.candidates,
                 input_payload=provider_input_payload,
-                connector_envelope=connector_envelope,
+                finalization_context=connector_envelope,
             )
             session.commit()
             return self._build_execution_response(
@@ -2999,26 +2999,9 @@ class RuntimeService:
                 )
                 return
 
-        self._execute_candidate_chain(
-            run,
-            repository=repository,
-            candidates=candidates,
-            input_payload=input_payload,
-            connector_envelope=connector_envelope,
-        )
-
-    def _execute_candidate_chain(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        candidates: list[RoutingCandidate],
-        input_payload: dict[str, Any],
-        connector_envelope: dict[str, Any] | None = None,
-    ) -> None:
         self.provider_execution_service.execute_candidate_chain(
-            repository=repository,
             run=run,
+            repository=repository,
             candidates=candidates,
             input_payload=input_payload,
             finalization_context=connector_envelope,

@@ -305,4 +305,3 @@ def test_result_normalization_module_and_runtime_service_keep_boundaries() -> No
     assert "self._materialize_audio_generation_output(" in service_source
     assert "provider.execute(" not in service_source
     assert "provider.execute(" in provider_execution_source
-    assert "def _execute_candidate_chain(" in service_source

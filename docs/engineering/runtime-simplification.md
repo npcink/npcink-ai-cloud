@@ -38,3 +38,15 @@ HTTP 和内部调用原来各复制一次队列配置。改 [models.py 的 polli
 API 只给整批卸载和知识库同步补缺，显式非空配置（包括禁用）不覆盖。保留内部知识库原有适用范围。
 本地重复对照 4,800 组请求和策略快照相同；请求映射、知识库、批处理和图片证据 API 83 项通过，
 包括显式禁用、inline 和三条排队响应的间隔。暂停实现的测试夹具不代表恢复产品入口。
+
+## 4–5. 直达候选执行器，测试守住职责而不是转发函数
+
+`RuntimeService._execute_candidate_chain` 只把 `connector_envelope` 改名为 `finalization_context`，
+导致查找真实执行点多一次跳转。实时请求和队列恢复现在都直接进入
+[RuntimeProviderExecutionService.execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。
+输入准备、会话提交和失败恢复仍在各调用方；预算、重试、备用切换和 Provider 调用仍在执行器。
+
+三个测试文件原来要求该私有方法存在，甚至检查只有一条语句。删除这些形状要求，保留对
+委派、依赖方向、禁止直接 Provider 调用、用量和仓储边界的检查。不要为满足旧断言恢复空壳。
+本地 `test_runtime_{provider_execution,result_normalization,run_lifecycle}` 及同步幂等、队列完成、
+Connector 主备和用量行为回归合计 59 项通过。实现与对应测试必须一起回退。
