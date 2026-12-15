@@ -5,6 +5,7 @@ import {
   forwardBackendJson,
 } from '@/app/api/admin/_shared';
 import { getPublicBaseUrl } from '@/lib/env';
+import { copySessionCookie } from '@/lib/response-cookies';
 
 const ADMIN_SESSION_COOKIE = 'npcink_admin_session_token';
 const INVALID_UPSTREAM_ERROR_CODE = 'proxy.admin_login_invalid_response';
@@ -24,24 +25,6 @@ function buildAdminLoginHeaders(
   headers['X-Forwarded-Proto'] = trustedOrigin.protocol.replace(/:$/, '');
   headers['X-Forwarded-Port'] = trustedOrigin.port;
   return headers;
-}
-
-function readSetCookieHeaders(response: Response): string[] {
-  const accessor = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
-  if (typeof accessor === 'function') {
-    return accessor.call(response.headers);
-  }
-  const value = response.headers.get('set-cookie');
-  return value ? [value] : [];
-}
-
-function copyAdminSessionCookie(source: Response, target: NextResponse): void {
-  for (const value of readSetCookieHeaders(source)) {
-    const cookieName = value.split(';', 1)[0]?.split('=', 1)[0]?.trim();
-    if (cookieName === ADMIN_SESSION_COOKIE) {
-      target.headers.append('set-cookie', value);
-    }
-  }
 }
 
 function sanitizeAdminRedirect(value: string): string {
@@ -178,7 +161,7 @@ export async function POST(request: NextRequest) {
       redirectLocation = sanitizeAdminRedirect(`${parsed.pathname}${parsed.search}${parsed.hash}`);
     } catch {}
     const response = redirectWithinAdmin(redirectLocation);
-    copyAdminSessionCookie(backendResponse, response);
+    copySessionCookie(backendResponse, response, ADMIN_SESSION_COOKIE);
     response.headers.set('Cache-Control', 'no-store');
     return response;
   }
@@ -202,7 +185,7 @@ export async function POST(request: NextRequest) {
   if (!wantsJson) {
     if (backendResponse.ok) {
       const response = redirectWithinAdmin(redirect);
-      copyAdminSessionCookie(backendResponse, response);
+      copySessionCookie(backendResponse, response, ADMIN_SESSION_COOKIE);
       response.headers.set('Cache-Control', 'no-store');
       return response;
     }
