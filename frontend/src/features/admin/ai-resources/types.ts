@@ -1,3 +1,5 @@
+import type { ProviderCostCny } from '../provider-cost-cny';
+
 export type ResourceStatus =
   | 'ready'
   | 'missing_secret'
@@ -174,7 +176,7 @@ export type ProviderModelHealthRow = {
   p95_latency_ms: number | null;
   tokens_in: number;
   tokens_out: number;
-  cost: number | null;
+  provider_cost_cny: ProviderCostCny | null;
   retry_count: number;
   fallback_count: number;
   last_error_code: string;

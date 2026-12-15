@@ -3373,3 +3373,16 @@ CLI 0.1.2 安装包哈希与 M4 实际 24h/7d 只读查询已验证；两窗均�
 本机 `admin-service-settings-v2.spec.ts` PC 回归 40 项通过，覆盖 1440×1050 有效连接兜底、正微额与明确零、1024×1050 损坏一周期、临界占用显示 `<100%` 并作为预警、已停止或已停用不会被另一个供应商的异常吞掉、真实配置错误仍报告，以及刷新/停用/409 和迟到响应。截图在 `/tmp/npcink-05c3a-pc.nfMS8K/` 各用例输出目录（`cny-budget-native-1440.png`、`cny-budget-partial-1024.png`、`cny-budget-*-protected.png`）。浏览器跑模拟接口，另用隔离 SQLite/TestClient 核对真实 API 响应；未更新视觉基线，不代表 M4、人工验收或生产。
 
 CNY-05c3a 后端补漏不新增元素或入口：合法运行别名的数据仍在同一个 UTC 日/月表，错误或歧义通过已有预算配置异常位置及页头汇总显示；不把诊断来源或停用来源当成有效额度。其直接证据是隔离 GET 与预占对验，不单独声明 UI 或生产验收。
+
+### CNY-05c3b AI 资源与 Economics 费用只读（2026-12-16）
+
+| 层级 | 处置与入口 |
+| --- | --- |
+| 常显 | `/admin/ai-resources` 健康表和 `/admin/economics` 用量表保留当前窗口／月份、调用数、已存 CNY 金额或明确状态；部分证据同时显示 `known/total`，微额不舍入为免费。 |
+| 按需 | 现有定义说明继续解释留存计量、已存调用费用和本机账单分摊；未新增面板、TAB、弹窗或写入口。 |
+| 技术证据 | 共享 `readProviderCostCny` 核对调用总数、金额形状、完整性及旧账缺快照；健康／Economics 只读 `provider_cost_cny`。Economics 两个后端源必须回显所请求 `month`，缺失或错月只使该源进入已有 error 态，另一源和本地账单保持可用。 |
+| 删除重复 | 移除两条展示链的旧 USD 消费和 Economics 的 `zeroCostWithCalls`；不从 FX、当前报价、目录参考价或 `amount_usd` 重算，不上传本机账单，不把调用估算与本地账单／利润率相加。ModelTestDialog、订阅／站点／Portal 仍留 05c3c／06。 |
+
+本机反例夹具覆盖原生 `¥0.001820`、明确零、未知、微额 `¥0.00000004`、旧固化 `¥0.001966`、部分 `4/6`、旧账缺快照、无样本和坏金额；独立 Vitest 9 文件 117 项通过。Economics 原文件 9/9 通过，另有两项隔离 PC 验收对照真实隔离 GET 夹具，两页核对 1440／1024、切窗、双来源 503、缺月／错月、回切和本机账单不出网。截图与日志在 `/tmp/cny-verify.2VQhox/review3b-accepted/`，其中 `health-narrow.png` 和 `economics-all.png` 核看覆盖与金额，`economics-add-bill-1056-zh.png` 核对窄窗账单，均未入仓。未改视觉基线，不代表 M4、人工验收或生产。
+
+本批只读前端路径及测试夹具，未改 API 写方、目录参考价、模型试跑旧 USD、CLI、外仓、真实请求或派发。05c3c 继续订阅／站点／Portal 读方，06 才处理旧 USD 兼容退出。

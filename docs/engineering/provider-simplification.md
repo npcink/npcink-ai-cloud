@@ -645,4 +645,14 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 **本机门禁：** 05c3a 前端 `check:changed`（含 Vitest 29、类型、ESLint、Admin 契约）、视觉治理、服务设置 Playwright 40 项通过。补漏 `check:changed -- --base 1e53de8b` 通过 Ruff／mypy 及 SQLite、私有 PostgreSQL 47 项；定向扩围覆盖服务设置、registry、路由与运行回执、金额及预算事务共 235 项通过、零跳过。隔离重跑来源反例 12 组，显式预算连接查询三次均为 0；未同步 M4，未改共享库或部署。
 
-**计量夹具补漏：** 独立 340 项复核中，19 项在 `reserve_bound` 准备阶段因混币配置被正确拒绝，尚未执行原结算/拒绝断言。`test_native_call_metering.py` 现先用纯 USD 生成旧预占，再替换为纯 CNY 设置；不改已有 counter/claim。`usd-pair` 仍注入真实旧 USD claim IDs，其余损坏组合仅用 CNY 构造。原精确断言、跨 UTC 年月、失败仍按用量入账、旧预占未结及外层提交无副作用均保留。检索到的其他混币夹具均为显式拒绝验证；未改产品代码或放松混币拒绝。`check:changed -- --base c5091385`（含该文件 38 项）及私有 SQLite／PostgreSQL 定向扩围 85 项通过、零跳过；未重跑独立 340 项。
+**计量夹具补漏：** 独立 340 项复核中，19 项在 `reserve_bound` 准备阶段因混币配置被正确拒绝，尚未执行原结算/拒绝断言。`test_native_call_metering.py` 现先用纯 USD 生成旧预占，再替换为纯 CNY 设置；不改已有 counter/claim。`usd-pair` 仍注入真实旧 USD claim IDs，其余损坏组合仅用 CNY 构造。原精确断言、跨 UTC 年月、失败仍按用量入账、旧预占未结及外层提交无副作用均保留。检索到的其他混币夹具均为显式拒绝验证；未改产品代码或放松混币拒绝。`check:changed -- --base c5091385`（含该文件 38 项）及私有 SQLite／PostgreSQL 定向扩围 85 项通过、零跳过；主会话之后以 `f649ac85` 独立归档重跑：SQLite／私有 PostgreSQL 340 项全过、6 条警告、零跳过；另复验 12 组来源归属、显式预算三次预占的连接 SQL 均为 0。
+
+### CNY-05c3b AI 资源与 Economics 费用只读（2026-12-16）
+
+- **改前反例：** 隔离接口的原生 `¥0.001820`、明确零、未知、微额 `¥0.00000004`、旧账固化 `¥0.001966` 和混合 `¥0.00378604` 在 AI 资源健康表／Economics 中分别被显示为 `$0`、`—` 或旧 USD；部分已知的 `4/6` 覆盖和旧账缺快照也丢失。另模拟坏金额和计数；旧页面不检查已存证据。请求 `2026-10` 曾照常显示响应明确声明的 `2026-12`。
+- **最小处置：** 新增一个小型共享 CNY 证据读取器和展示组件，核对 `status`、调用总数、覆盖数和金额形状，拒绝小于最小显示单位的非零金额；健康目录与 Economics 只读取 `provider_cost_cny`，调用估算列统一标为 CNY。`complete`、`partial`、`unknown`、`no_samples` 分别显示金额、已知小计及 `known/total`、未知、无样本；缺旧快照另列技术证据。坏形状、非法金额及旧 `cost`／`provider_call_cost_usd` 均返回不可用，不转 FX、不按当前报价补算。Economics 本地账单仍只参与既有本地分摊／毛利，不和调用估算混合。
+- **月份与归属：** Economics 两个只读源按后端契约必须返回请求的 `data.month`；前端拒绝缺失或错月响应，仅将该源置为 error，另一源与本机账单保持独立。真实后端现有的 `provider_call_cost_usd` 和 `provider_call_total_usd` 仍保留给旧契约，但本批展示不读、不改标；`text_price_cny`／`pricing_cny` 在本分支 `frontend/src` 没有消费点，不增报价面板；目录参考价和 `ModelTestDialog` 的 `amount_usd` 仍是独立来源，切换前核对并退出试跑的旧计价路径（06），不能换标。
+- **Admin 信息层级：** 常显为当前窗口／月份、CNY 金额、来源状态、覆盖／缺口；按需保留计算定义和本地账单说明；技术证据为调用覆盖、旧快照缺口和无效形状。删除重复的 USD 投影、`zeroCostWithCalls`、FX／当前报价重算；不新增面板、权限或写入口。见[落实台账](../admin-information-hierarchy-implementation-ledger.md#cny-05c3b-ai-资源与-economics-费用只读2026-12-16)。
+- **回退与后续：** 本批只改前端读方、共享显示和隔离夹具，可单独回退；保留后端旧字段和历史账原义。05c3c 继续核对订阅、站点、Portal 与未覆盖外仓消费者；06 在完整读方和真实切换验收后删除临时 USD 兼容与试跑／刷新旁路。未发外部请求，未开真实 CNY 写入／派发。
+
+**窄门禁：** 05c3b 独立收据：Vitest 9 文件 117 项通过，前端类型检查通过；Economics 原文件 9/9 通过，另有两项隔离 PC 验收覆盖 8 组两页、1024／1440、切窗、双源各自错月和缺月、503、回切及无上传。截图与日志保存在 `/tmp/cny-verify.2VQhox/review3b-accepted/`（未入仓）。`check:changed -- --base f649ac85` 指定本批 18 文件，通过发布策略、类型、ESLint、49 项定向 Vitest 与 Admin 契约；`check:admin-ui:visual-governance` 与完整 `check:admin-ui:visual` 通过，后者本机 Chromium 267 项全过。未改视觉基线。

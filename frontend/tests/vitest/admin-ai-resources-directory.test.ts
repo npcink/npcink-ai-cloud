@@ -96,6 +96,8 @@ describe('AI resources provider model health normalization', () => {
             tokens_in: 12000,
             tokens_out: 34000,
             cost: 0.8621,
+            provider_cost_cny: { amount: 0.001966, status: 'complete', known_count: 412,
+              unknown_count: 0, legacy_missing_snapshot_count: 0 },
             retry_count: 1,
             fallback_count: 2,
             last_error_code: '',
@@ -132,19 +134,27 @@ describe('AI resources provider model health normalization', () => {
       call_count: 412,
       avg_latency_ms: 1805,
       p95_latency_ms: 4120,
-      cost: 0.8621,
+      provider_cost_cny: { amount: 0.001966, status: 'complete' },
       fallback_count: 2,
     });
   });
 
-  it.each([undefined, -1, Number.NaN])('keeps missing or invalid cost %s unknown', cost => {
-    const health = normalizeProviderModelHealth({ windows: [{ window_id: 'last_24h', rows: [{ provider_id: 'local', model_id: 'model', cost }] }] });
-    expect(health?.windows[0].rows[0].cost).toBeNull();
+  it.each([undefined, -1, Number.NaN, 0.5, 0])('does not use legacy cost %s as CNY evidence', cost => {
+    const health = normalizeProviderModelHealth({ windows: [{ window_id: 'last_24h', rows: [{
+      provider_id: 'local', model_id: 'model', call_count: 1, cost, cost_known: false,
+    }] }] });
+    expect(health?.windows[0].rows[0].provider_cost_cny).toBeNull();
   });
 
-  it('does not mistake a partial total for a complete cost', () => {
-    const health = normalizeProviderModelHealth({ windows: [{ window_id: 'last_24h', rows: [{ provider_id: 'local', model_id: 'model', cost: 0.000004, cost_known: false }] }] });
-    expect(health?.windows[0].rows[0].cost).toBeNull();
+  it('projects recorded CNY with partial coverage instead of a legacy USD amount', () => {
+    const cost = { amount: 0.00378604, status: 'partial', known_count: 4, unknown_count: 2,
+      legacy_missing_snapshot_count: 1 };
+    const health = normalizeProviderModelHealth({ windows: [{ window_id: 'last_24h', rows: [{
+      provider_id: 'local', model_id: 'model', call_count: 6, cost: 0.000373, provider_cost_cny: cost,
+    }] }] });
+    const row = health?.windows[0].rows[0];
+    expect(row).toMatchObject({ provider_cost_cny: cost });
+    expect(row).not.toHaveProperty('cost');
   });
 
   it('keeps an unknown default window id on the first window', () => {

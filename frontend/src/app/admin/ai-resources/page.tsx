@@ -1,6 +1,6 @@
 'use client';
 
-import { formatUsdAmount } from '@/lib/format-usd';
+import { AdminProviderCostCny } from '@/components/admin/AdminProviderCostCny';
 
 import Link from 'next/link';
 import { modelIdentityKeys, upstreamModelId } from '@/features/admin/ai-resources/model-reference-identity';
@@ -384,7 +384,7 @@ function ProviderModelHealthPanel({ health, connections, translate }: ProviderMo
                     {translate('provider_health_col_p95', 'P95')}
                   </th>
                   <th scope="col" className="border-b border-slate-200 px-2 py-2 text-right font-normal dark:border-slate-800">
-                    {translate('provider_health_col_cost', 'Cost')}
+                    {translate('provider_health_col_cost', 'Call estimate · CNY')}
                   </th>
                   <th scope="col" className="border-b border-slate-200 px-2 py-2 text-right font-normal dark:border-slate-800">
                     {translate('provider_health_col_fallback', 'Fallbacks')}
@@ -420,7 +420,7 @@ function ProviderModelHealthPanel({ health, connections, translate }: ProviderMo
                         {formatProviderModelLatency(row.p95_latency_ms)}
                       </td>
                       <td className="border-b border-slate-100 px-2 py-2 text-right dark:border-slate-800/60">
-                        {formatUsdAmount(row.cost)}
+                        <AdminProviderCostCny cost={row.provider_cost_cny} />
                       </td>
                       <td className="border-b border-slate-100 px-2 py-2 text-right dark:border-slate-800/60">{row.fallback_count}</td>
                       <td className="border-b border-slate-100 px-2 py-2 text-right text-xs dark:border-slate-800/60">

@@ -6,15 +6,17 @@ import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 import { AdminWorkbenchDialog } from '@/components/admin/AdminWorkbenchDialog';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
+import { AdminProviderCostCny } from '@/components/admin/AdminProviderCostCny';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { allocateEconomicsBillCosts, buildEconomicsMargin, type EconomicsBillInput, type EconomicsUsageInput, type EconomicsRevenueInput } from '@/features/admin/economics/allocation';
+import { acceptEconomicsMonth } from '@/features/admin/economics/allocation';
 
 const client = createApiClient({ idempotencyPrefix: 'admin_economics' });
 const currentMonth = () => new Date().toISOString().slice(0, 7);
 const validMonth = (month: string) => /^(?:[1-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month) && Number(month.slice(0, 4)) < 9999;
-type Usage = EconomicsUsageInput & { generated_at: string };
-type Revenue = EconomicsRevenueInput & { subscription_revenue_cny: number; credit_pack_revenue_cny: number; refunds_cny: number };
+type Usage = EconomicsUsageInput & { generated_at: string; month?: string };
+type Revenue = EconomicsRevenueInput & { subscription_revenue_cny: number; credit_pack_revenue_cny: number; refunds_cny: number; month?: string };
 type Bill = EconomicsBillInput & { id: string };
 type Source<T> = { month: string; value: T | null; state: 'loading' | 'ready' | 'error' };
 const storageKey = (month: string) => `npcink_economics_bills_${month}`;
@@ -52,10 +54,18 @@ export default function AdminEconomicsPage() {
     setRevenueSource({ month, value: null, state: 'loading' });
     // Bills and their derived estimates never enter requests or logs.
     void client.request<Usage>(`/api/admin/economics/usage-by-family?month=${encodeURIComponent(month)}`, { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setUsageSource({ month, value: data, state: 'ready' }); })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const accepted = acceptEconomicsMonth(data, month);
+        setUsageSource(accepted ? { month, value: accepted, state: 'ready' } : { month, value: null, state: 'error' });
+      })
       .catch(() => { if (!controller.signal.aborted) setUsageSource({ month, value: null, state: 'error' }); });
     void client.request<Revenue>(`/api/admin/economics/revenue?month=${encodeURIComponent(month)}`, { signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setRevenueSource({ month, value: data, state: 'ready' }); })
+      .then(({ data }) => {
+        if (controller.signal.aborted) return;
+        const accepted = acceptEconomicsMonth(data, month);
+        setRevenueSource(accepted ? { month, value: accepted, state: 'ready' } : { month, value: null, state: 'error' });
+      })
       .catch(() => { if (!controller.signal.aborted) setRevenueSource({ month, value: null, state: 'error' }); });
     return () => controller.abort();
   }, [month, refresh]);
@@ -92,7 +102,7 @@ export default function AdminEconomicsPage() {
     <AdminDataTableFrame density="compact" title={t('admin.economics.usage')} dataUi="economics-usage" resultLabel={`${familyNames.length}`}>
       {sourceState(usageSource) === 'error' ? <p role="alert" className="p-3">{t('admin.economics.usage_error')}</p> : null}
       <table className="w-full min-w-[42rem] text-left text-sm [&_th:not(:first-child)]:text-right [&_td:not(:first-child)]:text-right"><thead><tr>{['family', 'runs', 'tokens', 'calls', 'recorded_cost', 'allocated_cost'].map(key => <th key={key} className="px-3 py-2">{label(key)}</th>)}</tr></thead><tbody>
-        {usage ? allocation.rows.map(row => <tr key={row.family} className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2">{familyLabel(row.family)}</td><td className="px-3 py-2 tabular-nums">{row.runs}</td><td className="px-3 py-2 tabular-nums">{row.tokensTotal.toLocaleString(locale)}</td><td className="px-3 py-2 tabular-nums">{row.providerCallCount}</td><td className="px-3 py-2 tabular-nums">${row.providerCallCostUsd.toFixed(4)}</td><td className="px-3 py-2 tabular-nums">{hasEnteredCosts ? money(row.billCostCny) : '—'}</td></tr>) : null}
+        {usage ? allocation.rows.map(row => <tr key={row.family} className="border-t border-slate-200 dark:border-slate-800"><td className="px-3 py-2">{familyLabel(row.family)}</td><td className="px-3 py-2 tabular-nums">{row.runs}</td><td className="px-3 py-2 tabular-nums">{row.tokensTotal.toLocaleString(locale)}</td><td className="px-3 py-2 tabular-nums">{row.providerCallCount}</td><td className="px-3 py-2 tabular-nums"><AdminProviderCostCny cost={row.providerCostCny} /></td><td className="px-3 py-2 tabular-nums">{hasEnteredCosts ? money(row.billCostCny) : '—'}</td></tr>) : null}
         {!usage || !allocation.rows.length ? <tr><td className="px-3 py-5" colSpan={6}>{sourceState(usageSource) === 'loading' ? t('admin.economics.loading') : sourceState(usageSource) === 'error' ? '—' : t('admin.economics.no_usage')}</td></tr> : null}
       </tbody></table>
     </AdminDataTableFrame>
