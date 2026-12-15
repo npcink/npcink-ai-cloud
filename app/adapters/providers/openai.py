@@ -714,70 +714,41 @@ class OpenAIProviderAdapter:
         for _compatibility_attempt in range(3):
             if response.status_code != 400:
                 break
-            retry_payload = dict(payload)
+            try:
+                body = response.json()
+            except ValueError:
+                break
+            # Cache and metadata errors may be top-level. Format errors must be
+            # inside error; temperature requires its specific error message.
+            detail = body.get("error") if isinstance(body, dict) else None
+            body_text = str(body).lower()
+            detail_text = str(detail).lower()
+            message = detail.get("message") if isinstance(detail, dict) else detail
+            message_text = str(message or "").lower()
+            payload = dict(payload)
             if (
-                "prompt_cache_key" in payload
-                and self._response_reports_unsupported_parameter(
-                    response,
-                    "prompt_cache_key",
-                )
+                "prompt_cache_key" in payload and "prompt_cache_key" in body_text
+                and "unsupported" in body_text
             ):
-                retry_payload.pop("prompt_cache_key", None)
+                del payload["prompt_cache_key"]
                 self._prompt_cache_key_supported = False
+            elif "metadata" in payload and "metadata" in body_text and "unsupported" in body_text:
+                del payload["metadata"]
             elif (
-                "metadata" in payload
-                and self._response_reports_unsupported_parameter(response, "metadata")
+                "response_format" in payload and "response_format" in detail_text
+                and any(word in detail_text for word in ("unavailable", "not available", "unsupported"))
             ):
-                retry_payload.pop("metadata", None)
+                # Drop only the transport hint; the Cloud output contract still applies.
+                del payload["response_format"]
             elif (
-                "response_format" in payload
-                and self._response_reports_unavailable_parameter(response, "response_format")
+                payload.get("temperature") != 1 and "temperature" in message_text
+                and "only 1 is allowed" in message_text
             ):
-                # Some OpenAI-compatible runtimes advertise JSON mode but
-                # reject the requested format at execution time. Retry once
-                # without the transport hint; the Cloud output contract still
-                # validates and normalizes the returned text.
-                retry_payload.pop("response_format", None)
-            elif (
-                payload.get("temperature") != 1
-                and self._response_requires_temperature_one(response)
-            ):
-                retry_payload["temperature"] = 1
+                payload["temperature"] = 1
             else:
                 break
-            payload = retry_payload
             response = self._post_provider_request(client, endpoint_path, payload)
         return response
-
-    @staticmethod
-    def _response_reports_unavailable_parameter(
-        response: httpx.Response,
-        parameter: str,
-    ) -> bool:
-        try:
-            payload = response.json()
-        except ValueError:
-            return False
-        error_payload = payload.get("error") if isinstance(payload, dict) else None
-        values: list[object] = [error_payload]
-        if isinstance(error_payload, dict):
-            values.extend(
-                [
-                    error_payload.get("message"),
-                    error_payload.get("param"),
-                    error_payload.get("code"),
-                    error_payload.get("type"),
-                ]
-            )
-        needle = parameter.lower()
-        return any(
-            needle in str(value).lower()
-            and any(
-                marker in str(value).lower()
-                for marker in ("unavailable", "not available", "unsupported")
-            )
-            for value in values
-        )
 
     def _post_provider_request(
         self,
@@ -839,48 +810,6 @@ class OpenAIProviderAdapter:
             return urlsplit(self.base_url).hostname == "api.x.ai"
         except ValueError:
             return False
-
-    @staticmethod
-    def _response_reports_unsupported_parameter(
-        response: httpx.Response,
-        parameter: str,
-    ) -> bool:
-        try:
-            payload = response.json()
-        except ValueError:
-            return False
-        error_payload = payload.get("error") if isinstance(payload, dict) else None
-        values: list[object] = [error_payload]
-        if isinstance(error_payload, dict):
-            values.extend(
-                [
-                    error_payload.get("message"),
-                    error_payload.get("param"),
-                    error_payload.get("code"),
-                    error_payload.get("type"),
-                ]
-            )
-        values.append(payload)
-        needle = parameter.lower()
-        return any(
-            needle in str(value).lower() and "unsupported" in str(value).lower()
-            for value in values
-        )
-
-    @staticmethod
-    def _response_requires_temperature_one(response: httpx.Response) -> bool:
-        try:
-            payload = response.json()
-        except ValueError:
-            return False
-        error_payload = payload.get("error") if isinstance(payload, dict) else None
-        message = (
-            error_payload.get("message")
-            if isinstance(error_payload, dict)
-            else error_payload
-        )
-        normalized = str(message or "").strip().lower()
-        return "temperature" in normalized and "only 1 is allowed" in normalized
 
     def _build_client(self, request_timeout_ms: int, endpoint_variant: str = "") -> httpx.Client:
         timeout_seconds = min(

@@ -265,3 +265,9 @@ OpenAI 兼容、Anthropic 和存量 LiteLLM 原先各复制目录 GET、异常�
 Anthropic 沿用父类客户端、超时上限、截断和通用 HTTP 映射，只自定请求头、错误类型优先级及 524/529。它按错误码决定重试，不补写 OpenAI 的 HTTP 状态证据。MiniMax 的业务码和 5xx 意义不同，保留。OpenAI 去掉不曾替换请求的别名和与默认结果相同的 422 分支。
 
 本地 MockTransport：新增 18 个目录失败和 6 个 Anthropic 错误优先级案例改前后通过；两个适配器 100–599 共 1,000 个状态码改前后一致；9 文件 288 项、Ruff/mypy 通过。回退本批即可，不改存量。只有目录分页、封装或错误协议确有不同才分离对应差异，不恢复整条复制链。
+
+### 33. 一次 HTTP 400 只做一次兼容重发判定（2026-12-15，04b）
+
+[OpenAIProviderAdapter._post_with_compatibility_retry](../../app/adapters/providers/openai.py) 原来最多为四个参数各解码同一响应一次，三个辅助函数重复搜索整个对象与其子项。现在每轮兼容判断解码一次，沿用原顺序和范围：整份响应的 unsupported 缓存键、metadata → `error` 中不可用的 response_format → 指定错误消息中的 temperature。保留最多三次调整、缓存键禁用状态和请求副本。其他 HTTP 状态和不可解析响应不走该重发；最终异常翻译仍是另一步。
+
+固定槽、单次调用、能力探测、图片编辑从 `_execute_http` 绕过兼容重发。不能把一次适配器调用当作所有普通请求的 HTTP 次数，也不能把这里当作备用模型选择点。7 个新增外层 Mock 案例及原四类重发用例改前后通过，4,320 组请求序列和缓存状态与改前一致；含执行器、事务、预算、Connector API 的七文件 471 项通过，1 条 Starlette 弃用警告，Ruff/mypy 通过。按本批回退；新增重发前先证明真实上游拒绝、重复费用边界和单次模式不受影响。

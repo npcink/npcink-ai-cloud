@@ -1351,6 +1351,37 @@ def test_openai_adapter_prefers_responses_message_over_reasoning_output() -> Non
     assert "internal plan" not in json.dumps(result.output)
 
 
+@pytest.mark.parametrize(("single", "probe", "status", "body", "calls"), [
+    (True, False, 400, {"message": "unsupported metadata"}, 1),
+    (False, True, 400, {"message": "unsupported metadata"}, 1),
+    (False, False, 503, {"message": "unsupported metadata"}, 1),
+    (False, False, 400, {"message": "unsupported metadata"}, 2),
+    (False, False, 400, {"message": "metadata unavailable"}, 1),
+    (False, False, 400, {"message": "temperature: only 1 is allowed"}, 1),
+    (False, False, 400, {"error": {"message": "temperature: only 1 is allowed"}}, 2),
+])
+def test_compatibility_resend_requires_an_eligible_request_and_parameter_error(
+    single: bool, probe: bool, status: int, body: dict, calls: int,
+) -> None:
+    sent = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return httpx.Response(status, json=body)
+
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(handler))
+    request = _build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="compatible",
+        input_payload={"input": "title", "metadata": {"task": "title"}, "temperature": 0.2},
+    )
+    request.single_provider_attempt = single
+    request.policy["capability_probe"] = probe
+    with pytest.raises(ProviderExecutionError) as exc:
+        adapter.execute(request)
+    assert len(sent) == calls
+    assert exc.value.usage_context == {"upstream_http_status": status}
+
+
 def test_openai_adapter_retries_responses_without_unsupported_metadata() -> None:
     seen_payloads: list[dict[str, object]] = []
 
