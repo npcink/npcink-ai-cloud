@@ -10,6 +10,7 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.providers.base import ProviderExecutionResult
 from app.core.models import CatalogModel
+from app.domain.catalog.pricing import catalog_cache_price
 from app.domain.model_references import MODEL_REFERENCE_PRICE_UNIT, ModelReferenceService
 
 
@@ -48,14 +49,11 @@ def model_test_cost(
     )
     if uncached < 0 or uncached + cached + written != result.tokens_in:
         return unknown
-    runtime_prices = (model.raw_json or {}).get("runtime_pricing") or {}
-    if not isinstance(runtime_prices, dict):
-        runtime_prices = {}
     catalog_prices = {
         "input": model.price_input,
         "output": model.price_output,
-        "cache_read": runtime_prices.get("cache_read"),
-        "cache_write": runtime_prices.get("cache_write"),
+        "cache_read": catalog_cache_price(model, "cache_read"),
+        "cache_write": catalog_cache_price(model, "cache_write"),
     }
 
     def estimate(prices: dict[str, Any], basis: str, checked_at: str) -> dict[str, Any] | None:

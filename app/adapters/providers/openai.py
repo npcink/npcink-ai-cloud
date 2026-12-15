@@ -40,27 +40,14 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
 
-DEEPSEEK_MODEL_PRICING_PER_MILLION: dict[str, dict[str, float]] = {
-    "deepseek-v4-flash": {
-        "input_cache_hit": 0.0028,
-        "input_cache_miss": 0.14,
-        "output": 0.28,
-    },
-    "deepseek-chat": {
-        "input_cache_hit": 0.0028,
-        "input_cache_miss": 0.14,
-        "output": 0.28,
-    },
-    "deepseek-reasoner": {
-        "input_cache_hit": 0.0028,
-        "input_cache_miss": 0.14,
-        "output": 0.28,
-    },
-    "deepseek-v4-pro": {
-        "input_cache_hit": 0.003625,
-        "input_cache_miss": 0.435,
-        "output": 0.87,
-    },
+# Frozen compatibility only for previously priced IDs without a complete catalog rate.
+# Do not add models here. See docs/engineering/provider-simplification.md.
+_LEGACY_FLASH_RATES = (0.14, 0.28, 0.0028)  # input, output, cached input per million
+_LEGACY_DEEPSEEK_RATES = {
+    "deepseek-v4-flash": _LEGACY_FLASH_RATES,
+    "deepseek-chat": _LEGACY_FLASH_RATES,
+    "deepseek-reasoner": _LEGACY_FLASH_RATES,
+    "deepseek-v4-pro": (0.435, 0.87, 0.003625),
 }
 MAX_UPSTREAM_ERROR_MESSAGE_CHARS = 4000
 MAX_REQUEST_METADATA_ENTRIES = 16
@@ -1058,11 +1045,7 @@ class OpenAIProviderAdapter:
                 input_field="prompt_tokens",
                 output_field="completion_tokens",
             )
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage,
-            )
+            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             output = {
                 "embedding": embedding if isinstance(embedding, list) else [],
                 "dimensions": len(embedding) if isinstance(embedding, list) else 0,
@@ -1092,12 +1075,7 @@ class OpenAIProviderAdapter:
                 output_field="completion_tokens",
             )
             cost = self._extract_image_generation_cost(usage)
-            usage_for_cost = usage if isinstance(usage, dict) else {}
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage_for_cost,
-            )
+            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             resolved_cost = cost if cost > 0 else cost_estimate.total_cost
             cost_estimate_mode = "provider_reported" if cost > 0 else cost_estimate.mode
             try:
@@ -1147,11 +1125,7 @@ class OpenAIProviderAdapter:
                 input_field="prompt_tokens",
                 output_field="completion_tokens",
             )
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage,
-            )
+            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             return ProviderExecutionResult(
                 output={
                     "output_text": output_text,
@@ -1208,11 +1182,7 @@ class OpenAIProviderAdapter:
                 input_field="input_tokens",
                 output_field="output_tokens",
             )
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage,
-            )
+            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             return ProviderExecutionResult(
                 output=output,
                 latency_ms=latency_ms,
@@ -1245,11 +1215,7 @@ class OpenAIProviderAdapter:
             input_field="prompt_tokens",
             output_field="completion_tokens",
         )
-        cost_estimate = self._estimate_cost_details(
-            request,
-            normalized_usage,
-            usage=usage,
-        )
+        cost_estimate = self._estimate_cost_details(request, normalized_usage)
         return ProviderExecutionResult(
             output=output,
             latency_ms=latency_ms,
@@ -1504,7 +1470,16 @@ class OpenAIProviderAdapter:
             latency_ms=latency_ms,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
-            cost=self._estimate_cost(request, tokens_in, tokens_out),
+            cost=self._estimate_cost_details(
+                request,
+                NormalizedProviderUsage(
+                    total_input_tokens=tokens_in,
+                    output_tokens=tokens_out,
+                    uncached_input_tokens=tokens_in,
+                    cache_read_tokens=0,
+                    cache_write_tokens=0,
+                ),
+            ).total_cost,
             media_candidates=media_candidates,
         )
 
@@ -2349,62 +2324,37 @@ class OpenAIProviderAdapter:
             return round(ticks / 100_000_000, 6)
         return 0.0
 
-    def _estimate_cost(
-        self,
-        request: ProviderExecutionRequest,
-        tokens_in: int,
-        tokens_out: int,
-        *,
-        usage: dict[str, Any] | None = None,
-    ) -> float:
-        normalized_usage = NormalizedProviderUsage(
-            total_input_tokens=max(0, int(tokens_in or 0)),
-            output_tokens=max(0, int(tokens_out or 0)),
-            uncached_input_tokens=max(0, int(tokens_in or 0)),
-            cache_read_tokens=0,
-            cache_write_tokens=0,
-        )
-        return self._estimate_cost_details(
-            request,
-            normalized_usage,
-            usage=usage or {},
-        ).total_cost
-
     def _estimate_cost_details(
         self,
         request: ProviderExecutionRequest,
         normalized_usage: NormalizedProviderUsage,
-        *,
-        usage: object = None,
     ) -> TokenCostEstimate:
-        raw_usage = usage if isinstance(usage, dict) else {}
-        deepseek_cost = self._estimate_deepseek_cost(
-            request=request,
-            tokens_in=normalized_usage.total_input_tokens,
-            tokens_out=normalized_usage.output_tokens,
-            usage=raw_usage,
-        )
-        if deepseek_cost is not None:
-            cache_aware = (
-                normalized_usage.cache_read_tokens > 0
-                or normalized_usage.cache_write_tokens > 0
-            )
-            return TokenCostEstimate(
-                total_cost=deepseek_cost,
-                mode=(
-                    "provider_model_cache_rates"
-                    if cache_aware
-                    else "provider_model_rates"
-                ),
-            )
+        input_rate, output_rate = request.price_input, request.price_output
+        read_rate, write_rate = request.price_cache_read, request.price_cache_write
+        legacy = None
+        if not all(
+            rate is not None and math.isfinite(rate) and rate >= 0
+            for rate in (input_rate, output_rate)
+        ):
+            legacy = _LEGACY_DEEPSEEK_RATES.get(self._normalize_deepseek_model_id(request.model_id))
+            if legacy:
+                input_rate, output_rate, read_rate = legacy
+                write_rate = None
 
-        return estimate_token_cost(
+        estimate = estimate_token_cost(
             normalized_usage,
-            price_input=request.price_input,
-            price_output=request.price_output,
-            price_cache_read=request.price_cache_read,
-            price_cache_write=request.price_cache_write,
+            price_input=input_rate,
+            price_output=output_rate,
+            price_cache_read=read_rate,
+            price_cache_write=write_rate,
         )
+        if legacy:
+            cached = normalized_usage.cache_read_tokens or normalized_usage.cache_write_tokens
+            return TokenCostEstimate(
+                total_cost=estimate.total_cost,
+                mode="provider_model_cache_rates" if cached else "provider_model_rates",
+            )
+        return estimate
 
     @staticmethod
     def _usage_context(usage: NormalizedProviderUsage) -> dict[str, object]:
@@ -2427,38 +2377,6 @@ class OpenAIProviderAdapter:
                 6,
             )
         return context
-
-    def _estimate_deepseek_cost(
-        self,
-        *,
-        request: ProviderExecutionRequest,
-        tokens_in: int,
-        tokens_out: int,
-        usage: dict[str, Any],
-    ) -> float | None:
-        pricing = DEEPSEEK_MODEL_PRICING_PER_MILLION.get(
-            self._normalize_deepseek_model_id(request.model_id)
-        )
-        if pricing is None:
-            return None
-
-        cache_hit_tokens = self._coerce_int(
-            usage.get("prompt_cache_hit_tokens")
-            or usage.get("cache_hit_tokens")
-            or usage.get("input_cache_hit_tokens")
-        )
-        cache_miss_tokens = self._coerce_int(
-            usage.get("prompt_cache_miss_tokens")
-            or usage.get("cache_miss_tokens")
-            or usage.get("input_cache_miss_tokens")
-        )
-        if cache_hit_tokens == 0 and cache_miss_tokens == 0:
-            cache_miss_tokens = max(0, int(tokens_in or 0))
-
-        input_hit_cost = (pricing["input_cache_hit"] * max(0, cache_hit_tokens)) / 1_000_000
-        input_miss_cost = (pricing["input_cache_miss"] * max(0, cache_miss_tokens)) / 1_000_000
-        output_cost = (pricing["output"] * max(0, int(tokens_out or 0))) / 1_000_000
-        return round(input_hit_cost + input_miss_cost + output_cost, 6)
 
     def _normalize_deepseek_model_id(self, model_id: str) -> str:
         normalized = str(model_id or "").strip().lower()

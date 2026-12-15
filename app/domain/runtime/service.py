@@ -3082,6 +3082,8 @@ class RuntimeService:
             timeout_ms=timeout_ms,
             price_input=candidate.price_input,
             price_output=candidate.price_output,
+            price_cache_read=candidate.price_cache_read,
+            price_cache_write=candidate.price_cache_write,
         )
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
@@ -4892,6 +4894,8 @@ class RuntimeService:
                 timeout_ms=timeout_ms,
                 price_input=selected_candidate.price_input,
                 price_output=selected_candidate.price_output,
+                price_cache_read=selected_candidate.price_cache_read,
+                price_cache_write=selected_candidate.price_cache_write,
                 artifact_inputs=artifact_inputs,
                 budget_guard=self.provider_execution_service.budget_guard,
                 budget_session=repository.session,
@@ -5816,6 +5820,8 @@ class RuntimeService:
             timeout_ms=timeout_ms,
             price_input=candidate.price_input,
             price_output=candidate.price_output,
+            price_cache_read=candidate.price_cache_read,
+            price_cache_write=candidate.price_cache_write,
         )
         try:
             provider_result = self.provider_execution_service.execute_provider(

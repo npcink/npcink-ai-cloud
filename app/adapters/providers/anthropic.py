@@ -304,11 +304,7 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
             else None,
         }
         normalized_usage = normalize_anthropic_usage(usage)
-        cost_estimate = self._estimate_cost_details(
-            request,
-            normalized_usage,
-            usage=usage,
-        )
+        cost_estimate = self._estimate_cost_details(request, normalized_usage)
         return ProviderExecutionResult(
             output=output,
             latency_ms=latency_ms,

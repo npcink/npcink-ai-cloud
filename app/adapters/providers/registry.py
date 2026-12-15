@@ -412,7 +412,9 @@ def _instantiate_connection_adapter(
             prompt_cache_affinity_enabled=False,
         )
         adapter.adapter_type = kind
-        return _with_connection_identity(adapter, provider_id=provider_id, display_name=display_name)
+        return _with_connection_identity(
+            adapter, provider_id=provider_id, display_name=display_name
+        )
 
     if kind == "tei" and base_url:
         model_ids = _coerce_string_list(config.get("model_ids") or config.get("models"))

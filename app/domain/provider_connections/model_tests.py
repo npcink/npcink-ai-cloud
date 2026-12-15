@@ -21,6 +21,7 @@ from app.adapters.providers.registry import (
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import CatalogInstance, CatalogModel, ProviderConnection, RunRecord
+from app.domain.catalog.pricing import catalog_cache_price
 from app.domain.provider_connections.model_allowlist import (
     _effective_connection_model_ids,
     build_provider_model_allowlist,
@@ -199,6 +200,8 @@ def execute_model_test(
             context_window=model.context_window,
             price_input=model.price_input,
             price_output=model.price_output,
+            price_cache_read=catalog_cache_price(model, "cache_read"),
+            price_cache_write=catalog_cache_price(model, "cache_write"),
         )
         budget = ProviderBudgetService()
         run = RunRecord(

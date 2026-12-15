@@ -40,3 +40,13 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 删除 `vllm.py` 与 `openrouter.py`：二者没有独立请求实现，改由 [registry.py](../../app/adapters/providers/registry.py) 的存量类型分支直接创建 `OpenAIProviderAdapter`。保持自定义 provider_id、原 adapter_type、固定模型前缀、默认关闭 prompt cache key、vLLM 必填地址和显式免密入口、OpenRouter 鉴权与站点头。不把这两个 kind 加进普通兼容类型集合，不向旧连接注入新默认值。LiteLLM 仍由专用目录解析器处理。
 
 两个原有 MockTransport 用例改经真实连接构造入口，改前和改后均通过，额外核对自定义身份、模型命名空间和缓存行为。上游、连接、发布模式、投影、OpenAI 和供应商 API 六个测试文件 223 项通过。若确需不同协议行为，先用失败样例证明参数无法表达；不要仅为名字恢复子类。
+
+### 4. 运行价优先，费用只算一次
+
+旧 DeepSeek 分支在读目录前按名字定价，并第二次解析命中/未命中。即便显式配置零价也被覆盖。普通文本以后在连接的 `config.model_metadata_overrides[上游模型 ID]` 维护 `price_input`、`price_output` 与可选 `price_cache_read` / `price_cache_write`（每百万 token），保留来源和 revision；无覆盖时采用上游目录字段。保存后须验证同步出的 `catalog_models` 和候选价格；这是已有配置数据能力，不是新增的网页改价功能。**参考资料价格只用于展示/诊断**，不导入预算或账务。
+
+[OpenAI 兼容执行](../../app/adapters/providers/openai.py)优先用候选完整、有限、非负的输入输出价（含零），缓存未配时按通用输入价保守估计。仅旧四个 DeepSeek 映射及原有版本匹配在基础价缺失/无效时整体回退旧费率，保留原模式名，不混搭残缺价格。费率冻结，不作为当前官方报价，不扩表。待确认所有存量、未完成队列的价格覆盖和历史对照后才能删最后的兜底。其他无价模型仍为未知，不当免费。
+
+[通用计算](../../app/adapters/providers/compatibility.py)消费归一化用量；只有命中数时也计入剩余输入，不再漏算。Anthropic 复用同一签名；路由与诊断从 [catalog_cache_price](../../app/domain/catalog/pricing.py) 读取缓存价，图片提示词翻译、规划和识别也透传。保留图片上游报告成本优先、预算预留、用户积分与历史记录；新估算可能变化，部署前按存量价和缓存样例核对，不把测试当账单。同步修正第三轮注册器一处长行。
+
+改前新反例中配置价、缺缓存价、零价 3 项失败。首轮回归发现 Anthropic 仍传旧 usage 参数，修复后 OpenAI、Anthropic、预算、兼容、成本健康、路由、目录、运行证据、执行器、图片和 API 共 14 个文件 398 项通过；十个变更应用文件 Ruff/mypy 通过。

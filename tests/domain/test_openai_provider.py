@@ -945,13 +945,31 @@ def test_openai_adapter_classifies_malformed_text_success_responses(body: bytes)
     assert error.value.message == "provider response must be a JSON object"
 
 
-def test_openai_adapter_estimates_deepseek_cache_aware_pricing() -> None:
+@pytest.mark.parametrize(
+    "model_id, rates, cost, mode",
+    [
+        ("deepseek-v4-flash", (None, None, None), 0.001123, "provider_model_cache_rates"),
+        ("gateway/deepseek-chat", (2.0, None, None), 0.001123, "provider_model_cache_rates"),
+        ("deepseek-v4-pro", (None, None, None), 0.003484, "provider_model_cache_rates"),
+        ("gateway/deepseek-v4-flash", (2.0, 3.0, 0.5), 0.0135, "cache_rates"),
+        ("deepseek-reasoner", (2.0, 3.0, None), 0.015, "conservative_input_rate"),
+        ("deepseek-chat", (-1.0, 3.0, None), 0.001123, "provider_model_cache_rates"),
+        ("deepseek-v4-flash", (0.0, 0.0, 0.0), 0.0, "cache_rates"),
+        ("unlisted", (None, None, None), 0.0, "unpriced"),
+    ],
+)
+def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
+    model_id: str,
+    rates: tuple[float | None, float | None, float | None],
+    cost: float,
+    mode: str,
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/chat/completions")
         return httpx.Response(
             200,
             json={
-                "model": "deepseek-v4-flash",
+                "model": model_id,
                 "choices": [
                     {
                         "finish_reason": "stop",
@@ -978,17 +996,36 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing() -> None:
     request = _build_request(
         execution_kind="text",
         endpoint_variant="chat_completions",
-        model_id="deepseek-v4-flash",
+        model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "ops summary"}]},
     )
-    request.price_input = None
-    request.price_output = None
+    request.price_input, request.price_output, request.price_cache_read = rates
     result = adapter.execute(request)
 
     assert result.tokens_in == 3000
     assert result.tokens_out == 3000
-    assert result.cost == 0.001123
+    assert result.cost == cost
+    assert result.cost_estimate_mode == mode
+    assert result.budget_cost_usd() == (None if mode == "unpriced" else cost)
     assert result.output["usage"]["prompt_cache_hit_tokens"] == 1000
+
+
+def test_legacy_rates_count_uncached_remainder_when_only_cache_hits_are_reported() -> None:
+    adapter = OpenAIProviderAdapter(
+        api_key="test-api-key",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 3000, "prompt_cache_hit_tokens": 1000},
+        })),
+    )
+    request = _build_request(
+        execution_kind="text", endpoint_variant="chat_completions", model_id="deepseek-chat",
+        input_payload={"messages": [{"role": "user", "content": "test"}]},
+    )
+    request.price_input = request.price_output = None
+    result = adapter.execute(request)
+    assert result.uncached_input_tokens == 2000
+    assert result.cost == 0.000283
 
 
 def test_openai_adapter_executes_responses_over_http() -> None:
