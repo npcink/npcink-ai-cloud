@@ -497,7 +497,6 @@ class RuntimeRunLifecycleService:
                     "latency_ms": call.latency_ms,
                     "tokens_in": call.tokens_in,
                     "tokens_out": call.tokens_out,
-                    "cost": call.cost,
                     "provider_cost_cny": cost_cny,
                     "retry_count": call.retry_count,
                     "fallback_used": call.fallback_used,

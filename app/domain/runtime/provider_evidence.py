@@ -123,7 +123,6 @@ def _summarize_records(
     fallback_records = sum(1 for record in records if record.fallback_used)
     tokens_in = sum(max(0, record.tokens_in) for record in records)
     tokens_out = sum(max(0, record.tokens_out) for record in records)
-    cost_total = round(sum(max(0.0, record.cost) for record in records), 6)
 
     meter_totals: dict[str, float] = defaultdict(float)
     provider_event_records = 0
@@ -246,12 +245,6 @@ def _summarize_records(
         },
         "provider_cost_cny": cny_cost_from_calls((r.cost_cny_ticks, r.cost) for r in records),
         "cost": {
-            "total_usd": cost_total,
-            "per_success_usd": (
-                round(cost_total / successful_records, 6)
-                if successful_records
-                else None
-            ),
             "estimate_modes": dict(sorted(cost_modes.items())),
             "cache_monetary_evidence_status": _cache_monetary_status(
                 cache_read_tokens=cache_read_tokens,

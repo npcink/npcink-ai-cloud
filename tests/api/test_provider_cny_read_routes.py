@@ -65,12 +65,12 @@ def test_provider_resource_and_economics_routes_expose_cny_without_relabeling_us
         "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
         "legacy_missing_snapshot_count": 1,
     }
-    assert row["cost"] == 0.000373 and row["cost_currency"] == "USD"
+    assert not {"cost", "cost_currency"} & row.keys()
     features = {item["feature_id"]: item for item in data["feature_model_usage"]}
     recent = features["content_support"]["last_provider_call"]
     assert recent["provider_cost_cny"]["amount"] == 0.00182
     assert recent["provider_cost_cny"]["status"] == "complete"
-    assert recent["cost"] == 0 and recent["cost_currency"] == "USD"
+    assert not {"cost", "cost_currency"} & recent.keys()
     economics_path = "/internal/service/admin/economics/usage-by-family"
     response = client.get(economics_path, params={"month": now.strftime("%Y-%m")}, headers=headers)
     assert response.status_code == 200
@@ -100,6 +100,7 @@ def test_runtime_cost_stays_in_existing_run_and_internal_read_scopes(tmp_path):
     out = client.get(path, headers=owner)
     assert out.status_code == 200
     assert out.json()["data"]["provider_calls"][0]["provider_cost_cny"]["amount"] == 0.00182
+    assert "cost" not in out.json()["data"]["provider_calls"][0]
     assert client.get(path, headers=other).status_code == 404
     assert client.get(path).status_code == 401
     for path in ("runtime/provider-evidence/summary", "admin/runtime-telemetry"):

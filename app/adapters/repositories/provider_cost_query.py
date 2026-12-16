@@ -58,15 +58,3 @@ def provider_cost_cny_aggregates(ticks: ColumnElement[int]) -> tuple[ColumnEleme
         func.count(ticks),
         func.sum(case((ticks.is_(None) & (ProviderCallRecord.cost > 0), 1), else_=0)),
     )
-
-
-def legacy_call_cost_estimate_mode() -> ColumnElement[str]:
-    # Only for the old USD display. Never used to supply a CNY amount or status.
-    return (
-        select(UsageMeterEvent.payload_json["cost_estimate_mode"].as_string())
-        .where(*call_meter_ownership(), UsageMeterEvent.meter_key == "provider_calls")
-        .order_by(UsageMeterEvent.id)
-        .limit(1)
-        .correlate(ProviderCallRecord)
-        .scalar_subquery()
-    )

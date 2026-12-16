@@ -532,7 +532,6 @@ def test_site_scoped_views_result_and_provider_evidence(database_url: str) -> No
             "latency_ms": 17,
             "tokens_in": 3,
             "tokens_out": 5,
-            "cost": 0.01,
             "provider_cost_cny": {
                 "amount": None, "status": "unknown", "known_count": 0, "unknown_count": 1,
                 "legacy_missing_snapshot_count": 1,

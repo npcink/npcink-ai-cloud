@@ -248,9 +248,10 @@ def test_provider_health_and_recent_call_use_only_selected_cny_samples(tmp_path:
     recent = _provider_call_evidence(url, [RUN_ID])[RUN_ID]
     assert recent["provider_cost_cny"]["amount"] == 0.00182
     assert recent["provider_cost_cny"]["status"] == "complete"
-    assert recent["cost"] == 0 and recent["error_code"] == "provider.timeout"
-    # Even though the stored CNY is over 1 yuan, the old 1 USD diagnostic does not fire.
+    assert "cost" not in recent and recent["error_code"] == "provider.timeout"
+    # Neither the legacy USD value nor the CNY amount creates a diagnostic cost alert.
     with get_session(url) as session:
+        session.get(ProviderCallRecord, ids["native"]).cost = 2
         event = session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.provider_call_id == ids["native"],
             UsageMeterEvent.meter_key == "cost_cny",
@@ -267,11 +268,13 @@ def test_provider_health_and_recent_call_use_only_selected_cny_samples(tmp_path:
         "amount": 1.000000001, "status": "partial", "known_count": 2, "unknown_count": 1,
         "legacy_missing_snapshot_count": 0,
     }
-    assert row["cost"] == 0 and row["cost_known"] is False  # old USD presentation is not free
-    assert health["alert_summary"]["thresholds"]["cost_currency"] == "USD"
-    assert "provider_model.cost_threshold" not in {
-        item["code"] for item in health["alert_summary"]["alerts"]
+    assert health["alert_summary"]["thresholds"] == {
+        "minimum_success_rate": 0.95, "p95_latency_ms": 20_000,
     }
+    alert, = health["alert_summary"]["alerts"]
+    assert alert["code"] == "provider_model.degraded"
+    assert alert["evidence"]["provider_cost_cny"] == row["provider_cost_cny"]
+    assert not {"cost", "cost_currency"} & alert["evidence"].keys()
 
 
 def test_economics_real_postgres_monthly_and_native_only_window(

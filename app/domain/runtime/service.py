@@ -1826,7 +1826,6 @@ class RuntimeService:
             "latency_ms_total": 0,
             "tokens_in": 0,
             "tokens_out": 0,
-            "cost": 0.0,
             "cny_samples": [],
             "meter_events": 0,
             "meter_totals": {},
@@ -1879,8 +1878,6 @@ class RuntimeService:
         )
         group["tokens_in"] = runtime_int(group.get("tokens_in")) + runtime_int(call.tokens_in)
         group["tokens_out"] = runtime_int(group.get("tokens_out")) + runtime_int(call.tokens_out)
-        cost = self._coerce_float(group.get("cost")) or 0.0
-        group["cost"] = round(cost + float(call.cost or 0.0), 8)
         cast(list[tuple[int | None, float]], group["cny_samples"]).append((cost_ticks, call.cost))
         self._add_nonempty(cast(set[str], group["provider_ids"]), call.provider_id)
         self._add_nonempty(cast(set[str], group["model_ids"]), call.model_id)
@@ -1893,7 +1890,7 @@ class RuntimeService:
     ) -> None:
         group["meter_events"] = runtime_int(group.get("meter_events")) + 1
         meter_key = str(event.meter_key or "unknown").strip() or "unknown"
-        if meter_key == CNY_COST_METER:
+        if meter_key in {"cost", CNY_COST_METER}:
             return  # Amount instead comes from the owned call join; keep the event count.
         meter_totals = cast(dict[str, float], group["meter_totals"])
         meter_totals[meter_key] = round(
@@ -1962,7 +1959,6 @@ class RuntimeService:
             key=lambda item: (
                 -runtime_int(item.get("runs_total")),
                 -runtime_int(item.get("provider_calls")),
-                -(self._coerce_float(item.get("cost")) or 0.0),
                 str(item.get("group_id") or ""),
             )
         )

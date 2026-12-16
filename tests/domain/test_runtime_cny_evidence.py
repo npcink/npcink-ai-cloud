@@ -82,13 +82,13 @@ def test_runtime_readers_use_the_same_owned_cost_once(
     assert [row["provider_cost_cny"]["amount"] for row in runs] == [
         0.00182, 0, None, 0.001966, 4e-8, None,
     ]
-    assert [row["cost"] for row in runs] == [0, 0, 0, 0.000273, 0, 0.0001]
+    assert all("cost" not in row for row in runs)
     summary = evidence["summary"]
     expected = {"amount": 0.00378604, "status": "partial", "known_count": 4,
                 "unknown_count": 2, "legacy_missing_snapshot_count": 1}
     assert summary["provider_cost_cny"] == expected
     assert evidence["lanes"][0]["provider_cost_cny"] == expected
-    assert summary["cost"]["total_usd"] == 0.000373
+    assert set(summary["cost"]) == {"estimate_modes", "cache_monetary_evidence_status"}
     assert summary["cost"]["estimate_modes"]["cache_rates"] == 3
     assert summary["tokens"]["cache_read"] == 500
     assert summary["cost"]["cache_monetary_evidence_status"] == "confirmed"
@@ -99,9 +99,26 @@ def test_runtime_readers_use_the_same_owned_cost_once(
                   "provider_model_groups"):
         row, = [item for item in telemetry[group] if item["provider_calls"]]
         assert row["provider_cost_cny"] == expected
-        assert row["cost"] == 0.000373
-        assert "cost_cny" not in row["meter_totals"]
+        assert "cost" not in row
+        assert not {"cost", "cost_cny"} & row["meter_totals"].keys()
     assert telemetry["capability_groups"][0]["meter_events"] > 6
     dumps([runs, evidence, telemetry], allow_nan=False)
     empty = runtime.get_provider_runtime_evidence_summary(site_id="other-site")["summary"]
     assert empty["provider_cost_cny"]["status"] == "no_samples"
+
+
+def test_telemetry_tie_is_ordered_by_group_id_not_by_old_amount(tmp_path: Path) -> None:
+    runtime = RuntimeService(f"sqlite+pysqlite:///{tmp_path / 'unused.db'}", providers={})
+    groups = []
+    for group_id, legacy_usd, ticks in (("z", 2.0, None), ("a", 0.0, 40)):
+        group = runtime._empty_hosted_governance_group(group_kind="provider_model", group_id=group_id)
+        runtime._update_hosted_governance_provider_call_group(
+            group, ProviderCallRecord(run_id=group_id, cost=legacy_usd), ticks,
+        )
+        groups.append(group)
+    results = runtime._finalize_hosted_governance_groups(
+        groups, limit=1, provider_call_run_ids=set(), meter_run_ids=set(),
+        ai_evidence_required_run_ids=set(), provider_evidence_required_run_ids=set(),
+    )
+    assert [row["group_id"] for row in results] == ["a"]
+    assert results[0]["provider_cost_cny"]["amount"] == 4e-8
