@@ -73,7 +73,9 @@ Cloud must **not** become a second WordPress control plane, ability/workflow
 registry, approval/preflight/audit truth, prompt/router/preset owner, or
 WordPress write owner. See [cloud-content-generation-boundary-v1.md](docs/cloud-content-generation-boundary-v1.md).
 
-For simplification work, follow the [Cloud checklist](docs/engineering/system-simplification.md).
+For simplification, follow the [current P0–P7 plan](docs/engineering/system-simplification.md#当前计划p0p7).
+The operator confirmed the project is in development with no real users to migrate.
+Check actual dependencies before removing internal contracts; this does not change cross-repo release rules, commercial and feature pauses, or authorization for shared environments and data rebuilds.
 Record the reason, remaining owner, verification and rollback in the same change.
 
 Before changing the runtime request or execution path, read and update the
