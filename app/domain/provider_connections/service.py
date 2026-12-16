@@ -1576,6 +1576,8 @@ class ProviderConnectionAdminService:
                 (runtime_projection or {}).get("reason") or "not_selected"
             ),
             "runtime_selection_slot": _string((runtime_projection or {}).get("slot")),
+            **({"priced_search_sources": (runtime_projection or {}).get("priced_sources", [])}
+               if kind == "web_search_provider" and runtime_projection is not None else {}),
             "detail_href": "/admin/ai-resources",
             "managed_by": "cloud_provider_connections",
             "boundary": _boundary(),
@@ -1608,7 +1610,11 @@ class ProviderConnectionAdminService:
             kind = _string(config.get("kind") or row.provider_type).lower()
             provider_id = _string(config.get("provider_id") or row.connection_id).lower()
             slot = _runtime_selection_slot(kind=kind, provider_id=provider_id)
-            item = {"effective": False, "reason": "not_selected", "slot": slot}
+            item: dict[str, Any] = {"effective": False, "reason": "not_selected", "slot": slot}
+            if kind == "web_search_provider" and provider_id in SEARCH_ORIGINS:
+                sources = ZHIHU_SOURCES.values() if provider_id == "zhihu" else (provider_id, "deepseek_fetch")
+                item["priced_sources"] = [source for source in sources
+                                          if search_price(config, provider_id, source, row.base_url) is not None]
             projection[row.connection_id] = item
 
             if not row.enabled:
@@ -1625,10 +1631,9 @@ class ProviderConnectionAdminService:
 
             if kind == "web_search_provider":
                 if provider_id in SEARCH_ORIGINS:
-                    sources = ZHIHU_SOURCES.values() if provider_id == "zhihu" else (provider_id, "deepseek_fetch")
                     if search_rows.get(provider_id) != [row] or not row.secret_ciphertext:
                         item["reason"] = "unavailable"
-                    elif any(search_price(config, provider_id, source, row.base_url) is not None for source in sources):
+                    elif item["priced_sources"]:
                         item.update(effective=True, reason="primary")
                     else:
                         item["reason"] = "price_missing"

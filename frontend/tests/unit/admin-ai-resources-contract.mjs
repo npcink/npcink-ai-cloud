@@ -192,14 +192,11 @@ assert.match(tableFrameSource, /headerActions\?: ReactNode/);
 assert.doesNotMatch(pageSource, /overview_supplier_total/, 'the page header must not repeat the directory supplier total');
 
 
-for (const providerId of ['tavily', 'bocha', 'doubao_search', 'apify', 'zhihu', 'jina_reader', 'unsplash', 'pixabay', 'pexels']) {
-  assert.match(externalServicesSource, new RegExp(`id: '${providerId}'`), `${providerId} must remain a fixed external-service option`);
+for (const providerId of ['tavily', 'bocha', 'doubao_search', 'apify', 'anysearch', 'jina_reader']) {
+  assert.doesNotMatch(externalServicesSource, new RegExp(`id: '${providerId}'`));
 }
 for (const [providerId, credentialName, credentialHelpUrl] of [
-  ['tavily', 'API Key', 'https://app.tavily.com/home'],
-  ['bocha', 'API Key', 'https://open.bochaai.com/dashboard'],
-  ['doubao_search', 'API Key', 'https://console.volcengine.com/search-infinity/api-key'],
-  ['apify', 'API Token', 'https://console.apify.com/settings/integrations'],
+  ['deepseek_search', 'API Key', 'https://platform.deepseek.com/api_keys'],
   ['zhihu', 'Access Secret', 'https://developer.zhihu.com/docs'],
   ['unsplash', 'Access Key', 'https://unsplash.com/oauth/applications'],
   ['pixabay', 'API Key', 'https://pixabay.com/api/docs/'],
@@ -222,9 +219,9 @@ for (const [providerId, credentialName, credentialHelpUrl] of [
 }
 assert.match(externalServicesSource, /type ServiceCategory = 'search' \| 'image'/);
 assert.match(externalServicesSource, /role: 'primary'/);
-assert.match(externalServicesSource, /role: 'enhancer'[\s\S]*secretless: true/);
+assert.doesNotMatch(externalServicesSource, /role: 'enhancer'|secretless: true/);
 assert.match(externalServicesSource, /role: 'selectable'/);
-assert.match(externalServicesSource, /One primary \+ Reader enhancement/);
+assert.doesNotMatch(externalServicesSource, /One primary \+ Reader enhancement/);
 assert.match(externalServicesSource, /One source per search/);
 assert.match(externalServicesSource, /Restricted by configuration/);
 assert.doesNotMatch(externalServicesSource, /并行来源|Enabled sources in parallel/);
@@ -246,7 +243,7 @@ assert.doesNotMatch(externalServicesSource, /AdminSettingsDisclosure/);
 assert.match(externalServicesSource, /Clear credential and disable/);
 assert.match(externalServicesSource, /Clear and disable/);
 assert.match(externalServicesSource, /\/api\/admin\/provider-connections/);
-assert.match(externalServicesSource, /metadata: \{ ui_source: 'external_services', service_role: option\.role \}/);
+assert.match(externalServicesSource, /metadata: existing\?\.metadata \?\? \{ ui_source: 'external_services', service_role: option\.role \}/);
 assert.doesNotMatch(externalServicesSource, /priority|channel_note|Add capability supplier|Delete supplier/);
 
 assert.match(vectorSettingsSource, /admin\.vector_settings\.configuration_title/);

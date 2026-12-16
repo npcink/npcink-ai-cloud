@@ -11,6 +11,7 @@ from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
 from tests.api.service_routes_test_support import _build_client
+from tests.api.web_search_support import seed_search
 from tests.conftest import build_internal_headers
 
 
@@ -118,3 +119,18 @@ def test_absent_null_and_explicit_empty_credential_keep_distinct_meanings(tmp_pa
     assert response.status_code == 200
     assert response.json()["data"]["configured"] is False
     assert response.json()["data"]["enabled"] is False
+
+
+@pytest.mark.parametrize("mode,expected", [
+    ("free", ["deepseek_search"]), ("page_free", ["deepseek_search", "deepseek_fetch"]),
+    ("unpriced", []),
+])
+def test_search_projection_distinguishes_zero_from_missing(tmp_path: Path, mode: str, expected: list[str]) -> None:
+    _, client = _build_client(tmp_path, providers={})
+    seed_search(client.app.state.services.settings, mode)
+    response = client.get("/internal/service/admin/provider-connections", headers=build_internal_headers())
+    rows = {r["provider_id"]: r for r in response.json()["data"]["connections"]}
+    assert rows["deepseek_search"]["priced_search_sources"] == expected
+    assert rows["deepseek_search"]["runtime_effective"] is bool(expected)
+    assert rows["zhihu"]["priced_search_sources"] == (["zhihu_search", "zhihu_hot_list"] if expected else [])
+    assert "synthetic-search-only" not in response.text

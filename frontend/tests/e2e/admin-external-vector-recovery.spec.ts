@@ -23,7 +23,7 @@ function vectorProfile() {
     },
   };
 }
-function connection(provider = 'tavily') {
+function connection(provider = 'deepseek_search') {
   return { connection_id: `external_${provider}`, provider_id: provider, provider_type: 'web_search_provider', kind: 'web_search_provider', display_name: provider, enabled: true, configured: true, status: 'ready', base_url: 'https://example.test', source_role: 'execution_source', capability_ids: ['web_search'], runtime_profile_ids: ['web-search.managed'], config: {}, metadata: {} };
 }
 async function capture(page: Page, path: string, fullPage = true) {
@@ -32,7 +32,7 @@ async function capture(page: Page, path: string, fullPage = true) {
 }
 const save = (page: Page) => page.getByRole('button', { name: /^(Save configuration|保存配置)$/ }).click();
 const receipt = (page: Page) => page.locator('[data-ui="vector-configuration-save-receipt"]');
-const configure = async (page: Page, provider = 'tavily') => {
+const configure = async (page: Page, provider = 'deepseek_search') => {
   await page.locator(`[data-external-service-id="${provider}"]`).getByRole('button', { name: /^(Configure|配置)$/ }).click();
   return page.getByRole('dialog');
 };
@@ -70,19 +70,20 @@ async function externalHarness(page: Page) {
   return state;
 }
 
-test('S01 Reader submits a legal connection role and retains its independent enhancement contract', async ({ page }) => {
+test('S01 Zhihu keeps its independent search role', async ({ page }) => {
   const state = await externalHarness(page);
   await page.goto('/admin/external-services');
-  let dialog = await configure(page, 'jina_reader');
+  let dialog = await configure(page, 'zhihu');
+  await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('synthetic');
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog).toHaveCount(0);
-  dialog = await configure(page, 'jina_reader');
+  dialog = await configure(page, 'zhihu');
   await dialog.getByRole('checkbox').uncheck();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(state.writes.map(body => body.enabled)).toEqual([true, false]);
-  for (const body of state.writes) expect(body).toMatchObject({ source_role: 'execution_source', capability_ids: ['web_search'], runtime_profile_ids: ['web-search.reader'], secretless: true, metadata: { service_role: 'enhancer' } });
+  for (const body of state.writes) expect(body).toMatchObject({ source_role: 'execution_source', capability_ids: ['web_search'], runtime_profile_ids: ['web-search.managed'], metadata: { service_role: 'primary' } });
 });
 
 test('S02 service draft survives cancelled refresh, history and link navigation', async ({ page }, testInfo) => {
@@ -115,11 +116,11 @@ test('S02 service draft survives cancelled refresh, history and link navigation'
   expect(state.writes).toEqual([]);
 });
 
-for (const provider of ['bocha', 'tavily']) test(`S03 ${provider} rejects blank new or replacement credentials before any write`, async ({ page }) => {
+for (const provider of ['zhihu', 'deepseek_search']) test(`S03 ${provider} rejects blank new or replacement credentials before any write`, async ({ page }) => {
   const state = await externalHarness(page);
   await page.goto('/admin/external-services');
   const dialog = await configure(page, provider);
-  if (provider === 'tavily') await dialog.getByRole('button', { name: /Replace credential|替换凭据/ }).click();
+  if (provider === 'deepseek_search') await dialog.getByRole('button', { name: /Replace credential|替换凭据/ }).click();
   await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('   ');
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
@@ -136,7 +137,7 @@ for (const record of [null, { ...connection(), configured: undefined }]) test(`S
   await expect(page.locator('[data-ui="external-service-table"]')).toHaveCount(0);
   state.connections = [connection()];
   await page.getByRole('button', { name: /Retry|重试/ }).click();
-  await expect(page.locator('[data-external-service-id="tavily"]')).toBeVisible();
+  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toBeVisible();
   expect(state.writes).toEqual([]);
 });
 
