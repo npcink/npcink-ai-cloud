@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import select, text
+from sqlalchemy import event, select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
@@ -534,7 +534,7 @@ def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter
             assert sent == ["/v1/responses", "/v1/responses"]
 
 
-@pytest.mark.parametrize("case", ["aliased", "ambiguous", "mixed"])
+@pytest.mark.parametrize("case", ["aliased", "metadata_only", "missing", "explicit", "mixed"])
 def test_native_budget_sources_agree_with_admission_on_postgres(
     disposable_pg: str, case: str,
 ) -> None:
@@ -544,45 +544,56 @@ def test_native_budget_sources_agree_with_admission_on_postgres(
 
     service = ProviderBudgetService()
     run, request = native_request(f"postgres-native-source-{case}")
+    limits = {"daily_cny": 1, "monthly_cny": 10}
     with get_session(disposable_pg) as session:
-        seed_native_budget(session, daily_cny=1, monthly_cny=10)
+        seed_native_budget(session, **limits)
         setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         setting.config_json = {"providers": {}}
-        session.add_all([
-            ProviderConnection(
+        if case != "missing":
+            connection = ProviderConnection(
                 connection_id="main", display_name="main", provider_type="openai_compatible",
-                config_json={"provider_id": "openai", "spend_budget": {
-                    "daily_cny": 1, "monthly_cny": 10,
-                }},
-            ),
-            ProviderConnection(
-                connection_id="openai", display_name="archive", provider_type="openai_compatible",
-                enabled=case == "ambiguous",
-                config_json={"provider_id": "openai", "spend_budget": {
-                    "daily_cny": 2, "monthly_cny": 20,
-                }},
-            ),
-        ])
-        if case == "mixed":
-            setting.config_json = {"providers": {"openai": {
-                "daily_cny": 1, "monthly_cny": 10, "daily_usd": 2, "monthly_usd": 20,
-            }}}
+                config_json={"provider_id": "openai"},
+            )
+            budget = {"spend_budget": {"daily_cny": 2, "monthly_cny": 20, "account_class": "test"}}
+            if case == "metadata_only":
+                connection.metadata_json = budget
+            else:
+                connection.config_json = {**connection.config_json, **budget}
+            session.add(connection)
+        if case in {"explicit", "mixed"}:
+            entry = {**limits, "daily_usd": 2, "monthly_usd": 20} if case == "mixed" else limits
+            setting.config_json = {"providers": {"openai": entry}}
         session.commit()
         view = service.admin_projection(session=session)
-        if case == "aliased":
-            assert [item["limit_cost_cny"] for item in view["items"]] == [1, 10]
-            assert len(reserve(session, run, request, service).claim_ids) == 2
+        statements = []
+
+        def observe(conn, cursor, statement, params, context, executemany):
+            statements.append(statement.lower())
+
+        engine = get_engine(disposable_pg)
+        event.listen(engine, "before_cursor_execute", observe)
+        try:
+            if case == "explicit":
+                assert [item["limit_cost_cny"] for item in view["items"]] == [1, 10]
+                assert len(reserve(session, run, request, service).claim_ids) == 2
+            else:
+                assert view["items"] == []
+                expected = [] if case == "missing" else [{
+                    "provider_id": "openai", "unit": None if case == "mixed" else "CNY",
+                    "status": "mixed_units" if case == "mixed" else "missing_config",
+                }]
+                assert view["configuration_issues"] == expected
+                with pytest.raises(ProviderExecutionError) as rejected:
+                    reserve(session, run, request, service)
+                assert rejected.value.error_code == "provider.budget_configuration_missing"
+                assert not rejected.value.retryable
             session.commit()
+        finally:
+            event.remove(engine, "before_cursor_execute", observe)
+        assert not any("provider_connections" in sql for sql in statements)
+        if case == "explicit":
             assert [item["reserved_cost_cny"] for item in
                     service.admin_projection(session=session)["items"]] == [0.000014, 0.000014]
         else:
-            assert view["items"] == []
-            assert view["configuration_issues"][0]["status"] == (
-                "invalid_config" if case == "ambiguous" else "mixed_units"
-            )
-            with pytest.raises(ProviderExecutionError) as rejected:
-                reserve(session, run, request, service)
-            assert rejected.value.error_code == "provider.budget_configuration_missing"
-            session.commit()
             assert not list(session.scalars(select(ProviderBudgetCounter)))
             assert not list(session.scalars(select(ProviderBudgetClaim)))

@@ -138,7 +138,7 @@ def test_incomplete_or_damaged_cny_stays_visible_and_old_patch_never_overwrites(
 
 
 @pytest.mark.parametrize("storage", ["config_json", "metadata_json"])
-def test_legacy_form_cannot_disable_or_shadow_cny_connection_fallback(
+def test_retired_cny_connection_budget_is_unavailable_but_still_protected(
     tmp_path: Path,
     storage: str,
 ) -> None:
@@ -158,8 +158,11 @@ def test_legacy_form_cannot_disable_or_shadow_cny_connection_fallback(
         session.commit()
     response = client.get(SETTINGS_PATH, headers=build_internal_headers())
     runtime = response.json()["data"]["settings"]["provider_budget"]["runtime"]
-    assert runtime["status"] == "ok" and runtime["legacy_write_allowed"] is False
-    assert {item["limit_cost_cny"] for item in runtime["items"]} == {1, 10}
+    assert runtime["status"] == "missing_config" and runtime["legacy_write_allowed"] is False
+    assert runtime["items"] == []
+    assert runtime["configuration_issues"] == [
+        {"provider_id": "openai", "unit": "CNY", "status": "missing_config"},
+    ]
     for i, patch in enumerate(({}, OLD_PAYLOAD)):
         result = client.patch(
             BUDGET_PATH,
@@ -174,11 +177,11 @@ def test_legacy_form_cannot_disable_or_shadow_cny_connection_fallback(
 
 
 @pytest.mark.parametrize(("case", "expected_caps", "issue"), [
-    ("alias", (1, 10), None),
-    ("disabled_and_diagnostic", (1, 10), None),
-    ("storage_id_owned_by_another_provider", (1, 10), None),
-    ("other_provider_only", None, None),
-    ("two_enabled_sources", None, "invalid_config"),
+    ("alias", None, "missing_config"),
+    ("disabled_and_diagnostic", None, "missing_config"),
+    ("storage_id_owned_by_another_provider", None, "missing_config"),
+    ("other_provider_only", None, "missing_config"),
+    ("two_enabled_sources", None, "missing_config"),
     ("explicit_settings", (4, 40), None),
     ("explicit_usd", None, "shadowed_cny"),
     ("explicit_mixed", None, "mixed_units"),
@@ -188,8 +191,10 @@ def test_legacy_form_cannot_disable_or_shadow_cny_connection_fallback(
     ("explicit_null_row", None, "invalid_config"),
     ("damaged_container", None, "invalid_config"),
     ("damaged_container_unmarked", None, "invalid_config"),
-    ("metadata_precedence", (5, 50), None),
-    ("invalid_metadata", None, "invalid_config"),
+    ("metadata_is_not_a_source", None, "missing_config"),
+    ("invalid_metadata", None, "missing_config"),
+    ("settings_key_is_not_runtime_provider", None, "missing_config"),
+    ("disabled_settings", None, None),
 ])
 def test_runtime_read_and_isolated_reserve_agree_on_native_budget_source(
     tmp_path: Path, case: str, expected_caps: tuple[int, int] | None, issue: str | None,
@@ -213,6 +218,8 @@ def test_runtime_read_and_isolated_reserve_agree_on_native_budget_source(
     providers: object = {
         "explicit_settings": {"openai": {"daily_cny": 4, "monthly_cny": 40}},
         "explicit_usd": {"openai": legacy},
+        "settings_key_is_not_runtime_provider": {"main": native},
+        "disabled_settings": {"openai": native},
         "explicit_mixed": {"openai": {**native, **legacy}},
         "explicit_wrong_unit": {"openai": {**native, "unit": "USD"}},
         "explicit_damaged_class": {"openai": {**native, "account_class": False}},
@@ -225,8 +232,9 @@ def test_runtime_read_and_isolated_reserve_agree_on_native_budget_source(
         seed_native_budget(session, **native)
         setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         setting.config_json = {"providers": providers}
+        setting.enabled = case != "disabled_settings"
         if case != "other_provider_only":
-            if case == "metadata_precedence":
+            if case == "metadata_is_not_a_source":
                 session.add(connection(
                     "main", metadata_json={"spend_budget": {"daily_cny": 5, "monthly_cny": 50}},
                 ))
@@ -250,11 +258,19 @@ def test_runtime_read_and_isolated_reserve_agree_on_native_budget_source(
     runtime = response.json()["data"]["settings"]["provider_budget"]["runtime"]
     items = [item for item in runtime["items"] if item["provider_id"] == "openai"]
     assert runtime["legacy_write_allowed"] is False
-    assert [row["status"] for row in runtime["configuration_issues"]] == ([issue] if issue else [])
-    if case == "other_provider_only":
-        assert [(item["provider_id"], item["limit_cost_cny"]) for item in runtime["items"]] == [
-            ("deepseek", 2), ("deepseek", 20),
-        ]
+    issues = [(row["provider_id"], row["status"]) for row in runtime["configuration_issues"]]
+    expected_issues: list[tuple[str | None, str]] = []
+    if case in {"storage_id_owned_by_another_provider", "other_provider_only"}:
+        expected_issues.append(("deepseek", "missing_config"))
+    if issue is not None and case != "other_provider_only":
+        expected_issues.append((None if case.startswith("damaged_container") else "openai", issue))
+    assert issues == expected_issues
+    if case in {"other_provider_only", "disabled_settings"}:
+        assert runtime["items"] == []
+    if case == "disabled_settings":
+        assert runtime["status"] == "disabled"
+    if case == "settings_key_is_not_runtime_provider":
+        assert runtime["missing_provider_ids"] == ["openai"]
     with get_session(url) as session:
         run, request = native_request(f"budget-source-{case}")
         if expected_caps is None:

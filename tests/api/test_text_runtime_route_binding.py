@@ -281,7 +281,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "polling_interval_sec": 1,
         })
     response = _execute(client, payload, idempotency_key="cny-preflight")
-    if case not in {"valid", "connection-limits"}:
+    if case != "valid":
         assert response.status_code == 503
         assert response.json()["error_code"] == "runtime.execute_failed"
         assert not sent
