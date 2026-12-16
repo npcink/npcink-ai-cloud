@@ -76,6 +76,12 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 
 **专项已结束，额度关闭：** 同一装置先断网演练 8 组，再真实 POST 3/3，均 HTTP 200、`completed`。首轮调用 → 带 1 对历史追查 → 带 2 对历史且不带工具返回预期终稿，无缺号、重复或重发。隔离 Cloud `no_store`／TTL 0；每次出站前日月预占均可见，事后各 1 次调用、1 笔人民币事件与两期结算相符。输入 1,199（含命中 256）、输出 317 token；三次峰值留量合计 ¥0.422016，按报告用量计 ¥0.00443224，非厂商实扣。三轮 `run_id` 依次为 `run_662e39f0ab724c49902e7a9c1f7bd4dc`、`run_de8286bf87174d52b2d536f107dc74dc`、`run_811ed4e1a36a4c2f93bd1e7636109963`。仅证明该组合成追查成功，不解释上批异常，不代表实站、上游留存或稳定性验收。
 
+**A：跨仓验收前只读核对（2026-12-16，B 暂停）。** GitHub 同名开发分支已快进至 `901d5295`，远端 SHA 核对一致；固定跨仓验收仍用 `0be15d9e`，二者应用差异仅 P1 注册表减法，未更新共享环境。
+
+- M4 部署回执为候选 `e460e4bc`、打包时源码干净，API 版本及路由、适配器、预算三个文件摘要相符（非全树证明），实际库 `20261214_0094`。只读事务按是否配置凭据的布尔投影运行原 `text.ai` 解析器：唯一健康候选 `deepseek/deepseek-flash`、Responses，连接就绪、官方 `/v1/responses`，未设推理强度，容器未见 HTTP(S)／ALL 代理环境变量；未发包，不证明网络中间层。每百万 token 输入／命中／输出仍是 USD 0.30／0.006／1.20，无原生人民币标记；预算启用但不严格，显式及连接后备均无该厂商策略，不能把它当作人民币保护。
+- **不能只换源码。** `0be15d9e` 包含 P0 和共享文本人民币接纳，缺价／日月限额会拒绝。另获授权后，先停接纳、排空在途与队列、停旧写方（核对时 `claimed` 为 0 不代表已排空），备份并在隔离库验证可恢复的数据库、运行配置与镜像。`20261216_0095` 独占锁两张预算表，四列改中性名、原值标 USD；API 和 worker 同步切换，不混跑。复核精确路由证明、正式人民币报价与日月上限后才验收。若未写 CNY，可验证降级并同步回退；任一预算表已有 CNY 会拒绝降级，先封存差量并另批恢复一致备份或前向修复，不删账。
+- **跨仓只用合成数据。** Cloud `no_store`／TTL 0 与 [Responses 无状态 `store:false`](https://api-docs.deepseek.com/zh-cn/guides/responses_api/) 都不证明供应商零留存。按[开放平台隐私政策第六、七、九章](https://cdn.deepseek.com/policies/zh-CN/deepseek-open-platform-privacy-policy.html)，除另有书面约定，加密处理和去标识化后的输入输出可能用于训练、评估等；尚未确认账户例外或业务数据固定删除期限。
+
 **本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
 
 **后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。这是调整前的离线证据，不代表替换已实施；仍未实测质量、时延或成本，人民币费率与收费单位仍待核。
