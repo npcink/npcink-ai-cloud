@@ -72,6 +72,10 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 - 真实 POST **6/8**，均 HTTP 200；无重试、备用或补发。单工具及双工具同轮倒序回传各两轮，终稿都符合预期；连续追查首轮成功，第二轮 `provider.output_contract_invalid`，未交付、未发终稿轮。临时脚本在失败断言处先退出，未保留末次响应状态细分和用量，不能归因于截断或配对。下次获批前先补仅含状态、类型、配对判据及用量的失败收据，不留正文、推理或密钥。
 - 隔离日／月各 ¥2；出站前检查双期预占、8 KiB 纯 ASCII 包与 1,200 输出上限，按 65,536 输入 token 留量、[官方峰值](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)估每次 ¥0.140672。前五次用量与单笔人民币事件、双期结算合计 ¥0.004082；第六次未知，按整次留量计共 ¥0.144754，不是厂商实扣。临时库已清理。按顺序的隔离 `run_id`（省略 `run_`）：单 `f82da0d6b87c4479bf3dc9f674457396`、`b49c8fec0f9b4dedac60985ce35ccb96`；双 `33f21c6f79314c839a0838257fd27713`、`ec646e1454cd40ef945f36e0fd276363`；追查 `46d0e026707848af96a09f2014352fc0`、`39f1dc3410824e8c8165661c361cd4b8`。
 
+**P0 连续追查专项（单独授权，仅一次）：** 固定 `0be15d9e`、同一签名 Smart Ask 合成合同和官方 Flash Responses 直连；仅本机隔离，先断网演练失败收据，确认日月预占与出站双限。最多 3 次真实 POST、¥0.50，任一到限或出现异常立即停止；不借用前批额度，不重试、补发、备用、切协议或调整推理。仅留脱敏证据，禁止触碰共享环境。
+
+**专项已结束，额度关闭：** 同一装置先断网演练 8 组，再真实 POST 3/3，均 HTTP 200、`completed`。首轮调用 → 带 1 对历史追查 → 带 2 对历史且不带工具返回预期终稿，无缺号、重复或重发。隔离 Cloud `no_store`／TTL 0；每次出站前日月预占均可见，事后各 1 次调用、1 笔人民币事件与两期结算相符。输入 1,199（含命中 256）、输出 317 token；三次峰值留量合计 ¥0.422016，按报告用量计 ¥0.00443224，非厂商实扣。三轮 `run_id` 依次为 `run_662e39f0ab724c49902e7a9c1f7bd4dc`、`run_de8286bf87174d52b2d536f107dc74dc`、`run_811ed4e1a36a4c2f93bd1e7636109963`。仅证明该组合成追查成功，不解释上批异常，不代表实站、上游留存或稳定性验收。
+
 **本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
 
 **后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。这是调整前的离线证据，不代表替换已实施；仍未实测质量、时延或成本，人民币费率与收费单位仍待核。
