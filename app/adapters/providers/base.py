@@ -4,7 +4,12 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from app.adapters.providers.compatibility import NormalizedProviderUsage, TokenCostEstimate
+from app.adapters.providers.compatibility import (
+    ContextBudgetAssessment,
+    NormalizedProviderUsage,
+    TokenCostEstimate,
+    assess_context_budget,
+)
 from app.core.error_taxonomy import get_error_taxonomy
 
 IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE = "image generation provider request failed"
@@ -77,6 +82,25 @@ class ProviderExecutionRequest:
     retry_count: int = 0
     # Optional stable identity for multiple non-retry dispatches within one parent run.
     budget_attempt_id: str = ""
+
+
+def require_request_context_budget(
+    request: ProviderExecutionRequest,
+) -> ContextBudgetAssessment | None:
+    assessment = assess_context_budget(
+        request.input_payload,
+        context_window=request.context_window,
+        execution_kind=request.execution_kind,
+        endpoint_variant=request.endpoint_variant,
+    )
+    if assessment is not None and not assessment.fits:
+        raise ProviderExecutionError(
+            "provider.context_overflow",
+            "estimated context requirement exceeds the selected model budget",
+            retryable=False,
+            usage_context=assessment.usage_context(),
+        )
+    return assessment
 
 
 @dataclass(frozen=True, slots=True)

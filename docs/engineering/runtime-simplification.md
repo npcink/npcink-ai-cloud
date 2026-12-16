@@ -203,6 +203,8 @@ OpenAI 适配器只按原配置发一次首包，400 不改参数、不重发。
 
 同实例重试和换实例仍只改 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。普通上游异常同时看剩余次数、异常标记和分类；固定槽上游失败仅 endpoint_not_found 或带 HTTP 503 证据的 upstream_unavailable 允许按配置换槽。Toolbox `execution_contract.single_provider_attempt` 仍禁止运行层重试和备用，删除的只是适配器字段透传。预算拒绝、未派发、输出拒绝和制品落地失败不等同于上游异常；保留已有费用证据、脱敏与不同处置。首次派发建立共享截止时间，后续尝试在预检前及事务提交后分别看剩余预算，后者还负责过期时释放预占，不能删除其一。原 04 批次的 471 项定向证据包含这两类运行层决策；06c1 不改事务或计费，也不补 HTTP 失败用量。改变重放边界前须证明不会重复扣费。
 
+[供应商 §48／CNY-06d1](provider-simplification.md#cny-06d1隔离-cny-文本共用一个输出上限2026-12-16) 在隔离 CNY 文本预占前规范化一次输出上限，供已有上下文检查和适配器共用。首次回执才交出该请求，重放不授权出站；不改上述实际执行、重试或换槽策略。
+
 ## 24. 能力名只由对应专项契约验证（2026-12-15，05）
 
 批处理、图源、音频、图像、媒体批次、媒体治理、站点分析、图像上下文和搜索的 `contracts.py` 首先按各自 `*_ABILITIES` 拒绝未知能力。[RuntimeContractValidator](../../app/domain/runtime/contract_validation.py) 调用同一契约后又查一次同一集合，第二个拒绝分支不可达。删除九处判断及对应导入；能力和报错改专项契约，Runtime 继续转译异常、判断执行模式和公共上限。任务分派与校验不是同一职责。

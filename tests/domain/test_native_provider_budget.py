@@ -1,15 +1,20 @@
 from __future__ import annotations
 
+import json
 from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.compatibility import assess_context_budget
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, RunRecord, ServiceSetting
@@ -95,7 +100,7 @@ def test_native_cap_exactly_filled_and_one_grid_unit_above_is_rejected(
         }
 
 
-def test_native_reservation_uses_chinese_input_max_cache_rate_and_all_output_bounds(
+def test_native_reservation_uses_chinese_input_highest_cache_rate_and_one_upper_bound(
     native_budget_url: str,
 ) -> None:
     run, request = native_request("bounds", quote={
@@ -103,9 +108,9 @@ def test_native_reservation_uses_chinese_input_max_cache_rate_and_all_output_bou
     }, endpoint="responses")
     request = replace(
         request, input_payload={
-            "input": "汉" * 50, "max_tokens": 20, "params": {"max_output_tokens": 100},
+            "input": "汉" * 50, "max_tokens": 100, "params": {"max_output_tokens": 100},
         },
-        policy={"max_output_tokens": 5, "max_completion_tokens": 90, TEXT_PRICE_CNY: {}},
+        policy={"max_output_tokens": 100, "max_completion_tokens": 100, TEXT_PRICE_CNY: {}},
     )
     with get_session(native_budget_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
@@ -156,7 +161,8 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         setting.config_json = {"providers": {"openai": {"daily_cny": 1, "monthly_cny": 1}}}
         first = reserve(session, run, request)
         assert first.estimated_cost_cny == 0.0
-        assert reserve(session, run, request) == replace(first, replayed=True)
+        replay = reserve(session, run, request)
+        assert replay == replace(first, replayed=True, dispatch_request=None)
         retry = reserve(session, run, replace(request, retry_count=1))
         assert not set(retry.claim_ids) & set(first.claim_ids)
         copy = dict(run.policy_json["routing_candidates"][0], instance_id="other-slot")
@@ -209,7 +215,7 @@ def test_native_reservation_accepts_single_completion_and_normal_wp_options(
 ) -> None:
     run, request = native_request("bounded-wire", endpoint="responses")
     request = replace(
-        request,
+        request, policy={},
         input_payload={"input": "字", "params": {"max_output_tokens": 10, "temperature": 0},
                        "n": 1, "extra": {}},
     )
@@ -252,3 +258,120 @@ def test_native_reservation_rejects_unproven_protocol_before_creating_a_pair(
         session.commit()
         assert not list(session.scalars(select(ProviderBudgetCounter)))
         assert not list(session.scalars(select(ProviderBudgetClaim)))
+
+
+@pytest.mark.parametrize(("endpoint", "path"), [
+    ("responses", "/v1/responses"), ("chat_completions", "/v1/chat/completions"),
+    ("ollama_chat", "/api/chat"),
+])
+@pytest.mark.parametrize(("input_options", "policy", "cap"), [
+    ({}, {}, 1024),
+    ({}, {"max_output_tokens": 10}, 10),
+    ({"max_tokens": 50, "max_output_tokens": 50}, {}, 50),
+    ({"max_tokens": 45, "params": {"max_completion_tokens": 45}}, {"max_output_tokens": 45}, 45),
+])
+def test_native_output_cap_is_one_value_on_the_wire_in_context_and_in_both_periods(
+    native_budget_url: str, endpoint: str, path: str,
+    input_options: dict[str, object], policy: dict[str, object], cap: int,
+) -> None:
+    clock = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
+    service = ProviderBudgetService(now_factory=lambda: clock[0])
+    run, request = native_request("bounded-request", endpoint=endpoint)
+    request = replace(request, input_payload={"input": "字", **input_options},
+                      policy=policy, context_window=2048)
+    original = deepcopy(request)
+    sent: list[dict[str, object]] = []
+
+    def respond(outbound: httpx.Request) -> httpx.Response:
+        assert outbound.url.host == "fixture.invalid" and outbound.url.path == path
+        sent.append(json.loads(outbound.content))
+        return httpx.Response(200, json={
+            "status": "completed", "output_text": "OK", "done": True, "done_reason": "stop",
+            "choices": [{"finish_reason": "stop", "message": {"content": "OK"}}],
+            "message": {"role": "assistant", "content": "OK"},
+            "usage": {"input_tokens": 1, "output_tokens": 1,
+                      "prompt_tokens": 1, "completion_tokens": 1},
+        })
+
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1", api_key="fixture",
+        transport=httpx.MockTransport(respond), model_metadata_overrides={request.model_id: {
+            "endpoint_variant": endpoint, "source": "fixture", "revision": "v1",
+        }},
+    )
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        receipt = reserve(session, run, request, service)
+        dispatch = receipt.dispatch_request
+        assert not receipt.replayed and dispatch is not None and dispatch is not request
+        context = assess_context_budget(
+            dispatch.input_payload, context_window=dispatch.context_window,
+            execution_kind=dispatch.execution_kind, endpoint_variant=dispatch.endpoint_variant,
+        )
+        assert context is not None and context.requested_output_tokens == cap
+        adapter.execute(dispatch)
+        assert len(sent) == 1 and request == original
+        body = sent[0]
+        caps = {k: v for k, v in body.items()
+                if k in {"max_tokens", "max_output_tokens", "max_completion_tokens"}}
+        if endpoint == "responses":
+            assert caps == {"max_output_tokens": cap}
+        elif endpoint == "chat_completions":
+            assert caps == {"max_completion_tokens" if cap == 45 else "max_tokens": cap}
+        else:
+            assert caps == {} and body["options"] == {"num_predict": cap}
+        expected = float(Decimal(2 + cap * 8) / 1_000_000)
+        assert receipt.estimated_cost_cny == expected
+        session.commit()
+        clock[0] += timedelta(minutes=2)
+        replay = reserve(session, run, request, service)
+        assert replay.replayed and replay.claim_ids == receipt.claim_ids
+        assert replay.dispatch_request is None
+        session.commit()
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 and {row.reserved_cost for row in claims} == {expected}
+        counters = list(session.scalars(select(ProviderBudgetCounter)))
+        assert len(counters) == 2 and all(
+            row.period_start_at.year == 2026 and row.reserved_cost == expected for row in counters
+        )
+
+
+@pytest.mark.parametrize(("input_options", "policy"), [
+    ({"max_tokens": 20, "max_output_tokens": 30}, {}),
+    ({"max_tokens": 20, "params": {"max_tokens": 30}}, {}),
+    ({"max_tokens": 20}, {"max_completion_tokens": 30}),
+    ({"max_tokens": False}, {"max_output_tokens": 16}),
+    ({"params": {"max_tokens": 0}}, {}),
+    ({}, {"max_output_tokens": None}),
+    ({}, {"max_completion_tokens": "12"}),
+    ({"max_output_tokens": 2**31}, {}),
+    ({"params": {"max_output_tokens": 1.5}}, {}),
+])
+def test_native_rejects_conflicting_or_invalid_explicit_caps_without_claims(
+    native_budget_url: str, input_options: dict[str, object], policy: dict[str, object],
+) -> None:
+    run, request = native_request("invalid-cap")
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError, match="CNY text options"):
+            reserve(session, run, replace(request, input_payload=input_options, policy=policy))
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+
+
+def test_native_context_rejection_uses_normalized_cap_and_leaves_no_claims(
+    native_budget_url: str,
+) -> None:
+    run, request = native_request("context-reject", endpoint="responses")
+    request = replace(request, input_payload={"input": "字"},
+                      policy={"max_tokens": 50}, context_window=66)
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError) as error:
+            reserve(session, run, request)
+        assert error.value.error_code == "provider.context_overflow"
+        assert error.value.usage_context["requested_output_tokens"] == 50
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert not list(session.scalars(select(ProviderBudgetCounter)))

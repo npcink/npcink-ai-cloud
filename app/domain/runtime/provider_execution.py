@@ -16,8 +16,9 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
     known_provider_cost_usd,
+    require_request_context_budget,
 )
-from app.adapters.providers.compatibility import NormalizedProviderUsage, assess_context_budget
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
@@ -285,22 +286,8 @@ class RuntimeProviderExecutionService:
     def enforce_context_budget(
         request: ProviderExecutionRequest,
     ) -> dict[str, object] | None:
-        assessment = assess_context_budget(
-            request.input_payload,
-            context_window=request.context_window,
-            execution_kind=request.execution_kind,
-            endpoint_variant=request.endpoint_variant,
-        )
-        if assessment is None:
-            return None
-        if assessment.fits:
-            return assessment.usage_context()
-        raise ProviderExecutionError(
-            "provider.context_overflow",
-            "estimated context requirement exceeds the selected model budget",
-            retryable=False,
-            usage_context=assessment.usage_context(),
-        )
+        assessment = require_request_context_budget(request)
+        return assessment.usage_context() if assessment is not None else None
 
     def record_native_text_call(
         self, *, repository: RuntimeRepository, run: RunRecord,

@@ -4,7 +4,7 @@ import json
 import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
@@ -14,8 +14,14 @@ from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.base import (
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+    require_request_context_budget,
+)
 from app.adapters.providers.compatibility import (
+    DEFAULT_OUTPUT_TOKEN_BUDGET,
+    OUTPUT_TOKEN_LIMIT_KEYS,
     NormalizedProviderUsage,
     estimate_provider_input_tokens,
     estimate_token_cost,
@@ -77,6 +83,7 @@ class NativeTextBudgetClaimReceipt:
     estimated_cost_cny: float
     warning: bool
     replayed: bool = False  # an existing receipt is not a new dispatch permit
+    dispatch_request: ProviderExecutionRequest | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,10 +188,10 @@ class ProviderBudgetService:
             or request.execution_kind != "text"
         ):
             raise self._native_budget_error("CNY reservation requires a matching text request")
-        output_tokens = self._output_bound(request, native=True)
         dispatch_key, quote, quote_tag, endpoint = self._native_identity(run, attempt)
         if request.endpoint_variant != endpoint:
             raise self._native_budget_error("CNY request does not match the frozen text protocol")
+        dispatch_request, output_tokens = self._normalize_native_request(request)
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         config = row.config_json if row is not None and row.enabled else None
         if not isinstance(config, dict) or invalid_native_budget_container(config):
@@ -216,9 +223,15 @@ class ProviderBudgetService:
         max_input_rate = max(
             rate for key, rate in rates.items() if key != "price_output" and rate is not None
         )
-        input_tokens = max(1, estimate_provider_input_tokens(
-            request.input_payload, endpoint_variant=request.endpoint_variant,
-        ))
+        context = require_request_context_budget(dispatch_request)
+        estimated_input_tokens = (
+            context.estimated_input_tokens if context is not None
+            else estimate_provider_input_tokens(
+                dispatch_request.input_payload,
+                endpoint_variant=dispatch_request.endpoint_variant,
+            )
+        )
+        input_tokens = max(1, estimated_input_tokens)
         usage = NormalizedProviderUsage(
             total_input_tokens=input_tokens, uncached_input_tokens=input_tokens,
             output_tokens=output_tokens,
@@ -236,7 +249,9 @@ class ProviderBudgetService:
                 warning_ratio=self._warning_ratio(config),
                 unit=_CNY, quote_tag=quote_tag,
             )
-        return NativeTextBudgetClaimReceipt(claim_ids, estimate.amount_cny, warning)
+        return NativeTextBudgetClaimReceipt(
+            claim_ids, estimate.amount_cny, warning, dispatch_request=dispatch_request,
+        )
 
     def _replay(
         self, session: Session, dispatch_key: str, *, unit: str, quote_tag: str = "",
@@ -1044,26 +1059,54 @@ class ProviderBudgetService:
         )
 
     @staticmethod
-    def _output_bound(request: ProviderExecutionRequest, *, native: bool = False) -> int:
-        output_tokens = (
-            (1 if "max_output_tokens" in request.policy else 1024) if native
-            else max(1, int(request.policy.get("max_output_tokens") or 1024))
-        )
-        params = request.input_payload.get("params")
-        sources = (request.input_payload, params if isinstance(params, dict) else {})
-        for options in (*sources, request.policy) if native else sources:
-            # Arbitrary wire extras bypass bounded inputs/outputs. Fail closed
-            # rather than duplicate the adapter's option merging and defaults.
-            if native and (options.get("extra") not in (None, {}) or (
+    def _normalize_native_request(
+        request: ProviderExecutionRequest,
+    ) -> tuple[ProviderExecutionRequest, int]:
+        """Return one bounded request shape for context, reservation and provider wire use."""
+        payload = dict(request.input_payload)
+        params = payload.get("params")
+        if isinstance(params, dict):
+            params = dict(params)
+            payload["params"] = params
+        else:
+            params = {}
+        policy = dict(request.policy)
+        output_tokens: int | None = None
+        wire_key = "max_output_tokens" if request.endpoint_variant == "responses" else "max_tokens"
+        for options in (payload, params, policy):
+            # Arbitrary wire extras can override the only trusted bound.
+            if options.get("extra") not in (None, {}) or (
                 "n" in options and (type(options["n"]) is not int or options["n"] != 1)
-            )):
+            ):
                 raise ProviderBudgetService._native_budget_error("unbounded CNY text options")
-            for key in ("max_output_tokens", "max_completion_tokens", "max_tokens"):
+            for key in OUTPUT_TOKEN_LIMIT_KEYS:
                 if key not in options:
                     continue
-                value = options[key]
-                if native and (type(value) is not int or not 1 <= value <= 2_147_483_647):
-                    raise ProviderBudgetService._native_budget_error("unbounded CNY text options")
+                value = options.pop(key)
+                if type(value) is not int or not 1 <= value <= 2_147_483_647:
+                    raise ProviderBudgetService._native_budget_error("invalid CNY text options")
+                if output_tokens is not None and output_tokens != value:
+                    raise ProviderBudgetService._native_budget_error("conflicting CNY text options")
+                output_tokens = value
+                if (
+                    request.endpoint_variant == "chat_completions"
+                    and key == "max_completion_tokens"
+                ):
+                    wire_key = key
+        if output_tokens is None:
+            output_tokens = DEFAULT_OUTPUT_TOKEN_BUDGET
+        payload[wire_key] = output_tokens
+        return replace(request, input_payload=payload, policy=policy), output_tokens
+
+    @staticmethod
+    def _output_bound(request: ProviderExecutionRequest) -> int:
+        output_tokens = max(
+            1, int(request.policy.get("max_output_tokens") or DEFAULT_OUTPUT_TOKEN_BUDGET)
+        )
+        params = request.input_payload.get("params")
+        for options in (request.input_payload, params if isinstance(params, dict) else {}):
+            for key in OUTPUT_TOKEN_LIMIT_KEYS:
+                value = options.get(key)
                 if isinstance(value, int) and not isinstance(value, bool):
                     output_tokens = max(output_tokens, value)
         return output_tokens

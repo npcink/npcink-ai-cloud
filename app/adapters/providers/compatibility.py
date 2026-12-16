@@ -11,6 +11,7 @@ from typing import Any
 WORDPRESS_SCENE_MARKER = "\n\nScene input:\n"
 PROMPT_CACHE_KEY_VERSION = "npcink-pc-v1"
 DEFAULT_OUTPUT_TOKEN_BUDGET = 1024
+OUTPUT_TOKEN_LIMIT_KEYS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
 ESTIMATED_IMAGE_TOKENS = 1200
 
 _CONTEXT_OVERFLOW_ERROR_TYPES = frozenset(
@@ -399,7 +400,7 @@ def estimate_output_token_budget(
     if execution_kind == "embedding":
         return 0
     options = _merged_request_options(input_payload)
-    for key in ("max_output_tokens", "max_completion_tokens", "max_tokens"):
+    for key in OUTPUT_TOKEN_LIMIT_KEYS:
         value = _nonnegative_int(options.get(key))
         if value > 0:
             return value

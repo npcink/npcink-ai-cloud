@@ -262,6 +262,8 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
     def attempt(index: int) -> tuple[str, tuple[str, ...]]:
         endpoint = "responses" if changed == "endpoint" and index else "chat_completions"
         run, request = native_request("pg-cny-month-replay", endpoint=endpoint)
+        request = replace(request, input_payload={"input": "字"},
+                          policy={"max_output_tokens": 50}, context_window=512)
         if changed == "proof" and index:
             run.policy_json[FROZEN_TEXT_ROUTES][request.instance_id] = "b" * 64
         service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=2 * index))
@@ -274,6 +276,13 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
                 assert "two frozen claims" in str(exc)
                 session.commit()
                 return "conflict", ()
+            dispatch = receipt.dispatch_request
+            if receipt.replayed:
+                assert dispatch is None
+            else:
+                key = "max_output_tokens" if endpoint == "responses" else "max_tokens"
+                assert dispatch is not None and dispatch.input_payload == {"input": "字", key: 50}
+            assert receipt.estimated_cost_cny == 0.000402
             session.commit()
             return ("replayed" if receipt.replayed else "new"), receipt.claim_ids
 
@@ -294,7 +303,8 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
         assert {(row.claim_id, row.unit) for row in claims} == {
             (claim_id, "CNY") for claim_id in ids
         }
-        assert len(_counter_state(session)) == 2
+        counters = _counter_state(session)
+        assert len(counters) == 2 and {row[1] for row in counters.values()} == {0.000402}
 
 
 def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
