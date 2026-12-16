@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -34,6 +33,7 @@ from app.adapters.providers.registry import (
 )
 from app.core.config import Settings
 from app.core.db import build_postgres_advisory_lock_material, get_session
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
     CatalogInstance,
     CatalogModel,
@@ -89,7 +89,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS,
 )
 from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT
-from app.domain.web_search.service import WebSearchService
+from app.domain.web_search.service import JinaReader, WebSearchProviderError, WebSearchService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_PROFILE_SPECS,
@@ -111,6 +111,8 @@ _SECRET_CONFIG_KEY_PARTS = (
 )
 _PUBLIC_PROVIDER_TEST_ERROR_CODES = {
     "provider.budget_exceeded": "provider.budget_exceeded",
+    "provider.budget_configuration_missing": "provider.budget_configuration_missing",
+    PROVIDER_BUDGET_DISPATCH_REPLAYED: PROVIDER_BUDGET_DISPATCH_REPLAYED,
     "provider.auth_invalid": "provider.auth_invalid",
     "provider.error": "provider.error",
     "provider.invalid_response": "provider.invalid_response",
@@ -855,7 +857,7 @@ class ProviderConnectionAdminService:
                 )
 
             serialized = self._serialize(row)
-            result = self._build_test_result(row, serialized, now=now)
+            result = self._build_test_result(row, serialized, now=now, session=session)
             row.last_tested_at = now
             if result["status"] == "ready":
                 row.status = "ready"
@@ -1136,6 +1138,7 @@ class ProviderConnectionAdminService:
         serialized: dict[str, Any],
         *,
         now: datetime,
+        session: Session,
     ) -> dict[str, Any]:
         if not bool(row.enabled):
             return _test_result(
@@ -1157,7 +1160,7 @@ class ProviderConnectionAdminService:
             )
 
         if str(serialized.get("kind") or "").strip().lower() == "web_search_provider":
-            return self._build_web_search_test_result(row, serialized, now=now)
+            return self._build_web_search_test_result(row, serialized, now=now, session=session)
 
         if str(serialized.get("kind") or "").strip().lower() in _RUNTIME_CONFIG_CONNECTION_KINDS:
             return _test_result(
@@ -1258,10 +1261,11 @@ class ProviderConnectionAdminService:
         serialized: dict[str, Any],
         *,
         now: datetime,
+        session: Session,
     ) -> dict[str, Any]:
         provider_id = str(serialized.get("provider_id") or "").strip().lower()
         if provider_id == "jina_reader":
-            return self._build_jina_reader_test_result(row, serialized, now=now)
+            return self._build_jina_reader_test_result(row, serialized, now=now, session=session)
 
         test_settings = self.settings.model_copy(deep=True)
         apply_provider_connection_runtime_settings(test_settings)
@@ -1338,11 +1342,17 @@ class ProviderConnectionAdminService:
         serialized: dict[str, Any],
         *,
         now: datetime,
+        session: Session,
     ) -> dict[str, Any]:
         test_settings = self.settings.model_copy(deep=True)
         apply_provider_connection_runtime_settings(test_settings)
-        base_url = str(test_settings.web_search_jina_reader_base_url or "").strip().rstrip("/")
-        if not base_url:
+        test_run = RunRecord(
+            run_id=f"provider-connection-test-{row.connection_id}-{uuid4().hex}",
+            site_id="admin_provider_connection_test", ability_name=WEB_SEARCH_ABILITY,
+            profile_id="admin.web_search_probe", execution_kind="web_search",
+        )
+        reader = JinaReader(test_settings, ProviderBudgetService(), session, test_run)
+        if not reader.base_url:
             return _test_result(
                 connection=serialized,
                 status="missing_base_url",
@@ -1352,21 +1362,13 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        headers = {"Accept": "text/plain"}
-        api_key = str(test_settings.web_search_jina_reader_api_key or "").strip()
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-
-        probe_url = "https://example.com/"
-        started = time.monotonic()
         try:
-            timeout = float(test_settings.web_search_jina_reader_timeout_seconds)
-            with httpx.Client(timeout=timeout) as client:
-                response = client.get(f"{base_url}/{probe_url}", headers=headers)
-                response.raise_for_status()
-                readable_count = 1 if bytes(response.content[:4096]).strip() else 0
+            response, usage = reader.read_page("https://example.com/", max_bytes=None)
+            readable_count = 1 if bytes(response.content[:4096]).strip() else 0
         except Exception as error:
-            error_code = _map_test_error_code(error)
+            # Keep the existing probe error classification, never return the raw driver message.
+            cause = error.__cause__ if isinstance(error, WebSearchProviderError) else None
+            error_code = _map_test_error_code(cause if isinstance(cause, httpx.HTTPError) else error)
             return _test_result(
                 connection=serialized,
                 status=error_code.rsplit(".", 1)[-1],
@@ -1386,7 +1388,6 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        latency_ms = max(0, int((time.monotonic() - started) * 1000))
         return _test_result(
             connection=serialized,
             status="ready",
@@ -1397,7 +1398,7 @@ class ProviderConnectionAdminService:
             probe={
                 "provider_id": "jina_reader",
                 "result_count": readable_count,
-                "latency_ms": latency_ms,
+                "latency_ms": usage.latency_ms,
                 "write_posture": "suggestion_only",
                 "direct_wordpress_write": False,
             },

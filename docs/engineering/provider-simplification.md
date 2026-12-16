@@ -836,3 +836,11 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **计量边界：** 预算单位仍是旧 USD。每个实际进入的搜索候选最多一个逻辑搜索日／月凭证；Tavily 的轮换可在该候选内产生多次 HTTP（如 429 后 200），不是逐 HTTP 授权或对账。未知上游失败按原规则保守占用（合成夹具日／月各保留 `0.01`，旧 `actual_cost` 也记该保守值），普通错误／成功仍走既有按查询配置估算。直接实际失败仍由原规则记录有用量的诊断调用及其商业计量，`auto` 的失败候选可留预算占用，但既有运行层只对返回的结果记调用，不补造逐候选计量或服务积分。未启用真实 CNY、未变更配置、积分规则或账务口径；不承诺外部发送与本地提交原子。独立回退无需迁移，但会恢复直接搜索预算绕过及 Tavily 假成功。
 - **后续独立核对（本批未改）：** 模拟签名请求显示 Jina Reader 来源预览直接出站，不经过搜索守卫；可选增强在主搜索已结算之后才 GET，将页费并入主搜索调用成本。Admin Jina 试跑也是直接 GET，下一批单独核对授权和计量。图片检索 Unsplash／Pixabay／Pexels 三源均未接预算，`auto` 并发可把多源合成一条费用；`fast_first` 不代表只出站一次。勿把这些已知入口算作本批已覆盖。
 - **验证：** 仓内签名回归的初始 17 组在基线 15 红，补 `auto` 耗尽后共 18 组全绿；用预占／结算、调用行、旧成本单双字段及积分事实复核。`pnpm run check:changed -- --base 1fedfe4e` 通过发布策略、Ruff、mypy 与 58 项 API 回归；WebSearch API／预算定向 63 项、相关运行／Admin 试跑／权益扩围 100 项通过；本机复用矩阵 72＋44 项通过，总控也独立复验，并在私有 PostgreSQL 跑六搜索源 30 项由红转绿（含预算仅够一次时第二笔被拒）。均为离线模拟，不是供应商账单。
+
+
+#### CNY-06f2：Jina Reader 预览、增强和 Admin 探测共用按页预算入口（2026-12-16）
+
+- **反例：** 06f1 前 source extraction preview、搜索结果的 Reader enhancement 和 Admin Jina probe 各自直接 GET；严格缺配置、日／月不足及已知每页费用高于余额仍可能出站，无 claim。页 2 也可能在页 1 已占用后继续旁路。合成 URL、MockTransport 与私有 PostgreSQL 证据，不是外部请求记录。
+- **收口：** 新的内部 `JinaReader` 只复用已有 `ProviderBudgetService.claim_for_dispatch`／`reconcile`，统一来源身份 `jina_reader/url-reader/cloud-managed` 与一次 GET、一页一对日／月回执；同父运行用稳定页序区分不同页，Admin 探测仍使用独立授权试跑 run。预算拒绝发生在 GET 前，增强预算不足只降级搜索结果且不换页绕过；预览／探测则明确失败。成功、超时、HTTP 失败、超大／空响应都完成一次保守结算，未知不释放；重放不增加 GET 或回执。Reader 原有 URL 校验、脱敏、响应大小、预览解析和权限保持。
+- **金额边界：** 沿用现有 Jina 每页 Settings 单价作为旧 USD 预算的内部最低费；为 0 或未报价时仍使用既有 `conservative_unpriced_cost_usd`，不把请求参数变成价格、不新增配置或 FX，不改用户计量。搜索主体的查询费用仍只在搜索服务一次记录，页费只作为同一搜索调用的结果成本投影并由各页预算单独约束；未开放 CNY。
+- **验证：** 私有 PostgreSQL 按页预览／增强／探测 45 组、Admin 28 组、重放／并发／零价 14 组及域／签名 24 组通过；仓内 Reader／预览 22 项、Jina 与 WebSearch 组合 73 项通过。总控独立复验上述 45＋28＋14＋24 组。均为本机隔离 Mock，不代表真实供应商收费；图片检索三源预算仍待 06f3。

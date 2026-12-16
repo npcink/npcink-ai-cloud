@@ -634,6 +634,115 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
         assert all(event.ability_family == "knowledge" for event in meter_events)
 
 
+@pytest.mark.parametrize(("preview", "mode", "page_count", "error_code"), [
+    (True, "day", 0, "provider.budget_exceeded"),
+    (True, "month", 0, "provider.budget_exceeded"),
+    (True, "missing", 0, "provider.budget_configuration_missing"),
+    (True, "higher-price", 0, "provider.budget_exceeded"),
+    (True, "off", 1, ""),
+    (True, "unpriced", 1, ""),
+    (True, "timeout", 1, "provider.timeout"),
+    (False, "normal", 2, ""),
+    (False, "page-two-denied", 1, "provider.budget_exceeded"),
+    (False, "missing", 0, "provider.budget_configuration_missing"),
+    (False, "timeout", 2, "provider.reader_error"),
+])
+def test_signed_reader_preview_and_enhancement_use_one_budget_per_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview: bool, mode: str,
+    page_count: int, error_code: str,
+) -> None:
+    price = {"higher-price": 0.03, "unpriced": 0.0}.get(mode, 0.004)
+    database_url, client = _build_client(tmp_path, settings_overrides={
+        "web_search_jina_reader_enabled": True,
+        "web_search_jina_reader_base_url": "https://reader.invalid",
+        "web_search_jina_reader_max_pages": 2,
+        "web_search_jina_reader_cost_per_page": price,
+        "web_search_tavily_base_url": "https://search.invalid",
+    })
+    day = {"day": 0.009, "page-two-denied": 0.013}.get(mode, 1.0)
+    month = {"month": 0.009, "higher-price": 0.015}.get(mode, 2.0)
+    providers = {"tavily": {"daily_usd": 1.0, "monthly_usd": 2.0}}
+    if mode != "missing":
+        providers["jina_reader"] = {"daily_usd": day, "monthly_usd": month}
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=mode != "off", status="ready",
+            config_json={"providers": providers, "require_provider_configuration": True,
+                         "conservative_unpriced_cost_usd": 0.01},
+        ))
+        session.commit()
+
+    source = "https://example.com/source"
+    sent: list[str] = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        if request.method == "POST":
+            assert request.url.host == "search.invalid" and not preview
+            return httpx.Response(200, json={"results": [
+                {"title": f"Source {i}", "url": f"{source}-{i}", "content": "Some evidence", "score": 1}
+                for i in range(2)
+            ]})
+        assert request.url.host == "reader.invalid" and request.method == "GET"
+        if mode == "timeout" and sent.count("GET") == 1:
+            raise httpx.ReadTimeout("private transport message", request=request)
+        return httpx.Response(200, text=f"URL Source: {source}\nMarkdown Content:\nSource evidence.")
+
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(send), **kwargs,
+    ))
+    payload = _payload({
+        "query": source, "source_url": source, "intent": "source_extraction_preview", "max_results": 1,
+    } if preview else {"provider": "tavily"})
+    try:
+        response = _execute(client, payload)
+        assert response.status_code == 200
+        assert "private transport message" not in response.text and "reader.invalid" not in response.text
+        data = response.json()["data"]
+        replay = _execute(client, payload, nonce="reader-budget-replay").json()["data"]
+        assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
+        assert sent == ([] if preview else ["POST"]) + ["GET"] * page_count
+        if preview:
+            assert data["error_code"] == error_code
+            assert data["status"] == ("failed" if error_code else "succeeded")
+        else:
+            assert data["status"] == "succeeded"
+            enhancement = data["result"]["reader_enhancement"]
+            assert enhancement["enhanced_count"] == page_count - int(mode == "timeout")
+            if error_code:
+                assert enhancement["errors"][0]["error_code"] == error_code
+                assert "url" not in enhancement["errors"][0]
+            else:
+                assert not enhancement["errors"]
+    finally:
+        client.close()
+    with get_session(database_url) as session:
+        reader_claims = list(session.scalars(select(ProviderBudgetClaim).where(
+            ProviderBudgetClaim.provider_id == "jina_reader",
+        )))
+        assert len(reader_claims) == (0 if mode == "off" else 2 * page_count)
+        assert all(row.run_id == data["run_id"] and row.unit == "USD" and row.status == "reconciled"
+                   for row in reader_claims)
+        expected_actuals = ([0.01] + [price] * (page_count - 1) if mode in {"timeout", "unpriced"}
+                            else [price] * page_count)
+        for period in ("day", "month"):
+            assert sorted(row.actual_cost for row in reader_claims if row.period_kind == period) == (
+                [] if mode == "off" else sorted(expected_actuals)
+            )
+        calls = list(session.scalars(select(ProviderCallRecord)))
+        credits = list(session.scalars(select(CreditLedgerEntry)))
+        assert len(calls) == int(not preview or page_count > 0)
+        assert len(credits) == 1 + len(calls)
+        if calls:
+            assert calls[0].provider_id == ("jina_reader" if preview else "tavily")
+            expected_cost = (0.0 if error_code else price) if preview else (
+                0.002 + price * (page_count - int(mode == "timeout"))
+            )
+            assert calls[0].cost == pytest.approx(expected_cost)
+
+
 def test_source_extraction_preview_reads_exact_url_without_search_provider(
     tmp_path: Path,
     monkeypatch: Any,

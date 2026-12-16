@@ -122,6 +122,90 @@ class WebSearchProviderError(RuntimeError):
         self.usage = usage
 
 
+@dataclass(slots=True)
+class JinaReader:
+    settings: Settings
+    budget_guard: ProviderBudgetGuard | None = None
+    budget_session: Session | None = None
+    budget_run: RunRecord | None = None
+
+    @property
+    def base_url(self) -> str:
+        return str(self.settings.web_search_jina_reader_base_url or "").strip().rstrip("/")
+
+    @property
+    def cost_per_page(self) -> float:
+        return max(0.0, float(self.settings.web_search_jina_reader_cost_per_page or 0.0))
+
+    def read_page(
+        self, source_url: str, *, page_index: int = 0, markdown: bool = False,
+        max_bytes: int | None = MAX_READER_RESPONSE_BYTES,
+    ) -> tuple[httpx.Response, WebSearchProviderUsage]:
+        base_url = self.base_url
+        if not base_url:
+            raise WebSearchProviderError(
+                "web_search.reader_not_configured", "Cloud-managed source reader is not configured",
+            )
+        headers = {"Accept": "text/plain"}
+        if markdown:
+            headers["X-Return-Format"] = "markdown"
+        api_key = str(self.settings.web_search_jina_reader_api_key or "").strip()
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+        usage = WebSearchProviderUsage(
+            provider_id="jina_reader", model_id="url-reader", instance_id="cloud-managed",
+            region=str(self.settings.deployment_region or "unspecified"), latency_ms=0,
+        )
+        cost = self.cost_per_page
+        timeout = float(self.settings.web_search_jina_reader_timeout_seconds)
+        guard, session, run = self.budget_guard, self.budget_session, self.budget_run
+        claim = None
+        if guard is not None:
+            if session is None or run is None:
+                raise ValueError("budget session and run are required when a budget guard is configured")
+            request = ProviderExecutionRequest(
+                run_id=run.run_id, site_id=run.site_id, ability_name=run.ability_name,
+                profile_id=run.profile_id, execution_kind="web_search", model_id=usage.model_id,
+                instance_id=usage.instance_id, endpoint_variant=usage.provider_id,
+                trace_id=run.trace_id or run.run_id, input_payload={}, policy={},
+                timeout_ms=int(timeout * 1000), budget_minimum_cost_usd=cost,
+                budget_attempt_id=f"jina-page-{page_index}" if page_index else "",
+            )
+            try:
+                claim = guard.claim_for_dispatch(
+                    session=session, run=run, provider_id=usage.provider_id,
+                    model_id=usage.model_id, request=request,
+                )
+            except ProviderExecutionError as error:
+                raise WebSearchProviderError(error.error_code, error.message) from error
+
+        actual_cost = None
+        started = time.monotonic()
+        try:
+            with httpx.Client(timeout=timeout) as client:
+                response = client.get(f"{base_url}/{source_url}", headers=headers).raise_for_status()
+                if max_bytes is not None and response_too_large(response, max_bytes=max_bytes):
+                    raise httpx.HTTPError("provider response exceeded the accepted size limit")
+            usage.cost = cost
+            # A zero default is not price evidence for this legacy source.
+            actual_cost = cost or None
+            return response, usage
+        except httpx.TimeoutException as error:
+            usage.error_code = "provider.timeout"
+            raise WebSearchProviderError(
+                usage.error_code, "Cloud-managed source reader timed out", usage=usage,
+            ) from error
+        except httpx.HTTPError as error:
+            usage.error_code = "provider.reader_error"
+            raise WebSearchProviderError(
+                usage.error_code, "Cloud-managed source reader failed", usage=usage,
+            ) from error
+        finally:
+            usage.latency_ms = max(0, int((time.monotonic() - started) * 1000))
+            if claim is not None and guard is not None and session is not None:
+                guard.reconcile(session=session, claim_ids=claim.claim_ids, actual_cost_usd=actual_cost)
+
+
 class WebSearchService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -151,12 +235,13 @@ class WebSearchService:
             )
         options = _build_options(input_payload)
         options["ability_name"] = ability_name
+        reader = JinaReader(self.settings, budget_guard, budget_session, budget_run)
         if str(options.get("intent") or "") == "source_extraction_preview":
             source_url = validate_public_source_url(
                 input_payload.get("source_url") or input_payload.get("query")
             )
             return _extract_source_preview(
-                settings=self.settings,
+                reader=reader,
                 source_url=source_url,
                 options=options,
             )
@@ -210,6 +295,9 @@ class WebSearchService:
                     input_payload={"query": query, "options": options},
                     policy={"provider": candidate},
                     timeout_ms=30_000,
+                    budget_minimum_cost_usd=max(
+                        0.0, float(getattr(provider, "_cost_per_query", lambda: 0.0)() or 0.0),
+                    ),
                 )
                 try:
                     budget_claim = budget_guard.claim_for_dispatch(
@@ -301,7 +389,7 @@ class WebSearchService:
                 options=options,
             )
             return _enhance_with_jina_reader(
-                settings=self.settings,
+                reader=reader,
                 result=result,
                 options=options,
             )
@@ -1790,64 +1878,12 @@ def _web_search_workflow_metadata(options: dict[str, Any]) -> dict[str, Any]:
 
 def _extract_source_preview(
     *,
-    settings: Settings,
+    reader: JinaReader,
     source_url: str,
     options: dict[str, Any],
 ) -> WebSearchExecutionResult:
-    base_url = str(settings.web_search_jina_reader_base_url or "").strip().rstrip("/")
-    if not base_url:
-        raise WebSearchProviderError(
-            "web_search.reader_not_configured",
-            "Cloud-managed source reader is not configured",
-        )
-
-    headers = {
-        "Accept": "text/plain",
-        "X-Return-Format": "markdown",
-    }
-    api_key = str(settings.web_search_jina_reader_api_key or "").strip()
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
-    started = time.monotonic()
-    usage = WebSearchProviderUsage(
-        provider_id="jina_reader",
-        model_id="url-reader",
-        instance_id="cloud-managed",
-        region=str(settings.deployment_region or "unspecified"),
-        latency_ms=0,
-        cost=0.0,
-    )
-    try:
-        with httpx.Client(
-            timeout=float(settings.web_search_jina_reader_timeout_seconds)
-        ) as client:
-            response = client.get(f"{base_url}/{source_url}", headers=headers)
-            response.raise_for_status()
-            reader_text = _response_text(
-                response,
-                max_bytes=MAX_READER_RESPONSE_BYTES,
-            )
-    except httpx.TimeoutException as error:
-        usage.latency_ms = max(0, int((time.monotonic() - started) * 1000))
-        usage.error_code = "provider.timeout"
-        raise WebSearchProviderError(
-            "provider.timeout",
-            "Cloud-managed source reader timed out",
-            usage=usage,
-        ) from error
-    except httpx.HTTPError as error:
-        usage.latency_ms = max(0, int((time.monotonic() - started) * 1000))
-        usage.error_code = "provider.reader_error"
-        raise WebSearchProviderError(
-            "provider.reader_error",
-            "Cloud-managed source reader failed",
-            usage=usage,
-        ) from error
-
-    usage.latency_ms = max(0, int((time.monotonic() - started) * 1000))
-    usage.cost = max(0.0, float(settings.web_search_jina_reader_cost_per_page or 0.0))
-    document = _parse_jina_reader_document(reader_text, requested_url=source_url)
+    response, usage = reader.read_page(source_url, markdown=True)
+    document = _parse_jina_reader_document(response.text, requested_url=source_url)
     resolved_url = str(document.get("resolved_url") or "")
     try:
         resolved_url = validate_public_source_url(resolved_url)
@@ -1965,55 +2001,43 @@ def _source_urls_match(requested_url: str, resolved_url: str) -> bool:
 
 def _enhance_with_jina_reader(
     *,
-    settings: Settings,
+    reader: JinaReader,
     result: WebSearchExecutionResult,
     options: dict[str, Any],
 ) -> WebSearchExecutionResult:
-    if not (
-        bool(settings.web_search_jina_reader_enabled) or bool(options.get("enhance_with_reader"))
-    ):
+    settings = reader.settings
+    if not (settings.web_search_jina_reader_enabled or options.get("enhance_with_reader")):
         return result
-    base_url = str(settings.web_search_jina_reader_base_url or "").strip().rstrip("/")
-    if not base_url:
+    if not reader.base_url:
         return result
     max_pages = max(1, min(5, int(settings.web_search_jina_reader_max_pages or 1)))
-    headers = {"Accept": "text/plain"}
-    api_key = str(settings.web_search_jina_reader_api_key or "").strip()
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-
+    pages = [
+        (item, url) for item in result.result_json.get("results", [])[:max_pages]
+        if isinstance(item, dict) and (url := provider_result_url(item.get("url")))
+    ]
     enhanced = 0
     errors: list[dict[str, str]] = []
     started = time.monotonic()
-    with httpx.Client(timeout=float(settings.web_search_jina_reader_timeout_seconds)) as client:
-        for item in result.result_json.get("results", [])[:max_pages]:
-            if not isinstance(item, dict):
-                continue
-            url = provider_result_url(item.get("url"))
-            if not url:
-                continue
-            try:
-                response = client.get(f"{base_url}/{url}", headers=headers)
-                response.raise_for_status()
-                excerpt = _normalize_text(
-                    _response_text(response, max_bytes=MAX_READER_RESPONSE_BYTES),
-                    limit=1200,
-                )
-            except (httpx.TimeoutException, httpx.HTTPError) as error:
-                errors.append(
-                    {
-                        "url_hash": _hash_query(url),
-                        "error_code": "provider.reader_error",
-                        "message": str(error)[:160],
-                    }
-                )
-                continue
-            if not excerpt:
-                continue
-            item["reader_status"] = "ready"
-            item["reader_excerpt"] = excerpt
-            item["reader_provider"] = "jina_reader"
-            enhanced += 1
+    for page_index, (item, url) in enumerate(pages):
+        try:
+            response, _ = reader.read_page(url, page_index=page_index)
+        except WebSearchProviderError as error:
+            errors.append({
+                "url_hash": _hash_query(url),
+                "error_code": error.error_code if error.usage is None else "provider.reader_error",
+                "message": error.message,
+            })
+            if error.usage is None:
+                # No new permit: a replay or rejected budget must not skip ahead to a new page.
+                break
+            continue
+        excerpt = _normalize_text(response.text, limit=1200)
+        if not excerpt:
+            continue
+        item["reader_status"] = "ready"
+        item["reader_excerpt"] = excerpt
+        item["reader_provider"] = "jina_reader"
+        enhanced += 1
 
     result.result_json["reader_enhancement"] = {
         "provider": "jina_reader",
@@ -2022,9 +2046,7 @@ def _enhance_with_jina_reader(
         "error_count": len(errors),
         "errors": errors[:5],
     }
-    result.usage.cost += (
-        max(0.0, float(settings.web_search_jina_reader_cost_per_page or 0.0)) * enhanced
-    )
+    result.usage.cost += reader.cost_per_page * enhanced
     result.usage.latency_ms += max(0, int((time.monotonic() - started) * 1000))
     return result
 

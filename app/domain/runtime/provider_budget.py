@@ -1061,6 +1061,7 @@ class ProviderBudgetService:
             return round(estimate.total_cost, 6)
         return max(
             0.000001,
+            request.budget_minimum_cost_usd,
             float(
                 config.get("conservative_unpriced_cost_usd")
                 or DEFAULT_CONSERVATIVE_UNPRICED_COST_USD
