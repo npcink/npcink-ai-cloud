@@ -164,11 +164,13 @@ def test_web_search_budget_reconciles_after_http_provider_call(
             budget_session=session,
             budget_run=_run(),
         )
-        assert result.usage.budget_claim_ids
+        assert result.usage.cost == 0.001
         assert provider.calls == 1
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2
-        assert {claim.status for claim in claims} == {"reconciled"}
+        assert {(claim.period_kind, claim.status, claim.actual_cost) for claim in claims} == {
+            ("day", "reconciled", 0.001), ("month", "reconciled", 0.001),
+        }
         counters = list(session.scalars(select(ProviderBudgetCounter)))
         assert len(counters) == 2
         assert all(round(float(counter.reserved_cost), 6) == 0.001 for counter in counters)
@@ -207,7 +209,7 @@ def test_web_search_budget_uses_distinct_run_ids_at_same_second_limit(
             budget_session=session,
             budget_run=_run(),
         )
-        assert first.usage.budget_claim_ids
+        assert first.usage.cost == 0.01
         with pytest.raises(WebSearchProviderError, match="budget") as error:
             service.execute(
                 site_id="site-web-search-budget",
@@ -229,6 +231,11 @@ def test_web_search_budget_uses_distinct_run_ids_at_same_second_limit(
             )
         assert error.value.error_code == "provider.budget_exceeded"
         assert provider.calls == 1
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2
+        assert {(claim.period_kind, claim.run_id) for claim in claims} == {
+            ("day", _run().run_id), ("month", _run().run_id),
+        }
 
 
 def test_replayed_web_search_does_not_dispatch_or_switch_auto_provider(
@@ -252,8 +259,10 @@ def test_replayed_web_search_does_not_dispatch_or_switch_auto_provider(
         kwargs = dict(site_id=run.site_id, ability_name=WEB_SEARCH_ABILITY,
                       contract_version=WEB_SEARCH_CONTRACT, input_payload=_input(), run_id=run.run_id,
                       budget_guard=ProviderBudgetService(), budget_session=session, budget_run=run)
-        first = service.execute(**kwargs)
+        service.execute(**kwargs)
         session.commit()
+        before = {row.claim_id for row in session.scalars(select(ProviderBudgetClaim))}
+        assert len(before) == 2
         with pytest.raises(WebSearchProviderError) as error:
             service.execute(**kwargs)
         assert error.value.error_code == "provider.budget_dispatch_replayed"
@@ -261,8 +270,10 @@ def test_replayed_web_search_does_not_dispatch_or_switch_auto_provider(
         session.commit()
         assert [provider.calls for provider in providers.values()] == [1, 0]
         claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert {row.claim_id for row in claims} == set(first.usage.budget_claim_ids)
-        assert all(row.status == "reconciled" and row.actual_cost == 0.001 for row in claims)
+        assert {row.claim_id for row in claims} == before
+        assert {(row.period_kind, row.status, row.actual_cost) for row in claims} == {
+            ("day", "reconciled", 0.001), ("month", "reconciled", 0.001),
+        }
 
 
 def test_managed_search_usage_keeps_provider_specific_prices_and_models() -> None:
@@ -363,11 +374,19 @@ def test_web_search_zero_query_fee_keeps_existing_unpriced_floor(
         else:
             assert perform(_run()).usage.cost == 0.0
         session.commit()
+        before = {claim.claim_id for claim in session.scalars(select(ProviderBudgetClaim))}
+        with pytest.raises(WebSearchProviderError) as replay:
+            perform(_run())
+        assert replay.value.error_code == "provider.budget_dispatch_replayed"
+        assert replay.value.usage is None
         with pytest.raises(WebSearchProviderError, match="budget"):
             next_run = _run()
             next_run.run_id += "-second"
             perform(next_run)
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2
-        assert {claim.actual_cost for claim in claims} == {0.01}
+        assert {claim.claim_id for claim in claims} == before
+        assert {(claim.period_kind, claim.status, claim.actual_cost) for claim in claims} == {
+            ("day", "reconciled", 0.01), ("month", "reconciled", 0.01),
+        }
         assert provider.calls == 1

@@ -7,7 +7,7 @@ import secrets
 import threading
 import time
 from abc import ABC, abstractmethod
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypedDict
 from urllib.parse import quote, urlsplit
 
@@ -99,7 +99,6 @@ class WebSearchProviderUsage:
     latency_ms: int
     cost: float = 0.0
     error_code: str | None = None
-    budget_claim_ids: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -276,7 +275,6 @@ class WebSearchService:
         for candidate in providers:
             provider = _build_provider(self.settings, candidate)
             budget_claim_ids: tuple[str, ...] = ()
-            claimed_budget_session: Session | None = None
             if budget_guard is not None:
                 if budget_session is None or budget_run is None:
                     raise ValueError(
@@ -318,7 +316,6 @@ class WebSearchService:
                     continue
                 if budget_claim is not None:
                     budget_claim_ids = budget_claim.claim_ids
-                    claimed_budget_session = budget_session
             try:
                 result = provider.search(
                     query=query,
@@ -327,29 +324,14 @@ class WebSearchService:
                     run_id=run_id,
                 )
             except WebSearchProviderError as error:
-                if (
-                    budget_guard is not None
-                    and budget_claim_ids
-                    and claimed_budget_session is not None
-                ):
-                    if error.usage is None:
-                        budget_guard.reconcile(
-                            session=claimed_budget_session,
-                            claim_ids=budget_claim_ids,
-                            actual_cost_usd=None,
-                        )
-                    else:
-                        budget_guard.reconcile(
-                            session=claimed_budget_session,
-                            claim_ids=budget_claim_ids,
-                            actual_cost_usd=None
-                            if error.error_code.startswith("provider.")
-                            else error.usage.cost or None,
-                        )
-                        error.usage = replace(
-                            error.usage,
-                            budget_claim_ids=budget_claim_ids,
-                        )
+                if budget_guard is not None and budget_session is not None and budget_claim_ids:
+                    budget_guard.reconcile(
+                        session=budget_session,
+                        claim_ids=budget_claim_ids,
+                        actual_cost_usd=error.usage.cost or None
+                        if error.usage is not None and not error.error_code.startswith("provider.")
+                        else None,
+                    )
                 if provider_id != "auto":
                     raise
                 errors.append(
@@ -360,19 +342,11 @@ class WebSearchService:
                     }
                 )
                 continue
-            if (
-                budget_guard is not None
-                and budget_claim_ids
-                and claimed_budget_session is not None
-            ):
+            if budget_guard is not None and budget_session is not None and budget_claim_ids:
                 budget_guard.reconcile(
-                    session=claimed_budget_session,
+                    session=budget_session,
                     claim_ids=budget_claim_ids,
                     actual_cost_usd=result.usage.cost or None,
-                )
-                result.usage = replace(
-                    result.usage,
-                    budget_claim_ids=budget_claim_ids,
                 )
             result.result_json["provider_mode"] = str(
                 result.result_json.get("provider_mode") or provider_id
