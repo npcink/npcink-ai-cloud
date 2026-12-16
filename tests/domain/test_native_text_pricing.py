@@ -230,7 +230,9 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
         snapshot_candidates = service.resolve(marked_request)["candidates"]
         saved = snapshot_candidates[0]
         assert saved[TEXT_PRICE_CNY] == QUOTE
-        assert saved["price_input"] == 99.0  # The old field is never populated by the CNY quote.
+        assert all(saved[key] is None for key in (
+            "price_input", "price_output", "price_cache_read", "price_cache_write",
+        ))
         before_admission = admission_counts()
         for refused in (marked_request, runtime_request(
             idempotency_key="cny-inline", allow_fallback=False, retry_max=0,
