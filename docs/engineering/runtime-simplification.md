@@ -6,6 +6,8 @@
 
 ## 后续 AI 先查这里
 
+WordPress 签名主文本计价从 `provider_execution.requires_native_text_pricing` 查起：同一受控用途决定接纳、worker 和派发，缺价不改走 USD。按 `run_id` 找冻结候选、日月预占及 `cost_cny`；查看[供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)的 P2g 与未切换范围。
+
 本轮[集成收尾](system-simplification.md#集成收尾2026-12-15)只调整 Python 换行，不改变运行规则；切换和回退不要只看代码版本。
 
 - 跨仓请求顺序查[请求链路地图](../wordpress-ai-request-path-map-v1.md)，供应商、价格、型号身份与旧档位查[供应商简化决策](provider-simplification.md)。历史步骤是决策依据，不代表生产状态。

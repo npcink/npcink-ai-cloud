@@ -726,14 +726,16 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 **P2e：原预算 PATCH 只写人民币限额。** 服务设置沿用单入口、鉴权与幂等，在原行锁内比较读回修订号并保存准确运行 ID 的日／月 CNY 限额；不能停用、遗漏已存范围、覆盖不可核对的设置容器、换单位或改变 CNY 计数器账户范围。前端旧额度不带入草稿，冲突保草稿而不重新提交。删旧美元写契约、兜底及宽松选项的表单和投影；内部只保留已存旧无价预留供未切换路径读，不新写此金额。已有旧保护、历史回执、原生硬停和套餐／积分未动。开发期若遇无法核对的已有预算键，明确拒绝，不暗删或自动转换；不把本地写方验证当成环境已启用。
 
-**P2f：可信文本报价只写目录模型。** 不增加页面、数据表或开关。沿用 Provider Admin 内部写鉴权与幂等键，`PUT /internal/service/admin/provider-connections/{connection_id}/text-price` 只接受精确的 `model_id`、`instance_id`、`endpoint_variant`、`expected_connection_updated_at`（连接列表的 `updated_at`）、`expected_model_revision`（目录模型详情的 `revision`），以及 `unit=per_million_tokens_cny`、数字 `price_input`／`price_output`、可选 `price_cache_read`／`price_cache_write`。每百万 token 的费率各须为 0 至 100 万元、最多三位小数；显式零有效。授权操作方核实价格，Cloud 不联网核价；缺必需费率、旧币种、错身份、陈旧请求不写入。锁内核对唯一启用的执行连接、唯一文本协议、模型准入和现行文本验证；服务端写报价修订与路由证明，不出站、不回填旧价。普通刷新仍可刷新未定价的范围，碰到已标价范围明确拒绝，不从上游抄价或重置本地价。旧合成数据无绑定不作为可结算报价，不迁移、不找旧值；已冻结请求只用当次报价及证明。保存不会开放真实接纳或 worker 派发。
+**P2f：可信文本报价只写目录模型。** 不增加页面、数据表或开关。沿用 Provider Admin 内部写鉴权与幂等键，`PUT /internal/service/admin/provider-connections/{connection_id}/text-price` 只接受精确的 `model_id`、`instance_id`、`endpoint_variant`、`expected_connection_updated_at`（连接列表的 `updated_at`）、`expected_model_revision`（目录模型详情的 `revision`），以及 `unit=per_million_tokens_cny`、数字 `price_input`／`price_output`、可选 `price_cache_read`／`price_cache_write`。每百万 token 的费率各须为 0 至 100 万元、最多三位小数；显式零有效。授权操作方核实价格，Cloud 不联网核价；缺必需费率、旧币种、错身份、陈旧请求不写入。锁内核对唯一启用的执行连接、唯一文本协议、模型准入和现行文本验证；服务端写报价修订与路由证明，不出站、不回填旧价。普通刷新仍可刷新未定价的范围，碰到已标价范围明确拒绝，不从上游抄价或重置本地价。旧合成数据无绑定不作为可结算报价，不迁移、不找旧值；已冻结请求只用当次报价及证明。保存本身不触发任务或出站。
+
+**P2g：WordPress 托管主文本只走人民币。** 签名 Connector 的 `wp-ai.short-text` 文本是范围入口，不用价格标记选币种。内联和 worker 共用冻结候选与显式日月限额校验，真实连接、已选模型和实际适配器身份须一致；全有效候选均有绑定报价才接纳。队列不重选或退回 USD；运行时实际额度仍由预占原子判断。`run_id` 连接日月回执、调用、唯一 `cost_cny` 和签名结果。一个模型只存一条路线绑定报价：同模型两个不同实例不能共享报价；用可独立核价的主备，否则拒绝。共用候选的 `wp-ai.editorial`、`wp-ai.classification`、`text.ai` 和 `vision.ai` 命中带价候选仍受原 503 保护；未切换的旧路径读到 CNY 预算也仍拒发。下一步只核验仍有调用方的共享文本用途能否接同一检查与结算；不做 USD 兼容，视觉仍单独核价。未修改实际设置或部署。
 
 **还会写什么：**
 
-- **普通文本／共享视觉用途：** 无原生标记的文本候选仍走 `claim_for_dispatch` 的旧 USD 日／月预算与适配器估价（含 DeepSeek 兜底）；普通调用可写 `provider_call_records.cost`，商业计量对符合条件的 USD 成本写 `cost` 及固化的 `cost_cny`，读取 `commercial_accounting_fx`。应从共用链切断旧新写入的交叉，不能同时走两条账。共享 `vision.ai` 的路由候选可以携带文本报价标记；报价标记不等于结算资格，`_native_route` 要求 `execution_kind == "text"`，当前 `vision` 未接入原生结算。独立视觉、图片生成／编辑和图像证据不继承文本报价。06m 已在选定候选时拦截带标记的图片提示翻译／规划（分别停止生成、沿用规则回退），仅无标记候选仍可走旧直调；06n 在专用图像上下文证据的接纳与 worker 路径拒绝标记。三者均未接入原生文本结算。
+- **未切换文本／共享视觉用途：** 除上述 WordPress 主链外，无原生标记的文本候选仍可走 `claim_for_dispatch` 的旧 USD 日／月预算与适配器估价（含 DeepSeek 兜底）；普通调用可写 `provider_call_records.cost`，商业计量对符合条件的 USD 成本写 `cost` 及固化的 `cost_cny`，读取 `commercial_accounting_fx`。应从共用链切断旧新写入的交叉，不能同时走两条账。共享 `vision.ai` 的路由候选可以携带文本报价标记；报价标记不等于结算资格，`_native_route` 要求 `execution_kind == "text"`，当前 `vision` 未接入原生结算。独立视觉、图片生成／编辑和图像证据不继承文本报价。06m 已在选定候选时拦截带标记的图片提示翻译／规划（分别停止生成、沿用规则回退），仅无标记候选仍可走旧直调；06n 在专用图像上下文证据的接纳与 worker 路径拒绝标记。三者均未接入原生文本结算。
 - **搜索／Reader／图片来源：** 主搜索按查询、Reader 按页、图片检索按来源调用，仍用旧固定费／保守 USD 预占。主搜索的一次逻辑查询不等于只有一次供应商尝试；增强页费仍可并入旧查询计量，图片逐源预占也不等于逐源扣用户积分。显式无价、默认零或未取回的结果不能作免费证明；不把这些单位换成文本 token，也不在切换时重复补记费用。
 - **向量／试跑／探测：** Site Knowledge 嵌入与向量固定槽仍接旧预算；一条父 run 可有多次真实请求，显式可证的免费后端与外部无价不能合并。Admin 模型试跑已删独立 USD 估价，但允许的旧试跑、搜索／Reader 试跑和能力探测仍可走旧预算；探测并非都经正常商业计量。需逐一确认仍要出站的直调入口，不从用户账倒推其供应商占用。Advisor 新诊断、文章音频生成及其他[已暂停入口](../reversible-feature-pauses-v1.md)只保留代码或历史读，不以此次迁移恢复。
-- **设置与快照：** Admin 服务设置仍有受保护的 `daily_usd`／`monthly_usd` 与 FX 表单和对应内部 `PATCH`；本仓 `npcink` CLI 是固定 GET 读方，无这两个写命令，不能据此排除外部直接调用。当前账期仍走旧快照写方；历史 USD、固化人民币、快照 FX 与对账、Portal／签名 API／rollup 的旧字段照第 43、47 节按原义保留，不把旧 `cost_total` 或原生调用的旧槽位零改标成人民币或免费。
+- **设置与快照：** 旧 USD 预算已无 Admin 写入口；FX 设置仍供未切换旧计量使用。P1 后新生成快照只用已存人民币凭证，不附当前 FX。既有 USD、固化人民币和历史快照仍按原义读，不从当前 FX 补价；旧读字段的移除见第 47 节和本节 P2a–c。
 
 **06j 账单验证（基线 `8245ea6e`）：** SQLite／私有 PostgreSQL 各七组，用合成用量走真实原生预占、结算、商业仓库、快照重建及对账，无供应商调用；主控另以签名 WordPress 内联／队列和 MockTransport 在私有 PostgreSQL 验证 22 组。
 

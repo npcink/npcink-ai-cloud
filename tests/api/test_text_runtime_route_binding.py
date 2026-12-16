@@ -29,15 +29,16 @@ from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.routing.service import RoutingService
-from app.domain.runtime import service as outer_runtime
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.workers.runtime_queue import _build_runtime_service
 from tests.api.test_wordpress_ai_connector_runtime import (
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
     _build_client,
     _execute,
+    _get_result,
     _payload,
     _resolve,
+    _seed_text_pricing,
 )
 from tests.conftest import (
     TEST_INTERNAL_AUTH_TOKEN,
@@ -59,7 +60,7 @@ BACKUP = "zz-openai-wp-ai-connector-fallback-test"
     "warm-disabled", "credential-removed", "protocol-changed", "duplicate-late",
     "bad-endpoint", "bad-model", "bad-instance", "empty-model", "duplicate-inline",
     "stable-inline", "drift-inline", "withdrawn-inline",
-    "ordered", "reversed", "no-order",
+    "ordered", "reversed", "no-order", "no-quote", "no-snapshot", "no-cny-limits",
 ])
 def test_text_dispatch_requires_the_frozen_configured_route(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str,
@@ -108,12 +109,8 @@ def test_text_dispatch_requires_the_frozen_configured_route(
         profile.default_policy_json = {
             **profile.default_policy_json, "allow_fallback": True, "max_retries": 1,
         }
-        session.add(ServiceSetting(
-            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
-            enabled=True, status="ready", config_json={
-                "providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}},
-            },
-        ))
+        if scenario != "warm-stale":
+            _seed_text_pricing(session)
         if scenario == "duplicate-inline":
             duplicate(session, row)
         session.commit()
@@ -123,6 +120,7 @@ def test_text_dispatch_requires_the_frozen_configured_route(
     if scenario == "warm-stale":
         with get_session(database_url) as session:
             session.get_one(ProviderConnection, "openai").base_url = "https://a.invalid/v1"
+            _seed_text_pricing(session)
             session.commit()
     seed_verified_text_model_evidence(database_url)
     payload = _payload()
@@ -153,13 +151,16 @@ def test_text_dispatch_requires_the_frozen_configured_route(
 
         monkeypatch.setattr(RoutingService, "resolve", resolve_across_config_change)
     response = _execute(client, payload, idempotency_key="frozen-configured-text")
-    if scenario in {"duplicate-inline", "withdrawn-inline"}:
-        assert response.status_code == 400
-        assert response.json()["error_code"] == "routing.no_candidates"
+    if scenario in {"duplicate-inline", "withdrawn-inline", "drift-inline"}:
+        drift = scenario == "drift-inline"
+        assert response.status_code == (503 if drift else 400)
+        assert response.json()["error_code"] == ("routing.text_route_changed" if drift else "routing.no_candidates")
         assert not sent
         with get_session(database_url) as session:
             assert not list(session.scalars(select(ProviderBudgetClaim)))
             assert not list(session.scalars(select(ProviderCallRecord)))
+            assert not list(session.scalars(select(RunRecord)))
+            assert not list(session.scalars(select(CreditLedgerEntry)))
         return
     assert response.status_code == 200, response.text
     data = response.json()["data"]
@@ -168,6 +169,7 @@ def test_text_dispatch_requires_the_frozen_configured_route(
         assert data["status"] == "queued" and not sent
     with get_session(database_url) as session:
         saved = session.get_one(RunRecord, data["run_id"]).policy_json
+        credits_before_worker = set(session.scalars(select(CreditLedgerEntry.ledger_entry_id)))
         assert set(saved[FROZEN_TEXT_ROUTES]) == set(candidate_order)
         row = session.get_one(ProviderConnection, "openai")
         if scenario == "label-price-rotation":
@@ -200,6 +202,20 @@ def test_text_dispatch_requires_the_frozen_configured_route(
             else:
                 run.policy_json = {key: value for key, value in saved.items()
                                    if key != "routing_explainability"}
+        elif scenario == "no-cny-limits":
+            setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+            setting.config_json = {"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}}
+        elif scenario in {"no-quote", "no-snapshot"}:
+            run = session.get_one(RunRecord, data["run_id"])
+            if scenario == "no-quote":
+                run.policy_json = {**saved, "routing_candidates": [
+                    {k: v for k, v in candidate.items() if k != TEXT_PRICE_CNY}
+                    for candidate in saved["routing_candidates"]
+                ]}
+            else:
+                run.policy_json = {k: v for k, v in saved.items() if k not in {
+                    "routing_candidates", FROZEN_TEXT_ROUTES,
+                }}
         elif scenario in {"bad-endpoint", "bad-model", "bad-instance", "empty-model"}:
             run = session.get_one(RunRecord, data["run_id"])
             field, value = {
@@ -221,13 +237,22 @@ def test_text_dispatch_requires_the_frozen_configured_route(
     with get_session(database_url) as session:
         run = session.get_one(RunRecord, data["run_id"])
         assert run.status == ("succeeded" if accepted else "failed")
-        assert run.error_code == (None if accepted else "routing.text_route_changed")
+        if accepted:
+            assert run.error_code is None
+        elif scenario in {"no-quote", "no-snapshot", "no-cny-limits"}:
+            assert run.error_code == "runtime.execute_failed"
+            assert all(event.meter_key == "runs" for event in session.scalars(select(UsageMeterEvent)))
+            assert set(session.scalars(select(CreditLedgerEntry.ledger_entry_id))) == credits_before_worker
+        else:
+            assert run.error_code == "routing.text_route_changed"
         assert len(list(session.scalars(select(ProviderBudgetClaim)))) == (2 if accepted else 0)
         assert len(list(session.scalars(select(ProviderCallRecord)))) == (1 if accepted else 0)
 
 
 @pytest.mark.parametrize("mode", ["inline", "queue"])
-@pytest.mark.parametrize("case", ["closed", "valid", "valid-postgres", "bad-backup", "usd-limits", "connection-limits"])
+@pytest.mark.parametrize("case", [
+    "valid", "valid-postgres", "unpriced", "unpriced-backup", "bad-backup", "usd-limits", "connection-limits",
+])
 def test_native_text_static_preflight_before_commercial_acceptance(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, mode: str, case: str,
 ) -> None:
@@ -235,10 +260,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
     services = client.app.state.services
     services.providers.clear()
-    controlled_write = case in {"closed", "valid", "valid-postgres"}
-    if case != "closed":
-        # Only the unconditional release boundary is replaced inside this test.
-        monkeypatch.setattr(outer_runtime, "_require_native_text_released", lambda: None)
+    controlled_write = case in {"valid", "valid-postgres"}
     sent: list[str] = []
     monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered legacy FX"))
 
@@ -266,8 +288,9 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "fixture", settings=services.settings,
         )
         binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
-        binding.candidate_instance_ids = [PRIMARY, BACKUP] if case == "bad-backup" else [PRIMARY]
-        if case == "bad-backup":
+        has_backup = case in {"unpriced-backup", "bad-backup"}
+        binding.candidate_instance_ids = [PRIMARY, BACKUP] if has_backup else [PRIMARY]
+        if has_backup:
             profile = session.get_one(RoutingProfile, binding.profile_id)
             profile.default_policy_json = {**profile.default_policy_json, "allow_fallback": True}
         limits = {"daily_cny": 1, "monthly_cny": 1}
@@ -277,11 +300,12 @@ def test_native_text_static_preflight_before_commercial_acceptance(
                 model = session.get_one(CatalogModel, model_id)
                 instance = session.get_one(CatalogInstance, instance_id)
                 quote = {**QUOTE, "route_fingerprint": text_dispatch_fingerprint(instance, route)}
-                model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: None if (
-                    model_id == BACKUP_MODEL and case == "bad-backup"
-                ) else quote}
+                if case != "unpriced" and not (model_id == BACKUP_MODEL and case == "unpriced-backup"):
+                    model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: None if (
+                        model_id == BACKUP_MODEL and case == "bad-backup"
+                    ) else quote}
             providers = {"openai": limits}
-            if case == "usd-limits":
+            if case in {"unpriced", "usd-limits"}:
                 providers = {"openai": {"daily_usd": 1, "monthly_usd": 1}}
             elif case == "connection-limits":
                 connection.metadata_json = {**(connection.metadata_json or {}), "spend_budget": limits}
@@ -346,6 +370,13 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     repeat = _execute(client, payload, idempotency_key="cny-preflight", trace_id="tracewpainative-replay0000000001")
     assert repeat.status_code == 200 and repeat.json()["data"]["run_id"] == run_id
     assert repeat.json()["data"]["idempotent_replay"] is True
+    retained = _get_result(client, run_id)
+    assert retained.status_code == 200, retained.text
+    call, = retained.json()["data"]["provider_calls"]
+    assert "cost" not in call and call["provider_cost_cny"] == {
+        "amount": 0.00182, "status": "complete", "known_count": 1, "unknown_count": 0,
+        "legacy_missing_snapshot_count": 0,
+    }
     with get_session(url) as session:
         run = session.get_one(RunRecord, run_id)
         assert run.status == "succeeded"

@@ -194,6 +194,7 @@ from app.domain.runtime.provider_execution import (
     ProviderOutputDecision,
     ProviderOutputFinalizationError,
     RuntimeProviderExecutionService,
+    requires_native_text_pricing,
 )
 from app.domain.runtime.result_normalization import (
     RuntimeResultNormalizationCommand,
@@ -323,13 +324,9 @@ class _ManagedLookupExecutor(Protocol):
     ) -> None: ...
 
 
+_TEXT_ROUTE_CHANGED = "The configured text route changed; no model request was sent."
 _CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
 _IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE = "image context evidence is unavailable with native text pricing"
-
-
-def _require_native_text_released() -> None:
-    # The release boundary is unconditional. No request or setting bypasses it.
-    raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
 
 
 class RuntimeService:
@@ -602,18 +599,18 @@ class RuntimeService:
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
-            if has_saved_text_price_cny(merged_policy):
-                # Check static evidence before commercial admission; funding is checked at send.
-                try:
-                    self.provider_execution_service.validate_native_text_admission(
-                        session=session, execution_kind=request.execution_kind, policy=merged_policy,
-                        candidates=resolution.candidates,
-                    )
-                except ProviderExecutionError as error:
-                    raise RuntimeErrorBase(
-                        503, "runtime.execute_failed", _CNY_PRICING_NOT_READY,
-                    ) from error
-                _require_native_text_released()
+            native_text = requires_native_text_pricing(request)
+            if native_text and not frozen_text_routes_match(
+                CatalogRepository(session), policy=merged_policy,
+                candidates=resolution.candidates, adapters=self.providers,
+            ):
+                raise RuntimeErrorBase(
+                    503, "routing.text_route_changed", _TEXT_ROUTE_CHANGED,
+                )
+            self._validate_model_pricing(
+                repository, request.execution_kind, merged_policy, resolution.candidates,
+                native_text=native_text,
+            )
             selected_candidate = resolution.selected_candidate
 
             if connector_envelope is not None:
@@ -2820,30 +2817,31 @@ class RuntimeService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
+        native_text = requires_native_text_pricing(run)
         if (
-            not candidates and FROZEN_TEXT_ROUTES not in policy
+            not native_text and not candidates and FROZEN_TEXT_ROUTES not in policy
             and not has_saved_text_price_cny(policy)
         ):
-            # Compatibility for missing snapshots, never a repair of malformed native pricing.
+            # Missing snapshots may only be reconstructed for other execution paths.
             resolution = self.routing_service.resolve(
                 profile_id=run.profile_id,
                 execution_kind=run.execution_kind,
             )
             policy = self._apply_routing_snapshot(policy, resolution)
             candidates = resolution.candidates
-        if has_saved_text_price_cny(policy):
-            # Includes damaged native snapshots. Block before grounding or any Provider write.
-            try:
-                _require_native_text_released()
-            except RuntimeErrorBase as error:
-                self.run_lifecycle_service.fail_run(
-                    repository, run, error_code=error.error_code, error_message=error.message,
-                )
-                return
         if run.policy_json is not policy:
             run.policy_json = policy
 
         if not self._check_frozen_text_routes(run, repository, candidates):
+            return
+        try:
+            self._validate_model_pricing(
+                repository, run.execution_kind, policy, candidates, native_text=native_text,
+            )
+        except RuntimeErrorBase as error:
+            self.run_lifecycle_service.fail_run(
+                repository, run, error_code=error.error_code, error_message=error.message,
+            )
             return
 
         try:
@@ -2894,6 +2892,26 @@ class RuntimeService:
             finalization_context=connector_envelope,
         )
 
+    def _validate_model_pricing(
+        self, repository: RuntimeRepository, execution_kind: str, policy: dict[str, object],
+        candidates: list[RoutingCandidate], *, native_text: bool,
+    ) -> None:
+        if native_text:
+            # Check every frozen quote and configured cap before accepting work or grounding.
+            # Live capacity is still checked atomically at each dispatch.
+            try:
+                self.provider_execution_service.validate_native_text_admission(
+                    session=repository.session, execution_kind=execution_kind,
+                    policy=policy, candidates=candidates,
+                )
+            except ProviderExecutionError as error:
+                raise RuntimeErrorBase(
+                    503, "runtime.execute_failed",
+                    "A verified CNY text quote and daily and monthly provider limits are required.",
+                ) from error
+        elif has_saved_text_price_cny(policy):
+            raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
+
     def _check_frozen_text_routes(
         self, run: RunRecord, repository: RuntimeRepository, candidates: list[RoutingCandidate],
     ) -> bool:
@@ -2905,7 +2923,7 @@ class RuntimeService:
             return True
         self.run_lifecycle_service.fail_run(
             repository, run, error_code="routing.text_route_changed",
-            error_message="The configured text route changed; no model request was sent.",
+            error_message=_TEXT_ROUTE_CHANGED,
         )
         return False
 

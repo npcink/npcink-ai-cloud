@@ -16,6 +16,7 @@ from anyio import to_thread
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import event, func, select
+from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
@@ -27,8 +28,12 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_connection_route,
+)
 from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_engine, get_session, init_schema
@@ -50,12 +55,14 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage, _validate_provider_url
 from app.domain.media_artifacts.input_loading import VISION_IMAGE_MAX_BYTES
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
+from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.model_capabilities.probes import (
     CapabilityProbeResult,
     audio_generation_probe_fingerprint,
@@ -420,6 +427,10 @@ class WordPressAIConnectorTextProvider:
             tokens_in=24,
             tokens_out=8,
             cost=0.0,
+            reported_usage=NormalizedProviderUsage(
+                total_input_tokens=24, output_tokens=8, uncached_input_tokens=24,
+                cache_read_tokens=0, cache_write_tokens=0,
+            ),
         )
 
 
@@ -427,8 +438,30 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'wp-ai-connector.sqlite3'}"
 
 
+def _seed_text_pricing(
+    session: Session, *, daily_cny: float = 10, input_rate: float = 2, output_rate: float = 8,
+) -> None:
+    connection = session.get_one(ProviderConnection, "openai")
+    route = provider_connection_route(connection)
+    for instance_id in ("openai-wp-ai-connector-test", "zz-openai-wp-ai-connector-fallback-test"):
+        instance = session.get_one(CatalogInstance, instance_id)
+        model = session.get_one(CatalogModel, instance.model_id)
+        model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: {
+            "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture-cny",
+            "price_input": input_rate, "price_output": output_rate,
+            "route_fingerprint": text_dispatch_fingerprint(instance, route),
+        }}
+    session.add(ServiceSetting(
+        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+        enabled=True, status="ready", config_json={"providers": {"openai": {
+            "daily_cny": daily_cny, "monthly_cny": 10,
+        }}},
+    ))
+
+
 def _build_client(
     tmp_path: Path, *, qualify_text: bool = True, database_url: str | None = None,
+    price_text: bool = False,
 ) -> tuple[str, TestClient, WordPressAIConnectorTextProvider]:
     database_url = database_url or _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -529,6 +562,10 @@ def _build_client(
         session.commit()
     if qualify_text:
         seed_verified_text_model_evidence(database_url)
+        if price_text:
+            with get_session(database_url) as session:
+                _seed_text_pricing(session)
+                session.commit()
     settings = Settings(
         _env_file=None,
         project_name="Npcink AI Cloud WordPress AI Connector Test",
@@ -714,7 +751,7 @@ def _resolve(
 def test_connector_text_does_not_depend_on_legacy_tier_bindings(
     tmp_path: Path, legacy: str | None,
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     with get_session(database_url) as session:
         for tier in ("text.economy", "text.balanced", "text.quality"):
             binding = session.get(RoutingBinding, tier)
@@ -738,7 +775,7 @@ async def test_inline_provider_wait_does_not_block_runtime_resolve(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     pool = get_engine(database_url).pool
     assert isinstance(pool, QueuePool)
     execute = provider.execute
@@ -822,7 +859,7 @@ def _get_result(
 def test_wordpress_ai_connector_runtime_executes_standard_text(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
 
     def unexpected_vector_backend(_settings):
         pytest.fail("ordinary text generation must not construct the vector backend")
@@ -887,7 +924,7 @@ def test_wordpress_ai_connector_runtime_executes_standard_text(
         "through a hosted runtime.</content>"
     )
     assert provider_input["input"].count(provider_input["text"]) == 1
-    assert provider_input["max_tokens"] == 512
+    assert provider_input["max_output_tokens"] == 512 and "max_tokens" not in provider_input
     assert provider_input["max_output_tokens"] == 512
     assert provider_input["metadata"]["source_surface"] == "wordpress_ai_connector"
     assert provider_input["metadata"]["suggestion_only"] is True
@@ -971,7 +1008,7 @@ def test_long_source_preserved_through_fake_provider(
 ) -> None:
     # Includes markup and supplementary Unicode; no paid provider is used.
     assert len(source) in {4200, WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS}
-    _, client, provider = _build_client(tmp_path)
+    _, client, provider = _build_client(tmp_path, price_text=True)
     response = _execute(
         client,
         _payload({"request": {
@@ -992,7 +1029,7 @@ def test_long_source_preserved_through_fake_provider(
 
 
 def test_p2_text_task_allows_trimmed_empty_system_instruction(tmp_path: Path) -> None:
-    _, client, provider = _build_client(tmp_path)
+    _, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload(
         {
             "task": "text_generation",
@@ -1017,7 +1054,7 @@ def test_p2_text_task_allows_trimmed_empty_system_instruction(tmp_path: Path) ->
 
 
 def test_connector_runtime_uses_only_normalized_envelope_values(tmp_path: Path) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload(
         {
             "site_url": f"  {CONNECTOR_SITE_URL}  ",
@@ -1158,7 +1195,7 @@ def test_connector_runtime_requires_and_binds_explicit_site_id(tmp_path: Path) -
 
 @pytest.mark.parametrize("site_id", ["site_alpha", "site_other"])
 def test_standard_text_uses_signed_runtime_and_fixed_profile(tmp_path: Path, site_id: str) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload({"task": "text_generation", "request": {
         "source_text": "A WordPress-owned prompt with no mapped task.",
         "system_instruction": "Use the local instruction.",
@@ -1185,7 +1222,7 @@ def test_standard_text_uses_signed_runtime_and_fixed_profile(tmp_path: Path, sit
         {"role": "system", "content": "Use the local instruction."},
         {"role": "user", "content": "A WordPress-owned prompt with no mapped task."},
     ]
-    assert sent["max_tokens"] == 240
+    assert sent["max_output_tokens"] == 240 and "max_tokens" not in sent
     assert sent["temperature"] == 0.1
     assert result["usage"] == {"tokens_in": 24, "tokens_out": 8, "total_tokens": 32}
     path = "/v1/runs/by-idempotency/standard-text-test"
@@ -1235,8 +1272,8 @@ def test_connector_model_slots_bound_dispatch_and_usage(
     enabled: bool,
     expected_slots: list[int],
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
     image = kind == "image_generation"
+    database_url, client, provider = _build_client(tmp_path, price_text=not image)
     profile_id = (
         WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
         if image else WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
@@ -1442,7 +1479,7 @@ def test_connector_runtime_rejects_authenticated_site_platform_drift(
 
 
 def test_connector_runtime_preserves_exact_object_reference(tmp_path: Path) -> None:
-    database_url, client, _ = _build_client(tmp_path)
+    database_url, client, _ = _build_client(tmp_path, price_text=True)
     object_ref = {
         "object_type": "post",
         "object_id": "42",
@@ -1470,7 +1507,7 @@ def test_connector_runtime_preserves_exact_object_reference(tmp_path: Path) -> N
 def test_connector_runtime_replay_returns_identical_persisted_result(
     tmp_path: Path,
 ) -> None:
-    _, client, provider = _build_client(tmp_path)
+    _, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload()
 
     first = _execute(
@@ -1496,7 +1533,7 @@ def test_connector_runtime_replay_returns_identical_persisted_result(
 def test_connector_runtime_no_store_uses_normalized_transient_and_durable_envelopes(
     tmp_path: Path,
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload(
         {
             "connector_version": "  3.0.0-no-store  ",
@@ -1557,7 +1594,7 @@ def test_connector_runtime_no_store_uses_normalized_transient_and_durable_envelo
 
 
 def test_connector_runtime_queued_worker_persists_pollable_result(tmp_path: Path) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload(
         {
             "site_url": f"  {CONNECTOR_SITE_URL}  ",
@@ -1647,7 +1684,7 @@ def test_connector_runtime_queued_worker_persists_pollable_result(tmp_path: Path
 def test_connector_runtime_worker_fails_closed_on_damaged_execution_input(
     tmp_path: Path,
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload()
     payload["execution_pattern"] = "whole_run_offload"
     payload["task_backend"] = {
@@ -1697,7 +1734,7 @@ def test_connector_runtime_worker_fails_closed_on_damaged_execution_input(
 
 
 def test_connector_runtime_result_is_site_isolated(tmp_path: Path) -> None:
-    database_url, client, _ = _build_client(tmp_path)
+    database_url, client, _ = _build_client(tmp_path, price_text=True)
     response = _execute(
         client,
         _payload(),
@@ -1729,7 +1766,7 @@ def test_connector_runtime_result_is_site_isolated(tmp_path: Path) -> None:
 def test_wordpress_ai_connector_runtime_accepts_registered_task_projection(
     tmp_path: Path,
 ) -> None:
-    _, client, provider = _build_client(tmp_path)
+    _, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload(
         {
             "task": "article_headline",
@@ -1762,7 +1799,7 @@ def test_wordpress_ai_connector_runtime_accepts_registered_task_projection(
     ]
     assert "Generate the requested value" in provider_input["input"]
     assert "Return exactly one value" in provider_input["input"]
-    assert provider_input["max_tokens"] == 160
+    assert provider_input["max_output_tokens"] == 160 and "max_tokens" not in provider_input
     assert "generation_context_reason" not in provider_input["metadata"]
 
 
@@ -2609,7 +2646,7 @@ def test_wordpress_ai_connector_runtime_accepts_empty_editorial_notes(
 def test_wordpress_ai_connector_runtime_projects_generic_ability_json_schema(
     tmp_path: Path,
 ) -> None:
-    _, client, provider = _build_client(tmp_path)
+    _, client, provider = _build_client(tmp_path, price_text=True)
     payload = _payload(
         {
             "task": "example_slug_list",
@@ -3193,6 +3230,9 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert "candidates" not in round_trip_short_text
 
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
+    with get_session(database_url) as session:
+        _seed_text_pricing(session)
+        session.commit()
     refreshed_response = client.get(
         "/internal/service/admin/runtime-profiles",
         headers=build_internal_headers(),
@@ -4751,6 +4791,9 @@ def test_single_text_primary_survives_refresh_and_fails_without_fallback(
         assert saved.status_code == 200, saved.text
 
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
+    with get_session(database_url) as session:
+        _seed_text_pricing(session)
+        session.commit()
     routing = RoutingService(database_url)
     for profile_id in TEXT_MODEL_PROFILE_IDS:
         kind = "vision" if profile_id == VISION_AI_PROFILE_ID else "text"
@@ -4859,7 +4902,7 @@ def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_visio
 @pytest.mark.parametrize("queued", [False, True], ids=["inline", "queued"])
 @pytest.mark.parametrize("same_model", [False, True], ids=["different-model", "same-model"])
 @pytest.mark.parametrize("day_limit", [0.015, 1], ids=["tight", "room-for-backup"])
-def test_connector_backup_uses_its_own_budget_claim(
+def test_connector_backup_requires_its_own_cny_quote_and_claim(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queued: bool, same_model: bool, day_limit: float,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
@@ -4873,18 +4916,9 @@ def test_connector_backup_uses_its_own_budget_claim(
         session.get_one(RoutingBinding, profile.profile_id).candidate_instance_ids = [primary, backup]
         primary_instance = session.get_one(CatalogInstance, primary)
         backup_instance = session.get_one(CatalogInstance, backup)
+        _seed_text_pricing(session, daily_cny=day_limit, input_rate=8, output_rate=8)
         if same_model:
             backup_instance.model_id = primary_instance.model_id
-        # Use a conservative fixed reservation per attempt rather than pricing fixture text.
-        for model_id in {primary_instance.model_id, backup_instance.model_id}:
-            model = session.get_one(CatalogModel, model_id)
-            model.price_input = model.price_output = None
-        session.add(ServiceSetting(
-            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-            setting_kind="runtime", enabled=True, status="ready",
-            config_json={"conservative_unpriced_cost_usd": 0.01,
-                         "providers": {"openai": {"daily_usd": day_limit, "monthly_usd": 1}}},
-        ))
         session.commit()
     seed_verified_text_model_evidence(database_url)
 
@@ -4910,13 +4944,20 @@ def test_connector_backup_uses_its_own_budget_claim(
         return execute(request)
 
     monkeypatch.setattr(provider, "execute", execute_fixture)
-    payload = _payload()
+    payload = _payload({"request": {"source_text": "A fixture prompt.", "max_tokens": 1024}})
     if queued:
         payload.update(execution_pattern="whole_run_offload", task_backend={
             "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
             "polling_interval_sec": 1,
         })
     response = _execute(client, payload, idempotency_key="backup-budget")
+    if same_model:
+        # One catalog quote is bound to one exact route, not every alias of a model.
+        assert response.status_code == 503 and not upstream_calls and not provider.requests
+        with get_session(database_url) as session:
+            for table in (RunRecord, ProviderBudgetClaim, ProviderCallRecord, UsageMeterEvent):
+                assert not list(session.scalars(select(table)))
+        return
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     if queued:
@@ -4941,25 +4982,25 @@ def test_connector_backup_uses_its_own_budget_claim(
         assert {call.instance_id for call in calls} == set(expected) and len(calls) == len(expected)
         failed = next(call for call in calls if call.instance_id == primary)
         assert (failed.error_code, failed.tokens_in, failed.tokens_out, failed.cost) == (
-            "provider.upstream_unavailable", 0, 0, 0,
+            "provider.upstream_unavailable", 1000, 100, 0,
         )
-        assert not list(session.scalars(select(UsageMeterEvent).where(
-            UsageMeterEvent.provider_call_id == failed.id,
+        fees = list(session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
         )))
+        assert len(fees) == len(expected)
+        assert {(fee.provider_call_id, fee.quantity, fee.currency, fee.meter_key) for fee in fees} == {
+            (call.id, 0.0088 if call.id == failed.id else 0.000256, "CNY", "cost_cny") for call in calls
+        }
         claims = list(session.scalars(select(ProviderBudgetClaim).where(
             ProviderBudgetClaim.run_id == run.run_id,
         )))
         assert len(claims) == 2 * len(expected)
         assert {row.period_kind for row in claims} == {"day", "month"}
-        primary_claims = [row for row in claims if row.dispatch_key.startswith(
-            f"{run.run_id}:openai:gpt-wp-ai-connector-test:0:"
-        )]
-        assert len(primary_claims) == 2
-        assert all(row.unit == "USD" and row.status == "reconciled"
-                   and row.reserved_cost == row.actual_cost == 0.01 for row in primary_claims)
-        assert any(row.dispatch_key == f"{run.run_id}:openai:gpt-wp-ai-connector-test:0:day"
-                   for row in claims)
+        assert all(row.unit == "CNY" and row.status == "reconciled" for row in claims)
+        assert sorted(row.actual_cost for row in claims) == sorted(
+            [0.0088] * 2 + ([0.000256] * 2 if allowed else [])
+        )
+
 
 
 def _grounded_payload():
@@ -4992,7 +5033,7 @@ def _grounded_payload():
 def test_grounded_answer_fails_before_text_provider_and_retains_run(
     tmp_path, monkeypatch, failure, code,
 ):
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
 
     def search(self, **kwargs):
         assert kwargs["site_id"] == "site_alpha"
@@ -5022,7 +5063,7 @@ def test_grounded_answer_fails_before_text_provider_and_retains_run(
 def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
     tmp_path, monkeypatch, complete, forged, storage_mode,
 ):
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     passage = "蓝鲸计划将在明年启动，首批覆盖三个城市。"
     with get_session(database_url) as session:
         settings = Settings(_env_file=None, environment="test", database_url=database_url,
@@ -5113,7 +5154,7 @@ def test_grounded_contract_cannot_downgrade_to_optional_style(tmp_path, mutation
 
 
 def test_grounded_queued_failure_has_same_evidence_semantics(tmp_path, monkeypatch):
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     payload = _grounded_payload()
     payload["execution_pattern"] = "whole_run_offload"
     payload["task_backend"] = {
@@ -5392,7 +5433,7 @@ def test_commercial_override_cannot_reopen_connector_slot_retries(
 ) -> None:
     from app.domain.commercial.service import CommercialService
 
-    database_url, client, provider = _build_client(tmp_path)
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
     with get_session(database_url) as session:
         profile = session.get(RoutingProfile, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
         assert profile is not None

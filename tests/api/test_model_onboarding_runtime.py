@@ -20,6 +20,7 @@ from app.core.models import (
     RoutingBinding,
     Site,
 )
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT
 from app.domain.catalog.service import CatalogService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -238,6 +239,28 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
     profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
     assert profile["candidate_instance_ids"] == [instances[0]["instance_id"]]
 
+    configured = client.patch(
+        "/internal/service/admin/service-settings/provider-account-spend-budget",
+        headers=build_internal_headers(idempotency_key="title-cny-budget"),
+        json={"expected_revision": None, "providers": [{
+            "provider_id": "fixture-gateway", "daily_cny": 1, "monthly_cny": 10,
+        }]},
+    )
+    assert configured.is_success, configured.text
+    with get_session(db) as session:
+        connection = session.get_one(ProviderConnection, "first-gateway")
+        instance = session.get_one(CatalogInstance, instances[0]["instance_id"])
+        model = session.get_one(CatalogModel, instance.model_id)
+        quote = {
+            "model_id": instance.model_id, "instance_id": instance.instance_id,
+            "endpoint_variant": instance.endpoint_variant, "unit": CNY_TEXT_PRICE_UNIT,
+            "price_input": 2, "price_output": 8,
+            "expected_connection_updated_at": connection.updated_at.isoformat(),
+            "expected_model_revision": model.revision,
+        }
+    priced = mutate(client, "PUT", "/first-gateway/text-price", "title-cny-price", quote)
+    assert priced.is_success, priced.text
+
     def assert_title_run(idempotency_key: str) -> str:
         response = _execute(
             client, _payload(), idempotency_key=idempotency_key, trace_id=uuid4().hex,
@@ -274,7 +297,8 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         binding.candidate_instance_ids = []
         binding.revision = "runtime-profiles-admin-test-preserve"
         session.commit()
-    assert mutate(client, "POST", "/first-gateway/test", "resync").is_success
+    refreshed = mutate(client, "POST", "/first-gateway/test", "resync")
+    assert refreshed.status_code == 409 and refreshed.json()["error_code"] == "catalog.cost_evidence_protected"
     with get_session(db) as session:
         binding = session.get(RoutingBinding, SHORT_TEXT)
         assert binding is not None and binding.candidate_instance_ids == []

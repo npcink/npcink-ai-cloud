@@ -23,7 +23,8 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
-from app.domain.runtime.models import model_max_retries, model_timeout_ms
+from app.domain.connector_runtime.contracts import CONNECTOR_RUNTIME_ABILITIES
+from app.domain.runtime.models import RuntimeRequest, model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
     NativeTextBudgetClaimReceipt,
@@ -32,6 +33,16 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+
+
+def requires_native_text_pricing(subject: RuntimeRequest | RunRecord) -> bool:
+    # The signed Connector operation determines its profile; saved runs retain that identity.
+    return (
+        subject.ability_name in CONNECTOR_RUNTIME_ABILITIES
+        and subject.profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        and subject.execution_kind == "text"
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -463,10 +474,10 @@ class RuntimeProviderExecutionService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         native_budget: ProviderBudgetService | None = None
-        if has_saved_text_price_cny(policy) or any(
+        if requires_native_text_pricing(run) or has_saved_text_price_cny(policy) or any(
             getattr(candidate, "text_price_cny", None) is not None for candidate in candidates
         ):
-            # RuntimeService still blocks these snapshots before reaching this isolated chain.
+            # A required CNY chain may never fall through to legacy dispatch.
             try:
                 native_budget = self._require_native_text_chain(
                     execution_kind=run.execution_kind, policy=policy, candidates=candidates,
