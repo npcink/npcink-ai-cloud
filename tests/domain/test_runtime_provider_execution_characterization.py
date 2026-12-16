@@ -18,12 +18,13 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.compatibility import DEFAULT_TEXT_ENDPOINT
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderCallRecord, UsageMeterEvent
 from app.domain.catalog.service import CatalogService
-from app.domain.runtime import provider_execution
+from app.domain.runtime import provider_budget, provider_execution
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
@@ -31,6 +32,7 @@ from tests.conftest import (
     bind_fixture_provider_route,
     seed_provider_model_allowlist,
     seed_site_auth,
+    seed_text_pricing,
     seed_verified_text_model_evidence,
 )
 
@@ -39,6 +41,7 @@ SITE_ID = "site_provider_characterization"
 
 class RecordingProviderAdapter:
     adapter_type = "characterization"
+    endpoint_variant = "characterization"
 
     def __init__(
         self,
@@ -76,7 +79,7 @@ class RecordingProviderAdapter:
                     instances=[
                         CatalogInstanceSeed(
                             instance_id=self.instance_id,
-                            endpoint_variant="characterization",
+                            endpoint_variant=self.endpoint_variant,
                             region="test-region",
                             capability_tags=["text", self.tier],
                             is_default=self.tier == "balanced",
@@ -470,8 +473,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
     monkeypatch.setattr(provider_execution, "monotonic_ns", lambda: now_ns)
     calls: list[tuple[str, int]] = []
     if preflight_ms:
-        execution_service = provider_execution.RuntimeProviderExecutionService
-        original_preflight = execution_service.enforce_context_budget
+        original_preflight = provider_budget.require_request_context_budget
 
         def slow_backup_preflight(request: ProviderExecutionRequest) -> dict[str, object] | None:
             nonlocal now_ns
@@ -480,10 +482,12 @@ def test_site_qa_candidates_share_the_provider_time_budget(
             return original_preflight(request)
 
         monkeypatch.setattr(
-            execution_service, "enforce_context_budget", staticmethod(slow_backup_preflight)
+            provider_budget, "require_request_context_budget", slow_backup_preflight
         )
 
     class TimedAdapter(RecordingProviderAdapter):
+        endpoint_variant = DEFAULT_TEXT_ENDPOINT
+
         def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
             nonlocal now_ns
             calls.append((request.model_id, request.timeout_ms))
@@ -529,6 +533,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
                 selection_policy_json={"mode": "ordered"},
                 revision="site-qa-time-budget",
             )
+            seed_text_pricing(session, [primary.instance_id, backup.instance_id])
             session.commit()
         response = harness.service.execute(
             replace(

@@ -23,7 +23,7 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
-from app.domain.connector_runtime.contracts import CONNECTOR_RUNTIME_ABILITIES
+from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
 from app.domain.runtime.models import RuntimeRequest, model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
@@ -33,15 +33,18 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
-from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    runtime_candidate_source_profile_id,
+)
 
 
 def requires_native_text_pricing(subject: RuntimeRequest | RunRecord) -> bool:
-    # The signed Connector operation determines its profile; saved runs retain that identity.
+    # Use the binding owner of the saved execution profile, never a price marker.
     return (
-        subject.ability_name in CONNECTOR_RUNTIME_ABILITIES
-        and subject.profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-        and subject.execution_kind == "text"
+        subject.execution_kind == "text"
+        and subject.profile_id != VISION_AI_PROFILE_ID
+        and runtime_candidate_source_profile_id(subject.profile_id) == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     )
 
 

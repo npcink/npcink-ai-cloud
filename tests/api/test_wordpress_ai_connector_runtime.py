@@ -16,7 +16,6 @@ from anyio import to_thread
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import event, func, select
-from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
@@ -32,7 +31,6 @@ from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import (
     CatalogRepository,
-    provider_connection_route,
 )
 from app.api.main import create_app
 from app.core.config import Settings
@@ -55,14 +53,12 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
-from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage, _validate_provider_url
 from app.domain.media_artifacts.input_loading import VISION_IMAGE_MAX_BYTES
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
-from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.model_capabilities.probes import (
     CapabilityProbeResult,
     audio_generation_probe_fingerprint,
@@ -72,7 +68,6 @@ from app.domain.model_capabilities.probes import (
 from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime import availability
-from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import SiteKnowledgeService
@@ -98,11 +93,13 @@ from tests.conftest import (
     build_internal_headers,
     merge_json_headers,
     seed_site_auth,
+    seed_text_pricing,
     seed_verified_text_model_evidence,
 )
 
 CONNECTOR_SITE_URL = "https://alpha.example.test"
 CONNECTOR_VERSION = "1.0.0-test"
+WP_TEXT_FIXTURE_INSTANCES = ("openai-wp-ai-connector-test", "zz-openai-wp-ai-connector-fallback-test")
 ALT_TEXT_SOURCE_ARTIFACT_ID = "art_0123456789abcdef0123456789abcdef"
 ALT_TEXT_PROVIDER_ECHO_MARKER = "c2Vuc2l0aXZlLXByb3ZpZGVyLWVjaG8="
 
@@ -438,26 +435,6 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'wp-ai-connector.sqlite3'}"
 
 
-def _seed_text_pricing(
-    session: Session, *, daily_cny: float = 10, input_rate: float = 2, output_rate: float = 8,
-) -> None:
-    connection = session.get_one(ProviderConnection, "openai")
-    route = provider_connection_route(connection)
-    for instance_id in ("openai-wp-ai-connector-test", "zz-openai-wp-ai-connector-fallback-test"):
-        instance = session.get_one(CatalogInstance, instance_id)
-        model = session.get_one(CatalogModel, instance.model_id)
-        model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: {
-            "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture-cny",
-            "price_input": input_rate, "price_output": output_rate,
-            "route_fingerprint": text_dispatch_fingerprint(instance, route),
-        }}
-    session.add(ServiceSetting(
-        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
-        enabled=True, status="ready", config_json={"providers": {"openai": {
-            "daily_cny": daily_cny, "monthly_cny": 10,
-        }}},
-    ))
-
 
 def _build_client(
     tmp_path: Path, *, qualify_text: bool = True, database_url: str | None = None,
@@ -564,7 +541,7 @@ def _build_client(
         seed_verified_text_model_evidence(database_url)
         if price_text:
             with get_session(database_url) as session:
-                _seed_text_pricing(session)
+                seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES)
                 session.commit()
     settings = Settings(
         _env_file=None,
@@ -2593,11 +2570,8 @@ def test_queued_alt_text_worker_revalidates_artifact_before_provider(
         assert run.error_code == expected_error
 
 
-def test_wordpress_ai_connector_runtime_accepts_empty_editorial_notes(
-    tmp_path: Path,
-) -> None:
-    _, client, provider = _build_client(tmp_path)
-    payload = _payload(
+def _editorial_notes_payload() -> dict[str, Any]:
+    return _payload(
         {
             "task": "editorial_notes",
             "request": {
@@ -2633,6 +2607,13 @@ def test_wordpress_ai_connector_runtime_accepts_empty_editorial_notes(
             },
         }
     )
+
+
+def test_wordpress_ai_connector_runtime_accepts_empty_editorial_notes(
+    tmp_path: Path,
+) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    payload = _editorial_notes_payload()
 
     response = _execute(client, payload, idempotency_key="wp-ai-connector-empty-editorial-notes")
 
@@ -3231,7 +3212,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
 
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
     with get_session(database_url) as session:
-        _seed_text_pricing(session)
+        seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES)
         session.commit()
     refreshed_response = client.get(
         "/internal/service/admin/runtime-profiles",
@@ -4792,7 +4773,7 @@ def test_single_text_primary_survives_refresh_and_fails_without_fallback(
 
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
     with get_session(database_url) as session:
-        _seed_text_pricing(session)
+        seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES)
         session.commit()
     routing = RoutingService(database_url)
     for profile_id in TEXT_MODEL_PROFILE_IDS:
@@ -4916,7 +4897,7 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
         session.get_one(RoutingBinding, profile.profile_id).candidate_instance_ids = [primary, backup]
         primary_instance = session.get_one(CatalogInstance, primary)
         backup_instance = session.get_one(CatalogInstance, backup)
-        _seed_text_pricing(session, daily_cny=day_limit, input_rate=8, output_rate=8)
+        seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES, daily_cny=day_limit, input_rate=8, output_rate=8)
         if same_model:
             backup_instance.model_id = primary_instance.model_id
         session.commit()

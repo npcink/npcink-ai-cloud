@@ -3,12 +3,14 @@ from __future__ import annotations
 import base64
 import os
 import socket
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import jwt
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 os.environ.setdefault("NPCINK_CLOUD_ENVIRONMENT", "test")
 os.environ["NPCINK_CLOUD_INTERNAL_AUTH_TOKEN"] = "npcink-cloud-internal-test-token-32b"
@@ -69,9 +71,11 @@ from app.core.models import (
     AccountSubscription,
     CatalogCapabilityEvidence,
     CatalogInstance,
+    CatalogModel,
     Plan,
     PlanVersion,
     ProviderConnection,
+    ServiceSetting,
     Site,
     SiteApiKey,
 )
@@ -82,15 +86,20 @@ from app.core.security import (
     build_hmac_signature,
     build_secret_hash,
 )
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.commercial.service import CommercialService
 from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
-from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.evidence import (
+    capability_route_fingerprint,
+    text_dispatch_fingerprint,
+)
 from app.domain.model_capabilities.probes import (
     audio_generation_probe_fingerprint,
     embedding_probe_fingerprint,
     image_generation_probe_fingerprint,
     vision_probe_fingerprint,
 )
+from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 
 TEST_SECRET = "npcink-cloud-test-secret-for-hmac-sha256-32b"
 TEST_KEY_ID = "key_default"
@@ -284,6 +293,28 @@ def bound_openai_fixture(
     chosen = OpenAIProviderAdapter(api_key=None) if adapter is None else adapter
     bind_fixture_provider_route(database_url, chosen)
     return chosen
+
+
+def seed_text_pricing(
+    session: Session, instance_ids: Sequence[str], *,
+    daily_cny: float = 10, input_rate: float = 2, output_rate: float = 8,
+) -> None:
+    """Store synthetic CNY rates on exact configured fixture routes, not on model aliases."""
+    routes = provider_route_identities(CatalogRepository(session).list_enabled_provider_connections())
+    providers = {}
+    for instance_id in instance_ids:
+        instance = session.get_one(CatalogInstance, instance_id)
+        model = session.get_one(CatalogModel, instance.model_id)
+        model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture-cny",
+            "price_input": input_rate, "price_output": output_rate,
+            "route_fingerprint": text_dispatch_fingerprint(instance, routes[instance.provider_id]),
+        }}
+        providers[instance.provider_id] = {"daily_cny": daily_cny, "monthly_cny": 10}
+    session.add(ServiceSetting(
+        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+        enabled=True, status="ready", config_json={"providers": providers},
+    ))
 
 
 def seed_openai_model_allowlist(

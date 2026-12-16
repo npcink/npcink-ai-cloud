@@ -88,7 +88,10 @@ Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中�
 [RoutingService.resolve](../app/domain/routing/service.py) 查可用候选。
 `text_generation`（含标题）走 `wp-ai.short-text`。`wp-ai.editorial`、`wp-ai.classification`、
 `text.ai`、`vision.ai` 保留各自契约，通过 `runtime_candidate_source_profile_id` 共用短文本候选。
-图片生成和编辑分属 `wp-ai.image-generation`、`wp-ai.image-editing`。有画像不代表产品入口开放。
+其中 Toolbox Smart Ask 走 `text.ai`，编辑备注走 `wp-ai.classification`，Toolbox 文章审阅走
+`wp-ai.editorial`，保留各自的存储与派发契约。共享文本在商业接纳前须通过冻结路线、绑定
+人民币报价和日月预算校验；`vision.ai` 不以文本报价获得费用许可。图片生成和编辑仍分属
+`wp-ai.image-generation`、`wp-ai.image-editing`。有画像不代表产品入口开放。
 
 `resolve` 与 `execute` 共用 `_resolve_model_route`：固定主备按 `_select_connector_slots`，其余模型可按画像偏好调整已有候选。
 `_build_model_policy` 保存候选顺序。执行前还要检查
@@ -98,7 +101,8 @@ Cloud 根据 `input.operation_contract.task` 映射画像；不能据请求中�
 
 [create_durable_run](../app/domain/runtime/run_lifecycle.py) 写 `run_records`。同步初始为 `running`；
 整次卸载且后端启用时为 `queued`，加密执行输入、提交后通知队列。Worker 进入 `_execute_existing_run`，
-再次检查暂停状态、解码输入并重新核对 Connector 契约与站点。优先用保存的路由快照，没有候选才重新解析。
+再次检查暂停状态、解码输入并重新核对 Connector 契约与站点。共享托管文本只读取已保存的
+候选及报价，缺失即失败；仅其他旧路径允许在确实没有快照时重新解析。
 
 ### ⑨ 组装实际模型输入（在文本调用之前）
 

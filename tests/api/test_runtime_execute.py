@@ -82,6 +82,7 @@ from app.domain.web_search.service import (
     WebSearchProviderUsage,
     WebSearchService,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from tests.conftest import (
     bind_fixture_provider_route,
     build_auth_headers,
@@ -89,6 +90,7 @@ from tests.conftest import (
     seed_openai_model_allowlist,
     seed_provider_model_allowlist,
     seed_site_auth,
+    seed_text_pricing,
     seed_verified_capability_evidence_for_catalog,
     seed_verified_text_model_evidence,
 )
@@ -1108,6 +1110,11 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     seed_openai_model_allowlist(database_url)
     bind_fixture_provider_route(database_url, provider)
     seed_verified_text_model_evidence(database_url)
+    with get_session(database_url) as session:
+        primary = "openai-us-east-text-balanced"
+        session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID).candidate_instance_ids = [primary]
+        seed_text_pricing(session, [primary])
+        session.commit()
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/content-support",

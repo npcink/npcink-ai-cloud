@@ -6,7 +6,7 @@
 
 ## 后续 AI 先查这里
 
-WordPress 签名主文本计价从 `provider_execution.requires_native_text_pricing` 查起：同一受控用途决定接纳、worker 和派发，缺价不改走 USD。按 `run_id` 找冻结候选、日月预占及 `cost_cny`；查看[供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)的 P2g 与未切换范围。
+WordPress 签名托管文本计价从 `provider_execution.requires_native_text_pricing` 查起：同一受控执行类型和候选绑定归属决定接纳、worker 和派发，缺价不改走 USD。按 `run_id` 找冻结候选、日月预占及 `cost_cny`；查看[供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)的 P2g–h 与未切换范围。
 
 本轮[集成收尾](system-simplification.md#集成收尾2026-12-15)只调整 Python 换行，不改变运行规则；切换和回退不要只看代码版本。
 

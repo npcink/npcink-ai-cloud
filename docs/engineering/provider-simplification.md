@@ -728,7 +728,9 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 **P2f：可信文本报价只写目录模型。** 不增加页面、数据表或开关。沿用 Provider Admin 内部写鉴权与幂等键，`PUT /internal/service/admin/provider-connections/{connection_id}/text-price` 只接受精确的 `model_id`、`instance_id`、`endpoint_variant`、`expected_connection_updated_at`（连接列表的 `updated_at`）、`expected_model_revision`（目录模型详情的 `revision`），以及 `unit=per_million_tokens_cny`、数字 `price_input`／`price_output`、可选 `price_cache_read`／`price_cache_write`。每百万 token 的费率各须为 0 至 100 万元、最多三位小数；显式零有效。授权操作方核实价格，Cloud 不联网核价；缺必需费率、旧币种、错身份、陈旧请求不写入。锁内核对唯一启用的执行连接、唯一文本协议、模型准入和现行文本验证；服务端写报价修订与路由证明，不出站、不回填旧价。普通刷新仍可刷新未定价的范围，碰到已标价范围明确拒绝，不从上游抄价或重置本地价。旧合成数据无绑定不作为可结算报价，不迁移、不找旧值；已冻结请求只用当次报价及证明。保存本身不触发任务或出站。
 
-**P2g：WordPress 托管主文本只走人民币。** 签名 Connector 的 `wp-ai.short-text` 文本是范围入口，不用价格标记选币种。内联和 worker 共用冻结候选与显式日月限额校验，真实连接、已选模型和实际适配器身份须一致；全有效候选均有绑定报价才接纳。队列不重选或退回 USD；运行时实际额度仍由预占原子判断。`run_id` 连接日月回执、调用、唯一 `cost_cny` 和签名结果。一个模型只存一条路线绑定报价：同模型两个不同实例不能共享报价；用可独立核价的主备，否则拒绝。共用候选的 `wp-ai.editorial`、`wp-ai.classification`、`text.ai` 和 `vision.ai` 命中带价候选仍受原 503 保护；未切换的旧路径读到 CNY 预算也仍拒发。下一步只核验仍有调用方的共享文本用途能否接同一检查与结算；不做 USD 兼容，视觉仍单独核价。未修改实际设置或部署。
+**P2g：WordPress 托管主文本只走人民币。** 签名 Connector 的 `wp-ai.short-text` 文本是范围入口，不用价格标记选币种。内联和 worker 共用冻结候选与显式日月限额校验，真实连接、已选模型和实际适配器身份须一致；全有效候选均有绑定报价才接纳。队列不重选或退回 USD；运行时实际额度仍由预占原子判断。`run_id` 连接日月回执、调用、唯一 `cost_cny` 和签名结果。一个模型只存一条路线绑定报价：同模型两个不同实例不能共享报价；用可独立核价的主备，否则拒绝。未修改实际设置或部署。
+
+**P2h：同绑定的托管文本复用同一人民币链。** `runtime_candidate_source_profile_id` 是绑定归属的唯一规则。`text.ai` 承接普通文本／Toolbox Smart Ask；Addon `editorial_notes` 实际走 `wp-ai.classification`；Toolbox `review-article` 才走 `wp-ai.editorial`，且继续只允许内联、`no_store`、零重试、无备用。缺报价或 CNY 日月配置不接纳；worker 不丢弃冻结报价或回落 USD。`vision.ai` 共享候选而不共享计价，带标报价仍拦；其他非文本与暂停边界不变。
 
 **还会写什么：**
 

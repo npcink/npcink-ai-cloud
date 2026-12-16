@@ -43,7 +43,7 @@ from app.domain.provider_connections.service import (
 from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.runtime.models import RuntimeRequest
-from tests.conftest import seed_verified_text_model_evidence
+from tests.conftest import bind_fixture_provider_route, seed_verified_text_model_evidence
 from tests.domain.test_runtime_provider_execution_characterization import (
     runtime_harness,
     runtime_request,
@@ -360,6 +360,7 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                 service.routing_service.resolve(
                     profile_id=profile_id, execution_kind=execution_kind,
                 )
+        bind_fixture_provider_route(harness.database_url, adapter, connection_id=adapter.provider_id)
         seed_verified_text_model_evidence(harness.database_url)
         for profile_id, execution_kind in shared.items():
             request = replace(runtime_request(
@@ -370,7 +371,8 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             assert len(saved) == 1 and saved[0]["model_id"] == "deepseek-flash"
             assert saved[0]["endpoint_variant"] == "responses"
             assert saved[0].get(TEXT_PRICE_CNY) == QUOTE, profile_id
-            with pytest.raises(RuntimeErrorBase, match="native CNY pricing") as blocked:
+            expected = "A verified CNY text quote" if execution_kind == "text" else "native CNY pricing"
+            with pytest.raises(RuntimeErrorBase, match=expected) as blocked:
                 service.execute(request)
             assert blocked.value.status_code == 503
 
