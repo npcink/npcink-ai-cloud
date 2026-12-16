@@ -57,21 +57,19 @@ P2f 的报价由受控入口写入目录 `text_price_cny`；普通连接、普�
 
 P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，知识库向量与图像证据，图片提示直调，管理试跑／能力探测、视觉和独立模型。先清各在用商业路径的旧正成本写方，再撤 FX；逐一处理仍依赖旧预占的实际调用后再删除 USD 预占。不以未知价当免费，不影响历史读取。
 
-### 已批准的下一段减法顺序
+### 已批准的减法调整：先修 Responses，再替换来源
 
-先建立[系统简化决策与禁止重复建设清单](simplification-decisions.md)，再按下列顺序推进；这是 P0–P7 当前执行次序的补充，不另立计划。尚未实施的条目不是删减结果。
+这是 P0–P7 的当前实施顺序，不另立计划。以下是批准目标，不等于已实现或已启用；具体取舍见[简化决策清单](simplification-decisions.md#已批准待实施responses-主线与来源取舍)。
 
-1. 查清搜索、Reader 和图库的直接／隐式调用方、真实派发证据与当前费用来源。
-2. 删除已证实无依赖、无保留义务的实现；不为旧测试数据留兼容层。
-3. 简化隐式联网和图库来源选择策略，保留明确且有用的入口。
-4. 只有现有路线不能满足真实场景时，才对比「先 Fetch，再 Search」；对比不等于新增入口或默认联网。
-5. 只给决定保留的服务做人民币报价、限额和结算；缺可信费率或明确免费证据不启用新派发。
-6. 再收敛模型直连、默认推理与 WordPress 重复实现，不把本地规则搬到 Cloud。
-7. 清理失效测试和文档，验收一个规则只改一处、一次请求可追完整调用与费用。
+1. **最高优先 P0：修复公共 Responses 工具多轮适配。** 保持 Smart Ask 的 `hosted_ai_content_support.v1`／`text.ai` 合同，由 Cloud 适配器按 `call_id` 转换，使用无状态完整历史；隔离验签名、单次出站、无存储、计量与终态。不开试点、不换协议、不改默认推理。
+2. 净删注册表已证实无调用的覆盖入口。通用文本目标只保留 Responses；专用能力与显式工具保留，核完调用并迁移后才清旧文本协议，不用双轨或自动回退。WordPress 拥有提示、业务流程和写入。
+3. 通用搜索以 DeepSeek Search 替代五家通用来源；查询限 128 Unicode 字符，超长不截断。知乎仅保留内容与热榜。Fetch 替 Jina，删搜索后的批量页面增强；未经核验的来源只作预览，不假造 `resolved_url` 或 `matched`。
+4. 三家图库保留；Toolbox 显式选一家，默认 Pexels，选项在本地记忆。不自动搜索、不并发补全。切换须同步实际调用方，外仓写入和环境启用另行授权。
+5. 仅对保留路径接人民币报价、预算和结算；未知不当免费。暂不建 OCR、Agent、路由平台或新工作流。再作清理与综合验收。
 
 **本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
 
-**后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。暂不替换或加常驻适配器，未实测质量、时延或成本；人民币费率与收费单位仍待核。
+**后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。这是调整前的离线证据，不代表替换已实施；仍未实测质量、时延或成本，人民币费率与收费单位仍待核。
 
 ## 怎样继续
 
