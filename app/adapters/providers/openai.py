@@ -692,24 +692,9 @@ class OpenAIProviderAdapter:
                 "provider response must be a JSON object",
             )
         latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
-        result = self._build_http_result(request, response_json, latency_ms)
-        if request.endpoint_variant in {"responses", "chat_completions", "ollama_chat"}:
+        result = self._build_http_result(request, response_json, latency_ms, sent_payload=payload)
+        if request.endpoint_variant in {"chat_completions", "ollama_chat"}:
             result.cache_affinity_applied = bool(payload.get("prompt_cache_key"))
-        if request.endpoint_variant == "responses" and result.output.get(
-            "response_status"
-        ) in {"incomplete", "failed", "cancelled"}:
-            raise ProviderExecutionError(
-                "provider.output_contract_invalid",
-                f"Responses response ended with {result.finish_reason}",
-                tokens_in=result.tokens_in,
-                tokens_out=result.tokens_out,
-                cost=result.cost,
-                usage_context={
-                    **result.usage_context(),
-                    "response_status": result.output.get("response_status", "unknown"),
-                },
-                reported_usage=result.reported_usage,
-            )
         if request.endpoint_variant == "chat_completions":
             self._validate_chat_completion_finish_reason(result)
         return result
@@ -906,6 +891,16 @@ class OpenAIProviderAdapter:
             if isinstance(options.get("max_output_tokens"), int):
                 payload["max_output_tokens"] = options["max_output_tokens"]
             self._apply_responses_request_options(payload, options)
+            if (payload.keys() & {"previous_response_id", "conversation"}
+                    or payload.get("store", False) is not False):
+                items = payload["input"]
+                if payload.get("tools") or (isinstance(items, list) and any(
+                    isinstance(item, dict) and item.get("type") in ("function_call", "function_call_output")
+                    for item in items
+                )):
+                    raise ProviderExecutionError(
+                        "provider.input_contract_invalid", "Responses function calls require stateless requests",
+                    )
         else:
             path = "/chat/completions"
             payload["messages"] = self._resolve_chat_messages(options)
@@ -939,6 +934,8 @@ class OpenAIProviderAdapter:
         request: ProviderExecutionRequest,
         response_json: dict[str, Any],
         latency_ms: int,
+        *,
+        sent_payload: dict[str, Any],
     ) -> ProviderExecutionResult:
         if request.endpoint_variant in {"embeddings", "ollama_embeddings"}:
             data = response_json.get("data")
@@ -1042,40 +1039,49 @@ class OpenAIProviderAdapter:
             )
 
         if request.endpoint_variant == "responses":
-            output_text = self._extract_responses_output_text(response_json)
-            response_output = response_json.get("output")
             response_status = self._extract_responses_status(response_json)
             reported_model_id = self._optional_string(response_json.get("model"))
-            output = {
-                "output_text": output_text,
-                "messages": [{"role": "assistant", "content": output_text}],
-                # Keep the legacy model_id projection for existing callers, but
-                # expose the two evidence values separately. A gateway's
-                # reported model is not proof of the physical model used.
+            result = ProviderExecutionResult.from_usage(
+                output={}, latency_ms=latency_ms, usage=normalized_usage,
+                estimate=cost_estimate, reported_usage=reported_usage,
+            )
+            result.cache_affinity_applied = bool(sent_payload.get("prompt_cache_key"))
+            try:
+                if response_status not in {"completed", "unknown"}:
+                    details = response_json.get("incomplete_details")
+                    reason = details.get("reason") if isinstance(details, dict) else None
+                    label = reason if response_status == "incomplete" and reason in (
+                        "max_output_tokens", "content_filter",
+                    ) else response_status
+                    raise ValueError(f"Responses response ended with {label}")
+                response_output = response_json.get("output")
+                safe_output = self._sanitize_responses_output(response_output)
+                tool_calls = self._extract_responses_tool_calls(safe_output, sent_payload.get("input"))
+                output_text = self._extract_responses_output_text(response_json, safe_output)
+                if response_status == "completed" and not (tool_calls or output_text.strip()):
+                    raise ValueError("Completed Responses reply has no usable assistant output")
+            except ValueError as error:
+                raise ProviderExecutionError(
+                    "provider.output_contract_invalid", str(error), retryable=False,
+                    tokens_in=result.tokens_in, tokens_out=result.tokens_out, cost=result.cost,
+                    usage_context={**result.usage_context(), "response_status": response_status},
+                    reported_usage=reported_usage,
+                ) from error
+            assistant: dict[str, Any] = {"role": "assistant", "content": output_text}
+            result.output = {
+                "output_text": output_text, "messages": [assistant],
                 "model_id": reported_model_id or request.model_id,
                 "requested_model_id": request.model_id,
                 "reported_model_id": reported_model_id,
                 "response_status": response_status,
-                "usage": usage,
+                "usage": self._sanitize_responses_usage(usage),
             }
             if isinstance(response_output, list):
-                output["output"] = self._sanitize_responses_output(response_output)
-                tool_calls = self._extract_responses_tool_calls(response_output)
-                if tool_calls:
-                    output["tool_calls"] = tool_calls
-                    output["messages"] = [
-                        {
-                            "role": "assistant",
-                            "content": output_text,
-                            "tool_calls": tool_calls,
-                        }
-                    ]
-            return ProviderExecutionResult.from_usage(
-                output=output, latency_ms=latency_ms,
-                usage=normalized_usage, estimate=cost_estimate,
-                finish_reason=self._extract_responses_finish_reason(response_json),
-                reported_usage=reported_usage,
-            )
+                result.output["output"] = safe_output
+            if tool_calls:
+                result.output["tool_calls"] = assistant["tool_calls"] = tool_calls
+            result.finish_reason = "tool_calls" if tool_calls else "stop" if output_text else "unknown"
+            return result
 
         choices = response_json.get("choices")
         first_choice = choices[0] if isinstance(choices, list) and choices else {}
@@ -1703,26 +1709,34 @@ class OpenAIProviderAdapter:
             return {"type": value.strip()}
         return None
 
-    def _extract_responses_tool_calls(self, output: list[Any]) -> list[dict[str, Any]]:
+    @staticmethod
+    def _extract_responses_tool_calls(
+        output: list[dict[str, Any]], sent_input: object,
+    ) -> list[dict[str, Any]]:
         tool_calls: list[dict[str, Any]] = []
+        seen_call_ids = {
+            item["call_id"] for item in sent_input
+            if isinstance(item, dict) and item.get("type") == "function_call"
+            and isinstance(item.get("call_id"), str)
+        } if isinstance(sent_input, list) else set()
         for item in output:
-            if not isinstance(item, dict):
+            if item["type"] not in {"function_call", "custom_tool_call"}:
                 continue
-            item_type = str(item.get("type") or "").strip()
-            if item_type not in {"function_call", "custom_tool_call"}:
-                continue
-            tool_call = {
-                "id": item.get("id") or item.get("call_id") or "",
-                "type": "function",
-                "function": {
-                    "name": item.get("name") or "",
-                    "arguments": item.get("arguments")
-                    or item.get("input")
-                    or item.get("arguments_json")
-                    or "",
-                },
-            }
-            tool_calls.append(tool_call)
+            call_id = item.get("call_id")
+            name = item.get("name")
+            arguments = item.get("arguments")
+            if arguments is None:
+                arguments = item.get("input", item.get("arguments_json"))
+            # Arguments are opaque text here: the authorized tool host validates
+            # them and may return a correction without this adapter inventing one.
+            if (not isinstance(call_id, str) or not call_id.strip() or call_id in seen_call_ids
+                    or not isinstance(name, str) or not name.strip()
+                    or not isinstance(arguments, str)):
+                raise ValueError("Responses function call is invalid or duplicated")
+            seen_call_ids.add(call_id)
+            tool_calls.append({
+                "id": call_id, "type": "function", "function": {"name": name, "arguments": arguments},
+            })
         return tool_calls
 
     def _build_catalog_model_seed(
@@ -2315,15 +2329,101 @@ class OpenAIProviderAdapter:
         return native
 
     def _resolve_responses_input(self, payload: dict[str, Any]) -> Any:
-        if "input" in payload:
-            return payload["input"]
+        items = payload.get("input", payload.get("messages"))
+        if "input" not in payload and not (isinstance(items, list) and items):
+            return self._collect_source_text(payload) or payload
+        if not isinstance(items, list):
+            return items
 
-        messages = payload.get("messages")
-        if isinstance(messages, list) and messages:
-            return messages
+        # Native items and ordinary messages stay intact. Only the Chat tool
+        # envelope is projected; both native and projected functions are paired
+        # by their opaque call_id within this complete, stateless history.
+        return self._normalize_responses_history(items)
 
-        source_text = self._collect_source_text(payload)
-        return source_text or payload
+    @staticmethod
+    def _responses_input_items(item: Any) -> list[Any]:
+        if not isinstance(item, dict):
+            return [item]
+        if item.get("role") == "tool":
+            if not isinstance(item.get("content"), str):
+                raise ProviderExecutionError(
+                    "provider.input_contract_invalid", "Responses tool result requires text content",
+                )
+            return [{
+                "type": "function_call_output", "call_id": item.get("tool_call_id"),
+                "output": item["content"],
+            }]
+        if "tool_calls" not in item:
+            return [item]
+        calls = item["tool_calls"]
+        if item.get("role") != "assistant" or not isinstance(calls, list) or not calls:
+            raise ProviderExecutionError(
+                "provider.input_contract_invalid", "Responses tool calls require an assistant message",
+            )
+        content = item.get("content")
+        if content is not None and not isinstance(content, str):
+            raise ProviderExecutionError(
+                "provider.input_contract_invalid", "Responses assistant tool history requires text content",
+            )
+        converted: list[Any] = [{"role": "assistant", "content": content}] if content else []
+        for call in calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(function, dict) or call.get("type", "function") != "function":
+                raise ProviderExecutionError(
+                    "provider.input_contract_invalid", "Responses tool history requires function calls",
+                )
+            converted.append({
+                "type": "function_call", "call_id": call.get("id"),
+                "name": function.get("name"), "arguments": function.get("arguments"),
+            })
+        return converted
+
+    def _normalize_responses_history(self, items: list[Any]) -> list[Any]:
+        converted: list[Any] = []
+        seen: set[str] = set()
+        pending: set[str] = set()
+        returning = False
+        for source in items:
+            if pending and isinstance(source, dict) and "tool_calls" in source:
+                raise ProviderExecutionError(
+                    "provider.input_contract_invalid", "Responses function call results are missing",
+                )
+            for item in self._responses_input_items(source):
+                kind = item.get("type") if isinstance(item, dict) else None
+                if kind == "function_call":
+                    call_id = item.get("call_id")
+                    name = item.get("name")
+                    if (
+                        (pending and returning) or not isinstance(call_id, str)
+                        or not call_id.strip() or call_id in seen
+                        or not isinstance(name, str) or not name.strip()
+                        or not isinstance(item.get("arguments"), str)
+                    ):
+                        raise ProviderExecutionError(
+                            "provider.input_contract_invalid", "Responses function call is invalid or duplicated",
+                        )
+                    seen.add(call_id)
+                    pending.add(call_id)
+                    returning = False
+                elif kind == "function_call_output":
+                    call_id = item.get("call_id")
+                    if (not isinstance(call_id, str) or call_id not in pending
+                            or not isinstance(item.get("output"), (str, list))):
+                        raise ProviderExecutionError(
+                            "provider.input_contract_invalid", "Responses function result does not match a pending call",
+                        )
+                    pending.remove(call_id)
+                    returning = True
+                elif pending:
+                    raise ProviderExecutionError(
+                        "provider.input_contract_invalid", "Responses function call results are missing",
+                    )
+                converted.append(item)
+        if pending:
+            raise ProviderExecutionError(
+                "provider.input_contract_invalid", "Responses function call results are missing",
+            )
+        return converted
 
     def _resolve_embedding_input(self, payload: dict[str, Any]) -> Any:
         if "input" in payload:
@@ -2381,120 +2481,91 @@ class OpenAIProviderAdapter:
             reported_usage=result.reported_usage,
         )
 
-    def _extract_responses_output_text(self, payload: dict[str, Any]) -> str:
-        response_status = self._extract_responses_status(payload)
-        if response_status in {"incomplete", "failed", "cancelled"}:
-            return ""
-
-        output_text = payload.get("output_text")
-        if isinstance(output_text, str) and output_text:
-            return output_text
-
-        output = payload.get("output")
-        fragments: list[str] = []
-        if isinstance(output, list):
-            for item in output:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("type") != "message":
-                    continue
-                item_status = item.get("status")
-                if isinstance(item_status, str) and item_status != "completed":
-                    continue
-                content = item.get("content")
-                if isinstance(content, dict):
-                    content = [content]
-                if not isinstance(content, list):
-                    continue
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    if block.get("type") != "output_text":
-                        continue
-                    text = block.get("text")
-                    if isinstance(text, str) and text:
-                        fragments.append(text)
-
-        return " ".join(fragment for fragment in fragments if fragment).strip()
+    @staticmethod
+    def _extract_responses_output_text(
+        payload: dict[str, Any], output: list[dict[str, Any]],
+    ) -> str:
+        # A top-level convenience string is only a fallback for gateways that
+        # return no typed output; it cannot override or stand in for typed items.
+        if "output" not in payload:
+            text = payload.get("output_text")
+            return text if isinstance(text, str) else ""
+        return " ".join(
+            block["text"] for item in output if item["type"] == "message"
+            for block in item["content"] if block["text"]
+        ).strip()
 
     @staticmethod
     def _extract_responses_status(payload: dict[str, Any]) -> str:
-        status = payload.get("status")
-        if isinstance(status, str) and status.strip():
-            return status.strip().lower()
         output = payload.get("output")
-        if not isinstance(output, list):
-            return "unknown"
         statuses = {
             str(item.get("status") or "").strip().lower()
-            for item in output
-            if isinstance(item, dict) and item.get("status")
-        }
-        if "failed" in statuses:
-            return "failed"
-        if "incomplete" in statuses:
-            return "incomplete"
-        if "cancelled" in statuses:
-            return "cancelled"
-        if "completed" in statuses:
-            return "completed"
-        return "unknown"
+            for item in output if isinstance(item, dict)
+            and item.get("type") in ("message", "function_call", "custom_tool_call")
+        } if isinstance(output, list) else set()
+        top_status = str(payload.get("status") or "").strip().lower()
+        statuses.add(top_status)
+        for status in ("failed", "incomplete", "cancelled", "in_progress", "queued"):
+            if status in statuses:
+                return status
+        if "status" in payload and top_status != "completed":
+            return "invalid"
+        return "completed" if "completed" in statuses else "unknown"
 
     @staticmethod
-    def _sanitize_responses_output(output: list[Any]) -> list[dict[str, Any]]:
-        """Keep final message and tool-call fields while dropping reasoning text."""
+    def _sanitize_responses_output(output: object) -> list[dict[str, Any]]:
+        """Expose assistant text and tool fields only, never a reasoning item."""
+        if not isinstance(output, list):
+            return []
         safe_items: list[dict[str, Any]] = []
-        allowed_types = {"message", "function_call", "custom_tool_call"}
         for item in output:
-            if not isinstance(item, dict) or item.get("type") not in allowed_types:
+            if not isinstance(item, dict) or item.get("status", "completed") != "completed":
                 continue
-            item_type = item["type"]
-            if item_type == "message":
+            kind = item.get("type")
+            if kind == "message" and item.get("role", "assistant") == "assistant":
                 content = item.get("content")
-                safe_content: list[dict[str, str]] = []
-                if isinstance(content, list):
-                    for block in content:
-                        if (
-                            isinstance(block, dict)
-                            and block.get("type") == "output_text"
-                            and isinstance(block.get("text"), str)
-                        ):
-                            safe_content.append({"type": "output_text", "text": block["text"]})
-                safe_item = {
-                    "type": "message",
-                    "status": item.get("status", "completed"),
-                    "role": item.get("role", "assistant"),
-                    "content": safe_content,
-                }
-            else:
-                safe_item = {
-                    key: item[key]
-                    for key in ("type", "id", "call_id", "name", "arguments", "status")
-                    if key in item
-                }
-            safe_items.append(safe_item)
+                blocks = content if isinstance(content, list) else [content]
+                safe_items.append({
+                    "type": "message", "status": "completed", "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": block["text"]} for block in blocks
+                        if isinstance(block, dict) and block.get("type") == "output_text"
+                        and isinstance(block.get("text"), str)
+                    ],
+                })
+            elif kind in ("function_call", "custom_tool_call"):
+                safe_items.append({
+                    key: item[key] for key in (
+                        "type", "id", "call_id", "name", "arguments", "input", "arguments_json", "status",
+                    ) if isinstance(item.get(key), str)
+                })
         return safe_items
 
-    def _extract_responses_finish_reason(self, payload: dict[str, Any]) -> str:
-        status = self._extract_responses_status(payload)
-        if status == "completed":
-            output = payload.get("output")
-            if isinstance(output, list) and any(
-                isinstance(item, dict) and item.get("type") in {"function_call", "custom_tool_call"}
-                for item in output
-            ):
-                return "tool_calls"
-            return "stop"
-        if status == "incomplete":
-            details = payload.get("incomplete_details")
-            if isinstance(details, dict) and isinstance(details.get("reason"), str):
-                return details["reason"]
-            return "incomplete"
-        if status == "failed":
-            return "error"
-        if status == "cancelled":
-            return "cancelled"
-        return "unknown"
+    @staticmethod
+    def _sanitize_responses_usage(usage: dict[str, Any]) -> dict[str, Any]:
+        # This is a display projection only; accounting uses the validated usage.
+        safe: dict[str, Any] = {
+            key: value for key, value in usage.items() if type(value) is int and value >= 0
+            and key in {
+                "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens",
+                "prompt_cache_hit_tokens", "cache_hit_tokens", "input_cache_hit_tokens",
+                "prompt_cache_miss_tokens", "cache_miss_tokens", "input_cache_miss_tokens",
+                "cache_write_tokens", "cache_creation_input_tokens",
+            }
+        }
+        for field, allowed in (
+            ("input_tokens_details", {"cached_tokens", "cache_write_tokens"}),
+            ("prompt_tokens_details", {"cached_tokens", "cache_write_tokens"}),
+            ("output_tokens_details", {"reasoning_tokens"}),
+            ("completion_tokens_details", {"reasoning_tokens"}),
+        ):
+            details = usage.get(field)
+            if isinstance(details, dict):
+                safe[field] = {
+                    key: value for key, value in details.items()
+                    if key in allowed and type(value) is int and value >= 0
+                }
+        return safe
 
     def _map_http_status_error(self, status_code: int) -> str:
         if status_code == 401:

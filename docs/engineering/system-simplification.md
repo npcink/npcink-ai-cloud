@@ -59,9 +59,9 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 
 ### 已批准的减法调整：先修 Responses，再替换来源
 
-这是 P0–P7 的当前实施顺序，不另立计划。以下是批准目标，不等于已实现或已启用；具体取舍见[简化决策清单](simplification-decisions.md#已批准待实施responses-主线与来源取舍)。
+这是 P0–P7 的当前实施顺序，不另立计划。P0 已在本机验证，后续各项仍是批准目标，均未启用；具体取舍见[简化决策清单](simplification-decisions.md#responses-主线与来源取舍)。
 
-1. **最高优先 P0：修复公共 Responses 工具多轮适配。** 保持 Smart Ask 的 `hosted_ai_content_support.v1`／`text.ai` 合同，由 Cloud 适配器按 `call_id` 转换，使用无状态完整历史；隔离验签名、单次出站、无存储、计量与终态。不开试点、不换协议、不改默认推理。
+1. **P0 已在本机完成：公共 Responses 工具多轮适配。** 保持 Smart Ask 的 `hosted_ai_content_support.v1`／`text.ai` 合同，Cloud 适配器按 `call_id` 转换完整无状态历史。签名 Mock 验证每轮只发一次、重放不发、Cloud `no_store`／TTL 0、人民币双期预占与单笔入账，失败不交付终稿。不开试点、不换协议、不改默认推理。
 2. 净删注册表已证实无调用的覆盖入口。通用文本目标只保留 Responses；专用能力与显式工具保留，核完调用并迁移后才清旧文本协议，不用双轨或自动回退。WordPress 拥有提示、业务流程和写入。
 3. 通用搜索以 DeepSeek Search 替代五家通用来源；查询限 128 Unicode 字符，超长不截断。知乎仅保留内容与热榜。Fetch 替 Jina，删搜索后的批量页面增强；未经核验的来源只作预览，不假造 `resolved_url` 或 `matched`。
 4. 三家图库保留；Toolbox 显式选一家，默认 Pexels，选项在本地记忆。不自动搜索、不并发补全。切换须同步实际调用方，外仓写入和环境启用另行授权。

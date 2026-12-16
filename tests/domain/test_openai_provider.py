@@ -2423,7 +2423,7 @@ def test_openai_adapter_executes_responses_with_hosted_params_tools_and_text_for
 
     assert result.output["tool_calls"] == [
         {
-            "id": "fc_123",
+            "id": "call_123",
             "type": "function",
             "function": {
                 "name": "lookup_docs",
@@ -2809,3 +2809,163 @@ def test_openai_non_text_does_not_create_text_evidence(kind: str, endpoint: str)
     result = adapter.execute(_build_request(execution_kind=kind, endpoint_variant=endpoint,
                                             model_id="gpt-4.1", input_payload={"input": "test"}))
     assert result.reported_usage is None
+
+
+def _responses_chat_call(call_id: str) -> dict[str, Any]:
+    return {"id": call_id, "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+
+
+@pytest.mark.parametrize("field", ["messages", "input"])
+def test_responses_tools_convert_only_chat_envelopes(field: str) -> None:
+    body = "原始正文  \n" * 1700
+    history = [
+        {"role": "user", "content": "Question"},
+        {"role": "assistant", "content": "  Visible text\n",
+         "reasoning": "not returned", "tool_calls": [_responses_chat_call("a"), _responses_chat_call("b")]},
+        {"role": "tool", "tool_call_id": "b", "content": ""},
+        {"role": "tool", "tool_call_id": "a", "content": body},
+        {"type": "function_call", "id": "item-3", "call_id": "c", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "c", "output": '{"status":"unavailable"}'},
+    ]
+    adapter = OpenAIProviderAdapter()
+    endpoint, wire = adapter._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="gpt-4.1",
+        input_payload={field: history},
+    ))
+    assert endpoint == "/responses"
+    assert wire["input"] == [
+        history[0], {"role": "assistant", "content": "  Visible text\n"},
+        {"type": "function_call", "call_id": "a", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call", "call_id": "b", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "b", "output": ""},
+        {"type": "function_call_output", "call_id": "a", "output": body}, *history[-2:],
+    ]
+    assert history[1]["reasoning"] == "not returned" and history[2]["role"] == "tool"
+    assert not {"tools", "store", "previous_response_id", "conversation"} & wire.keys()
+
+
+@pytest.mark.parametrize("case", [
+    "missing-result", "wrong-id", "duplicate-result", "duplicate-call", "later-duplicate-call",
+    "native-orphan", "missing-content", "null-content", "list-content", "missing-call-id",
+    "interrupted-batch", "new-call-before-results-complete", "two-chat-batches-before-results",
+    "invalid-assistant-content",
+])
+def test_responses_rejects_unpaired_history_before_transport(case: str) -> None:
+    a = {"role": "assistant", "tool_calls": [_responses_chat_call("a")]}
+    b = {"role": "assistant", "tool_calls": [_responses_chat_call("b")]}
+    oa = {"role": "tool", "tool_call_id": "a", "content": ""}
+    ob = {**oa, "tool_call_id": "b"}
+    double = {"role": "assistant", "tool_calls": a["tool_calls"] + b["tool_calls"]}
+    history = {
+        "missing-result": [double, oa], "wrong-id": [a, {**oa, "tool_call_id": "never-echo"}],
+        "duplicate-result": [a, oa, oa], "duplicate-call": [
+            {"role": "assistant", "tool_calls": a["tool_calls"] * 2}, oa,
+        ], "later-duplicate-call": [a, oa, a, oa],
+        "native-orphan": [{"type": "function_call_output", "call_id": "a", "output": ""}],
+        "missing-content": [a, {"role": "tool", "tool_call_id": "a"}],
+        "null-content": [a, {**oa, "content": None}], "list-content": [a, {**oa, "content": ["x"]}],
+        "missing-call-id": [a, {"role": "tool", "content": ""}],
+        "interrupted-batch": [a, {"role": "user", "content": "next"}, oa],
+        "new-call-before-results-complete": [double, oa, a, ob],
+        "two-chat-batches-before-results": [a, b, ob, oa],
+        "invalid-assistant-content": [{**a, "content": {"reasoning": "private"}}, oa],
+    }[case]
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: pytest.fail("invalid tool history was sent"),
+    ))
+    with pytest.raises(ProviderExecutionError) as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+                                       model_id="gpt-4.1", input_payload={"messages": history}))
+    assert raised.value.error_code == "provider.input_contract_invalid"
+    assert "never-echo" not in raised.value.message
+
+
+@pytest.mark.parametrize("case", [
+    "missing-call-id", "same-call-id", "already-used-call-id", "child-incomplete",
+    "child-in-progress", "queued", "failed", "cancelled", "incomplete", "unexpected", "empty", "empty-with-text",
+])
+def test_responses_rejects_bad_tool_or_incomplete_end_with_usage(case: str) -> None:
+    valid = {"type": "function_call", "id": "fc_new", "call_id": "new",
+             "name": "lookup", "arguments": "{}"}
+    body: dict[str, Any] = {
+        "status": "completed", "usage": {"input_tokens": 30, "output_tokens": 4},
+        "output_text": "never echo", "output": [valid],
+    }
+    if case == "missing-call-id":
+        body["output"] = [{k: v for k, v in valid.items() if k != "call_id"}]
+    elif case == "same-call-id":
+        body["output"].append({**valid, "id": "fc_duplicate"})
+    elif case == "already-used-call-id":
+        body["output"] = [{**valid, "call_id": "a"}]
+    elif case in {"empty", "empty-with-text"}:
+        if case == "empty":
+            body.pop("output_text")
+        body["output"] = []
+    elif case.startswith("child-"):
+        body["output"] = [{**valid, "status": case.removeprefix("child-").replace("-", "_")}]
+    else:
+        body["status"] = case
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=body),
+    ))
+    with pytest.raises(ProviderExecutionError) as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+            model_id="gpt-4.1", input_payload={"messages": [
+                {"role": "assistant", "tool_calls": [_responses_chat_call("a")]},
+                {"role": "tool", "tool_call_id": "a", "content": ""},
+            ]},
+        ))
+    assert raised.value.error_code == "provider.output_contract_invalid"
+    assert raised.value.reported_usage is not None
+    assert (raised.value.tokens_in, raised.value.tokens_out) == (30, 4)
+    assert "never echo" not in raised.value.message
+
+
+@pytest.mark.parametrize("with_assistant", [True, False])
+def test_responses_projects_only_typed_assistant_output_and_usage(with_assistant: bool) -> None:
+    body = {
+        "status": "completed", "output_text": "never echo top level",
+        "output": [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "never echo plan"}]},
+            {"type": "message", "role": "user", "content": [{"type": "output_text", "text": "never echo user"}]},
+        ],
+        "usage": {"input_tokens": 100, "output_tokens": 12, "cost": 9000,
+                  "output_tokens_details": {"reasoning_tokens": 2, "private": "never echo usage"}},
+    }
+    if with_assistant:
+        body["output"].append({"type": "message", "role": "assistant", "content": [
+            {"type": "reasoning_text", "text": "never echo content"},
+            {"type": "output_text", "text": "Visible answer"},
+        ]})
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=body),
+    ))
+    request = _build_request(execution_kind="text", endpoint_variant="responses",
+                             model_id="gpt-4.1", input_payload={"input": "Question"})
+    if not with_assistant:
+        with pytest.raises(ProviderExecutionError, match="no usable assistant output") as raised:
+            adapter.execute(request)
+        assert raised.value.reported_usage is not None
+        return
+    result = adapter.execute(request)
+    assert result.output["output_text"] == "Visible answer"
+    assert result.finish_reason == "stop"
+    assert "never echo" not in json.dumps(result.output)
+    assert result.output["usage"] == {
+        "input_tokens": 100, "output_tokens": 12, "output_tokens_details": {"reasoning_tokens": 2},
+    }
+
+
+@pytest.mark.parametrize("state", [{"store": True}, {"previous_response_id": "previous"}, {"conversation": "thread"}])
+def test_responses_tool_history_cannot_use_gateway_state(state: dict[str, Any]) -> None:
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: pytest.fail("stateful tool history was sent"),
+    ))
+    with pytest.raises(ProviderExecutionError, match="require stateless requests") as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+            model_id="gpt-4.1", input_payload={"messages": [
+                {"role": "assistant", "tool_calls": [_responses_chat_call("a")]},
+                {"role": "tool", "tool_call_id": "a", "content": ""},
+            ], "extra": state},
+        ))
+    assert raised.value.error_code == "provider.input_contract_invalid"

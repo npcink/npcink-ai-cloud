@@ -461,3 +461,135 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             ("cost_cny", 0.00182, "CNY"),
         ]
         assert sent == ["/v1/responses"]
+
+
+@pytest.mark.parametrize("terminal", ["complete", "incomplete", "http-429", "http-503"])
+@pytest.mark.parametrize("database", ["sqlite", "postgres"])
+def test_signed_smart_ask_responses_tool_history_settles_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest,
+    terminal: str, database: str,
+) -> None:
+    pg_url = request.getfixturevalue("disposable_pg") if database == "postgres" else None
+    url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
+    services = client.app.state.services
+    services.providers.clear()
+    monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered legacy FX"))
+
+    def call(name: str, arguments: str) -> dict:
+        return {"type": "function_call", "id": f"item-{name}", "call_id": f"call-{name}",
+                "name": "lookup", "arguments": arguments}
+
+    first, second, follow = call("first", '{}'), call("second", '{"query":""}'), call("follow", '{"query":"body"}')
+    body = "已授权正文  \n" * 1300
+    observations = [
+        {"type": "function_call_output", "call_id": "call-second", "output": '{"status":"error"}'},
+        {"type": "function_call_output", "call_id": "call-first", "output": ""},
+        {"type": "function_call_output", "call_id": "call-follow", "output": body},
+    ]
+    replies = [[first, second], [follow], [{
+        "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Available facts only."}],
+    }]]
+    sent: list[dict] = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST" and str(request.url) == "https://fixture.invalid/v1/responses"
+        wire = json.loads(request.content)
+        round_number = len(sent)
+        assert round_number < 3
+        sent.append(wire)
+        assert wire["max_output_tokens"] == 1200
+        assert not {"store", "previous_response_id", "conversation", "max_tokens"} & wire.keys()
+        assert ("tools" in wire) == (round_number < 2)
+        assert not any("tool_calls" in i or i.get("role") == "tool" for i in wire["input"])
+        assert [i for i in wire["input"] if i.get("type") == "function_call_output"] == (
+            observations[:0] if round_number == 0 else observations[:2] if round_number == 1 else observations
+        )
+        assert [i for i in wire["input"] if i.get("type") == "function_call"] == [
+            {k: v for k, v in item.items() if k != "id"}
+            for item in ([first, second, follow] if round_number == 2 else [first, second] if round_number == 1 else [])
+        ]
+        # Independent read during transport: both reservations are durable before HTTP.
+        with get_session(url) as check:
+            claims = list(check.scalars(select(ProviderBudgetClaim).where(ProviderBudgetClaim.status == "claimed")))
+            assert len(claims) == 2 and {row.unit for row in claims} == {"CNY"}
+        usage = {"input_tokens": 1000, "output_tokens": 100, "arbitrary": "provider private evidence"}
+        if round_number == 2 and terminal.startswith("http-"):
+            return httpx.Response(int(terminal.removeprefix("http-")), json={"usage": usage})
+        return httpx.Response(200, json={
+            "status": "incomplete" if round_number == 2 and terminal == "incomplete" else "completed",
+            "output": [{"type": "reasoning", "summary": [{"text": "provider private reasoning"}]}, *replies[round_number]],
+            "usage": usage,
+        })
+
+    real_init = OpenAIProviderAdapter.__init__
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **{**kwargs, "transport": httpx.MockTransport(send)})
+
+    monkeypatch.setattr(OpenAIProviderAdapter, "__init__", init)
+    with get_session(url) as session:
+        conn = session.get_one(ProviderConnection, "openai")
+        conn.base_url = "https://fixture.invalid/v1"
+        conn.secret_ciphertext = encrypt_provider_connection_secret("fixture", settings=services.settings)
+        session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID).candidate_instance_ids = [PRIMARY]
+        seed_text_pricing(session, [PRIMARY])
+        session.commit()
+    seed_verified_text_model_evidence(url)
+
+    payload, _, _ = _shared_text_request("smart-ask")
+    messages = payload["input"]["messages"]
+    tools = [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}]
+    run_ids = []
+    for index in range(3):
+        payload["input"] = {"messages": messages, "params": {"max_tokens": 1200, "temperature": 0}}
+        if index < 2:
+            payload["input"]["tools"] = tools
+        key = f"smart-ask-responses-{index}"
+        reply = _execute(client, payload, idempotency_key=key, trace_id=f"{index + 1:02x}" * 16)
+        assert reply.status_code == 200, reply.text
+        data = reply.json()["data"]
+        run_ids.append(data["run_id"])
+        assert len(sent) == index + 1
+        assert "provider private" not in reply.text
+        if index < 2:
+            assistant = data["result"]["messages"][0]
+            assert [call["id"] for call in assistant["tool_calls"]] == (
+                ["call-first", "call-second"] if not index else ["call-follow"]
+            )
+            messages = [*messages, assistant, *[
+                {"role": "tool", "tool_call_id": item["call_id"], "content": item["output"]}
+                for item in (observations[:2] if not index else observations[2:])
+            ]]
+        elif terminal == "complete":
+            assert data["status"] == "succeeded"
+            assert data["result"]["output_text"] == "Available facts only."
+        else:
+            assert data["status"] == "failed"
+            assert "Available facts only." not in reply.text
+        replay = _execute(client, payload, idempotency_key=key, trace_id=f"{index + 10:02x}" * 16)
+        assert replay.status_code == 200, replay.text
+        assert replay.json()["data"]["run_id"] == data["run_id"]
+        assert replay.json()["data"]["idempotent_replay"] is True
+        assert len(sent) == index + 1
+
+    with get_session(url) as session:
+        for index, run_id in enumerate(run_ids):
+            run = session.get_one(RunRecord, run_id)
+            assert run.input_json == {} and run.execution_input_ciphertext is None
+            assert run.result_json is None or run.result_json.get("stored") is not True
+            assert run.policy_json["storage_mode"] == "no_store" and run.retention_expires_at is None
+            assert run.policy_json["execution_contract"]["retention_ttl"] == 0
+            assert "provider private" not in json.dumps(run.result_json)
+            assert "Available facts only." not in json.dumps(run.result_json)
+            claims = list(session.scalars(select(ProviderBudgetClaim).where(ProviderBudgetClaim.run_id == run_id)))
+            assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {("CNY", "reconciled", 0.0028)}
+            record, = session.scalars(select(ProviderCallRecord).where(ProviderCallRecord.run_id == run_id))
+            assert (record.tokens_in, record.tokens_out, record.cost) == (1000, 100, 0)
+            assert record.error_code == (None if index < 2 else {
+                "complete": None, "incomplete": "provider.output_contract_invalid",
+                "http-429": "provider.rate_limited", "http-503": "provider.upstream_unavailable",
+            }[terminal])
+            payment, = session.scalars(select(UsageMeterEvent).where(
+                UsageMeterEvent.run_id == run_id, UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
+            ))
+            assert (payment.meter_key, payment.currency, payment.quantity) == ("cost_cny", "CNY", 0.0028)
