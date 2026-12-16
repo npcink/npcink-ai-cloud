@@ -4643,14 +4643,14 @@ def test_run_route_is_scoped_to_authenticated_site(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("toolbox_contract", "controls", "upstream_error", "expected_temperatures"),
+    ("toolbox_contract", "controls", "upstream_error"),
     [
-        (False, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400, [0.2, 1]),
-        (True, {"policy": {"allow_fallback": False}}, 400, [0.2, 1]),
-        (True, {"retry_max": 0}, 400, [0.2, 1]),
-        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400, [0.2]),
-        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 429, [0.2]),
-        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, None, [0.2]),
+        (False, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400),
+        (True, {"policy": {"allow_fallback": False}}, 400),
+        (True, {"retry_max": 0}, 400),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 429),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, None),
     ],
     ids=[
         "other-contract", "default-zero", "fallback-default",
@@ -4662,7 +4662,6 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
     toolbox_contract: bool,
     controls: dict[str, object],
     upstream_error: int | None,
-    expected_temperatures: list[float],
 ) -> None:
     seen_temperatures: list[object] = []
 
@@ -4749,8 +4748,9 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
 
     assert response.status_code == 200
     result = response.json()["data"]
-    assert seen_temperatures == expected_temperatures
-    if upstream_error is not None and len(expected_temperatures) == 1:
+    assert seen_temperatures == [0.2]
+    assert result["provider_call_count"] == 1
+    if upstream_error is not None:
         assert result["status"] == "failed"
     else:
         assert result["status"] == "succeeded"

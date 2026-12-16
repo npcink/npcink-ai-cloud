@@ -329,7 +329,6 @@ class OpenAIProviderAdapter:
             if prompt_cache_affinity_enabled is None
             else bool(prompt_cache_affinity_enabled)
         )
-        self._prompt_cache_key_supported = self.prompt_cache_affinity_enabled
         self.model_metadata_overrides = normalize_model_metadata_overrides(
             model_metadata_overrides
         )
@@ -636,17 +635,7 @@ class OpenAIProviderAdapter:
 
         try:
             with self._build_client(request.timeout_ms, request.endpoint_variant) as client:
-                # A strict budget includes compatibility resends. The chat
-                # rewrites also do not apply to probes or multipart image edits.
-                response = (
-                    self._post_provider_request(client, endpoint_path, payload)
-                    if (
-                        request.single_provider_attempt
-                        or request.policy.get("capability_probe")
-                        or request.endpoint_variant == "image_edits"
-                    )
-                    else self._post_with_compatibility_retry(client, endpoint_path, payload)
-                )
+                response = self._post_provider_request(client, endpoint_path, payload)
                 response.raise_for_status()
         except httpx.TimeoutException as error:
             raise ProviderExecutionError(
@@ -697,10 +686,7 @@ class OpenAIProviderAdapter:
         latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
         result = self._build_http_result(request, response_json, latency_ms)
         if request.endpoint_variant in {"responses", "chat_completions", "ollama_chat"}:
-            result.cache_affinity_applied = bool(
-                payload.get("prompt_cache_key")
-                and self._prompt_cache_key_supported
-            )
+            result.cache_affinity_applied = bool(payload.get("prompt_cache_key"))
         if request.endpoint_variant == "responses" and result.output.get(
             "response_status"
         ) in {"incomplete", "failed", "cancelled"}:
@@ -718,54 +704,6 @@ class OpenAIProviderAdapter:
         if request.endpoint_variant == "chat_completions":
             self._validate_chat_completion_finish_reason(result)
         return result
-
-    def _post_with_compatibility_retry(
-        self,
-        client: httpx.Client,
-        endpoint_path: str,
-        payload: dict[str, Any],
-    ) -> httpx.Response:
-        response = self._post_provider_request(client, endpoint_path, payload)
-        for _compatibility_attempt in range(3):
-            if response.status_code != 400:
-                break
-            try:
-                body = response.json()
-            except ValueError:
-                break
-            # Cache and metadata errors may be top-level. Format errors must be
-            # inside error; temperature requires its specific error message.
-            detail = body.get("error") if isinstance(body, dict) else None
-            body_text = str(body).lower()
-            detail_text = str(detail).lower()
-            message = detail.get("message") if isinstance(detail, dict) else detail
-            message_text = str(message or "").lower()
-            payload = dict(payload)
-            if (
-                "prompt_cache_key" in payload and "prompt_cache_key" in body_text
-                and "unsupported" in body_text
-            ):
-                del payload["prompt_cache_key"]
-                self._prompt_cache_key_supported = False
-            elif "metadata" in payload and "metadata" in body_text and "unsupported" in body_text:
-                del payload["metadata"]
-            elif (
-                "response_format" in payload and "response_format" in detail_text
-                and any(
-                    word in detail_text for word in ("unavailable", "not available", "unsupported")
-                )
-            ):
-                # Drop only the transport hint; the Cloud output contract still applies.
-                del payload["response_format"]
-            elif (
-                payload.get("temperature") != 1 and "temperature" in message_text
-                and "only 1 is allowed" in message_text
-            ):
-                payload["temperature"] = 1
-            else:
-                break
-            response = self._post_provider_request(client, endpoint_path, payload)
-        return response
 
     def _post_provider_request(
         self,
@@ -974,7 +912,7 @@ class OpenAIProviderAdapter:
         payload: dict[str, Any],
         request: ProviderExecutionRequest,
     ) -> None:
-        if not self._prompt_cache_key_supported:
+        if not self.prompt_cache_affinity_enabled:
             return
         prompt_cache_key = build_prompt_cache_key(
             site_id=request.site_id,

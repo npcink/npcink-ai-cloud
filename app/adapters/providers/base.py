@@ -75,7 +75,6 @@ class ProviderExecutionRequest:
     price_cache_read: float | None = None
     price_cache_write: float | None = None
     retry_count: int = 0
-    single_provider_attempt: bool = False
     # Optional stable identity for multiple non-retry dispatches within one parent run.
     budget_attempt_id: str = ""
 

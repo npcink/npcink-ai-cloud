@@ -437,8 +437,8 @@ class RuntimeContractValidator:
         ability_contract = self._wordpress_ai_contract_provenance(request)
         if ability_contract:
             execution_contract["ability_contract"] = ability_contract
-        # The schema's default zero only controls runtime retries. Toolbox's
-        # explicit opt-out also forbids provider compatibility resends.
+        # Toolbox's explicit zero with fallback disabled preserves a single
+        # runtime attempt even if a later commercial policy offers more.
         if (
             request.ability_name == "npcink-toolbox/ai-content-support"
             and request.contract_version == "hosted_ai_content_support.v1"

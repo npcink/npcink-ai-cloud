@@ -1405,91 +1405,34 @@ def test_openai_adapter_prefers_responses_message_over_reasoning_output() -> Non
     assert "internal plan" not in json.dumps(result.output)
 
 
-@pytest.mark.parametrize(("single", "probe", "status", "body", "calls"), [
-    (True, False, 400, {"message": "unsupported metadata"}, 1),
-    (False, True, 400, {"message": "unsupported metadata"}, 1),
-    (False, False, 503, {"message": "unsupported metadata"}, 1),
-    (False, False, 400, {"message": "unsupported metadata"}, 2),
-    (False, False, 400, {"message": "metadata unavailable"}, 1),
-    (False, False, 400, {"message": "temperature: only 1 is allowed"}, 1),
-    (False, False, 400, {"error": {"message": "temperature: only 1 is allowed"}}, 2),
+@pytest.mark.parametrize(("status", "message", "error_code"), [
+    (400, "Unsupported parameter: metadata", "provider.invalid_request"),
+    (400, "Temperature: only 1 is allowed", "provider.invalid_request"),
+    (503, "Unsupported parameter: metadata", "provider.upstream_unavailable"),
 ])
-def test_compatibility_resend_requires_an_eligible_request_and_parameter_error(
-    single: bool, probe: bool, status: int, body: dict, calls: int,
+def test_responses_rejection_does_not_rewrite_or_resend_payload(
+    status: int, message: str, error_code: str,
 ) -> None:
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path.endswith("/responses")
         sent.append(json.loads(request.content))
-        return httpx.Response(status, json=body)
+        return httpx.Response(status, json={"error": {"message": message}})
 
     adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(handler))
     request = _build_request(
         execution_kind="text", endpoint_variant="responses", model_id="compatible",
         input_payload={"input": "title", "metadata": {"task": "title"}, "temperature": 0.2},
     )
-    request.single_provider_attempt = single
-    request.policy["capability_probe"] = probe
     with pytest.raises(ProviderExecutionError) as exc:
         adapter.execute(request)
-    assert len(sent) == calls
+    payload, = sent
+    assert payload["metadata"] == {"task": "title"}
+    assert payload["temperature"] == 0.2
+    assert exc.value.error_code == error_code
+    assert exc.value.retryable is (status == 503)
     assert exc.value.usage_context == {"upstream_http_status": status}
-
-
-def test_openai_adapter_retries_responses_without_unsupported_metadata() -> None:
-    seen_payloads: list[dict[str, object]] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/responses")
-        payload = json.loads(request.content.decode("utf-8"))
-        seen_payloads.append(payload)
-        if len(seen_payloads) == 1:
-            assert payload["metadata"] == {"source_surface": "wordpress_ai_connector"}
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "message": "Unsupported parameter: metadata",
-                        "param": "metadata",
-                        "type": "invalid_request_error",
-                    }
-                },
-            )
-        assert "metadata" not in payload
-        return httpx.Response(
-            200,
-            json={
-                "model": "gpt-5.5",
-                "output": [
-                    {
-                        "type": "message",
-                        "status": "completed",
-                        "content": [{"type": "output_text", "text": "routed title"}],
-                    }
-                ],
-                "usage": {"input_tokens": 12, "output_tokens": 3},
-            },
-        )
-
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
-    )
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="responses",
-            model_id="gpt-5.5",
-            input_payload={
-                "input": "Generate exactly one concise title.",
-                "metadata": {"source_surface": "wordpress_ai_connector"},
-            },
-        )
-    )
-
-    assert result.output["output_text"] == "routed title"
-    assert len(seen_payloads) == 2
 
 
 def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -> None:
@@ -1537,58 +1480,6 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
     )
 
     assert result.output["output_text"] == "normalized"
-
-
-def test_openai_adapter_retries_when_compatible_provider_requires_temperature_one() -> None:
-    seen_temperatures: list[object] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        seen_temperatures.append(payload.get("temperature"))
-        if len(seen_temperatures) == 1:
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "message": "invalid temperature: only 1 is allowed for this model",
-                        "type": "invalid_request_error",
-                    }
-                },
-            )
-        assert payload["temperature"] == 1
-        return httpx.Response(
-            200,
-            json={
-                "model": "kimi-k2.6",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "compatible"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 2},
-            },
-        )
-
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
-    )
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="kimi-k2.6",
-            input_payload={
-                "messages": [{"role": "user", "content": "hello"}],
-                "temperature": 0.2,
-            },
-        )
-    )
-
-    assert result.output["output_text"] == "compatible"
-    assert seen_temperatures == [0.2, 1]
 
 
 def test_openai_adapter_does_not_downgrade_responses_404_to_chat_completions() -> None:
@@ -1814,7 +1705,7 @@ def test_image_edit_route_requires_valid_operator_declaration(override: dict[str
 @pytest.mark.parametrize(("endpoint_variant", "probe"), [
     ("image_edits", True), ("image_generations", True), ("image_edits", False),
 ])
-def test_paid_image_probe_or_edit_does_not_make_compatibility_retry(
+def test_paid_image_probe_or_edit_sends_rejected_request_once(
     endpoint_variant: str, probe: bool,
 ) -> None:
     attempts = []
@@ -2691,108 +2582,63 @@ def test_openai_adapter_applies_cache_affinity_and_normalizes_cached_usage() -> 
     }
 
 
-def test_openai_adapter_disables_unsupported_prompt_cache_key_after_one_retry() -> None:
-    prompt_cache_presence: list[bool] = []
+def test_prompt_cache_key_rejection_does_not_change_later_executions() -> None:
+    cache_keys: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        prompt_cache_presence.append("prompt_cache_key" in payload)
-        if "prompt_cache_key" in payload:
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "param": "prompt_cache_key",
-                        "message": "unsupported parameter prompt_cache_key",
-                    }
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "model": "compatible-model",
-                "output": [],
-                "usage": {"input_tokens": 10, "output_tokens": 2},
-            },
-        )
+        payload = json.loads(request.content)
+        cache_keys.append(payload.get("prompt_cache_key", ""))
+        if len(cache_keys) == 1:
+            return httpx.Response(400, json={"error": {
+                "type": "invalid_request_error", "param": "prompt_cache_key",
+                "message": "unsupported parameter prompt_cache_key",
+            }})
+        return httpx.Response(200, json={
+            "model": "compatible-model", "output": [],
+            "usage": {"input_tokens": 10, "output_tokens": 2},
+        })
 
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
-    )
+    adapter = OpenAIProviderAdapter(api_key="test-api-key", transport=httpx.MockTransport(handler))
+    stable_prefix = "Use this stable instruction and return only the final value.\n\nScene input:\n"
     request = _build_request(
-        execution_kind="text",
-        endpoint_variant="responses",
-        model_id="compatible-model",
-        input_payload={
-            "input": (
-                "Use this stable instruction and return only the final value."
-                "\n\nScene input:\nfirst"
-            )
-        },
+        execution_kind="text", endpoint_variant="responses", model_id="compatible-model",
+        input_payload={"input": stable_prefix + "first"},
     )
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(request)
+    assert error.value.error_code == "provider.invalid_request"
+    first_key, = cache_keys
+    assert first_key
 
-    first_result = adapter.execute(request)
-    request.input_payload["input"] = (
-        "Use this stable instruction and return only the final value."
-        "\n\nScene input:\nsecond"
-    )
-    second_result = adapter.execute(request)
-
-    assert prompt_cache_presence == [True, False, False]
-    assert first_result.cache_affinity_applied is False
-    assert second_result.cache_affinity_applied is False
+    request.input_payload["input"] = stable_prefix + "second"
+    result = adapter.execute(request)
+    assert cache_keys == [first_key, first_key]
+    assert result.cache_affinity_applied is True
 
 
-def test_openai_adapter_retries_when_response_format_is_unavailable() -> None:
-    seen_response_format: list[bool] = []
+def test_response_format_rejection_does_not_drop_the_hint_and_resend() -> None:
+    sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        seen_response_format.append("response_format" in payload)
-        if "response_format" in payload:
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": "This response_format type is unavailable now",
-                    }
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "model": "compatible-model",
-                "choices": [
-                    {
-                        "message": {"role": "assistant", "content": '{"title":"ok"}'},
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
-            },
-        )
+        assert request.url.path.endswith("/chat/completions")
+        sent.append(json.loads(request.content))
+        return httpx.Response(400, json={"error": {
+            "type": "invalid_request_error",
+            "message": "This response_format type is unavailable now",
+        }})
 
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
-    )
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="compatible-model",
+    adapter = OpenAIProviderAdapter(api_key="test-api-key", transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="chat_completions", model_id="compatible-model",
             input_payload={
                 "messages": [{"role": "user", "content": "return JSON"}],
                 "params": {"response_format": {"type": "json_object"}},
             },
-        )
-    )
-
-    assert seen_response_format == [True, False]
-    assert result.output["output_text"] == '{"title":"ok"}'
+        ))
+    payload, = sent
+    assert payload["response_format"] == {"type": "json_object"}
+    assert error.value.error_code == "provider.invalid_request"
 
 
 def test_openai_adapter_maps_context_overflow_separately_from_invalid_request() -> None:

@@ -1268,7 +1268,7 @@ def test_connector_model_slots_bound_dispatch_and_usage(
     real_execute = provider.execute
 
     def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        assert request.single_provider_attempt is True
+        assert request.retry_count == 0
         if request.instance_id == primary_id and error_code:
             provider.requests.append(request)
             if error_code == "bad_json":
@@ -4706,7 +4706,7 @@ def test_single_text_primary_survives_refresh_and_fails_without_fallback(
     payload["policy"]["allow_fallback"] = True
     result = _execute(client, payload, idempotency_key="single-primary-503").json()["data"]
     request, = provider.requests
-    assert request.instance_id == primary and request.single_provider_attempt is True
+    assert request.instance_id == primary and request.retry_count == 0
     with get_session(database_url) as session:
         run = session.get(RunRecord, result["run_id"])
         assert run is not None and run.status == "failed" and not run.fallback_used

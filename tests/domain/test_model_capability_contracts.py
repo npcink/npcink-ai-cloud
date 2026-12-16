@@ -156,7 +156,7 @@ def test_text_model_probe_requires_structured_output_and_two_distinct_images(
     assert result.state == ("verified" if expected_error is None else "verification_failed")
     assert len(provider.requests) == expected_calls
     assert len({request.run_id for request in provider.requests}) == expected_calls
-    assert all(request.single_provider_attempt for request in provider.requests)
+    assert all(request.retry_count == 0 for request in provider.requests)
     assert {request.instance_id for request in provider.requests} == {"multimodal-instance"}
     plain, structured = provider.requests[:2]
     assert "response_format" not in plain.input_payload

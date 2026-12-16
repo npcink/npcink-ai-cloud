@@ -283,7 +283,6 @@ def probe_text_model(
             input_payload=payload,
             policy={"capability_probe": True},
             timeout_ms=remaining_ms,
-            single_provider_attempt=True,
         )
         # The budget service keys reservations by run ID. Each actual dispatch
         # needs its own reservation, even though the admin sees one probe.
