@@ -67,6 +67,8 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 4. 三家图库保留；Toolbox 显式选一家，默认 Pexels，选项在本地记忆。不自动搜索、不并发补全。切换须同步实际调用方，外仓写入和环境启用另行授权。
 5. 仅对保留路径接人民币报价、预算和结算；未知不当免费。暂不建 OCR、Agent、路由平台或新工作流。再作清理与综合验收。
 
+**P0 真实合成验证停在出站前（2026-12-16）：** GitHub `codex/runtime-simplify-20261215` 已核对为 `0be15d9e`，未部署。M4 只读参照 `e460e4bc`：`text.ai` 唯一可用候选 `deepseek/deepseek-flash`，官方直连 `/v1/responses`，连接未指定推理强度；不继承其旧 USD 价或宽松预算。本机专用树及当前进程未确认可用的独立授权凭据，不导出共享密钥。真实请求 0/8、费用 ¥0/¥2，无真实 `run_id`；单工具、多工具、连续追查到终稿均未实发。恢复前须确认本机凭据路径，在隔离库按[官方峰值](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)（每百万 token 未命中输入／命中输入／输出 ¥2／0.04／8）走正式报价及日月预算，并在出站前按最坏费用与物理次数双限，失败也计次，不重试或换路。
+
 **本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
 
 **后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。这是调整前的离线证据，不代表替换已实施；仍未实测质量、时延或成本，人民币费率与收费单位仍待核。
