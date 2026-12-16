@@ -1,6 +1,7 @@
-"""Runtime catalog prices and the fixed CNY text quote, never reference prices."""
+"""Runtime catalog prices and operator CNY quotes, never reference prices."""
 
 import math
+import re
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Literal, TypedDict
@@ -10,6 +11,9 @@ from app.core.models import CatalogModel
 from app.domain.commercial.currency import CNY_AMOUNT_QUANTUM, cny_amount
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 
+IMAGE_PRICE_CNY = "image_price_cny"
+CNY_IMAGE_PRICE_UNIT = "per_image_cny"
+IMAGE_PRICE_SOURCE = "operator_image_price_cny"
 TEXT_PRICE_CNY = "text_price_cny"
 NATIVE_TEXT_COST = "native_text_cost"
 NATIVE_BUDGET_DAY_CLAIM_ID = "budget_day_claim_id"
@@ -22,6 +26,52 @@ _CNY_RATE_QUANTUM = CNY_AMOUNT_QUANTUM * 1_000_000
 class CnyTextCostEstimate:
     amount_cny: float | None
     mode: str
+
+
+def has_native_price(container: object) -> bool:
+    return isinstance(container, dict) and (TEXT_PRICE_CNY in container or IMAGE_PRICE_CNY in container)
+
+
+def read_image_price_cny(container: object) -> dict[str, object] | None:
+    if not isinstance(container, dict) or IMAGE_PRICE_CNY not in container:
+        return None
+    quote = container[IMAGE_PRICE_CNY]
+    return dict(quote) if isinstance(quote, dict) else {}
+
+
+def cny_image_rate(quote: dict[str, object]) -> float:
+    value = quote.get("price_per_image")
+    if (
+        quote.get("unit") != CNY_IMAGE_PRICE_UNIT or quote.get("source") != IMAGE_PRICE_SOURCE
+        or not isinstance(quote.get("revision"), str) or not str(quote["revision"]).strip()
+        or isinstance(value, bool) or not isinstance(value, int | float)
+        or quote.keys() - {"unit", "source", "revision", "route_fingerprint", "price_per_image"}
+    ):
+        raise ValueError("explicit CNY price per image required")
+    return float(cny_amount(value))
+
+
+def project_image_price_cny(
+    model: CatalogModel | None, *, endpoint_variant: str = "image_generations",
+) -> dict[str, object] | None:
+    """Catalog display only. Dispatch must compare the proof to the current route."""
+    if model is None or model.feature != "image_generation" or endpoint_variant != "image_generations":
+        return None
+    quote = read_image_price_cny(model.raw_json)
+    view: dict[str, object] = {
+        "unit": CNY_IMAGE_PRICE_UNIT, "status": "missing", "price_per_image": None, "is_free": None,
+    }
+    if quote is not None:
+        try:
+            rate = cny_image_rate(quote)
+            binding = quote.get("route_fingerprint")
+            if quote["revision"] != model.revision or not isinstance(binding, str) or not re.fullmatch("[0-9a-f]{64}", binding):
+                raise ValueError("invalid image price binding")
+        except (InvalidOperation, OverflowError, ValueError):
+            view["status"] = "invalid"
+        else:
+            view.update(status="ready", price_per_image=rate, is_free=rate == 0)
+    return view
 
 
 def read_text_price_cny(container: object) -> dict[str, object] | None:

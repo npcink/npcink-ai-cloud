@@ -45,7 +45,7 @@ from app.core.models import (
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
+from app.domain.catalog.pricing import IMAGE_PRICE_CNY, TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.image_generation.materialization import (
     ImageGenerationArtifactMaterializationError,
@@ -2253,7 +2253,7 @@ def _preserve_connection_cost_fields(
         for model, quote in native_quote_overrides(incoming).items():
             if (
                 model not in saved_quotes[key]
-                or quote[TEXT_PRICE_CNY] != saved_quotes[key][model][TEXT_PRICE_CNY]
+                or any(quote.get(field) != saved_quotes[key][model].get(field) for field in (TEXT_PRICE_CNY, IMAGE_PRICE_CNY))
             ):
                 raise _unsupported_price_unit()
         if quoted_models:

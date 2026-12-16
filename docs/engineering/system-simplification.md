@@ -86,6 +86,8 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 - **托管文本归属。** 通用执行器不再反向依赖 WordPress 连接器；接纳、队列及派发共用 `hosted_model_defaults.requires_native_text_pricing`。对照原规则 78 组一致，含原依赖门禁、签名路由、报价与私有 PostgreSQL 在内 319 项通过。未引入独立图片零价派发或账本。
 - **B2 Cloud 已实现单选，未切 M4。** `ImageSourceService` 按选定图库只请求一次；`auto`／`cloud` 默认 Pexels，已固定来源时拒绝冲突。无凭据、空结果、失败或预算拒绝均不改选。`fast_first`／`complete` 不再控制并发或补全。托管图库重载不沿用停用密钥；未托管密钥不清除。保留三家鉴权、过滤、来源署名与原预算，未新增人民币费率。图库与连接回归 117 项、相关契约 6 项、PC 12 项通过。Toolbox 基于 `1f82e112` 的独立补丁已验收，合成站 PC 通过，未提交、未部署。
 - **A1 后续独立验收通过（2026-12-16）：** 固定 `0be15d9e`，隔离合成站单题经签名 Addon，`list_posts` → `get_post` → 正确终稿，3/3 POST 完成。应用出口预占 ¥0.45，不是绝对扣费上限或实扣；Cloud 按合成目录计量 ¥0.026298，日月不相加。验收许可已关闭。脱敏回执：`smart-ask-testing/a1-wp-0be15d9e-once/README.md`。
+- **B2 跨仓补证。** 主控离线发现 Addon 旧 `allow_fallback=true`；独立补丁后有效、停用、严格预算拒绝分别 1/0/0 次 Mock，三例两项回退参数均为 false，未部署。
+- **B3 图片报价（开发分支）。** 沿用目录模型、内部授权与幂等、修订锁和当前能力证明，仅 `image_generation` 的 `image_generations` 实例可按张登记 `image_price_cny`（`per_image_cny` / `price_per_image`）。目录展示值不等于派发许可；下一步须在原预算和执行链复核实例与路由，不接编辑、视觉或向量，不动 M4。离线 210 + 314 项通过，含 SQLite／私有 PostgreSQL 并发、同名换址与正式探测入口 Mock 后写价；旧证明可能失效，不自动探测。
 - **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。
 - **A2 静态核对：** `m4:preview:sync` 按当前工作树打包，含未忽略的未跟踪文件，不接受指定提交。获准后用独立、干净的 detached 工作树核完整 SHA 与包清单，不能从开发分支 HEAD 同步；依赖或编排不符即停。脚本可在 API 排空前迁移，超时仍能继续，`recover` 只启动容器，不能代替停写或恢复备份。
 - **A2 早期预检（历史停止记录）。** 固定干净 `0be15d9e` 打包预演与 M4 镜像、编排、配置指纹匹配；SSH 指纹匹配，检查时无操作锁，`e460e4bc`／0094 健康，运行表仅终态、`claimed` 为 0（不是停写证明）。唯一 Flash Responses 证明有效。已批准 DeepSeek 输入／命中／输出 ¥2／0.04／8 每百万 token，日／月 ¥1／5；SiliconFlow 日／月 ¥3／15，接受旧图片生成暂不可用。旧 USD 0.5／2.5 是 Cloud 预算，非厂商币种。均未写入，未停服、迁移、同步或实发。当时 A3 仅做模拟预检，后续交付见本节首项。

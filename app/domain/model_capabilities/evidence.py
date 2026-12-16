@@ -90,8 +90,18 @@ def capability_route_fingerprint(
 
 
 def text_dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute) -> str | None:
+    return _dispatch_fingerprint(instance, route, "text")
+
+
+def image_dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute) -> str | None:
+    if instance.endpoint_variant != "image_generations":
+        return None
+    return _dispatch_fingerprint(instance, route, "image_generation")
+
+
+def _dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute, capability: str) -> str | None:
     fingerprint = capability_route_fingerprint(
-        capability="text", instance=instance, route_identities={instance.provider_id: route},
+        capability=capability, instance=instance, route_identities={instance.provider_id: route},
     )
     if fingerprint is None:
         return None

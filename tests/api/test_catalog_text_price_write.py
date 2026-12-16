@@ -26,6 +26,7 @@ from app.domain.catalog.pricing import (
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.model_capabilities.evidence import (
     capability_route_fingerprint,
+    image_dispatch_fingerprint,
     text_dispatch_fingerprint,
 )
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
@@ -83,8 +84,9 @@ def _put(client, payload, key="price", path=PRICE):
 
 
 def _write_direct(service, payload):
-    prices = {"unit", *TEXT_PRICE_FIELDS}
-    return service.write_text_price_cny(
+    prices = {"unit", "price_per_image", *TEXT_PRICE_FIELDS}
+    return service.write_model_price_cny(
+        capability="image_generation" if "price_per_image" in payload else "text",
         connection_id="fixture_beta",
         price={key: value for key, value in payload.items() if key in prices},
         **{key: value for key, value in payload.items() if key not in prices},
@@ -249,7 +251,8 @@ def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_change
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
 @pytest.mark.parametrize("contender", ["price", "refresh"])
-def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Path, request, backend, contender):
+@pytest.mark.parametrize("kind", ["text", "image"])
+def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Path, request, backend, contender, kind):
     if backend == "postgres":
         url = request.getfixturevalue("disposable_pg")
     else:
@@ -258,7 +261,8 @@ def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Pa
     service = CatalogService(url, providers={"beta": _Provider("beta")})
     _connection(url)
     service.refresh_catalog()
-    payload = _prepare_quote(url)
+    payload = _prepare_quote(url) if kind == "text" else _image_payload(url)
+    field = "price_input" if kind == "text" else "price_per_image"
     at_update, starting_second, second_read, release = (Event() for _ in range(4))
     engine = get_engine(url)
 
@@ -276,7 +280,7 @@ def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Pa
         starting_second.set()
         with pytest.raises(CatalogPublishConflict) as rejected:
             if contender == "price":
-                _write_direct(service, {**payload, "price_input": 99})
+                _write_direct(service, {**payload, field: 99})
             else:
                 service.refresh_catalog()
         return rejected.value.error_code
@@ -293,11 +297,127 @@ def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Pa
                 release.set()
             price = first.result(timeout=5)
             assert parallel.result(timeout=5) == (
-                "catalog.text_price_stale" if contender == "price" else "catalog.cost_evidence_protected"
+                f"catalog.{kind}_price_stale" if contender == "price" else "catalog.cost_evidence_protected"
             )
     finally:
         event.remove(engine, "before_cursor_execute", on_statement)
     with get_session(url) as session:
         model = session.get_one(CatalogModel, "beta/flash")
-        assert model.revision == price["revision"] and model.raw_json[TEXT_PRICE_CNY]["price_input"] == 2
+        assert model.revision == price["revision"]
+        assert model.raw_json[f"{kind}_price_cny"][field] == (2 if kind == "text" else 0)
         assert len(session.scalars(select(CatalogRevision)).all()) == 2
+
+
+IMAGE_PRICE = PRICE.replace("/text-price", "/image-price")
+
+
+def _image_payload(url):
+    with get_session(url) as session:
+        connection = session.get_one(ProviderConnection, "fixture_beta")
+        model = session.get_one(CatalogModel, "beta/flash")
+        instance = session.get_one(CatalogInstance, "beta_text")
+        model.feature = "image_generation"
+        instance.endpoint_variant = "image_generations"
+        instance.capability_tags = ["image_generation"]
+        fingerprint = capability_route_fingerprint(
+            capability="image_generation", instance=instance,
+            route_identities={"beta": provider_connection_route(connection)},
+        )
+        assert fingerprint
+        CatalogRepository(session).upsert_capability_evidence(
+            instance_id=instance.instance_id, capability="image_generation", state="verified",
+            route_fingerprint=fingerprint, source="synthetic", revision="test", checked_at=datetime.now(UTC),
+        )
+        session.commit()
+        return {
+            "model_id": model.model_id, "instance_id": instance.instance_id,
+            "endpoint_variant": instance.endpoint_variant, "expected_model_revision": model.revision,
+            "expected_connection_updated_at": connection.updated_at.isoformat(),
+            "unit": "per_image_cny", "price_per_image": 0,
+        }
+
+
+def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(quote_setup):
+    url, client, _, text = quote_setup
+    payload = _image_payload(url)
+    service = CatalogService(url, providers={})
+    missing = service.get_model("beta/flash")["image_price_cny"]
+    assert missing["status"] == "missing" and missing["is_free"] is None
+    assert client.put(IMAGE_PRICE, json=payload).status_code == 401
+    assert client.put(IMAGE_PRICE, json=payload, headers=build_internal_headers()).status_code == 401
+    assert _put(client, text, "wrong-kind").status_code == 409
+    response = _put(client, payload, path=IMAGE_PRICE)
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert result["image_price_cny"] == {
+        "unit": "per_image_cny", "status": "ready", "is_free": True, "price_per_image": 0,
+    }
+    with get_session(url) as session:
+        quote = session.get_one(CatalogModel, "beta/flash").raw_json["image_price_cny"]
+        route = provider_connection_route(session.get_one(ProviderConnection, "fixture_beta"))
+        instance = session.get_one(CatalogInstance, "beta_text")
+        assert quote["route_fingerprint"] == image_dispatch_fingerprint(instance, route)
+        assert quote["revision"] == result["revision"] and quote["source"] == "operator_image_price_cny"
+        instance.instance_id = "another-instance"
+        assert quote["route_fingerprint"] != image_dispatch_fingerprint(instance, route)
+        session.rollback()
+    assert _put(client, payload, path=IMAGE_PRICE).status_code == 409
+    assert _put(client, payload, "stale", IMAGE_PRICE).status_code == 409
+    for surface in ("refresh", "test"):
+        assert _publish(client, surface, idempotency="repeat-"+surface).status_code == 409
+    assert service.get_model("beta/flash")["image_price_cny"] == result["image_price_cny"]
+    assert service.list_models(feature="image_generation")["items"][0]["image_price_cny"] == result["image_price_cny"]
+    updated = _put(client, {**payload, "expected_model_revision": result["revision"], "price_per_image": 0.000000001},
+                   "positive", IMAGE_PRICE).json()["data"]["image_price_cny"]
+    assert updated["price_per_image"] == 1e-9 and updated["is_free"] is False
+
+
+@pytest.mark.parametrize("bad", [
+    {"price_per_image": value} for value in (True, None, -1, "0", 1e-10)
+] + [{"unit": "per_image_usd"}, {"unit": CNY_TEXT_PRICE_UNIT}, {"source": "client"},
+     {"route_fingerprint": "client"}, {"price_input": 0}])
+def test_invalid_image_tariff_does_not_mutate_catalog(quote_setup, bad):
+    url, client, _, _ = quote_setup
+    payload = _image_payload(url)
+    before = _state(url)
+    assert _put(client, {**payload, **bad}, path=IMAGE_PRICE).status_code == 422
+    assert _state(url) == before
+
+
+@pytest.mark.parametrize("case", ["model_id", "instance_id", "endpoint_variant", "expired", "changed-host", "duplicate"])
+def test_image_tariff_rejects_unverified_route(quote_setup, case):
+    url, client, _, _ = quote_setup
+    payload = _image_payload(url)
+    with get_session(url) as session:
+        connection = session.get_one(ProviderConnection, "fixture_beta")
+        if case == "expired":
+            session.scalars(select(CatalogCapabilityEvidence).where(
+                CatalogCapabilityEvidence.instance_id == "beta_text",
+                CatalogCapabilityEvidence.capability == "image_generation",
+                CatalogCapabilityEvidence.source == "synthetic",
+            )).one().checked_at = datetime.now(UTC) - timedelta(days=365)
+        elif case == "changed-host":
+            connection.base_url = "https://changed.invalid/v1"
+        elif case == "duplicate":
+            session.add(CatalogInstance(instance_id="other", provider_id="beta", model_id="beta/flash",
+                                        endpoint_variant="image_generations", region="global"))
+        else:
+            payload[case] = "image_edits"
+        session.commit()
+        payload["expected_connection_updated_at"] = connection.updated_at.isoformat()
+    before = _state(url)
+    assert _put(client, payload, path=IMAGE_PRICE).status_code == 409
+    assert _state(url) == before
+
+
+@pytest.mark.parametrize("surface", ["refresh", "test"])
+def test_upstream_image_quote_is_never_operator_evidence(catalog_setup, surface):
+    url, client, adapters = catalog_setup
+    _connection(url)
+    adapters["beta"].snapshot.models[0].raw_json = {"image_price_cny": {
+        "unit": "per_image_cny", "price_per_image": 0, "source": "operator_image_price_cny",
+        "revision": "fake", "route_fingerprint": "a" * 64,
+    }}
+    before = _state(url)
+    assert _publish(client, surface).status_code == 409
+    assert _state(url) == before

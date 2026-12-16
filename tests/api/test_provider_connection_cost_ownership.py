@@ -146,6 +146,8 @@ def test_same_identity_old_form_keeps_old_limits_and_raw_quote(isolated, quote):
     "change,code",
     [
         ({"provider_id": "another"}, "cost_identity_conflict"),
+        ({"metadata": {"model_metadata_overrides": {"fixture-text": {"image_price_cny": {"price_per_image": 0}}}}},
+         "price_unit_not_supported"),
         ({"config": {**PAYLOAD["config"], "group_id": "other"}}, "cost_identity_conflict"),
         ({"config": {**PAYLOAD["config"], "organization": "other"}}, "cost_identity_conflict"),
         (

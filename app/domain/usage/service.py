@@ -18,8 +18,10 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import (
     CNY_TEXT_PRICE_UNIT,
+    IMAGE_PRICE_CNY,
     TEXT_PRICE_CNY,
     TEXT_PRICE_FIELDS,
+    project_image_price_cny,
     project_text_price_cny,
 )
 from app.domain.commercial.provider_cost import provider_cost_cny
@@ -1885,6 +1887,7 @@ class UsageService:
             "health_status": instance.health_status,
             "capability_tags": capability_tags,
             TEXT_PRICE_CNY: project_text_price_cny(model) if include_text_pricing else None,
+            IMAGE_PRICE_CNY: project_image_price_cny(model, endpoint_variant=instance.endpoint_variant),
             "revision": "" if model is None else str(model.revision or ""),
             "updated_at": self._format_datetime_or_empty(instance.updated_at),
         }

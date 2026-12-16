@@ -88,16 +88,9 @@ from app.core.security import (
 )
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.commercial.service import CommercialService
-from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
 from app.domain.model_capabilities.evidence import (
     capability_route_fingerprint,
     text_dispatch_fingerprint,
-)
-from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
-    embedding_probe_fingerprint,
-    image_generation_probe_fingerprint,
-    vision_probe_fingerprint,
 )
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 
@@ -388,43 +381,15 @@ def seed_provider_model_allowlist(
 def seed_verified_capability_evidence_for_catalog(database_url: str) -> None:
     """Seed current route evidence for tests exercising runtime execution."""
     seed_verified_text_model_evidence(database_url)
-    fingerprint_builders = {
-        "vision": vision_probe_fingerprint,
-        "embedding": embedding_probe_fingerprint,
-        "image_generation": image_generation_probe_fingerprint,
-        "audio_generation": audio_generation_probe_fingerprint,
-    }
     checked_at = datetime.now(UTC)
     with get_session(database_url) as session:
-        connection_ids_by_provider: dict[str, str] = {}
-        for connection in session.query(ProviderConnection).filter(
-            ProviderConnection.enabled.is_(True)
-        ):
-            config = connection.config_json if isinstance(connection.config_json, dict) else {}
-            provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
-            if provider_id:
-                identity = (
-                    build_provider_connection_route_identity(
-                        connection_id=connection.connection_id,
-                        base_url=str(connection.base_url or ""),
-                        config=config,
-                    )
-                    if connection.connection_id != provider_id
-                    else provider_id
-                )
-                connection_ids_by_provider.setdefault(
-                    provider_id,
-                    identity,
-                )
+        routes = provider_route_identities(CatalogRepository(session).list_enabled_provider_connections())
         for instance in session.query(CatalogInstance).all():
-            for capability, build_fingerprint in fingerprint_builders.items():
-                route_fingerprint = build_fingerprint(
-                    provider_connection_id=connection_ids_by_provider.get(
-                        instance.provider_id, instance.provider_id
-                    ),
-                    model_id=instance.model_id,
-                    endpoint_variant=instance.endpoint_variant,
+            for capability in ("vision", "embedding", "image_generation", "audio_generation"):
+                route_fingerprint = capability_route_fingerprint(
+                    capability=capability, instance=instance, route_identities=routes,
                 )
+                assert route_fingerprint is not None
                 evidence = session.scalar(
                     select(CatalogCapabilityEvidence).where(
                         CatalogCapabilityEvidence.instance_id == instance.instance_id,

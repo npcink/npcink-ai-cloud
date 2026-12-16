@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from app.domain.catalog.pricing import TEXT_PRICE_CNY
+from app.domain.catalog.pricing import has_native_price
 from app.domain.runtime.provider_budget_policy import CONNECTION_SPEND_BUDGET
 
 
@@ -13,7 +13,7 @@ def native_quote_overrides(container: object) -> dict[str, dict[str, Any]]:
     return {
         model_id: override
         for model_id, override in overrides.items()
-        if isinstance(override, dict) and TEXT_PRICE_CNY in override
+        if has_native_price(override)
     }
 
 

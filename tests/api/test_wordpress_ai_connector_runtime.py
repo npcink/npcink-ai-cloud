@@ -513,7 +513,7 @@ def _build_client(
                     capability="image_generation",
                     state="verified",
                     route_fingerprint=image_generation_probe_fingerprint(
-                        provider_connection_id="openai",
+                        provider_connection_id=provider.connection_route.image_identity,
                         model_id="grok-imagine-wp-ai-test",
                         endpoint_variant="image_generations",
                     ),
@@ -1278,7 +1278,7 @@ def test_connector_model_slots_bound_dispatch_and_usage(
             session.add(CatalogCapabilityEvidence(
                 instance_id=backup_id, capability=kind, state="verified", source="test_probe",
                 route_fingerprint=image_generation_probe_fingerprint(
-                    provider_connection_id=primary.provider_id, model_id=primary.model_id,
+                    provider_connection_id=provider.connection_route.image_identity, model_id=primary.model_id,
                     endpoint_variant=primary.endpoint_variant,
                 ), revision="backup-fixture", checked_at=datetime.now(UTC),
             ))
@@ -3891,8 +3891,8 @@ def test_image_profile_projection_and_save_require_compatible_endpoint(
         ))
         assert evidence is not None
         evidence.route_fingerprint = image_generation_probe_fingerprint(
-            provider_connection_id="openai", model_id=instance.model_id,
-            endpoint_variant=endpoint_variant,
+            provider_connection_id=provider.connection_route.identity_for(instance, "image_generation"),
+            model_id=instance.model_id, endpoint_variant=endpoint_variant,
         )
         binding = session.get(RoutingBinding, profile_id)
         assert binding is not None
@@ -5446,3 +5446,43 @@ def test_commercial_override_cannot_reopen_connector_slot_retries(
             assert policy["execution_contract"]["retry_max"] == 1
             assert policy["retry_max"] == policy["max_retries"] == 0
             assert policy["timeout_ms"] == 12_001 and policy["timeout_seconds"] == 13
+
+
+def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: Path) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    instance_id = "openai-wp-ai-image-test"
+    path = "/internal/service/admin/provider-connections/openai/image-price"
+    with get_session(database_url) as session:
+        instance = session.get_one(CatalogInstance, instance_id)
+        model = session.get_one(CatalogModel, instance.model_id)
+        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance_id,
+            CatalogCapabilityEvidence.capability == "image_generation",
+        )).one()
+        evidence.route_fingerprint = image_generation_probe_fingerprint(
+            provider_connection_id="openai", model_id=model.model_id, endpoint_variant=instance.endpoint_variant,
+        )
+        payload = {
+            "model_id": model.model_id, "instance_id": instance_id, "endpoint_variant": instance.endpoint_variant,
+            "expected_model_revision": model.revision, "unit": "per_image_cny", "price_per_image": 0,
+            "expected_connection_updated_at": session.get_one(ProviderConnection, "openai").updated_at.isoformat(),
+        }
+        session.commit()
+    assert client.put(path, json=payload, headers=build_internal_headers(idempotency_key="old")).status_code == 409
+    assert not provider.requests
+    probe = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=build_internal_headers(idempotency_key="probe-for-price"),
+        json={"capability": "image_generation", "instance_id": instance_id},
+    )
+    assert probe.status_code == 200 and len(provider.requests) == 1
+    saved = client.put(path, json=payload, headers=build_internal_headers(idempotency_key="verified"))
+    assert saved.status_code == 200, saved.text
+    with get_session(database_url) as session:
+        row = session.get_one(ProviderConnection, "openai")
+        row.base_url = "https://different.invalid/v1"
+        session.commit()
+        payload["expected_connection_updated_at"] = row.updated_at.isoformat()
+    payload["expected_model_revision"] = saved.json()["data"]["revision"]
+    stale = client.put(path, json=payload, headers=build_internal_headers(idempotency_key="host-drift"))
+    assert stale.status_code == 409 and len(provider.requests) == 1

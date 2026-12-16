@@ -20,11 +20,15 @@ from app.core.db import get_session
 from app.core.models import ProviderCallRecord, ProviderConnection
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
 from app.domain.catalog.pricing import (
+    IMAGE_PRICE_CNY,
+    IMAGE_PRICE_SOURCE,
     TEXT_PRICE_CNY,
     TEXT_PRICE_FIELDS,
+    cny_image_rate,
     cny_text_rates,
+    has_native_price,
+    project_image_price_cny,
     project_text_price_cny,
-    read_text_price_cny,
 )
 from app.domain.health.scoring import assess_instance_health
 from app.domain.hosted_model_defaults import (
@@ -44,6 +48,7 @@ from app.domain.model_capabilities.contracts import model_supports_execution_kin
 from app.domain.model_capabilities.evidence import (
     capability_evidence_is_current,
     capability_route_fingerprint,
+    image_dispatch_fingerprint,
     text_dispatch_fingerprint,
 )
 from app.domain.provider_connections.cost_evidence import native_quote_overrides
@@ -273,9 +278,10 @@ class CatalogService:
             [(provider_id, snapshot)], source=source, notes=notes, single_provider_id=provider_id,
         )
 
-    def write_text_price_cny(
+    def write_model_price_cny(
         self,
         *,
+        capability: str,
         connection_id: str,
         model_id: str,
         instance_id: str,
@@ -284,49 +290,60 @@ class CatalogService:
         expected_model_revision: str,
         price: dict[str, object],
     ) -> dict[str, Any]:
-        """Publish an operator-verified text tariff without fetching or dispatching."""
+        """One locked publication path for operator-verified catalog prices."""
         revision = self._build_catalog_revision()
-        source = "operator_text_price_cny"
-        if price.keys() - {"unit", *TEXT_PRICE_FIELDS}:
-            raise ValueError("only CNY text rates may be supplied")
+        image = capability == "image_generation"
+        if capability not in {"text", "image_generation"}:
+            raise ValueError("unsupported pricing capability")
+        marker = IMAGE_PRICE_CNY if image else TEXT_PRICE_CNY
+        source = IMAGE_PRICE_SOURCE if image else "operator_text_price_cny"
+        kind = "image" if image else "text"
+        fields = {"price_per_image"} if image else set(TEXT_PRICE_FIELDS)
+        if price.keys() - {"unit", *fields}:
+            raise ValueError(f"only CNY {kind} rates may be supplied")
         quote = {**price, "source": source, "revision": revision}
         try:
-            rates = cny_text_rates(quote)
-            if rates["price_input"] is None or rates["price_output"] is None:
-                raise ValueError("incomplete text rates")
+            if image:
+                rates: dict[str, float | None] = {"price_per_image": cny_image_rate(quote)}
+            else:
+                rates = cny_text_rates(quote)
+                if rates["price_input"] is None or rates["price_output"] is None:
+                    raise ValueError("incomplete text rates")
         except (InvalidOperation, OverflowError, ValueError) as error:
-            raise ValueError("explicit CNY input and output rates are required") from error
+            message = "explicit CNY price per image required" if image else "explicit CNY input and output rates are required"
+            raise ValueError(message) from error
 
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
             repository.begin_publication()
             connection = session.get(ProviderConnection, connection_id, with_for_update=True)
             if connection is None or connection.updated_at.isoformat() != expected_connection_updated_at:
-                raise CatalogPublishConflict("catalog.text_price_stale", "reload the connection and catalog model")
+                raise CatalogPublishConflict(f"catalog.{kind}_price_stale", "reload the connection and catalog model")
             config = connection.config_json if isinstance(connection.config_json, dict) else {}
             provider_id = connection_runtime_provider_id(connection_id, config)
             repository.lock_provider_model_identity(provider_id)
             sources = execution_connections_by_provider(repository.list_enabled_provider_connections())
             model = repository.get_model(model_id, for_update=True)
             if model is not None and model.revision != expected_model_revision:
-                raise CatalogPublishConflict("catalog.text_price_stale", "reload the connection and catalog model")
+                raise CatalogPublishConflict(f"catalog.{kind}_price_stale", "reload the connection and catalog model")
 
             def unverified() -> CatalogPublishConflict:
                 return CatalogPublishConflict(
-                    "catalog.text_price_route_unverified", "quote requires a unique verified text route",
+                    f"catalog.{kind}_price_route_unverified", f"quote requires a unique verified {kind} route",
                 )
 
             if (
                 sources.get(provider_id) != [connection] or not (connection.base_url or "").strip()
                 or not connection_can_supply_credential(connection)
                 or model is None or model.provider_id != provider_id
-                or not model_supports_execution_kind(model.feature, "text")
+                or not model_supports_execution_kind(model.feature, capability)
                 or (model.raw_json is not None and not isinstance(model.raw_json, dict))
             ):
                 raise unverified()
             # A catalog model has one tariff. Do not copy it to a second protocol or route.
+            endpoints = {"image_generations"} if image else TEXT_ENDPOINTS
             targets = [row for row in repository.list_instances_for_model(model_id)
-                       if row.endpoint_variant in TEXT_ENDPOINTS]
+                       if row.endpoint_variant in endpoints]
             if len(targets) != 1:
                 raise unverified()
             target = targets[0]
@@ -338,18 +355,18 @@ class CatalogService:
                 raise unverified()
             route = provider_connection_route(connection)
             fingerprint = capability_route_fingerprint(
-                capability="text", instance=target, route_identities={provider_id: route},
+                capability=capability, instance=target, route_identities={provider_id: route},
             )
-            binding = text_dispatch_fingerprint(target, route)
+            binding = (image_dispatch_fingerprint if image else text_dispatch_fingerprint)(target, route)
             if fingerprint is None or binding is None or not capability_evidence_is_current(
                 repository.get_capability_evidence(
-                    instance_id=instance_id, capability="text", route_fingerprint=fingerprint,
+                    instance_id=instance_id, capability=capability, route_fingerprint=fingerprint,
                     for_update=True,
                 ), route_fingerprint=fingerprint,
             ):
                 raise unverified()
 
-            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            model.raw_json = {**(model.raw_json or {}), marker: {
                 "unit": quote["unit"], "source": source, "revision": revision,
                 "route_fingerprint": binding, **{key: rate for key, rate in rates.items() if rate is not None},
             }}
@@ -358,7 +375,7 @@ class CatalogService:
             result = {
                 "connection_id": connection_id, "provider_id": provider_id, "model_id": model_id,
                 "instance_id": instance_id, "endpoint_variant": endpoint_variant, "revision": revision,
-                TEXT_PRICE_CNY: project_text_price_cny(model),
+                marker: project_image_price_cny(model) if image else project_text_price_cny(model),
             }
             session.commit()
             return result
@@ -423,7 +440,7 @@ class CatalogService:
         if not snapshots:
             return
         models = [model for snapshot in snapshots for model in snapshot.models]
-        if any(read_text_price_cny(model.raw_json) is not None for model in models):
+        if any(has_native_price(model.raw_json) for model in models):
             raise CatalogPublishConflict(
                 "catalog.untrusted_text_price",
                 "ordinary catalog publication cannot accept native pricing",
@@ -435,7 +452,7 @@ class CatalogService:
             {instance.instance_id for model in models for instance in model.instances},
         )
         provider_ids.update(owner for owner, _ in existing_models)
-        if any(read_text_price_cny(raw) is not None for _, raw in existing_models) or any(
+        if any(has_native_price(raw) for _, raw in existing_models) or any(
             (native_quote_overrides(row.config_json) or native_quote_overrides(row.metadata_json))
             and connection_runtime_provider_id(
                 row.connection_id, row.config_json if isinstance(row.config_json, dict) else {},
@@ -529,6 +546,7 @@ class CatalogService:
             "status": model.status,
             "context_window": model.context_window,
             TEXT_PRICE_CNY: project_text_price_cny(model),
+            IMAGE_PRICE_CNY: project_image_price_cny(model),
             "is_deprecated": model.is_deprecated,
             "fallback_candidate": model.fallback_candidate,
             "revision": model.revision,
