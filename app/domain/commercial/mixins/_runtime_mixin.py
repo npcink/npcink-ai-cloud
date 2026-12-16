@@ -853,16 +853,15 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             if native_amount is not None:
                 # Zero is a known amount; unknown costs have no monetary event.
                 record_metric("cost_cny", native_amount, ACCOUNTING_CURRENCY, base_payload)
-        else:
-            provider_cost_usd = max(0.0, float(provider_call.cost))
+        elif (provider_cost_usd := max(0.0, float(provider_call.cost))) > 0:
+            # A legacy zero is a placeholder for missing cost, not a CNY snapshot.
             fx_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
             fx_rate = resolve_accounting_fx_rate(
                 fx_row.config_json if fx_row is not None and fx_row.enabled else None
             )
             provider_cost_snapshot = cost_snapshot(cost_usd=provider_cost_usd, rate=fx_rate)
             cost_payload = {**base_payload, **provider_cost_snapshot}
-            if provider_cost_usd > 0:
-                record_metric("cost", provider_cost_usd, PROVIDER_COST_CURRENCY, cost_payload)
+            record_metric("cost", provider_cost_usd, PROVIDER_COST_CURRENCY, cost_payload)
             snapshot_cny = float(provider_cost_snapshot["cost_cny"])
             if snapshot_cny > 0:
                 record_metric("cost_cny", snapshot_cny, ACCOUNTING_CURRENCY, cost_payload)

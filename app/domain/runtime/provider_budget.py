@@ -73,7 +73,6 @@ def has_saved_text_price_cny(policy: dict[str, object]) -> bool:
 @dataclass(frozen=True, slots=True)
 class ProviderBudgetClaimReceipt:
     claim_ids: tuple[str, ...]
-    estimated_cost_usd: float
     warning: bool
     replayed: bool = False
 
@@ -198,7 +197,7 @@ class ProviderBudgetService:
         )
         prior = self._replay(session, dispatch_key, unit=_USD)
         if prior is not None:
-            return ProviderBudgetClaimReceipt(*prior, warning=False, replayed=True)
+            return ProviderBudgetClaimReceipt(prior[0], warning=False, replayed=True)
         estimated_cost = self._estimate_dispatch_cost(request, config)
         with session.begin_nested():
             claim_ids, warning = self._reserve_new_dispatch(
@@ -206,7 +205,7 @@ class ProviderBudgetService:
                 account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
                 estimated_cost=estimated_cost, warning_ratio=self.warning_ratio(config), unit=_USD,
             )
-        return ProviderBudgetClaimReceipt(claim_ids, estimated_cost, warning)
+        return ProviderBudgetClaimReceipt(claim_ids, warning)
 
     def validate_native_text_chain(
         self, *, execution_kind: str, policy: dict[str, object],

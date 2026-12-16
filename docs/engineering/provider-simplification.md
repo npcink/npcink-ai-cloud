@@ -732,6 +732,8 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 **P2h：同绑定的托管文本复用同一人民币链。** `runtime_candidate_source_profile_id` 是绑定归属的唯一规则。`text.ai` 承接普通文本／Toolbox Smart Ask；Addon `editorial_notes` 实际走 `wp-ai.classification`；Toolbox `review-article` 才走 `wp-ai.editorial`，且继续只允许内联、`no_store`、零重试、无备用。缺报价或 CNY 日月配置不接纳；worker 不丢弃冻结报价或回落 USD。`vision.ai` 共享候选而不共享计价，带标报价仍拦；其他非文本与暂停边界不变。
 
+**P2i 来源切换前提：** 当前旧费率不标币种，图片三源共用费率。需核实每查询、每页或每源的人民币费率与明确免费证据，同时覆盖自动搜索、Tavily 换 key、Reader 增强／试跑及图片 fast_first 已发未收回。逐次复用日月凭证，替换旧归集而不叠加，不按页或源新增用户积分，不借用文本 token 报价。
+
 **还会写什么：**
 
 - **未切换文本／共享视觉用途：** 除上述 WordPress 主链外，无原生标记的文本候选仍可走 `claim_for_dispatch` 的旧 USD 日／月预算与适配器估价（含 DeepSeek 兜底）；普通调用可写 `provider_call_records.cost`，商业计量对符合条件的 USD 成本写 `cost` 及固化的 `cost_cny`，读取 `commercial_accounting_fx`。应从共用链切断旧新写入的交叉，不能同时走两条账。共享 `vision.ai` 的路由候选可以携带文本报价标记；报价标记不等于结算资格，`_native_route` 要求 `execution_kind == "text"`，当前 `vision` 未接入原生结算。独立视觉、图片生成／编辑和图像证据不继承文本报价。06m 已在选定候选时拦截带标记的图片提示翻译／规划（分别停止生成、沿用规则回退），仅无标记候选仍可走旧直调；06n 在专用图像上下文证据的接纳与 worker 路径拒绝标记。三者均未接入原生文本结算。

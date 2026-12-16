@@ -70,7 +70,6 @@ class _RecordingBudgetGuard:
         self.calls.append("claim")
         return ProviderBudgetClaimReceipt(
             claim_ids=self.claim_ids,
-            estimated_cost_usd=0.05,
             warning=False,
         )
 

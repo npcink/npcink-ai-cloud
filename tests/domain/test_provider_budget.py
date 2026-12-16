@@ -93,10 +93,14 @@ def test_provider_budget_reserves_for_requested_output_bound(
         if allowed:
             receipt = service.reserve_legacy(**claim_args)
             assert receipt is not None
-            assert receipt.estimated_cost_usd == pytest.approx(
-                0.2048 if payload else 0.1024,
-                abs=0.00002,
-            )
+            reserved_by_period = {
+                claim.period_kind: claim.reserved_cost
+                for claim in session.scalars(select(ProviderBudgetClaim).where(
+                    ProviderBudgetClaim.claim_id.in_(receipt.claim_ids),
+                ))
+            }
+            expected = 0.2048 if payload else 0.1024
+            assert reserved_by_period == pytest.approx({"day": expected, "month": expected}, abs=0.00002)
         else:
             with pytest.raises(ProviderExecutionError) as error:
                 service.reserve_legacy(**claim_args)
@@ -301,7 +305,7 @@ def test_provider_budget_rolls_day_and_month_counters_forward(
         }
         assert occupied_by_scope == pytest.approx({
             **dict.fromkeys(original_scopes, actual),
-            **dict.fromkeys(next_scopes, second_receipt.estimated_cost_usd),
+            **dict.fromkeys(next_scopes, 0.05),
         })
     dispose_engine(database_url)
 

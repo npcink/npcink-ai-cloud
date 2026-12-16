@@ -205,6 +205,33 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         assert "cost_total" not in metrics
 
 
+def test_legacy_zero_placeholder_keeps_usage_without_reading_fx(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _deny_fx(monkeypatch)
+    commercial = CommercialService(database_url)
+    with get_session(database_url) as session:
+        call = _record(session, commercial, COMMAND, USAGE_CONTEXT)
+        call_id = call.id
+        session.commit()
+
+    with get_session(database_url) as session:
+        events = _events(session, call_id)
+        assert {key: event.quantity for key, event in events.items()} == {
+            "provider_calls": 1, "tokens_in": 1000, "tokens_out": 100, "tokens_total": 1100,
+            "input_tokens_uncached": 500, "cache_read_tokens": 500,
+        }
+        assert commercial._aggregate_accounting_costs(list(events.values())) == {
+            "cost_usd": 0, "cost_cny": 0, "cost_cny_snapshot_missing_count": 0,
+            "cost_cny_known_count": 0, "cost_cny_unknown_count": 1,
+        }
+        credits = session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.provider_call_id == call_id,
+        ))
+        credit, = credits
+        assert credit.source_type == "tokens_total" and credit.ai_credit_delta < 0
+
+
 def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
     database_url: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

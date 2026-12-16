@@ -170,7 +170,13 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
             session=session, run=run, request=request, provider_id="openai",
             model_id=request.model_id,
         )
-        assert old is not None and old.estimated_cost_usd == 0.05
+        assert old is not None and len(old.claim_ids) == 2
+        legacy_claims = session.scalars(select(ProviderBudgetClaim).where(
+            ProviderBudgetClaim.claim_id.in_(old.claim_ids),
+        ))
+        assert {(claim.period_kind, claim.unit, claim.reserved_cost) for claim in legacy_claims} == {
+            ("day", "USD", 0.05), ("month", "USD", 0.05),
+        }
         setting.config_json = {"providers": {"openai": {"daily_cny": 1, "monthly_cny": 1}}}
         first = reserve(session, run, request)
         assert first.estimated_cost_cny == 0.0
