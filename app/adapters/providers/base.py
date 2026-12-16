@@ -158,6 +158,13 @@ class ProviderExecutionResult:
     cost_estimate_mode: str = ""
     cache_affinity_applied: bool | None = None
     reported_usage: NormalizedProviderUsage | None = field(default=None, repr=False)
+    image_model_evidence: str | None = None
+
+    def confirms_single_image(self, price: float) -> bool:
+        return self.cost == 0 and len(self.media_candidates) == 1 and (
+            self.image_model_evidence == "reported"
+            or (self.image_model_evidence == "direct_request" and price == 0)
+        )
 
     @classmethod
     def from_usage(

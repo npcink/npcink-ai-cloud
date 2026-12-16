@@ -9,6 +9,7 @@ from app.domain.hosted_model_defaults import (
     VISION_AI_PROFILE_ID,
     WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
     WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
 from app.domain.hosted_model_defaults import (
@@ -25,7 +26,6 @@ HOSTED_PROFILE_CONTRACT = MappingProxyType({
     "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
 })
 
-WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
 WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID = "wp-ai.image-editing"
 WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID = "wp-ai.audio-generation"
 

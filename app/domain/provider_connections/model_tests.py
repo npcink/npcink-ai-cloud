@@ -26,7 +26,7 @@ from app.core.models import (
     RunRecord,
     ServiceSetting,
 )
-from app.domain.catalog.pricing import catalog_cache_price, read_text_price_cny
+from app.domain.catalog.pricing import catalog_cache_price, has_native_price
 from app.domain.provider_connections.cost_evidence import native_quote_overrides
 from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
@@ -202,7 +202,7 @@ def execute_model_test(
             if isinstance(container, dict)
         )
         has_native_quote = (
-            read_text_price_cny(model.raw_json) is not None
+            has_native_price(model.raw_json)
             or any(bool(native_quote_overrides(container)) for container in cost_containers)
         )
         if has_native_budget or has_native_quote:

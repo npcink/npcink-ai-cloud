@@ -11,6 +11,7 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 
 
 class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
+    direct_image_origin = "https://api.siliconflow.cn/v1"
     provider_id = "siliconflow"
     display_name = "SiliconFlow"
     adapter_type = "siliconflow"
@@ -18,7 +19,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
     def __init__(
         self,
         *,
-        base_url: str = "https://api.siliconflow.cn/v1",
+        base_url: str = direct_image_origin,
         api_key: str,
         timeout_seconds: float = 30.0,
         app_name: str = "npcink-ai-cloud",
@@ -45,22 +46,22 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
     def _build_http_request(self, request: ProviderExecutionRequest) -> tuple[str, dict[str, Any]]:
         path, payload = super()._build_http_request(request)
         if request.endpoint_variant != "image_generations" or (
-            payload.get("model") != "Tongyi-MAI/Z-Image-Turbo"
+            payload.get("model") not in {"Tongyi-MAI/Z-Image-Turbo", "Kwai-Kolors/Kolors"}
         ):
             return path, payload
         options = self._resolve_request_options(request.input_payload)
         count = options.get("n", 1)
         if isinstance(count, bool) or not isinstance(count, int) or count != 1:
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Z-Image-Turbo supports one image per request"
+                "provider.unsupported_operation", "Native image generation supports one image per request"
             )
-        # Native Z-Image accepts image_size, not the platform's ratio/resolution
+        # Native single-image requests use image_size, not the platform's ratio/resolution
         # hints. Its documented response is images[].url; do not force an OpenAI
         # response_format or forward generic parameters it does not advertise.
         image_payload: dict[str, Any] = {
             "model": payload["model"],
             "prompt": payload["prompt"],
-            "image_size": self._z_image_size(options, payload),
+            "image_size": self._image_size(options, payload),
         }
         for key in ("seed", "negative_prompt"):
             if key in payload:
@@ -70,7 +71,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
         return path, image_payload
 
     @staticmethod
-    def _z_image_size(options: dict[str, Any], payload: dict[str, Any]) -> str:
+    def _image_size(options: dict[str, Any], payload: dict[str, Any]) -> str:
         size = payload.get("image_size") or options.get("size")
         if size is not None:
             match = re.fullmatch(r"([0-9]+)x([0-9]+)", str(size))
@@ -79,7 +80,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             ):
                 return str(size)
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Z-Image-Turbo image size is not supported"
+                "provider.unsupported_operation", "Native image size is not supported"
             )
         ratio = str(options.get("aspect_ratio") or "1:1")
         match = re.fullmatch(r"([1-9][0-9]?):([1-9][0-9]?)", ratio)
@@ -87,7 +88,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
         edge = {"low": 512, "medium": 1024, "high": 1536}.get(resolution)
         if match is None or edge is None:
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Z-Image-Turbo image dimensions are not supported"
+                "provider.unsupported_operation", "Native image dimensions are not supported"
             )
         width_ratio, height_ratio = (int(value) for value in match.groups())
         longest = max(width_ratio, height_ratio)

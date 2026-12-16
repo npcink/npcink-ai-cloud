@@ -821,10 +821,11 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 dedupe_key=f"provider_call:{provider_call.id}:{meter_key}",
                 payload_json=payload,
             )
-            # A bound native call with unknown tokens is a diagnostic, not a credit fact.
+            # A confirmed single image needs no tokens. Unknown calls remain diagnostics.
             unknown_native_call = (
                 meter_key == "provider_calls" and native_settlement is not None
-                and provider_call.tokens_in == provider_call.tokens_out == 0
+                and (native_amount is None if run.execution_kind == "image_generation"
+                     else provider_call.tokens_in == provider_call.tokens_out == 0)
             )
             if inserted and not unknown_native_call:
                 self._record_credit_for_usage_meter_event(repository=repository, event=event)

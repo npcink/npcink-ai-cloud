@@ -353,6 +353,7 @@ def test_secretless_saved_connection_survives_redacted_preview_and_edit(
 @pytest.mark.parametrize(
     "evidence",
     [
+        {"model": {"raw_json": {"image_price_cny": None}}},
         {"model": {"raw_json": {"text_price_cny": {"unit": "per_million_tokens_cny"}}}},
         {"connection": {"config": {"model_metadata_overrides": {
             " local/model ": {"text_price_cny": None},

@@ -14,7 +14,11 @@ from app.adapters.repositories.catalog_repository import (
     provider_route_identities,
 )
 from app.core.db import get_session
-from app.domain.catalog.pricing import catalog_cache_price, read_text_price_cny
+from app.domain.catalog.pricing import (
+    catalog_cache_price,
+    read_image_price_cny,
+    read_text_price_cny,
+)
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
@@ -186,6 +190,8 @@ class RoutingService:
                 capability_tags=instance.capability_tags,
                 text_dispatch_fingerprint=fingerprint,
                 text_price_cny=text_price_cny,
+                image_price_cny=(read_image_price_cny(model.raw_json) if execution_kind == "image_generation"
+                                 and instance.endpoint_variant == "image_generations" else None),
             ))
 
         if not candidates:

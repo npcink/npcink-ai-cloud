@@ -23,7 +23,10 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
-from app.domain.hosted_model_defaults import requires_native_text_pricing
+from app.domain.hosted_model_defaults import (
+    requires_native_image_pricing,
+    requires_native_text_pricing,
+)
 from app.domain.runtime.models import model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
@@ -304,15 +307,19 @@ class RuntimeProviderExecutionService:
         attempt = NativeTextBudgetAttempt(
             candidate.provider_id, candidate.model_id, candidate.instance_id, retry_count,
         )
-        usage = outcome.reported_usage
+        image = requires_native_image_pricing(run.profile_id, run.execution_kind)
+        usage = None if image else outcome.reported_usage
         if not isinstance(usage, NormalizedProviderUsage) or not usage.is_complete():
             usage = None
         dispatch_request = None if receipt.replayed else receipt.dispatch_request
-        with budget.native_text_settlement(
+        transaction = budget.native_image_settlement(
+            session=repository.session, run=run, attempt=attempt, receipt=receipt, outcome=outcome,
+        ) if image else budget.native_text_settlement(
             session=repository.session, run=run, attempt=attempt, claim_ids=receipt.claim_ids,
             endpoint_variant=candidate.endpoint_variant, dispatch_request=dispatch_request,
             usage=usage,
-        ) as settlement:
+        )
+        with transaction as settlement:
             if settlement.replayed:
                 prior = repository.get_native_budget_call(run.run_id, settlement.day_claim_id)
                 if prior is None or attempt != NativeTextBudgetAttempt(
@@ -321,6 +328,8 @@ class RuntimeProviderExecutionService:
                     raise ValueError("CNY settlement has no matching call evidence")
                 return prior
             context: dict[str, object] = {}
+            if image and isinstance(outcome, ProviderExecutionResult):
+                context["image_model_evidence"] = outcome.image_model_evidence
             if usage is not None:
                 context.update({
                     "input_tokens_uncached": usage.uncached_input_tokens,
@@ -330,7 +339,7 @@ class RuntimeProviderExecutionService:
                 if usage.reasoning_tokens:
                     context["reasoning_tokens"] = usage.reasoning_tokens
             if isinstance(outcome, ProviderExecutionError):
-                error_code = outcome.error_code
+                error_code: str | None = outcome.error_code
                 latency = (dispatch_request.timeout_ms if error_code == "provider.timeout"
                            and dispatch_request is not None else 0)
             else:
@@ -406,16 +415,41 @@ class RuntimeProviderExecutionService:
             )
         return provider_call
 
-    def _require_native_text_chain(
-        self, *, execution_kind: str, policy: dict[str, object],
-        candidates: Sequence[ProviderCandidate],
-    ) -> ProviderBudgetService:
+    def _native_guard(self) -> ProviderBudgetService:
         budget = self.budget_guard
         if not isinstance(budget, ProviderBudgetService):
             raise ProviderExecutionError(
                 "provider.budget_configuration_missing", "CNY chain requires a provider budget guard",
                 retryable=False,
             )
+        return budget
+
+    def validate_native_image_admission(
+        self, *, session: Session, policy: dict[str, object], candidates: Sequence[ProviderCandidate], count: object,
+    ) -> None:
+        budget = self._native_guard()
+        rows = policy.get("routing_candidates")
+        evidence = policy.get("routing_explainability")
+        if (
+            type(count) is not int or count != 1 or not candidates or not isinstance(rows, list)
+            or len(rows) != len(candidates) or not isinstance(evidence, dict)
+            or evidence.get("candidate_order") != [c.instance_id for c in candidates]
+        ):
+            raise ProviderExecutionError("provider.invalid_request", "expected the frozen single-image chain")
+        for c in candidates:
+            if c.endpoint_variant != "image_generations":
+                raise ProviderExecutionError("provider.invalid_request", "expected an image generation endpoint")
+            budget.validate_image_route(
+                session, policy, NativeTextBudgetAttempt(c.provider_id, c.model_id, c.instance_id, 0),
+                self.providers.get(c.provider_id),
+            )
+        budget.native_limits(session, (c.provider_id for c in candidates))
+
+    def _require_native_text_chain(
+        self, *, execution_kind: str, policy: dict[str, object],
+        candidates: Sequence[ProviderCandidate],
+    ) -> ProviderBudgetService:
+        budget = self._native_guard()
         budget.validate_native_text_chain(
             execution_kind=execution_kind, policy=policy, routes=[
                 (NativeTextBudgetAttempt(c.provider_id, c.model_id, c.instance_id, 0),
@@ -431,7 +465,7 @@ class RuntimeProviderExecutionService:
         budget = self._require_native_text_chain(
             execution_kind=execution_kind, policy=policy, candidates=candidates,
         )
-        budget.native_text_limits(session, (c.provider_id for c in candidates))
+        budget.native_limits(session, (c.provider_id for c in candidates))
 
     def execute_candidate_chain(
         self,
@@ -464,10 +498,18 @@ class RuntimeProviderExecutionService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         native_budget: ProviderBudgetService | None = None
-        if (
+        native_image = requires_native_image_pricing(run.profile_id, run.execution_kind)
+        if native_image:
+            try:
+                # Admission/worker checked the chain; each reservation rechecks its actual target.
+                native_budget = self._native_guard()
+            except ProviderExecutionError as error:
+                fail_candidate(None, False, error.error_code, IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE)
+                return
+        elif (
             requires_native_text_pricing(run.profile_id, run.execution_kind)
             or has_saved_text_price_cny(policy)
-            or any(getattr(c, "text_price_cny", None) is not None for c in candidates)
+            or any(getattr(c, "text_price_cny", None) is not None or getattr(c, "image_price_cny", None) is not None for c in candidates)
         ):
             # A required CNY chain may never fall through to legacy dispatch.
             try:
@@ -559,7 +601,9 @@ class RuntimeProviderExecutionService:
                 if self.budget_guard is not None:
                     try:
                         if native_budget is not None:
-                            native_receipt = native_budget.claim_native_text(
+                            native_receipt = native_budget.claim_native_image(
+                                session=repository.session, run=run, adapter=provider, request=provider_request,
+                            ) if native_image else native_budget.claim_native_text(
                                 session=repository.session, run=run, provider_id=candidate.provider_id,
                                 request=provider_request,
                             )
@@ -619,6 +663,12 @@ class RuntimeProviderExecutionService:
                         break
                     provider_request.timeout_ms = remaining_ms
                     provider_result = provider.execute(provider_request)
+                    if native_image and (
+                        native_receipt is None or not provider_result.confirms_single_image(native_receipt.estimated_cost_cny)
+                    ):
+                        raise ProviderExecutionError(
+                            "provider.output_contract_invalid", IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE, retryable=False,
+                        )
                 except ProviderExecutionError as error:
                     last_candidate, last_fallback_used = candidate, fallback_used
                     response_status = (error.usage_context or {}).get("response_status")
@@ -695,12 +745,16 @@ class RuntimeProviderExecutionService:
                     last_candidate, last_fallback_used = candidate, fallback_used
                     last_error_code = decision.error_code
                     last_error_message = self._safe_error_message(run, decision.error_message)
+                # With no vendor model echo, only a fully materialized image proves a result.
+                await_image = native_image and provider_result.image_model_evidence == "direct_request"
                 if native_receipt is not None and native_budget is not None:
-                    self.record_native_text_call(
-                        repository=repository, run=run, budget=native_budget, candidate=candidate,
-                        receipt=native_receipt, outcome=provider_result, output_decision=decision,
-                        retry_count=retry_count, fallback_used=fallback_used,
-                    )
+                    if not await_image or not decision.accepted:
+                        self.record_native_text_call(
+                            repository=repository, run=run, budget=native_budget, candidate=candidate,
+                            receipt=native_receipt, outcome=provider_result if not await_image else
+                            ProviderExecutionError(decision.error_code, IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE),
+                            output_decision=decision, retry_count=retry_count, fallback_used=fallback_used,
+                        )
                 else:
                     self.record_provider_call(
                         repository=repository, run=run,
@@ -727,6 +781,7 @@ class RuntimeProviderExecutionService:
                     fail_candidate(candidate, fallback_used, last_error_code, last_error_message)
                     return
 
+                failure = None
                 try:
                     durable_result = self.output_finalizer(
                         run,
@@ -738,9 +793,18 @@ class RuntimeProviderExecutionService:
                         finalization_context=finalization_context,
                     )
                 except ProviderOutputFinalizationError as error:
+                    failure = error
+                if await_image and native_receipt is not None and native_budget is not None:
+                    self.record_native_text_call(
+                        repository=repository, run=run, budget=native_budget, candidate=candidate,
+                        receipt=native_receipt, outcome=provider_result if failure is None else
+                        ProviderExecutionError(failure.error_code, IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE),
+                        retry_count=retry_count, fallback_used=fallback_used,
+                    )
+                if failure is not None:
                     fail_candidate(
-                        candidate, fallback_used, error.error_code,
-                        self._safe_error_message(run, error.message),
+                        candidate, fallback_used, failure.error_code,
+                        self._safe_error_message(run, failure.message),
                     )
                     return
                 controller.succeed_run(

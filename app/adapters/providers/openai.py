@@ -262,6 +262,7 @@ def normalize_provider_image_output_hosts(value: Iterable[str]) -> tuple[str, ..
 
 
 class OpenAIProviderAdapter:
+    direct_image_origin: str | None = None
     provider_id = "openai"
     display_name = "OpenAI Compatible"
     adapter_type = "openai"
@@ -782,8 +783,8 @@ class OpenAIProviderAdapter:
             timeout=timeout_seconds,
             transport=self.transport,
             trust_env=not (
-                endpoint_variant == "ollama_embeddings"
-                and self.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+                (endpoint_variant == "ollama_embeddings" and self.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL)
+                or (endpoint_variant == "image_generations" and self.base_url == self.direct_image_origin)
             ),
         )
 
@@ -1007,11 +1008,32 @@ class OpenAIProviderAdapter:
             }
             if request.endpoint_variant == "image_edits":
                 output["operation"] = "image.edit.v1"
-            return ProviderExecutionResult.from_usage(
+            result = ProviderExecutionResult.from_usage(
                 output=output, latency_ms=latency_ms,
                 usage=normalized_usage, estimate=cost_estimate,
                 media_candidates=media_candidates,
             )
+
+            # The display model_id above may be a local fallback, never billing evidence.
+            model = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
+            if (
+                request.endpoint_variant == "image_generations" and len(media_candidates) == 1
+                and sent_payload.get("model") == model
+                and isinstance(usage, dict) and not ("data" in response_json and "images" in response_json)
+                and all(
+                    type(info.get("image_count", 1)) is int and info.get("image_count", 1) == 1
+                    and info.get("model_id", model) == model and info.get("model", model) == model
+                    for info in (response_json, usage)
+                )
+                and not {"cost", "cost_in_usd", "cost_usd", "cost_in_usd_ticks"}.intersection(
+                    usage.keys() | response_json.keys()
+                )
+            ):
+                if response_json.get("model") == model:
+                    result.image_model_evidence = "reported"
+                elif "model" not in response_json and self.base_url == self.direct_image_origin:
+                    result.image_model_evidence = "direct_request"
+            return result
 
         usage, normalized_usage, reported_usage = self._read_text_usage(request, response_json)
         cost_estimate = (

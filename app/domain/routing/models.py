@@ -21,13 +21,14 @@ class RoutingCandidate:
     price_cache_read: float | None = None
     price_cache_write: float | None = None
     capability_tags: list[str] = field(default_factory=list)
+    image_price_cny: dict[str, object] | None = None
     text_price_cny: dict[str, object] | None = None
     text_dispatch_fingerprint: str | None = None
 
     def __post_init__(self) -> None:
-        # A native marker owns the complete text quote. Keep this invariant at
+        # A native marker owns the complete quote. Keep this invariant at
         # the value boundary so resolve, snapshots and execution share one rule.
-        if self.text_price_cny is not None:
+        if self.text_price_cny is not None or self.image_price_cny is not None:
             self.price_input = None
             self.price_output = None
             self.price_cache_read = None

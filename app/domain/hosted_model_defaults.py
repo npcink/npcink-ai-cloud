@@ -17,6 +17,7 @@ AUDIO_NARRATION_QUALITY_PROFILE_ID = "audio.narration.quality"
 GROK_IMAGINE_IMAGE_MODEL_ID = "Tongyi-MAI/Z-Image-Turbo"
 GROK_IMAGINE_IMAGE_PROFILE_ID = "grok-imagine-image-quality"
 
+WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
 WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
 WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
 WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID = "wp-ai.classification"
@@ -43,3 +44,7 @@ def requires_native_text_pricing(profile_id: str, execution_kind: str) -> bool:
         and profile_id != VISION_AI_PROFILE_ID
         and runtime_candidate_source_profile_id(profile_id) == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     )
+
+
+def requires_native_image_pricing(profile_id: str, execution_kind: str) -> bool:
+    return execution_kind == "image_generation" and profile_id == WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID

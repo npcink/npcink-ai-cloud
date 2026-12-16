@@ -53,7 +53,12 @@ from app.domain.audio_generation.artifacts import (
 from app.domain.audio_generation.contracts import (
     AUDIO_GENERATION_ABILITIES,
 )
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, read_text_price_cny
+from app.domain.catalog.pricing import (
+    IMAGE_PRICE_CNY,
+    TEXT_PRICE_CNY,
+    read_image_price_cny,
+    read_text_price_cny,
+)
 from app.domain.cloud_batch_runtime.contracts import (
     CLOUD_BATCH_RUNTIME_ABILITIES,
     CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
@@ -78,6 +83,7 @@ from app.domain.hosted_model_defaults import (
     FREE_GPT55_TEXT_PROFILE_ID,
     LEGACY_BALANCED_TEXT_PROFILE_ID,
     VISION_AI_PROFILE_ID,
+    requires_native_image_pricing,
     requires_native_text_pricing,
 )
 from app.domain.image_context_evidence.contracts import (
@@ -521,6 +527,8 @@ class RuntimeService:
         merged_policy.pop(FROZEN_TEXT_ROUTES, None)
         # The routing snapshot already contains the public candidates in dispatch order.
         candidates = cast(list[dict[str, object]], merged_policy["routing_candidates"])
+        for candidate in candidates:
+            candidate.pop(IMAGE_PRICE_CNY, None)  # Internal price and route proof, not a public plan.
         task_backend_status = "queued" if should_enqueue else "running"
 
         return {
@@ -609,7 +617,7 @@ class RuntimeService:
                 )
             self._validate_model_pricing(
                 repository, request.execution_kind, merged_policy, resolution.candidates,
-                native_text=native_text,
+                native_text=native_text, profile_id=request.profile_id, count=request.input_payload.get("n", 1),
             )
             selected_candidate = resolution.selected_candidate
 
@@ -2819,7 +2827,8 @@ class RuntimeService:
         candidates = self._deserialize_routing_candidates(policy)
         native_text = requires_native_text_pricing(run.profile_id, run.execution_kind)
         if (
-            not native_text and not candidates and FROZEN_TEXT_ROUTES not in policy
+            not native_text and not requires_native_image_pricing(run.profile_id, run.execution_kind)
+            and not candidates and FROZEN_TEXT_ROUTES not in policy
             and not has_saved_text_price_cny(policy)
         ):
             # Missing snapshots may only be reconstructed for other execution paths.
@@ -2836,7 +2845,7 @@ class RuntimeService:
             return
         try:
             self._validate_model_pricing(
-                repository, run.execution_kind, policy, candidates, native_text=native_text,
+                repository, run.execution_kind, policy, candidates, native_text=native_text, profile_id=run.profile_id,
             )
         except RuntimeErrorBase as error:
             self.run_lifecycle_service.fail_run(
@@ -2894,7 +2903,7 @@ class RuntimeService:
 
     def _validate_model_pricing(
         self, repository: RuntimeRepository, execution_kind: str, policy: dict[str, object],
-        candidates: list[RoutingCandidate], *, native_text: bool,
+        candidates: list[RoutingCandidate], *, native_text: bool, profile_id: str, count: object = 1,
     ) -> None:
         if native_text:
             # Check every frozen quote and configured cap before accepting work or grounding.
@@ -2909,7 +2918,17 @@ class RuntimeService:
                     503, "runtime.execute_failed",
                     "A verified CNY text quote and daily and monthly provider limits are required.",
                 ) from error
-        elif has_saved_text_price_cny(policy):
+        elif requires_native_image_pricing(profile_id, execution_kind):
+            try:
+                self.provider_execution_service.validate_native_image_admission(
+                    session=repository.session, policy=policy, candidates=candidates, count=count,
+                )
+            except ProviderExecutionError as error:
+                raise RuntimeErrorBase(
+                    503, "runtime.execute_failed",
+                    "Single-image generation requires a verified CNY price and daily and monthly limits.",
+                ) from error
+        elif has_saved_text_price_cny(policy) or any(c.image_price_cny is not None for c in candidates):
             raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
 
     def _check_frozen_text_routes(
@@ -6341,6 +6360,10 @@ class RuntimeService:
             "price_cache_write": candidate.price_cache_write,
             "capability_tags": candidate.capability_tags,
             **(
+                {IMAGE_PRICE_CNY: dict(candidate.image_price_cny)}
+                if candidate.image_price_cny is not None else {}
+            ),
+            **(
                 {TEXT_PRICE_CNY: dict(candidate.text_price_cny)}
                 if candidate.text_price_cny is not None else {}
             ),
@@ -6371,6 +6394,7 @@ class RuntimeService:
                 price_cache_read=self._coerce_float(item.get("price_cache_read")),
                 price_cache_write=self._coerce_float(item.get("price_cache_write")),
                 text_price_cny=text_price_cny,
+                image_price_cny=read_image_price_cny(item),
                 capability_tags=[
                     str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
                 ],

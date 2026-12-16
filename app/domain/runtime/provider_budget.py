@@ -15,8 +15,10 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
+    ProviderAdapter,
     ProviderExecutionError,
     ProviderExecutionRequest,
+    ProviderExecutionResult,
     require_request_context_budget,
 )
 from app.adapters.providers.compatibility import (
@@ -27,10 +29,22 @@ from app.adapters.providers.compatibility import (
     estimate_provider_input_tokens,
     estimate_token_cost,
 )
-from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
+from app.adapters.providers.openai import (
+    model_metadata_override,
+    normalize_provider_image_output_hosts,
+)
+from app.adapters.providers.registry import (
+    EXECUTION_PROVIDER_SOURCE_ROLES,
+    connection_can_supply_credential,
+    execution_connections_by_provider,
+)
+from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
     ProviderBudgetClaim,
     ProviderBudgetCounter,
     ProviderCallRecord,
@@ -40,13 +54,28 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import (
     TEXT_PRICE_CNY,
+    TEXT_PRICE_FIELDS,
     CnyTextCostEstimate,
+    cny_image_rate,
     cny_text_rates,
     estimate_cny_text_cost,
+    read_image_price_cny,
     read_text_price_cny,
 )
 from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, cny_amount
-from app.domain.provider_connections.model_identity import connection_runtime_provider_id
+from app.domain.model_capabilities.evidence import (
+    image_dispatch_fingerprint,
+    verified_route_instance_ids,
+)
+from app.domain.provider_connections.model_allowlist import (
+    hosted_candidate_catalog_block,
+    provider_model_allowlist_from_connections,
+)
+from app.domain.provider_connections.model_identity import (
+    catalog_model_namespace,
+    connection_runtime_provider_id,
+    resolve_runtime_model_id,
+)
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget_policy import (
     CONNECTION_SPEND_BUDGET,
@@ -226,12 +255,13 @@ class ProviderBudgetService:
             if (
                 not isinstance(snapshot, dict)
                 or (snapshot.get("instance_id"), snapshot.get("endpoint_variant"),
-                    snapshot.get("context_window")) != (attempt.instance_id, endpoint, context_window)
+                    snapshot.get("context_window"))
+                != (attempt.instance_id, endpoint, context_window)
             ):
                 raise self._native_budget_error("CNY chain requires the frozen text candidates")
             self._native_route(execution_kind, policy, attempt)
 
-    def native_text_limits(
+    def native_limits(
         self, session: Session, provider_ids: Iterable[str],
     ) -> tuple[dict[str, dict[str, Any]], float]:
         """Resolve static policy only; occupancy is checked by the actual reservation."""
@@ -272,7 +302,169 @@ class ProviderBudgetService:
         )) or request.budget_minimum_cost_usd != 0:
             raise self._native_budget_error("CNY text request cannot include legacy USD prices")
         dispatch_request, output_tokens = self._normalize_native_request(request)
-        policies, warning_ratio = self.native_text_limits(session, (provider_id,))
+
+        def reserve_amount() -> float:
+            rates = cny_text_rates(quote)
+            # Reserve at the worst input rate even when the vendor reports a cache hit/write.
+            max_input_rate = max(
+                rate for key, rate in rates.items() if key != "price_output" and rate is not None
+            )
+            context = require_request_context_budget(dispatch_request)
+            estimated_input_tokens = (
+                context.estimated_input_tokens if context is not None
+                else estimate_provider_input_tokens(
+                    dispatch_request.input_payload,
+                    endpoint_variant=dispatch_request.endpoint_variant,
+                )
+            )
+            input_tokens = max(1, estimated_input_tokens)
+            usage = NormalizedProviderUsage(
+                total_input_tokens=input_tokens, uncached_input_tokens=input_tokens,
+                output_tokens=output_tokens,
+                cache_read_tokens=0, cache_write_tokens=0,
+            )
+            estimate = estimate_cny_text_cost(usage, {**quote, "price_input": max_input_rate})
+            if estimate.amount_cny is None:
+                raise self._native_budget_error("CNY reservation has no exact cost estimate")
+            return estimate.amount_cny
+
+        return self._claim_native(
+            session, run, provider_id, dispatch_request, dispatch_key, quote_tag, reserve_amount,
+        )
+
+    def _image_quote(
+        self, policy: dict[str, Any], attempt: NativeTextBudgetAttempt,
+    ) -> tuple[float, dict[str, object]]:
+        rows = policy.get("routing_candidates") if isinstance(policy, dict) else None
+        matches = [
+            r for r in rows if isinstance(r, dict) and r.get("instance_id") == attempt.instance_id
+        ] if isinstance(rows, list) else []
+        row = matches[0] if len(matches) == 1 else None
+        if (
+            not isinstance(row, dict)
+            or type(attempt.retry_count) is not int or attempt.retry_count != 0
+            or (row.get("provider_id"), row.get("model_id"), row.get("instance_id"),
+                row.get("endpoint_variant")) != (attempt.provider_id, attempt.model_id,
+                                                 attempt.instance_id, "image_generations")
+            or TEXT_PRICE_CNY in row or any(row.get(key) is not None for key in TEXT_PRICE_FIELDS)
+        ):
+            raise self._native_budget_error("expected one frozen CNY image target")
+        quote = read_image_price_cny(row)
+        if quote is None:
+            raise self._native_budget_error("missing frozen CNY image quote")
+        try:
+            amount = cny_image_rate(quote)
+            proof = quote.get("route_fingerprint")
+            if not isinstance(proof, str) or not proof:
+                raise ValueError
+        except (ValueError, InvalidOperation, OverflowError):
+            raise self._native_budget_error("invalid frozen CNY image quote") from None
+        return amount, quote
+
+    def _image_identity(self, run: RunRecord, attempt: NativeTextBudgetAttempt) -> tuple[str, float]:
+        if run.execution_kind != "image_generation":
+            raise self._native_budget_error("expected an image generation run")
+        amount, quote = self._image_quote(run.policy_json or {}, attempt)
+        tag = self._stable_id(json.dumps((run.site_id, "image_generations", quote), sort_keys=True))
+        return tag, amount
+
+    def claim_native_image(
+        self, *, session: Session, run: RunRecord, adapter: ProviderAdapter,
+        request: ProviderExecutionRequest,
+    ) -> NativeTextBudgetClaimReceipt:
+        """Verify the actual dispatch target before reserving one image. No dispatch or commit."""
+        attempt = NativeTextBudgetAttempt(
+            adapter.provider_id, request.model_id, request.instance_id, request.retry_count,
+        )
+        tag, amount = self._image_identity(run, attempt)
+        count = request.input_payload.get("n", 1)
+        if (
+            (request.run_id, request.site_id, request.ability_name, request.profile_id,
+             request.execution_kind, request.endpoint_variant) != (
+                run.run_id, run.site_id, run.ability_name, run.profile_id,
+                run.execution_kind, "image_generations",
+            )
+            or type(count) is not int or count != 1 or request.budget_attempt_id
+            or {"params", "extra"}.intersection(request.input_payload)
+            or request.budget_minimum_cost_usd != 0 or request.skip_legacy_text_cost
+            or any(getattr(request, key) is not None for key in TEXT_PRICE_FIELDS)
+        ):
+            raise self._native_budget_error("expected a matching single-image CNY request")
+        self.validate_image_route(session, run.policy_json or {}, attempt, adapter)
+        require_request_context_budget(request)
+        return self._claim_native(
+            session, run, attempt.provider_id,
+            replace(request, input_payload={**request.input_payload, "n": 1}),
+            self._native_key(run, attempt), tag, lambda: amount,
+        )
+
+    def validate_image_route(
+        self, session: Session, policy: dict[str, Any], attempt: NativeTextBudgetAttempt,
+        adapter: ProviderAdapter | None,
+    ) -> None:
+        _, quote = self._image_quote(policy, attempt)
+        if adapter is None or adapter.provider_id != attempt.provider_id:
+            raise self._native_budget_error("image adapter does not match the candidate")
+        rows = session.scalars(select(ProviderConnection).where(
+            ProviderConnection.enabled.is_(True),
+            ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
+        ).execution_options(populate_existing=True))
+        sources = execution_connections_by_provider(rows).get(attempt.provider_id, [])
+        if len(sources) != 1:
+            raise self._native_budget_error("image dispatch requires a unique connection")
+        source = sources[0]
+        route = provider_connection_route(source)
+        instance = session.get(CatalogInstance, attempt.instance_id, populate_existing=True)
+        model = session.get(CatalogModel, attempt.model_id, populate_existing=True)
+        current = read_image_price_cny(model.raw_json) if model else None
+        config = source.config_json if isinstance(source.config_json, dict) else {}
+        namespace = catalog_model_namespace(attempt.provider_id, config, source.provider_type)
+        hosts = config.get("image_output_hosts", [])
+        if isinstance(hosts, str):
+            hosts = [host.strip() for host in hosts.split(",") if host.strip()]
+        try:
+            if not isinstance(hosts, list) or normalize_provider_image_output_hosts(hosts) != getattr(
+                adapter, "image_output_hosts", (),
+            ):
+                raise ValueError
+        except ValueError:
+            raise self._native_budget_error("image delivery hosts changed") from None
+        override = model_metadata_override(
+            route.overrides, resolve_runtime_model_id(attempt.model_id, namespace), attempt.model_id,
+        )
+        capabilities = override.get("image_capabilities")
+        if (
+            (isinstance(capabilities, dict) and capabilities.get("image_generation") is False)
+            or instance is None or model is None or model.feature != "image_generation"
+            or model.provider_id != attempt.provider_id
+            or not connection_can_supply_credential(source)
+            or (instance.provider_id, instance.model_id, instance.endpoint_variant)
+            != (attempt.provider_id, attempt.model_id, "image_generations")
+            or hosted_candidate_catalog_block(
+                instance, model, provider_model_allowlist_from_connections(sources),
+            )
+            or not source.base_url or not source.base_url.strip()
+            or getattr(adapter, "provider_connection_id", None) != source.connection_id
+            or getattr(adapter, "connection_route", None) != route
+            or not isinstance(getattr(adapter, "base_url", None), str)
+            or getattr(adapter, "base_url", "").rstrip("/") != source.base_url.strip().rstrip("/")
+            or getattr(adapter, "model_namespace_prefix", None) != namespace
+            or current is None or current != quote or isinstance(current["price_per_image"], bool)
+            or model.revision != quote["revision"]
+            or quote["route_fingerprint"] != image_dispatch_fingerprint(instance, route)
+            or attempt.instance_id not in verified_route_instance_ids(
+                CatalogRepository(session), instances=[instance], capability="image_generation",
+                route_identities={attempt.provider_id: route},
+            )
+        ):
+            raise self._native_budget_error("image quote does not match the active route")
+
+    def _claim_native(
+        self, session: Session, run: RunRecord, provider_id: str,
+        dispatch_request: ProviderExecutionRequest, dispatch_key: str, quote_tag: str,
+        reserve_amount: Callable[[], float],
+    ) -> NativeTextBudgetClaimReceipt:
+        policies, warning_ratio = self.native_limits(session, (provider_id,))
         policy = policies[provider_id]
         account_class = policy["account_class"]
         daily_limit = cny_amount(policy["daily_cny"])
@@ -280,39 +472,18 @@ class ProviderBudgetService:
         prior = self._replay(session, dispatch_key, unit=_CNY, quote_tag=quote_tag)
         if prior is not None:
             return NativeTextBudgetClaimReceipt(*prior, warning=False, replayed=True)
-        rates = cny_text_rates(quote)
-        # Reserve at the worst input rate even when the vendor reports a cache hit/write.
-        max_input_rate = max(
-            rate for key, rate in rates.items() if key != "price_output" and rate is not None
-        )
-        context = require_request_context_budget(dispatch_request)
-        estimated_input_tokens = (
-            context.estimated_input_tokens if context is not None
-            else estimate_provider_input_tokens(
-                dispatch_request.input_payload,
-                endpoint_variant=dispatch_request.endpoint_variant,
-            )
-        )
-        input_tokens = max(1, estimated_input_tokens)
-        usage = NormalizedProviderUsage(
-            total_input_tokens=input_tokens, uncached_input_tokens=input_tokens,
-            output_tokens=output_tokens,
-            cache_read_tokens=0, cache_write_tokens=0,
-        )
-        estimate = estimate_cny_text_cost(usage, {**quote, "price_input": max_input_rate})
-        if estimate.amount_cny is None:
-            raise self._native_budget_error("CNY reservation has no exact cost estimate")
+        amount = reserve_amount()
         # Only budget changes belong to this savepoint, not the outer run transaction.
         with session.begin_nested():
             claim_ids, warning = self._reserve_new_dispatch(
                 session=session, run=run, dispatch_key=dispatch_key, provider_id=provider_id,
                 account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
-                estimated_cost=cny_amount(estimate.amount_cny),
+                estimated_cost=cny_amount(amount),
                 warning_ratio=warning_ratio,
                 unit=_CNY, quote_tag=quote_tag,
             )
         return NativeTextBudgetClaimReceipt(
-            claim_ids, estimate.amount_cny, warning, dispatch_request=dispatch_request,
+            claim_ids, amount, warning, dispatch_request=dispatch_request,
         )
 
     def _replay(
@@ -489,13 +660,94 @@ class ProviderBudgetService:
         dispatch_key, quote, quote_tag, endpoint = self._native_identity(run, attempt)
         if dispatched and endpoint_variant != endpoint:
             raise self._native_budget_error("CNY result does not match the frozen text protocol")
+
+        def price_dispatch() -> CnyTextCostEstimate:
+            # A replay can return an existing result, but cannot create the first one.
+            if (
+                not isinstance(dispatch_request, ProviderExecutionRequest)
+                or dispatch_request.skip_legacy_text_cost is not True
+                or type(dispatch_request.retry_count) is not int
+                or (
+                    dispatch_request.run_id, dispatch_request.site_id,
+                    dispatch_request.execution_kind, dispatch_request.endpoint_variant,
+                    dispatch_request.model_id, dispatch_request.instance_id,
+                    dispatch_request.retry_count,
+                ) != (run.run_id, run.site_id, "text", endpoint,
+                      attempt.model_id, attempt.instance_id, attempt.retry_count)
+            ):
+                raise self._native_budget_error(
+                    "CNY result requires a fresh matching dispatch request",
+                )
+            if usage is not None and not usage.is_complete():
+                raise self._native_budget_error("invalid normalized CNY usage")
+            estimate = (estimate_cny_text_cost(usage, quote) if usage is not None
+                        else CnyTextCostEstimate(None, "usage_missing"))
+            if estimate.mode == "invalid_quote":
+                raise self._native_budget_error(
+                    "actual CNY cost exceeds exact storage capacity",
+                )
+            return estimate
+
+        with self._native_settlement(
+            session=session, run=run, attempt=attempt, dispatch_key=dispatch_key,
+            quote_tag=quote_tag, claim_ids=claim_ids,
+            tokens=(usage.total_input_tokens, usage.output_tokens) if usage else None,
+            price_dispatch=price_dispatch if dispatched else None,
+        ) as settlement:
+            yield settlement
+
+    @contextmanager
+    def native_image_settlement(
+        self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
+        receipt: NativeTextBudgetClaimReceipt,
+        outcome: ProviderExecutionResult | ProviderExecutionError,
+    ) -> Iterator[NativeTextBudgetSettlement]:
+        # An already dispatched attempt settles at its original quote, even after route rotation.
+        tag, amount = self._image_identity(run, attempt)
+
+        def price_dispatch() -> CnyTextCostEstimate:
+            request = receipt.dispatch_request
+            if (
+                receipt.replayed or request is None or receipt.estimated_cost_cny != amount
+                or type(request.retry_count) is not int
+                or request.profile_id != run.profile_id or request.ability_name != run.ability_name
+                or (request.run_id, request.site_id, request.execution_kind,
+                    request.endpoint_variant, request.model_id, request.instance_id,
+                    request.retry_count)
+                != (run.run_id, run.site_id, run.execution_kind, "image_generations",
+                    attempt.model_id, attempt.instance_id, attempt.retry_count)
+            ):
+                raise self._native_budget_error("image settlement requires a fresh matching claim")
+
+            if isinstance(outcome, ProviderExecutionError):
+                return CnyTextCostEstimate(None, "usage_missing")
+            if not outcome.confirms_single_image(amount):
+                raise self._native_budget_error("unconfirmed image result cannot settle as success")
+            return CnyTextCostEstimate(amount, "operator_per_image")
+
+        with self._native_settlement(
+            session=session, run=run, attempt=attempt, dispatch_key=self._native_key(run, attempt),
+            quote_tag=tag, claim_ids=receipt.claim_ids,
+            tokens=(0, 0), price_dispatch=price_dispatch,
+        ) as settlement:
+            yield settlement
+
+    @contextmanager
+    def _native_settlement(
+        self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
+        dispatch_key: str, quote_tag: str, claim_ids: tuple[str, ...],
+        tokens: tuple[int, int] | None,
+        price_dispatch: Callable[[], CnyTextCostEstimate] | None,
+    ) -> Iterator[NativeTextBudgetSettlement]:
+        """Lock both periods and bind one live meter; never price a replay or release."""
+        dispatched = price_dispatch is not None
         expected = tuple(self._claim_id(dispatch_key, period, quote_tag)
                          for period in ("day", "month"))
         if len(claim_ids) != 2 or set(claim_ids) != set(expected):
             raise self._native_budget_error(
                 "CNY settlement requires the two claims for this attempt",
             )
-        if not dispatched and usage is not None:
+        if not dispatched and tokens is not None:
             raise ValueError("a CNY attempt with reported usage cannot be released")
         self._lock_dispatch(session, dispatch_key)
         # Begin the write transaction before the savepoint on SQLite. As in
@@ -509,32 +761,7 @@ class ProviderBudgetService:
                 return
             if status != "claimed":
                 raise self._native_budget_error("CNY attempt already has a different disposition")
-            estimate = None
-            if dispatched:
-                # A replay can return an existing result, but cannot create the first one.
-                if (
-                    not isinstance(dispatch_request, ProviderExecutionRequest)
-                    or dispatch_request.skip_legacy_text_cost is not True
-                    or type(dispatch_request.retry_count) is not int
-                    or (
-                        dispatch_request.run_id, dispatch_request.site_id,
-                        dispatch_request.execution_kind, dispatch_request.endpoint_variant,
-                        dispatch_request.model_id, dispatch_request.instance_id,
-                        dispatch_request.retry_count,
-                    ) != (run.run_id, run.site_id, "text", endpoint,
-                          attempt.model_id, attempt.instance_id, attempt.retry_count)
-                ):
-                    raise self._native_budget_error(
-                        "CNY result requires a fresh matching dispatch request",
-                    )
-                if usage is not None and not usage.is_complete():
-                    raise self._native_budget_error("invalid normalized CNY usage")
-                estimate = (estimate_cny_text_cost(usage, quote) if usage is not None
-                            else CnyTextCostEstimate(None, "usage_missing"))
-                if estimate.mode == "invalid_quote":
-                    raise self._native_budget_error(
-                        "actual CNY cost exceeds exact storage capacity",
-                    )
+            estimate = price_dispatch() if price_dispatch is not None else None
             self._apply_settlement(
                 counters, claims, unit=_CNY,
                 amount=estimate.amount_cny if estimate is not None else 0.0,
@@ -546,8 +773,7 @@ class ProviderBudgetService:
             if dispatched:
                 identity = (
                     run.run_id, attempt.provider_id, attempt.model_id, attempt.instance_id,
-                    attempt.retry_count, usage.total_input_tokens if usage is not None else 0,
-                    usage.output_tokens if usage is not None else 0,
+                    attempt.retry_count, *(tokens or (0, 0)),
                 )
 
                 def consume(
@@ -580,9 +806,12 @@ class ProviderBudgetService:
         claim_ids: tuple[str, ...],
     ) -> None:
         """Use only when the caller can prove there was no dispatch, not on timeout."""
-        with self.native_text_settlement(
+        tag = (self._image_identity(run, attempt)[0] if run.execution_kind == "image_generation"
+               else self._native_identity(run, attempt)[2])
+        with self._native_settlement(
             session=session, run=run, attempt=attempt, claim_ids=claim_ids,
-            usage=None, dispatched=False,
+            dispatch_key=self._native_key(run, attempt), quote_tag=tag, tokens=None,
+            price_dispatch=None,
         ):
             pass
 
@@ -1238,10 +1467,6 @@ class ProviderBudgetService:
     ) -> tuple[str, dict[str, object], str, str]:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         quote, rates, endpoint, proof = self._native_route(run.execution_kind, policy, attempt)
-        identity = json.dumps((
-            run.run_id, attempt.provider_id, attempt.model_id, attempt.instance_id,
-            attempt.retry_count,
-        ), ensure_ascii=False, separators=(",", ":"))
         quote_tag = self._stable_id(json.dumps(
             {
                 "rates": rates, "source": quote["source"], "revision": quote["revision"],
@@ -1250,7 +1475,14 @@ class ProviderBudgetService:
             ensure_ascii=False, sort_keys=True, separators=(",", ":"),
         ))
         # Keep the attempt key fixed: changed route evidence is a conflict, not a second permit.
-        return f"cny:{self._stable_id(identity)}", quote, quote_tag, endpoint
+        return self._native_key(run, attempt), quote, quote_tag, endpoint
+
+    def _native_key(self, run: RunRecord, attempt: NativeTextBudgetAttempt) -> str:
+        identity = json.dumps((
+            run.run_id, attempt.provider_id, attempt.model_id, attempt.instance_id,
+            attempt.retry_count,
+        ), ensure_ascii=False, separators=(",", ":"))
+        return f"cny:{self._stable_id(identity)}"
 
     def _claim_id(self, dispatch_key: str, period: str, quote_tag: str = "") -> str:
         tag = f":{quote_tag}" if quote_tag else ""
