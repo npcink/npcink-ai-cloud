@@ -97,6 +97,7 @@ P2 剩余旧写点：搜索／Reader 的显式与隐式派发，知识库向量�
   - `84d7758c` 与 WP B5 隔离签名联验 12 项通过：仅显式客户端模拟读取一页，未验 URL 不作证；暂停入口 409 零请求，普通测试路由不转发 URL，通搜、知乎及失败均不隐式抓取。不是用户入口。
 - **B7 第一批（开发分支，未部署）。** `wp-ai.short-text` 绑定供 editorial、classification 和 `text.ai`（Smart Ask/FAQ）共用；运行时按已验证实例冻结协议，Chat 证明不能用于 Responses。探测和单模型试跑共用 `compatibility.single_user_input`；同型号异协议试跑 409、无预占，未知协议不再隐式走 Chat。封网覆盖签名工具多轮、推理、预算、重放和失败不换协议。`vision.ai` 共享候选不等于文本计费；不改辅助摘要、Qwen、LiteLLM 默认、Ollama 向量、图像及音频专用接口。
 - **B7 辅助路径（封网核对）。** 未声明的兼容目录按运营声明→同实例已存协议→新模型默认 Chat，漏列且无证据不可用；LiteLLM `/model/info` 仍用该文本默认，`mode=chat` 不证明 Responses。`get_ops_summary` 白名单摘要硬编码 Chat，Service 和 Portal 入口均暂停，恢复前须另验协议，不能借用 WP 证明。图片提示翻译和规划从 `text.free-gpt55` 或解析失败后的 `text.balanced` 取实例，复用主链的 `text_adapter_matches` 校验选中实例与实际适配器绑定，失配不预占、不转备用。未新增查询，不改协议、价格或重试。
+- **B8 搜索退役（分批）。** 联查执行代码、连接配置、后台、环境与部署选择、测试和文档。先关退役搜索及 Reader 新建、重启和探测，旧行允许查看、停用与清凭据；再收拢外部服务页，最后清环境字段。保留 DeepSeek 通搜／单页、知乎内容／热榜各自计价、知识库 Jina 重排。
 - **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。
 - **A2 静态核对：** `m4:preview:sync` 按当前工作树打包，含未忽略的未跟踪文件，不接受指定提交。获准后用独立、干净的 detached 工作树核完整 SHA 与包清单，不能从开发分支 HEAD 同步；依赖或编排不符即停。脚本可在 API 排空前迁移，超时仍能继续，`recover` 只启动容器，不能代替停写或恢复备份。
 - **A2 早期预检（历史停止记录）。** 固定干净 `0be15d9e` 打包预演与 M4 镜像、编排、配置指纹匹配；SSH 指纹匹配，检查时无操作锁，`e460e4bc`／0094 健康，运行表仅终态、`claimed` 为 0（不是停写证明）。唯一 Flash Responses 证明有效。已批准 DeepSeek 输入／命中／输出 ¥2／0.04／8 每百万 token，日／月 ¥1／5；SiliconFlow 日／月 ¥3／15，接受旧图片生成暂不可用。旧 USD 0.5／2.5 是 Cloud 预算，非厂商币种。均未写入，未停服、迁移、同步或实发。当时 A3 仅做模拟预检，后续交付见本节首项。

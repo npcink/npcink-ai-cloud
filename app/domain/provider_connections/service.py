@@ -264,9 +264,17 @@ class ProviderConnectionAdminService:
                 )
             _preserve_connection_cost_fields(row, payload, normalized)
             config = normalized["config_json"]
-            model_connection = (
-                config["kind"].lower() not in _RUNTIME_CONFIG_CONNECTION_KINDS
-            )
+            retired = _retired_search_id(row)
+            kind = config["kind"].lower()
+            search = "web_search_provider" in (kind, normalized["provider_type"])
+            if retired or (search and normalized["provider_id"] not in SEARCH_ORIGINS):
+                if (
+                    retired != normalized["provider_id"] or normalized["enabled"]
+                    or normalized["credential"] or kind != normalized["provider_type"]
+                    or kind != "web_search_provider"
+                ):
+                    raise _retired_search_error()
+            model_connection = kind not in _RUNTIME_CONFIG_CONNECTION_KINDS
             guarded_identity = model_connection and normalized["enabled"]
             if guarded_identity:
                 _reject_duplicate_model_provider(session, normalized)
@@ -813,6 +821,8 @@ class ProviderConnectionAdminService:
                     status_code=404,
                 )
 
+            if _retired_search_id(row):
+                raise _retired_search_error()
             serialized = self._serialize(row)
             result = self._build_test_result(row, serialized, now=now, session=session)
             row.last_tested_at = now
@@ -2283,6 +2293,23 @@ def _disable_competing_runtime_connections(
         if slot == selected_slot:
             row.enabled = False
             row.status = "disabled"
+
+
+def _retired_search_id(row: ProviderConnection | None) -> str:
+    if row is None:
+        return ""
+    config = _dict(row.config_json)
+    if "web_search_provider" not in (_string(config.get("kind")).lower(), row.provider_type):
+        return ""
+    provider_id = _string(config.get("provider_id") or row.connection_id).lower()
+    return provider_id if provider_id not in SEARCH_ORIGINS else ""
+
+
+def _retired_search_error() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "web_search.unsupported_source", "Retired search sources can only be disabled or cleared.",
+        status_code=409,
+    )
 
 
 def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:

@@ -1213,13 +1213,13 @@ def test_runtime_settings_project_capability_provider_connections(
 
     service.save_connection(
         {
-            "connection_id": "search_tavily",
-            "provider_id": "tavily",
+            "connection_id": "search_deepseek",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
-            "display_name": "Tavily",
+            "display_name": "DeepSeek Search",
             "enabled": True,
-            "base_url": "https://api.tavily.example",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
             "config": {
@@ -1227,7 +1227,7 @@ def test_runtime_settings_project_capability_provider_connections(
                 "timeout_seconds": 9,
                 "api_key_labels": "primary",
             },
-            "credential": "tavily-secret",
+            "credential": "deepseek-secret",
         }
     )
     service.save_connection(
@@ -1350,10 +1350,10 @@ def test_runtime_settings_project_capability_provider_connections(
 
     serialized = service.list_connections()
     serialized_connections = {item["connection_id"]: item for item in serialized["connections"]}
-    assert serialized_connections["search_tavily"]["enabled"] is True
+    assert serialized_connections["search_deepseek"]["enabled"] is True
     assert serialized_connections["search_zhihu"]["enabled"] is True
-    assert serialized_connections["search_tavily"]["runtime_effective"] is False
-    assert serialized_connections["search_tavily"]["runtime_effective_reason"] == "unsupported"
+    assert serialized_connections["search_deepseek"]["runtime_effective"] is False
+    assert serialized_connections["search_deepseek"]["runtime_effective_reason"] == "price_missing"
     assert serialized_connections["search_zhihu"]["runtime_effective"] is False
     assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "price_missing"
     assert serialized_connections["image_unsplash"]["runtime_effective"] is True
@@ -1361,7 +1361,7 @@ def test_runtime_settings_project_capability_provider_connections(
     assert serialized_connections["embedding_siliconflow"]["enabled"] is False
     assert serialized_connections["embedding_tei"]["enabled"] is True
     serialized_text = str(serialized)
-    assert "tavily-secret" not in serialized_text
+    assert "deepseek-secret" not in serialized_text
     assert "zhihu-secret" not in serialized_text
     assert "unsplash-secret" not in serialized_text
     assert "siliconflow-secret" not in serialized_text
@@ -1639,43 +1639,14 @@ def test_retired_reader_cannot_become_an_execution_source(
     settings = _settings(database_url)
     service = ProviderConnectionAdminService(database_url, settings)
 
-    for connection_id, provider_id, base_url, runtime_profile_ids, credential in (
-        (
-            "search_tavily",
-            "tavily",
-            "https://api.tavily.com",
-            ["web-search.managed"],
-            "tavily-key",
-        ),
-        (
-            "search_jina_reader",
-            "jina_reader",
-            "https://r.jina.ai",
-            ["web-search.reader"],
-            "unused-synthetic",
-        ),
-        (
-            "search_bocha",
-            "bocha",
-            "https://api.bochaai.com/v1",
-            ["web-search.managed"],
-            "bocha-key",
-        ),
-    ):
-        service.save_connection(
-            {
-                "connection_id": connection_id,
-                "provider_id": provider_id,
-                "provider_type": "web_search_provider",
-                "kind": "web_search_provider",
-                "display_name": provider_id,
-                "enabled": True,
-                "base_url": base_url,
-                "capability_ids": ["web_search"],
-                "runtime_profile_ids": runtime_profile_ids,
-                "credential": credential,
-            }
-        )
+    with get_session(database_url) as session:
+        for source in ("tavily", "jina_reader", "bocha"):
+            session.add(ProviderConnection(
+                connection_id=f"search_{source}", display_name=source,
+                provider_type="web_search_provider", enabled=True,
+                config_json={"provider_id": source, "secretless": True},
+            ))
+        session.commit()
 
     connections = {
         item["connection_id"]: item for item in service.list_connections()["connections"]
@@ -1923,7 +1894,7 @@ def test_save_connection_accepts_supported_runtime_and_compatible_kinds(
         service.save_connection(
             {
                 "connection_id": "supported_kind",
-                "provider_id": "custom_provider",
+                "provider_id": "zhihu" if kind == "web_search_provider" else "custom_provider",
                 "provider_type": kind,
                 "kind": kind,
                 "enabled": False,

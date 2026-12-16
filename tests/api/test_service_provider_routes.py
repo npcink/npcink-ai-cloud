@@ -1375,23 +1375,23 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
     initial_connections = {
         item["connection_id"]: item for item in initial_response.json()["data"]["connections"]
     }
-    assert "search_apify" not in initial_connections
+    assert "search_deepseek_search" not in initial_connections
     assert "web_search_tavily" not in initial_connections
 
     create_response = client.post(
         "/internal/service/admin/provider-connections",
-        headers=build_internal_headers(idempotency_key="provider-connection-apify-save"),
+        headers=build_internal_headers(idempotency_key="provider-connection-deepseek_search-save"),
         json={
-            "connection_id": "search_apify",
-            "provider_id": "apify",
+            "connection_id": "search_deepseek_search",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
-            "display_name": "Apify",
+            "display_name": "DeepSeek Search",
             "enabled": True,
-            "base_url": "https://api.apify.com/v2",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "apify-provider-secret",
+            "credential": "deepseek_search-provider-secret",
         },
     )
     assert create_response.status_code == 200, create_response.text
@@ -1407,17 +1407,17 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
         item for item in projection["connections"] if item.get("kind") == "web_search_provider"
     ]
 
-    assert list(connections.keys()).count("search_apify") == 1
-    assert connections["search_apify"]["provider_id"] == "apify"
-    assert connections["search_apify"]["status"] == "ready"
-    assert connections["search_apify"]["configuration_status"] == "ready"
-    assert connections["search_apify"]["verification_status"] == "not_observed"
-    assert connections["search_apify"]["attention_required"] is True
-    assert connections["search_apify"]["attention_reasons"] == ["verification_not_observed"]
-    assert [item["connection_id"] for item in web_search_connections] == ["search_apify"]
+    assert list(connections.keys()).count("search_deepseek_search") == 1
+    assert connections["search_deepseek_search"]["provider_id"] == "deepseek_search"
+    assert connections["search_deepseek_search"]["status"] == "ready"
+    assert connections["search_deepseek_search"]["configuration_status"] == "ready"
+    assert connections["search_deepseek_search"]["verification_status"] == "not_observed"
+    assert connections["search_deepseek_search"]["attention_required"] is True
+    assert connections["search_deepseek_search"]["attention_reasons"] == ["verification_not_observed"]
+    assert [item["connection_id"] for item in web_search_connections] == ["search_deepseek_search"]
     capabilities = {item["capability_id"]: item for item in projection["capabilities"]}
-    assert capabilities["web_search"]["connection_ids"] == ["search_apify"]
-    assert "apify-provider-secret" not in json.dumps(projection)
+    assert capabilities["web_search"]["connection_ids"] == ["search_deepseek_search"]
+    assert "deepseek_search-provider-secret" not in json.dumps(projection)
 
 
 def _assert_admin_provider_test_failure_is_redacted(
@@ -1626,12 +1626,12 @@ def test_admin_provider_connection_test_redacts_web_search_exception(
         headers=build_internal_headers(idempotency_key="provider-search-failure-create"),
         json={
             "connection_id": "search_failure",
-            "provider_id": "tavily",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
             "display_name": "Search failure",
             "enabled": True,
-            "base_url": "https://api.tavily.test",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
             "credential": "search-probe-secret-value",
@@ -2025,7 +2025,7 @@ def test_admin_provider_connections_can_be_deleted(
         headers=build_internal_headers(idempotency_key="provider-connection-create-delete"),
         json={
             "connection_id": "delete_me_provider",
-            "provider_id": "delete_me",
+            "provider_id": "zhihu",
             "provider_type": "web_search_provider",
             "display_name": "Delete me",
             "enabled": True,

@@ -138,6 +138,9 @@ connection_tests: list[dict[str, Any]] = []
 test_failures: list[dict[str, Any]] = []
 
 for item in connections:
+    # Only current search providers have a slot. Missing prices must still fail the probe.
+    if item.get("kind") == "web_search_provider" and not item.get("runtime_selection_slot"):
+        continue
     summarized = summarize_connection(item)
     if bool(item.get("enabled")) and bool(item.get("configured")):
         for capability_id in summarized["capability_ids"]:
