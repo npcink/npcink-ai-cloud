@@ -356,6 +356,54 @@ def test_native_meter_consumes_only_original_live_settlement(
         assert_single_native_write(session, call)
 
 
+@pytest.mark.parametrize("corruption", ["wrong-parent", "wrong-tokens", "unused", "skipped"])
+def test_native_bad_or_unused_metering_leaves_original_claims(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, corruption: str,
+) -> None:
+    _deny_fx(monkeypatch)
+    commercial = CommercialService(database_url)
+    budget = ProviderBudgetService()
+    record_usage = commercial.record_provider_call_usage
+    with get_session(database_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        run = session.get_one(RunRecord, RUN_ID)
+        other = create_run(RuntimeRepository(session), run_id="wrong-meter-parent")
+        session.commit()
+        before = _budget_evidence(session)
+
+        def intercept(**kwargs: Any) -> None:
+            if corruption == "skipped":
+                return
+            if corruption == "wrong-parent":
+                kwargs["run"] = other
+            if corruption == "wrong-tokens":
+                kwargs["provider_call"].tokens_in = 88888
+            record_usage(**kwargs)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(commercial, "record_provider_call_usage", intercept)
+            with pytest.raises(ValueError, match="native CNY"):
+                if corruption == "unused":
+                    with budget.native_text_settlement(
+                        session=session, run=run, claim_ids=receipt.claim_ids, usage=USAGE,
+                        attempt=NativeTextBudgetAttempt(
+                            command.provider_id, command.model_id, command.instance_id, 0,
+                        ),
+                        dispatch_request=receipt.dispatch_request, endpoint_variant="chat_completions",
+                    ):
+                        pass
+                else:
+                    finish_bound(session, commercial, budget, command, receipt)
+        session.commit()
+        assert _budget_evidence(session) == before
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(UsageMeterEvent)))
+        assert not list(session.scalars(select(CreditLedgerEntry)))
+        call = finish_bound(session, commercial, budget, command, receipt)
+        assert_single_native_write(session, call)
+
+
 def reserve_usd_then_set_cny(
     session: Session, budget: ProviderBudgetService, run_id: str, *, cny_limit: float,
 ) -> tuple[str, ...]:

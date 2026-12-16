@@ -271,4 +271,4 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 
 截至 `195383cb`，分支 `pnpm run check:changed` 通过：938 项 Python 测试（分节结果有重叠，不累加），Ruff、32 个应用文件 mypy、发布策略、前端类型与 ESLint、Admin 静态契约均通过。保留一条 Starlette TestClient 弃用提示。仅本地模拟，未改真实模型配置，未做付费调用、CI、M4、生产或人工验收。
 
-[供应商 §48／CNY-06g1](provider-simplification.md#cny-06g1隔离原生文本只由活结算单写2026-12-16) 删除普通调用命令的 CNY 字段。隔离写入只使用原双期预算保存点内一次性消费的结算证据；重复结算只读回原调用，历史投影不变。
+[供应商 §48／CNY-06g1](provider-simplification.md#cny-06g1隔离原生文本只由活结算单写2026-12-16) 删除普通调用命令的 CNY 字段。隔离写入只使用原双期预算保存点内一次性消费的结算证据，父 run／可信 token 不匹配或未计量都回滚；重复结算只读回原调用，历史投影不变。

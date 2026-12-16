@@ -773,6 +773,8 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         if native_settlement is not None:
             if provider_call.cost != 0:
                 raise ValueError("native CNY metering cannot include USD cost")
+            if provider_call.run_id != run.run_id:
+                raise ValueError("native CNY metering requires the matching parent run")
             native_estimate = native_settlement.consume(session, provider_call)
             if native_estimate.amount_cny is not None:
                 native_amount = float(cny_amount(native_estimate.amount_cny))

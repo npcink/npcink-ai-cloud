@@ -504,10 +504,13 @@ class ProviderBudgetService:
             )
             session.flush()
             settlement = NativeTextBudgetSettlement(expected[0], estimate, replayed=False)
+            consumed = False
             if dispatched:
-                identity = (run.run_id, attempt.provider_id, attempt.model_id,
-                            attempt.instance_id, attempt.retry_count)
-                consumed = False
+                identity = (
+                    run.run_id, attempt.provider_id, attempt.model_id, attempt.instance_id,
+                    attempt.retry_count, usage.total_input_tokens if usage is not None else 0,
+                    usage.output_tokens if usage is not None else 0,
+                )
 
                 def consume(
                     proof: NativeTextBudgetSettlement, db: Session, call: ProviderCallRecord,
@@ -518,7 +521,8 @@ class ProviderBudgetService:
                         or db.get_nested_transaction() is not transaction
                         or not transaction.is_active
                         or (call.run_id, call.provider_id, call.model_id,
-                            call.instance_id, call.retry_count) != identity
+                            call.instance_id, call.retry_count, call.tokens_in, call.tokens_out,
+                        ) != identity
                     ):
                         raise ValueError(
                             "native CNY metering requires the original unused settlement",
@@ -528,6 +532,8 @@ class ProviderBudgetService:
                 object.__setattr__(settlement, "_consume", consume)
             try:
                 yield settlement
+                if dispatched and not consumed:
+                    raise ValueError("native CNY settlement completed without call metering")
             finally:
                 object.__setattr__(settlement, "_consume", None)
 
