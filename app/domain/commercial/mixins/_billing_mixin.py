@@ -495,7 +495,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             limit=None,
         )
         totals = self._aggregate_meter_events(events)
-        totals.update(self._aggregate_accounting_costs(events))
         return _SiteMeterRead(period_start_at, period_end_at, events, totals)
 
     def _read_admin_site_billing(
@@ -1519,9 +1518,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             accounting_fx = resolve_accounting_fx_rate(
                 rate_row.config_json if rate_row is not None and rate_row.enabled else None
             )
-            usage_totals.update(
-                self._aggregate_accounting_costs(meter_events)
-            )
             budget_state = self._build_budget_policy_state(
                 repository=repository,
                 subscription=subscription,
@@ -2299,14 +2295,18 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         }
         return renewed, snapshot, True
 
-    def _aggregate_meter_events(self, events: Sequence[object]) -> dict[str, float]:
+    def _aggregate_meter_events(
+        self, events: Sequence[object], *, snapshot_compat: bool = False,
+    ) -> dict[str, float]:
         totals: dict[str, float] = defaultdict(float)
         for event in events:
             meter_key = str(getattr(event, "meter_key", "") or "")
-            if not meter_key:
-                continue
-            totals[meter_key] += float(getattr(event, "quantity", 0.0) or 0.0)
-        return {key: round(value, 6) for key, value in sorted(totals.items())}
+            if meter_key == CNY_COST_METER:
+                totals.setdefault(meter_key, 0.0)  # Keep the original JSON key position.
+            elif meter_key:
+                totals[meter_key] += float(getattr(event, "quantity", 0.0) or 0.0)
+        rounded = {key: round(value, 6) for key, value in sorted(totals.items())}
+        return rounded | self._aggregate_accounting_costs(events, snapshot_compat=snapshot_compat)
 
     def _aggregate_accounting_costs(
         self,
@@ -3574,13 +3574,12 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             period_end_at=period_end_at,
             limit=None,
         )
-        totals = self._aggregate_meter_events(events)
+        totals = self._aggregate_meter_events(events, snapshot_compat=True)
         breakdown = self._aggregate_meter_breakdown(events)
         rate_row = repository.session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
         accounting_fx = resolve_accounting_fx_rate(
             rate_row.config_json if rate_row is not None and rate_row.enabled else None
         )
-        totals.update(self._aggregate_accounting_costs(events, snapshot_compat=True))
         breakdown["accounting_fx"] = accounting_fx.as_dict()
         return repository.upsert_billing_snapshot(
             snapshot_id=self._build_billing_snapshot_id(

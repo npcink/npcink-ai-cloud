@@ -2247,9 +2247,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 now=now,
             )
             totals = cast(Any, self)._aggregate_meter_events(meter_events)
-            totals.update(
-                cast(Any, self)._aggregate_accounting_costs(meter_events)
-            )
             budgets = cast(Any, self)._resolve_effective_subscription_budgets(
                 plan_version=plan_version,
                 subscription=primary_subscription,

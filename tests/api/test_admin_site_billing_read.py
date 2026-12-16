@@ -50,9 +50,10 @@ def test_site_billing_reads_period_once_for_all_sections(
     def collect_sql(conn, cursor, statement, params, context, executemany):
         statements.append(statement)
 
-    def collect_aggregate(events):
+    def collect_aggregate(events, *, snapshot_compat=False):
+        assert not snapshot_compat
         aggregations.append(len(events))
-        return aggregate(events)
+        return aggregate(events, snapshot_compat=snapshot_compat)
 
     monkeypatch.setattr(service, "_aggregate_accounting_costs", collect_aggregate)
     path = "/internal/service/admin/sites/site_alpha"
