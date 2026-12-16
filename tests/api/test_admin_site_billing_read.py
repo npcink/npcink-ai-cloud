@@ -44,16 +44,18 @@ def test_site_billing_reads_period_once_for_all_sections(
         session.commit()
 
     statements = []
+    settings_reads = []
     aggregations = []
     aggregate = service._aggregate_accounting_costs
 
     def collect_sql(conn, cursor, statement, params, context, executemany):
         statements.append(statement)
+        if "FROM service_settings" in statement:
+            settings_reads.append(params)
 
-    def collect_aggregate(events, *, snapshot_compat=False):
-        assert not snapshot_compat
+    def collect_aggregate(events, *, by_family=None):
         aggregations.append(len(events))
-        return aggregate(events, snapshot_compat=snapshot_compat)
+        return aggregate(events, by_family=by_family)
 
     monkeypatch.setattr(service, "_aggregate_accounting_costs", collect_aggregate)
     path = "/internal/service/admin/sites/site_alpha"
@@ -71,6 +73,8 @@ def test_site_billing_reads_period_once_for_all_sections(
         assert sum("FROM usage_meter_events" in sql for sql in statements) == 1
         assert sum("FROM billing_snapshots" in sql for sql in statements) == 1
         assert sum("FROM account_subscriptions" in sql for sql in statements) == 1
+        assert not any("commercial_accounting_fx" in params for params in settings_reads)
+        assert "accounting_fx" not in detail["usage_meter"]
         assert all(sql.lstrip().startswith("SELECT") for sql in statements)
         other = client.get(path.replace("site_alpha", "site_other"), headers=build_internal_headers())
         assert other.status_code == 200 and other.json()["data"]["usage_meter"]["items"] == []
@@ -167,3 +171,79 @@ def test_site_billing_sections_do_not_split_when_usage_arrives_after_read(
     assert len(reads) == 1
     latest = service.inspect_usage_meter("site_alpha")
     assert latest["totals"]["cost_cny"] == 0.01082
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+@pytest.mark.parametrize("sample", ["mixed", "zero", "unknown", "empty"])
+def test_snapshot_projects_the_same_validated_cny_as_the_ledger(tmp_path, request, backend, sample):
+    url = (request.getfixturevalue("disposable_pg") if backend == "postgres"
+           else f"sqlite+pysqlite:///{tmp_path / 'snapshot.sqlite3'}")
+    if backend == "sqlite":
+        init_schema(url)
+    ids = seed_read_costs(url)
+    with get_session(url) as session:
+        for row in session.scalars(select(UsageMeterEvent)):
+            if sample == "empty" or (sample in {"zero", "unknown"} and row.provider_call_id != ids[sample]):
+                session.delete(row)
+                continue
+            if row.dedupe_key.startswith("historical-fixture"):
+                row.ability_family = "duplicate-or-wrong-unit"
+            elif row.provider_call_id in (ids["micro"], ids["native"]):
+                row.ability_family = "text"
+            else:
+                row.ability_family = "tools"
+        session.commit()
+    service = CommercialService(url, now_factory=lambda: READ_NOW)
+    snapshot = service.rebuild_billing_snapshot("site_alpha")
+    inspection = service.reconcile_billing_snapshot("site_alpha")
+    totals = snapshot["totals"]
+    families = snapshot["breakdown"]["ability_families"]
+    assert totals == inspection["ledger_totals"]
+    assert "accounting_fx" not in snapshot["breakdown"]
+    subscription = service.get_admin_subscription(snapshot["subscription_id"])
+    assert "accounting_fx" not in subscription["budget_headroom"]
+    assert inspection["reconciliation"]["in_sync"] is True
+    assert sum(group.get("provider_calls", 0) for group in families.values()) == totals.get("provider_calls", 0)
+    assert (totals["cost_cny"], totals["cost_cny_known_count"], totals["cost_cny_unknown_count"],
+            totals["cost_cny_snapshot_missing_count"]) == {
+        "mixed": (0.00378604, 4, 2, 1), "zero": (0, 1, 0, 0),
+        "unknown": (0, 0, 1, 0), "empty": (0, 0, 0, 0),
+    }[sample]
+    assert {family: values["cost_cny"] for family, values in families.items() if "cost_cny" in values} == {
+        "mixed": {"text": 0.00182004, "tools": 0.001966},
+        "zero": {"tools": 0}, "unknown": {}, "empty": {},
+    }[sample]
+
+
+@pytest.mark.parametrize("difference", ["tick", "family", "missing-coverage", "wrong-coverage"])
+def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapshot(tmp_path, difference):
+    url = f"sqlite+pysqlite:///{tmp_path / 'reconciliation.sqlite3'}"
+    init_schema(url)
+    seed_read_costs(url)
+    service = CommercialService(url, now_factory=lambda: READ_NOW)
+    snapshot = service.rebuild_billing_snapshot("site_alpha")
+    with get_session(url) as session:
+        row = session.get(BillingSnapshot, snapshot["snapshot_id"])
+        totals = dict(row.totals_json)
+        breakdown = {**row.breakdown_json, "accounting_fx": {"source": "historical fixture"}}
+        if difference == "tick":
+            totals["cost_cny"] = 0.003786041
+        elif difference == "missing-coverage":
+            totals.pop("cost_cny_known_count", None)
+        elif difference == "wrong-coverage":
+            totals["cost_cny_unknown_count"] = 3
+        else:
+            breakdown["ability_families"] = {"wrong-family": {"cost_cny": 0.00378604}}
+        row.totals_json = totals
+        row.breakdown_json = breakdown
+        session.commit()
+    inspection = service.reconcile_billing_snapshot("site_alpha")
+    assert inspection["reconciliation"]["in_sync"] is False
+    if difference == "tick":
+        assert inspection["reconciliation"]["deltas"]["cost_cny"] == 1e-9
+    assert inspection["snapshot"]["totals"] == totals
+    assert service.list_billing_snapshots("site_alpha")["items"][0]["breakdown"] == breakdown
+    rebuilt = service.rebuild_billing_snapshot("site_alpha")
+    assert rebuilt["snapshot_id"] == snapshot["snapshot_id"]
+    assert rebuilt["breakdown"] == snapshot["breakdown"]
+    assert service.reconcile_billing_snapshot("site_alpha")["reconciliation"]["in_sync"] is True

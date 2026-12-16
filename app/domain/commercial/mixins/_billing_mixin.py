@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
 from math import isfinite
+from sys import float_info
 from typing import Any, cast
 from uuid import uuid4
 
@@ -37,18 +38,12 @@ from app.core.models import (
     BillingSnapshot,
     Plan,
     PlanVersion,
-    ServiceSetting,
     Site,
     UsageMeterEvent,
 )
 from app.domain.commercial.credits import (
     AI_CREDIT_RATE_VERSION,
     SUBSCRIPTION_TOPUP_SOURCE_TYPE,
-)
-from app.domain.commercial.currency import (
-    SERVICE_SETTING_ACCOUNTING_FX,
-    AccountingFxRate,
-    resolve_accounting_fx_rate,
 )
 from app.domain.commercial.errors import (
     CommercialConflictError,
@@ -270,6 +265,7 @@ class _SiteMeterRead:
     period_end_at: datetime
     events: list[UsageMeterEvent]
     totals: dict[str, float]
+    by_family: dict[str, dict[str, float]]
 
 
 class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
@@ -495,8 +491,9 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             period_end_at=period_end_at,
             limit=None,
         )
-        totals = self._aggregate_meter_events(events)
-        return _SiteMeterRead(period_start_at, period_end_at, events, totals)
+        by_family: dict[str, dict[str, float]] = {}
+        totals = self._aggregate_meter_events(events, by_family=by_family)
+        return _SiteMeterRead(period_start_at, period_end_at, events, totals, by_family)
 
     def _read_admin_site_billing(
         self,
@@ -514,7 +511,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         policy = self._normalize_commercial_policy(getattr(plan_version, "policy_json", None))
         return {
             "usage_meter": self._build_usage_meter(
-                repository, site.site_id, subscription, meter, limit=20,
+                site.site_id, subscription, meter, limit=20,
             ),
             "billing_snapshots": self._serialize_billing_snapshot_list(site.site_id, snapshots),
             "billing_reconciliation": (
@@ -675,10 +672,16 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             self._serialize_billing_snapshot(current_snapshot) if current_snapshot else None
         )
         snapshot_totals = current_snapshot.totals_json if current_snapshot is not None else {}
+        snapshot_breakdown = current_snapshot.breakdown_json if current_snapshot is not None else None
         tolerance = self._normalize_reconciliation_tolerance(policy.get("reconciliation"))
         mismatch = self._build_billing_mismatch(
             ledger_totals=meter.totals,
             snapshot_totals=snapshot_totals if isinstance(snapshot_totals, dict) else {},
+            ledger_by_family=meter.by_family,
+            snapshot_by_family=(
+                snapshot_breakdown.get("ability_families")
+                if isinstance(snapshot_breakdown, dict) else None
+            ),
             tolerance=tolerance,
             snapshot_present=current_snapshot is not None,
         )
@@ -1536,10 +1539,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 period_end_at=period_end_at,
             )
             usage_totals = self._aggregate_meter_events(meter_events)
-            rate_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
-            accounting_fx = resolve_accounting_fx_rate(
-                rate_row.config_json if rate_row is not None and rate_row.enabled else None
-            )
             budget_state = self._build_budget_policy_state(
                 repository=repository,
                 subscription=subscription,
@@ -1587,7 +1586,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 plan_version=plan_version,
                 effective_budgets=budgets,
                 topup_summary=topup_summary,
-                accounting_fx=accounting_fx,
             ),
             "budget_state": budget_state,
             "subscription_grace": self._build_subscription_grace_state(
@@ -1611,11 +1609,10 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 )
             subscription = repository.get_latest_account_subscription(site.account_id or "")
             meter = self._read_site_meter(repository, site_id, subscription, self.now_factory())
-            return self._build_usage_meter(repository, site_id, subscription, meter, limit=limit)
+            return self._build_usage_meter(site_id, subscription, meter, limit=limit)
 
     def _build_usage_meter(
         self,
-        repository: CommercialRepository,
         site_id: str,
         subscription: AccountSubscription | None,
         meter: _SiteMeterRead,
@@ -1623,17 +1620,12 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         limit: int,
     ) -> dict[str, object]:
         events = meter.events[: max(1, limit)]
-        rate_row = repository.session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
-        accounting_fx = resolve_accounting_fx_rate(
-            rate_row.config_json if rate_row is not None and rate_row.enabled else None
-        )
         return {
             "site_id": site_id,
             "subscription_id": subscription.subscription_id if subscription else "",
             "period_start_at": self._serialize_datetime(meter.period_start_at),
             "period_end_at": self._serialize_datetime(meter.period_end_at),
             "totals": meter.totals,
-            "accounting_fx": accounting_fx.as_dict(),
             "items": [self._serialize_meter_event(event) for event in events],
         }
 
@@ -2318,7 +2310,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         return renewed, snapshot, True
 
     def _aggregate_meter_events(
-        self, events: Sequence[object], *, snapshot_compat: bool = False,
+        self, events: Sequence[object], *, by_family: dict[str, dict[str, float]] | None = None,
     ) -> dict[str, float]:
         totals: dict[str, float] = defaultdict(float)
         for event in events:
@@ -2326,26 +2318,33 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             if meter_key == CNY_COST_METER:
                 totals.setdefault(meter_key, 0.0)  # Keep the original JSON key position.
             elif meter_key:
-                totals[meter_key] += float(getattr(event, "quantity", 0.0) or 0.0)
+                quantity = float(getattr(event, "quantity", 0.0) or 0.0)
+                totals[meter_key] += quantity
+                if by_family is not None:
+                    family = str(getattr(event, "ability_family", "") or "unclassified")
+                    family_totals = by_family.setdefault(family, {})
+                    family_totals[meter_key] = family_totals.get(meter_key, 0.0) + quantity
+        if by_family is not None:
+            for family, values in by_family.items():
+                by_family[family] = {key: round(value, 6) for key, value in values.items()}
         rounded = {key: round(value, 6) for key, value in sorted(totals.items())}
-        return rounded | self._aggregate_accounting_costs(events, snapshot_compat=snapshot_compat)
+        return rounded | self._aggregate_accounting_costs(events, by_family=by_family)
 
     def _aggregate_accounting_costs(
         self,
         events: Sequence[object],
         *,
-        snapshot_compat: bool = False,
+        by_family: dict[str, dict[str, float]] | None = None,
     ) -> dict[str, float]:
         cost_usd = 0.0
-        legacy_cny = 0.0
         cost_provider_calls: set[int] = set()
         metered_calls: set[int] = set()
-        snapshots: dict[int, tuple[int, int]] = {}
+        snapshots: dict[int, tuple[int, int, str]] = {}
         cost_events_without_provider_call = 0
         unlinked_metered_calls = 0
         unlinked_cny_count = 0
-        unlinked_cny_ticks = 0
-        owners = {} if snapshot_compat else ledger_call_owners(events)
+        cny_ticks_by_family: dict[str, int] = defaultdict(int)
+        owners = ledger_call_owners(events)
         for event in events:
             meter_key = getattr(event, "meter_key", "")
             if meter_key not in ("provider_calls", "cost", CNY_COST_METER):
@@ -2365,56 +2364,35 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 else:
                     cost_events_without_provider_call += 1
                 continue
-            if snapshot_compat:
-                # Preserve the billing snapshot writer's previous totals/rounding.
-                legacy_cny += max(0.0, quantity)
-                if provider_call_id > 0:
-                    snapshots.setdefault(provider_call_id, (0, 0))
-                continue
             if contradicts_ledger_call(event, owners.get(provider_call_id)):
                 continue
             ticks = cny_meter_ticks(quantity, getattr(event, "currency", None))
             if ticks is None:
                 continue
+            family = str(getattr(event, "ability_family", "") or "unclassified")
             if provider_call_id > 0:
                 persisted_id = int(getattr(event, "id", 0) or 0)
                 prior = snapshots.get(provider_call_id)
                 if prior is None or persisted_id < prior[0]:
-                    snapshots[provider_call_id] = (persisted_id, ticks)
+                    snapshots[provider_call_id] = (persisted_id, ticks, family)
             else:
                 unlinked_cny_count += 1
-                unlinked_cny_ticks += ticks
-        missing_snapshot_count = (
-            len(cost_provider_calls - snapshots.keys()) + cost_events_without_provider_call
-        )
-        totals = {
-            "cost_usd": round(cost_usd, 6),
-            "cost_cny_snapshot_missing_count": float(missing_snapshot_count),
-        }
-        if snapshot_compat:
-            return {**totals, "cost_cny": round(legacy_cny, 6)}
+                cny_ticks_by_family[family] += ticks
+        # Attribute the winner only after choosing it across the entire window.
+        for _, ticks, family in snapshots.values():
+            cny_ticks_by_family[family] += ticks
+        if by_family is not None:
+            for family, ticks in cny_ticks_by_family.items():
+                by_family.setdefault(family, {})[CNY_COST_METER] = ticks / CNY_TICKS_PER_YUAN
         return {
-            **totals,
-            "cost_cny": (sum(ticks for _, ticks in snapshots.values()) + unlinked_cny_ticks)
-            / CNY_TICKS_PER_YUAN,
+            "cost_usd": round(cost_usd, 6),
+            "cost_cny_snapshot_missing_count": float(
+                len(cost_provider_calls - snapshots.keys()) + cost_events_without_provider_call
+            ),
+            "cost_cny": sum(cny_ticks_by_family.values()) / CNY_TICKS_PER_YUAN,
             "cost_cny_known_count": len(snapshots) + unlinked_cny_count,
             "cost_cny_unknown_count": len((metered_calls | cost_provider_calls) - snapshots.keys())
             + cost_events_without_provider_call + unlinked_metered_calls,
-        }
-
-    def _aggregate_meter_breakdown(self, events: Sequence[object]) -> dict[str, object]:
-        by_family: dict[str, dict[str, float]] = defaultdict(lambda: defaultdict(float))
-        for event in events:
-            family = str(getattr(event, "ability_family", "") or "unclassified")
-            meter_key = str(getattr(event, "meter_key", "") or "")
-            if not meter_key:
-                continue
-            by_family[family][meter_key] += float(getattr(event, "quantity", 0.0) or 0.0)
-        return {
-            "ability_families": {
-                family: {key: round(value, 6) for key, value in sorted(values.items())}
-                for family, values in sorted(by_family.items())
-            }
         }
 
     def _build_pro_cloud_runtime_state(
@@ -3499,7 +3477,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         plan_version: object | None,
         effective_budgets: dict[str, object],
         topup_summary: dict[str, object] | None,
-        accounting_fx: AccountingFxRate,
     ) -> dict[str, object]:
         base_budgets = self._normalize_budgets(
             getattr(plan_version, "budgets_json", None) if plan_version is not None else None
@@ -3544,7 +3521,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 "cost": round(effective_cost_cny, 6),
             },
             "cost_currency": "CNY",
-            "accounting_fx": accounting_fx.as_dict(),
         }
 
     def _build_billing_mismatch(
@@ -3552,12 +3528,14 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         *,
         ledger_totals: dict[str, float],
         snapshot_totals: dict[str, object],
+        ledger_by_family: dict[str, dict[str, float]],
+        snapshot_by_family: object,
         tolerance: dict[str, float],
         snapshot_present: bool,
     ) -> dict[str, object]:
-        comparable_keys = ("runs", "provider_calls", "tokens_total", "cost", "cost_cny")
-        deltas: dict[str, float] = {}
-        mismatches: dict[str, dict[str, float]] = {}
+        comparable_keys = ("runs", "provider_calls", "tokens_total", "cost")
+        deltas: dict[str, float | None] = {}
+        mismatches: dict[str, object] = {}
         for key in comparable_keys:
             ledger_value = round(float(ledger_totals.get(key, 0.0) or 0.0), 6)
             snapshot_value = round(float(self._coerce_float(snapshot_totals.get(key))), 6)
@@ -3571,6 +3549,45 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     "delta": delta,
                     "tolerance": allowed_delta,
                 }
+        def evidence_number(value: object) -> int | float | None:
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= float_info.max:
+                return value
+            return None
+
+        for key in (
+            CNY_COST_METER, "cost_cny_known_count", "cost_cny_unknown_count",
+            "cost_cny_snapshot_missing_count",
+        ):
+            ledger_value = ledger_totals[key]
+            stored_value = evidence_number(snapshot_totals.get(key))
+            evidence_delta = (
+                float(abs(Decimal(str(ledger_value)) - Decimal(str(stored_value))))
+                if stored_value is not None else None
+            )
+            if key == CNY_COST_METER:
+                deltas[key] = evidence_delta if snapshot_present else ledger_value
+            if snapshot_present and evidence_delta != 0:
+                mismatches[key] = {
+                    "ledger": ledger_value,
+                    "snapshot": stored_value,
+                    "delta": evidence_delta,
+                    "tolerance": 0,
+                }
+
+        def family_amounts(groups: object) -> dict[str, int | float | None] | None:
+            if not isinstance(groups, dict) or any(not isinstance(group, dict) for group in groups.values()):
+                return None
+            amounts = {}
+            for family, group in groups.items():
+                if CNY_COST_METER in group:
+                    amounts[family] = evidence_number(group[CNY_COST_METER])
+            return amounts
+
+        if snapshot_present:
+            ledger_amounts = family_amounts(ledger_by_family)
+            snapshot_amounts = family_amounts(snapshot_by_family)
+            if ledger_amounts != snapshot_amounts:
+                mismatches["cost_cny_by_family"] = {"ledger": ledger_amounts, "snapshot": snapshot_amounts}
         return {
             "snapshot_present": snapshot_present,
             "in_sync": snapshot_present and not mismatches,
@@ -3596,13 +3613,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             period_end_at=period_end_at,
             limit=None,
         )
-        totals = self._aggregate_meter_events(events, snapshot_compat=True)
-        breakdown = self._aggregate_meter_breakdown(events)
-        rate_row = repository.session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
-        accounting_fx = resolve_accounting_fx_rate(
-            rate_row.config_json if rate_row is not None and rate_row.enabled else None
-        )
-        breakdown["accounting_fx"] = accounting_fx.as_dict()
+        by_family: dict[str, dict[str, float]] = {}
+        totals = self._aggregate_meter_events(events, by_family=by_family)
         return repository.upsert_billing_snapshot(
             snapshot_id=self._build_billing_snapshot_id(
                 site_id,
@@ -3618,7 +3630,9 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             period_start_at=period_start_at,
             period_end_at=period_end_at,
             totals_json=cast(dict[str, object], totals),
-            breakdown_json=breakdown,
+            breakdown_json={"ability_families": {
+                family: dict(sorted(values.items())) for family, values in sorted(by_family.items())
+            }},
         )
 
     def _build_subscription_billing_snapshot_status(
