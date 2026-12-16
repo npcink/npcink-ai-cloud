@@ -276,3 +276,5 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 [供应商 §48／CNY-06h1](provider-simplification.md#cny-06h1候选链接入隔离原生预算2026-12-16) 将隔离候选链的冻结顺序、协议和双期回执接入现有执行循环；普通 USD 候选不变，外部 RuntimeService 接纳拦截仍保留。
 
 [供应商 §48／CNY-06h2](provider-simplification.md#cny-06h2原生候选只携带人民币报价2026-12-16) 将 CNY／旧 USD 互斥收敛到 `RoutingCandidate` 值边界；快照和执行器不再各自清洗，原生预占保留冲突拒绝。
+
+[供应商 §48／CNY-06h3](provider-simplification.md#cny-06h3商业接纳前只读核对原生文本2026-12-16) 在商业接纳前复用冻结候选与预算配置的只读校验。原外部及 worker 停止条件仍有效；静态核对不占用、不估算、不承诺之后的额度。

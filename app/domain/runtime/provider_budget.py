@@ -209,10 +209,10 @@ class ProviderBudgetService:
         return ProviderBudgetClaimReceipt(claim_ids, estimated_cost, warning)
 
     def validate_native_text_chain(
-        self, run: RunRecord, routes: Sequence[tuple[NativeTextBudgetAttempt, str, int | None]],
+        self, *, execution_kind: str, policy: dict[str, object],
+        routes: Sequence[tuple[NativeTextBudgetAttempt, str, int | None]],
     ) -> None:
         """Reject mixed or altered routes before any candidate can be sent."""
-        policy = run.policy_json
         saved = policy.get("routing_candidates")
         evidence = policy.get("routing_explainability")
         order = [attempt.instance_id for attempt, _, _ in routes]
@@ -228,7 +228,41 @@ class ProviderBudgetService:
                     snapshot.get("context_window")) != (attempt.instance_id, endpoint, context_window)
             ):
                 raise self._native_budget_error("CNY chain requires the frozen text candidates")
-            self._native_identity(run, attempt)
+            self._native_route(execution_kind, policy, attempt)
+
+    def native_text_limits(
+        self, session: Session, provider_ids: Iterable[str],
+    ) -> tuple[dict[str, dict[str, Any]], float]:
+        """Resolve static policy only; occupancy is checked by the actual reservation."""
+        row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        config = row.config_json if row is not None and row.enabled else None
+        if not isinstance(config, dict) or invalid_native_budget_container(config):
+            raise self._native_budget_error("valid explicit CNY day and month limits are required")
+        providers = config.get("providers", {})
+        by_source: dict[str, list[tuple[object, ...]]] = {}
+        provider_ids = tuple(dict.fromkeys(provider_ids))
+        if any(provider_id not in providers for provider_id in provider_ids):
+            # Explicit settings, including a bad value, never need their fallback read.
+            connections = session.execute(select(
+                ProviderConnection.connection_id,
+                ProviderConnection.metadata_json,
+                ProviderConnection.config_json,
+            ).where(
+                ProviderConnection.enabled.is_(True),
+                ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
+            )).tuples()
+            by_source = self._native_connection_budget_sources(connections)
+        policies = {}
+        for provider_id in provider_ids:
+            policy = resolve_native_budget_policy(
+                providers, provider_id, by_source.get(provider_id, []),
+            )
+            if policy is None or policy["status"] != "ready":
+                raise self._native_budget_error(
+                    "valid explicit CNY day and month limits are required",
+                )
+            policies[provider_id] = policy
+        return policies, self._warning_ratio(config)
 
     def claim_native_text(
         self, *, session: Session, run: RunRecord, provider_id: str,
@@ -252,26 +286,8 @@ class ProviderBudgetService:
         )) or request.budget_minimum_cost_usd != 0:
             raise self._native_budget_error("CNY text request cannot include legacy USD prices")
         dispatch_request, output_tokens = self._normalize_native_request(request)
-        row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        config = row.config_json if row is not None and row.enabled else None
-        if not isinstance(config, dict) or invalid_native_budget_container(config):
-            raise self._native_budget_error("valid explicit CNY day and month limits are required")
-        providers = config.get("providers", {})
-        sources: list[tuple[object, ...]] = []
-        if provider_id not in providers:
-            # Explicit settings, including a bad value, never need a fallback read.
-            connections = session.execute(select(
-                ProviderConnection.connection_id,
-                ProviderConnection.metadata_json,
-                ProviderConnection.config_json,
-            ).where(
-                ProviderConnection.enabled.is_(True),
-                ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
-            )).tuples()
-            sources = self._native_connection_budget_sources(connections).get(provider_id, [])
-        policy = resolve_native_budget_policy(providers, provider_id, sources)
-        if policy is None or policy["status"] != "ready":
-            raise self._native_budget_error("valid explicit CNY day and month limits are required")
+        policies, warning_ratio = self.native_text_limits(session, (provider_id,))
+        policy = policies[provider_id]
         account_class = policy["account_class"]
         daily_limit = cny_amount(policy["daily_cny"])
         monthly_limit = cny_amount(policy["monthly_cny"])
@@ -306,7 +322,7 @@ class ProviderBudgetService:
                 session=session, run=run, dispatch_key=dispatch_key, provider_id=provider_id,
                 account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
                 estimated_cost=cny_amount(estimate.amount_cny),
-                warning_ratio=self._warning_ratio(config),
+                warning_ratio=warning_ratio,
                 unit=_CNY, quote_tag=quote_tag,
             )
         return NativeTextBudgetClaimReceipt(
@@ -1228,16 +1244,15 @@ class ProviderBudgetService:
         except (InvalidOperation, ValueError):
             raise self._native_budget_error("CNY budget total cannot be stored exactly") from None
 
-    def _native_identity(
-        self, run: RunRecord, attempt: NativeTextBudgetAttempt,
-    ) -> tuple[str, dict[str, object], str, str]:
+    def _native_route(
+        self, execution_kind: str, policy: dict[str, object], attempt: NativeTextBudgetAttempt,
+    ) -> tuple[dict[str, object], dict[str, float | None], str, str]:
         route = (attempt.provider_id, attempt.model_id, attempt.instance_id)
         if (
-            run.execution_kind != "text" or not all(route)
+            execution_kind != "text" or not all(route)
             or type(attempt.retry_count) is not int or not 0 <= attempt.retry_count <= 2_147_483_647
         ):
             raise self._native_budget_error("CNY attempt requires a complete route and retry")
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         saved = policy.get("routing_candidates")
         snapshots = [
             item for item in (saved if isinstance(saved, list) else [])
@@ -1265,8 +1280,16 @@ class ProviderBudgetService:
                 raise ValueError("partial snapshot")
         except (InvalidOperation, OverflowError, ValueError):
             raise self._native_budget_error("missing or invalid frozen CNY text quote") from None
+        return quote, rates, endpoint, proof
+
+    def _native_identity(
+        self, run: RunRecord, attempt: NativeTextBudgetAttempt,
+    ) -> tuple[str, dict[str, object], str, str]:
+        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+        quote, rates, endpoint, proof = self._native_route(run.execution_kind, policy, attempt)
         identity = json.dumps((
-            run.run_id, *route, attempt.retry_count,
+            run.run_id, attempt.provider_id, attempt.model_id, attempt.instance_id,
+            attempt.retry_count,
         ), ensure_ascii=False, separators=(",", ":"))
         quote_tag = self._stable_id(json.dumps(
             {

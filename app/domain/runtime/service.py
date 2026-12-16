@@ -326,6 +326,11 @@ class _ManagedLookupExecutor(Protocol):
 _CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
 
 
+def _require_native_text_released() -> None:
+    # The release boundary is unconditional. No request or setting bypasses it.
+    raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
+
+
 class RuntimeService:
     def __init__(
         self,
@@ -597,8 +602,17 @@ class RuntimeService:
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
             if has_saved_text_price_cny(merged_policy):
-                # Refuse before commercial admission can consume run credits.
-                raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
+                # Check static evidence before commercial admission; funding is checked at send.
+                try:
+                    self.provider_execution_service.validate_native_text_admission(
+                        session=session, execution_kind=request.execution_kind, policy=merged_policy,
+                        candidates=resolution.candidates,
+                    )
+                except ProviderExecutionError as error:
+                    raise RuntimeErrorBase(
+                        503, "runtime.execute_failed", _CNY_PRICING_NOT_READY,
+                    ) from error
+                _require_native_text_released()
             selected_candidate = resolution.selected_candidate
 
             if connector_envelope is not None:
@@ -2822,11 +2836,13 @@ class RuntimeService:
             candidates = resolution.candidates
         if has_saved_text_price_cny(policy):
             # Includes damaged native snapshots. Block before grounding or any Provider write.
-            self.run_lifecycle_service.fail_run(
-                repository, run, error_code="runtime.execute_failed",
-                error_message=_CNY_PRICING_NOT_READY,
-            )
-            return
+            try:
+                _require_native_text_released()
+            except RuntimeErrorBase as error:
+                self.run_lifecycle_service.fail_run(
+                    repository, run, error_code=error.error_code, error_message=error.message,
+                )
+                return
         if run.policy_json is not policy:
             run.policy_json = policy
 

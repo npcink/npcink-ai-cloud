@@ -405,6 +405,33 @@ class RuntimeProviderExecutionService:
             )
         return provider_call
 
+    def _require_native_text_chain(
+        self, *, execution_kind: str, policy: dict[str, object],
+        candidates: Sequence[ProviderCandidate],
+    ) -> ProviderBudgetService:
+        budget = self.budget_guard
+        if not isinstance(budget, ProviderBudgetService):
+            raise ProviderExecutionError(
+                "provider.budget_configuration_missing", "CNY chain requires a provider budget guard",
+                retryable=False,
+            )
+        budget.validate_native_text_chain(
+            execution_kind=execution_kind, policy=policy, routes=[
+                (NativeTextBudgetAttempt(c.provider_id, c.model_id, c.instance_id, 0),
+                 c.endpoint_variant, c.context_window) for c in candidates
+            ],
+        )
+        return budget
+
+    def validate_native_text_admission(
+        self, *, session: Session, execution_kind: str, policy: dict[str, object],
+        candidates: Sequence[ProviderCandidate],
+    ) -> None:
+        budget = self._require_native_text_chain(
+            execution_kind=execution_kind, policy=policy, candidates=candidates,
+        )
+        budget.native_text_limits(session, (c.provider_id for c in candidates))
+
     def execute_candidate_chain(
         self,
         *,
@@ -440,16 +467,10 @@ class RuntimeProviderExecutionService:
             getattr(candidate, "text_price_cny", None) is not None for candidate in candidates
         ):
             # RuntimeService still blocks these snapshots before reaching this isolated chain.
-            if not isinstance(self.budget_guard, ProviderBudgetService):
-                fail_candidate(None, False, "provider.budget_configuration_missing",
-                               "CNY chain requires a provider budget guard")
-                return
-            native_budget = self.budget_guard
             try:
-                native_budget.validate_native_text_chain(run, [
-                    (NativeTextBudgetAttempt(c.provider_id, c.model_id, c.instance_id, 0),
-                     c.endpoint_variant, c.context_window) for c in candidates
-                ])
+                native_budget = self._require_native_text_chain(
+                    execution_kind=run.execution_kind, policy=policy, candidates=candidates,
+                )
             except ProviderExecutionError as error:
                 fail_candidate(None, False, error.error_code, self._safe_error_message(run, error.message))
                 return

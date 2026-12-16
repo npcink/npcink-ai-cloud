@@ -493,8 +493,14 @@ def test_native_chain_validation_requires_snapshot_order_and_protocol(native_bud
     attempt = NativeTextBudgetAttempt("openai", request.model_id, request.instance_id, 0)
     with get_session(native_budget_url) as session:
         run.policy_json["routing_explainability"] = {"candidate_order": [request.instance_id]}
-        service.validate_native_text_chain(run, [(attempt, "responses", None)])
+        service.validate_native_text_chain(
+            execution_kind=run.execution_kind, policy=run.policy_json,
+            routes=[(attempt, "responses", None)],
+        )
         run.policy_json["routing_explainability"] = {"candidate_order": ["other"]}
         with pytest.raises(ProviderExecutionError, match="frozen text candidate order"):
-            service.validate_native_text_chain(run, [(attempt, "responses", None)])
+            service.validate_native_text_chain(
+                execution_kind=run.execution_kind, policy=run.policy_json,
+                routes=[(attempt, "responses", None)],
+            )
         session.rollback()

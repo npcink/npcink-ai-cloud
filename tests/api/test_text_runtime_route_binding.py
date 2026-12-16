@@ -10,6 +10,8 @@ from sqlalchemy import select
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import get_session
 from app.core.models import (
+    CatalogModel,
+    CreditLedgerEntry,
     ProviderBudgetClaim,
     ProviderCallRecord,
     ProviderConnection,
@@ -17,10 +19,13 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
     ServiceSetting,
+    UsageMeterEvent,
 )
 from app.core.secrets import encrypt_provider_connection_secret
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.routing.service import RoutingService
+from app.domain.runtime import service as outer_runtime
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.workers.runtime_queue import _build_runtime_service
 from tests.api.test_wordpress_ai_connector_runtime import (
@@ -31,6 +36,7 @@ from tests.api.test_wordpress_ai_connector_runtime import (
     _resolve,
 )
 from tests.conftest import seed_verified_text_model_evidence
+from tests.domain.test_native_text_pricing import QUOTE
 
 PRIMARY = "openai-wp-ai-connector-test"
 MODEL = "gpt-wp-ai-connector-test"
@@ -208,3 +214,94 @@ def test_text_dispatch_requires_the_frozen_configured_route(
         assert run.error_code == (None if accepted else "routing.text_route_changed")
         assert len(list(session.scalars(select(ProviderBudgetClaim)))) == (2 if accepted else 0)
         assert len(list(session.scalars(select(ProviderCallRecord)))) == (1 if accepted else 0)
+
+
+@pytest.mark.parametrize("mode", ["inline", "queue"])
+@pytest.mark.parametrize("case", ["closed", "valid", "bad-backup", "usd-limits", "connection-limits"])
+def test_native_text_static_preflight_before_commercial_acceptance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, case: str,
+) -> None:
+    url, client, _ = _build_client(tmp_path, qualify_text=False)
+    services = client.app.state.services
+    services.providers.clear()
+    if case != "closed":
+        # Only the unconditional release boundary is replaced inside this test.
+        monkeypatch.setattr(outer_runtime, "_require_native_text_released", lambda: None)
+    sent: list[str] = []
+
+    def reply(request: httpx.Request) -> httpx.Response:
+        assert request.url.host == "fixture.invalid" and request.method == "POST"
+        sent.append(request.url.path)
+        with get_session(url) as check:
+            pairs = list(check.scalars(select(ProviderBudgetClaim)))
+            assert len(pairs) == 2 and {(c.unit, c.status) for c in pairs} == {("CNY", "claimed")}
+        return httpx.Response(200, json={
+            "status": "completed", "output_text": "Fixture answer",
+            "usage": {"input_tokens": 1000, "output_tokens": 100},
+        })
+
+    real_init = OpenAIProviderAdapter.__init__
+
+    def init(self, *args, **kwargs):
+        real_init(self, *args, **{**kwargs, "transport": httpx.MockTransport(reply)})
+
+    monkeypatch.setattr(OpenAIProviderAdapter, "__init__", init)
+    with get_session(url) as session:
+        connection = session.get_one(ProviderConnection, "openai")
+        connection.base_url = "https://fixture.invalid/v1"
+        connection.secret_ciphertext = encrypt_provider_connection_secret(
+            "fixture", settings=services.settings,
+        )
+        binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding.candidate_instance_ids = [PRIMARY, BACKUP] if case == "bad-backup" else [PRIMARY]
+        if case == "bad-backup":
+            profile = session.get_one(RoutingProfile, binding.profile_id)
+            profile.default_policy_json = {**profile.default_policy_json, "allow_fallback": True}
+        for model_id in (MODEL, BACKUP_MODEL):
+            model = session.get_one(CatalogModel, model_id)
+            quote = None if model_id == BACKUP_MODEL and case == "bad-backup" else QUOTE
+            model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: quote}
+        limits = {"daily_cny": 1, "monthly_cny": 1}
+        providers = {"openai": limits}
+        if case == "usd-limits":
+            providers = {"openai": {"daily_usd": 1, "monthly_usd": 1}}
+        elif case == "connection-limits":
+            connection.metadata_json = {**(connection.metadata_json or {}), "spend_budget": limits}
+            providers = {}
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+            enabled=True, status="ready", config_json={"providers": providers},
+        ))
+        session.commit()
+    seed_verified_text_model_evidence(url)
+    payload = _payload()
+    if mode == "queue":
+        payload.update(execution_pattern="whole_run_offload", task_backend={
+            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
+            "polling_interval_sec": 1,
+        })
+    response = _execute(client, payload, idempotency_key="cny-preflight")
+    if case not in {"valid", "connection-limits"}:
+        assert response.status_code == 503
+        assert response.json()["error_code"] == "runtime.execute_failed"
+        assert not sent
+        with get_session(url) as session:
+            for table in (RunRecord, ProviderBudgetClaim, ProviderCallRecord, UsageMeterEvent,
+                          CreditLedgerEntry):
+                assert not list(session.scalars(select(table)))
+        return
+    assert response.status_code == 200
+    run_id = response.json()["data"]["run_id"]
+    if mode == "queue":
+        assert response.json()["data"]["status"] == "queued" and not sent
+        worker = _build_runtime_service(services.settings, services.runtime_queue)
+        worker.process_queued_runs(max_runs=1, timeout_seconds=0)
+    with get_session(url) as session:
+        assert session.get_one(RunRecord, run_id).status == "succeeded"
+        payments = list(session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
+        )))
+        assert [(row.meter_key, row.quantity, row.currency) for row in payments] == [
+            ("cost_cny", 0.0028, "CNY"),
+        ]
+        assert sent == ["/v1/responses"]
