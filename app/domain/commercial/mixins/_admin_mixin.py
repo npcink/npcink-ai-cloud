@@ -2209,26 +2209,13 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 primary_subscription,
                 now,
             )
-            meter_events = [
-                event
-                for event in usage_repository.list_usage_meter_events_for_admin(
-                    account_ids=[account_id],
-                    since=period_start_at,
-                    limit=None,
-                )
-                if (
-                    primary_subscription is None
-                    or str(getattr(event, "subscription_id", "") or "")
-                    == primary_subscription.subscription_id
-                )
-                and (
-                    period_end_at is None
-                    or (
-                        (event_created_at := getattr(event, "created_at", None)) is not None
-                        and cast(Any, self)._normalize_datetime(event_created_at) <= period_end_at
-                    )
-                )
-            ]
+            meter_events = cast(Any, self)._list_account_period_meter_events(
+                usage_repository,
+                account_id=account_id,
+                subscription=primary_subscription,
+                period_start_at=period_start_at,
+                period_end_at=period_end_at,
+            )
             credit_ledger_entries = credit_repository.list_credit_ledger_entries(
                 account_ids=[account_id],
                 subscription_id=(

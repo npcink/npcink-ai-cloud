@@ -21,6 +21,7 @@ from app.adapters.repositories.commercial_service_audit_repository import (
 from app.adapters.repositories.commercial_subscription_lifecycle_repository import (
     CommercialSubscriptionLifecycleRepository,
 )
+from app.adapters.repositories.commercial_usage_queries import CommercialUsageQueries
 from app.core.db import get_session
 from app.core.models import (
     CREDIT_LEDGER_EVENT_GRANT,
@@ -1469,6 +1470,36 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "reason_code": "stable",
         }
 
+    def _list_account_period_meter_events(
+        self,
+        repository: CommercialUsageQueries,
+        *,
+        account_id: str,
+        subscription: AccountSubscription | None,
+        period_start_at: datetime,
+        period_end_at: datetime | None,
+    ) -> list[UsageMeterEvent]:
+        # Keep subscription and upper-bound checks on the ORM-visible rows.
+        return [
+            event
+            for event in repository.list_usage_meter_events_for_admin(
+                account_ids=[account_id],
+                since=period_start_at,
+                limit=None,
+            )
+            if (
+                subscription is None
+                or str(getattr(event, "subscription_id", "") or "") == subscription.subscription_id
+            )
+            and (
+                period_end_at is None
+                or (
+                    (event_created_at := getattr(event, "created_at", None)) is not None
+                    and self._normalize_datetime(event_created_at) <= period_end_at
+                )
+            )
+        ]
+
     def get_admin_subscription(self, subscription_id: str) -> dict[str, object]:
         with get_session(self.database_url) as session:
             repository = CommercialRepository(session)
@@ -1497,22 +1528,13 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             )
             now = self.now_factory()
             period_start_at, period_end_at = self._resolve_period(subscription, now)
-            meter_events = [
-                event
-                for event in repository.list_usage_meter_events_for_admin(
-                    account_ids=[subscription.account_id],
-                    since=period_start_at,
-                    limit=None,
-                )
-                if str(getattr(event, "subscription_id", "") or "") == subscription.subscription_id
-                and (
-                    period_end_at is None
-                    or (
-                        (event_created_at := getattr(event, "created_at", None)) is not None
-                        and self._normalize_datetime(event_created_at) <= period_end_at
-                    )
-                )
-            ]
+            meter_events = self._list_account_period_meter_events(
+                repository,
+                account_id=subscription.account_id,
+                subscription=subscription,
+                period_start_at=period_start_at,
+                period_end_at=period_end_at,
+            )
             usage_totals = self._aggregate_meter_events(meter_events)
             rate_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
             accounting_fx = resolve_accounting_fx_rate(

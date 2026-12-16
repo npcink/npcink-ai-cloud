@@ -125,6 +125,41 @@ def test_ledger_cny_known_unknown_and_legacy_missing_survive_call_cleanup(tmp_pa
     assert totals["cost_usd"] == 0.000373
 
 
+def test_admin_account_period_preserves_subscription_scope_and_unbounded_rows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'account-period.db'}"
+    init_schema(url)
+    seed_read_costs(url)
+    now = READ_NOW
+    commercial = CommercialService(url, now_factory=lambda: now)
+    with get_session(url) as session:
+        subscription = session.scalars(select(AccountSubscription)).one()
+        subscription_id, account_id = subscription.subscription_id, subscription.account_id
+        subscription.current_period_end_at = now
+        previous, after = now - timedelta(seconds=1), now + timedelta(microseconds=1)
+        rows = [(subscription_id, previous)] * 62 + [
+            (subscription_id, after), (None, previous), ("other-subscription", previous),
+            (subscription_id, now - timedelta(days=31)),
+        ]
+        for index, (meter_subscription, created_at) in enumerate(rows):
+            session.add(UsageMeterEvent(
+                site_id="site_alpha", account_id=account_id, subscription_id=meter_subscription,
+                created_at=created_at, event_kind="run", meter_key="runs", quantity=1,
+                dedupe_key=f"scope-fixture:{index}",
+            ))
+        session.commit()
+
+    detail = commercial.get_admin_subscription(subscription_id)["usage_totals"]
+    account = commercial.get_admin_account_quota_summary(account_id)["totals"]
+    assert detail == account
+    assert account["runs"] == 62 and account["cost_cny"] == 0.00378604
+
+    monkeypatch.setattr(commercial, "_select_primary_subscription", lambda subscriptions: None)
+    unbound = commercial.get_admin_account_quota_summary(account_id)["totals"]
+    assert unbound["runs"] == 64 and unbound["cost_cny"] == account["cost_cny"]
+
+
 def test_stats_and_usage_service_use_cny_evidence_without_multiplying_usage(tmp_path: Path) -> None:
     url = f"sqlite+pysqlite:///{tmp_path / 'cost-read-stats.db'}"
     init_schema(url)
