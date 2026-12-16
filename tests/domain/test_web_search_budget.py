@@ -27,6 +27,10 @@ class FakeSearchProvider:
         self.calls = 0
         self.cost = cost
 
+    @property
+    def query_cost(self) -> float:
+        return max(0.0, self.cost)
+
     def search(self, **_: object) -> WebSearchExecutionResult:
         self.calls += 1
         return WebSearchExecutionResult(
@@ -282,3 +286,88 @@ def test_managed_search_usage_keeps_provider_specific_prices_and_models() -> Non
         usage = _build_provider(settings, name)._usage(0, error_code="provider.timeout")
         assert (usage.provider_id, usage.model_id, usage.cost) == (name, model, price)
         assert usage.error_code == "provider.timeout"
+
+
+def test_web_search_budget_uses_provider_query_fee_as_minimum_reservation(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url = f"sqlite+pysqlite:///{tmp_path / 'web-search-budget-query-fee.sqlite3'}"
+    init_schema(database_url)
+    provider = FakeSearchProvider(cost=0.03)
+    monkeypatch.setattr(
+        "app.domain.web_search.service._build_provider",
+        lambda settings, provider_id: provider,
+    )
+    with get_session(database_url) as session:
+        session.add(_service_setting(daily_usd=0.015, conservative_cost=0.01))
+        session.commit()
+    with get_session(database_url) as session:
+        with pytest.raises(WebSearchProviderError, match="budget") as error:
+            WebSearchService(Settings(
+                _env_file=None, database_url=database_url,
+                web_search_provider="tavily", web_search_tavily_api_key="test-key",
+            )).execute(
+                site_id="site-web-search-budget",
+                ability_name=WEB_SEARCH_ABILITY,
+                contract_version=WEB_SEARCH_CONTRACT,
+                input_payload=_input(),
+                run_id="run-web-search-budget-query-fee",
+                budget_guard=ProviderBudgetService(),
+                budget_session=session,
+                budget_run=_run(),
+            )
+        assert error.value.error_code == "provider.budget_exceeded"
+        assert provider.calls == 0
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_web_search_zero_query_fee_keeps_existing_unpriced_floor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failed: bool,
+) -> None:
+    database_url = f"sqlite+pysqlite:///{tmp_path / 'web-search-budget-zero-floor.sqlite3'}"
+    init_schema(database_url)
+    class UnpricedProvider(FakeSearchProvider):
+        def search(self, **kwargs: object) -> WebSearchExecutionResult:
+            result = super().search(**kwargs)
+            if failed:
+                raise WebSearchProviderError("web_search.tavily_http_error", "offline", usage=result.usage)
+            return result
+
+    provider = UnpricedProvider(cost=0.0)
+    monkeypatch.setattr(
+        "app.domain.web_search.service._build_provider",
+        lambda settings, provider_id: provider,
+    )
+    with get_session(database_url) as session:
+        session.add(_service_setting(daily_usd=0.015, conservative_cost=0.01))
+        session.commit()
+        settings = Settings(_env_file=None, database_url=database_url,
+                            web_search_provider="tavily", web_search_tavily_api_key="test-key")
+        service = WebSearchService(settings)
+        def perform(run: RunRecord) -> WebSearchExecutionResult:
+            return service.execute(
+                site_id=run.site_id, ability_name=WEB_SEARCH_ABILITY,
+                contract_version=WEB_SEARCH_CONTRACT, input_payload=_input(),
+                run_id=run.run_id, budget_guard=ProviderBudgetService(),
+                budget_session=session, budget_run=run,
+            )
+
+        if failed:
+            with pytest.raises(WebSearchProviderError, match="offline") as first_error:
+                perform(_run())
+            assert first_error.value.usage is not None and first_error.value.usage.cost == 0.0
+        else:
+            assert perform(_run()).usage.cost == 0.0
+        session.commit()
+        with pytest.raises(WebSearchProviderError, match="budget"):
+            next_run = _run()
+            next_run.run_id += "-second"
+            perform(next_run)
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2
+        assert {claim.actual_cost for claim in claims} == {0.01}
+        assert provider.calls == 1

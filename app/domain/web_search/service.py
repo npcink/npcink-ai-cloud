@@ -295,9 +295,7 @@ class WebSearchService:
                     input_payload={"query": query, "options": options},
                     policy={"provider": candidate},
                     timeout_ms=30_000,
-                    budget_minimum_cost_usd=max(
-                        0.0, float(getattr(provider, "_cost_per_query", lambda: 0.0)() or 0.0),
-                    ),
+                    budget_minimum_cost_usd=provider.query_cost,
                 )
                 try:
                     budget_claim = budget_guard.claim_for_dispatch(
@@ -346,7 +344,7 @@ class WebSearchService:
                             claim_ids=budget_claim_ids,
                             actual_cost_usd=None
                             if error.error_code.startswith("provider.")
-                            else error.usage.cost,
+                            else error.usage.cost or None,
                         )
                         error.usage = replace(
                             error.usage,
@@ -370,7 +368,7 @@ class WebSearchService:
                 budget_guard.reconcile(
                     session=claimed_budget_session,
                     claim_ids=budget_claim_ids,
-                    actual_cost_usd=result.usage.cost,
+                    actual_cost_usd=result.usage.cost or None,
                 )
                 result.usage = replace(
                     result.usage,
@@ -411,6 +409,11 @@ class _BaseWebSearchProvider(ABC):
     @abstractmethod
     def _cost_per_query(self) -> float: ...
 
+    @property
+    def query_cost(self) -> float:
+        """One normalized legacy query fee shared by usage and reservation."""
+        return max(0.0, float(self._cost_per_query() or 0.0))
+
     @abstractmethod
     def search(
         self,
@@ -428,7 +431,7 @@ class _BaseWebSearchProvider(ABC):
             instance_id=self.instance_id,
             region=str(self.settings.deployment_region or "unspecified"),
             latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=max(0.0, float(self._cost_per_query() or 0.0)),
+            cost=self.query_cost,
             error_code=error_code,
         )
 
