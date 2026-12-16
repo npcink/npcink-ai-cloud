@@ -227,6 +227,40 @@ def test_web_search_budget_uses_distinct_run_ids_at_same_second_limit(
         assert provider.calls == 1
 
 
+def test_replayed_web_search_does_not_dispatch_or_switch_auto_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url = f"sqlite+pysqlite:///{tmp_path / 'web-search-budget-replay.sqlite3'}"
+    init_schema(database_url)
+    providers = {name: FakeSearchProvider() for name in ("tavily", "bocha")}
+    monkeypatch.setattr("app.domain.web_search.service._build_provider",
+                        lambda settings, provider_id: providers[provider_id])
+    with get_session(database_url) as session:
+        setting = _service_setting(daily_usd=1)
+        setting.config_json = {**setting.config_json, "require_provider_configuration": False}
+        session.add(setting)
+        session.commit()
+        service = WebSearchService(Settings(
+            _env_file=None, database_url=database_url, web_search_provider="auto",
+            web_search_tavily_api_key="fake", web_search_bocha_api_key="fake",
+        ))
+        run = _run()
+        kwargs = dict(site_id=run.site_id, ability_name=WEB_SEARCH_ABILITY,
+                      contract_version=WEB_SEARCH_CONTRACT, input_payload=_input(), run_id=run.run_id,
+                      budget_guard=ProviderBudgetService(), budget_session=session, budget_run=run)
+        first = service.execute(**kwargs)
+        session.commit()
+        with pytest.raises(WebSearchProviderError) as error:
+            service.execute(**kwargs)
+        assert error.value.error_code == "provider.budget_dispatch_replayed"
+        assert error.value.usage is None
+        session.commit()
+        assert [provider.calls for provider in providers.values()] == [1, 0]
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert {row.claim_id for row in claims} == set(first.usage.budget_claim_ids)
+        assert all(row.status == "reconciled" and row.actual_cost == 0.001 for row in claims)
+
+
 def test_managed_search_usage_keeps_provider_specific_prices_and_models() -> None:
     settings = Settings(
         _env_file=None,

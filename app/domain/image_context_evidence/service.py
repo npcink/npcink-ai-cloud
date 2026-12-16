@@ -134,7 +134,7 @@ class ImageContextEvidenceService:
                     "budget session and run are required when a budget guard is configured"
                 )
             try:
-                budget_claim = budget_guard.claim_before_dispatch(
+                budget_claim = budget_guard.claim_for_dispatch(
                     session=budget_session,
                     run=budget_run,
                     provider_id=provider_id,

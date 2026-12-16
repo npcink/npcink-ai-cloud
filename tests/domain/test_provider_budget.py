@@ -91,7 +91,7 @@ def test_provider_budget_reserves_for_requested_output_bound(
             request=request,
         )
         if allowed:
-            receipt = service.claim_before_dispatch(**claim_args)
+            receipt = service.reserve_legacy(**claim_args)
             assert receipt is not None
             assert receipt.estimated_cost_usd == pytest.approx(
                 0.2048 if payload else 0.1024,
@@ -99,7 +99,7 @@ def test_provider_budget_reserves_for_requested_output_bound(
             )
         else:
             with pytest.raises(ProviderExecutionError) as error:
-                service.claim_before_dispatch(**claim_args)
+                service.reserve_legacy(**claim_args)
             assert error.value.error_code == "provider.budget_exceeded"
     dispose_engine(database_url)
 
@@ -154,7 +154,7 @@ def test_provider_budget_claim_is_idempotent_and_fails_closed(tmp_path: Path) ->
     )
     service = ProviderBudgetService()
     with get_session(database_url) as session:
-        first = service.claim_before_dispatch(
+        first = service.reserve_legacy(
             session=session,
             run=run,
             provider_id="openai",
@@ -166,7 +166,7 @@ def test_provider_budget_claim_is_idempotent_and_fails_closed(tmp_path: Path) ->
         session.commit()
 
     with get_session(database_url) as session:
-        replay = service.claim_before_dispatch(
+        replay = service.reserve_legacy(
             session=session,
             run=run,
             provider_id="openai",
@@ -189,7 +189,7 @@ def test_provider_budget_claim_is_idempotent_and_fails_closed(tmp_path: Path) ->
     exhausted_request = replace(request, run_id=exhausted_run.run_id)
     with get_session(database_url) as session:
         with pytest.raises(ProviderExecutionError) as error:
-            service.claim_before_dispatch(
+            service.reserve_legacy(
                 session=session,
                 run=exhausted_run,
                 provider_id="openai",
@@ -257,7 +257,7 @@ def test_provider_budget_rolls_day_and_month_counters_forward(
             return run, request
 
         first_run, first_request = build_request("run-budget-jan")
-        first_receipt = service.claim_before_dispatch(
+        first_receipt = service.reserve_legacy(
             session=session,
             run=first_run,
             provider_id="openai",
@@ -268,7 +268,7 @@ def test_provider_budget_rolls_day_and_month_counters_forward(
 
         clock[0] = datetime(2026, 2, 1, 0, 1, tzinfo=UTC)
         second_run, second_request = build_request("run-budget-feb")
-        second_receipt = service.claim_before_dispatch(
+        second_receipt = service.reserve_legacy(
             session=session,
             run=second_run,
             provider_id="openai",
@@ -356,7 +356,7 @@ def test_provider_budget_emits_warning_at_configured_threshold(tmp_path: Path) -
     )
 
     with get_session(database_url) as session:
-        receipt = ProviderBudgetService().claim_before_dispatch(
+        receipt = ProviderBudgetService().reserve_legacy(
             session=session,
             run=run,
             provider_id="openai",
@@ -584,7 +584,7 @@ def test_provider_budget_policy_edit_updates_limit_without_resetting_usage(
 
     first_run, first_request = _budget_run("run-budget-policy-a")
     with get_session(database_url) as session:
-        receipt = service.claim_before_dispatch(
+        receipt = service.reserve_legacy(
             session=session,
             run=first_run,
             provider_id="openai",
@@ -597,7 +597,7 @@ def test_provider_budget_policy_edit_updates_limit_without_resetting_usage(
     second_run, second_request = _budget_run("run-budget-policy-b")
     with get_session(database_url) as session:
         with pytest.raises(ProviderExecutionError) as error:
-            service.claim_before_dispatch(
+            service.reserve_legacy(
                 session=session,
                 run=second_run,
                 provider_id="openai",
@@ -624,7 +624,7 @@ def test_provider_budget_policy_edit_updates_limit_without_resetting_usage(
         session.commit()
 
     with get_session(database_url) as session:
-        receipt = service.claim_before_dispatch(
+        receipt = service.reserve_legacy(
             session=session,
             run=second_run,
             provider_id="openai",
@@ -729,7 +729,7 @@ def test_legacy_rejected_claim_does_not_spend_or_survive_caller_rollback(
     try:
         with get_session(url) as session:
             with pytest.raises(ProviderExecutionError) as error:
-                service.claim_before_dispatch(
+                service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -757,12 +757,12 @@ def test_legacy_budget_releases_only_known_zero_and_rolls_back_reconciliation(
             config_json={"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}},
         ))
         session.flush()
-        initial = service.claim_before_dispatch(
+        initial = service.reserve_legacy(
             session=session, run=run, request=request,
             provider_id="openai", model_id=request.model_id,
         )
         retry_request = replace(request, retry_count=1)
-        retry = service.claim_before_dispatch(
+        retry = service.reserve_legacy(
             session=session, run=run, request=retry_request,
             provider_id="openai", model_id=request.model_id,
         )
@@ -823,7 +823,7 @@ def test_rejected_claim_leaves_budget_unchanged_when_failed_run_is_committed(
             session.add(Site(site_id="site_alpha", name="Fixture", status="active"))
             _save_budget_limits(session)
             if existing_counter:
-                service.claim_before_dispatch(
+                service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -839,7 +839,7 @@ def test_rejected_claim_leaves_budget_unchanged_when_failed_run_is_committed(
             failed_run = create_run(repository, run_id="run-denied-then-committed")
             reject_request = replace(request, run_id=failed_run.run_id, site_id=failed_run.site_id)
             with pytest.raises(ProviderExecutionError) as error:
-                service.claim_before_dispatch(
+                service.reserve_legacy(
                     session=session, run=failed_run, request=reject_request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -867,7 +867,7 @@ def test_fully_reserved_dispatch_replays_in_day_month_order_across_rollover(tmp_
     try:
         with get_session(url) as session:
             _save_budget_limits(session, day=0.05, month=0.05)
-            first = service.claim_before_dispatch(
+            first = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             )
@@ -877,7 +877,7 @@ def test_fully_reserved_dispatch_replays_in_day_month_order_across_rollover(tmp_
         for instant in (clock[0], datetime(2027, 1, 1, 0, 1, tzinfo=UTC)):
             clock[0] = instant
             with get_session(url) as session:
-                replay = service.claim_before_dispatch(
+                replay = service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -901,7 +901,7 @@ def test_reconcile_locks_counters_before_claims_and_ignores_stale_claims(tmp_pat
     try:
         with get_session(url) as session:
             _save_budget_limits(session)
-            first = service.claim_before_dispatch(
+            first = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             )
@@ -949,7 +949,7 @@ def test_successful_reservation_stays_in_caller_transaction(tmp_path: Path) -> N
         with get_session(url) as session:
             _save_budget_limits(session)
         with get_session(url) as session:
-            receipt = service.claim_before_dispatch(
+            receipt = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             )
@@ -971,7 +971,7 @@ def test_claim_admission_refreshes_counter_after_lock(tmp_path: Path) -> None:
         with get_session(url) as session:
             _save_budget_limits(session, day=0.1, month=0.1)
             run, request = _budget_run("stale-first")
-            assert service.claim_before_dispatch(
+            assert service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             ) is not None
@@ -980,14 +980,14 @@ def test_claim_admission_refreshes_counter_after_lock(tmp_path: Path) -> None:
             stale_counters = list(stale.scalars(select(ProviderBudgetCounter)))
             assert [r.reserved_cost for r in stale_counters] == [0.05, 0.05]
             run, request = _budget_run("stale-second")
-            assert service.claim_before_dispatch(
+            assert service.reserve_legacy(
                 session=current, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             ) is not None
             current.commit()
             run, request = _budget_run("stale-third")
             with pytest.raises(ProviderExecutionError) as error:
-                service.claim_before_dispatch(
+                service.reserve_legacy(
                     session=stale, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -1018,7 +1018,7 @@ def test_local_sqlite_writers_serialize_dispatch_and_capacity(
         with get_session(url) as session:
             barrier.wait(timeout=10)
             try:
-                receipt = service.claim_before_dispatch(
+                receipt = service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -1058,7 +1058,7 @@ def test_budget_warning_flag_only_marks_the_period_above_threshold(tmp_path: Pat
     try:
         with get_session(url) as session:
             _save_budget_limits(session, day=0.06, month=10)
-            receipt = service.claim_before_dispatch(
+            receipt = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             )
@@ -1083,7 +1083,7 @@ def test_legacy_budget_rejects_foreign_units_before_replay_or_settlement(
     try:
         with get_session(url) as session:
             _save_budget_limits(session)
-            receipt = service.claim_before_dispatch(
+            receipt = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             )
@@ -1101,7 +1101,7 @@ def test_legacy_budget_rejects_foreign_units_before_replay_or_settlement(
             before = _counter_state(session)
         with get_session(url) as session:
             with pytest.raises(ProviderExecutionError, match="non-USD record"):
-                service.claim_before_dispatch(
+                service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -1110,7 +1110,7 @@ def test_legacy_budget_rejects_foreign_units_before_replay_or_settlement(
             if foreign_row == "counter":
                 new_run, new_request = _budget_run("new-legacy-reservation")
                 with pytest.raises(ProviderExecutionError, match="non-USD record"):
-                    service.claim_before_dispatch(
+                    service.reserve_legacy(
                         session=session, run=new_run, request=new_request,
                         provider_id="openai", model_id=new_request.model_id,
                     )

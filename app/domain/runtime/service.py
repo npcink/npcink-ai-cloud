@@ -27,7 +27,7 @@ from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.error_taxonomy import get_error_taxonomy
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.logging import get_logger
 from app.core.models import (
     RUN_CALLBACK_STATUS_FAILED,
@@ -2989,14 +2989,15 @@ class RuntimeService:
                 successful_retry_count = retry_count
                 break
             except ProviderExecutionError as error:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=ProviderCallEvidenceCommand.from_error(
-                        candidate, error, timeout_ms=timeout_ms, retry_count=retry_count,
-                    ),
-                    usage_context={"source_type": "image_prompt_translation"},
-                )
+                if error.error_code != PROVIDER_BUDGET_DISPATCH_REPLAYED:
+                    self.provider_execution_service.record_provider_call(
+                        repository=repository,
+                        run=run,
+                        command=ProviderCallEvidenceCommand.from_error(
+                            candidate, error, timeout_ms=timeout_ms, retry_count=retry_count,
+                        ),
+                        usage_context={"source_type": "image_prompt_translation"},
+                    )
                 taxonomy = get_error_taxonomy(error.error_code)
                 if retry_count < max_retries and error.retryable and taxonomy.retryable:
                     continue
@@ -3235,7 +3236,7 @@ class RuntimeService:
                     "error_code": str(getattr(error.usage, "error_code", "") or ""),
                 }
             self._record_automatic_web_search_report(run, policy=policy, report=report)
-            if plan.is_required:
+            if plan.is_required or error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
                 self.run_lifecycle_service.fail_run(
                     repository,
                     run,
@@ -5566,13 +5567,14 @@ class RuntimeService:
                 provider_id=candidate.provider_id,
             )
         except ProviderExecutionError as error:
-            self.provider_execution_service.record_provider_call(
-                repository=repository,
-                run=run,
-                command=ProviderCallEvidenceCommand.from_error(
-                    candidate, error, timeout_ms=timeout_ms,
-                ),
-            )
+            if error.error_code != PROVIDER_BUDGET_DISPATCH_REPLAYED:
+                self.provider_execution_service.record_provider_call(
+                    repository=repository,
+                    run=run,
+                    command=ProviderCallEvidenceCommand.from_error(
+                        candidate, error, timeout_ms=timeout_ms,
+                    ),
+                )
             return {
                 "status": "failed",
                 "error_code": error.error_code,

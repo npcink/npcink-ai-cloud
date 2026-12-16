@@ -276,7 +276,7 @@ def test_auth_validation_budget_and_safe_failure(tmp_path: Path, monkeypatch: An
     def denied(*_: Any, **__: Any) -> None:
         raise ProviderExecutionError("provider.budget_exceeded", "secret upstream request")
 
-    monkeypatch.setattr(ProviderBudgetService, "claim_before_dispatch", denied)
+    monkeypatch.setattr(ProviderBudgetService, "reserve_legacy", denied)
     response = post(client, "budget-denied")
     assert response.status_code == 502
     assert response.json()["error_code"] == "provider.budget_exceeded"

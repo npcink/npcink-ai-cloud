@@ -18,6 +18,7 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
 )
 from app.core.config import Settings, get_settings
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.domain.agent_workflow_metadata import (
     SITE_KNOWLEDGE_SUGGESTION_AGENT_ID,
     get_agent_handoff_metadata,
@@ -1346,7 +1347,7 @@ class SiteKnowledgeService:
                     "site knowledge embedding budget context is not configured",
                 )
             try:
-                budget_claim = self.budget_guard.claim_before_dispatch(
+                budget_claim = self.budget_guard.claim_for_dispatch(
                     session=self.repository.session,
                     run=self.budget_run,
                     provider_id=self.embedding_provider_id,
@@ -1354,13 +1355,13 @@ class SiteKnowledgeService:
                     request=provider_request,
                 )
             except ProviderExecutionError as error:
-                raise SiteKnowledgeBackendError(error.error_code, error.message) from error
-            if budget_claim is not None:
-                if budget_claim.replayed:
+                if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
                     raise SiteKnowledgeBackendError(
                         "site_knowledge.embedding_budget_replayed",
                         "site knowledge embedding budget replayed; dispatch is not retried",
-                    )
+                    ) from error
+                raise SiteKnowledgeBackendError(error.error_code, error.message) from error
+            if budget_claim is not None:
                 budget_claim_ids = budget_claim.claim_ids
         try:
             result = provider.execute(provider_request)

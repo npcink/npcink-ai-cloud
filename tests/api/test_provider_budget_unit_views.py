@@ -34,7 +34,7 @@ def test_budget_views_read_current_cny_claim_at_explicit_unit_and_precision(tmp_
         # Seed the original USD in-flight counter as well, then isolate the explicit CNY policy.
         from app.domain.runtime.provider_budget import ProviderBudgetService
 
-        usd = ProviderBudgetService().claim_before_dispatch(
+        usd = ProviderBudgetService().reserve_legacy(
             session=session,
             run=run,
             request=request,

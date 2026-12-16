@@ -21,6 +21,7 @@ from app.adapters.providers.compatibility import (
 )
 from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
 from app.core.db import build_postgres_advisory_lock_material
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
     ProviderBudgetClaim,
     ProviderBudgetCounter,
@@ -88,7 +89,31 @@ class ProviderBudgetService:
     def __init__(self, now_factory: Callable[[], datetime] | None = None) -> None:
         self.now_factory = now_factory or (lambda: datetime.now(UTC))
 
-    def claim_before_dispatch(
+    def claim_for_dispatch(
+        self, *, session: Session, run: RunRecord, provider_id: str, model_id: str,
+        request: ProviderExecutionRequest,
+    ) -> ProviderBudgetClaimReceipt | None:
+        """Only a new reservation is a permit; an existing row is not proof of no send."""
+        receipt = self.reserve_legacy(
+            session=session, run=run, provider_id=provider_id, model_id=model_id, request=request,
+        )
+        if receipt is None:
+            # Closing/removing a budget must not revive an already committed claim.
+            # A genuinely unbudgeted attempt needs no new lock or written dedup state.
+            key = self._dispatch_key(
+                run, provider_id, model_id, request.retry_count, request.budget_attempt_id,
+            )
+            replayed = self._replay(session, key, unit=_USD, lock=False) is not None
+        else:
+            replayed = receipt.replayed
+        if replayed:
+            raise ProviderExecutionError(
+                PROVIDER_BUDGET_DISPATCH_REPLAYED,
+                "provider dispatch already has a budget receipt; not sent again",
+            )
+        return receipt
+
+    def reserve_legacy(
         self,
         *,
         session: Session,
@@ -97,6 +122,7 @@ class ProviderBudgetService:
         model_id: str,
         request: ProviderExecutionRequest,
     ) -> ProviderBudgetClaimReceipt | None:
+        """Idempotent reservation; callers that may send must use claim_for_dispatch."""
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         if row is None or not row.enabled:
             return None
@@ -209,8 +235,10 @@ class ProviderBudgetService:
 
     def _replay(
         self, session: Session, dispatch_key: str, *, unit: str, quote_tag: str = "",
+        lock: bool = True,
     ) -> tuple[tuple[str, ...], float] | None:
-        self._lock_dispatch(session, dispatch_key)
+        if lock:
+            self._lock_dispatch(session, dispatch_key)
         # Read after serialization: the winner may have used a different UTC period.
         prior = list(session.execute(
             select(ProviderBudgetClaim, ProviderBudgetCounter.unit)

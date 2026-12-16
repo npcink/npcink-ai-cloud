@@ -722,7 +722,7 @@ class ProviderConnectionAdminService:
             )
             budget_claim_ids: tuple[str, ...] = ()
             try:
-                budget_claim = budget_guard.claim_before_dispatch(
+                budget_claim = budget_guard.claim_for_dispatch(
                     session=session,
                     run=budget_run,
                     provider_id=provider_id,

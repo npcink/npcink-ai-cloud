@@ -75,7 +75,7 @@ def _execute_probe(
         raise ValueError("budget database URL and run are required for capability probes")
     with get_session(budget_database_url) as session:
         claim_ids: tuple[str, ...] = ()
-        claim = budget_guard.claim_before_dispatch(
+        claim = budget_guard.claim_for_dispatch(
             session=session,
             run=budget_run,
             provider_id=str(getattr(provider, "provider_id", "")),

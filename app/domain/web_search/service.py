@@ -15,6 +15,7 @@ import httpx
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.core.config import Settings
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.domain.agent_workflow_metadata import (
     WEB_SEARCH_EVIDENCE_WORKFLOW_ID,
     get_workflow_metadata,
@@ -211,7 +212,7 @@ class WebSearchService:
                     timeout_ms=30_000,
                 )
                 try:
-                    budget_claim = budget_guard.claim_before_dispatch(
+                    budget_claim = budget_guard.claim_for_dispatch(
                         session=budget_session,
                         run=budget_run,
                         provider_id=candidate,
@@ -219,7 +220,7 @@ class WebSearchService:
                         request=budget_request,
                     )
                 except ProviderExecutionError as error:
-                    if provider_id != "auto":
+                    if provider_id != "auto" or error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
                         raise WebSearchProviderError(error.error_code, error.message) from error
                     errors.append(
                         {

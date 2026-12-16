@@ -339,7 +339,7 @@ def test_native_meter_cannot_settle_legacy_claims_across_utc_boundary(
             config_json={"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}},
         ))
         session.flush()
-        receipt = budget.claim_before_dispatch(
+        receipt = budget.reserve_legacy(
             session=session, run=legacy_run, request=legacy_request, provider_id="openai",
             model_id=legacy_request.model_id,
         )
@@ -380,7 +380,7 @@ def reserve_usd_then_set_cny(
 ) -> tuple[str, ...]:
     _save_budget_limits(session)
     old_run, old_request = _budget_run(run_id)
-    old = budget.claim_before_dispatch(
+    old = budget.reserve_legacy(
         session=session, run=old_run, provider_id="openai", model_id=old_request.model_id,
         request=old_request,
     )

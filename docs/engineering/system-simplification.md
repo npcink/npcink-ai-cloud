@@ -4,7 +4,7 @@
 
 **当前交接：00–20 本地排查和可独立实施的简化已完成。** 日常修改查[场景反查](#20-场景反查与本地验收2026-12-15)，功能取舍查[第 19 项](#19-兼容暂停与待决策2026-12-15)。[M4 开发候选](#m4-单主切换回执2026-12-15)已切为 Flash 单主并补价。**勿直接退到旧版或用不含新指纹规则的分支覆盖 M4。** [切换与恢复](provider-simplification.md#41-m4-单主与静态估价2026-12-15)。未改默认推理，隔离实测的[同稿摘要](#真实编辑证据与下一步)待人工审核，两批额度均关闭。
 
-**人民币进度**：[立项与推理边界](provider-simplification.md#42-人民币单币种与推理取舍2026-12-15)；04c 已隔离验证原生预占、结算和单写，[05](provider-simplification.md#47-cny-05费用只读契约仅本机真实入口仍关闭) 已核对费用、预算、报价及运行／Admin／Portal 读方。[06](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链) 已收通用连接、两个向量固定槽和普通目录发布的预算／报价第二写权，并修正既有 embedding 验证的尝试身份；06a3 已删除 Admin 单模型试跑独立 USD 估价及旧价展示，06b2 已让 WordPress `site_answer` 内联／队列取证复用真实父运行的同一预算守卫，避免 embedding 在限额不足时绕过预算出站；06b3 已让同一父 run 的多段／多文档／多媒体 embedding 使用有界独立预算尝试身份，并阻止既有回执重放再次出站；06b4 将四处 SiteKnowledge 运行接线收至一个入口；06c1 删除 OpenAI 适配器内部改包重发。剩余是派发身份／请求上限／usage、接入同一预算与计量链、退出活跃 USD／FX、做 07 回归；旧表单／保护、旧 USD 投影和快照写兼容须在对应退出条件满足后删除，历史只读不改义。当前未开启真实 CNY 保存／派发，未改默认推理。
+**人民币进度**：[立项与推理边界](provider-simplification.md#42-人民币单币种与推理取舍2026-12-15)；04c 已隔离验证原生预占、结算和单写，[05](provider-simplification.md#47-cny-05费用只读契约仅本机真实入口仍关闭) 已核对费用、预算、报价及运行／Admin／Portal 读方。[06](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链) 已收通用连接、两个向量固定槽和普通目录发布的预算／报价第二写权，并修正既有 embedding 验证的尝试身份；06a3 已删除 Admin 单模型试跑独立 USD 估价及旧价展示，06b2 已让 WordPress `site_answer` 内联／队列取证复用真实父运行的同一预算守卫，避免 embedding 在限额不足时绕过预算出站；06b3 已让同一父 run 的多段／多文档／多媒体 embedding 使用有界独立预算尝试身份，并阻止既有回执重放再次出站；06b4 将四处 SiteKnowledge 运行接线收至一个入口；06c1 删除 OpenAI 适配器内部改包重发，06c2 区分同模型不同实例的预占并拒绝拿旧回执再发。剩余是核对实际连接／协议身份、出站上限、失败 usage、接入同一预算与计量链、退出活跃 USD／FX、做 07 回归；旧表单／保护、旧 USD 投影和快照写兼容须在对应退出条件满足后删除，历史只读不改义。当前未开启真实 CNY 保存／派发，未改默认推理。
 
 ## 怎样继续
 
@@ -150,7 +150,7 @@
 1. 一次 OpenAI 适配器调用内：只发一次模型 HTTP 首包；参数拒绝不改包重发，兼容网关需显式调整。`test_responses_rejection_does_not_rewrite_or_resend_payload`。历史调用记录不能据此反推报文数，本机验证也不是外部恰好一次保证。
 2. 同一实例再次尝试：看 `provider_call_records.retry_count` 及剩余预算。`test_retryable_candidate_recovers_on_same_instance_with_complete_evidence`。
 3. 换备用：看 `instance_id`、`fallback_used` 和当时主槽是否可用。固定槽在允许备用时，上游 503 与 504 的处理不同；主槽不可用也可能只发一次。`test_connector_model_slots_bound_dispatch_and_usage`。
-4. 队列恢复：信号只唤醒，数据库原子领取。`test_claim_next_queued_run_uses_atomic_update_returning`、`test_worker_uses_saved_candidates_before_legacy_resolution`。旧快照重建与幂等重放不是重试次数。
+4. 队列恢复：信号只唤醒，数据库原子领取。`test_claim_next_queued_run_uses_atomic_update_returning`、`test_worker_uses_saved_candidates_before_legacy_resolution`。旧快照重建与幂等重放不是重试次数；已有预算回执也不是再次派发许可（见 06c2）。
 
 **按一笔运行核账**：在已授权的只读环境用 `npcink diagnostics runs --site-id <站点> --run-id <运行> --recent-minutes 1440`（窗口按需调整）。查 `status`、`error_code`、模型、`provider_call_count`、`has_meter_event`；空结果先查站点、权限和窗口。CLI 不能证明逐笔金额。另有读取授权时按[数据模型](../../app/core/models.py)核同站点 `run_records` → `provider_call_records.run_id` 的所有尝试 → `usage_meter_events`、`credit_ledger_entries` 的 `run_id` 与可空 `provider_call_id`。不能丢掉无调用 ID 的运行级事件，不能把成本、币种快照、预占和积分相加。
 
@@ -357,4 +357,8 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 
 ### CNY-06c1 OpenAI 去掉适配器内重发（2026-12-16，仅本机）
 
-[供应商 §48／CNY-06c1](provider-simplification.md#cny-06c1openai-适配器不暗中重发2026-12-16仅本机)：一次适配器执行只发首包，收到参数拒绝不改写或重发，旧网关需显式调整。签名 Chat Completions 改前三例多发、改后只发一次；本机签名 WordPress 内联／队列 Responses 10 组中，首包失败直接结束，成功路径原样记录用量，日月 claim 仍各一条。运行层的同槽重试、换备用、队列恢复及 Toolbox 明确单次策略未改；HTTP 失败的 usage、同厂同模型换实例的旧预算身份和实际出站上限仍待处理，未接入真实 CNY。
+[供应商 §48／CNY-06c1](provider-simplification.md#cny-06c1openai-适配器不暗中重发2026-12-16仅本机)：一次适配器执行只发首包，收到参数拒绝不改写或重发，旧网关需显式调整。签名 Chat Completions 改前三例多发、改后只发一次；本机签名 WordPress 内联／队列 Responses 10 组中，首包失败直接结束，成功路径原样记录用量，日月 claim 仍各一条。运行层的同槽重试、换备用、队列恢复及 Toolbox 明确单次策略未改；同厂同模型换实例的旧预算身份在 06c2 处理；HTTP 失败的 usage 和实际出站上限仍待处理，未接入真实 CNY。
+
+### CNY-06c2 一笔预算预占只授权一次派发（2026-12-16，仅本机）
+
+[供应商 §48／CNY-06c2](provider-simplification.md#cny-06c2已存预算回执不是再次派发许可2026-12-16仅本机)：同一供应商／模型的首实例保留旧预占标识，其他实例复用有界尝试键，不伪造重试次数。预占重放仍可返回原日月 ID；所有实际派发改用 `claim_for_dispatch`，旧回执不再出站、转备用、记调用或改旧账。签名内联／队列 8 组、私有 PostgreSQL 同键三并发、轮转／超时及独立重试对照通过；显式备用、向量、WebSearch 和图像提示词各保留原入口。无预算且无历史 claim 不做去重，未提交／已回滚不提供外部恰好一次保证。未接真实 CNY；可独立回退源码，但会恢复已知的重复派发风险。

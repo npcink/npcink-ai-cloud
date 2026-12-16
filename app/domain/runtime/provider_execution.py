@@ -95,7 +95,7 @@ class ProviderUsageRecorder(Protocol):
 
 
 class ProviderBudgetGuard(Protocol):
-    def claim_before_dispatch(
+    def claim_for_dispatch(
         self,
         *,
         session: Session,
@@ -250,7 +250,7 @@ class RuntimeProviderExecutionService:
                     "provider budget guard requires session and run for direct dispatch",
                     retryable=False,
                 )
-            claim = self.budget_guard.claim_before_dispatch(
+            claim = self.budget_guard.claim_for_dispatch(
                 session=session,
                 run=run,
                 provider_id=provider_id or str(getattr(provider, "provider_id", "")),
@@ -459,7 +459,16 @@ class RuntimeProviderExecutionService:
         if controller.cancel_if_requested(repository=repository, run=run):
             return
 
+        first_instances: dict[tuple[str, str], str] = {}
         for candidate_index, candidate in enumerate(candidates):
+            # Keep the old key for the first slot of each provider/model, so a
+            # saved attempt cannot be revived. Other instances use bounded keys.
+            first_instance = first_instances.setdefault(
+                (candidate.provider_id, candidate.model_id), candidate.instance_id,
+            )
+            budget_attempt_id = (
+                "" if candidate.instance_id == first_instance else f"instance:{candidate.instance_id}"
+            )
             fallback_used = (
                 candidate.instance_id != connector_primary
                 if connector_primary else candidate_index > 0
@@ -503,11 +512,12 @@ class RuntimeProviderExecutionService:
                     price_cache_read=candidate.price_cache_read,
                     price_cache_write=candidate.price_cache_write,
                     retry_count=retry_count,
+                    budget_attempt_id=budget_attempt_id,
                 )
                 budget_claim: ProviderBudgetClaimReceipt | None = None
                 if self.budget_guard is not None:
                     try:
-                        budget_claim = self.budget_guard.claim_before_dispatch(
+                        budget_claim = self.budget_guard.claim_for_dispatch(
                             session=repository.session,
                             run=run,
                             provider_id=candidate.provider_id,

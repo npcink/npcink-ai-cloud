@@ -37,12 +37,14 @@ from app.core.models import (
     CatalogModel,
     HealthSnapshot,
     MediaArtifact,
+    ProviderBudgetClaim,
     ProviderCallRecord,
     ProviderConnection,
     RoutingBinding,
     RoutingProfile,
     RunRecord,
     ServiceAuditEvent,
+    ServiceSetting,
     Site,
     UsageMeterEvent,
 )
@@ -62,6 +64,7 @@ from app.domain.model_capabilities.probes import (
 from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime import availability
+from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import SiteKnowledgeService
@@ -4788,6 +4791,87 @@ def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_visio
         assert session.scalars(select(CatalogCapabilityEvidence).where(
             CatalogCapabilityEvidence.capability == "vision"
         )).all() == []
+
+
+@pytest.mark.parametrize("queued", [False, True], ids=["inline", "queued"])
+@pytest.mark.parametrize("same_model", [False, True], ids=["different-model", "same-model"])
+@pytest.mark.parametrize("day_limit", [0.015, 1], ids=["tight", "room-for-backup"])
+def test_connector_backup_uses_its_own_budget_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queued: bool, same_model: bool, day_limit: float,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path)
+    primary = "openai-wp-ai-connector-test"
+    backup = "zz-openai-wp-ai-connector-fallback-test"
+    with get_session(database_url) as session:
+        profile = session.get_one(RoutingProfile, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        profile.default_policy_json = {
+            **(profile.default_policy_json or {}), "allow_fallback": True, "max_retries": 0,
+        }
+        session.get_one(RoutingBinding, profile.profile_id).candidate_instance_ids = [primary, backup]
+        primary_instance = session.get_one(CatalogInstance, primary)
+        backup_instance = session.get_one(CatalogInstance, backup)
+        if same_model:
+            backup_instance.model_id = primary_instance.model_id
+        # Use a conservative fixed reservation per attempt rather than pricing fixture text.
+        for model_id in {primary_instance.model_id, backup_instance.model_id}:
+            model = session.get_one(CatalogModel, model_id)
+            model.price_input = model.price_output = None
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"conservative_unpriced_cost_usd": 0.01,
+                         "providers": {"openai": {"daily_usd": day_limit, "monthly_usd": 1}}},
+        ))
+        session.commit()
+    seed_verified_text_model_evidence(database_url)
+
+    execute = provider.execute
+
+    def execute_fixture(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        if request.instance_id == primary:
+            provider.requests.append(request)
+            raise ProviderExecutionError(
+                "provider.upstream_unavailable", "synthetic rejection", retryable=True,
+                usage_context={"upstream_http_status": 503},
+            )
+        return execute(request)
+
+    monkeypatch.setattr(provider, "execute", execute_fixture)
+    payload = _payload()
+    if queued:
+        payload.update(execution_pattern="whole_run_offload", task_backend={
+            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
+            "polling_interval_sec": 1,
+        })
+    response = _execute(client, payload, idempotency_key="backup-budget")
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    if queued:
+        assert data["status"] == "queued"
+        worker = RuntimeService(database_url, settings=client.app.state.services.settings,
+                                providers={"openai": provider})
+        assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
+
+    allowed = day_limit == 1
+    expected = [primary, backup] if allowed else [primary]
+    assert [(r.instance_id, r.retry_count) for r in provider.requests] == [
+        (instance, 0) for instance in expected
+    ]
+    with get_session(database_url) as session:
+        run = session.get_one(RunRecord, data["run_id"])
+        assert run.status == ("succeeded" if allowed else "failed")
+        assert run.error_code == (None if allowed else "provider.budget_exceeded")
+        calls = list(session.scalars(select(ProviderCallRecord).where(
+            ProviderCallRecord.run_id == run.run_id,
+        )))
+        assert {call.instance_id for call in calls} == set(expected) and len(calls) == len(expected)
+        claims = list(session.scalars(select(ProviderBudgetClaim).where(
+            ProviderBudgetClaim.run_id == run.run_id,
+        )))
+        assert len(claims) == 2 * len(expected)
+        assert {row.period_kind for row in claims} == {"day", "month"}
+        assert any(row.dispatch_key == f"{run.run_id}:openai:gpt-wp-ai-connector-test:0:day"
+                   for row in claims)
 
 
 def _grounded_payload():

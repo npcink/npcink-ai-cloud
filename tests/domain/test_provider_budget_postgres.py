@@ -6,10 +6,12 @@ import os
 import stat
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
 from time import sleep
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -17,10 +19,15 @@ from sqlalchemy import select, text
 from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
-from app.adapters.providers.base import ProviderExecutionError
+from app.adapters.providers.base import (
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+    ProviderExecutionResult,
+)
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
 from app.core.models import ProviderBudgetClaim
 from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 from tests.domain.test_provider_budget import _budget_run, _counter_state, _save_budget_limits
 
 
@@ -88,7 +95,7 @@ def test_concurrent_postgres_admission_preserves_identity_and_caps(
             session.execute(text("SET LOCAL lock_timeout = '8s'"))
             barrier.wait(timeout=10)
             try:
-                receipt = service.claim_before_dispatch(
+                receipt = service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -125,7 +132,7 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
         _save_budget_limits(session, day=0.12, month=0.12)
         for index in range(2):
             run, request = _budget_run(f"first-reserve-{index}")
-            first = service.claim_before_dispatch(
+            first = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
             )
@@ -153,7 +160,7 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
                 return True
             run, request = _budget_run("concurrent-reservation-versus-settlement")
             try:
-                receipt = service.claim_before_dispatch(
+                receipt = service.reserve_legacy(
                     session=session, run=run, request=request,
                     provider_id="openai", model_id=request.model_id,
                 )
@@ -177,6 +184,67 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
         counters = _counter_state(session)
         assert len(counters) == 2
         assert {state[1] for state in counters.values()} == {0.09 if reserved else 0.04}
+
+
+@pytest.mark.parametrize("scenario", ["same", "rollover-timeout", "explicit-retry"])
+def test_concurrent_dispatch_uses_each_budget_permit_at_most_once(
+    disposable_pg: str, scenario: str,
+) -> None:
+    with get_session(disposable_pg) as session:
+        _save_budget_limits(session)
+    start = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
+    barrier = Barrier(3)
+    sent: list[int] = []
+
+    class Provider:
+        provider_id = "openai"
+
+        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
+            sent.append(request.retry_count)
+            sleep(0.06)  # other attempts race while the winning claim is already committed
+            if scenario == "rollover-timeout":
+                raise ProviderExecutionError("provider.timeout", "synthetic timeout")
+            return ProviderExecutionResult(output={}, latency_ms=1, tokens_in=1, tokens_out=1,
+                                           cost=0.02, cost_estimate_mode="provider_reported")
+
+    def dispatch(index: int) -> str:
+        run, request = _budget_run("postgres-single-permit")
+        if scenario == "explicit-retry":
+            request = replace(request, retry_count=index)
+        offset = 2 * index if scenario == "rollover-timeout" else 0
+        budget = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=offset))
+        execution = RuntimeProviderExecutionService(usage_recorder=SimpleNamespace(), budget_guard=budget)
+        with get_session(disposable_pg) as session:
+            session.execute(text("SET LOCAL lock_timeout = '8s'"))
+            barrier.wait(timeout=10)
+            try:
+                execution.execute_provider(Provider(), request, session=session, run=run)
+                result = "sent"
+            except ProviderExecutionError as error:
+                result = error.error_code
+            session.commit()  # rejection must not change the winner's booked amount
+            return result
+
+    with ThreadPoolExecutor(max_workers=3) as threads:
+        results = list(threads.map(dispatch, range(3)))
+    explicit_retry = scenario == "explicit-retry"
+    assert sorted(sent) == ([0, 1, 2] if explicit_retry else [0]), results
+    assert sorted(results) == (["sent"] * 3 if explicit_retry else sorted([
+        "provider.timeout" if scenario == "rollover-timeout" else "sent",
+        "provider.budget_dispatch_replayed", "provider.budget_dispatch_replayed",
+    ]))
+    with get_session(disposable_pg) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent)
+        assert all(claim.status == "reconciled" for claim in claims)
+        assert {claim.actual_cost for claim in claims} == (
+            {0.05} if scenario == "rollover-timeout" else {0.02}
+        )
+        counters = _counter_state(session)
+        assert len(counters) == 2
+        assert [item[1] for item in counters.values()] == pytest.approx([
+            len(sent) * (0.05 if scenario == "rollover-timeout" else 0.02),
+        ] * 2)
 
 
 def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(

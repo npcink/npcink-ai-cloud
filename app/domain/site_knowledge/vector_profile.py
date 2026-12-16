@@ -690,7 +690,7 @@ class SiteKnowledgeVectorProfileAdminService:
         budget_claim_ids: tuple[str, ...] = ()
         try:
             with get_session(self.database_url) as session:
-                budget_claim = budget_guard.claim_before_dispatch(
+                budget_claim = budget_guard.claim_for_dispatch(
                     session=session,
                     run=budget_run,
                     provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,

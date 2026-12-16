@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionRequest, ProviderExecutionResult
+from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_engine, get_session, worker_database_connection_retries
 from app.core.models import (
     CreditLedgerEntry,
@@ -25,8 +26,12 @@ from app.domain.runtime.errors import (
     RuntimeIdempotencyConflictError,
     RuntimeQuotaExceededError,
 )
-from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
+)
 from tests.conftest import seed_site_auth
+from tests.domain.test_provider_budget import _budget_run, _counter_state
 from tests.domain.test_runtime_provider_execution_characterization import (
     SITE_ID,
     RecordingProviderAdapter,
@@ -446,3 +451,119 @@ def test_worker_uses_saved_candidates_before_legacy_resolution(
                 ProviderCallRecord.run_id == queued.run_id,
             )).one()
             assert (call.instance_id, call.model_id) == (sent.instance_id, sent.model_id)
+
+
+@pytest.mark.parametrize(("budget_after_claim", "prior"), [
+    ("strict", "claimed"), ("strict", "unknown"), ("loose", "settled"),
+    ("loose-unconfigured", "settled"), ("disabled", "settled"),
+])
+def test_saved_budget_receipt_does_not_retry_or_fall_back(
+    tmp_path: Path, budget_after_claim: str, prior: str,
+) -> None:
+    primary = provider()
+    backup = RecordingProviderAdapter(
+        provider_id="provider_spare", model_id="model_spare", instance_id="instance_spare",
+        tier="balanced", outcomes=[{"output": {"output_text": "must not dispatch"}}],
+    )
+    primary.before_execute = lambda _: pytest.fail("replayed provider dispatch")
+    with runtime_harness(tmp_path, [primary, backup]) as harness:
+        enable_spend_budget(harness.database_url)
+        request = runtime_request(idempotency_key="existing-permit", allow_fallback=True, retry_max=2)
+        request.execution_pattern = "whole_run_offload"
+        request.task_backend = {"enabled": True, "mode": "polling"}
+        queued = harness.service.execute(request)
+        assert queued.status == "queued"
+        budget = ProviderBudgetService()
+        with get_session(harness.database_url) as session:
+            run = session.get_one(RunRecord, queued.run_id)
+            policy = dict(run.policy_json)
+            assert policy["allow_fallback"] is True and policy["max_retries"] == 2
+            policy["routing_candidates"] = [{
+                "provider_id": adapter.provider_id, "model_id": adapter.model_id,
+                "instance_id": adapter.instance_id, "endpoint_variant": "chat_completions",
+            } for adapter in (primary, backup)]
+            run.policy_json = policy
+            _, seed_request = _budget_run(run.run_id)
+            seed_request = replace(seed_request, site_id=run.site_id, model_id=primary.model_id,
+                                   instance_id=primary.instance_id)
+            receipt = budget.reserve_legacy(
+                session=session, run=run, request=seed_request, provider_id=primary.provider_id,
+                model_id=primary.model_id,
+            )
+            assert receipt and not receipt.replayed
+            if prior != "claimed":
+                budget.reconcile(session=session, claim_ids=receipt.claim_ids,
+                                 actual_cost_usd=0.012 if prior == "settled" else None)
+            setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+            if budget_after_claim.startswith("loose"):
+                setting.config_json = {**setting.config_json, "require_provider_configuration": False}
+                if budget_after_claim == "loose-unconfigured":
+                    setting.config_json = {**setting.config_json, "providers": {}}
+            setting.enabled = budget_after_claim != "disabled"
+            session.commit()
+            before = _counter_state(session)
+            before_claims = {row.claim_id: (row.status, row.actual_cost) for row in
+                             session.scalars(select(ProviderBudgetClaim))}
+        result = harness.service.process_next_queued_run(timeout_seconds=0)
+        assert result and result["status"] == "failed"
+        assert not backup.attempts
+        with get_session(harness.database_url) as session:
+            run = session.get_one(RunRecord, queued.run_id)
+            assert run.error_code == "provider.budget_dispatch_replayed"
+            assert not run.fallback_used
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert _counter_state(session) == before
+            assert {row.claim_id: (row.status, row.actual_cost) for row in
+                    session.scalars(select(ProviderBudgetClaim))} == before_claims
+
+
+@pytest.mark.parametrize("image_stage", ["translation", "planner"])
+def test_replayed_image_prompt_stage_never_records_a_provider_call(
+    tmp_path: Path, image_stage: str,
+) -> None:
+    adapter = provider()
+    adapter.before_execute = lambda _: pytest.fail("replayed image prompt dispatch")
+    with runtime_harness(tmp_path, [adapter]) as harness:
+        enable_spend_budget(harness.database_url)
+        service = harness.service
+        request = runtime_request(idempotency_key="image-replayed-permit", allow_fallback=True,
+                                  retry_max=2)
+        request.execution_pattern = "whole_run_offload"
+        request.task_backend = {"enabled": True, "mode": "polling"}
+        queued = service.execute(request)
+        assert queued.status == "queued"
+        candidate, _, _ = service._resolve_image_prompt_planner_candidate()
+        budget = ProviderBudgetService()
+        with get_session(harness.database_url) as session:
+            run = session.get_one(RunRecord, queued.run_id)
+            run.ability_name = "npcink-cloud/generate-image"
+            _, seed_request = _budget_run(run.run_id)
+            receipt = budget.reserve_legacy(
+                session=session, run=run, request=seed_request, provider_id=candidate.provider_id,
+                model_id=candidate.model_id,
+            )
+            assert receipt and not receipt.replayed
+            session.commit()
+            repository = RuntimeRepository(session)
+            if image_stage == "translation":
+                source = {"prompt": "办公室插图", "review": {"prompt_translation_mode": "required",
+                                                          "source_prompt_reviewed_by_operator": True}}
+                assert service._translate_reviewed_image_prompt(
+                    run, repository=repository, input_payload=source,
+                ) == source
+                assert run.status == "failed" and run.error_code == (
+                    "image_generation.prompt_translation_failed"
+                )
+            else:
+                result = service._build_image_source_llm_prompt_plan(
+                    run, repository=repository, input_payload={"query": "editorial room"},
+                    site_knowledge_context={},
+                )
+                assert result["status"] == "failed"
+                assert result["error_code"] == "provider.budget_dispatch_replayed"
+                assert result["fallback"] == "rule_prompt_candidates"
+            session.commit()
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert {row.claim_id for row in claims} == set(receipt.claim_ids)
+            assert all(row.status == "claimed" and row.actual_cost is None for row in claims)

@@ -139,7 +139,7 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         # Exercise the supported USD path before the explicit CNY transition.
         # Change only the policy fixture, never the existing counter.
         setting.config_json = {"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}}
-        old = service.claim_before_dispatch(
+        old = service.reserve_legacy(
             session=session, run=run, request=request, provider_id="openai",
             model_id=request.model_id,
         )

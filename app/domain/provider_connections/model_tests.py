@@ -267,7 +267,7 @@ def execute_model_test(
             execution_kind=payload.capability,
             policy_json=request.policy,
         )
-        claim = budget.claim_before_dispatch(
+        claim = budget.claim_for_dispatch(
             session=session,
             run=run,
             provider_id=provider_id,
