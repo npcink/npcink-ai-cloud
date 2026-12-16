@@ -444,3 +444,7 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-06o 探测共用派发与独立结算
 
 [供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)：能力、向量固定槽和图片交付共用一次预占／发送／结算；发送前预占可见且不持有数据库会话，图片验收失败或连接变更不会撤销已结算的费用。隔离 SQLite／PostgreSQL 43 项通过，未改真实入口及计价政策。
+
+### CNY-06p 探测预算身份从当次请求派生
+
+[供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)：删除多处 `budget_run` 副本，执行入口只从实际请求构造未持久化的预算身份。原尝试 ID、预算限制、凭据缓存和鉴权不变；SQLite／私有 PostgreSQL 签名 Admin 24 组前后等价。

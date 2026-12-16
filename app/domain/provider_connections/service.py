@@ -715,14 +715,6 @@ class ProviderConnectionAdminService:
                 timeout_ms=_image_delivery_probe_timeout_ms(adapter),
             )
 
-        budget_run = RunRecord(
-            run_id=request.run_id,
-            site_id=request.site_id,
-            ability_name=request.ability_name,
-            profile_id=request.profile_id,
-            execution_kind=request.execution_kind,
-            policy_json=request.policy,
-        )
         probe_error: (
             ProviderExecutionError | ImageGenerationArtifactMaterializationError | ProviderImageFetchError | None
         ) = None
@@ -732,7 +724,6 @@ class ProviderConnectionAdminService:
                 request,
                 budget_guard=ProviderBudgetService(),
                 budget_database_url=self.database_url,
-                budget_run=budget_run,
                 budget_provider_id=provider_id,
             )
             probe_result = _inspect_image_delivery_probe_candidate(execution_result.media_candidates)

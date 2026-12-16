@@ -3497,6 +3497,66 @@ def test_text_model_probe_records_composite_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
+@pytest.mark.parametrize("daily_limit", [0.065, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
+def test_text_model_probe_budgets_each_dispatched_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"openai": {
+                "daily_usd": daily_limit, "monthly_usd": 1,
+            }}},
+        ))
+        session.commit()
+    sent: list[ProviderExecutionRequest] = []
+
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        with get_session(database_url) as session:
+            claims = list(session.scalars(select(ProviderBudgetClaim).where(
+                ProviderBudgetClaim.run_id == request.run_id,
+            )))
+            assert {claim.period_kind for claim in claims} == {"day", "month"}
+            assert {(claim.account_id, claim.provider_id, claim.status) for claim in claims} == {
+                (None, "openai", "claimed"),
+            }
+        output = ["ready", '{"status":"ready"}', "circle", "square"][len(sent)]
+        sent.append(request)
+        return ProviderExecutionResult(
+            output={"output_text": output}, latency_ms=1, tokens_in=7, tokens_out=4, cost=0.01,
+        )
+
+    monkeypatch.setattr(provider, "execute", execute)
+
+    def probe(key: str):
+        return client.post(
+            "/internal/service/admin/runtime-profiles/capability-probe",
+            headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
+            json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
+        )
+
+    response = probe("probe-budget-initial")
+    if daily_limit == 1:
+        assert response.status_code == 200 and response.json()["data"]["cache_hit"] is False
+        cached = probe("probe-budget-cached")
+        assert cached.status_code == 200 and cached.json()["data"]["cache_hit"] is True
+        expected_kinds = ["text", "text", "vision", "vision"]
+    else:
+        assert response.status_code == 400
+        assert response.json()["error_code"] == "provider.budget_exceeded"
+        expected_kinds = ["text", "text"]
+    assert [request.execution_kind for request in sent] == expected_kinds
+    run_ids = {request.run_id for request in sent}
+    assert len(run_ids) == len(expected_kinds)
+    with get_session(database_url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent) and {claim.run_id for claim in claims} == run_ids
+        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        assert not list(session.scalars(select(RunRecord)))
+        assert not list(session.scalars(select(ProviderCallRecord)))
+
+
 @pytest.mark.parametrize("changed_route", ["base_url", "endpoint", "reasoning"])
 def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_settings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, changed_route: str,

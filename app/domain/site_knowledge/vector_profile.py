@@ -16,7 +16,6 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import (
     ProviderConnection,
-    RunRecord,
     SiteKnowledgeChunk,
     SiteKnowledgeDocument,
     SiteKnowledgeSearchMetric,
@@ -679,21 +678,12 @@ class SiteKnowledgeVectorProfileAdminService:
             policy={"storage_mode": "no_store"},
             timeout_ms=max(1, int(float(self.settings.siliconflow_timeout_seconds) * 1000)),
         )
-        budget_run = RunRecord(
-            run_id=request.run_id,
-            site_id="admin_site_knowledge_vector_profile",
-            ability_name="npcink-cloud/site-knowledge-vector-profile-probe",
-            profile_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
-            execution_kind="embedding",
-            policy_json={"storage_mode": "no_store"},
-        )
         try:
             result = execute_probe(
                 adapter,
                 request,
                 budget_guard=ProviderBudgetService(),
                 budget_database_url=self.database_url,
-                budget_run=budget_run,
                 budget_provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
             )
         except ProviderExecutionError as error:

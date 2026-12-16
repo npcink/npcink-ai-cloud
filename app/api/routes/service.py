@@ -6391,14 +6391,6 @@ async def probe_admin_hosted_runtime_capability(
         "timeout_ms": payload.timeout_ms,
         "budget_guard": ProviderBudgetService(),
         "budget_database_url": services.settings.database_url,
-        "budget_run": RunRecord(
-            run_id=probe_run_id,
-            site_id="admin-capability-probe",
-            ability_name="npcink-cloud/capability-probe",
-            profile_id=f"{payload.capability}.probe",
-            execution_kind=payload.capability,
-            policy_json={"capability_probe": True},
-        ),
     }
     probe_function = {
         "text": probe_text_model,
