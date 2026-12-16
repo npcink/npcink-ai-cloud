@@ -182,6 +182,8 @@ class SiteKnowledgeService:
             self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
             and self.embedding_model == SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
         )
+        self._embedding_attempt_run_id = ""
+        self._embedding_attempt_index = 0
 
     def execute(
         self,
@@ -215,6 +217,7 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
+        self._reset_embedding_attempts(run_id)
         sync_mode = str(input_payload.get("sync_mode") or "refresh").strip().lower()
         if sync_mode not in ALLOWED_SYNC_MODES:
             raise SiteKnowledgeContractViolation(
@@ -971,6 +974,7 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
+        self._reset_embedding_attempts(run_id)
         query = _normalize_search_query(input_payload.get("query"))
         if not query:
             raise SiteKnowledgeContractViolation(
@@ -1332,6 +1336,7 @@ class SiteKnowledgeService:
             input_payload={"image_base64": image_base64} if image_base64 else {"text": text},
             policy={"storage_mode": "result_only"},
             timeout_ms=max(1, int(self._embedding_timeout_seconds() * 1000)),
+            budget_attempt_id=self._next_embedding_attempt_id(run_id),
         )
         budget_claim_ids: tuple[str, ...] = ()
         if self.budget_guard is not None:
@@ -1351,6 +1356,11 @@ class SiteKnowledgeService:
             except ProviderExecutionError as error:
                 raise SiteKnowledgeBackendError(error.error_code, error.message) from error
             if budget_claim is not None:
+                if budget_claim.replayed:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.embedding_budget_replayed",
+                        "site knowledge embedding budget replayed; dispatch is not retried",
+                    )
                 budget_claim_ids = budget_claim.claim_ids
         try:
             result = provider.execute(provider_request)
@@ -1396,6 +1406,24 @@ class SiteKnowledgeService:
                 "site_knowledge.embedding_invalid", "Embedding must be finite and nonzero"
             )
         return vector
+
+    def _reset_embedding_attempts(self, run_id: str) -> None:
+        self._embedding_attempt_run_id = str(run_id or "")
+        self._embedding_attempt_index = 0
+
+    def _next_embedding_attempt_id(self, run_id: str) -> str:
+        normalized_run_id = str(run_id or "")
+        if normalized_run_id != self._embedding_attempt_run_id:
+            self._reset_embedding_attempts(normalized_run_id)
+        self._embedding_attempt_index += 1
+        if self._embedding_attempt_index == 1:
+            # Keep the first slot compatible with an existing receipt for this run.
+            return ""
+        # Keep the persisted dispatch key short even when a caller's run_id is at
+        # the 191-character storage limit. The ordinal is not a retry count and
+        # no content is included in this identity.
+        material = f"{normalized_run_id}:site-knowledge-embedding:{self._embedding_attempt_index}"
+        return f"sk-embedding-{hashlib.sha256(material.encode('utf-8')).hexdigest()[:24]}"
 
     def _record_embedding_usage(
         self,

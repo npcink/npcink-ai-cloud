@@ -56,6 +56,7 @@ class ProviderBudgetClaimReceipt:
     claim_ids: tuple[str, ...]
     estimated_cost_usd: float
     warning: bool
+    replayed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,10 +124,12 @@ class ProviderBudgetService:
         if daily_limit <= 0 and monthly_limit <= 0:
             return None
 
-        dispatch_key = self._dispatch_key(run, provider_id, model_id, request.retry_count)
+        dispatch_key = self._dispatch_key(
+            run, provider_id, model_id, request.retry_count, request.budget_attempt_id,
+        )
         prior = self._replay(session, dispatch_key, unit=_USD)
         if prior is not None:
-            return ProviderBudgetClaimReceipt(*prior, warning=False)
+            return ProviderBudgetClaimReceipt(*prior, warning=False, replayed=True)
         estimated_cost = self._estimate_dispatch_cost(request, config)
         with session.begin_nested():
             claim_ids, warning = self._reserve_new_dispatch(
@@ -1101,8 +1104,16 @@ class ProviderBudgetService:
         provider_id: str,
         model_id: str,
         retry_count: int,
+        budget_attempt_id: str = "",
     ) -> str:
-        return f"{run.run_id}:{provider_id}:{model_id}:{retry_count}"
+        base = f"{run.run_id}:{provider_id}:{model_id}:{retry_count}"
+        suffix = str(budget_attempt_id or "").strip()
+        combined = f"{base}:{suffix}" if suffix else base
+        if not suffix and len(base) <= 249:
+            return base
+        # Claims append :day/:month; hash the complete identity before storage
+        # whenever the legacy combination or an attempt suffix could overflow.
+        return f"pb-{ProviderBudgetService._stable_id(combined)}"
 
     @staticmethod
     def _stable_id(value: str) -> str:

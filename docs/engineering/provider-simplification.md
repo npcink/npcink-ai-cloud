@@ -707,7 +707,7 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 1. **连接写权**：06a1 关闭通用保存这个第二写方，06a1v 同样保护两个向量专用固定槽；06a1p 修正既有 embedding 验证的尝试身份，不改变向量计价。
 2. **目录刷新与试跑**：06a2 已堵普通目录发布丢报价标记、退回裸 USD 的路径；06a3 已移除 Admin 试跑独立 USD 估价及旧价展示，原生／混合／坏 CNY 证据在未切换期明确阻断。下一步验证原有非文本边界及共用派发身份，不能把本机阻断当成真实 CNY 接入。
-3. **实际派发**：验证冻结候选与实际连接／协议同一身份，实际出站请求受同一输出上限约束；一次预占只授予一次派发许可，证明单次请求、真实 usage 及失败边界，不能以本机幂等声称厂商只调一次。本机合成反例待查（本批未改）：同一站点知识同步的一个 run 连发 3 段向量只占 1 笔；WebSearch 同秒两个合法连接测试只占 1 笔，异秒各记一笔。CNY-06b2 已补 WordPress `site_answer` 内联和队列 factual-evidence 检索的同一 `budget_guard`／真实父 `budget_run` 接线；SiteKnowledge 多段向量尝试仍待 CNY-06b3。
+3. **实际派发**：验证冻结候选与实际连接／协议同一身份，实际出站请求受同一输出上限约束；一次预占只授予一次派发许可，证明单次请求、真实 usage 及失败边界，不能以本机幂等声称厂商只调一次。本机合成反例待查（本批未改）：同一站点知识同步的一个 run 连发 3 段向量只占 1 笔；WebSearch 同秒两个合法连接测试只占 1 笔，异秒各记一笔。CNY-06b2 已补 WordPress `site_answer` 内联和队列 factual-evidence 检索的同一 `budget_guard`／真实父 `budget_run` 接线；CNY-06b3 已为 SiteKnowledge 同一父 run 的多段／多文档／多媒体 embedding 接上有界独立预算尝试身份，并把既有回执重放变为停止派发。
 4. **预算、结算和计量**：接入已经隔离验证的同一预占、结算与单写。真实入口另行授权；先确认旧写方已停、在途和旧预占已妥善结束、消费者与兼容窗口落实，再退出活跃新 USD／FX 计价。最后做 07 的定向回归与独立切换门禁。
 
 退出时删除旧 USD 表单及其覆盖保护、已失效的旧运行拦截和试跑退路。连接内旧字段的原样保留／冻结只保护存量，等受控入口接管或确认存量清零再删除这段兼容，不能在通用入口恢复写权。旧 USD 读投影须等受支持消费者迁完；`snapshot_compat` 须等旧快照写方退役且历史兼容验收后才从新写链去掉。历史美元实值、已固化人民币、快照 FX 与对账证据仍按原义只读，不回填、改标或重算。
@@ -757,3 +757,11 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **本机验证：** 仓内内联／队列回归确认取证服务收到非空 guard，`budget_run.run_id` 与当前父运行一致，且取证失败时文本 provider 不出站；主会话另以隔离 SQLite、模拟 embedding provider 覆盖有命中／无命中、日月不足、strict 缺配置、预算关闭、provider 故障、重放及无存储路径；日／月不足和 strict 缺配置为 0 次向量／文本出站且无残留 claim，预算关闭命中为 1 次向量／文本出站但无 claim，provider 故障为 1 次向量／0 次文本出站并保留日／月两条保守 claim。未调用真实供应商。
 - **边界与缺口：** 仅修复参数接线，不改变实际 CNY 写入、报价接纳、派发开关或推理策略；普通 search 路径不替代、不回退。`SiteKnowledgeService` 仍在同一 repository session 中 claim／reconcile，外层运行事务的提交时点和进程崩溃后的原子恢复未在本批验证，不能据此宣称崩溃安全。多段／多文档向量在同一父 run 下的尝试身份和单次预占仍由 CNY-06b3 处理。
 - **回退：** 回退本提交会恢复 WordPress factual-evidence 绕过预算守卫的路径，不应在后续共用派发前回退或开放真实入口；不涉及迁移、历史账、真实额度或共享环境。
+#### CNY-06b3：SiteKnowledge 多段 embedding 使用独立有界预算尝试身份（2026-12-16，仅本机隔离）
+
+- **改前反例：** SiteKnowledge 的多个文本段、文档或媒体 embedding 都只带父 `run_id`，既有预算 replay key 还包含固定 `retry_count=0`，同一同步 run 的第二个真实向量请求可能复用第一笔日／月 claim；同 run 重放则可能再次出站。带最长合法 `run_id` 时，直接拼接长 ordinal 还会超过既有 `dispatch_key` 的 255 字节列。
+- **最小处置：** `ProviderExecutionRequest` 增加可选 `budget_attempt_id`，不改 `retry_count`、父 `run_id` 或业务重试语义。SiteKnowledge 在每次 `sync`／`search` 操作开始把局部 ordinal 归零：首个 embedding 保留旧 dispatch key 以识别已有回执，后续请求用父 run 与 ordinal 生成短 SHA-256 标识，不包含文本内容，受既有单次同步上界约束。预算服务只在该标识非空时扩展既有 dispatch key，不建第二套预算器。
+- **重放与失败：** 预算回执显式带 `replayed`；SiteKnowledge 遇已有回执在 Provider 调用前抛出 `site_knowledge.embedding_budget_replayed`，不把旧回执当新派发许可，也不做内容缓存或索引恢复。日／月不足仍由既有 claim 预占拒绝；Provider 故障仍按既有 `actual_cost_usd=None` 保守结算，后续同尝试重放停止。
+- **验证：** 仓内隔离 SQLite 覆盖最长 191 字符 run、同父 run 两个 embedding 的不同短身份、日／月上限第二次拒绝且只一次 Provider 出站、同 run 回执重放 0 次出站；`tests/domain/test_site_knowledge_budget_attempts.py` 与既有预算回归共 38 项通过，SiteKnowledge／运行 API 定向回归共 165 项通过。主会话另有私有 PostgreSQL 的同步、多媒体、队列及旧索引矩阵复验。未调用真实供应商。
+- **契约边界：** 保留 refresh 逐篇替换、rebuild 清理、确定性 embedding、进度／额度及父 run／usage；本批不为崩溃安全提前提交半成品，也未验证进程崩溃后的原子恢复。文本派发身份、请求上限和 usage 另按 §48 后续处理。
+- **回退：** 回退会使同一 run 的多段 embedding 重新共享旧 replay key，并恢复重放出站风险；在统一派发链验收前不应回退或开放真实入口。不涉及 schema、迁移、历史账、真实额度或共享环境。
