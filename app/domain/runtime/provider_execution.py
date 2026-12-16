@@ -23,11 +23,11 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
-from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.runtime.models import model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
     NativeTextBudgetClaimReceipt,
+    NativeTextBudgetSettlement,
     ProviderBudgetClaimReceipt,
     ProviderBudgetService,
 )
@@ -47,8 +47,6 @@ class ProviderCallEvidenceCommand:
     fallback_used: bool
     error_code: str | None = None
     budget_claim_ids: tuple[str, ...] = ()
-    # Explicit trusted estimate; existing result/error constructors remain USD-only.
-    native_text_cost: CnyTextCostEstimate | None = None
 
     @classmethod
     def from_result(
@@ -91,8 +89,7 @@ class ProviderUsageRecorder(Protocol):
         run: RunRecord,
         provider_call: ProviderCallRecord,
         usage_context: dict[str, object] | None = None,
-        native_text_cost: CnyTextCostEstimate | None = None,
-        native_budget_claim_id: str | None = None,
+        native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> None: ...
 
 
@@ -339,18 +336,16 @@ class RuntimeProviderExecutionService:
                               if output_decision is not None and not output_decision.accepted
                               else None)
                 latency = outcome.latency_ms
-            assert settlement.estimate is not None
             command = ProviderCallEvidenceCommand(
                 provider_id=attempt.provider_id, model_id=attempt.model_id,
                 instance_id=attempt.instance_id, region=candidate.region, latency_ms=latency,
                 tokens_in=usage.total_input_tokens if usage is not None else 0,
                 tokens_out=usage.output_tokens if usage is not None else 0,
                 cost=0, retry_count=retry_count, fallback_used=fallback_used, error_code=error_code,
-                native_text_cost=settlement.estimate,
             )
             return self._write_provider_call(
                 repository=repository, run=run, command=command,
-                usage_context=context, native_budget_claim_id=settlement.day_claim_id,
+                usage_context=context, native_settlement=settlement,
             )
 
     def record_provider_call(
@@ -361,8 +356,6 @@ class RuntimeProviderExecutionService:
         command: ProviderCallEvidenceCommand,
         usage_context: dict[str, object] | None = None,
     ) -> ProviderCallRecord:
-        if command.native_text_cost is not None and (command.cost != 0 or command.budget_claim_ids):
-            raise ValueError("native CNY call evidence cannot include a USD cost or budget claim")
         return self._write_provider_call(
             repository=repository, run=run, command=command, usage_context=usage_context,
         )
@@ -370,7 +363,7 @@ class RuntimeProviderExecutionService:
     def _write_provider_call(
         self, *, repository: RuntimeRepository, run: RunRecord,
         command: ProviderCallEvidenceCommand, usage_context: dict[str, object] | None,
-        native_budget_claim_id: str | None = None,
+        native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> ProviderCallRecord:
         provider_call = repository.record_provider_call(
             run_id=run.run_id,
@@ -386,16 +379,12 @@ class RuntimeProviderExecutionService:
             fallback_used=command.fallback_used,
             error_code=command.error_code,
         )
-        correlation = (
-            {"native_budget_claim_id": native_budget_claim_id} if native_budget_claim_id else {}
-        )
         self.usage_recorder.record_provider_call_usage(
             session=repository.session,
             run=run,
             provider_call=provider_call,
             usage_context=usage_context,
-            native_text_cost=command.native_text_cost,
-            **correlation,
+            native_settlement=native_settlement,
         )
         if self.budget_guard is not None and command.budget_claim_ids:
             unknown_cost = command.error_code in {

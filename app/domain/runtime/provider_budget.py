@@ -33,6 +33,7 @@ from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
     ProviderBudgetClaim,
     ProviderBudgetCounter,
+    ProviderCallRecord,
     ProviderConnection,
     RunRecord,
     ServiceSetting,
@@ -91,6 +92,16 @@ class NativeTextBudgetSettlement:
     day_claim_id: str
     estimate: CnyTextCostEstimate | None
     replayed: bool
+    _consume: Callable[[NativeTextBudgetSettlement, Session, ProviderCallRecord], None] | None = (
+        field(default=None, init=False, repr=False, compare=False)
+    )
+
+    def consume(self, session: Session, provider_call: ProviderCallRecord) -> CnyTextCostEstimate:
+        """Use the original settlement once, inside its call transaction."""
+        if self._consume is None or self.estimate is None:
+            raise ValueError("native CNY metering requires a live dispatched settlement")
+        self._consume(self, session, provider_call)
+        return self.estimate
 
 
 class ProviderBudgetService:
@@ -452,7 +463,7 @@ class ProviderBudgetService:
         self._lock_dispatch(session, dispatch_key)
         # Begin the write transaction before the savepoint on SQLite. As in
         # admission, an outer failure receipt must not commit partial changes.
-        with session.begin_nested():
+        with session.begin_nested() as transaction:
             counters, claims = self._lock_claims(session, expected)
             status = self._validate_native_pair(run, attempt, dispatch_key, counters, claims)
             terminal = "reconciled" if dispatched else "released"
@@ -492,7 +503,33 @@ class ProviderBudgetService:
                 status=terminal,
             )
             session.flush()
-            yield NativeTextBudgetSettlement(expected[0], estimate, replayed=False)
+            settlement = NativeTextBudgetSettlement(expected[0], estimate, replayed=False)
+            if dispatched:
+                identity = (run.run_id, attempt.provider_id, attempt.model_id,
+                            attempt.instance_id, attempt.retry_count)
+                consumed = False
+
+                def consume(
+                    proof: NativeTextBudgetSettlement, db: Session, call: ProviderCallRecord,
+                ) -> None:
+                    nonlocal consumed
+                    if (
+                        consumed or proof is not settlement or db is not session
+                        or db.get_nested_transaction() is not transaction
+                        or not transaction.is_active
+                        or (call.run_id, call.provider_id, call.model_id,
+                            call.instance_id, call.retry_count) != identity
+                    ):
+                        raise ValueError(
+                            "native CNY metering requires the original unused settlement",
+                        )
+                    consumed = True
+
+                object.__setattr__(settlement, "_consume", consume)
+            try:
+                yield settlement
+            finally:
+                object.__setattr__(settlement, "_consume", None)
 
     def release_native_text_before_dispatch(
         self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,

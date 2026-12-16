@@ -6,12 +6,13 @@ from pathlib import Path
 
 import pytest
 from sqlalchemy import delete, select
+from sqlalchemy.orm import Session
 
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.adapters.repositories.stats_repository import StatsRepository
 from app.core.db import get_session, init_schema
 from app.core.models import AccountSubscription, ProviderCallRecord, RunRecord, UsageMeterEvent
-from app.domain.catalog.pricing import CnyTextCostEstimate
+from app.domain.catalog.pricing import NATIVE_TEXT_COST
 from app.domain.commercial.service import CommercialService
 from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.usage.service import UsageService
@@ -26,8 +27,39 @@ from tests.domain.test_runtime_provider_execution import create_run
 READ_NOW = datetime(2026, 12, 16, 12, tzinfo=UTC)
 
 
+def add_historical_cny_call(
+    session: Session, run: RunRecord, *, amount: float | None, retry: int = 0,
+    error_code: str | None = None,
+) -> ProviderCallRecord:
+    """Seed stored evidence for reader tests without authorizing any write path."""
+    call = RuntimeRepository(session).record_provider_call(
+        run_id=run.run_id, provider_id=COMMAND.provider_id, model_id=COMMAND.model_id,
+        instance_id=COMMAND.instance_id, region=COMMAND.region, latency_ms=COMMAND.latency_ms,
+        tokens_in=COMMAND.tokens_in, tokens_out=COMMAND.tokens_out, cost=0, retry_count=retry,
+        fallback_used=False, error_code=error_code,
+    )
+    metrics = {"provider_calls": 1, "tokens_in": call.tokens_in, "tokens_out": call.tokens_out,
+               "tokens_total": call.tokens_in + call.tokens_out}
+    if amount is not None:
+        metrics["cost_cny"] = amount
+    for meter, quantity in metrics.items():
+        session.add(UsageMeterEvent(
+            site_id=run.site_id, account_id=run.account_id, subscription_id=run.subscription_id,
+            plan_version_id=run.plan_version_id, run_id=run.run_id, provider_call_id=call.id,
+            ability_family=run.ability_family, channel=run.channel,
+            execution_kind=run.execution_kind,
+            event_kind="provider_call", meter_key=meter, quantity=quantity,
+            currency="CNY" if meter == "cost_cny" else None,
+            dedupe_key=f"provider_call:{call.id}:{meter}",
+            payload_json={NATIVE_TEXT_COST: {
+                "estimate_mode": "usage_missing" if amount is None else "cache_rates",
+            }} if meter == "provider_calls" else {},
+        ))
+    return call
+
+
 def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, int]:
-    """Use the real ledger writer; only the old absent snapshot is synthesized."""
+    """Keep old fixed FX snapshots alongside stored native and missing evidence."""
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
     commercial = CommercialService(database_url)
     ids: dict[str, int] = {}
@@ -45,13 +77,13 @@ def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, in
             ("native", 0.001820, 0), ("zero", 0.0, 0), ("unknown", None, 0),
             ("historic", None, 0.000273), ("micro", 0.00000004, 0), ("missing", None, 0.000100),
         ]):
-            estimate = (None if usd else CnyTextCostEstimate(
-                amount, "usage_missing" if amount is None else "cache_rates",
-            ))
-            call = _record(session, commercial, replace(
-                COMMAND, cost=usd, native_text_cost=estimate, retry_count=i,
-                error_code="provider.timeout" if name == "native" else None,
-            ))
+            if usd:
+                call = _record(session, commercial, replace(COMMAND, cost=usd, retry_count=i))
+            else:
+                call = add_historical_cny_call(
+                    session, run, amount=amount, retry=i,
+                    error_code="provider.timeout" if name == "native" else None,
+                )
             call.created_at = now - timedelta(minutes=4, seconds=i)
             ids[name] = call.id
         session.flush()

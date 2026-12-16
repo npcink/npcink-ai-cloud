@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from copy import copy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -26,7 +27,7 @@ from app.core.models import (
     ServiceSetting,
     UsageMeterEvent,
 )
-from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, estimate_cny_text_cost
+from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, CnyTextCostEstimate
 from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX
 from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.commercial.service import CommercialService
@@ -35,6 +36,7 @@ from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     NativeTextBudgetAttempt,
     NativeTextBudgetClaimReceipt,
+    NativeTextBudgetSettlement,
     ProviderBudgetService,
 )
 from app.domain.runtime.provider_execution import (
@@ -143,12 +145,11 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         session.commit()
 
     _deny_fx(monkeypatch)
-    estimate = estimate_cny_text_cost(USAGE, QUOTE)
+    budget = ProviderBudgetService()
     with get_session(database_url) as session:
-        new = _record(session, commercial, replace(COMMAND, native_text_cost=estimate), {
-            **USAGE_CONTEXT, "cost_estimate_mode": "provider_reported", "cost_usd": 99,
-            "accounting_fx": "spoofed", "native_text_cost": "spoofed",
-        })
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        new = finish_bound(session, commercial, budget, command, receipt)
         new_id = new.id
         assert new.cost == 0
         session.commit()
@@ -161,10 +162,7 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         # Same persisted IDs, including an untyped replay by the current legacy caller.
         for call in (new, old):
             commercial.record_provider_call_usage(session=session, run=run, provider_call=call)
-        commercial.record_provider_call_usage(
-            session=session, run=run, provider_call=new,
-            native_text_cost=estimate_cny_text_cost(USAGE, {**QUOTE, "price_output": 80}),
-        )
+        assert finish_bound(session, commercial, budget, command, receipt, usage=None).id == new_id
         session.commit()
 
         prior = _events(session, old_id)
@@ -175,7 +173,7 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         ] == old_costs
         native = _events(session, new_id)
         assert native["provider_calls"].payload_json["native_text_cost"] == {
-            "estimate_mode": "cache_rates",
+            "estimate_mode": "cache_rates", NATIVE_BUDGET_DAY_CLAIM_ID: receipt.claim_ids[0],
         }
         assert native["cost_cny"].quantity == 0.001820 and native["cost_cny"].currency == "CNY"
         assert "cost" not in native
@@ -193,7 +191,8 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         assert credits[0].source_type == credits[1].source_type == "tokens_total"
         assert credits[0].ai_credit_delta == credits[1].ai_credit_delta < 0
         assert _entitlements(session) == entitlements_before
-        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        claims = session.scalars(select(ProviderBudgetClaim))
+        assert {claim.status for claim in claims} == {"reconciled"}
         assert commercial._aggregate_accounting_costs([*prior.values(), *native.values()]) == {
             "cost_usd": 0.000273, "cost_cny": 0.003786, "cost_cny_snapshot_missing_count": 0,
             "cost_cny_known_count": 2, "cost_cny_unknown_count": 0,
@@ -205,68 +204,6 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         assert (metrics["calls_total"], metrics["tokens_in_total"], metrics["cost_total"]) == (
             2, 2000, 0.000273,
         )  # Putting CNY in the old SUM(cost) would instead report 0.002093 as USD.
-
-
-@pytest.mark.parametrize(("kind", "mode", "amount"), [
-    ("no_quote", "unpriced", None),
-    ("partial", "partial_rates", None),
-    ("no_usage", "usage_missing", None),
-    ("free", "cache_rates", 0.0),
-])
-def test_native_meter_keeps_unknown_and_free_distinct(
-    database_url: str, monkeypatch: pytest.MonkeyPatch, kind: str, mode: str, amount: float | None,
-) -> None:
-    _deny_fx(monkeypatch)
-    quote = {
-        "no_quote": None,
-        "partial": {**QUOTE, "price_output": None},
-        "no_usage": QUOTE,
-        "free": {**QUOTE, "price_input": 0, "price_output": 0, "price_cache_read": 0},
-    }[kind]
-    usage = NormalizedProviderUsage(0, 0, 0, 0, 0) if kind == "no_usage" else USAGE
-    commercial = CommercialService(database_url)
-    with get_session(database_url) as session:
-        call = _record(session, commercial, replace(
-            COMMAND, tokens_in=usage.total_input_tokens, tokens_out=usage.output_tokens,
-            native_text_cost=estimate_cny_text_cost(usage, quote),
-        ))
-        events = _events(session, call.id)
-        assert events["provider_calls"].payload_json["native_text_cost"] == {"estimate_mode": mode}
-        run = session.get(RunRecord, RUN_ID)
-        assert run is not None
-        commercial.record_provider_call_usage(
-            session=session, run=run, provider_call=call,
-            native_text_cost=estimate_cny_text_cost(USAGE, QUOTE),
-        )
-        events = _events(session, call.id)
-        assert events["provider_calls"].payload_json["native_text_cost"] == {"estimate_mode": mode}
-        assert "cost" not in events
-        if amount is None:
-            assert "cost_cny" not in events
-        else:
-            assert events["cost_cny"].quantity == amount and events["cost_cny"].currency == "CNY"
-        if kind == "no_usage":
-            assert set(events) == {"provider_calls"}
-        else:
-            assert events["tokens_total"].quantity == 1100
-
-
-def test_failed_attempt_with_usage_and_its_retry_have_distinct_cny_costs(
-    database_url: str, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _deny_fx(monkeypatch)
-    commercial = CommercialService(database_url)
-    command = replace(COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE))
-    with get_session(database_url) as session:
-        failure = replace(command, error_code="provider.upstream_error")
-        failed = _record(session, commercial, failure)
-        retry = _record(session, commercial, replace(command, retry_count=1))
-        assert failed.id != retry.id and failed.error_code == "provider.upstream_error"
-        assert retry.retry_count == 1 and retry.error_code is None
-        rows = [event for call in (failed, retry) for event in _events(session, call.id).values()]
-        assert [event.quantity for event in rows if event.meter_key == "cost_cny"] == [0.001820] * 2
-        assert commercial._aggregate_accounting_costs(rows)["cost_cny"] == 0.003640
-        assert not any(event.meter_key == "cost" for event in rows)
 
 
 def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
@@ -293,88 +230,130 @@ def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
         }
 
 
-@pytest.mark.parametrize("legacy_fields", [
-    {"cost": 0.000273}, {"budget_claim_ids": ("usd-claim",)},
+@pytest.mark.parametrize("evidence", [
+    "ordinary-command", "amount-only", "empty", "unrelated", "unsettled", "other-period",
+    "new-row-after-settlement", "same-row-after-settlement",
 ])
-def test_native_command_rejects_usd_fields_before_writing(
-    database_url: str, monkeypatch: pytest.MonkeyPatch, legacy_fields: dict[str, Any],
+def test_legacy_recorders_cannot_inject_native_cost(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, evidence: str,
 ) -> None:
     _deny_fx(monkeypatch)
-    with get_session(database_url) as session:
-        with pytest.raises(ValueError, match="USD cost or budget claim"):
-            _record(session, CommercialService(database_url), replace(
-                COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE), **legacy_fields,
-            ))
-        assert not list(session.scalars(select(ProviderCallRecord)))
-        assert not list(session.scalars(select(UsageMeterEvent)))
-
-
-def test_native_call_and_meter_do_not_survive_caller_rollback(
-    database_url: str, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    _deny_fx(monkeypatch)
-    with get_session(database_url) as session:
-        call = _record(session, CommercialService(database_url), replace(
-            COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE),
-        ))
-        assert _events(session, call.id)["cost_cny"].quantity == 0.001820
-        session.rollback()
-    with get_session(database_url) as session:
-        assert not list(session.scalars(select(ProviderCallRecord)))
-        assert not list(session.scalars(select(UsageMeterEvent)))
-        assert not list(session.scalars(select(CreditLedgerEntry).where(
-            CreditLedgerEntry.provider_call_id.is_not(None),
-        )))
-
-
-def test_native_meter_cannot_settle_legacy_claims_across_utc_boundary(
-    database_url: str, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    clock = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
-    budget = ProviderBudgetService(now_factory=lambda: clock[0])
     commercial = CommercialService(database_url)
-    legacy_run, legacy_request = _budget_run("legacy-attempt-awaiting-settlement")
+    budget = ProviderBudgetService()
+    amount = CnyTextCostEstimate(0.4444, "cache_rates")
     with get_session(database_url) as session:
-        session.add(ServiceSetting(
-            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-            setting_kind="runtime", enabled=True, status="ready",
-            config_json={"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}},
-        ))
-        session.flush()
-        receipt = budget.reserve_legacy(
-            session=session, run=legacy_run, request=legacy_request, provider_id="openai",
-            model_id=legacy_request.model_id,
-        )
-        assert receipt is not None
+        run = session.get_one(RunRecord, RUN_ID)
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        settled = evidence.endswith("after-settlement")
+        original = finish_bound(session, commercial, budget, command, receipt) if settled else None
         session.commit()
+        original_budget = _budget_evidence(session)
+        if evidence == "ordinary-command":
+            with pytest.raises(TypeError, match="native_text_cost"):
+                _record(session, commercial, replace(COMMAND, native_text_cost=amount))
+        else:
+            obsolete = {"native_text_cost": amount}
+            if evidence != "amount-only":
+                obsolete["native_budget_claim_id"] = {
+                    "empty": "", "unrelated": "not-a-claim", "other-period": receipt.claim_ids[1],
+                }.get(evidence, receipt.claim_ids[0])
+            # Even a plausible day ID cannot authorize a different call.
+            with pytest.raises(TypeError, match="native_text_cost"), session.begin_nested():
+                row = original if evidence == "same-row-after-settlement" else RuntimeRepository(
+                    session,
+                ).record_provider_call(
+                    run_id=run.run_id, provider_id=command.provider_id, model_id=command.model_id,
+                    instance_id=command.instance_id, region=command.region, latency_ms=1,
+                    tokens_in=1000, tokens_out=100, cost=0, retry_count=0, fallback_used=False,
+                )
+                assert row is not None
+                commercial.record_provider_call_usage(
+                    session=session, run=run, provider_call=row, **obsolete,
+                )
+        session.commit()
+        assert _budget_evidence(session) == original_budget
+        if original is not None:
+            assert_single_native_write(session, original)
+        else:
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert not list(session.scalars(select(UsageMeterEvent)))
+            assert not list(session.scalars(select(CreditLedgerEntry)))
 
-    clock[0] += timedelta(minutes=2)
-    _deny_fx(monkeypatch)
-    command = replace(COMMAND, native_text_cost=estimate_cny_text_cost(USAGE, QUOTE))
+
+@pytest.mark.parametrize("estimate,replayed,cost", [
+    (None, False, 0), (None, True, 0), (CnyTextCostEstimate(0.00182, "cache_rates"), False, 0.1),
+    *((CnyTextCostEstimate(amount, "cache_rates"), False, 0)
+      for amount in (float("nan"), float("inf"), -1, 1e-10, 4_000_001)),
+])
+def test_commercial_rejects_non_billable_settlement_before_metering(
+    database_url: str, estimate: CnyTextCostEstimate | None, replayed: bool, cost: float,
+) -> None:
+    commercial = CommercialService(database_url)
     with get_session(database_url) as session:
-        with pytest.raises(ValueError, match="USD cost or budget claim"):
-            _record(session, commercial, replace(command, budget_claim_ids=receipt.claim_ids))
+        run = session.get_one(RunRecord, RUN_ID)
+        with pytest.raises(ValueError), session.begin_nested():
+            row = RuntimeRepository(session).record_provider_call(
+                run_id=run.run_id, provider_id=COMMAND.provider_id, model_id=COMMAND.model_id,
+                instance_id=COMMAND.instance_id, region=COMMAND.region, latency_ms=1,
+                tokens_in=1000, tokens_out=100, cost=cost, retry_count=0, fallback_used=False,
+            )
+            commercial.record_provider_call_usage(
+                session=session, run=run, provider_call=row,
+                native_settlement=NativeTextBudgetSettlement("day-fixture", estimate, replayed),
+            )
+        session.commit()
         assert not list(session.scalars(select(ProviderCallRecord)))
         assert not list(session.scalars(select(UsageMeterEvent)))
-        old_scopes = {
-            r.scope_key: r.reserved_cost for r in session.scalars(select(ProviderBudgetCounter))
-        }
-        assert len(old_scopes) == 2 and set(old_scopes.values()) == {0.05}
-        call = _record(session, commercial, command)
-        assert _events(session, call.id)["cost_cny"].quantity == 0.001820
-        assert {r.status for r in session.scalars(select(ProviderBudgetClaim))} == {"claimed"}
-        assert {r.scope_key: r.reserved_cost for r in session.scalars(
-            select(ProviderBudgetCounter),
-        )} == old_scopes
-        call_id = call.id
-        session.commit()
+        assert not list(session.scalars(select(CreditLedgerEntry)))
+
+
+def test_native_meter_consumes_only_original_live_settlement(
+    database_url: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _deny_fx(monkeypatch)
+    commercial = CommercialService(database_url)
+    budget = ProviderBudgetService()
+    record_usage = commercial.record_provider_call_usage
+    captured = []
+
+    def intercept(*, session, provider_call, native_settlement, **kwargs):
+        captured.append(native_settlement)
+        with (
+            get_session(database_url) as other_session,
+            pytest.raises(ValueError, match="original unused settlement"),
+        ):
+            record_usage(session=other_session, provider_call=provider_call,
+                         native_settlement=native_settlement, **kwargs)
+        with pytest.raises(ValueError, match="original unused settlement"):
+            record_usage(session=session, provider_call=provider_call,
+                         native_settlement=copy(native_settlement), **kwargs)
+        instance = provider_call.instance_id
+        provider_call.instance_id = "other-instance"
+        with pytest.raises(ValueError, match="original unused settlement"):
+            record_usage(session=session, provider_call=provider_call,
+                         native_settlement=native_settlement, **kwargs)
+        provider_call.instance_id = instance
+        record_usage(session=session, provider_call=provider_call,
+                     native_settlement=native_settlement, **kwargs)
+        with pytest.raises(ValueError, match="original unused settlement"):
+            record_usage(session=session, provider_call=provider_call,
+                         native_settlement=native_settlement, **kwargs)
+
+    monkeypatch.setattr(commercial, "record_provider_call_usage", intercept)
     with get_session(database_url) as session:
-        budget.reconcile(session=session, claim_ids=receipt.claim_ids, actual_cost_usd=0.02)
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        call = finish_bound(session, commercial, budget, command, receipt)
+        run = session.get_one(RunRecord, RUN_ID)
+        with pytest.raises(ValueError, match="live dispatched settlement"):
+            record_usage(
+                session=session, run=run, provider_call=call, native_settlement=captured[0],
+            )
+        assert finish_bound(session, commercial, budget, command, receipt).id == call.id
+        assert len(captured) == 1
         session.commit()
-        assert {r.scope_key: r.reserved_cost for r in session.scalars(
-            select(ProviderBudgetCounter),
-        )} == dict.fromkeys(old_scopes, 0.02)
-        assert _events(session, call_id)["cost_cny"].quantity == 0.001820
+        assert_single_native_write(session, call)
 
 
 def reserve_usd_then_set_cny(

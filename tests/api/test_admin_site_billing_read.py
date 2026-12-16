@@ -1,4 +1,3 @@
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -9,11 +8,13 @@ from app.adapters.repositories.commercial_repository import CommercialRepository
 from app.api.routes import service as service_routes
 from app.core.db import get_engine, get_session, init_schema
 from app.core.models import AccountSubscription, BillingSnapshot, Site, UsageMeterEvent
-from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.commercial.service import CommercialService
+from app.domain.runtime.provider_budget import ProviderBudgetService
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
-from tests.domain.test_native_call_metering import COMMAND, _record, seed_metering_run
+from tests.domain.test_native_call_metering import finish_bound, reserve_bound, seed_metering_run
+from tests.domain.test_native_provider_budget import seed_native_budget
+from tests.domain.test_native_text_pricing import QUOTE
 from tests.domain.test_provider_budget_postgres import (  # noqa: F401 (fixture registration)
     disposable_pg,
     disposable_pg_schema,
@@ -131,14 +132,20 @@ def test_site_billing_sections_do_not_split_when_usage_arrives_after_read(
     seed_metering_run(url)
     service = CommercialService(url, now_factory=lambda: datetime.now(UTC))
 
-    def record(amount, retry):
+    budget = ProviderBudgetService()
+    with get_session(url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        session.commit()
+
+    def record(output_rate, retry):
         with get_session(url) as session:
-            _record(session, service, replace(
-                COMMAND, retry_count=retry, native_text_cost=CnyTextCostEstimate(amount, "cache_rates"),
-            ))
+            command, receipt = reserve_bound(
+                session, budget, quote={**QUOTE, "price_output": output_rate}, retry=retry,
+            )
+            finish_bound(session, service, budget, command, receipt)
             session.commit()
 
-    record(0.00182, 0)
+    record(8, 0)  # 0.00182 CNY
     original = CommercialRepository.list_usage_meter_events
     reads = []
 
@@ -146,7 +153,7 @@ def test_site_billing_sections_do_not_split_when_usage_arrives_after_read(
         rows = original(repository, *args, **kwargs)
         reads.append(len(rows))
         if len(reads) == 1:
-            record(0.009, 1)
+            record(79.8, 1)  # 0.009 CNY
         return rows
 
     monkeypatch.setattr(CommercialRepository, "list_usage_meter_events", after_first_read)

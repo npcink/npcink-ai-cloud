@@ -7,7 +7,6 @@ import pytest
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session, init_schema
 from app.core.models import RunRecord
-from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.commercial.service import CommercialService
 from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 from tests.domain.test_native_call_metering import COMMAND, RUN_ID, seed_metering_run
@@ -15,6 +14,7 @@ from tests.domain.test_provider_budget_postgres import (  # noqa: F401 (fixture 
     disposable_pg,
     disposable_pg_schema,
 )
+from tests.domain.test_provider_cny_reads import add_historical_cny_call
 from tests.domain.test_runtime_provider_execution import create_run
 
 
@@ -43,13 +43,12 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
             run.started_at = now - timedelta(minutes=5)
             run.ability_name = f"fixture/{family}-{suffix}"
             run.ability_family = family
-            call = execution.record_provider_call(
-                repository=repo, run=run, command=replace(
-                    COMMAND, cost=usd, native_text_cost=None if usd else CnyTextCostEstimate(
-                        cny, "usage_missing" if cny is None else "standard_rates",
-                    ),
-                ),
-            )
+            if usd:
+                call = execution.record_provider_call(
+                    repository=repo, run=run, command=replace(COMMAND, cost=usd),
+                )
+            else:
+                call = add_historical_cny_call(session, run, amount=cny)
             call.created_at = now - timedelta(minutes=1)
             session.commit()
 
