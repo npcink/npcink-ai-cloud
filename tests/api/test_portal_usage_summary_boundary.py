@@ -25,7 +25,8 @@ PUBLIC_WINDOW_FIELDS = {
 
 def test_portal_usage_summary_keeps_public_windows_and_site_access(tmp_path: Path) -> None:
     url, client = _build_client(tmp_path)
-    seed_read_costs(url, datetime.now(UTC))
+    now = datetime.now(UTC)
+    seed_read_costs(url, now)
     own, sister, foreign, archived = "site_alpha", "site_sister", "site_foreign", "site_archive"
     for site_id in (sister, foreign, archived):
         seed_site_auth(url, site_id=site_id, key_id=f"key-{site_id}")
@@ -35,6 +36,7 @@ def test_portal_usage_summary_keeps_public_windows_and_site_access(tmp_path: Pat
         inactive = session.get(Site, archived)
         assert owner is not None and secondary is not None and inactive is not None
         secondary.account_id = inactive.account_id = owner.account_id
+        owner.created_at = secondary.created_at = now
         inactive.status = "archived"
         session.commit()
     grant = _grant_account_member_access(client, site_id=own, email="summary-owner@example.com")
