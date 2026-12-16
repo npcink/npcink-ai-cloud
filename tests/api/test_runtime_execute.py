@@ -34,6 +34,8 @@ from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     SITE_API_KEY_STATUS_REVOKED,
     AccountSubscription,
+    CatalogInstance,
+    CatalogModel,
     CreditLedgerEntry,
     MediaArtifact,
     PlanVersion,
@@ -52,6 +54,7 @@ from app.core.security import (
     build_hmac_signature,
 )
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
@@ -5389,13 +5392,16 @@ def test_openclaw_write_like_analysis_returns_proposal_input_envelope(tmp_path: 
         dispose_engine(database_url)
 
 
-@pytest.mark.parametrize(("removed", "expected_profile"), [
-    ((), FREE_GPT55_TEXT_PROFILE_ID),
-    ((FREE_GPT55_TEXT_PROFILE_ID,), "text.balanced"),
-    ((FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"), None),
+@pytest.mark.parametrize(("removed", "expected_profile", "cny_profile"), [
+    ((), FREE_GPT55_TEXT_PROFILE_ID, None),
+    ((FREE_GPT55_TEXT_PROFILE_ID,), "text.balanced", None),
+    ((FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"), None, None),
+    ((), None, FREE_GPT55_TEXT_PROFILE_ID),
+    ((FREE_GPT55_TEXT_PROFILE_ID,), None, "text.balanced"),
 ])
 def test_image_generation_translates_reviewed_chinese_prompt_before_provider_call(
     tmp_path: Path, removed: tuple[str, ...], expected_profile: str | None,
+    cny_profile: str | None,
 ) -> None:
     class TranslatingImageProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
@@ -5426,6 +5432,11 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
             binding = session.get(RoutingBinding, profile_id)
             assert binding is not None
             session.delete(binding)
+        if cny_profile:
+            binding = session.get_one(RoutingBinding, cny_profile)
+            chosen = session.get_one(CatalogInstance, binding.candidate_instance_ids[0])
+            model = session.get_one(CatalogModel, chosen.model_id)
+            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {}}
         session.commit()
     payload = {
         "site_id": "site_alpha",
@@ -5482,7 +5493,12 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
         data = response.json()["data"]
         assert data["status"] == "failed"
         assert data["error_code"] == "image_generation.prompt_translation_unavailable"
-        assert not provider.requests
+        assert not provider.requests  # Neither the required translation nor actual generation ran.
+        with get_session(database_url) as session:
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert not list(session.scalars(select(UsageMeterEvent).where(
+                UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+            )))
         dispose_engine(database_url)
         return
     assert response.json()["data"]["status"] == "succeeded"

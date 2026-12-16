@@ -2981,16 +2981,9 @@ class RuntimeService:
             )
             return input_payload
 
-        request = ProviderExecutionRequest(
-            run_id=run.run_id,
-            site_id=run.site_id,
+        request = self._image_prompt_text_request(
+            run, candidate, profile_id, timeout_ms,
             ability_name="npcink-cloud/image-prompt-translation",
-            profile_id=profile_id,
-            execution_kind="text",
-            model_id=candidate.model_id,
-            instance_id=candidate.instance_id,
-            endpoint_variant=candidate.endpoint_variant,
-            trace_id=run.trace_id or run.run_id,
             input_payload={
                 "messages": [
                     {
@@ -3006,12 +2999,6 @@ class RuntimeService:
                 ],
                 "params": {"temperature": 0.0, "max_tokens": 700, "max_output_tokens": 700},
             },
-            policy={"storage_mode": "result_only"},
-            timeout_ms=timeout_ms,
-            price_input=candidate.price_input,
-            price_output=candidate.price_output,
-            price_cache_read=candidate.price_cache_read,
-            price_cache_write=candidate.price_cache_write,
         )
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         max_retries = model_max_retries(policy)
@@ -5597,26 +5584,13 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        request = ProviderExecutionRequest(
-            run_id=run.run_id,
-            site_id=run.site_id,
+        request = self._image_prompt_text_request(
+            run, candidate, profile_id, timeout_ms,
             ability_name="npcink-cloud/image-prompt-planner",
-            profile_id=profile_id,
-            execution_kind="text",
-            model_id=candidate.model_id,
-            instance_id=candidate.instance_id,
-            endpoint_variant=candidate.endpoint_variant,
-            trace_id=run.trace_id or run.run_id,
             input_payload=self._build_image_prompt_planner_input(
                 input_payload=input_payload,
                 site_knowledge_context=site_knowledge_context,
             ),
-            policy={"storage_mode": "result_only"},
-            timeout_ms=timeout_ms,
-            price_input=candidate.price_input,
-            price_output=candidate.price_output,
-            price_cache_read=candidate.price_cache_read,
-            price_cache_write=candidate.price_cache_write,
         )
         try:
             provider_result = self.provider_execution_service.execute_provider(
@@ -5683,8 +5657,36 @@ class RuntimeService:
             resolution = self.routing_service.resolve(
                 profile_id=LEGACY_BALANCED_TEXT_PROFILE_ID, execution_kind="text",
             )
+        candidate = resolution.selected_candidate
+        if candidate.text_price_cny is not None:
+            # This direct dispatch is legacy-only. Do not select another model around the marker.
+            raise RoutingNoCandidatesError(resolution.profile_id)
         timeout_ms = model_timeout_ms(resolution.default_policy, default=12_000)
-        return resolution.selected_candidate, resolution.profile_id, timeout_ms
+        return candidate, resolution.profile_id, timeout_ms
+
+    @staticmethod
+    def _image_prompt_text_request(
+        run: RunRecord, candidate: RoutingCandidate, profile_id: str, timeout_ms: int,
+        *, ability_name: str, input_payload: dict[str, Any],
+    ) -> ProviderExecutionRequest:
+        return ProviderExecutionRequest(
+            run_id=run.run_id,
+            site_id=run.site_id,
+            ability_name=ability_name,
+            profile_id=profile_id,
+            execution_kind="text",
+            model_id=candidate.model_id,
+            instance_id=candidate.instance_id,
+            endpoint_variant=candidate.endpoint_variant,
+            trace_id=run.trace_id or run.run_id,
+            input_payload=input_payload,
+            policy={"storage_mode": "result_only"},
+            timeout_ms=timeout_ms,
+            price_input=candidate.price_input,
+            price_output=candidate.price_output,
+            price_cache_read=candidate.price_cache_read,
+            price_cache_write=candidate.price_cache_write,
+        )
 
     def _build_image_prompt_planner_input(
         self,

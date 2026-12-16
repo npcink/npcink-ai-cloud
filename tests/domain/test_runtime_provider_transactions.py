@@ -12,13 +12,20 @@ from app.adapters.providers.base import ProviderExecutionRequest, ProviderExecut
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_engine, get_session, worker_database_connection_retries
 from app.core.models import (
+    CatalogModel,
     CreditLedgerEntry,
     ProviderBudgetClaim,
     ProviderBudgetCounter,
     ProviderCallRecord,
+    RoutingBinding,
     RunRecord,
     ServiceSetting,
     UsageMeterEvent,
+)
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
+from app.domain.hosted_model_defaults import (
+    FREE_GPT55_TEXT_PROFILE_ID,
+    LEGACY_BALANCED_TEXT_PROFILE_ID,
 )
 from app.domain.runtime.errors import (
     RuntimeConcurrencyExceededError,
@@ -515,6 +522,68 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
             assert _counter_state(session) == before
             assert {row.claim_id: (row.status, row.actual_cost) for row in
                     session.scalars(select(ProviderBudgetClaim))} == before_claims
+
+
+@pytest.mark.parametrize("image_stage", ["translation", "planner"])
+@pytest.mark.parametrize("preferred_profile", [True, False], ids=["preferred", "legacy"])
+@pytest.mark.parametrize("quote", [None, {
+    "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture",
+    "price_input": 0, "price_output": 0,
+}], ids=["damaged", "explicit-zero"])
+def test_image_prompt_cny_candidate_is_unavailable_without_dispatch(
+    tmp_path: Path, image_stage: str, preferred_profile: bool, quote: dict[str, object] | None,
+) -> None:
+    primary = provider()
+    primary.before_execute = lambda _: pytest.fail("CNY candidate dispatched as USD")
+    backup = RecordingProviderAdapter(
+        provider_id="provider_backup", model_id="model_backup", instance_id="backup-balanced",
+        tier="balanced", outcomes=[{"output": {"output_text": "unexpected USD fallback"}}],
+    )
+    with runtime_harness(tmp_path, [primary, backup]) as harness:
+        enable_spend_budget(harness.database_url)
+        service = harness.service
+        request = runtime_request(idempotency_key="image-cny-prompt", allow_fallback=True, retry_max=2)
+        request.execution_pattern = "whole_run_offload"
+        request.task_backend = {"enabled": True, "mode": "polling"}
+        queued = service.execute(request)
+        assert queued.status == "queued"
+        with get_session(harness.database_url) as session:
+            preferred = session.get_one(RoutingBinding, FREE_GPT55_TEXT_PROFILE_ID)
+            balanced = session.get_one(RoutingBinding, LEGACY_BALANCED_TEXT_PROFILE_ID)
+            preferred.candidate_instance_ids = [primary.instance_id] if preferred_profile else []
+            balanced.candidate_instance_ids = [
+                backup.instance_id if preferred_profile else primary.instance_id,
+            ]
+            model = session.get_one(CatalogModel, primary.model_id)
+            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: quote}
+            run = session.get_one(RunRecord, queued.run_id)
+            run.ability_name = "npcink-cloud/generate-image"
+            session.commit()
+            repository = RuntimeRepository(session)
+            if image_stage == "translation":
+                source = {"prompt": "办公室插图", "review": {"prompt_translation_mode": "required",
+                                                          "source_prompt_reviewed_by_operator": True}}
+                assert service._translate_reviewed_image_prompt(
+                    run, repository=repository, input_payload=source,
+                ) == source
+                assert run.status == "failed"
+                assert run.error_code == "image_generation.prompt_translation_unavailable"
+            else:
+                assert service._build_image_source_llm_prompt_plan(
+                    run, repository=repository, input_payload={"query": "editorial room"},
+                    site_knowledge_context={},
+                ) == {
+                    "status": "unavailable", "error_code": "routing.no_candidates",
+                    "fallback": "rule_prompt_candidates", "prompt_candidates": [],
+                }
+            session.commit()
+            assert not primary.attempts and not backup.attempts
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert not list(session.scalars(select(ProviderBudgetClaim)))
+            assert not _counter_state(session)
+            assert not list(session.scalars(select(UsageMeterEvent).where(
+                UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+            )))
 
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
