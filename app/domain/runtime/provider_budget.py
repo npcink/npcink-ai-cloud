@@ -999,15 +999,24 @@ class ProviderBudgetService:
         config: dict[str, Any],
         provider_id: str,
     ) -> dict[str, Any] | None:
-        providers = config.get("providers")
-        saved = providers.get(provider_id) if isinstance(providers, dict) else None
-        if isinstance(saved, dict):
-            return saved
-        connection = session.get(ProviderConnection, provider_id)
-        return ProviderBudgetService._effective_budget_policy(
-            saved,
-            ProviderBudgetService._stored_connection_budget_sources(connection),
-        )
+        def candidates() -> Iterator[object]:
+            providers = config.get("providers")
+            if isinstance(providers, dict):
+                yield providers.get(provider_id)
+            connection = session.get(ProviderConnection, provider_id)
+            yield from ProviderBudgetService._stored_connection_budget_sources(connection)
+
+        for candidate in candidates():
+            # A damaged CNY container cannot be skipped to find a legacy USD policy.
+            if has_cny_budget_marker(candidate):
+                raise ProviderExecutionError(
+                    "provider.budget_configuration_missing",
+                    "legacy provider dispatch requires a USD spend budget",
+                    retryable=False,
+                )
+            if isinstance(candidate, dict):
+                return candidate
+        return None
 
     @staticmethod
     def has_cny_budget_state(

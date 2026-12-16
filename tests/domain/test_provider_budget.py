@@ -687,6 +687,89 @@ def test_budget_projection_uses_runtime_provider_id_for_connection_aliases(tmp_p
     dispose_engine(database_url)
 
 
+_LEGACY_LIMITS = {"daily_usd": 1, "monthly_usd": 1}
+_NATIVE_LIMITS = {"daily_cny": 1, "monthly_cny": 1}
+_TEST_ACCOUNT = {"account_class": "test"}
+
+
+@pytest.mark.parametrize(
+    "providers,metadata,config,strict,enabled,rejected,claimed",
+    [
+        pytest.param({"openai": {**_TEST_ACCOUNT, **_NATIVE_LIMITS}}, None, None,
+                     True, True, True, False, id="native-test-account"),
+        pytest.param({"openai": {**_LEGACY_LIMITS, **_NATIVE_LIMITS}}, None, None,
+                     True, True, True, False, id="mixed-setting"),
+        pytest.param({"openai": {**_LEGACY_LIMITS, "unit": "CNY"}}, None, None,
+                     True, True, True, False, id="explicit-unit"),
+        pytest.param({"openai": [{"daily_cny": None}]}, None, None,
+                     False, True, True, False, id="damaged-setting-loose"),
+        pytest.param({"openai": [_NATIVE_LIMITS]}, _LEGACY_LIMITS, None,
+                     False, True, True, False, id="damaged-setting-shadows-usd"),
+        pytest.param({}, {**_LEGACY_LIMITS, **_NATIVE_LIMITS}, None,
+                     True, True, True, False, id="mixed-metadata"),
+        pytest.param({}, [{"unit": "CNY"}], _LEGACY_LIMITS,
+                     False, True, True, False, id="damaged-metadata-shadows-usd"),
+        pytest.param({}, None, {**_TEST_ACCOUNT, **_NATIVE_LIMITS},
+                     True, True, True, False, id="native-config"),
+        pytest.param({"openai": _LEGACY_LIMITS}, _NATIVE_LIMITS, _NATIVE_LIMITS,
+                     True, True, False, True, id="explicit-usd-shadows-connection"),
+        pytest.param({}, _LEGACY_LIMITS, _NATIVE_LIMITS,
+                     True, True, False, True, id="usd-metadata-shadows-config"),
+        pytest.param({"openai": ["old-shape"]}, None, _LEGACY_LIMITS,
+                     True, True, False, True, id="unmarked-shape-keeps-fallback"),
+        pytest.param({"elsewhere": _NATIVE_LIMITS}, None, _LEGACY_LIMITS,
+                     True, True, False, True, id="unrelated-provider"),
+        pytest.param({"openai": _TEST_ACCOUNT}, None, None,
+                     True, True, False, False, id="unpriced-legacy-test-account"),
+        pytest.param({"openai": _NATIVE_LIMITS}, _NATIVE_LIMITS, _NATIVE_LIMITS,
+                     True, False, False, False, id="disabled"),
+    ],
+)
+def test_legacy_dispatch_checks_currency_only_in_budget_precedence(
+    tmp_path: Path, providers: dict[str, object], metadata: object, config: object,
+    strict: bool, enabled: bool, rejected: bool, claimed: bool,
+) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'legacy-budget-unit.sqlite3'}"
+    init_schema(url)
+    budget = ProviderBudgetService()
+    run, request = _budget_run("legacy-budget-unit")
+    try:
+        with get_session(url) as session:
+            session.add_all((
+                ServiceSetting(
+                    setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                    setting_kind="runtime", enabled=enabled, status="ready",
+                    config_json={"providers": providers, "require_provider_configuration": strict},
+                ),
+                ProviderConnection(
+                    connection_id="openai", provider_type="openai_compatible", display_name="Fixture",
+                    enabled=False,  # The legacy fallback is the exact ID, even on an inactive row.
+                    metadata_json={"spend_budget": metadata},
+                    config_json={"provider_id": "elsewhere", "spend_budget": config},
+                ),
+            ))
+            session.commit()
+            args = dict(
+                session=session, run=run, request=request,
+                provider_id="openai", model_id=request.model_id,
+            )
+            if rejected:
+                with pytest.raises(ProviderExecutionError) as caught:
+                    budget.claim_for_dispatch(**args)
+                assert caught.value.error_code == "provider.budget_configuration_missing"
+                assert caught.value.retryable is False
+            else:
+                assert (budget.claim_for_dispatch(**args) is not None) == claimed
+            session.commit()  # A caller may still commit its receipt for a blocked run.
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            counters = list(session.scalars(select(ProviderBudgetCounter)))
+            assert len(claims) == len(counters) == (2 if claimed else 0)
+            assert all(claim.unit == counter.unit == "USD"
+                       for claim, counter in zip(claims, counters, strict=True))
+    finally:
+        dispose_engine(url)
+
+
 @pytest.mark.parametrize(
     "cost,mode,expected",
     [
