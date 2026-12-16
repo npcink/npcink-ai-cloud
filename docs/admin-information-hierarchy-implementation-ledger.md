@@ -185,6 +185,7 @@ PC 检查围绕 1440×1050 和受影响的 900px 窗口；不扩展移动端任�
 | `/admin/support-requests` | 行操作、身份区分、帮助、Apply/Inspect | 整改并验证（本地）：动作中性常显、帮助按需；显式 Apply/Inspect/互斥 view/键盘与会话返回通过，PC 双宽通过 |
 | `/admin/support-requests/[requestId]` | 会话/回复优先、附件按需、可见性 | 整改并验证（本地）：会话与回复优先，描述正文、优先级本地化；附件具名折叠且保留已选文件提示；模拟回复失败/重试、键盘附件展开收起与 visual receipt 通过 |
 | `/admin/ai-resources` | 目录保留，供应商弹窗重复帮助 | 整改并验证（本地）：只删弹窗重复显示名教学，保留目录模型；注册 provider-directory spec 通过，PC 双宽复查通过 |
+| `/admin/external-services` | B2b 隔离候选：图库单选 | 目录常显每次一家及可选／受限状态，配置说明保留默认 Pexels 与固定来源限制；去掉并行表述。本机构建 Chromium 整页 12 项通过，1440／900px 核对单选、受限、停用与配置弹窗，Esc 关闭无写入；签名 Mock 验证不切源。证据：`admin-external-services.spec.ts` 的 `single-{width}.png`、`policy-{width}.png`，未改基线。 |
 | `/admin/external-services` | 生效服务、配置/测试层级、停用去重 | 整改并验证（本地）：中性 Configure、启停去重和操作教学移除；功能定向通过。操作者已接受展示的对比图，Darwin golden 已按该图更新；原 actual/diff 保留，见本批验收记录 |
 | `/admin/vector-settings` | 缺失/下一步、检索未验证常显、契约按需 | 整改并验证（本地）：状态/下一步/真实检索常显，技术参数按需；保存分步、no-hit/失败/旧快照等 spec 及 PC 双宽/键盘入口通过 |
 | `/admin/runtime-profiles` | 主表、可选兜底/正常状态、具体 disclosure | 整改并验证（本地）：仅在已配置时显示可选兜底；主表/暂停/历史入口保留；注册 runtime-profiles spec 通过，PC 双宽复查通过 |
@@ -842,7 +843,7 @@ M01–M07 统一审查和集成。范围仅为既有 Cloud 外部能力配置、
 
 `/admin/external-services`：Reader 使用合法来源角色并保留增强业务角色；
 空白凭据前后端校验在任何配置变更前执行；导航保护按实际修改生效；
-畸形目录保留壳层并可只读恢复。图库并行与显式清除/停用语义保持。
+畸形目录保留壳层并可只读恢复。当时保留图库并行（后由 B2 单选取代），显式清除/停用语义保持。
 
 `/admin/vector-settings`：Endpoint、密钥、Token 草稿均受离开保护；取消
 空替换不产生假脏状态。后续草稿不会沿用旧的整体成功结论；错误恢复动作

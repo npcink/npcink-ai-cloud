@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import hashlib
-import random
 import time
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote, urlsplit
@@ -13,7 +11,6 @@ import httpx
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.core.config import Settings
-from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.domain.image_generation.contracts import (
     IMAGE_GENERATION_CLOUD_ABILITY,
     IMAGE_GENERATION_CONTRACT,
@@ -42,10 +39,7 @@ MAX_TEXT_CHARS = 300
 MAX_VISUAL_CONTEXT_CHARS = 600
 MAX_PROVIDER_RESULTS = 30
 MAX_PROVIDER_RESPONSE_BYTES = 2_000_000
-AUTO_PROVIDER_ORDER = ("unsplash", "pixabay", "pexels")
-PARALLEL_AUTO_STRATEGIES = {"parallel", "fast_first"}
-PARALLEL_RESPONSE_BUDGET_SECONDS = 5.0
-PARALLEL_PROVIDER_TIMEOUT_SECONDS = 4.0
+IMAGE_SOURCE_IDS = ("unsplash", "pixabay", "pexels")
 
 
 @dataclass(slots=True)
@@ -113,25 +107,17 @@ class ImageSourceService:
             site_knowledge_context=site_knowledge_context,
             llm_prompt_plan=llm_prompt_plan,
         )
-        provider_ids = _resolve_providers(self.settings, options)
-        parallel = len(provider_ids) > 1
-        providers = [_build_provider(provider_id, self.settings) for provider_id in provider_ids]
-        admitted: list[_BaseImageProvider] = []
-        claims: dict[str, tuple[str, ...]] = {}
-        denied: list[dict[str, Any]] = []
+        provider = _build_provider(_resolve_provider(self.settings, options["provider"]), self.settings)
+        permit = None
         if budget_guard is not None:
             if budget_session is None or budget_run is None:
                 raise ValueError("a budgeted source search requires its session and run")
             try:
                 budget_guard.require_fresh_source_group(
-                    session=budget_session, run=budget_run, provider_ids=AUTO_PROVIDER_ORDER,
+                    session=budget_session, run=budget_run, provider_ids=IMAGE_SOURCE_IDS,
                 )
-            except ProviderExecutionError as error:
-                raise ImageSourceProviderError(error.error_code, error.message) from error
-            for provider in providers:
-                # Explicitly selected sources can be present without credentials. That is
-                # a local failure, not a possibly paid attempt.
-                _provider_key(self.settings, provider.provider_id, required=True)
+                # A missing credential is not a billable attempt.
+                _provider_key(self.settings, provider.provider_id)
                 request = ProviderExecutionRequest(
                     run_id=run_id, site_id=site_id, ability_name=ability_name,
                     profile_id=budget_run.profile_id, execution_kind=budget_run.execution_kind,
@@ -140,46 +126,23 @@ class ImageSourceService:
                     input_payload={}, policy={}, timeout_ms=0,
                     budget_minimum_cost_usd=provider.query_cost,
                 )
-                try:
-                    permit = budget_guard.claim_for_dispatch(
-                        session=budget_session, run=budget_run, provider_id=provider.provider_id,
-                        model_id=provider.model_id, request=request,
-                    )
-                except ProviderExecutionError as error:
-                    if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED or not parallel:
-                        raise ImageSourceProviderError(error.error_code, error.message) from error
-                    denied.append(_provider_error(
-                        provider_id=provider.provider_id, error_code=error.error_code,
-                        message=error.message, latency_ms=0,
-                    ))
-                    continue
-                if permit is not None:
-                    claims[provider.provider_id] = permit.claim_ids
-                admitted.append(provider)
-        else:
-            admitted = providers
-        if not admitted:
-            first = denied[0]
-            raise ImageSourceProviderError(first["error_code"], first["message"])
-
-        actuals: dict[str, float] = {}
-        try:
-            if parallel:
-                return _search_parallel_providers(
-                    settings=self.settings, providers=admitted, query=query, options=options,
-                    site_id=site_id, run_id=run_id, denied=denied, actuals=actuals,
+                permit = budget_guard.claim_for_dispatch(
+                    session=budget_session, run=budget_run, provider_id=provider.provider_id,
+                    model_id=provider.model_id, request=request,
                 )
-            provider = admitted[0]
+            except ProviderExecutionError as error:
+                raise ImageSourceProviderError(error.error_code, error.message) from error
+
+        actual_cost = None
+        try:
             result = provider.search(query=query, options=options, site_id=site_id, run_id=run_id)
-            actuals[provider.provider_id] = result.usage.cost
+            actual_cost = result.usage.cost
             return result
         finally:
-            if budget_guard is not None and budget_session is not None:
-                for provider_id, claim_ids in claims.items():
-                    budget_guard.reconcile(
-                        session=budget_session, claim_ids=claim_ids,
-                        actual_cost_usd=actuals.get(provider_id) or None,
-                    )
+            if permit is not None and budget_guard is not None and budget_session is not None:
+                budget_guard.reconcile(
+                    session=budget_session, claim_ids=permit.claim_ids, actual_cost_usd=actual_cost or None,
+                )
 
 
 class _BaseImageProvider:
@@ -227,18 +190,12 @@ class _BaseImageProvider:
         headers: dict[str, str] | None = None,
     ) -> ImageSourceExecutionResult:
         started = time.monotonic()
-        request_kwargs: dict[str, Any] = {
-            "started": started, "method": "GET", "url": url, "params": params,
-        }
-        if headers is not None:
-            request_kwargs["headers"] = headers
-        timeout_seconds = _provider_timeout_seconds(options)
-        if timeout_seconds is not None:
-            request_kwargs["timeout_seconds"] = timeout_seconds
-        payload = self._request_json(**request_kwargs)
+        payload = self._request_json(
+            started=started, method="GET", url=url, params=params, headers=headers,
+            fast_first=options.get("latency_mode") == "fast_first",
+        )
         return _build_result(
             provider_id=self.provider_id,
-            auto_strategy=str(self.settings.image_source_auto_strategy or "fast_first"),
             query=query,
             options=options,
             candidates=[normalize(item) for item in _list(payload.get(response_key))],
@@ -253,14 +210,12 @@ class _BaseImageProvider:
         url: str,
         headers: dict[str, str] | None = None,
         params: dict[str, Any] | None = None,
-        timeout_seconds: float | None = None,
+        fast_first: bool = False,
     ) -> dict[str, Any]:
         try:
-            request_timeout = (
-                float(timeout_seconds)
-                if timeout_seconds is not None
-                else float(self.settings.image_source_timeout_seconds)
-            )
+            request_timeout = float(self.settings.image_source_timeout_seconds)
+            if fast_first:
+                request_timeout = min(request_timeout, 4.0)
             with httpx.Client(timeout=request_timeout) as client:
                 response = client.request(
                     method,
@@ -313,7 +268,7 @@ class UnsplashImageSourceProvider(_BaseImageProvider):
         site_id: str,
         run_id: str,
     ) -> ImageSourceExecutionResult:
-        api_key = _provider_key(self.settings, self.provider_id, required=True)
+        api_key = _provider_key(self.settings, self.provider_id)
         base_url = str(self.settings.image_source_unsplash_base_url or "").strip().rstrip("/")
         params: dict[str, Any] = {
             "query": query,
@@ -341,7 +296,7 @@ class PixabayImageSourceProvider(_BaseImageProvider):
         site_id: str,
         run_id: str,
     ) -> ImageSourceExecutionResult:
-        api_key = _provider_key(self.settings, self.provider_id, required=True)
+        api_key = _provider_key(self.settings, self.provider_id)
         base_url = str(self.settings.image_source_pixabay_base_url or "").strip()
         if base_url and not base_url.endswith("/"):
             base_url = f"{base_url}/"
@@ -374,7 +329,7 @@ class PexelsImageSourceProvider(_BaseImageProvider):
         site_id: str,
         run_id: str,
     ) -> ImageSourceExecutionResult:
-        api_key = _provider_key(self.settings, self.provider_id, required=True)
+        api_key = _provider_key(self.settings, self.provider_id)
         base_url = str(self.settings.image_source_pexels_base_url or "").strip().rstrip("/")
         params: dict[str, Any] = {
             "query": query,
@@ -395,9 +350,9 @@ def _build_options(
     site_knowledge_context: dict[str, Any] | None = None,
     llm_prompt_plan: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    provider = str(input_payload.get("provider") or "auto").strip().lower()
+    provider = str(input_payload.get("provider", "auto")).strip().lower()
     if provider not in ALLOWED_IMAGE_SOURCE_PROVIDERS:
-        provider = "auto"
+        raise ImageSourceProviderError("image_source.invalid_input", "Unknown image source provider")
     orientation = str(input_payload.get("orientation") or "").strip().lower()
     if orientation == "horizontal":
         orientation = "landscape"
@@ -467,239 +422,14 @@ def _image_source_provider_query(input_payload: dict[str, Any]) -> str:
     return query
 
 
-def _resolve_providers(settings: Settings, options: dict[str, Any]) -> list[str]:
-    requested = str(options.get("provider") or "auto")
-    configured = str(settings.image_source_provider or "disabled").strip().lower()
-    if configured != "disabled":
-        if requested in AUTO_PROVIDER_ORDER:
-            return [requested]
-        available = [item for item in AUTO_PROVIDER_ORDER if _provider_key(settings, item)]
-        strategy = str(settings.image_source_auto_strategy or "fast_first").strip().lower()
-        if len(available) > 1 and (
-            strategy in PARALLEL_AUTO_STRATEGIES
-            or options.get("latency_mode") in {"complete", "fast_first"}
-        ):
-            return available
-        if configured in AUTO_PROVIDER_ORDER:
-            return [configured]
-        if configured == "auto" and available:
-            return [random.choice(available) if strategy == "random" else available[0]]
+def _resolve_provider(settings: Settings, requested: str) -> str:
+    configured = settings.image_source_provider.strip().lower()
+    if configured == "auto":
+        return "pexels" if requested in {"auto", "cloud"} else requested
+    if configured in IMAGE_SOURCE_IDS and requested in {"auto", "cloud", configured}:
+        return configured
     raise ImageSourceProviderError(
         "image_source.provider_not_configured", "Cloud-managed image source provider is not configured",
-    )
-
-
-def _provider_timeout_seconds(options: dict[str, Any]) -> float | None:
-    timeout = options.get("provider_timeout_seconds")
-    if timeout is None:
-        return None
-    return max(0.1, _coerce_float(timeout, default=PARALLEL_PROVIDER_TIMEOUT_SECONDS))
-
-
-def _search_parallel_providers(
-    *,
-    settings: Settings,
-    providers: list[_BaseImageProvider],
-    query: str,
-    options: dict[str, Any],
-    site_id: str,
-    run_id: str,
-    denied: list[dict[str, Any]],
-    actuals: dict[str, float],
-) -> ImageSourceExecutionResult:
-    started = time.monotonic()
-    per_page = int(options["per_page"])
-    strategy = str(settings.image_source_auto_strategy or "fast_first").strip().lower()
-    if options.get("latency_mode") == "fast_first":
-        strategy = "fast_first"
-    elif options.get("latency_mode") == "complete" or strategy not in PARALLEL_AUTO_STRATEGIES:
-        strategy = "parallel"
-    provider_timeout = min(
-        max(0.1, float(settings.image_source_timeout_seconds)),
-        PARALLEL_PROVIDER_TIMEOUT_SECONDS,
-    )
-    parallel_options = dict(options)
-    parallel_options["provider_timeout_seconds"] = provider_timeout
-    response_budget = min(
-        max(provider_timeout + 0.5, 0.5),
-        PARALLEL_RESPONSE_BUDGET_SECONDS,
-    )
-    executor = ThreadPoolExecutor(
-        max_workers=len(providers),
-        thread_name_prefix="image-source",
-    )
-    futures: dict[Future[ImageSourceExecutionResult], str] = {}
-    attempt_started: dict[str, float] = {}
-    for provider in providers:
-        provider_id = provider.provider_id
-        attempt_started[provider_id] = time.monotonic()
-        futures[
-            executor.submit(
-                provider.search,
-                query=query,
-                options=parallel_options,
-                site_id=site_id,
-                run_id=run_id,
-            )
-        ] = provider_id
-
-    pending = set(futures)
-    provider_results: list[tuple[str, ImageSourceExecutionResult]] = []
-    provider_errors: list[dict[str, Any]] = []
-    provider_attempts = [
-        _provider_attempt(provider_id=error["provider"], status="failed", latency_ms=0,
-                          error_code=error["error_code"])
-        for error in denied
-    ]
-    deadline = started + response_budget
-
-    stop_collecting = False
-    try:
-        while pending:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
-            if not done:
-                break
-            for future in done:
-                provider_id = futures[future]
-                try:
-                    execution = future.result()
-                except ImageSourceProviderError as error:
-                    usage = error.usage
-                    latency_ms = (
-                        usage.latency_ms
-                        if usage is not None
-                        else _elapsed_ms(attempt_started.get(provider_id, started))
-                    )
-                    provider_errors.append(
-                        _provider_error(
-                            provider_id=provider_id,
-                            error_code=error.error_code,
-                            message=error.message,
-                            latency_ms=latency_ms,
-                        )
-                    )
-                    provider_attempts.append(
-                        _provider_attempt(
-                            provider_id=provider_id,
-                            status="failed",
-                            latency_ms=latency_ms,
-                            error_code=error.error_code,
-                        )
-                    )
-                    continue
-                except Exception:  # pragma: no cover - defensive provider isolation
-                    latency_ms = _elapsed_ms(attempt_started.get(provider_id, started))
-                    provider_errors.append(
-                        _provider_error(
-                            provider_id=provider_id,
-                            error_code="provider.unexpected_error",
-                            message=f"{provider_id} image source request failed",
-                            latency_ms=latency_ms,
-                        )
-                    )
-                    provider_attempts.append(
-                        _provider_attempt(
-                            provider_id=provider_id,
-                            status="failed",
-                            latency_ms=latency_ms,
-                            error_code="provider.unexpected_error",
-                        )
-                    )
-                    continue
-
-                candidates = _list(execution.result_json.get("images"))
-                provider_results.append((provider_id, execution))
-                provider_attempts.append(
-                    _provider_attempt(
-                        provider_id=provider_id,
-                        status="ready",
-                        latency_ms=execution.usage.latency_ms,
-                        candidate_count=len(candidates),
-                    )
-                )
-                if strategy == "fast_first" and candidates:
-                    stop_collecting = True
-                    break
-            if stop_collecting:
-                break
-    finally:
-        # The response may use only one source, but every submitted future needs a
-        # disposition. This does not wait or give a worker access to the DB session.
-        for future, provider_id in futures.items():
-            if future.done():
-                if not future.cancelled() and future.exception() is None:
-                    actuals[provider_id] = future.result().usage.cost
-            elif future in pending:
-                future.cancel()
-                latency_ms = _elapsed_ms(attempt_started.get(provider_id, started))
-                status = "abandoned" if stop_collecting else "timeout"
-                error_code = "" if stop_collecting else "provider.timeout"
-                if error_code:
-                    provider_errors.append(
-                        _provider_error(
-                            provider_id=provider_id,
-                            error_code=error_code,
-                            message=(
-                                f"{provider_id} image source search exceeded fast-first budget"
-                            ),
-                            latency_ms=latency_ms,
-                        )
-                    )
-                provider_attempts.append(
-                    _provider_attempt(
-                        provider_id=provider_id,
-                        status=status,
-                        latency_ms=latency_ms,
-                        error_code=error_code,
-                    )
-                )
-        executor.shutdown(wait=False, cancel_futures=True)
-
-    if not provider_results:
-        first_error = provider_errors[0] if provider_errors else {}
-        raise ImageSourceProviderError(
-            str(first_error.get("error_code") or "image_source.provider_not_configured"),
-            str(first_error.get("message") or "Cloud-managed image source provider failed"),
-            usage=ImageSourceProviderUsage(
-                provider_id=str(first_error.get("provider") or "image_source"),
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region=str(settings.deployment_region or "unspecified"),
-                latency_ms=_elapsed_ms(started),
-                cost=0.0,
-                error_code=str(first_error.get("error_code") or "provider.failed"),
-            ),
-        )
-
-    merged_candidates, active_sources = _merge_provider_candidates(
-        provider_results,
-        per_page=per_page,
-    )
-    successful_provider_ids = [provider_id for provider_id, _ in provider_results]
-    resolved_provider = successful_provider_ids[0]
-    return _build_result(
-        provider_id=resolved_provider,
-        auto_strategy=strategy,
-        query=query,
-        options=options,
-        candidates=merged_candidates,
-        usage=ImageSourceProviderUsage(
-            provider_id=resolved_provider,
-            model_id="image-source-search",
-            instance_id="cloud-managed",
-            region=str(settings.deployment_region or "unspecified"),
-            latency_ms=_elapsed_ms(started),
-            cost=sum(max(0.0, item.usage.cost) for _, item in provider_results),
-        ),
-        provider_mode="parallel",
-        resolved_provider=resolved_provider,
-        resolved_providers=successful_provider_ids,
-        active_sources=active_sources,
-        provider_errors=[*denied, *provider_errors],
-        provider_attempts=provider_attempts,
     )
 
 
@@ -711,7 +441,7 @@ def _build_provider(provider_id: str, settings: Settings) -> _BaseImageProvider:
     return UnsplashImageSourceProvider(settings)
 
 
-def _provider_key(settings: Settings, provider_id: str, *, required: bool = False) -> str:
+def _provider_key(settings: Settings, provider_id: str) -> str:
     if provider_id == "unsplash":
         value, label = settings.image_source_unsplash_access_key, "Unsplash access key"
     elif provider_id == "pixabay":
@@ -719,103 +449,30 @@ def _provider_key(settings: Settings, provider_id: str, *, required: bool = Fals
     else:
         value, label = settings.image_source_pexels_api_key, "Pexels API key"
     key = str(value or "").strip()
-    if required and not key:
+    if not key:
         raise ImageSourceProviderError(
             f"image_source.{provider_id}_key_missing", f"Cloud-managed {label} is not configured",
         )
     return key
 
 
-def _elapsed_ms(started: float) -> int:
-    return max(0, int((time.monotonic() - started) * 1000))
-
-
-def _provider_error(
-    *,
-    provider_id: str,
-    error_code: str,
-    message: str,
-    latency_ms: int,
-) -> dict[str, Any]:
-    return {
-        "provider": provider_id,
-        "error_code": error_code,
-        "message": message,
-        "latency_ms": max(0, int(latency_ms)),
-    }
-
-
-def _provider_attempt(
-    *,
-    provider_id: str,
-    status: str,
-    latency_ms: int,
-    candidate_count: int = 0,
-    error_code: str = "",
-) -> dict[str, Any]:
-    attempt = {
-        "provider": provider_id,
-        "status": status,
-        "latency_ms": max(0, int(latency_ms)),
-        "candidate_count": max(0, int(candidate_count)),
-    }
-    if error_code:
-        attempt["error_code"] = error_code
-    return attempt
-
-
-def _merge_provider_candidates(
-    provider_results: list[tuple[str, ImageSourceExecutionResult]],
-    *,
-    per_page: int,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    merged: list[dict[str, Any]] = []
-    active_sources: list[dict[str, Any]] = []
+def _select_candidates(candidates: list[dict[str, Any]], limit: int) -> list[dict[str, Any]]:
+    selected: list[dict[str, Any]] = []
     seen: set[str] = set()
-    provider_queues: list[tuple[str, list[dict[str, Any]]]] = []
-    provider_counts: dict[str, int] = {}
-    for provider_id, execution in provider_results:
-        queue: list[dict[str, Any]] = []
-        for item in _rank_provider_candidates(_list(execution.result_json.get("images"))):
-            candidate = _dict(item)
-            if not candidate.get("download_url") and not candidate.get("source_url"):
-                continue
-            if not _candidate_meets_minimum_size(candidate):
-                continue
-            duplicate_keys = _candidate_duplicate_keys(candidate)
-            if duplicate_keys & seen:
-                continue
-            seen.update(duplicate_keys)
-            queue.append(candidate)
-        provider_queues.append((provider_id, queue))
-        provider_counts[provider_id] = 0
-
-    # Round-robin preserves each Provider's own order while preventing the
-    # first response from consuming the whole result set.
-    while provider_queues and len(merged) < per_page:
-        next_round: list[tuple[str, list[dict[str, Any]]]] = []
-        for provider_id, queue in provider_queues:
-            if queue:
-                merged.append(queue.pop(0))
-                provider_counts[provider_id] += 1
-                if len(merged) >= per_page:
-                    break
-            if queue:
-                next_round.append((provider_id, queue))
-        provider_queues = next_round
-    active_sources = [
-        {"provider": provider_id, "count": provider_counts.get(provider_id, 0)}
-        for provider_id, _ in provider_results
-        if provider_id in provider_counts
-    ]
-    return merged[:per_page], active_sources
-
-
-def _rank_provider_candidates(candidates: list[Any]) -> list[dict[str, Any]]:
-    normalized = [_dict(item) for item in candidates]
-    # Provider order is its relevance signal. Only move obvious risky assets
-    # behind safer candidates, retaining stable order within both groups.
-    return sorted(normalized, key=lambda item: _candidate_risk_score(item))
+    # Preserve relevance within each risk tier, without querying another source.
+    for item in sorted(candidates, key=_candidate_risk_score):
+        if not (item.get("download_url") or item.get("source_url")):
+            continue
+        if not _candidate_meets_minimum_size(item):
+            continue
+        keys = _candidate_duplicate_keys(item)
+        if keys & seen:
+            continue
+        seen.update(keys)
+        selected.append(item)
+        if len(selected) >= limit:
+            break
+    return selected
 
 
 def _candidate_meets_minimum_size(candidate: dict[str, Any]) -> bool:
@@ -996,21 +653,12 @@ def _candidate(
 def _build_result(
     *,
     provider_id: str,
-    auto_strategy: str,
     query: str,
     options: dict[str, Any],
     candidates: list[dict[str, Any]],
     usage: ImageSourceProviderUsage,
-    provider_mode: str | None = None,
-    resolved_provider: str | None = None,
-    resolved_providers: list[str] | None = None,
-    active_sources: list[dict[str, Any]] | None = None,
-    provider_errors: list[dict[str, Any]] | None = None,
-    provider_attempts: list[dict[str, Any]] | None = None,
 ) -> ImageSourceExecutionResult:
-    candidates = [
-        item for item in candidates if item.get("download_url") or item.get("source_url")
-    ][: int(options["per_page"])]
+    candidates = _select_candidates(candidates, int(options["per_page"]))
     query_hash = _hash_text(query)
     visual_brief = _build_visual_brief(query=query, options=options)
     prompt_candidates = _build_prompt_candidates(
@@ -1028,18 +676,16 @@ def _build_result(
         "composition_role": "image_source_candidates",
         "status": "ready",
         "provider": "npcink_ai_cloud",
-        "provider_mode": provider_mode or provider_id,
+        "provider_mode": provider_id,
         "requested_provider_mode": str(options.get("provider") or "auto"),
-        "resolved_provider": resolved_provider or provider_id,
-        "resolved_providers": resolved_providers or [resolved_provider or provider_id],
-        "auto_strategy": auto_strategy,
+        "resolved_provider": provider_id,
+        "resolved_providers": [provider_id],
         "candidate_contract_version": IMAGE_CANDIDATE_CONTRACT,
         "query_hash": query_hash,
         "query_chars": len(query),
-        "active_sources": active_sources or [{"provider": provider_id, "count": len(candidates)}],
-        "provider_errors": provider_errors or [],
-        "provider_attempts": provider_attempts
-        or [
+        "active_sources": [{"provider": provider_id, "count": len(candidates)}],
+        "provider_errors": [],
+        "provider_attempts": [
             {
                 "provider": provider_id,
                 "status": "ready",

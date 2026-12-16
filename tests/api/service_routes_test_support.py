@@ -71,7 +71,6 @@ def _build_client(
         "web_search_jina_reader_api_key": "",
         "web_search_apify_api_token": "",
         "image_source_provider": "disabled",
-        "image_source_auto_strategy": "first_available",
         "image_source_unsplash_access_key": "",
         "image_source_pixabay_api_key": "",
         "image_source_pexels_api_key": "",

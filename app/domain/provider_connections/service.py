@@ -1669,6 +1669,7 @@ class ProviderConnectionAdminService:
             "zhihu",
             "anysearch",
         }
+        image_mode: str | None = None
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
         singleton_kinds = {
             "embedding_provider",
@@ -1712,7 +1713,14 @@ class ProviderConnectionAdminService:
 
             if kind == "image_source_provider":
                 if provider_id in supported_image_ids:
-                    item.update(effective=True, reason="parallel", slot="image_source")
+                    # Match the first configured image connection in runtime_settings.
+                    if image_mode is None:
+                        image_mode = _string(config.get("provider_mode") or "auto").lower()
+                    allowed = image_mode in {"auto", provider_id}
+                    item.update(
+                        effective=allowed, reason="selectable" if allowed else "restricted",
+                        slot="image_source",
+                    )
                 else:
                     item["reason"] = "unsupported"
                 continue
@@ -2050,7 +2058,8 @@ def _credential_readiness(
     config: dict[str, Any],
     provider_id: str,
 ) -> tuple[bool, str]:
-    if bool(config.get("secretless")) or provider_id == "jina_reader":
+    kind = _string(config.get("kind") or row.provider_type).lower()
+    if kind != "image_source_provider" and (config.get("secretless") or provider_id == "jina_reader"):
         return True, ""
     ciphertext = str(row.secret_ciphertext or "").strip()
     if not ciphertext:

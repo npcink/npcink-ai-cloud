@@ -223,9 +223,11 @@ for (const [providerId, credentialName, credentialHelpUrl] of [
 assert.match(externalServicesSource, /type ServiceCategory = 'search' \| 'image'/);
 assert.match(externalServicesSource, /role: 'primary'/);
 assert.match(externalServicesSource, /role: 'enhancer'[\s\S]*secretless: true/);
-assert.match(externalServicesSource, /role: 'parallel'/);
+assert.match(externalServicesSource, /role: 'selectable'/);
 assert.match(externalServicesSource, /One primary \+ Reader enhancement/);
-assert.match(externalServicesSource, /Enabled sources in parallel/);
+assert.match(externalServicesSource, /One source per search/);
+assert.match(externalServicesSource, /Restricted by configuration/);
+assert.doesNotMatch(externalServicesSource, /并行来源|Enabled sources in parallel/);
 assert.match(externalServicesSource, /data-external-service-id=\{option\.id\}/);
 assert.match(externalServicesSource, /AdminDataTableFrame[\s\S]*dataUi="external-service-directory"/);
 assert.match(

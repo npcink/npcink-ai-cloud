@@ -62,7 +62,7 @@ type ServiceOption = {
   baseUrl: string;
   capabilityIds: string[];
   runtimeProfileIds: string[];
-  role: 'primary' | 'enhancer' | 'parallel';
+  role: 'primary' | 'enhancer' | 'selectable';
   credentialName?: string;
   credentialHelpUrl?: string;
   secretless?: boolean;
@@ -81,9 +81,9 @@ const SERVICE_OPTIONS: ServiceOption[] = [
   { id: 'zhihu', category: 'search', label: 'Zhihu Search', description: 'Primary Zhihu Open Platform search.', descriptionZh: '知乎开放平台主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://developer.zhihu.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'Access Secret', credentialHelpUrl: 'https://developer.zhihu.com/docs' },
   { id: 'anysearch', category: 'search', label: 'AnySearch', description: 'Unified AI search and vertical-source provider.', descriptionZh: '面向 AI 的统一搜索与垂直数据源服务。', kind: 'web_search_provider', baseUrl: 'https://api.anysearch.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://www.anysearch.com/docs' },
   { id: 'jina_reader', category: 'search', label: 'Jina Reader', description: 'Optional result-page reader enhancement; it is not a primary search service.', descriptionZh: '可选的结果页读取增强，不作为主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://r.jina.ai', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.reader'], role: 'enhancer', secretless: true },
-  { id: 'unsplash', category: 'image', label: 'Unsplash', description: 'Stock image source used in parallel with other enabled sources.', descriptionZh: '可与其他已启用来源并行使用的图库。', kind: 'image_source_provider', baseUrl: 'https://api.unsplash.com', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'parallel', credentialName: 'Access Key', credentialHelpUrl: 'https://unsplash.com/oauth/applications' },
-  { id: 'pixabay', category: 'image', label: 'Pixabay', description: 'Stock image source used in parallel with other enabled sources.', descriptionZh: '可与其他已启用来源并行使用的图库。', kind: 'image_source_provider', baseUrl: 'https://pixabay.com/api', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'parallel', credentialName: 'API Key', credentialHelpUrl: 'https://pixabay.com/api/docs/' },
-  { id: 'pexels', category: 'image', label: 'Pexels', description: 'Stock image source used in parallel with other enabled sources.', descriptionZh: '可与其他已启用来源并行使用的图库。', kind: 'image_source_provider', baseUrl: 'https://api.pexels.com/v1', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'parallel', credentialName: 'API Key', credentialHelpUrl: 'https://www.pexels.com/api/key/' },
+  { id: 'unsplash', category: 'image', label: 'Unsplash', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://api.unsplash.com', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'Access Key', credentialHelpUrl: 'https://unsplash.com/oauth/applications' },
+  { id: 'pixabay', category: 'image', label: 'Pixabay', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://pixabay.com/api', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'API Key', credentialHelpUrl: 'https://pixabay.com/api/docs/' },
+  { id: 'pexels', category: 'image', label: 'Pexels', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://api.pexels.com/v1', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'API Key', credentialHelpUrl: 'https://www.pexels.com/api/key/' },
 ];
 
 function connectionFor(option: ServiceOption, connections: ProviderConnection[]) {
@@ -317,7 +317,7 @@ export default function ExternalServicesPage() {
         summaryItems={[
           { label: copy('admin.external_services.verified_services', '验证通过服务', 'Verified services'), value: snapshotCurrent ? `${readyCount}/${SERVICE_OPTIONS.length}` : '—' },
           { label: copy('admin.external_services.search_rule', '搜索规则', 'Search rule'), value: copy('admin.external_services.search_rule_value', '主服务单选 + Reader 增强', 'One primary + Reader enhancement') },
-          { label: copy('admin.external_services.image_rule', '图片规则', 'Image rule'), value: copy('admin.external_services.image_rule_value', '已启用来源并行', 'Enabled sources in parallel') },
+          { label: copy('admin.external_services.image_rule', '图片规则', 'Image rule'), value: copy('admin.external_services.image_rule_value', '每次只搜索一家', 'One source per search') },
         ]}
       />
 
@@ -399,7 +399,7 @@ export default function ExternalServicesPage() {
                               ? copy('admin.external_services.role_primary', '主搜索', 'Primary search')
                               : option.role === 'enhancer'
                                 ? copy('admin.external_services.role_enhancer', 'Reader 增强', 'Reader enhancement')
-                                : copy('admin.external_services.role_parallel', '并行来源', 'Parallel source')}
+                                : copy('admin.external_services.role_selectable', '单选来源', 'Single source')}
                           </span>
                         </td>
                         <td className="px-3 py-3 align-top">
@@ -423,15 +423,17 @@ export default function ExternalServicesPage() {
                               : copy('admin.external_services.credential_missing', '未配置', 'Missing')}
                         </td>
                         <td className="px-3 py-3 align-top text-slate-600 dark:text-slate-300">
-                          {enabled && !connection?.runtime_effective && connection?.runtime_effective_reason !== 'secondary' ? <span>{copy('common.enabled', '已启用', 'Enabled')}</span> : null}
+                          {enabled && !connection?.runtime_effective && connection?.runtime_effective_reason !== 'secondary' && connection?.runtime_effective_reason !== 'restricted' ? <span>{copy('common.enabled', '已启用', 'Enabled')}</span> : null}
                           {connection?.runtime_effective ? (
                             <span className="mt-1 block text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                              {connection.runtime_effective_reason === 'parallel'
-                                ? copy('admin.external_services.runtime_parallel', '实际运行：并行来源', 'Runtime: parallel source')
+                              {connection.runtime_effective_reason === 'selectable'
+                                ? copy('admin.external_services.runtime_selectable', '可选用', 'Available for selection')
                                 : connection.runtime_effective_reason === 'enhancer'
                                   ? copy('admin.external_services.runtime_enhancer', '实际运行：Reader 增强', 'Runtime: Reader enhancement')
                                   : copy('admin.external_services.runtime_primary', '实际运行：当前生效', 'Runtime: effective')}
                             </span>
+                          ) : connection?.runtime_effective_reason === 'restricted' ? (
+                            <span>{copy('admin.external_services.restricted', '受配置限制，不可选用', 'Restricted by configuration')}</span>
                           ) : connection?.runtime_effective_reason === 'secondary' ? (
                             <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">
                               {copy('admin.external_services.runtime_secondary', '已启用：备用', 'Enabled: secondary')}
@@ -498,12 +500,12 @@ export default function ExternalServicesPage() {
                 ? copy('admin.external_services.role_primary', '主搜索', 'Primary search')
                 : editingOption.role === 'enhancer'
                   ? copy('admin.external_services.role_enhancer', 'Reader 增强', 'Reader enhancement')
-                  : copy('admin.external_services.role_parallel', '并行来源', 'Parallel source')}
+                  : copy('admin.external_services.role_selectable', '单选来源', 'Single source')}
               detail={editingOption.role === 'primary'
                 ? copy('admin.external_services.primary_role', '启用后替换其他主搜索服务。', 'Enabling it replaces the other primary search service.')
                 : editingOption.role === 'enhancer'
                   ? copy('admin.external_services.enhancer_role', '可与主搜索服务同时启用。', 'Can run alongside the primary search service.')
-                  : copy('admin.external_services.parallel_role', '可与其他图库同时启用。', 'Can run alongside other image sources.')}
+                  : copy('admin.external_services.selection_role', '未指定时默认 Pexels，固定后不可改选。', 'Defaults to Pexels unless pinned.')}
             />
             <AdminConfigurationRow
               rowId="service-url"

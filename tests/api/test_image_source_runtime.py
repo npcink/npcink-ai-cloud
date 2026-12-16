@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import threading
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +34,6 @@ from app.domain.image_sources.service import (
     ImageSourceProviderError,
     ImageSourceProviderUsage,
     ImageSourceService,
-    PexelsImageSourceProvider,
     PixabayImageSourceProvider,
     UnsplashImageSourceProvider,
 )
@@ -407,204 +405,33 @@ def test_cloud_managed_image_source_executes_and_records_provider_usage(
         assert all(event.ability_family == "knowledge" for event in meter_events)
 
 
-def test_image_source_auto_parallel_merges_configured_providers_to_per_page(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "image_source_provider": "auto",
-            "image_source_auto_strategy": "parallel",
-            "image_source_unsplash_access_key": "placeholder-unsplash-key",
-            "image_source_pixabay_api_key": "placeholder-pixabay-key",
-            "image_source_pexels_api_key": "",
-        },
-    )
-    pixabay_finished = threading.Event()
-
-    def fake_pixabay_search(
-        self: PixabayImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        pixabay_finished.set()
-        return image_source_service._build_result(
-            provider_id="pixabay",
-            auto_strategy="parallel",
-            query=query,
-            options=options,
-            candidates=[_stock_candidate("pixabay", index) for index in range(1, 5)],
-            usage=ImageSourceProviderUsage(
-                provider_id="pixabay",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=8,
-                cost=0.001,
-            ),
-        )
-
-    def fake_unsplash_search(
-        self: UnsplashImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        assert pixabay_finished.wait(1), "parallel search did not start pixabay"
-        duplicate_source_url = "https://pixabay.example.test/photos/2"
-        return image_source_service._build_result(
-            provider_id="unsplash",
-            auto_strategy="parallel",
-            query=query,
-            options=options,
-            candidates=[
-                _stock_candidate("unsplash", 1, source_url=duplicate_source_url),
-                *[_stock_candidate("unsplash", index) for index in range(2, 7)],
-            ],
-            usage=ImageSourceProviderUsage(
-                provider_id="unsplash",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=14,
-                cost=0.001,
-            ),
-        )
-
-    monkeypatch.setattr(PixabayImageSourceProvider, "search", fake_pixabay_search)
-    monkeypatch.setattr(UnsplashImageSourceProvider, "search", fake_unsplash_search)
-
-    response = _execute(
-        client,
-        _payload({"provider": "auto", "per_page": 9}),
-        idempotency_key="image-source-parallel-merge",
-    )
-
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    result = data["result"]
-    assert result["provider_mode"] == "parallel"
-    assert result["auto_strategy"] == "parallel"
-    assert result["direct_wordpress_write"] is False
-    assert len(result["images"]) == 9
-    assert {item["provider"] for item in result["images"]} == {"pixabay", "unsplash"}
-    assert len({item["source_url"] for item in result["images"]}) == 9
-    active_sources = {item["provider"]: item["count"] for item in result["active_sources"]}
-    assert set(active_sources) == {"pixabay", "unsplash"}
-    assert sum(active_sources.values()) == 9
-    assert all(count > 0 for count in active_sources.values())
-    assert {item["provider"] for item in result["provider_attempts"]} == {
-        "pixabay",
-        "unsplash",
-    }
-    assert result["provider_errors"] == []
-
-    with get_session(database_url) as session:
-        run = session.get(RunRecord, data["run_id"])
-        assert run is not None
-        assert run.data_classification == "public_reference_media"
-
-
-def test_image_source_parallel_provider_failure_keeps_successful_candidates(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    _, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "image_source_provider": "auto",
-            "image_source_auto_strategy": "parallel",
-            "image_source_unsplash_access_key": "placeholder-unsplash-key",
-            "image_source_pixabay_api_key": "placeholder-pixabay-key",
-            "image_source_pexels_api_key": "",
-        },
-    )
-
-    def fail_unsplash_search(
-        self: UnsplashImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        raise ImageSourceProviderError(
-            "provider.timeout",
-            "unsplash image source search timed out",
-            usage=ImageSourceProviderUsage(
-                provider_id="unsplash",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=4000,
-                cost=0.0,
-                error_code="provider.timeout",
-            ),
-        )
-
-    def fake_pixabay_search(
-        self: PixabayImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        return image_source_service._build_result(
-            provider_id="pixabay",
-            auto_strategy="parallel",
-            query=query,
-            options=options,
-            candidates=[_stock_candidate("pixabay", 1)],
-            usage=ImageSourceProviderUsage(
-                provider_id="pixabay",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=12,
-                cost=0.001,
-            ),
-        )
-
-    monkeypatch.setattr(UnsplashImageSourceProvider, "search", fail_unsplash_search)
-    monkeypatch.setattr(PixabayImageSourceProvider, "search", fake_pixabay_search)
-
-    response = _execute(
-        client,
-        _payload({"provider": "auto", "per_page": 9}),
-        idempotency_key="image-source-parallel-provider-error",
-    )
-
-    assert response.status_code == 200, response.text
-    result = response.json()["data"]["result"]
-    assert [item["provider"] for item in result["images"]] == ["pixabay"]
-    assert result["direct_wordpress_write"] is False
-    assert result["provider_errors"] == [
-        {
-            "provider": "unsplash",
-            "error_code": "provider.timeout",
-            "message": "unsplash image source search timed out",
-            "latency_ms": 4000,
-        }
-    ]
-    attempts = {item["provider"]: item for item in result["provider_attempts"]}
-    assert attempts["unsplash"]["status"] == "failed"
-    assert attempts["pixabay"]["status"] == "ready"
-
-
-@pytest.mark.parametrize("mode", ["denied", "partial", "fast-batch", "complete", "failed", "no-key"])
-def test_image_source_fanout_budgets_every_submitted_provider(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+@pytest.mark.parametrize(("mode", "requested", "configured", "expected"), [
+    ("single", "auto", "auto", "pexels"),
+    ("single", "cloud", "auto", "pexels"),
+    ("single", "cloud", "unsplash", "unsplash"),
+    ("single", "auto", "pixabay", "pixabay"),
+    ("single", "unsplash", "unsplash", "unsplash"),
+    ("blocked", "pexels", "disabled", None),
+    ("blocked", "auto", "disabled", None),
+    ("blocked", "pexels", "pixabay", None),
+    ("invalid", "unknown", "auto", None),
+    ("no-key", "auto", "auto", None),
+    ("no-key", "cloud", "auto", None),
+    ("other-only", "unsplash", "auto", "unsplash"),
+    ("no-key", "pexels", "auto", None),
+    ("denied", "cloud", "auto", None),
+    ("denied", "pexels", "auto", None),
+    ("failed", "auto", "auto", "pexels"),
+    ("empty", "unsplash", "auto", "unsplash"),
+])
+@pytest.mark.parametrize("latency_mode", ["fast_first", "complete"])
+def test_image_source_single_dispatch_policy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, requested: str,
+    configured: str, expected: str | None, latency_mode: str,
 ) -> None:
     _assert_image_source_dispatch(
-        tmp_path, monkeypatch, mode, selected="pexels" if mode == "no-key" else "auto",
-        latency_mode="fast_first" if mode == "fast-batch" else "complete",
+        tmp_path, monkeypatch, mode, selected=requested, latency_mode=latency_mode,
+        configured_provider=configured, expected=expected,
     )
 
 
@@ -615,31 +442,30 @@ def test_image_source_explicit_provider_dispatches_only_selected_source(
 ) -> None:
     _assert_image_source_dispatch(
         tmp_path, monkeypatch, "single", selected=provider, latency_mode=latency_mode,
+        configured_provider="auto", expected=provider,
     )
 
 
 def _assert_image_source_dispatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, *,
-    selected: str, latency_mode: str,
+    selected: str, latency_mode: str, configured_provider: str, expected: str | None,
 ) -> None:
+    # Obsolete deployments may still export this setting; it must not select a source.
+    monkeypatch.setenv("NPCINK_CLOUD_IMAGE_SOURCE_AUTO_STRATEGY", "parallel")
     database_url, client = _build_client(tmp_path, settings_overrides={
-        "image_source_provider": "auto", "image_source_auto_strategy": "fast_first",
+        "image_source_provider": configured_provider,
         "image_source_unsplash_access_key": "fixture", "image_source_pixabay_api_key": "fixture",
-        "image_source_pexels_api_key": "" if mode == "no-key" else "fixture",
-        "image_source_cost_per_query": 0.002,
+        "image_source_pexels_api_key": "" if mode in {"no-key", "other-only"} else "fixture",
+        "image_source_cost_per_query": 0.002, "image_source_timeout_seconds": 12.0,
         **{f"image_source_{key}_base_url": f"https://{key}.invalid"
            for key in ("unsplash", "pixabay", "pexels")},
     })
-    accepted = {
-        "single": {selected},
-        "denied": set(), "partial": {"pixabay"}, "no-key": set(),
-        "fast-batch": {"unsplash", "pixabay", "pexels"},
-        "complete": {"unsplash", "pixabay", "pexels"}, "failed": {"unsplash", "pixabay"},
-    }[mode]
-    configured = {"pexels"} if mode == "no-key" else accepted
-    if mode == "single":
-        # All three must be eligible so a budget denial cannot mask fanout.
-        configured = {"pexels", "unsplash", "pixabay"}
+    assert not hasattr(client.app.state.services.settings, "image_source_auto_strategy")
+    accepted = {expected} if expected else set()
+    # Other sources remain eligible even when Pexels is denied or unavailable.
+    configured = {"pexels", "unsplash", "pixabay"}
+    if mode == "denied":
+        configured.remove("pexels")
     with get_session(database_url) as session:
         session.add(ServiceSetting(
             setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
@@ -653,6 +479,7 @@ def _assert_image_source_dispatch(
     sent: list[str] = []
 
     def send(request: httpx.Request) -> httpx.Response:
+        assert request.extensions["timeout"]["read"] == (4.0 if latency_mode == "fast_first" else 12.0)
         provider = request.url.host.split(".")[0]
         assert request.url.host == f"{provider}.invalid" and request.method == "GET"
         if provider == "pixabay":
@@ -667,6 +494,8 @@ def _assert_image_source_dispatch(
         sent.append(provider)
         if mode == "failed":
             return httpx.Response(503, json={"message": "offline"})
+        if mode == "empty":
+            return httpx.Response(200, json={"results": []})
         asset = f"https://example.com/{provider}/image.jpg"
         page = f"https://example.com/{provider}/1"
         image = {"id": 1, "width": 1600, "height": 1200, "imageWidth": 1600, "imageHeight": 1200}
@@ -680,31 +509,34 @@ def _assert_image_source_dispatch(
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
         transport=httpx.MockTransport(send), **kwargs,
     ))
-    if mode == "fast-batch":
-        wait = image_source_service.wait
-        # All three are in the same completed batch, but fast-first publishes only one source.
-        monkeypatch.setattr(image_source_service, "wait", lambda futures, **kw: wait(futures))
     payload = _payload({"provider": selected, "latency_mode": latency_mode})
     try:
         data = _execute(client, payload).json()["data"]
         replay = _execute(client, payload, nonce="image-budget-repeat").json()["data"]
         assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
         assert sorted(sent) == sorted(accepted)
-        if mode == "single":
+        if mode in {"single", "empty", "other-only"}:
             assert data["status"] == "succeeded"
             result = data["result"]
-            assert result["provider_mode"] == result["requested_provider_mode"] == selected
-            assert result["resolved_provider"] == selected
-            assert result["resolved_providers"] == [selected]
-        elif accepted and mode != "failed":
-            assert data["status"] == "succeeded"
-            assert data["result"]["provider_mode"] == "parallel"
-            assert len(data["result"]["resolved_providers"]) == (3 if mode == "complete" else 1)
+            assert result["requested_provider_mode"] == selected
+            assert result["provider_mode"] == result["resolved_provider"] == expected
+            assert result["resolved_providers"] == [expected]
+            assert "auto_strategy" not in result
+            assert [attempt["provider"] for attempt in result["provider_attempts"]] == [expected]
+            if mode == "empty":
+                assert result["images"] == []
+            else:
+                candidate, = result["images"]
+                assert candidate["provider"] == candidate["provenance"]["provider"] == expected
+                assert candidate["requires_human_license_review"]
+                assert not candidate["direct_wordpress_write"]
         else:
             assert data["status"] == "failed"
             assert data["error_code"] == {
                 "failed": "provider.upstream_error", "no-key": "image_source.pexels_key_missing",
                 "denied": "provider.budget_configuration_missing",
+                "blocked": "image_source.provider_not_configured",
+                "invalid": "image_source.invalid_input",
             }[mode]
     finally:
         client.close()
@@ -725,13 +557,17 @@ def _assert_image_source_dispatch(
         assert credits == ([('image_recommendation', -3.0)] if accepted else []) + [('runs', -1.0)]
         if calls:
             assert calls[0].provider_id in accepted
-            assert calls[0].cost == {"failed": 0.0, "complete": 0.006}.get(mode, 0.002)
+            assert calls[0].cost == 0.002
+            if mode == "failed":
+                assert calls[0].error_code == "provider.upstream_error"
 
 
 def test_image_source_existing_receipt_cannot_replay_with_another_provider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    database_url, client = _build_client(tmp_path)
+    database_url, client = _build_client(tmp_path, settings_overrides={
+        "image_source_provider": "auto", "image_source_pixabay_api_key": "fixture",
+    })
     try:
         settings = client.app.state.services.settings
         payload = _payload()
@@ -773,104 +609,6 @@ def test_image_source_existing_receipt_cannot_replay_with_another_provider(
         client.close()
 
 
-def test_image_source_fast_first_parallel_returns_after_first_success(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    _, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "image_source_provider": "auto",
-            "image_source_auto_strategy": "fast_first",
-            "image_source_unsplash_access_key": "placeholder-unsplash-key",
-            "image_source_pixabay_api_key": "placeholder-pixabay-key",
-            "image_source_pexels_api_key": "",
-        },
-    )
-    slow_started = threading.Event()
-    slow_finished = threading.Event()
-    release_slow = threading.Event()
-
-    def slow_unsplash_search(
-        self: UnsplashImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        slow_started.set()
-        release_slow.wait(5)
-        slow_finished.set()
-        return image_source_service._build_result(
-            provider_id="unsplash",
-            auto_strategy="fast_first",
-            query=query,
-            options=options,
-            candidates=[_stock_candidate("unsplash", 1)],
-            usage=ImageSourceProviderUsage(
-                provider_id="unsplash",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=5000,
-                cost=0.001,
-            ),
-        )
-
-    def fast_pixabay_search(
-        self: PixabayImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        assert slow_started.wait(1), "parallel search did not start unsplash"
-        return image_source_service._build_result(
-            provider_id="pixabay",
-            auto_strategy="fast_first",
-            query=query,
-            options=options,
-            candidates=[_stock_candidate("pixabay", index) for index in range(1, 4)],
-            usage=ImageSourceProviderUsage(
-                provider_id="pixabay",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=15,
-                cost=0.001,
-            ),
-        )
-
-    monkeypatch.setattr(UnsplashImageSourceProvider, "search", slow_unsplash_search)
-    monkeypatch.setattr(PixabayImageSourceProvider, "search", fast_pixabay_search)
-
-    try:
-        response = _execute(
-            client,
-            _payload({"provider": "auto", "per_page": 9}),
-            idempotency_key="image-source-fast-first-parallel",
-        )
-        assert not slow_finished.is_set(), "fast-first waited for the slow provider"
-    finally:
-        release_slow.set()
-
-    assert response.status_code == 200, response.text
-    result = response.json()["data"]["result"]
-    assert result["provider_mode"] == "parallel"
-    assert result["auto_strategy"] == "fast_first"
-    assert [item["provider"] for item in result["images"]] == [
-        "pixabay",
-        "pixabay",
-        "pixabay",
-    ]
-    assert result["active_sources"] == [{"provider": "pixabay", "count": 3}]
-    attempts = {item["provider"]: item for item in result["provider_attempts"]}
-    assert attempts["pixabay"]["status"] == "ready"
-    assert attempts["unsplash"]["status"] == "abandoned"
-
-
 def test_image_source_preserves_sensitive_request_classification(
     tmp_path: Path,
     monkeypatch: Any,
@@ -888,7 +626,6 @@ def test_image_source_preserves_sensitive_request_classification(
         assert options["visual_context"]["selected_text"] == "Contact editor@example.com"
         return image_source_service._build_result(
             provider_id="unsplash",
-            auto_strategy="first_available",
             query=query,
             options=options,
             candidates=[
@@ -1021,7 +758,6 @@ def test_image_source_runtime_enriches_prompt_candidates_with_site_knowledge(
         assert options["site_knowledge_context"]["results"][0]["post_id"] == 42
         return image_source_service._build_result(
             provider_id="unsplash",
-            auto_strategy="first_available",
             query=query,
             options=options,
             candidates=[
@@ -1096,7 +832,6 @@ def test_image_source_zh_cn_returns_localized_display_fields(
         assert options["locale"] == "zh_CN"
         return image_source_service._build_result(
             provider_id="unsplash",
-            auto_strategy="first_available",
             query=query,
             options=options,
             candidates=[
@@ -1223,7 +958,6 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
         assert "search strategy workspace" in query
         return image_source_service._build_result(
             provider_id="unsplash",
-            auto_strategy="first_available",
             query=query,
             options=options,
             candidates=[
@@ -1352,7 +1086,6 @@ def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_avail
         assert options["llm_prompt_plan"]["status"] == "ready"
         return image_source_service._build_result(
             provider_id="unsplash",
-            auto_strategy="first_available",
             query=query,
             options=options,
             candidates=[
@@ -1456,28 +1189,13 @@ def test_image_source_query_suggestions_turn_abstract_topic_into_distinct_biling
     assert suggestions[0]["search_query"] == "social commerce community shopping"
 
 
-def test_image_source_merge_round_robins_providers_and_preserves_safe_order() -> None:
-    def execution(provider: str, candidates: list[dict[str, Any]]) -> ImageSourceExecutionResult:
-        return ImageSourceExecutionResult(
-            result_json={"images": candidates},
-            usage=ImageSourceProviderUsage(
-                provider_id=provider,
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=1,
-            ),
-        )
-
-    unsplash = [_stock_candidate("unsplash", 1), _stock_candidate("unsplash", 2)]
-    pixabay = [_stock_candidate("pixabay", 1), _stock_candidate("pixabay", 2)]
-    merged, sources = image_source_service._merge_provider_candidates(
-        [("unsplash", execution("unsplash", unsplash)), ("pixabay", execution("pixabay", pixabay))],
-        per_page=4,
-    )
-    assert [item["provider"] for item in merged] == ["unsplash", "pixabay", "unsplash", "pixabay"]
-    assert [item["id"] for item in merged] == ["unsplash-photo-1", "pixabay-photo-1", "unsplash-photo-2", "pixabay-photo-2"]
-    assert sources == [{"provider": "unsplash", "count": 2}, {"provider": "pixabay", "count": 2}]
+def test_single_source_filters_duplicates_and_small_images_and_demotes_risky_candidates() -> None:
+    risky = {**_stock_candidate("pexels", 1), "description": "watermark"}
+    safe = _stock_candidate("pexels", 2)
+    duplicate = _stock_candidate("pexels", 3, source_url=safe["source_url"])
+    items = [risky, {}, _stock_candidate("pexels", 4, width=200), safe, duplicate]
+    assert image_source_service._select_candidates(items, 2) == [safe, risky]
+    assert image_source_service._select_candidates(items, 1) == [safe]
 
 
 def test_image_source_candidate_suggested_filename_is_safe(monkeypatch: Any) -> None:
@@ -1500,6 +1218,7 @@ def test_image_source_candidate_suggested_filename_is_safe(monkeypatch: Any) -> 
         url: str,
         headers: dict[str, str] | None = None,
         params: dict[str, Any] | None = None,
+        fast_first: bool = False,
     ) -> dict[str, Any]:
         return {
             "results": [
@@ -1624,7 +1343,6 @@ def test_pixabay_provider_preserves_api_endpoint_trailing_slash(monkeypatch: Any
         admin_session_secret=TEST_ADMIN_SESSION_SECRET,
         portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
         image_source_provider="pixabay",
-        image_source_auto_strategy="first_available",
         image_source_pixabay_base_url="https://pixabay.com/api",
         image_source_pixabay_api_key="placeholder-pixabay-key",
     )
@@ -1638,6 +1356,7 @@ def test_pixabay_provider_preserves_api_endpoint_trailing_slash(monkeypatch: Any
         url: str,
         headers: dict[str, str] | None = None,
         params: dict[str, Any] | None = None,
+        fast_first: bool = False,
     ) -> dict[str, Any]:
         captured["url"] = url
         captured["params"] = params or {}
@@ -1674,7 +1393,6 @@ def test_pixabay_provider_preserves_api_endpoint_trailing_slash(monkeypatch: Any
     assert captured["params"]["orientation"] == "horizontal"
     assert execution.result_json["requested_provider_mode"] == "pixabay"
     assert execution.result_json["resolved_provider"] == "pixabay"
-    assert execution.result_json["auto_strategy"] == "first_available"
     assert execution.result_json["handoff"]["available_actions"][0]["action_id"] == (
         "ai_generate_image"
     )
@@ -1686,7 +1404,6 @@ def test_pixabay_provider_preserves_api_endpoint_trailing_slash(monkeypatch: Any
 def test_image_source_ai_generation_handoff_uses_orientation_defaults() -> None:
     result = image_source_service._build_result(
         provider_id="unsplash",
-        auto_strategy="first_available",
         query="private product prompt",
         options={
             "per_page": 1,
@@ -1720,7 +1437,6 @@ def test_image_source_ai_generation_handoff_uses_orientation_defaults() -> None:
 def test_image_source_ai_generation_prefill_plan_tracks_product_purpose() -> None:
     result = image_source_service._build_result(
         provider_id="unsplash",
-        auto_strategy="first_available",
         query="product lifestyle image",
         options={
             "per_page": 1,
@@ -1755,7 +1471,6 @@ def test_image_source_ai_generation_prefill_plan_tracks_product_purpose() -> Non
 def test_image_source_ai_generation_batch_plan_is_bounded_and_local_owned() -> None:
     result = image_source_service._build_result(
         provider_id="unsplash",
-        auto_strategy="first_available",
         query="article image set",
         options={
             "per_page": 25,
@@ -1784,113 +1499,3 @@ def test_image_source_ai_generation_batch_plan_is_bounded_and_local_owned() -> N
     assert batch_plan["write_owner"] == "local_wordpress_approval_flow"
     assert batch_plan["direct_wordpress_write"] is False
     assert batch_plan["failure_policy"]["partial_results_allowed"] is True
-
-
-def test_image_source_auto_random_selects_configured_provider(monkeypatch: Any) -> None:
-    settings = Settings(
-        _env_file=None,
-        environment="test",
-        database_url="sqlite+pysqlite:///:memory:",
-        redis_url="redis://localhost:6379/0",
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-        image_source_provider="auto",
-        image_source_auto_strategy="random",
-        image_source_unsplash_access_key="",
-        image_source_pixabay_api_key="placeholder-pixabay-key",
-        image_source_pexels_api_key="placeholder-pexels-key",
-    )
-    choices: list[tuple[str, ...]] = []
-
-    def fake_choice(provider_ids: list[str]) -> str:
-        choices.append(tuple(provider_ids))
-        return "pexels"
-
-    monkeypatch.setattr(image_source_service.random, "choice", fake_choice)
-
-    assert image_source_service._resolve_providers(settings, {"provider": "auto"}) == ["pexels"]
-    assert choices == [("pixabay", "pexels")]
-    assert image_source_service._resolve_providers(settings, {"provider": "pixabay"}) == ["pixabay"]
-    assert choices == [("pixabay", "pexels")]
-
-
-def test_image_source_execute_auto_random_uses_single_resolved_provider(
-    monkeypatch: Any,
-) -> None:
-    settings = Settings(
-        _env_file=None,
-        environment="test",
-        database_url="sqlite+pysqlite:///:memory:",
-        redis_url="redis://localhost:6379/0",
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-        image_source_provider="auto",
-        image_source_auto_strategy="random",
-        image_source_unsplash_access_key="",
-        image_source_pixabay_api_key="placeholder-pixabay-key",
-        image_source_pexels_api_key="placeholder-pexels-key",
-    )
-    choices: list[tuple[str, ...]] = []
-
-    def fake_choice(provider_ids: list[str]) -> str:
-        choices.append(tuple(provider_ids))
-        return "pexels"
-
-    def fail_pixabay_search(
-        self: PixabayImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        raise AssertionError("random strategy should execute only the resolved provider")
-
-    def fake_pexels_search(
-        self: PexelsImageSourceProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> ImageSourceExecutionResult:
-        return image_source_service._build_result(
-            provider_id="pexels",
-            auto_strategy="random",
-            query=query,
-            options=options,
-            candidates=[_stock_candidate("pexels", 1)],
-            usage=ImageSourceProviderUsage(
-                provider_id="pexels",
-                model_id="image-source-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=10,
-                cost=0.001,
-            ),
-        )
-
-    monkeypatch.setattr(image_source_service.random, "choice", fake_choice)
-    monkeypatch.setattr(PixabayImageSourceProvider, "search", fail_pixabay_search)
-    monkeypatch.setattr(PexelsImageSourceProvider, "search", fake_pexels_search)
-
-    execution = ImageSourceService(settings).execute(
-        site_id="site_alpha",
-        ability_name="npcink-toolbox/search-image-source",
-        contract_version="image_source_cloud_request.v1",
-        input_payload={
-            "contract_version": "image_source_cloud_request.v1",
-            "query": "editorial article image",
-            "provider": "auto",
-            "per_page": 9,
-            "orientation": "landscape",
-            "candidate_contract": "image_candidate.v1",
-        },
-        run_id="run_image_source_random_single",
-    )
-
-    assert choices == [("pixabay", "pexels")]
-    assert execution.result_json["provider_mode"] == "pexels"
-    assert execution.result_json["resolved_provider"] == "pexels"
-    assert execution.result_json["resolved_providers"] == ["pexels"]
-    assert execution.result_json["auto_strategy"] == "random"

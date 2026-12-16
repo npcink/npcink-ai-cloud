@@ -71,6 +71,14 @@ def apply_provider_connection_runtime_settings(
 
     rows = [row for row in all_rows if row.enabled]
     _reset_managed_runtime_selections(settings)
+    # Include disabled rows: a previously selected key must not survive a reload.
+    if any(
+        _string(_dict(row.config_json).get("kind") or row.provider_type).lower()
+        == "image_source_provider" for row in all_rows
+    ):
+        settings.image_source_unsplash_access_key = None
+        settings.image_source_pixabay_api_key = None
+        settings.image_source_pexels_api_key = None
     web_search_primary_seen = False
     image_source_seen = False
     embedding_seen = False
@@ -333,24 +341,23 @@ def _apply_image_source_connection(
     config: dict[str, Any],
     provider_seen: bool,
 ) -> bool:
+    if not credential:
+        return False
     if provider_id == "unsplash":
         settings.image_source_unsplash_base_url = (
             row.base_url or settings.image_source_unsplash_base_url
         )
-        if credential:
-            settings.image_source_unsplash_access_key = credential
+        settings.image_source_unsplash_access_key = credential
     elif provider_id == "pixabay":
         settings.image_source_pixabay_base_url = (
             row.base_url or settings.image_source_pixabay_base_url
         )
-        if credential:
-            settings.image_source_pixabay_api_key = credential
+        settings.image_source_pixabay_api_key = credential
     elif provider_id == "pexels":
         settings.image_source_pexels_base_url = (
             row.base_url or settings.image_source_pexels_base_url
         )
-        if credential:
-            settings.image_source_pexels_api_key = credential
+        settings.image_source_pexels_api_key = credential
     else:
         return False
 
@@ -361,7 +368,7 @@ def _apply_image_source_connection(
         config.get("cost_per_query") or config.get("cost"), settings.image_source_cost_per_query
     )
     if not provider_seen:
-        settings.image_source_provider = _string(config.get("provider_mode") or "auto")
+        settings.image_source_provider = _string(config.get("provider_mode") or "auto").lower()
     return True
 
 

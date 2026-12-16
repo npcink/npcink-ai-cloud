@@ -1358,7 +1358,7 @@ def test_runtime_settings_project_capability_provider_connections(
     assert serialized_connections["search_zhihu"]["runtime_effective"] is True
     assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "primary"
     assert serialized_connections["image_unsplash"]["runtime_effective"] is True
-    assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "parallel"
+    assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "selectable"
     assert serialized_connections["embedding_siliconflow"]["enabled"] is False
     assert serialized_connections["embedding_tei"]["enabled"] is True
     serialized_text = str(serialized)
@@ -1681,7 +1681,7 @@ def test_runtime_settings_project_anysearch_connection(tmp_path: Path) -> None:
     dispose_engine(database_url)
 
 
-def test_image_source_connections_remain_parallel_without_priority(
+def test_image_source_connections_are_selectable_unless_pinned(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1721,6 +1721,38 @@ def test_image_source_connections_remain_parallel_without_priority(
     assert settings.image_source_provider == "auto"
     assert settings.image_source_unsplash_access_key == "unsplash-key"
     assert settings.image_source_pexels_api_key == "pexels-key"
+    assert all(connections[key]["runtime_effective_reason"] == "selectable"
+               for key in ("image_pexels", "image_unsplash"))
+    with get_session(database_url) as session:
+        first = session.get_one(ProviderConnection, "image_pexels")
+        first.config_json = {**first.config_json, "provider_mode": "unsplash"}
+        session.commit()
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_provider == "unsplash"
+    pinned = {item["connection_id"]: item for item in service.list_connections()["connections"]}
+    assert pinned["image_pexels"]["runtime_effective_reason"] == "restricted"
+    assert not pinned["image_pexels"]["runtime_effective"]
+    assert pinned["image_unsplash"]["runtime_effective"]
+    with get_session(database_url) as session:
+        session.get_one(ProviderConnection, "image_pexels").enabled = False
+        session.commit()
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_provider == "auto"
+    assert not settings.image_source_pexels_api_key
+    assert settings.image_source_unsplash_access_key == "unsplash-key"
+
+    with get_session(database_url) as session:
+        first = session.get_one(ProviderConnection, "image_pexels")
+        first.enabled = True
+        first.secret_ciphertext = None
+        first.config_json = {**first.config_json, "secretless": True, "provider_mode": "pexels"}
+        session.commit()
+    assert apply_provider_connection_runtime_settings(settings).image_source_count == 1
+    assert settings.image_source_provider == "auto"
+    assert not settings.image_source_pexels_api_key
+    states = {item["connection_id"]: item for item in service.list_connections()["connections"]}
+    assert not states["image_pexels"]["runtime_effective"]
+    assert states["image_unsplash"]["runtime_effective"]
 
     dispose_engine(database_url)
 
@@ -1824,6 +1856,10 @@ def test_clearing_external_service_credential_persists_disabled_runtime_state(
     assert stored["configured"] is False
     assert stored["status"] == "disabled"
 
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_provider == "disabled"
+    assert not settings.image_source_unsplash_access_key
+
     reloaded_settings = _settings(database_url)
     projection = apply_provider_connection_runtime_settings(reloaded_settings)
 
@@ -1892,6 +1928,7 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
+    settings.image_source_unsplash_access_key = "unmanaged-key"
     settings.image_source_provider = "unsplash"
     settings.site_knowledge_embedding_provider = "tei"
     settings.site_knowledge_embedding_model = "tei/BAAI/bge-m3"
@@ -1902,6 +1939,15 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     assert settings.image_source_provider == "unsplash"
     assert settings.site_knowledge_embedding_provider == "tei"
     assert settings.site_knowledge_embedding_model == "tei/BAAI/bge-m3"
+
+    with get_session(database_url) as session:
+        session.add(ProviderConnection(
+            connection_id="unrelated", provider_type="openai", display_name="Other",
+        ))
+        session.commit()
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_unsplash_access_key == "unmanaged-key"
+    assert settings.image_source_provider == "disabled"  # Existing DB-owned selection policy.
 
     dispose_engine(database_url)
 

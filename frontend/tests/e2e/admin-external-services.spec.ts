@@ -352,3 +352,36 @@ test('service categories support URL replay, browser history and keyboard tabs o
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('external-categories-900.png'), fullPage: true });
 });
+
+for (const width of [1440, 900]) {
+  test(`single image source policy and pinned restrictions at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const writes = await installExternalServicesHarness(page);
+    await page.route('**/api/admin/provider-connections', route => route.fulfill({ json: buildAdminApiEnvelope({
+      connections: ['pexels', 'unsplash'].map(id => ({
+        ...connections[0], connection_id: `external_${id}`, provider_id: id, display_name: id,
+        provider_type: 'image_source_provider', kind: 'image_source_provider',
+        capability_ids: ['image_source'], runtime_profile_ids: ['image-source.managed'],
+        runtime_effective: id === 'unsplash', runtime_selection_slot: 'image_source',
+        runtime_effective_reason: id === 'unsplash' ? 'selectable' : 'restricted',
+        config: id === 'pexels' ? { provider_mode: 'unsplash' } : {},
+      })),
+    }) }));
+    await page.goto('/admin/external-services?category=image');
+    const pinned = page.locator('[data-external-service-id="unsplash"]');
+    await expect(pinned).toContainText(/Available for selection|可选用/);
+    await expect(page.locator('[data-external-service-id="pexels"]')).toContainText(/Restricted by configuration|受配置限制/);
+    await expect(page.locator('[data-external-service-id="pixabay"]')).toContainText(/Disabled|停用/);
+    await expect(page.locator('body')).toContainText(/One source per search|每次只搜索一家/);
+    await expect(page.locator('body')).not.toContainText(/parallel|并行/i);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`single-${width}.png`), fullPage: true });
+    await pinned.getByRole('button', { name: /Configure|配置/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/Defaults to Pexels|未指定时默认 Pexels/);
+    await page.screenshot({ path: testInfo.outputPath(`policy-${width}.png`) });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+}
