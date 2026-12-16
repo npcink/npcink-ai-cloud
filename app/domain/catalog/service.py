@@ -419,8 +419,6 @@ class CatalogService:
             "feature": model.feature,
             "status": model.status,
             "context_window": model.context_window,
-            "price_input": model.price_input,
-            "price_output": model.price_output,
             TEXT_PRICE_CNY: project_text_price_cny(model),
             "is_deprecated": model.is_deprecated,
             "fallback_candidate": model.fallback_candidate,

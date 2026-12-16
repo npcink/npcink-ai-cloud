@@ -393,17 +393,8 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "candidate_instance_ids",
         "provider_ids",
         "capability_tags",
-        "pricing",
         "pricing_cny",
         "candidates",
-    }
-    assert set(hosted_profile_metadata_payload["data"]["pricing"].keys()) == {
-        "source",
-        "unit",
-        "input_min",
-        "input_max",
-        "output_min",
-        "output_max",
     }
     if hosted_profile_metadata_payload["data"]["candidates"]:
         assert set(hosted_profile_metadata_payload["data"]["candidates"][0].keys()) == {
@@ -414,8 +405,6 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
             "endpoint_variant",
             "health_status",
             "capability_tags",
-            "price_input",
-            "price_output",
             TEXT_PRICE_CNY,
             "revision",
             "updated_at",
@@ -434,8 +423,6 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "endpoint_variant",
         "health_status",
         "capability_tags",
-        "price_input",
-        "price_output",
         TEXT_PRICE_CNY,
         "revision",
         "updated_at",

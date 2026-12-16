@@ -505,16 +505,6 @@ class UsageService:
                 if str(tag).strip()
             }
         )
-        price_inputs = [
-            float(row["price_input"])
-            for row in candidate_rows
-            if row.get("price_input") is not None
-        ]
-        price_outputs = [
-            float(row["price_output"])
-            for row in candidate_rows
-            if row.get("price_output") is not None
-        ]
         providers = sorted(
             {
                 str(row.get("provider_id") or "").strip()
@@ -534,14 +524,6 @@ class UsageService:
             "candidate_instance_ids": candidate_instance_ids,
             "provider_ids": providers,
             "capability_tags": capability_tags,
-            "pricing": {
-                "source": "catalog",
-                "unit": "per_million_tokens_usd",
-                "input_min": min(price_inputs) if price_inputs else None,
-                "input_max": max(price_inputs) if price_inputs else None,
-                "output_min": min(price_outputs) if price_outputs else None,
-                "output_max": max(price_outputs) if price_outputs else None,
-            },
             "pricing_cny": (
                 _profile_text_price_cny(candidate_rows, candidate_instance_ids)
                 if uses_text_pricing else None
@@ -1902,8 +1884,6 @@ class UsageService:
             "endpoint_variant": instance.endpoint_variant,
             "health_status": instance.health_status,
             "capability_tags": capability_tags,
-            "price_input": None if model is None else model.price_input,
-            "price_output": None if model is None else model.price_output,
             TEXT_PRICE_CNY: project_text_price_cny(model) if include_text_pricing else None,
             "revision": "" if model is None else str(model.revision or ""),
             "updated_at": self._format_datetime_or_empty(instance.updated_at),

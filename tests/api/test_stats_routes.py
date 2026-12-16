@@ -364,12 +364,13 @@ def test_stats_routes_return_windowed_metrics_and_health(
     assert discovery_payload["instances"]
     assert hosted_profile_metadata_payload["profile_id"] == "text.balanced"
     assert hosted_profile_metadata_payload["candidate_total"] >= 1
-    assert "pricing" in hosted_profile_metadata_payload
+    assert "pricing_cny" in hosted_profile_metadata_payload
+    assert "pricing" not in hosted_profile_metadata_payload
     assert "capability_tags" in hosted_profile_metadata_payload
     assert hosted_instance_metadata_payload["instance_id"] == "openai-us-east-text-balanced"
     assert "capability_tags" in hosted_instance_metadata_payload
-    assert "price_input" in hosted_instance_metadata_payload
-    assert "price_output" in hosted_instance_metadata_payload
+    assert "text_price_cny" in hosted_instance_metadata_payload
+    assert not {"price_input", "price_output"} & hosted_instance_metadata_payload.keys()
 
     assert usage_payload["windows"]["today"]["runs_total"] == 2
     assert usage_payload["windows"]["today"]["provider_calls_total"] == 3

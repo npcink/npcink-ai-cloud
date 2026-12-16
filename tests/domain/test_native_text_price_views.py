@@ -81,6 +81,7 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
         with get_session(database_url) as session:
             model = session.get_one(CatalogModel, model_id)
             model.raw_json = {} if value is None else {TEXT_PRICE_CNY: value}
+            assert (model.price_input, model.price_output) == (0.30, 1.20)
             session.commit()
             admin = _serialize_hosted_runtime_instance(
                 session.get_one(CatalogInstance, instance_id), model,
@@ -92,8 +93,8 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
                     "rates": dict(zip(TEXT_PRICE_FIELDS, rates, strict=True))}
         assert hidden not in dumps([rows, profile])
         assert all(row[TEXT_PRICE_CNY] == expected for row in rows)
-        assert all((row["price_input"], row["price_output"]) == (0.30, 1.20) for row in rows)
-        assert profile["pricing"]["unit"] == "per_million_tokens_usd"
+        assert all(not {"price_input", "price_output"} & row.keys() for row in rows)
+        assert "pricing" not in profile
         pricing = profile["pricing_cny"]
         assert pricing["unit"] == CNY_TEXT_PRICE_UNIT
         coverage = "partial" if status in {"ready", "partial"} else "unavailable"
@@ -114,8 +115,9 @@ def test_native_text_quote_is_projected_consistently_without_provenance(
         assert pricing["status"] == "partial"
         assert pricing["counts"]["ready"] == 1
     independent = usage.get_hosted_profile_metadata("fixture.vision")
-    assert independent["pricing_cny"] is None
+    assert independent["pricing_cny"] is None and "pricing" not in independent
     assert independent["candidates"][0][TEXT_PRICE_CNY] is None
+    assert not {"price_input", "price_output"} & independent["candidates"][0].keys()
     assert usage.get_hosted_profile_metadata("fixture.text")["pricing_cny"]["status"] == "complete"
 
     with get_session(database_url) as session:

@@ -64,8 +64,6 @@ def test_catalog_models_response_shape_is_stable(tmp_path: Path) -> None:
         "feature",
         "status",
         "context_window",
-        "price_input",
-        "price_output",
         TEXT_PRICE_CNY,
         "is_deprecated",
         "fallback_candidate",

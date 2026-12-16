@@ -297,7 +297,8 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
             "rates": {"price_input": 2, "price_output": 8,
                       "price_cache_read": None, "price_cache_write": None},
         }
-        assert (item["price_input"], item["price_output"]) == (0.30, 1.20)
+        for model in (item, loaded.json()["data"]):
+            assert not {"price_input", "price_output"} & model.keys()
 
     dispose_engine(database_url)
 
