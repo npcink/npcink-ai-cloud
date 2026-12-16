@@ -631,6 +631,15 @@ def test_image_source_fanout_budgets_every_submitted_provider(
     def send(request: httpx.Request) -> httpx.Response:
         provider = request.url.host.split(".")[0]
         assert request.url.host == f"{provider}.invalid" and request.method == "GET"
+        if provider == "pixabay":
+            assert request.url.params["key"] == "fixture"
+            assert request.url.params["safesearch"] == "true"
+            assert "authorization" not in request.headers
+        else:
+            assert request.headers["authorization"] == (
+                "Client-ID fixture" if provider == "unsplash" else "fixture"
+            )
+            assert "key" not in request.url.params
         sent.append(provider)
         if mode == "failed":
             return httpx.Response(503, json={"message": "offline"})

@@ -69,6 +69,10 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 6. 再收敛模型直连、默认推理与 WordPress 重复实现，不把本地规则搬到 Cloud。
 7. 清理失效测试和文档，验收一个规则只改一处、一次请求可追完整调用与费用。
 
+**本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
+
+**后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。暂不替换或加常驻适配器，未实测质量、时延或成本；人民币费率与收费单位仍待核。
+
 ## 怎样继续
 
 按上面的[开发期执行准则](#开发期简化复盘与执行准则)，每批只负责一个完整场景：盘点入口和数据流 → 核对调用方与反例 → 判定删除 / 合并 / 简化 / 保留 / 待决策 → 最小修改和对照验证 → 在已有维护入口同批记录。不为打勾制造重构。

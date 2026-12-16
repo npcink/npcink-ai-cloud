@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import random
 import time
+from collections.abc import Callable
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
@@ -214,6 +215,36 @@ class _BaseImageProvider:
             error_code=error_code,
         )
 
+    def _search_get(
+        self,
+        *,
+        query: str,
+        options: dict[str, Any],
+        url: str,
+        params: dict[str, Any],
+        response_key: str,
+        normalize: Callable[[Any], dict[str, Any]],
+        headers: dict[str, str] | None = None,
+    ) -> ImageSourceExecutionResult:
+        started = time.monotonic()
+        request_kwargs: dict[str, Any] = {
+            "started": started, "method": "GET", "url": url, "params": params,
+        }
+        if headers is not None:
+            request_kwargs["headers"] = headers
+        timeout_seconds = _provider_timeout_seconds(options)
+        if timeout_seconds is not None:
+            request_kwargs["timeout_seconds"] = timeout_seconds
+        payload = self._request_json(**request_kwargs)
+        return _build_result(
+            provider_id=self.provider_id,
+            auto_strategy=str(self.settings.image_source_auto_strategy or "fast_first"),
+            query=query,
+            options=options,
+            candidates=[normalize(item) for item in _list(payload.get(response_key))],
+            usage=self._usage(started),
+        )
+
     def _request_json(
         self,
         *,
@@ -292,26 +323,10 @@ class UnsplashImageSourceProvider(_BaseImageProvider):
             params["orientation"] = options["orientation"]
         if options.get("color"):
             params["color"] = options["color"]
-        started = time.monotonic()
-        request_kwargs: dict[str, Any] = {
-            "started": started,
-            "method": "GET",
-            "url": f"{base_url}/search/photos",
-            "headers": {"Authorization": f"Client-ID {api_key}"},
-            "params": params,
-        }
-        timeout_seconds = _provider_timeout_seconds(options)
-        if timeout_seconds is not None:
-            request_kwargs["timeout_seconds"] = timeout_seconds
-        payload = self._request_json(**request_kwargs)
-        candidates = [_normalize_unsplash(item) for item in _list(payload.get("results"))]
-        return _build_result(
-            provider_id=self.provider_id,
-            auto_strategy=str(self.settings.image_source_auto_strategy or "fast_first"),
-            query=query,
-            options=options,
-            candidates=candidates,
-            usage=self._usage(started),
+        return self._search_get(
+            query=query, options=options, url=f"{base_url}/search/photos", params=params,
+            response_key="results", normalize=_normalize_unsplash,
+            headers={"Authorization": f"Client-ID {api_key}"},
         )
 
 
@@ -342,25 +357,9 @@ class PixabayImageSourceProvider(_BaseImageProvider):
             params["orientation"] = "horizontal"
         if orientation == "portrait":
             params["orientation"] = "vertical"
-        started = time.monotonic()
-        request_kwargs: dict[str, Any] = {
-            "started": started,
-            "method": "GET",
-            "url": base_url,
-            "params": params,
-        }
-        timeout_seconds = _provider_timeout_seconds(options)
-        if timeout_seconds is not None:
-            request_kwargs["timeout_seconds"] = timeout_seconds
-        payload = self._request_json(**request_kwargs)
-        candidates = [_normalize_pixabay(item) for item in _list(payload.get("hits"))]
-        return _build_result(
-            provider_id=self.provider_id,
-            auto_strategy=str(self.settings.image_source_auto_strategy or "fast_first"),
-            query=query,
-            options=options,
-            candidates=candidates,
-            usage=self._usage(started),
+        return self._search_get(
+            query=query, options=options, url=base_url, params=params,
+            response_key="hits", normalize=_normalize_pixabay,
         )
 
 
@@ -383,26 +382,10 @@ class PexelsImageSourceProvider(_BaseImageProvider):
         }
         if options.get("orientation") in {"landscape", "portrait", "square"}:
             params["orientation"] = options["orientation"]
-        started = time.monotonic()
-        request_kwargs: dict[str, Any] = {
-            "started": started,
-            "method": "GET",
-            "url": f"{base_url}/search",
-            "headers": {"Authorization": api_key},
-            "params": params,
-        }
-        timeout_seconds = _provider_timeout_seconds(options)
-        if timeout_seconds is not None:
-            request_kwargs["timeout_seconds"] = timeout_seconds
-        payload = self._request_json(**request_kwargs)
-        candidates = [_normalize_pexels(item) for item in _list(payload.get("photos"))]
-        return _build_result(
-            provider_id=self.provider_id,
-            auto_strategy=str(self.settings.image_source_auto_strategy or "fast_first"),
-            query=query,
-            options=options,
-            candidates=candidates,
-            usage=self._usage(started),
+        return self._search_get(
+            query=query, options=options, url=f"{base_url}/search", params=params,
+            response_key="photos", normalize=_normalize_pexels,
+            headers={"Authorization": api_key},
         )
 
 
@@ -640,11 +623,6 @@ def _search_parallel_providers(
                 if strategy == "fast_first" and candidates:
                     stop_collecting = True
                     break
-                if strategy == "fast_first" and _merged_candidate_count(
-                    provider_results, per_page=per_page
-                ) >= per_page:
-                    stop_collecting = True
-                    break
             if stop_collecting:
                 break
     finally:
@@ -784,15 +762,6 @@ def _provider_attempt(
     if error_code:
         attempt["error_code"] = error_code
     return attempt
-
-
-def _merged_candidate_count(
-    provider_results: list[tuple[str, ImageSourceExecutionResult]],
-    *,
-    per_page: int,
-) -> int:
-    candidates, _ = _merge_provider_candidates(provider_results, per_page=per_page)
-    return len(candidates)
 
 
 def _merge_provider_candidates(
