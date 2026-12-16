@@ -342,8 +342,10 @@ writes remain local.
 
 Generic hosted runtime requests may ask Cloud to automatically run Web Search
 before the model/provider execution. This is intentionally semi-automatic:
-Cloud does not inspect every prompt and decide to browse. A caller must declare
-that external evidence is needed.
+Cloud does not infer a need to browse from a channel, ability or workflow name,
+request title, or keyword fragment. A caller (including OpenClaw) must provide
+an explicit supported search policy or set `requires_external_evidence`.
+Without either declaration, Cloud neither searches nor adds a search credit estimate.
 
 Supported input controls:
 
@@ -369,9 +371,11 @@ Supported input controls:
 `search_policy.mode` values:
 
 - `off`: do not run automatic search.
-- `auto`: run search only for external-evidence intents such as `news`,
-  `fact_check`, `writing_context`, `competitor_research`, `source_discovery`,
-  or `external_links`.
+- `auto`: run search when `requires_external_evidence` is true or the caller
+  explicitly requests an eligible intent such as `news`, `fact_check`,
+  `writing_context`, `competitor_research`, `source_discovery`, or `external_links`.
+  A true `requires_external_evidence` defaults to `auto` if no supported mode
+  is supplied; explicit `off` still takes precedence.
 - `required`: run search and fail the runtime request if search fails.
 - `dry_run`: report that search would run, but do not call a provider.
 

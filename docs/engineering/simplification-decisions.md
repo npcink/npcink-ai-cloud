@@ -40,3 +40,7 @@ SEO/AEO/GEO 专项、巡检、文章音频、高级媒体，以及各自的非�
 ### 已删除：六家搜索重复的证据过滤与未用转参（03）
 
 六家普通结果原先在适配器分别解读并过滤同一证据策略，改在 `_build_result_json` 一处执行。删内层未使用的站点和运行转参、同值 ability 常量、Tavily 原样重抛及 AnySearch 不可达回退；接受适配器内层签名不再带这两项。外层预算、Reader、追踪、六家选择、知乎直答／热榜和原错误保留。离线覆盖阈值临界值、坏列表／JSON、签名预算及后台试跑；后台扩围遇到 P2c 移除旧价后遗留的旧断言，仅改为核对展示不含旧价格且配置仍保留。若出现确需不同语义的真实来源，由 Runtime 维护方核证并经负责人批准后再分层，不把同一规则复制回六家。
+
+### 已删除：按渠道与关键词猜测自动联网（04）
+
+`openclaw.site_audit` 的普通 `WordPress resources`／`Concurrent editing` 原会因 `source`／`current` 子串触发，预检额外加 5 搜索积分；与[显式联网契约](../cloud-web-search-runtime-contract-v1.md#automatic-search-preflight)不符。删除启发式及两处传参，接受未显式请求证据的旧调用不再自动搜索。保留显式 `requires_external_evidence`、原策略与查询取值、`off`、`dry_run`、`required` 失败阻断及实际失败计量；不改显式搜索入口或积分费率。离线回归核对两个反例、OpenClaw 显式正例、预检估算、账本与无联网结果。若受权调用方需要搜索，先按契约声明；Runtime 维护方须有真实反例并获负责人批准，不能用协议名或猜词恢复。

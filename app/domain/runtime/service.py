@@ -3252,7 +3252,6 @@ class RuntimeService:
             input_payload,
             ability_name=run.ability_name or "",
             workflow_id=run.workflow_id or "",
-            channel=run.channel or "",
         )
         if plan is None:
             return input_payload
@@ -3807,7 +3806,6 @@ class RuntimeService:
                 request.input_payload,
                 ability_name=request.ability_name,
                 workflow_id=request.workflow_id or "",
-                channel=request.channel or "",
             )
             if plan is not None and not plan.is_dry_run:
                 explicit_provider = plan.provider if plan.provider != "auto" else ""

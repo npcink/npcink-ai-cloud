@@ -534,9 +534,11 @@ def test_runtime_auto_web_search_is_included_in_budget_preflight(
     assert provider.requests == []
 
 
+@pytest.mark.parametrize("mode", ["auto", "required"])
 def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
     tmp_path: Path,
     monkeypatch: Any,
+    mode: str,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     provider = RecordingProviderAdapter()
@@ -581,14 +583,18 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
             contract_version="v1",
             input_payload={
                 "topic": "latest WordPress AI search trends",
-                "search_policy": {"mode": "auto", "intent": "news"},
+                "search_policy": {"mode": mode, "intent": "news"},
             },
         )
     )
 
-    assert response.status == "succeeded"
-    assert response.provider_call_count == 2
-    assert response.result["automatic_web_search"]["status"] == "failed"
+    assert response.status == ("failed" if mode == "required" else "succeeded")
+    assert response.provider_call_count == (1 if mode == "required" else 2)
+    if mode == "required":
+        assert response.error_code == "web_search.upstream_error"
+        assert not provider.requests
+    else:
+        assert response.result["automatic_web_search"]["status"] == "failed"
     with get_session(database_url) as session:
         usage_events = session.execute(
             select(UsageMeterEvent).where(
@@ -668,9 +674,18 @@ def test_runtime_auto_web_search_dry_run_does_not_call_search(
     assert response.result["automatic_web_search"]["status"] == "would_search"
 
 
-def test_runtime_auto_web_search_uses_openclaw_external_evidence_hint(
+@pytest.mark.parametrize("topic,search_controls,expected_search", [
+    ("Verify latest WordPress AI search claims", {"requires_external_evidence": True}, True),
+    ("WordPress resources", {}, False),
+    ("Concurrent editing", {}, False),
+    ("WordPress resources", {"requires_external_evidence": True, "search_policy": {"mode": "off"}}, False),
+])
+def test_runtime_auto_web_search_requires_openclaw_declaration(
     tmp_path: Path,
     monkeypatch: Any,
+    topic: str,
+    search_controls: dict[str, Any],
+    expected_search: bool,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     provider = RecordingProviderAdapter()
@@ -743,35 +758,47 @@ def test_runtime_auto_web_search_uses_openclaw_external_evidence_hint(
 
     monkeypatch.setattr(WebSearchService, "execute", fake_search)
 
-    response = RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"openai": provider},
-    ).execute(
-        RuntimeRequest(
-            site_id="site_alpha",
-            ability_name="openclaw.site_audit",
-            ability_family="openclaw",
-            channel="openclaw",
-            execution_kind="text",
-            profile_id="text.balanced",
-            contract_version="v1",
-            input_payload={
-                "topic": "Verify latest WordPress AI search claims",
-                "intent": "fact_check",
-                "caller": {"caller_type": "openclaw_adapter"},
-            },
-            policy={"allow_fallback": True},
-        )
+    service = RuntimeService(database_url, settings=settings, providers={"openai": provider})
+    request = RuntimeRequest(
+        site_id="site_alpha",
+        ability_name="openclaw.site_audit",
+        ability_family="openclaw",
+        channel="openclaw",
+        execution_kind="text",
+        profile_id="text.balanced",
+        contract_version="v1",
+        input_payload={
+            "topic": topic,
+            "intent": "fact_check" if expected_search else "general_research",
+            "caller": {"caller_type": "openclaw_adapter"},
+            **search_controls,
+        },
+        policy={"allow_fallback": True},
     )
+    baseline_credits = service._estimate_runtime_request_ai_credits(
+        request, payload_json=request.input_payload,
+    )
+    assert service._estimate_runtime_request_ai_credits(request) == baseline_credits + (5 if expected_search else 0)
+    response = service.execute(request)
 
     assert response.status == "succeeded"
-    assert response.provider_call_count == 2
+    assert response.provider_call_count == (2 if expected_search else 1)
+    with get_session(database_url) as session:
+        search_credits = list(session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.run_id == response.run_id,
+            CreditLedgerEntry.source_type == "web_search",
+        )))
+    assert [entry.ai_credit_delta for entry in search_credits] == ([-5.0] if expected_search else [])
+    raw_result = response.result["_cloud_raw_result"]
+    if not expected_search:
+        assert captured_input == {}
+        assert "automatic_web_search" not in raw_result
+        assert "cloud_evidence" not in provider.requests[0].input_payload
+        return
     assert captured_input["max_results"] == 3
     assert captured_input["recency_days"] == 30
     assert captured_input["enhance_with_reader"] is False
-    raw_result = response.result["_cloud_raw_result"]
-    assert raw_result["automatic_web_search"]["trigger"] == "channel_external_evidence_hint"
+    assert raw_result["automatic_web_search"]["trigger"] == "requires_external_evidence"
     assert raw_result["automatic_web_search"]["usage_summary"]["provider_id"] == "tavily"
     assert raw_result["automatic_web_search"]["usage_summary"]["latency_ms"] == 31
     assert (
