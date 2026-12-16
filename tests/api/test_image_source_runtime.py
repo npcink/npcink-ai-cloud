@@ -602,6 +602,26 @@ def test_image_source_parallel_provider_failure_keeps_successful_candidates(
 def test_image_source_fanout_budgets_every_submitted_provider(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
 ) -> None:
+    _assert_image_source_dispatch(
+        tmp_path, monkeypatch, mode, selected="pexels" if mode == "no-key" else "auto",
+        latency_mode="fast_first" if mode == "fast-batch" else "complete",
+    )
+
+
+@pytest.mark.parametrize("provider", ["pexels", "unsplash", "pixabay"])
+@pytest.mark.parametrize("latency_mode", ["fast_first", "complete"])
+def test_image_source_explicit_provider_dispatches_only_selected_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, provider: str, latency_mode: str,
+) -> None:
+    _assert_image_source_dispatch(
+        tmp_path, monkeypatch, "single", selected=provider, latency_mode=latency_mode,
+    )
+
+
+def _assert_image_source_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, *,
+    selected: str, latency_mode: str,
+) -> None:
     database_url, client = _build_client(tmp_path, settings_overrides={
         "image_source_provider": "auto", "image_source_auto_strategy": "fast_first",
         "image_source_unsplash_access_key": "fixture", "image_source_pixabay_api_key": "fixture",
@@ -611,11 +631,15 @@ def test_image_source_fanout_budgets_every_submitted_provider(
            for key in ("unsplash", "pixabay", "pexels")},
     })
     accepted = {
+        "single": {selected},
         "denied": set(), "partial": {"pixabay"}, "no-key": set(),
         "fast-batch": {"unsplash", "pixabay", "pexels"},
         "complete": {"unsplash", "pixabay", "pexels"}, "failed": {"unsplash", "pixabay"},
     }[mode]
     configured = {"pexels"} if mode == "no-key" else accepted
+    if mode == "single":
+        # All three must be eligible so a budget denial cannot mask fanout.
+        configured = {"pexels", "unsplash", "pixabay"}
     with get_session(database_url) as session:
         session.add(ServiceSetting(
             setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
@@ -660,15 +684,19 @@ def test_image_source_fanout_budgets_every_submitted_provider(
         wait = image_source_service.wait
         # All three are in the same completed batch, but fast-first publishes only one source.
         monkeypatch.setattr(image_source_service, "wait", lambda futures, **kw: wait(futures))
-    payload = _payload({"provider": "pexels" if mode == "no-key" else "auto", "latency_mode": (
-        "fast_first" if mode == "fast-batch" else "complete"
-    )})
+    payload = _payload({"provider": selected, "latency_mode": latency_mode})
     try:
         data = _execute(client, payload).json()["data"]
         replay = _execute(client, payload, nonce="image-budget-repeat").json()["data"]
         assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
         assert sorted(sent) == sorted(accepted)
-        if accepted and mode != "failed":
+        if mode == "single":
+            assert data["status"] == "succeeded"
+            result = data["result"]
+            assert result["provider_mode"] == result["requested_provider_mode"] == selected
+            assert result["resolved_provider"] == selected
+            assert result["resolved_providers"] == [selected]
+        elif accepted and mode != "failed":
             assert data["status"] == "succeeded"
             assert data["result"]["provider_mode"] == "parallel"
             assert len(data["result"]["resolved_providers"]) == (3 if mode == "complete" else 1)
