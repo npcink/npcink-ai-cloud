@@ -61,6 +61,17 @@ def native_request(
     )
 
 
+def schema_bounded_request(run_id: str) -> tuple[RunRecord, ProviderExecutionRequest]:
+    run, request = native_request(run_id, quote={
+        **QUOTE, "price_input": 2, "price_cache_read": 3, "price_cache_write": 4,
+    }, endpoint="responses")
+    return run, replace(request, input_payload={
+        "input": "字", "response_format": {"type": "json_schema", "json_schema": {
+            "name": "answer", "schema": {"type": "object", "description": "字" * 600},
+        }},
+    }, policy={"max_output_tokens": 50})
+
+
 def seed_native_budget(session: Session, **policy: float) -> None:
     session.add(ServiceSetting(
         setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
@@ -375,3 +386,26 @@ def test_native_context_rejection_uses_normalized_cap_and_leaves_no_claims(
         session.commit()
         assert not list(session.scalars(select(ProviderBudgetClaim)))
         assert not list(session.scalars(select(ProviderBudgetCounter)))
+
+
+@pytest.mark.parametrize("context_window", [None, 676])
+def test_native_reservation_counts_schema_at_highest_input_rate_with_or_without_context_window(
+    native_budget_url: str, context_window: int | None,
+) -> None:
+    run, request = schema_bounded_request("schema-bound")
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=0.00284, monthly_cny=0.00284)
+        if context_window is not None:
+            with pytest.raises(ProviderExecutionError) as error:
+                reserve(session, run, replace(request, context_window=context_window - 1))
+            assert error.value.error_code == "provider.context_overflow"
+            assert error.value.usage_context["estimated_total_tokens"] == 676  # 610 + 50 + 16
+            session.commit()
+            assert not list(session.scalars(select(ProviderBudgetClaim)))
+            assert not list(session.scalars(select(ProviderBudgetCounter)))
+        receipt = reserve(session, run, replace(request, context_window=context_window))
+        assert receipt.dispatch_request is not None
+        assert receipt.estimated_cost_cny == 0.00284  # (610 × 4 + 50 × 8) / 1M
+        counters = list(session.scalars(select(ProviderBudgetCounter)))
+        assert {counter.period_kind for counter in counters} == {"day", "month"}
+        assert all(counter.reserved_cost == 0.00284 for counter in counters)

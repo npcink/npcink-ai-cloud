@@ -22,11 +22,11 @@ from app.adapters.providers.base import (
 from app.adapters.providers.compatibility import (
     DEFAULT_OUTPUT_TOKEN_BUDGET,
     OUTPUT_TOKEN_LIMIT_KEYS,
+    TEXT_ENDPOINTS,
     NormalizedProviderUsage,
     estimate_provider_input_tokens,
     estimate_token_cost,
 )
-from app.adapters.providers.openai import TEXT_ENDPOINTS
 from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
 from app.core.db import build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED

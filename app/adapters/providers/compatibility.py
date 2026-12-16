@@ -10,6 +10,8 @@ from typing import Any
 
 WORDPRESS_SCENE_MARKER = "\n\nScene input:\n"
 PROMPT_CACHE_KEY_VERSION = "npcink-pc-v1"
+DEFAULT_TEXT_ENDPOINT = "chat_completions"
+TEXT_ENDPOINTS = (DEFAULT_TEXT_ENDPOINT, "responses", "ollama_chat")
 DEFAULT_OUTPUT_TOKEN_BUDGET = 1024
 OUTPUT_TOKEN_LIMIT_KEYS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
 ESTIMATED_IMAGE_TOKENS = 1200
@@ -344,6 +346,7 @@ def assess_context_budget(
     estimated_input_tokens = estimate_provider_input_tokens(
         input_payload,
         endpoint_variant=endpoint_variant,
+        execution_kind=execution_kind,
     )
     requested_output_tokens = estimate_output_token_budget(
         input_payload,
@@ -366,6 +369,7 @@ def estimate_provider_input_tokens(
     input_payload: dict[str, Any],
     *,
     endpoint_variant: str,
+    execution_kind: str = "text",
 ) -> int:
     options = _merged_request_options(input_payload)
     messages = options.get("messages")
@@ -389,6 +393,19 @@ def estimate_provider_input_tokens(
     tools = options.get("tools")
     if isinstance(tools, list) and tools:
         estimated_tokens += estimate_text_tokens(_safe_json_dumps(tools))
+
+    response_format = options.get("response_format")
+    if (
+        execution_kind == "text"
+        and endpoint_variant in TEXT_ENDPOINTS
+        and isinstance(response_format, dict)
+        and response_format.get("type") == "json_schema"
+    ):
+        descriptor = response_format.get("json_schema")
+        if not isinstance(descriptor, dict) and endpoint_variant == "responses":
+            descriptor = response_format  # Responses also accepts the flat form.
+        if isinstance(descriptor, dict) and isinstance(schema := descriptor.get("schema"), dict):
+            estimated_tokens += estimate_text_tokens(_safe_json_dumps(schema))
     return max(0, estimated_tokens)
 
 

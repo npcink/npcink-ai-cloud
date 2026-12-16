@@ -24,6 +24,8 @@ from app.adapters.providers.base import (
     ProviderMediaCandidate,
 )
 from app.adapters.providers.compatibility import (
+    DEFAULT_TEXT_ENDPOINT,
+    TEXT_ENDPOINTS,
     NormalizedProviderUsage,
     TokenCostEstimate,
     build_prompt_cache_key,
@@ -96,8 +98,6 @@ ALLOWED_MODEL_METADATA_OVERRIDE_FIELDS = frozenset(
         "revision",
     }
 )
-DEFAULT_TEXT_ENDPOINT = "chat_completions"
-TEXT_ENDPOINTS = (DEFAULT_TEXT_ENDPOINT, "responses", "ollama_chat")
 MAX_MODEL_METADATA_OVERRIDES = 100
 ALLOWED_PROVIDER_IMAGE_USAGE_FIELDS = frozenset(
     {

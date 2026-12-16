@@ -307,6 +307,30 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
         assert len(counters) == 2 and {row[1] for row in counters.values()} == {0.000402}
 
 
+def test_postgres_cny_schema_preflight_rejects_before_budget_writes(disposable_pg: str) -> None:
+    from tests.domain.test_native_provider_budget import (
+        reserve,
+        schema_bounded_request,
+        seed_native_budget,
+    )
+
+    run, request = schema_bounded_request("pg-schema-bound")
+    with get_session(disposable_pg) as session:
+        seed_native_budget(session, daily_cny=0.00284, monthly_cny=0.00284)
+        with pytest.raises(ProviderExecutionError) as error:
+            reserve(session, run, replace(request, context_window=512))
+        assert error.value.error_code == "provider.context_overflow"
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert _counter_state(session) == {}
+        receipt = reserve(session, run, replace(request, context_window=676))
+        session.commit()
+        assert receipt.estimated_cost_cny == 0.00284
+        assert len(receipt.claim_ids) == 2
+        assert len(counters := _counter_state(session)) == 2
+        assert {row[:2] for row in counters.values()} == {(0.00284, 0.00284)}
+
+
 def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
     disposable_pg: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

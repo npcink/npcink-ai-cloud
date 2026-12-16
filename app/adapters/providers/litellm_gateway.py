@@ -9,7 +9,8 @@ from app.adapters.providers.base import (
     CatalogModelSeed,
     ProviderCatalogSnapshot,
 )
-from app.adapters.providers.openai import DEFAULT_TEXT_ENDPOINT, OpenAIProviderAdapter
+from app.adapters.providers.compatibility import DEFAULT_TEXT_ENDPOINT
+from app.adapters.providers.openai import OpenAIProviderAdapter
 
 
 class LiteLLMGatewayProviderAdapter(OpenAIProviderAdapter):
