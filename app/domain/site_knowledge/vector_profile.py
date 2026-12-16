@@ -22,6 +22,7 @@ from app.core.models import (
     SiteKnowledgeSearchMetric,
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
+from app.domain.model_capabilities.probes import execute_probe
 from app.domain.provider_connections.cost_evidence import has_connection_cost_evidence
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
@@ -678,7 +679,6 @@ class SiteKnowledgeVectorProfileAdminService:
             policy={"storage_mode": "no_store"},
             timeout_ms=max(1, int(float(self.settings.siliconflow_timeout_seconds) * 1000)),
         )
-        budget_guard = ProviderBudgetService()
         budget_run = RunRecord(
             run_id=request.run_id,
             site_id="admin_site_knowledge_vector_profile",
@@ -687,36 +687,15 @@ class SiteKnowledgeVectorProfileAdminService:
             execution_kind="embedding",
             policy_json={"storage_mode": "no_store"},
         )
-        budget_claim_ids: tuple[str, ...] = ()
         try:
-            with get_session(self.database_url) as session:
-                budget_claim = budget_guard.claim_for_dispatch(
-                    session=session,
-                    run=budget_run,
-                    provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
-                    model_id=SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-                    request=request,
-                )
-                if budget_claim is not None:
-                    budget_claim_ids = budget_claim.claim_ids
-                try:
-                    result = adapter.execute(request)
-                except ProviderExecutionError:
-                    if budget_claim_ids:
-                        budget_guard.reconcile(
-                            session=session,
-                            claim_ids=budget_claim_ids,
-                            actual_cost_usd=None,
-                        )
-                    session.commit()
-                    raise
-                if budget_claim_ids:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim_ids,
-                        actual_cost_usd=result.budget_cost_usd(),
-                    )
-                session.commit()
+            result = execute_probe(
+                adapter,
+                request,
+                budget_guard=ProviderBudgetService(),
+                budget_database_url=self.database_url,
+                budget_run=budget_run,
+                budget_provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+            )
         except ProviderExecutionError as error:
             raise SiteKnowledgeVectorProfileAdminError(
                 error.error_code or "site_knowledge_vector_profile.probe_failed",

@@ -56,6 +56,7 @@ from app.domain.image_generation.provider_fetch import (
     fetch_provider_image_url,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
+from app.domain.model_capabilities.probes import execute_probe
 from app.domain.provider_connections.cost_evidence import (
     has_connection_cost_evidence,
     native_quote_overrides,
@@ -713,68 +714,60 @@ class ProviderConnectionAdminService:
                 policy={"allow_fallback": False},
                 timeout_ms=_image_delivery_probe_timeout_ms(adapter),
             )
-            budget_guard = ProviderBudgetService()
-            budget_run = RunRecord(
-                run_id=probe_id,
-                site_id="admin_provider_connection_probe",
-                ability_name="admin.provider_image_delivery_probe",
-                profile_id="admin.image_delivery_probe",
-                execution_kind="image_generation",
-                policy_json={"allow_fallback": False},
+
+        budget_run = RunRecord(
+            run_id=request.run_id,
+            site_id=request.site_id,
+            ability_name=request.ability_name,
+            profile_id=request.profile_id,
+            execution_kind=request.execution_kind,
+            policy_json=request.policy,
+        )
+        probe_error: (
+            ProviderExecutionError | ImageGenerationArtifactMaterializationError | ProviderImageFetchError | None
+        ) = None
+        try:
+            execution_result = execute_probe(
+                adapter,
+                request,
+                budget_guard=ProviderBudgetService(),
+                budget_database_url=self.database_url,
+                budget_run=budget_run,
+                budget_provider_id=provider_id,
             )
-            budget_claim_ids: tuple[str, ...] = ()
-            try:
-                budget_claim = budget_guard.claim_for_dispatch(
-                    session=session,
-                    run=budget_run,
-                    provider_id=provider_id,
-                    model_id=model.model_id,
-                    request=request,
-                )
-                if budget_claim is not None:
-                    budget_claim_ids = budget_claim.claim_ids
-                execution_result = adapter.execute(request)
-                if budget_claim_ids:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim_ids,
-                        actual_cost_usd=execution_result.budget_cost_usd(),
-                    )
-                probe_result = _inspect_image_delivery_probe_candidate(
-                    execution_result.media_candidates,
-                )
-            except (
-                ProviderExecutionError,
-                ImageGenerationArtifactMaterializationError,
-                ProviderImageFetchError,
-            ) as error:
-                if budget_claim_ids:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim_ids,
-                        actual_cost_usd=None,
-                    )
-                session.refresh(row)
-                if verification_inputs == _image_delivery_probe_verification_inputs(row):
+            probe_result = _inspect_image_delivery_probe_candidate(execution_result.media_candidates)
+        except (
+            ProviderExecutionError,
+            ImageGenerationArtifactMaterializationError,
+            ProviderImageFetchError,
+        ) as error:
+            probe_error = error
+
+        with get_session(self.database_url) as session:
+            row = session.get(ProviderConnection, normalized_id, with_for_update=True)
+            if row is not None and verification_inputs != _image_delivery_probe_verification_inputs(row):
+                row = None
+            if probe_error is not None:
+                if row is not None:
                     now = datetime.now(UTC)
                     metadata = dict(_dict(row.metadata_json))
                     metadata["image_delivery_probe"] = {
                         "probe_id": probe_id,
                         "status": "failed",
                         "provider_id": provider_id,
-                        "model_id": model.model_id,
+                        "model_id": request.model_id,
                         "tested_at": now.isoformat(),
                     }
                     row.metadata_json = metadata
                     row.updated_at = now
-                session.commit()
-                if isinstance(error, ProviderExecutionError):
+                    session.commit()
+                if isinstance(probe_error, ProviderExecutionError):
                     raise ProviderConnectionAdminError(
-                        _map_test_error_code(error),
+                        _map_test_error_code(probe_error),
                         "provider image delivery probe failed",
                         status_code=502,
-                    ) from error
-                reason_code = _string(getattr(error, "reason_code", ""))
+                    ) from probe_error
+                reason_code = _string(getattr(probe_error, "reason_code", ""))
                 raise ProviderConnectionAdminError(
                     "provider_connection.image_delivery_probe_failed",
                     (
@@ -783,10 +776,8 @@ class ProviderConnectionAdminService:
                         else "provider image delivery validation failed"
                     ),
                     status_code=502,
-                ) from error
-
-            session.refresh(row)
-            if verification_inputs != _image_delivery_probe_verification_inputs(row):
+                ) from probe_error
+            if row is None:
                 raise ProviderConnectionAdminError(
                     "provider_connection.image_delivery_probe_stale",
                     (
@@ -801,7 +792,7 @@ class ProviderConnectionAdminService:
                 "probe_id": probe_id,
                 "status": probe_result["status"],
                 "provider_id": provider_id,
-                "model_id": model.model_id,
+                "model_id": request.model_id,
                 "delivery_format": probe_result["delivery_format"],
                 "detected_host": probe_result.get("detected_host", ""),
                 "tested_at": now.isoformat(),
@@ -815,7 +806,7 @@ class ProviderConnectionAdminService:
                     "evidence_kind": "admin_probe",
                     "probe_id": probe_id,
                     "provider_id": provider_id,
-                    "model_id": model.model_id,
+                    "model_id": request.model_id,
                     "observed_at": now.isoformat(),
                 }
             else:
@@ -1757,6 +1748,7 @@ class ProviderConnectionAdminService:
 
 def _image_delivery_probe_verification_inputs(row: ProviderConnection) -> dict[str, Any]:
     return {
+        "created_at": row.created_at,
         "provider_type": _string(row.provider_type),
         "enabled": bool(row.enabled),
         "base_url": _string(row.base_url),

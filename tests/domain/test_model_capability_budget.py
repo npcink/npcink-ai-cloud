@@ -101,6 +101,12 @@ def test_capability_probe_budget_reconciles_provider_call(tmp_path: Path) -> Non
 
     assert result.state == "verified"
     assert provider.calls == 1
+
+    replay = _probe(database_url, provider)
+    assert replay.state == "verification_failed"
+    assert replay.error_code == "provider.budget_dispatch_replayed"
+    assert provider.calls == 1
+
     with get_session(database_url) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2

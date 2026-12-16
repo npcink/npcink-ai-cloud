@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
     CatalogInstanceSeed,
@@ -28,8 +30,15 @@ from app.adapters.repositories.catalog_repository import (
 )
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
-from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import CatalogInstance, ProviderConnection, RunRecord, Site
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
+from app.core.models import (
+    CatalogInstance,
+    ProviderBudgetClaim,
+    ProviderConnection,
+    RunRecord,
+    ServiceSetting,
+    Site,
+)
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage
 from app.domain.model_capabilities.evidence import capability_route_fingerprint
@@ -37,6 +46,7 @@ from app.domain.model_capabilities.probes import (
     text_model_probe_fingerprint,
     vision_probe_fingerprint,
 )
+from app.domain.provider_connections import service as connection_service_module
 from app.domain.provider_connections.model_allowlist import (
     PROJECTED_ID_LIMIT,
     connection_model_ids,
@@ -49,6 +59,7 @@ from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
     ProviderConnectionAdminService,
 )
+from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
     SITE_KNOWLEDGE_VECTOR_METRIC,
@@ -788,6 +799,103 @@ def test_failed_image_probe_replaces_passed_evidence_and_survives_reload(
     assert probe["model_id"] == "siliconflow/Kwai-Kolors/Kolors"
     assert probe["tested_at"]
     assert "private upstream details" not in str(probe)
+    dispose_engine(database_url)
+
+
+@pytest.mark.parametrize("outcome", ["invalid_image", "changed_connection", "deleted_connection"])
+def test_image_probe_settles_before_validation_and_stale_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    service = _configure_image_probe_connection(
+        database_url, _settings(database_url), image_response_format="b64_json",
+    )
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"siliconflow": {
+                "daily_usd": 1, "monthly_usd": 1,
+            }}},
+        ))
+        session.commit()
+
+    costs: list[float | None] = []
+    reconcile = ProviderBudgetService.reconcile
+
+    def record_settlement(self, *, session, claim_ids, actual_cost_usd):
+        costs.append(actual_cost_usd)
+        return reconcile(self, session=session, claim_ids=claim_ids, actual_cost_usd=actual_cost_usd)
+
+    class ProbeAdapter:
+        provider_id = "adapter-alias"
+        timeout_seconds = 30.0
+
+        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
+            pool = get_engine(database_url).pool
+            assert isinstance(pool, QueuePool) and pool.checkedout() == 0
+            with get_session(database_url) as session:
+                claims = list(session.scalars(select(ProviderBudgetClaim)))
+                assert {claim.period_kind for claim in claims} == {"day", "month"}
+                assert {(claim.status, claim.provider_id) for claim in claims} == {("claimed", "siliconflow")}
+                assert {claim.dispatch_key for claim in claims} == {
+                    f"{request.run_id}:siliconflow:siliconflow/Kwai-Kolors/Kolors:0:{period}"
+                    for period in ("day", "month")
+                }
+                row = session.get_one(ProviderConnection, "siliconflow_primary")
+                if outcome == "changed_connection":
+                    row.enabled = False
+                elif outcome == "deleted_connection":
+                    session.delete(row)
+                session.commit()
+            return ProviderExecutionResult(
+                output={}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0.01,
+                media_candidates=(ProviderMediaCandidate(
+                    index=1,
+                    content_bytes=b"not an image" if outcome == "invalid_image" else _png_bytes(width=8, height=6),
+                    claimed_mime_type="image/png",
+                ),),
+            )
+
+    inspect_media = connection_service_module._inspect_image_delivery_probe_candidate
+
+    def inspect_after_settlement(media):
+        assert costs == [0.01]
+        with get_session(database_url) as session:
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2
+            assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        return inspect_media(media)
+
+    monkeypatch.setattr(
+        connection_service_module, "_inspect_image_delivery_probe_candidate", inspect_after_settlement,
+    )
+    monkeypatch.setattr(ProviderBudgetService, "reconcile", record_settlement)
+    monkeypatch.setattr(
+        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
+        lambda settings, row: ProbeAdapter(),
+    )
+    with pytest.raises(ProviderConnectionAdminError) as error:
+        service.test_image_delivery("siliconflow_primary")
+    assert (error.value.error_code, error.value.status_code) == (
+        ("provider_connection.image_delivery_probe_failed", 502)
+        if outcome == "invalid_image" else ("provider_connection.image_delivery_probe_stale", 409)
+    )
+    assert costs == [0.01]
+    with get_session(database_url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2
+        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        row = session.get(ProviderConnection, "siliconflow_primary")
+        if outcome == "deleted_connection":
+            assert row is None
+        else:
+            assert row is not None
+            evidence = (row.metadata_json or {}).get("image_delivery_probe")
+            if outcome == "changed_connection":
+                assert not row.enabled and evidence is None
+            else:
+                assert evidence["status"] == "failed"
     dispose_engine(database_url)
 
 

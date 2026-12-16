@@ -61,49 +61,52 @@ class CapabilityProbeResult:
     detected_image_host: str = ""
 
 
-def _execute_probe(
+def execute_probe(
     provider: ProviderAdapter,
     request: ProviderExecutionRequest,
     *,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
     budget_run: RunRecord | None = None,
+    budget_provider_id: str | None = None,
 ) -> ProviderExecutionResult:
+    """Reserve, send once outside the DB session, then settle the adapter result."""
     if budget_guard is None:
         return provider.execute(request)
     if budget_database_url is None or budget_run is None:
-        raise ValueError("budget database URL and run are required for capability probes")
+        raise ValueError("budget database URL and run are required for provider probes")
     with get_session(budget_database_url) as session:
-        claim_ids: tuple[str, ...] = ()
         claim = budget_guard.claim_for_dispatch(
             session=session,
             run=budget_run,
-            provider_id=str(getattr(provider, "provider_id", "")),
+            provider_id=(
+                str(getattr(provider, "provider_id", ""))
+                if budget_provider_id is None
+                else budget_provider_id
+            ),
             model_id=request.model_id,
             request=request,
         )
-        if claim is not None:
-            claim_ids = claim.claim_ids
         session.commit()
-        try:
-            result = provider.execute(request)
-        except ProviderExecutionError:
-            if claim_ids:
-                budget_guard.reconcile(
-                    session=session,
-                    claim_ids=claim_ids,
-                    actual_cost_usd=None,
-                )
-                session.commit()
-            raise
-        if claim_ids:
+
+    adapter_error: ProviderExecutionError | None = None
+    try:
+        result = provider.execute(request)
+    except ProviderExecutionError as error:
+        adapter_error = error
+        result = None
+    if claim is not None and claim.claim_ids:
+        with get_session(budget_database_url) as session:
             budget_guard.reconcile(
                 session=session,
-                claim_ids=claim_ids,
-                actual_cost_usd=result.budget_cost_usd(),
+                claim_ids=claim.claim_ids,
+                actual_cost_usd=result.budget_cost_usd() if result is not None else None,
             )
             session.commit()
-        return result
+    if adapter_error is not None:
+        raise adapter_error
+    assert result is not None
+    return result
 
 
 def probe_vision(
@@ -156,7 +159,7 @@ def probe_vision(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
@@ -298,7 +301,7 @@ def probe_text_model(
             if budget_run is not None else None
         )
         try:
-            result = _execute_probe(
+            result = execute_probe(
                 provider,
                 request,
                 budget_guard=budget_guard,
@@ -365,7 +368,7 @@ def probe_embedding(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
@@ -455,7 +458,7 @@ def probe_image_generation(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
@@ -590,7 +593,7 @@ def probe_audio_generation(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,

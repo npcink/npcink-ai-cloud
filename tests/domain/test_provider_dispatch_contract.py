@@ -42,20 +42,14 @@ CLAIMED_DISPATCH_FILES: dict[str, str] = {
         "image context evidence execution claims before dispatch"
     ),
     "app/domain/model_capabilities/probes.py": (
-        "capability probes claim through _execute_probe before dispatch"
+        "capability probes claim through execute_probe before dispatch"
     ),
     "app/domain/provider_connections/model_tests.py": (
         "exact-model diagnostics commit budget claims before dispatch; "
         "API regression inspects durability"
     ),
-    "app/domain/provider_connections/service.py": (
-        "image delivery probe and web search connection test claim before dispatch"
-    ),
     "app/domain/site_knowledge/service.py": (
         "site knowledge embedding dispatch claims before provider execute"
-    ),
-    "app/domain/site_knowledge/vector_profile.py": (
-        "vector profile probe claims before adapter execute"
     ),
 }
 
