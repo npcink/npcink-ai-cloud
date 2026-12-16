@@ -63,14 +63,14 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 
 1. **P0 已在本机完成：公共 Responses 工具多轮适配。** 保持 Smart Ask 的 `hosted_ai_content_support.v1`／`text.ai` 合同，Cloud 适配器按 `call_id` 转换完整无状态历史。签名 Mock 验证每轮只发一次、重放不发、Cloud `no_store`／TTL 0、人民币双期预占与单笔入账，失败不交付终稿。不开试点、不换协议、不改默认推理。
 2. **P1 已随 `901d5295` 推送：[删除注册表样例覆盖入口](simplification-decisions.md#已删除注册表样例覆盖入口p1)。** `build_provider_adapters` 直接读取样例设置，注入和启用连接的顺序不变。通用文本目标只保留 Responses；专用能力与显式工具保留，核完调用并迁移后才清旧文本协议，不用双轨或自动回退。WordPress 拥有提示、业务流程和写入。
-3. 通用搜索以 DeepSeek Search 替代五家通用来源；查询限 128 Unicode 字符，超长不截断。知乎仅保留内容与热榜。Fetch 替 Jina，删搜索后的批量页面增强；未经核验的来源只作预览，不假造 `resolved_url` 或 `matched`。
+3. 通用搜索以 DeepSeek Search 替代五家通用来源；产品限定查询最多 128 个 Unicode 字符，超长拒绝、不截断。知乎仅保留内容与热榜。Fetch 替 Jina，删搜索后的批量页面增强；未经核验的来源只作预览，不假造 `resolved_url` 或 `matched`。
 4. 三家图库保留；Toolbox 显式选一家，默认 Pexels，选项在本地记忆。不自动搜索、不并发补全。切换须同步实际调用方，外仓写入和环境启用另行授权。
 5. 仅对保留路径接人民币报价、预算和结算；未知不当免费。暂不建 OCR、Agent、路由平台或新工作流。再作清理与综合验收。
 
 **P0 真实合成验证部分通过（2026-12-16，已停）：** 当时 GitHub `codex/runtime-simplify-20261215` 核为 `0be15d9e`。M4 `e460e4bc` 仅读取 `text.ai` 路由作参照；本机以该 GitHub 提交的独立 Cloud、合成站点和校验夹具、正式报价／预算写口及签名 Smart Ask 合同直连 `deepseek-flash` `/v1/responses`，不指定推理强度，`no_store`／TTL 0。未部署，未改站点、M4 或共享凭据。
 
 - 真实 POST **6/8**，均 HTTP 200；无重试、备用或补发。单工具及双工具同轮倒序回传各两轮，终稿都符合预期；连续追查首轮成功，第二轮 `provider.output_contract_invalid`，未交付、未发终稿轮。临时脚本在失败断言处先退出，未保留末次响应状态细分和用量，不能归因于截断或配对。下次获批前先补仅含状态、类型、配对判据及用量的失败收据，不留正文、推理或密钥。
-- 隔离日／月各 ¥2；出站前检查双期预占、8 KiB 纯 ASCII 包与 1,200 输出上限，按 65,536 输入 token 留量、[官方峰值](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)估每次 ¥0.140672。前五次用量与单笔人民币事件、双期结算合计 ¥0.004082；第六次未知，按整次留量计共 ¥0.144754，不是厂商实扣。临时库已清理。按顺序的隔离 `run_id`（省略 `run_`）：单 `f82da0d6b87c4479bf3dc9f674457396`、`b49c8fec0f9b4dedac60985ce35ccb96`；双 `33f21c6f79314c839a0838257fd27713`、`ec646e1454cd40ef945f36e0fd276363`；追查 `46d0e026707848af96a09f2014352fc0`、`39f1dc3410824e8c8165661c361cd4b8`。
+- 隔离日／月各 ¥2；出站前检查双期预占、8 KiB 纯 ASCII 包与 1,200 输出上限，按 65,536 输入 token 估算留量（非硬上限）、[官方峰值](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)估每次 ¥0.140672。前五次用量与单笔人民币事件、双期结算合计 ¥0.004082；第六次未知，按整次留量计共 ¥0.144754，不是厂商实扣。临时库已清理。按顺序的隔离 `run_id`（省略 `run_`）：单 `f82da0d6b87c4479bf3dc9f674457396`、`b49c8fec0f9b4dedac60985ce35ccb96`；双 `33f21c6f79314c839a0838257fd27713`、`ec646e1454cd40ef945f36e0fd276363`；追查 `46d0e026707848af96a09f2014352fc0`、`39f1dc3410824e8c8165661c361cd4b8`。
 
 **P0 连续追查专项（单独授权，仅一次）：** 固定 `0be15d9e`、同一签名 Smart Ask 合成合同和官方 Flash Responses 直连；仅本机隔离，先断网演练失败收据，确认日月预占与出站双限。最多 3 次真实 POST、¥0.50，任一到限或出现异常立即停止；不借用前批额度，不重试、补发、备用、切协议或调整推理。仅留脱敏证据，禁止触碰共享环境。
 
@@ -79,6 +79,8 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 **当前安排：A 优先，B 隔离并行。** 内部开发测试可按明确范围重建，允许短停，不为旧测试数据建长期兼容。保留权限、密钥安全、预算、缺价拒发、冻结与防重；按影响定向验证并跑必要门禁，阶段结束综合回归。短停不等于授权清库、共享环境变更或付费。
 
 - **A1 先隔离验收，A2 待 A1 通过及另行指令。** 固定 `0be15d9e043735459b3d034c2f8ac8dff4dda433`。B1 搜索／读取／知乎、B2 图库分别隔离，B3 只读；均不得混入 A 或 M4。GitHub 已核过 `901d5295`，相对固定候选的应用差异仅 P1，亦不带入 A。
+- **A1 预检已停：** 无法证明实际扣费绝不超过 ¥0.45；此前的输入留量与本地预占不能保证供应商扣费上限。本轮未加载测试凭据，模型请求 0、费用 ¥0；A2 未启动，M4 未变更。
+- **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。
 - **A2 静态核对：** `m4:preview:sync` 按当前工作树打包，含未忽略的未跟踪文件，不接受指定提交。获准后用独立、干净的 detached 工作树核完整 SHA 与包清单，不能从开发分支 HEAD 同步；依赖或编排不符即停。脚本可在 API 排空前迁移，超时仍能继续，`recover` 只启动容器，不能代替停写或恢复备份。
 - **阻塞：** 尚未确认源码、库、配置、镜像与队列的一致恢复点，也未确认 M4 费率和日月额度。授权后用 `text-price` 核唯一连接、型号、实例、协议、有效能力证明及连接时间与型号修订；`provider-account-spend-budget` 按当前修订提交准确运行厂商的正人民币日月限额，不能漏掉已有厂商。不得换算旧价或沿用实测额度。
 
@@ -90,7 +92,7 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 
 **本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
 
-**后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)的查询上限为 128 Unicode 字符；当前 Cloud 对 128／129／500 字符均保留，不静默截断。这是调整前的离线证据，不代表替换已实施；仍未实测质量、时延或成本，人民币费率与收费单位仍待核。
+**后续 06/07 核对结论（主控独立离线，非真实调用）：** [DeepSeek Fetch 文档](https://api-docs.deepseek.com/zh-cn/api/fetch/)所示 `title`／`content` 不足以证明抓取 URL；只返回二者或返回错 URL 均 `blocked`（0 条），同 URL 才 `ready`（1 条）。Toolbox 还校验 `resolved_url` 和 `matched`，不能拿请求 URL 伪造证据。[DeepSeek Search 文档](https://api-docs.deepseek.com/zh-cn/api/search/)规定 `query` 为 1–10,000 个 Unicode 字符且不能全为空白，选填 `ori_question` 才限 1–128 个字符。128 是拟采用的产品限制，不是厂商查询上限；当前 Cloud 对 128／129／500 字符均保留，不静默截断。这是调整前的离线证据，不代表替换已实施；仍未实测质量、时延或成本，人民币费率与收费单位仍待核。
 
 ## 怎样继续
 
