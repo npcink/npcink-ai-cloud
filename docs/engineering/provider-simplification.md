@@ -875,3 +875,9 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **范围：** 仅 `RuntimeProviderExecutionService.execute_candidate_chain` 的隔离候选调用接入既有 `claim_native_text`、冻结 `dispatch_request` 与 `record_native_text_call`；RuntimeService 现有接纳／worker 两处仍在上游阻断，旧 USD 候选仍走旧 guard。
 - **保护：** 只要策略或候选有 CNY 快照，就要求完整冻结候选顺序、协议、实例及路由证据，并拒绝混合、损坏、无预算、旧限额或缺快照降级 USD。预占提交后才 I/O；旧回执不重派，已发失败按原 CNY 结算，明确未发才释放。错误、拒绝输出、重试和换实例沿用同一候选循环。
 - **验证：** 私有 PostgreSQL MockTransport 的三协议候选链 51 组从 33 红转全绿，覆盖正常／未知／零价／失败／重试／备用／重放／旧 USD／预算边界，未改变旧路径；本批未开放真实入口。
+
+#### CNY-06h2：原生候选只携带人民币报价（2026-12-16）
+
+- **反例：** 06h2 隔离复现显示新候选、路由快照序列化和还原均同时携带 CNY 标记与四个旧 USD 单价；坏／空／部分／零标记也可能给执行器留下旧价退路。
+- **收口：** `RoutingCandidate.__post_init__` 是唯一边界规则：只要存在 CNY 标记，四个旧价都为空；路由解析、快照和还原不再逐处复制判断。非标准对象若同时带旧价不会被静默清洗，原生预占仍拒绝。纯旧价、非文本视觉／图片／向量候选和历史已存快照保持原义；没有改数据库或历史账。
+- **验证：** 私有 PostgreSQL 隔离目录／签名候选 21 组全过，覆盖合法、零、空、部分、错误标记、文本兼容 feature 及纯旧对照；执行器／预占继续使用 h1 的冻结和双期边界，未开放真实入口。

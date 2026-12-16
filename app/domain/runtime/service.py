@@ -6310,6 +6310,7 @@ class RuntimeService:
             if not isinstance(item, dict):
                 continue
             window = runtime_int(item.get("context_window"))
+            text_price_cny = read_text_price_cny(item)
             candidate = RoutingCandidate(
                 provider_id=str(item.get("provider_id") or ""),
                 model_id=str(item.get("model_id") or ""),
@@ -6323,7 +6324,7 @@ class RuntimeService:
                 price_output=self._coerce_float(item.get("price_output")),
                 price_cache_read=self._coerce_float(item.get("price_cache_read")),
                 price_cache_write=self._coerce_float(item.get("price_cache_write")),
-                text_price_cny=read_text_price_cny(item),
+                text_price_cny=text_price_cny,
                 capability_tags=[
                     str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
                 ],

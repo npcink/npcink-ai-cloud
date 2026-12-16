@@ -166,6 +166,10 @@ class RoutingService:
             supports_text = model_supports_execution_kind(model.feature, "text")
             if uses_text_model and not supports_text:
                 continue
+            text_price_cny = (
+                read_text_price_cny(model.raw_json)
+                if uses_text_pricing and supports_text else None
+            )
             candidates.append(RoutingCandidate(
                 provider_id=instance.provider_id,
                 model_id=instance.model_id,
@@ -181,10 +185,7 @@ class RoutingService:
                 price_cache_write=catalog_cache_price(model, "cache_write"),
                 capability_tags=instance.capability_tags,
                 text_dispatch_fingerprint=fingerprint,
-                text_price_cny=(
-                    read_text_price_cny(model.raw_json)
-                    if uses_text_pricing and supports_text else None
-                ),
+                text_price_cny=text_price_cny,
             ))
 
         if not candidates:

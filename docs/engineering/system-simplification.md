@@ -416,3 +416,7 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-06h1 隔离候选链接入原生预算
 
 [供应商 §48／CNY-06h1](provider-simplification.md#cny-06h1候选链接入隔离原生预算2026-12-16)：候选链复用冻结快照、原生双期回执和单次结算；有 CNY 证据的链不再走 USD 或降级。RuntimeService 外部接纳／worker 拦截仍保留，旧链路不变。
+
+### CNY-06h2 新候选不再携带旧 USD 报价
+
+[供应商 §48／CNY-06h2](provider-simplification.md#cny-06h2原生候选只携带人民币报价2026-12-16)：候选值边界一次清空与 CNY 标记冲突的旧单价，快照还原复用同一对象不再散落判断；非标准对象仍由原生预占拒绝，旧历史和非文本路径不变。

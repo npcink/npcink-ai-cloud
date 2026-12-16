@@ -24,6 +24,15 @@ class RoutingCandidate:
     text_price_cny: dict[str, object] | None = None
     text_dispatch_fingerprint: str | None = None
 
+    def __post_init__(self) -> None:
+        # A native marker owns the complete text quote. Keep this invariant at
+        # the value boundary so resolve, snapshots and execution share one rule.
+        if self.text_price_cny is not None:
+            self.price_input = None
+            self.price_output = None
+            self.price_cache_read = None
+            self.price_cache_write = None
+
 
 @dataclass(slots=True)
 class RoutingResolution:
