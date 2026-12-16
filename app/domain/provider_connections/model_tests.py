@@ -14,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.compatibility import single_user_input
 from app.adapters.providers.registry import (
     build_provider_adapter_from_connection,
 )
@@ -138,27 +139,28 @@ def execute_model_test(
                 status_code=409,
             )
         model = session.get(CatalogModel, model_id)
-        instance = session.scalar(
+        instances = session.scalars(
             select(CatalogInstance)
             .where(
                 CatalogInstance.provider_id == provider_id,
                 CatalogInstance.model_id == model_id,
             )
             .order_by(CatalogInstance.is_default.desc(), CatalogInstance.instance_id)
-        )
+        ).all()
         if (
             model is None
             or model.provider_id != provider_id
             or model.status != "available"
             or model.is_deprecated
             or model.feature not in {"text", "vision"}
-            or instance is None
+            or len({row.endpoint_variant for row in instances}) != 1
         ):
             raise ProviderConnectionAdminError(
                 "model_test.catalog_unconfirmed",
                 "Fetch the account catalog before testing.",
                 status_code=409,
             )
+        instance = instances[0]
         budget_setting = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         same_provider_connections = [
             row for row in session.scalars(select(ProviderConnection))
@@ -218,20 +220,6 @@ def execute_model_test(
                 "Supplier is unavailable.",
                 status_code=409,
             )
-        responses = instance.endpoint_variant == "responses"
-        content: Any = payload.prompt
-        if image_url:
-            content = (
-                [
-                    {"type": "input_text", "text": payload.prompt},
-                    {"type": "input_image", "image_url": image_url},
-                ]
-                if responses
-                else [
-                    {"type": "text", "text": payload.prompt},
-                    {"type": "image_url", "image_url": {"url": image_url}},
-                ]
-            )
         request = ProviderExecutionRequest(
             run_id=test_id,
             site_id="admin-model-test",
@@ -243,7 +231,7 @@ def execute_model_test(
             endpoint_variant=instance.endpoint_variant,
             trace_id=uuid4().hex,
             input_payload={
-                "input" if responses else "messages": [{"role": "user", "content": content}],
+                **single_user_input(instance.endpoint_variant, payload.prompt, image_url),
                 "params": {"max_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS},
             },
             policy={

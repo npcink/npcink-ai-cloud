@@ -19,6 +19,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.compatibility import single_user_input
 from app.adapters.providers.openai import normalize_provider_image_output_hosts
 from app.core.db import get_session
 from app.core.models import RunRecord
@@ -133,17 +134,6 @@ def probe_vision(
 
     encoded = base64.b64encode(_PROBE_IMAGE).decode("ascii")
     image_url = f"data:image/png;base64,{encoded}"
-    content = (
-        [
-            {"type": "input_text", "text": "Reply with the word OK."},
-            {"type": "input_image", "image_url": image_url},
-        ]
-        if endpoint_variant == "responses"
-        else [
-            {"type": "text", "text": "Reply with the word OK."},
-            {"type": "image_url", "image_url": {"url": image_url}},
-        ]
-    )
     request = ProviderExecutionRequest(
         run_id=run_id,
         site_id=site_id,
@@ -154,13 +144,11 @@ def probe_vision(
         instance_id=instance_id,
         endpoint_variant=endpoint_variant,
         trace_id=trace_id,
-        input_payload=(
-            # Some local vision models spend a bounded prefix on reasoning;
-            # leave enough output budget to reach the probe's short answer.
-            {"input": [{"role": "user", "content": content}], "params": {"max_tokens": 512}}
-            if endpoint_variant == "responses"
-            else {"messages": [{"role": "user", "content": content}], "params": {"max_tokens": 512}}
-        ),
+        input_payload={
+            **single_user_input(endpoint_variant, "Reply with the word OK.", image_url),
+            # Leave room for local vision models' reasoning prefix.
+            "params": {"max_tokens": 512},
+        },
         policy={"capability_probe": True},
         timeout_ms=timeout_ms,
     )
@@ -244,19 +232,9 @@ def probe_text_model(
         remaining_ms = int((deadline - monotonic()) * 1000)
         if remaining_ms <= 0:
             return CapabilityProbeResult("verification_failed", "capability_probe.timeout")
-        content: Any = prompt
-        if kind == "vision":
-            image_url = _text_probe_image(expected)
-            content = (
-                [{"type": "input_text", "text": prompt},
-                 {"type": "input_image", "image_url": image_url}]
-                if endpoint_variant == "responses"
-                else [{"type": "text", "text": prompt},
-                      {"type": "image_url", "image_url": {"url": image_url}}]
-            )
-        message = [{"role": "user", "content": content}]
+        image_url = _text_probe_image(expected) if kind == "vision" else None
         payload: dict[str, Any] = {
-            "input" if endpoint_variant == "responses" else "messages": message,
+            **single_user_input(endpoint_variant, prompt, image_url),
             "max_tokens": 512,
             "max_output_tokens": 512,
             "temperature": 0,

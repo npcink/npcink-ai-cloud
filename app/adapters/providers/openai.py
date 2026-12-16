@@ -907,12 +907,16 @@ class OpenAIProviderAdapter:
                     raise ProviderExecutionError(
                         "provider.input_contract_invalid", "Responses function calls require stateless requests",
                     )
-        else:
+        elif request.endpoint_variant == "chat_completions":
             path = "/chat/completions"
             payload["messages"] = self._resolve_chat_messages(options)
             if isinstance(options.get("max_tokens"), int):
                 payload["max_tokens"] = options["max_tokens"]
             self._apply_chat_request_options(payload, options)
+        else:
+            raise ProviderExecutionError(
+                "provider.invalid_request", "unsupported text endpoint", retryable=False,
+            )
 
         self._apply_prompt_cache_affinity(payload, request)
         return path, payload
@@ -943,6 +947,7 @@ class OpenAIProviderAdapter:
         *,
         sent_payload: dict[str, Any],
     ) -> ProviderExecutionResult:
+        cost_estimate: TokenCostEstimate | None
         if request.endpoint_variant in {"embeddings", "ollama_embeddings"}:
             data = response_json.get("data")
             first_embedding = data[0] if isinstance(data, list) and data else {}

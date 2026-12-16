@@ -114,6 +114,19 @@ class ContextBudgetAssessment:
         }
 
 
+def single_user_input(endpoint: str, prompt: str, image_url: str | None = None) -> dict[str, Any]:
+    """Build a diagnostic turn for the selected route, not a tool history."""
+    responses = endpoint == "responses"
+    content: str | list[dict[str, Any]] = prompt
+    if image_url:
+        content = [
+            {"type": "input_text" if responses else "text", "text": prompt},
+            {"type": "input_image", "image_url": image_url}
+            if responses else {"type": "image_url", "image_url": {"url": image_url}},
+        ]
+    return {"input" if responses else "messages": [{"role": "user", "content": content}]}
+
+
 def normalize_openai_usage(
     usage: object,
     *,

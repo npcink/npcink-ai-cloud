@@ -1485,6 +1485,19 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
     assert result.output["output_text"] == "normalized"
 
 
+def test_unknown_protocol_does_not_default_to_chat() -> None:
+    adapter = OpenAIProviderAdapter(
+        api_key="test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP")),
+    )
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses_typo", model_id="model",
+            input_payload={"input": "hello"},
+        ))
+    assert error.value.error_code == "provider.invalid_request"
+    assert not error.value.retryable
+
+
 def test_openai_adapter_does_not_downgrade_responses_404_to_chat_completions() -> None:
     seen_paths: list[str] = []
 

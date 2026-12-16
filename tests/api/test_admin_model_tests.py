@@ -155,17 +155,7 @@ def test_exact_model_dispatch_audit_and_duplicate_guard(tmp_path: Path, monkeypa
         assert session.scalar(select(RunRecord)) is None
 
 
-@pytest.mark.parametrize(
-    "mode,expected",
-    [("unpriced", 0.05), ("partial_rates", 0.05), ("", 0.05), ("standard_rates", 0)],
-)
-def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
-    tmp_path: Path,
-    monkeypatch: Any,
-    mode: str,
-    expected: float,
-) -> None:
-    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+def enable_test_budget(database_url: str) -> None:
     with get_session(database_url) as session:
         session.add(
             ServiceSetting(
@@ -182,6 +172,20 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
             )
         )
         session.commit()
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [("unpriced", 0.05), ("partial_rates", 0.05), ("", 0.05), ("standard_rates", 0)],
+)
+def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
+    tmp_path: Path,
+    monkeypatch: Any,
+    mode: str,
+    expected: float,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    enable_test_budget(database_url)
 
     class InspectingAdapter:
         def execute(self, request: Any) -> ProviderExecutionResult:
@@ -226,7 +230,33 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
         assert len(requests) == 1
 
 
-@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat"])
+@pytest.mark.parametrize("endpoint", ["chat_completions", "responses"])
+def test_model_test_never_guesses_between_protocols(
+    tmp_path: Path, monkeypatch: Any, endpoint: str,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    enable_test_budget(database_url)
+    with get_session(database_url) as session:
+        session.add(CatalogInstance(
+            instance_id="other", provider_id="local", model_id="local/model",
+            endpoint_variant=endpoint, region="local", is_default=True,
+        ))
+        session.commit()
+    response = post(client)
+    if endpoint == "chat_completions":
+        assert response.status_code == 200
+        assert [request.instance_id for request in requests] == ["other"]
+        with get_session(database_url) as session:
+            assert len(session.scalars(select(ProviderBudgetClaim)).all()) == 2
+    else:
+        assert response.status_code == 409
+        assert response.json()["error_code"] == "model_test.catalog_unconfirmed"
+        assert not requests
+        with get_session(database_url) as session:
+            assert session.scalar(select(ProviderBudgetClaim)) is None
+
+
+@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat", "responses"])
 def test_vision_default_image_and_no_remote_fetch(
     tmp_path: Path,
     monkeypatch: Any,
@@ -238,8 +268,16 @@ def test_vision_default_image_and_no_remote_fetch(
         session.commit()
     assert post(client, capability="vision").status_code == 200
     assert requests[0].endpoint_variant == endpoint
-    content = requests[0].input_payload["messages"][0]["content"]
-    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    payload = requests[0].input_payload
+    if endpoint == "responses":
+        assert "messages" not in payload
+        content = payload["input"][0]["content"]
+        assert [part["type"] for part in content] == ["input_text", "input_image"]
+        assert content[1]["image_url"].startswith("data:image/png;base64,")
+    else:
+        assert "input" not in payload
+        content = payload["messages"][0]["content"]
+        assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
     response = post(client, "invalid-image", capability="vision", image_data_url="http://internal/")
     assert response.status_code == 422
     assert len(requests) == 1
