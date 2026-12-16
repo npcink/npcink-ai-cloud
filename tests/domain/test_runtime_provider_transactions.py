@@ -17,6 +17,7 @@ from app.core.models import (
     ProviderBudgetClaim,
     ProviderBudgetCounter,
     ProviderCallRecord,
+    ProviderConnection,
     RoutingBinding,
     RunRecord,
     ServiceSetting,
@@ -37,7 +38,11 @@ from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
-from tests.conftest import seed_site_auth
+from tests.conftest import (
+    bind_fixture_provider_route,
+    seed_provider_model_allowlist,
+    seed_site_auth,
+)
 from tests.domain.test_provider_budget import _budget_run, _counter_state
 from tests.domain.test_runtime_provider_execution_characterization import (
     SITE_ID,
@@ -526,15 +531,16 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
 @pytest.mark.parametrize("preferred_profile", [True, False], ids=["preferred", "legacy"])
-@pytest.mark.parametrize("quote", [None, {
+@pytest.mark.parametrize("case", ["stale-chat", "stale-host", None, {
     "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture",
     "price_input": 0, "price_output": 0,
-}], ids=["damaged", "explicit-zero"])
-def test_image_prompt_cny_candidate_is_unavailable_without_dispatch(
-    tmp_path: Path, image_stage: str, preferred_profile: bool, quote: dict[str, object] | None,
+}], ids=["stale-chat", "stale-host", "damaged", "explicit-zero"])
+def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
+    tmp_path: Path, image_stage: str, preferred_profile: bool, case: str | dict[str, object] | None,
 ) -> None:
     primary = provider()
-    primary.before_execute = lambda _: pytest.fail("CNY candidate dispatched as USD")
+    primary.endpoint_variant = "responses"
+    primary.before_execute = lambda _: pytest.fail("unsafe candidate dispatched")
     backup = RecordingProviderAdapter(
         provider_id="provider_backup", model_id="model_backup", instance_id="backup-balanced",
         tier="balanced", outcomes=[{"output": {"output_text": "unexpected USD fallback"}}],
@@ -547,6 +553,26 @@ def test_image_prompt_cny_candidate_is_unavailable_without_dispatch(
         request.task_backend = {"enabled": True, "mode": "polling"}
         queued = service.execute(request)
         assert queued.status == "queued"
+        if isinstance(case, str):
+            seed_provider_model_allowlist(
+                harness.database_url, provider_id=primary.provider_id,
+                kind="openai_compatible", model_ids=[primary.model_id],
+            )
+            with get_session(harness.database_url) as session:
+                connection = session.get_one(ProviderConnection, primary.provider_id)
+                connection.config_json = {
+                    **connection.config_json, "model_namespace_prefix": "",
+                    "model_metadata_overrides": {primary.model_id: {
+                        "source": "fixture", "revision": "1",
+                        "endpoint_variant": (
+                            "chat_completions" if case == "stale-chat" else "responses"
+                        ),
+                    }},
+                }
+                session.commit()
+            bind_fixture_provider_route(
+                harness.database_url, primary, connection_id=primary.provider_id,
+            )
         with get_session(harness.database_url) as session:
             preferred = session.get_one(RoutingBinding, FREE_GPT55_TEXT_PROFILE_ID)
             balanced = session.get_one(RoutingBinding, LEGACY_BALANCED_TEXT_PROFILE_ID)
@@ -554,8 +580,14 @@ def test_image_prompt_cny_candidate_is_unavailable_without_dispatch(
             balanced.candidate_instance_ids = [
                 backup.instance_id if preferred_profile else primary.instance_id,
             ]
-            model = session.get_one(CatalogModel, primary.model_id)
-            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: quote}
+            if isinstance(case, str):
+                connection = session.get_one(ProviderConnection, primary.provider_id)
+                if case == "stale-host":
+                    connection.base_url = "https://replacement.test"
+                connection.config_json = {**connection.config_json, "model_metadata_overrides": {}}
+            else:
+                model = session.get_one(CatalogModel, primary.model_id)
+                model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: case}
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
             session.commit()
@@ -584,6 +616,13 @@ def test_image_prompt_cny_candidate_is_unavailable_without_dispatch(
             assert not list(session.scalars(select(UsageMeterEvent).where(
                 UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
             )))
+        if isinstance(case, str):
+            bind_fixture_provider_route(
+                harness.database_url, primary, connection_id=primary.provider_id,
+            )
+            candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate()
+            assert chosen is primary and candidate.endpoint_variant == "responses"
+            assert candidate.text_dispatch_fingerprint
 
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
@@ -601,7 +640,8 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
         request.task_backend = {"enabled": True, "mode": "polling"}
         queued = service.execute(request)
         assert queued.status == "queued"
-        candidate, _, _ = service._resolve_image_prompt_planner_candidate()
+        candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate()
+        assert chosen is adapter
         budget = ProviderBudgetService()
         with get_session(harness.database_url) as session:
             run = session.get_one(RunRecord, queued.run_id)

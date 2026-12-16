@@ -41,6 +41,17 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 )
 
 
+def text_adapter_matches(
+    candidate: RoutingCandidate, adapter: ProviderAdapter | None, expected: object,
+) -> bool:
+    route = getattr(adapter, "connection_route", None)
+    if expected is None:
+        return route is None  # Neither side may silently lose a configured binding.
+    return (
+        isinstance(route, ProviderRoute) and expected == text_dispatch_fingerprint(candidate, route)
+    )
+
+
 def frozen_text_routes_match(
     repository: CatalogRepository,
     *, policy: dict[str, object], candidates: Sequence[RoutingCandidate],
@@ -69,20 +80,19 @@ def frozen_text_routes_match(
         provider_id = candidate.provider_id
         expected = frozen[candidate.instance_id]
         adapter = adapters.get(provider_id)
-        built_route = getattr(adapter, "connection_route", None)
+        if not text_adapter_matches(candidate, adapter, expected):
+            return False
         sources = by_provider.get(provider_id, [])
-        if expected is None and not sources and built_route is None:
+        if expected is None and not sources:
             continue  # deliberately unbound (environment adapter or injection with no saved source)
         route = routes.get(provider_id)
         base_url = sources[0].base_url.strip().rstrip("/") if route is not None else ""
         if (
             not isinstance(expected, str) or not expected or route is None
-            or not isinstance(built_route, ProviderRoute)
             or not connection_can_supply_credential(sources[0])
             or not base_url or str(getattr(adapter, "base_url", "")).rstrip("/") != base_url
             or not allowlist.allows(provider_id=provider_id, model_id=candidate.model_id)
             or expected != text_dispatch_fingerprint(candidate, route)
-            or expected != text_dispatch_fingerprint(candidate, built_route)
         ):
             return False
     return True

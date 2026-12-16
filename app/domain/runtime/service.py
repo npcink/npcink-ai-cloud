@@ -139,7 +139,11 @@ from app.domain.media_governance.contracts import (
 from app.domain.media_governance.service import MediaGovernanceAuditService
 from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
-from app.domain.routing.service import RoutingService, frozen_text_routes_match
+from app.domain.routing.service import (
+    RoutingService,
+    frozen_text_routes_match,
+    text_adapter_matches,
+)
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.artifact_coordination import (
     RuntimeArtifactCoordinationConfig,
@@ -2999,16 +3003,11 @@ class RuntimeService:
             return input_payload
 
         try:
-            candidate, profile_id, timeout_ms = self._resolve_image_prompt_planner_candidate()
-        except RoutingError:
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code="image_generation.prompt_translation_unavailable",
-                error_message="image prompt translation is unavailable",
+            candidate, provider, profile_id, timeout_ms = (
+                self._resolve_image_prompt_planner_candidate()
             )
-            return input_payload
-        provider = self.providers.get(candidate.provider_id)
+        except RoutingError:
+            provider = None
         if provider is None:
             self.run_lifecycle_service.fail_run(
                 repository,
@@ -5556,7 +5555,9 @@ class RuntimeService:
             }
 
         try:
-            candidate, profile_id, timeout_ms = self._resolve_image_prompt_planner_candidate()
+            candidate, provider, profile_id, timeout_ms = (
+                self._resolve_image_prompt_planner_candidate()
+            )
         except RoutingError as error:
             return {
                 "status": "unavailable",
@@ -5565,7 +5566,6 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        provider = self.providers.get(candidate.provider_id)
         if provider is None:
             return {
                 "status": "unavailable",
@@ -5640,7 +5640,7 @@ class RuntimeService:
 
     def _resolve_image_prompt_planner_candidate(
         self,
-    ) -> tuple[RoutingCandidate, str, int]:
+    ) -> tuple[RoutingCandidate, ProviderAdapter | None, str, int]:
         try:
             resolution = self.routing_service.resolve(
                 profile_id=FREE_GPT55_TEXT_PROFILE_ID, execution_kind="text",
@@ -5651,11 +5651,14 @@ class RuntimeService:
                 profile_id=LEGACY_BALANCED_TEXT_PROFILE_ID, execution_kind="text",
             )
         candidate = resolution.selected_candidate
-        if candidate.text_price_cny is not None:
-            # This direct dispatch is legacy-only. Do not select another model around the marker.
+        provider = self.providers.get(candidate.provider_id)
+        # Do not resolve a different profile around native pricing or a stale worker adapter.
+        if candidate.text_price_cny is not None or not text_adapter_matches(
+            candidate, provider, candidate.text_dispatch_fingerprint,
+        ):
             raise RoutingNoCandidatesError(resolution.profile_id)
         timeout_ms = model_timeout_ms(resolution.default_policy, default=12_000)
-        return candidate, resolution.profile_id, timeout_ms
+        return candidate, provider, resolution.profile_id, timeout_ms
 
     @staticmethod
     def _image_prompt_text_request(
