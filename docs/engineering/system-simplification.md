@@ -67,7 +67,10 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 4. 三家图库保留；Toolbox 显式选一家，默认 Pexels，选项在本地记忆。不自动搜索、不并发补全。切换须同步实际调用方，外仓写入和环境启用另行授权。
 5. 仅对保留路径接人民币报价、预算和结算；未知不当免费。暂不建 OCR、Agent、路由平台或新工作流。再作清理与综合验收。
 
-**P0 真实合成验证停在出站前（2026-12-16）：** GitHub `codex/runtime-simplify-20261215` 已核对为 `0be15d9e`，未部署。M4 只读参照 `e460e4bc`：`text.ai` 唯一可用候选 `deepseek/deepseek-flash`，官方直连 `/v1/responses`，连接未指定推理强度；不继承其旧 USD 价或宽松预算。本机专用树及当前进程未确认可用的独立授权凭据，不导出共享密钥。真实请求 0/8、费用 ¥0/¥2，无真实 `run_id`；单工具、多工具、连续追查到终稿均未实发。恢复前须确认本机凭据路径，在隔离库按[官方峰值](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)（每百万 token 未命中输入／命中输入／输出 ¥2／0.04／8）走正式报价及日月预算，并在出站前按最坏费用与物理次数双限，失败也计次，不重试或换路。
+**P0 真实合成验证部分通过（2026-12-16，已停）：** GitHub `codex/runtime-simplify-20261215` 已核为 `0be15d9e`。M4 `e460e4bc` 仅读取 `text.ai` 路由作参照；本机以该 GitHub 提交的独立 Cloud、合成站点和校验夹具、正式报价／预算写口及签名 Smart Ask 合同直连 `deepseek-flash` `/v1/responses`，不指定推理强度，`no_store`／TTL 0。未部署，未改站点、M4 或共享凭据。
+
+- 真实 POST **6/8**，均 HTTP 200；无重试、备用或补发。单工具及双工具同轮倒序回传各两轮，终稿都符合预期；连续追查首轮成功，第二轮 `provider.output_contract_invalid`，未交付、未发终稿轮。临时脚本在失败断言处先退出，未保留末次响应状态细分和用量，不能归因于截断或配对。下次获批前先补仅含状态、类型、配对判据及用量的失败收据，不留正文、推理或密钥。
+- 隔离日／月各 ¥2；出站前检查双期预占、8 KiB 纯 ASCII 包与 1,200 输出上限，按 65,536 输入 token 留量、[官方峰值](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)估每次 ¥0.140672。前五次用量与单笔人民币事件、双期结算合计 ¥0.004082；第六次未知，按整次留量计共 ¥0.144754，不是厂商实扣。临时库已清理。按顺序的隔离 `run_id`（省略 `run_`）：单 `f82da0d6b87c4479bf3dc9f674457396`、`b49c8fec0f9b4dedac60985ce35ccb96`；双 `33f21c6f79314c839a0838257fd27713`、`ec646e1454cd40ef945f36e0fd276363`；追查 `46d0e026707848af96a09f2014352fc0`、`39f1dc3410824e8c8165661c361cd4b8`。
 
 **本段 03–05 已完成（本机）：** 六家普通搜索共用证据过滤，去掉猜词联网，图库共用请求收尾且保留 `fast_first` 后 `complete`。取舍和验收见[禁止重复建设清单](simplification-decisions.md)。六家**均可配置**，没有证据说六家都在实际使用，也不能因没有点名就下线。只读核对：Toolbox `Provider_Web_Search_Service.php:95–120` 点名知乎，`Hot_Topic_Pool.php` 依赖知乎热榜，`Rest_Editor_Content_Support.php:520–538` 用 Reader 预览；`assets/editor-content-support.js:8427–8658` 先取 `fast_first` 再 `complete` 补全，Addon 校验后透传模式。
 
