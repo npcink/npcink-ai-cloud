@@ -20,7 +20,7 @@ def test_usage_summary_cny_evidence_is_additive_and_site_scoped(tmp_path):
         "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
         "legacy_missing_snapshot_count": 1,
     }
-    assert own_window["cost_total"] == 0.000373
+    assert "cost_total" not in own_window
     other = client.get(path, headers=build_auth_headers(
         "GET", path, site_id="site_other", key_id="key_site_other",
     ))
@@ -30,7 +30,7 @@ def test_usage_summary_cny_evidence_is_additive_and_site_scoped(tmp_path):
         "amount": None, "status": "no_samples", "known_count": 0, "unknown_count": 0,
         "legacy_missing_snapshot_count": 0,
     }
-    assert other_window["provider_calls_total"] == 0
+    assert other_window["provider_calls_total"] == 0 and "cost_total" not in other_window
 
 
 def test_commercial_meter_preserves_micro_amount_and_legacy_missing_count(tmp_path):
@@ -77,7 +77,8 @@ def test_provider_resource_and_economics_routes_expose_cny_without_relabeling_us
     economics = response.json()["data"]
     assert economics["families"]["text"]["provider_call_count"] == 6
     assert economics["provider_cost_cny"] == row["provider_cost_cny"]
-    assert economics["provider_call_total_usd"] == 0.000373
+    assert "provider_call_total_usd" not in economics
+    assert "provider_call_cost_usd" not in economics["families"]["text"]
     empty = client.get(economics_path, params={"month": "2001-01"}, headers=headers)
     assert empty.status_code == 200
     assert empty.json()["data"]["provider_cost_cny"]["status"] == "no_samples"

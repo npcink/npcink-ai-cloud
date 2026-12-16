@@ -170,7 +170,7 @@ def test_stats_and_usage_service_use_cny_evidence_without_multiplying_usage(tmp_
         )
     assert (metrics["calls_total"], metrics["success_total"]) == (6, 5)
     assert metrics["tokens_in_total"] == 6000
-    assert metrics["cost_total"] == 0.000373  # legacy USD, not a relabel of new spend
+    assert "cost_total" not in metrics
     assert metrics["provider_cost_cny"] == {
         "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
         "legacy_missing_snapshot_count": 1,
@@ -179,7 +179,7 @@ def test_stats_and_usage_service_use_cny_evidence_without_multiplying_usage(tmp_
         site_id="site_alpha",
     )["windows"]["rolling_24h"]
     assert window["provider_cost_cny"] == metrics["provider_cost_cny"]
-    assert window["provider_calls_total"] == 6 and window["cost_total"] == 0.000373
+    assert window["provider_calls_total"] == 6 and "cost_total" not in window
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
@@ -286,7 +286,7 @@ def test_economics_real_postgres_monthly_and_native_only_window(
     )
     text = month["families"]["text"]
     assert text["provider_call_count"] == 6 and text["tokens_total"] == 6600
-    assert month["provider_call_total_usd"] == 0.000373
+    assert "provider_call_total_usd" not in month and "provider_call_cost_usd" not in text
     assert month["provider_cost_cny"] == text["provider_cost_cny"] == {
         "amount": 0.00378604, "status": "partial", "known_count": 4, "unknown_count": 2,
         "legacy_missing_snapshot_count": 1,
@@ -295,7 +295,7 @@ def test_economics_real_postgres_monthly_and_native_only_window(
         url, month_start=READ_NOW - timedelta(minutes=4),
         month_end=READ_NOW - timedelta(minutes=4) + timedelta(seconds=1),
     )
-    assert native_only["provider_call_total_usd"] == 0
+    assert "provider_call_total_usd" not in native_only
     assert native_only["families"]["text"]["provider_call_count"] == 1
     assert native_only["provider_cost_cny"]["amount"] == 0.00182
     assert native_only["provider_cost_cny"]["status"] == "complete"

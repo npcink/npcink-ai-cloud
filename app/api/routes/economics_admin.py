@@ -53,9 +53,7 @@ FAMILY_ORDER = (
 
 USAGE_BY_FAMILY_NOTE = (
     "provider_cost_cny is the known subtotal of persisted CNY snapshots for the call cohort; "
-    "inspect status and unknown_count for coverage. Legacy provider_call_cost_usd "
-    "sums provider_call_records.cost for the month; search/image/audio may be understated where "
-    "configured cost_per_query is zero. Runs and tokens come from usage meter events; "
+    "inspect status and unknown_count for coverage. Runs and tokens come from usage meter events; "
     "provider call counts are a separate denominator. Historical paused families "
     "are read-only evidence, not an execution entrypoint."
 )
@@ -131,7 +129,6 @@ def _new_family_entry() -> dict[str, Any]:
     return {
         "runs": 0,
         "tokens_total": 0.0,
-        "provider_call_cost_usd": 0.0,
         "provider_call_count": 0,
     }
 
@@ -179,7 +176,6 @@ def _load_usage_by_family(
             RunRecord.ability_family,
             RunRecord.execution_kind,
             func.count(ProviderCallRecord.id),
-            func.sum(ProviderCallRecord.cost),
         ))
         provider_call_rows = session.execute(
             statement.add_columns(*provider_cost_cny_aggregates(ticks))
@@ -204,10 +200,9 @@ def _load_usage_by_family(
             6,
         )
 
-    provider_call_total_usd = 0.0
     family_cost: dict[str, tuple[int, int, int]] = {}
     for (
-        provider_id, ability_family, execution_kind, call_count, call_cost,
+        provider_id, ability_family, execution_kind, call_count,
         cny_ticks, known_count, legacy_missing_count,
     ) in provider_call_rows:
         family_key = _classify_provider_call_family(
@@ -218,12 +213,6 @@ def _load_usage_by_family(
         entry = ensure_family(family_key)
         resolved_count = int(call_count or 0)
         entry["provider_call_count"] = int(entry["provider_call_count"]) + resolved_count
-        resolved_cost = float(call_cost or 0.0)
-        entry["provider_call_cost_usd"] = round(
-            float(entry["provider_call_cost_usd"]) + resolved_cost,
-            6,
-        )
-        provider_call_total_usd = round(provider_call_total_usd + resolved_cost, 6)
         prior_ticks, prior_known, prior_missing = family_cost.get(family_key, (0, 0, 0))
         family_cost[family_key] = (
             prior_ticks + int(cny_ticks or 0), prior_known + int(known_count or 0),
@@ -252,7 +241,6 @@ def _load_usage_by_family(
     return {
         "generated_at": _serialize_datetime(datetime.now(UTC)),
         "families": {key: families[key] for key in ordered_keys},
-        "provider_call_total_usd": provider_call_total_usd,
         "provider_cost_cny": provider_cost_cny(
             total_ticks, known=total_known, samples=total_calls, legacy_missing=total_missing,
         ),

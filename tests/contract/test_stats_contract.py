@@ -503,7 +503,6 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "fallback_rate",
         "tokens_in_total",
         "tokens_out_total",
-        "cost_total",
         "provider_cost_cny",
         "active_sites_total",
         "last_seen_at",

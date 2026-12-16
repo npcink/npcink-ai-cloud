@@ -201,9 +201,8 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         metrics = StatsRepository(session).aggregate_provider_calls_window(
             start_at=now - timedelta(minutes=5), end_at=now + timedelta(minutes=5),
         )
-        assert (metrics["calls_total"], metrics["tokens_in_total"], metrics["cost_total"]) == (
-            2, 2000, 0.000273,
-        )  # Putting CNY in the old SUM(cost) would instead report 0.002093 as USD.
+        assert (metrics["calls_total"], metrics["tokens_in_total"]) == (2, 2000)
+        assert "cost_total" not in metrics
 
 
 def test_legacy_replay_does_not_backfill_absent_cny_snapshot(

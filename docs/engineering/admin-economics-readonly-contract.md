@@ -17,14 +17,15 @@ Both routes return the requested month in `data.month`. If the echo is missing
 or mismatched, the Admin page puts only that source into its existing error
 state. The other source and browser-local bills remain usable.
 
-Usage returns `generated_at`, `families`, `provider_cost_cny`,
-`provider_call_total_usd` and `note`. Each family returns `runs`, `tokens_total`,
-`provider_call_count`, `provider_cost_cny` and `provider_call_cost_usd`.
+Usage returns `generated_at`, `families`, `provider_cost_cny` and `note` (plus
+the request `month`). Each family returns `runs`, `tokens_total`,
+`provider_call_count` and `provider_cost_cny`.
 `provider_cost_cny` is the recorded CNY evidence for the whole call cohort or
 that family, with `amount`, `status`, `known_count`, `unknown_count`, and
 `legacy_missing_snapshot_count`. The UI distinguishes a recorded zero, unknown,
 no calls, and a known subtotal of incomplete evidence. It does not derive
-missing amounts from current rates, FX, or the legacy USD compatibility fields.
+missing amounts from current rates or FX. Old positive USD-only calls count as
+missing snapshots; neither the platform nor family totals expose a USD sum.
 
 Retained meter events supply runs and tokens by their creation time. Provider
 call cohorts use call creation time and join to the retained run's family;

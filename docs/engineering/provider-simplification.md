@@ -716,6 +716,8 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 删除 `snapshot_compat` 和独立家族人民币累加；同一个快照 ID，仅现有重建和刷新写入口用新口径覆盖，未加版本或开关。读旧快照不改库，原存 FX 仍照读；新生成不附当前 FX，站点用量与订阅预算余量的两处无消费附值也移除。未碰在役旧计量 FX 写方、设置、预算或入口硬停。不改 06r 的账期边界或重建授权，不重建环境数据。下一步替换真实调用者再删活跃 USD／FX（见[总表 P1 反查](system-simplification.md#当前计划p0p7)）；旧金额不改标。源码可独立回退，回退会恢复旧的精度损失，不要求改写历史。 仓内 SQLite 基线 8 红；修后 SQLite／私有 PostgreSQL 的站点／订阅／Portal、账本及原生结算等定向回归 146 项全过（无跳过）。
 
+**P2a：删除用量窗口和 Economics 旧美元总额。** `StatsRepository` 和 Economics 各移除裸 `SUM(cost)`，签名用量窗口与 Economics 平台／家族只保留 `provider_cost_cny`；旧正美元只用于缺快照计数，不转成金额。Portal 站点及账户的两个窗口不再返回成本，不增加内部 CNY 字段；已核本仓客户端类型、测试夹具和签名读契约，总控只读核对六外仓未见这些字段消费。滚动窗、空集、调用与 Token 计数、按月营收及旧快照读取不变。隔离 SQLite／私有 PostgreSQL 定向 154 项（含 Economics 集成测试原断言经私有库执行）通过；Stats 全契约的五个缓冲投影红项在未改基线同样可复现，不放宽断言。未改报价、预算、计量写方或环境。
+
 **还会写什么：**
 
 - **普通文本／共享视觉用途：** 无原生标记的文本候选仍走 `claim_for_dispatch` 的旧 USD 日／月预算与适配器估价（含 DeepSeek 兜底）；普通调用可写 `provider_call_records.cost`，商业计量对符合条件的 USD 成本写 `cost` 及固化的 `cost_cny`，读取 `commercial_accounting_fx`。应从共用链切断旧新写入的交叉，不能同时走两条账。共享 `vision.ai` 的路由候选可以携带文本报价标记；报价标记不等于结算资格，`_native_route` 要求 `execution_kind == "text"`，当前 `vision` 未接入原生结算。独立视觉、图片生成／编辑和图像证据不继承文本报价。06m 已在选定候选时拦截带标记的图片提示翻译／规划（分别停止生成、沿用规则回退），仅无标记候选仍可走旧直调；06n 在专用图像上下文证据的接纳与 worker 路径拒绝标记。三者均未接入原生文本结算。

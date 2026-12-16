@@ -26,7 +26,7 @@ describe('browser-only bill allocation', () => {
   it('keeps recorded CNY evidence out of the browser-only bill and margin totals', () => {
     const cost = { amount: 0.00182, status: 'complete', known_count: 1, unknown_count: 0,
       legacy_missing_snapshot_count: 0 };
-    const text = { runs: 1, tokens_total: 6600, provider_call_count: 1, provider_call_cost_usd: 0.000273,
+    const text = { runs: 1, tokens_total: 6600, provider_call_count: 1,
       provider_cost_cny: cost };
     const result = allocateEconomicsBillCosts([bill(25, ['text'])], { families: { text } });
     expect(result.rows[0]).toMatchObject({ providerCostCny: cost, billCostCny: 25 });

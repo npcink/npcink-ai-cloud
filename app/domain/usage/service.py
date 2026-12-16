@@ -1734,7 +1734,6 @@ class UsageService:
             "fallback_rate": self._safe_rate(fallback_total, runs_total),
             "tokens_in_total": _coerce_int(provider_metrics.get("tokens_in_total")),
             "tokens_out_total": _coerce_int(provider_metrics.get("tokens_out_total")),
-            "cost_total": round(_coerce_float(provider_metrics.get("cost_total")), 6),
             "provider_cost_cny": provider_metrics["provider_cost_cny"],
             "active_sites_total": _coerce_int(run_metrics.get("active_sites_total")),
             "latency_ms_p50": self._calculate_percentile(latency_values, 50.0),

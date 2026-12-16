@@ -516,7 +516,6 @@ export interface PortalUsageWindow {
   provider_calls_total: number;
   tokens_in_total: number;
   tokens_out_total: number;
-  cost_total: number;
   success_rate: number;
   avg_latency_ms: number;
 }

@@ -18,7 +18,7 @@ SITE_USAGE = "/portal/v1/sites/{}/usage-summary"
 PUBLIC_WINDOW_FIELDS = {
     "start_at", "end_at", "runs_total", "provider_calls_total", "success_total", "error_total",
     "success_rate", "avg_latency_ms", "fallback_total", "fallback_rate", "tokens_in_total",
-    "tokens_out_total", "cost_total", "active_sites_total", "latency_ms_p50", "latency_ms_p95",
+    "tokens_out_total", "active_sites_total", "latency_ms_p50", "latency_ms_p95",
     "last_seen_at",
 }
 
@@ -47,13 +47,13 @@ def test_portal_usage_summary_keeps_public_windows_and_site_access(tmp_path: Pat
     owner_unselected = _portal_headers_for_access(grant, site_id="")
     owner_selected = _portal_headers_for_access(grant, site_id=own)
     foreign_selected = _portal_headers_for_access(other, site_id=foreign)
-    for path, headers, identity_fields, sites, calls, usd in (
-        (SITE_USAGE.format(own), owner_selected, {"site_id": own}, 1, 6, 0.000373),
-        (ACCOUNT_USAGE, owner_unselected, {"site_ids": [own, sister]}, 2, 6, 0.000373),
-        (ACCOUNT_USAGE, owner_selected, {"site_ids": [own, sister]}, 2, 6, 0.000373),
-        (f"{ACCOUNT_USAGE}?site_id={own}", owner_unselected, {"site_ids": [own]}, 1, 6, 0.000373),
-        (f"{ACCOUNT_USAGE}?site_id={sister}", owner_unselected, {"site_ids": [sister]}, 1, 0, 0),
-        (SITE_USAGE.format(foreign), foreign_selected, {"site_id": foreign}, 1, 0, 0),
+    for path, headers, identity_fields, sites, calls in (
+        (SITE_USAGE.format(own), owner_selected, {"site_id": own}, 1, 6),
+        (ACCOUNT_USAGE, owner_unselected, {"site_ids": [own, sister]}, 2, 6),
+        (ACCOUNT_USAGE, owner_selected, {"site_ids": [own, sister]}, 2, 6),
+        (f"{ACCOUNT_USAGE}?site_id={own}", owner_unselected, {"site_ids": [own]}, 1, 6),
+        (f"{ACCOUNT_USAGE}?site_id={sister}", owner_unselected, {"site_ids": [sister]}, 1, 0),
+        (SITE_USAGE.format(foreign), foreign_selected, {"site_id": foreign}, 1, 0),
     ):
         response = client.get(path, headers=headers)
         assert response.status_code == 200
@@ -64,7 +64,7 @@ def test_portal_usage_summary_keeps_public_windows_and_site_access(tmp_path: Pat
         assert set(data["windows"]) == {"today", "rolling_24h"}
         assert all(set(window) == PUBLIC_WINDOW_FIELDS for window in data["windows"].values())
         rolling = data["windows"]["rolling_24h"]
-        assert (rolling["provider_calls_total"], rolling["cost_total"]) == (calls, usd)
+        assert rolling["provider_calls_total"] == calls
     for path, headers in (
         (SITE_USAGE.format(own), foreign_selected),
         (f"{ACCOUNT_USAGE}?site_id={foreign}", owner_selected),
@@ -85,4 +85,4 @@ def test_portal_usage_summary_keeps_public_windows_and_site_access(tmp_path: Pat
     assert data["site_ids"] == [] and data["totals"]["sites_total"] == 0
     for window in data["windows"].values():
         assert set(window) == PUBLIC_WINDOW_FIELDS
-        assert window["runs_total"] == window["provider_calls_total"] == window["cost_total"] == 0
+        assert window["runs_total"] == window["provider_calls_total"] == 0

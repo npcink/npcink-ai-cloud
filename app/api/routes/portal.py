@@ -365,7 +365,7 @@ def _portal_site_response_data(value: object) -> dict[str, object]:
 
 
 def _portal_usage_summary_data(summary: dict[str, Any]) -> dict[str, object]:
-    # Keep Portal's existing window fields; provider accounting is not customer usage.
+    # Provider accounting stays internal; public windows describe usage, not provider cost.
     return {
         **summary,
         "windows": {
