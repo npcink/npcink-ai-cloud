@@ -166,7 +166,6 @@ def apply_provider_connection_runtime_settings(
 def _reset_managed_runtime_selections(settings: Settings) -> None:
     """Reset DB-owned selections so disabling a connection takes effect immediately."""
 
-    settings.web_search_provider = "disabled"
     settings.image_source_provider = "disabled"
     settings.site_knowledge_embedding_provider = "deterministic"
     settings.site_knowledge_embedding_model = "BAAI/bge-m3"

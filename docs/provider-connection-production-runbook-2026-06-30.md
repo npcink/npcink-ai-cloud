@@ -109,113 +109,33 @@ Minimum field mapping:
 
 | Capability | Connection ID | Provider ID | Kind | Base URL | Runtime Profile |
 | --- | --- | --- | --- | --- | --- |
-| Generic web search | `search_tavily` | `tavily` | `web_search_provider` | `https://api.tavily.com` | `web-search.managed` |
-| Chinese/general web search | `search_bocha` | `bocha` | `web_search_provider` | `https://api.bochaai.com/v1` | `web-search.managed` |
-| Doubao Search Custom | `search_doubao_search` | `doubao_search` | `web_search_provider` | `https://open.feedcoopapi.com` | `web-search.managed` |
-| Actor-backed web search | `search_apify` | `apify` | `web_search_provider` | `https://api.apify.com/v2` | `web-search.managed` |
-| Zhihu search | `search_zhihu` | `zhihu` | `web_search_provider` | `https://developer.zhihu.com` | `web-search.managed` |
-| Unified AI web search | `search_anysearch` | `anysearch` | `web_search_provider` | `https://api.anysearch.com` | `web-search.managed` |
-| URL reader enhancement | `search_jina_reader` | `jina_reader` | `web_search_provider` | `https://r.jina.ai` | `web-search.reader` |
+| General search / explicit single page | `search_deepseek` | `deepseek_search` | `web_search_provider` | `https://api.deepseek.com` | `web-search.managed` |
+| Zhihu content / manual hot list | `search_zhihu` | `zhihu` | `web_search_provider` | `https://developer.zhihu.com` | `web-search.managed` |
 | Image source | `image_unsplash` | `unsplash` | `image_source_provider` | `https://api.unsplash.com` | `image-source.managed` |
 | Model provider with embeddings | `siliconflow_env` | `siliconflow` | `siliconflow` | `https://api.siliconflow.cn/v1` | `text.ai`, `embed.default` |
 | Model provider with embeddings | `openai_env` | `openai` | `openai_compatible` | upstream `/v1` URL | `text.ai`, `embed.default` |
 | Self-hosted embedding model provider | `tei_env` | `tei` | `tei` | TEI base URL | `embed.default` |
 | Vector store | `vector_zilliz` | `zilliz` | `vector_store_provider` | Zilliz URI | `site-knowledge.vector-store` |
 
-Use at least one configured provider for each required capability. For search,
-the supported primary providers are `search_tavily`, `search_bocha`,
-`search_doubao_search`, `search_apify`, `search_zhihu`, and
-`search_anysearch`; they all project to `web_search`, while provider-specific
-requests can still select the matching provider. `search_jina_reader` is
-optional URL reader enhancement and should not be counted as the primary search
-provider.
+Use at least one configured provider for each required capability. Search IDs above are examples, not required row names. Use `/admin/external-services`
+for credentials and status. Search uses DB connections only; the raw settings
+projection `web_search_count` remains zero. The retirement smoke checks settings
+and required non-search IDs by default; the provider matrix checks search capability.
+A connection test exercises general or Zhihu content search only, not a page or hot list.
 
 ## Config JSON Templates
 
 Use these JSON objects in the provider connection config field as needed.
 Omit empty optional keys rather than storing placeholders.
 
-Tavily:
+Search pricing (controlled connection config, not an Admin price editor):
 
-```json
-{
-  "provider_mode": "auto",
-  "timeout_seconds": 15,
-  "cost_per_query": 0
-}
-```
-
-Bocha:
-
-```json
-{
-  "provider_mode": "auto",
-  "timeout_seconds": 15,
-  "cost_per_query": 0
-}
-```
-
-Doubao Search Custom:
-
-```json
-{
-  "provider_mode": "auto",
-  "search_path": "/search_api/web_search",
-  "timeout_seconds": 15,
-  "cost_per_query": 0.02
-}
-```
-
-Apify:
-
-```json
-{
-  "provider_mode": "auto",
-  "actor_id": "apify/google-search-scraper",
-  "timeout_seconds": 30,
-  "cost_per_query": 0
-}
-```
-
-Jina Reader:
-
-```json
-{
-  "timeout_seconds": 15,
-  "max_pages": 1,
-  "cost_per_page": 0
-}
-```
-
-Zhihu:
-
-```json
-{
-  "provider_mode": "auto",
-  "search_path": "/api/v1/content/zhihu_search",
-  "global_search_path": "/api/v1/content/global_search",
-  "hot_list_path": "/api/v1/content/hot_list",
-  "direct_answer_path": "/v1/chat/completions",
-  "timeout_seconds": 15,
-  "cost_per_query": 0,
-  "hot_list_cache_ttl_seconds": 3600
-}
-```
-
-AnySearch:
-
-```json
-{
-  "provider_mode": "auto",
-  "timeout_seconds": 20,
-  "cost_per_query": 0
-}
-```
-
-AnySearch is last in the automatic provider order by default. Use explicit
-provider selection for a bounded canary before relying on automatic fallback.
-The current adapter fails closed when recency or domain filters are requested.
-Set `cost_per_query` only after the actual supplier billing basis is confirmed.
+- DeepSeek: `query_price_cny` for search and `page_price_cny` for explicit Fetch.
+- Zhihu: `query_prices_cny` keyed by `zhihu_search` and `zhihu_hot_list` only.
+- Each quote contains exactly `provider_id`, `base_url` matching the table,
+  `unit` (`CNY/query` or `CNY/page`) and a confirmed nonnegative numeric `amount`.
+  Missing prices block the corresponding operation. Never supply an assumed zero,
+  legacy USD price or fallback provider. Retired connections can only be disabled or cleared.
 
 Image source:
 

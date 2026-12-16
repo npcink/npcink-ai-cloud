@@ -94,11 +94,9 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
     assert connections[0]["provider_id"] == "deepseek_search"
     assert connections[0]["enabled"] is True
     settings = client.app.state.services.settings.model_copy(deep=True)
-    apply_provider_connection_runtime_settings(settings)
-    assert settings.web_search_provider == "disabled"
-    assert not settings.web_search_tavily_api_key
+    assert apply_provider_connection_runtime_settings(settings).web_search_count == 0
+    assert not hasattr(settings, "web_search_provider")
     assert connections[0]["configured"] is True
-    assert not settings.web_search_bocha_api_key
 
 
 def test_absent_null_and_explicit_empty_credential_keep_distinct_meanings(tmp_path: Path) -> None:

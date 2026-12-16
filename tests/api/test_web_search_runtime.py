@@ -59,11 +59,6 @@ def _build_client(
         "redis_url": "redis://localhost:6379/0",
         "admin_session_secret": TEST_ADMIN_SESSION_SECRET,
         "portal_jwt_secret": TEST_PORTAL_JWT_SECRET,
-        "web_search_provider": "tavily",
-        "web_search_tavily_api_key": "placeholder-tavily-key",
-        "web_search_bocha_api_key": "",
-        "web_search_apify_api_token": "",
-        "web_search_tavily_cost_per_query": 0.002,
     }
     settings_kwargs.update(settings_overrides or {})
     settings = Settings(_env_file=None, **settings_kwargs)

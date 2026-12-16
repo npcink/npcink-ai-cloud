@@ -71,7 +71,6 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, AlphaProviderAdapter
         anthropic_api_key="",
         tei_provider_enabled=False,
         siliconflow_provider_enabled=False,
-        web_search_provider="disabled",
         image_source_provider="disabled",
         site_knowledge_embedding_provider="deterministic",
     )

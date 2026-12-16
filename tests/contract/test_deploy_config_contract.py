@@ -1642,12 +1642,10 @@ def test_prod_env_files_use_canonical_admin_names_and_do_not_expose_ai_provider_
     assert "NPCINK_CLOUD_RUNTIME_WORKER_POLL_SECONDS" in playbook_text
     assert "db_managed_provider_connections" in provider_runbook_text
     assert "deploy/remote-provider-matrix-smoke.sh" in provider_runbook_text
-    assert "`search_tavily`" in provider_runbook_text
-    assert "`search_bocha`" in provider_runbook_text
-    assert "`search_apify`" in provider_runbook_text
-    assert "`search_zhihu`" in provider_runbook_text
-    assert "`search_jina_reader`" in provider_runbook_text
-    assert "optional URL reader enhancement" in provider_runbook_text
+    for provider in ("deepseek_search", "zhihu", "query_price_cny", "page_price_cny", "query_prices_cny"):
+        assert f"`{provider}`" in provider_runbook_text
+    for retired in ("tavily", "bocha", "apify", "doubao_search", "anysearch", "jina_reader"):
+        assert f"`search_{retired}`" not in provider_runbook_text
     assert "`image_unsplash`" in provider_runbook_text
     assert "`siliconflow_env`" in provider_runbook_text
     assert "`tei_env`" in provider_runbook_text

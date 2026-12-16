@@ -85,7 +85,6 @@ def _settings(database_url: str) -> Settings:
         portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
         openai_api_key="",
         anthropic_api_key="",
-        web_search_provider="disabled",
         site_knowledge_embedding_provider="deterministic",
         debug_local_origin_allowlist="http://127.0.0.1:8010,http://localhost:8010,http://testserver",
     )

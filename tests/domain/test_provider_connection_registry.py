@@ -1204,7 +1204,6 @@ def test_runtime_settings_project_capability_provider_connections(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
     settings.image_source_provider = "disabled"
     settings.site_knowledge_embedding_provider = "deterministic"
     settings.site_knowledge_rerank_provider = "disabled"
@@ -1336,9 +1335,7 @@ def test_runtime_settings_project_capability_provider_connections(
     projection = apply_provider_connection_runtime_settings(settings)
 
     assert projection.applied_count == 2
-    assert settings.web_search_provider == "disabled"
-    assert not settings.web_search_zhihu_access_secret
-    assert not settings.web_search_tavily_api_key
+    assert not hasattr(settings, "web_search_provider")
     assert settings.image_source_provider == "auto"
     assert settings.image_source_unsplash_access_key == "unsplash-secret"
     assert projection.embedding_count == 0
@@ -1551,7 +1548,7 @@ def test_runtime_search_slots_do_not_share_credentials_or_disable_each_other(tmp
     assert all("priority" not in row for row in rows.values())
     assert "synthetic-search-only" not in str(rows)
     assert apply_provider_connection_runtime_settings(settings).web_search_count == 0
-    assert not settings.web_search_zhihu_access_secret
+    assert not any(key.startswith("web_search_") for key in settings.model_dump())
     dispose_engine(database_url)
 
 
@@ -1659,8 +1656,7 @@ def test_retired_reader_cannot_become_an_execution_source(
     projection = apply_provider_connection_runtime_settings(settings)
 
     assert projection.web_search_count == 0
-    assert settings.web_search_provider == "disabled"
-    assert not settings.web_search_bocha_api_key
+    assert not hasattr(settings, "web_search_provider")
     assert connections["search_jina_reader"]["runtime_effective"] is False
 
     dispose_engine(database_url)
@@ -1803,7 +1799,6 @@ def test_runtime_projection_skips_unreadable_provider_connection_secret(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
     service = ProviderConnectionAdminService(database_url, settings)
 
     service.save_connection(
@@ -1830,8 +1825,7 @@ def test_runtime_projection_skips_unreadable_provider_connection_secret(
 
     assert projection.applied_count == 0
     assert projection.web_search_count == 0
-    assert settings.web_search_provider == "disabled"
-    assert not settings.web_search_zhihu_access_secret
+    assert not hasattr(settings, "web_search_provider")
 
     connections = {
         item["connection_id"]: item for item in service.list_connections()["connections"]

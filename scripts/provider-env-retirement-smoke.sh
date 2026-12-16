@@ -29,20 +29,18 @@ required_ids = [
     item.strip()
     for item in os.getenv(
         "NPCINK_CLOUD_PROVIDER_SMOKE_REQUIRED_IDS",
-        "search_tavily,search_apify,search_zhihu,image_unsplash,image_pixabay,image_pexels,tei_env,vector_zilliz",
+        "image_unsplash,image_pixabay,image_pexels,tei_env,vector_zilliz",
     ).split(",")
     if item.strip()
 ]
 
 settings = Settings()
 raw_provider_settings = {
-    "web_search_provider": settings.web_search_provider,
     "image_source_provider": settings.image_source_provider,
     "site_knowledge_embedding_provider": settings.site_knowledge_embedding_provider,
     "site_knowledge_vector_backend": settings.site_knowledge_vector_backend,
 }
 expected_raw_defaults = {
-    "web_search_provider": "disabled",
     "image_source_provider": "disabled",
     "site_knowledge_embedding_provider": "deterministic",
     "site_knowledge_vector_backend": "postgres_json",
