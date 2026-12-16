@@ -153,12 +153,14 @@ class ProviderExecutionResult:
     reasoning_tokens: int = 0
     cost_estimate_mode: str = ""
     cache_affinity_applied: bool | None = None
+    reported_usage: NormalizedProviderUsage | None = field(default=None, repr=False)
 
     @classmethod
     def from_usage(
         cls, *, output: dict[str, Any], latency_ms: int, usage: NormalizedProviderUsage,
         estimate: TokenCostEstimate, finish_reason: str = "stop",
         media_candidates: tuple[ProviderMediaCandidate, ...] = (),
+        reported_usage: NormalizedProviderUsage | None = None,
     ) -> ProviderExecutionResult:
         return cls(
             output=output, latency_ms=latency_ms, finish_reason=finish_reason,
@@ -168,6 +170,7 @@ class ProviderExecutionResult:
             cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
             reasoning_tokens=usage.reasoning_tokens,
             cost=estimate.total_cost, cost_estimate_mode=estimate.mode,
+            reported_usage=reported_usage,
         )
 
     def budget_cost_usd(self) -> float | None:
@@ -227,6 +230,7 @@ class ProviderExecutionError(Exception):
         tokens_out: int = 0,
         cost: float = 0.0,
         usage_context: dict[str, object] | None = None,
+        reported_usage: NormalizedProviderUsage | None = None,
     ) -> None:
         super().__init__(message)
         self.error_code = error_code
@@ -238,6 +242,7 @@ class ProviderExecutionError(Exception):
         self.tokens_out = max(0, int(tokens_out))
         self.cost = max(0.0, float(cost))
         self.usage_context = dict(usage_context) if isinstance(usage_context, dict) else None
+        self.reported_usage = reported_usage
 
 
 class ProviderAdapter(Protocol):

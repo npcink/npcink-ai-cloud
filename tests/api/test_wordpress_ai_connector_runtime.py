@@ -27,6 +27,7 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
+from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.api.main import create_app
 from app.core.config import Settings
@@ -4828,14 +4829,24 @@ def test_connector_backup_uses_its_own_budget_claim(
     seed_verified_text_model_evidence(database_url)
 
     execute = provider.execute
+    upstream_calls = []
+
+    def reject(sent: httpx.Request) -> httpx.Response:
+        upstream_calls.append(sent.url.path)
+        assert sent.url.host == "fixture.invalid"
+        return httpx.Response(503, json={
+            "error": {"message": "synthetic rejection"},
+            "usage": {"input_tokens": 1000, "output_tokens": 100,
+                      "prompt_tokens": 1000, "completion_tokens": 100, "cost": 9876},
+        })
+
+    adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture",
+                                    transport=httpx.MockTransport(reject))
 
     def execute_fixture(request: ProviderExecutionRequest) -> ProviderExecutionResult:
         if request.instance_id == primary:
             provider.requests.append(request)
-            raise ProviderExecutionError(
-                "provider.upstream_unavailable", "synthetic rejection", retryable=True,
-                usage_context={"upstream_http_status": 503},
-            )
+            return adapter.execute(request)
         return execute(request)
 
     monkeypatch.setattr(provider, "execute", execute_fixture)
@@ -4854,6 +4865,7 @@ def test_connector_backup_uses_its_own_budget_claim(
                                 providers={"openai": provider})
         assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
 
+    assert len(upstream_calls) == 1
     allowed = day_limit == 1
     expected = [primary, backup] if allowed else [primary]
     assert [(r.instance_id, r.retry_count) for r in provider.requests] == [
@@ -4867,11 +4879,25 @@ def test_connector_backup_uses_its_own_budget_claim(
             ProviderCallRecord.run_id == run.run_id,
         )))
         assert {call.instance_id for call in calls} == set(expected) and len(calls) == len(expected)
+        failed = next(call for call in calls if call.instance_id == primary)
+        assert (failed.error_code, failed.tokens_in, failed.tokens_out, failed.cost) == (
+            "provider.upstream_unavailable", 0, 0, 0,
+        )
+        assert not list(session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.provider_call_id == failed.id,
+            UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+        )))
         claims = list(session.scalars(select(ProviderBudgetClaim).where(
             ProviderBudgetClaim.run_id == run.run_id,
         )))
         assert len(claims) == 2 * len(expected)
         assert {row.period_kind for row in claims} == {"day", "month"}
+        primary_claims = [row for row in claims if row.dispatch_key.startswith(
+            f"{run.run_id}:openai:gpt-wp-ai-connector-test:0:"
+        )]
+        assert len(primary_claims) == 2
+        assert all(row.unit == "USD" and row.status == "reconciled"
+                   and row.reserved_cost == row.actual_cost == 0.01 for row in primary_claims)
         assert any(row.dispatch_key == f"{run.run_id}:openai:gpt-wp-ai-connector-test:0:day"
                    for row in claims)
 

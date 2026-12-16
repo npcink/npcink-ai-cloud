@@ -4,7 +4,7 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any
 
@@ -110,29 +110,35 @@ def normalize_openai_usage(
     input_field: str,
     output_field: str,
 ) -> NormalizedProviderUsage:
-    payload = usage if isinstance(usage, dict) else {}
-    details_field = (
-        "input_tokens_details" if input_field == "input_tokens" else "prompt_tokens_details"
-    )
-    details = payload.get(details_field)
-    details = details if isinstance(details, dict) else {}
+    normalized, _ = read_openai_usage(usage, input_field=input_field, output_field=output_field,
+                                     verify_reported=False)
+    return normalized
 
-    cache_read_tokens = _first_nonnegative_int(
-        details.get("cached_tokens"),
-        payload.get("prompt_cache_hit_tokens"),
-        payload.get("cache_hit_tokens"),
-        payload.get("input_cache_hit_tokens"),
+
+def read_openai_usage(
+    usage: object,
+    *,
+    input_field: str,
+    output_field: str,
+    verify_reported: bool,
+) -> tuple[NormalizedProviderUsage, NormalizedProviderUsage | None]:
+    """Keep the legacy projection, but never treat its repaired counts as reported evidence."""
+    payload = usage if isinstance(usage, dict) else {}
+    details = _usage_object(payload.get(f"{input_field}_details"))
+    cache_reads = (
+        *_present_usage_values(details, "cached_tokens"),
+        *_present_usage_values(payload, "prompt_cache_hit_tokens", "cache_hit_tokens",
+                               "input_cache_hit_tokens"),
     )
-    cache_write_tokens = _first_nonnegative_int(
-        details.get("cache_write_tokens"),
-        payload.get("cache_write_tokens"),
-        payload.get("cache_creation_input_tokens"),
+    cache_writes = (
+        *_present_usage_values(details, "cache_write_tokens"),
+        *_present_usage_values(payload, "cache_write_tokens", "cache_creation_input_tokens"),
     )
-    cache_miss_tokens = _first_nonnegative_int(
-        payload.get("prompt_cache_miss_tokens"),
-        payload.get("cache_miss_tokens"),
-        payload.get("input_cache_miss_tokens"),
-    )
+    cache_misses = _present_usage_values(payload, "prompt_cache_miss_tokens", "cache_miss_tokens",
+                                         "input_cache_miss_tokens")
+    cache_read_tokens = _first_nonnegative_int(*cache_reads)
+    cache_write_tokens = _first_nonnegative_int(*cache_writes)
+    cache_miss_tokens = _first_nonnegative_int(*cache_misses)
     total_input_tokens = _nonnegative_int(payload.get(input_field))
     output_tokens = _nonnegative_int(payload.get(output_field))
 
@@ -154,19 +160,63 @@ def normalize_openai_usage(
     elif categorized_input_tokens > total_input_tokens:
         total_input_tokens = categorized_input_tokens
 
-    output_details = payload.get("output_tokens_details")
-    if not isinstance(output_details, dict):
-        output_details = payload.get("completion_tokens_details")
-    output_details = output_details if isinstance(output_details, dict) else {}
-
-    return NormalizedProviderUsage(
+    responses_output = payload.get("output_tokens_details")
+    chat_output = payload.get("completion_tokens_details")
+    output_details = responses_output if isinstance(responses_output, dict) else chat_output
+    normalized = NormalizedProviderUsage(
         total_input_tokens=total_input_tokens,
         output_tokens=output_tokens,
         uncached_input_tokens=uncached_input_tokens,
         cache_read_tokens=cache_read_tokens,
         cache_write_tokens=cache_write_tokens,
-        reasoning_tokens=_nonnegative_int(output_details.get("reasoning_tokens")),
+        reasoning_tokens=_nonnegative_int(_usage_object(output_details).get("reasoning_tokens")),
     )
+    if not verify_reported:
+        return normalized, None
+
+    # The pair is required, and all-zero is the existing unknown/placeholder case.
+    if (input_field not in payload or output_field not in payload
+            or not 0 < normalized.total_tokens <= 2_147_483_647):
+        return normalized, None
+    alternative_input = "prompt_tokens" if input_field == "input_tokens" else "input_tokens"
+    alternative_details = payload.get(f"{alternative_input}_details")
+    if any(value is not None and not isinstance(value, dict) for value in (
+        payload.get(f"{input_field}_details"), alternative_details, responses_output, chat_output,
+    )):
+        return normalized, None
+    alternative_output = "completion_tokens" if output_field == "output_tokens" else "output_tokens"
+    reasoning_counts = (
+        *_present_usage_values(_usage_object(responses_output), "reasoning_tokens"),
+        *_present_usage_values(_usage_object(chat_output), "reasoning_tokens"),
+    )
+    reasoning_tokens = _nonnegative_int(reasoning_counts[0]) if reasoning_counts else 0
+    alternate = _usage_object(alternative_details)
+    checks = (
+        (total_input_tokens, _present_usage_values(payload, input_field, alternative_input)),
+        (output_tokens, _present_usage_values(payload, output_field, alternative_output)),
+        (normalized.total_tokens, _present_usage_values(payload, "total_tokens")),
+        (cache_read_tokens, (*cache_reads, *_present_usage_values(alternate, "cached_tokens"))),
+        (cache_write_tokens, (*cache_writes,
+                              *_present_usage_values(alternate, "cache_write_tokens"))),
+        (uncached_input_tokens, cache_misses),
+        (reasoning_tokens, reasoning_counts),
+    )
+    if reasoning_tokens > output_tokens or any(
+        type(value) is not int or value != expected
+        for expected, values in checks for value in values
+    ):
+        return normalized, None
+    if reasoning_tokens != normalized.reasoning_tokens:
+        return normalized, replace(normalized, reasoning_tokens=reasoning_tokens)
+    return normalized, normalized
+
+
+def _usage_object(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _present_usage_values(payload: dict[str, Any], *fields: str) -> tuple[object, ...]:
+    return tuple(payload[field] for field in fields if field in payload)
 
 
 def normalize_anthropic_usage(usage: object) -> NormalizedProviderUsage:

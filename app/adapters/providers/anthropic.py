@@ -161,11 +161,11 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
                 f"provider call exceeded timeout budget for {request.instance_id}",
             ) from error
         except httpx.HTTPStatusError as error:
-            error_message = self._extract_http_error_message(error.response)
+            error_body, error_message, error_type = self._read_http_error(error.response)
             error_code = normalize_provider_error_code(
-                self._map_anthropic_error(error.response),
+                self._map_anthropic_error(error.response.status_code, error_body),
                 message=error_message,
-                error_type=self._extract_http_error_type(error.response),
+                error_type=error_type,
                 status_code=error.response.status_code,
             )
             raise ProviderExecutionError(
@@ -326,12 +326,7 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
             return "claude-opus"
         return super()._infer_catalog_family(model_id)
 
-    def _map_anthropic_error(self, response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-        except ValueError:
-            return self._map_http_status_error(response.status_code)
-
+    def _map_anthropic_error(self, status_code: int, payload: dict[str, Any]) -> str:
         error = payload.get("error")
         error_type = error.get("type") if isinstance(error, dict) else None
         if error_type == "authentication_error":
@@ -347,7 +342,7 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
         if error_type == "invalid_request_error":
             return "provider.invalid_request"
 
-        return self._map_http_status_error(response.status_code)
+        return self._map_http_status_error(status_code)
 
     def _map_http_status_error(self, status_code: int) -> str:
         if status_code == 524:

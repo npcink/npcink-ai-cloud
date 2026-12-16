@@ -32,6 +32,7 @@ from app.adapters.providers.compatibility import (
     estimate_token_cost,
     normalize_openai_usage,
     normalize_provider_error_code,
+    read_openai_usage,
 )
 from app.adapters.providers.image_capabilities import (
     IMAGE_ENDPOINTS,
@@ -517,7 +518,7 @@ class OpenAIProviderAdapter:
                 self.provider_id, "timeout", "provider catalog refresh timed out"
             ) from error
         except httpx.HTTPStatusError as error:
-            message = self._extract_http_error_message(error.response)
+            _, message, _ = self._read_http_error(error.response)
             raise ProviderCatalogRefreshError(
                 self.provider_id,
                 f"http_{error.response.status_code}",
@@ -643,13 +644,19 @@ class OpenAIProviderAdapter:
                 f"provider call exceeded timeout budget for {request.instance_id}",
             ) from error
         except httpx.HTTPStatusError as error:
-            upstream_error_message = self._extract_http_error_message(error.response)
-            error_code = normalize_provider_error_code(
-                self._map_http_status_error(error.response.status_code),
-                message=upstream_error_message,
-                error_type=self._extract_http_error_type(error.response),
-                status_code=error.response.status_code,
+            error_body, upstream_error_message, upstream_error_type = self._read_http_error(
+                error.response,
             )
+            status_code = error.response.status_code
+            error_code = normalize_provider_error_code(
+                self._map_http_status_error(status_code),
+                message=upstream_error_message,
+                error_type=upstream_error_type,
+                status_code=status_code,
+            )
+            reported_usage = None
+            if request.execution_kind == "text" and request.endpoint_variant in TEXT_ENDPOINTS:
+                _, _, reported_usage = self._read_text_usage(request, error_body)
             error_message = (
                 IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE
                 if request.endpoint_variant in {"image_generations", "image_edits"}
@@ -662,8 +669,9 @@ class OpenAIProviderAdapter:
             raise ProviderExecutionError(
                 error_code,
                 error_message,
-                retryable=error.response.status_code >= 500 or error.response.status_code == 429,
-                usage_context={"upstream_http_status": error.response.status_code},
+                retryable=status_code >= 500 or status_code == 429,
+                usage_context={"upstream_http_status": status_code},
+                reported_usage=reported_usage,
             ) from error
         except httpx.RequestError as error:
             raise ProviderExecutionError(
@@ -700,6 +708,7 @@ class OpenAIProviderAdapter:
                     **result.usage_context(),
                     "response_status": result.output.get("response_status", "unknown"),
                 },
+                reported_usage=result.reported_usage,
             )
         if request.endpoint_variant == "chat_completions":
             self._validate_chat_completion_finish_reason(result)
@@ -1002,19 +1011,11 @@ class OpenAIProviderAdapter:
                 media_candidates=media_candidates,
             )
 
+        usage, normalized_usage, reported_usage = self._read_text_usage(request, response_json)
+        cost_estimate = self._estimate_cost_details(request, normalized_usage)
         if request.endpoint_variant == "ollama_chat":
             message = response_json.get("message")
             output_text = self._extract_message_content(message)
-            usage = {
-                "prompt_tokens": response_json.get("prompt_eval_count", 0),
-                "completion_tokens": response_json.get("eval_count", 0),
-            }
-            normalized_usage = normalize_openai_usage(
-                usage,
-                input_field="prompt_tokens",
-                output_field="completion_tokens",
-            )
-            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             return ProviderExecutionResult(
                 output={
                     "output_text": output_text,
@@ -1022,7 +1023,7 @@ class OpenAIProviderAdapter:
                     "model_id": response_json.get("model", request.model_id),
                     "requested_model_id": request.model_id,
                     "reported_model_id": self._optional_string(response_json.get("model")),
-                    "usage": usage,
+                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, **usage},
                 },
                 latency_ms=latency_ms,
                 tokens_in=normalized_usage.total_input_tokens,
@@ -1034,10 +1035,10 @@ class OpenAIProviderAdapter:
                 ),
                 reasoning_tokens=normalized_usage.reasoning_tokens,
                 cost_estimate_mode=cost_estimate.mode,
+                reported_usage=reported_usage,
             )
 
         if request.endpoint_variant == "responses":
-            usage = response_json.get("usage", {})
             output_text = self._extract_responses_output_text(response_json)
             response_output = response_json.get("output")
             response_status = self._extract_responses_status(response_json)
@@ -1052,7 +1053,7 @@ class OpenAIProviderAdapter:
                 "requested_model_id": request.model_id,
                 "reported_model_id": reported_model_id,
                 "response_status": response_status,
-                "usage": usage if isinstance(usage, dict) else {},
+                "usage": usage,
             }
             if isinstance(response_output, list):
                 output["output"] = self._sanitize_responses_output(response_output)
@@ -1066,22 +1067,16 @@ class OpenAIProviderAdapter:
                             "tool_calls": tool_calls,
                         }
                     ]
-            normalized_usage = normalize_openai_usage(
-                usage,
-                input_field="input_tokens",
-                output_field="output_tokens",
-            )
-            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             return ProviderExecutionResult.from_usage(
                 output=output, latency_ms=latency_ms,
                 usage=normalized_usage, estimate=cost_estimate,
                 finish_reason=self._extract_responses_finish_reason(response_json),
+                reported_usage=reported_usage,
             )
 
         choices = response_json.get("choices")
         first_choice = choices[0] if isinstance(choices, list) and choices else {}
         message = first_choice.get("message") if isinstance(first_choice, dict) else {}
-        usage = response_json.get("usage", {})
         output_text = self._extract_message_content(message)
         output = {
             "output_text": output_text,
@@ -1089,19 +1084,38 @@ class OpenAIProviderAdapter:
             "model_id": response_json.get("model", request.model_id),
             "requested_model_id": request.model_id,
             "reported_model_id": self._optional_string(response_json.get("model")),
-            "usage": usage if isinstance(usage, dict) else {},
+            "usage": usage,
         }
-        normalized_usage = normalize_openai_usage(
-            usage,
-            input_field="prompt_tokens",
-            output_field="completion_tokens",
-        )
-        cost_estimate = self._estimate_cost_details(request, normalized_usage)
         return ProviderExecutionResult.from_usage(
             output=output, latency_ms=latency_ms,
             usage=normalized_usage, estimate=cost_estimate,
             finish_reason=self._extract_chat_completion_finish_reason(first_choice),
+            reported_usage=reported_usage,
         )
+
+    @staticmethod
+    def _read_text_usage(
+        request: ProviderExecutionRequest, response_json: dict[str, Any],
+    ) -> tuple[dict[str, Any], NormalizedProviderUsage, NormalizedProviderUsage | None]:
+        endpoint = request.endpoint_variant
+        if endpoint == "ollama_chat":
+            usage = {
+                key: response_json[source] for key, source in (
+                    ("prompt_tokens", "prompt_eval_count"), ("completion_tokens", "eval_count"),
+                ) if source in response_json
+            }
+        else:
+            reported = response_json.get("usage")
+            usage = reported if isinstance(reported, dict) else {}
+        input_field, output_field = (
+            ("input_tokens", "output_tokens") if endpoint == "responses"
+            else ("prompt_tokens", "completion_tokens")
+        )
+        normalized, evidence = read_openai_usage(
+            usage, input_field=input_field, output_field=output_field,
+            verify_reported=request.execution_kind == "text" and endpoint in TEXT_ENDPOINTS,
+        )
+        return usage, normalized, evidence
 
     def _build_image_media_candidates(
         self,
@@ -2361,6 +2375,7 @@ class OpenAIProviderAdapter:
                 **result.usage_context(),
                 "finish_reason": reason_label,
             },
+            reported_usage=result.reported_usage,
         )
 
     def _extract_responses_output_text(self, payload: dict[str, Any]) -> str:
@@ -2495,38 +2510,24 @@ class OpenAIProviderAdapter:
             return "provider.upstream_error"
         return "provider.invalid_request"
 
-    def _extract_http_error_message(self, response: httpx.Response) -> str:
+    def _read_http_error(self, response: httpx.Response) -> tuple[dict[str, Any], str, str]:
+        status_message = f"http {response.status_code}"
         try:
-            payload = response.json()
+            decoded = response.json()
         except ValueError:
-            return self._bounded_response_text(response) or f"http {response.status_code}"
+            # Preserve bounded plain-text errors, not an entire decoded JSON response.
+            return {}, self._bounded_error_message(response.text) or status_message, ""
 
+        payload = decoded if isinstance(decoded, dict) else {}
         error = payload.get("error")
-        if isinstance(error, dict) and isinstance(error.get("message"), str):
-            return self._bounded_error_message(error["message"])
-
-        if isinstance(payload.get("message"), str):
-            return self._bounded_error_message(payload["message"])
-
-        return self._bounded_response_text(response) or f"http {response.status_code}"
-
-    @staticmethod
-    def _extract_http_error_type(response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-        except ValueError:
-            return ""
-        error = payload.get("error") if isinstance(payload, dict) else None
-        if not isinstance(error, dict):
-            return ""
-        for key in ("type", "code"):
-            value = error.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-        return ""
-
-    def _bounded_response_text(self, response: httpx.Response) -> str:
-        return self._bounded_error_message(response.text)
+        details = error if isinstance(error, dict) else {}
+        message = details.get("message")
+        if not isinstance(message, str):
+            message = payload.get("message")
+        error_type = next((value.strip() for key in ("type", "code")
+                           if isinstance(value := details.get(key), str) and value.strip()), "")
+        return (payload, self._bounded_error_message(message) if isinstance(message, str)
+                else status_message, error_type)
 
     def _bounded_error_message(self, message: str) -> str:
         return _truncate_upstream_error_message(message)

@@ -9,7 +9,9 @@ import pytest
 
 from app.adapters.providers import openai as openai_provider
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
 
 
@@ -254,6 +256,7 @@ def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int)
     assert error.value.tokens_in == 925
     assert error.value.tokens_out == budget
     assert error.value.usage_context["reasoning_tokens"] == budget
+    assert error.value.reported_usage == NormalizedProviderUsage(925, budget, 925, 0, 0, budget)
     assert error.value.usage_context["response_status"] == "incomplete"
     assert error.value.cost > 0
 
@@ -2669,3 +2672,140 @@ def test_openai_adapter_maps_context_overflow_separately_from_invalid_request() 
 
     assert error.value.error_code == "provider.context_overflow"
     assert error.value.retryable is False
+
+
+@pytest.mark.parametrize(("endpoint", "provider_cls"), [
+    ("responses", OpenAIProviderAdapter),
+    ("chat_completions", OpenAIProviderAdapter),
+    ("ollama_chat", OpenAIProviderAdapter),
+    ("chat_completions", SiliconFlowProviderAdapter),
+])
+@pytest.mark.parametrize("status", [200, 400, 429, 503])
+def test_http_text_reported_usage_is_independent_of_legacy_error_cost(
+    endpoint: str, provider_cls: type[OpenAIProviderAdapter], status: int,
+) -> None:
+    body: dict[str, Any] = {
+        "status": "completed", "output_text": "ok", "done": True,
+        "message": {"role": "assistant", "content": "ok"},
+        "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+    }
+    if endpoint == "ollama_chat":
+        body.update(prompt_eval_count=1000, eval_count=0)
+        expected = NormalizedProviderUsage(1000, 0, 1000, 0, 0)
+    else:
+        input_key, output_key = (("input_tokens", "output_tokens") if endpoint == "responses"
+                                 else ("prompt_tokens", "completion_tokens"))
+        body["usage"] = {input_key: 1000, output_key: 0, "total_tokens": 1000,
+                         f"{input_key}_details": {"cached_tokens": 500, "cache_write_tokens": 100},
+                         "prompt_cache_hit_tokens": 500, "prompt_cache_miss_tokens": 400,
+                         "cost": 9876, "untrusted": "do-not-project"}
+        expected = NormalizedProviderUsage(1000, 0, 400, 500, 100)
+    if status != 200:
+        body["error"] = {"message": "upstream rejected", "metadata": "do-not-project"}
+    body_count = 0
+
+    class FixtureResponse(httpx.Response):
+        def json(self, **kwargs: Any) -> Any:
+            nonlocal body_count
+            body_count += 1
+            assert body_count == 1
+            return super().json(**kwargs)
+
+    adapter = provider_cls(api_key="test", transport=httpx.MockTransport(
+        lambda _: FixtureResponse(status, json=body),
+    ))
+    if endpoint == "ollama_chat":
+        adapter.model_metadata_overrides = {"gpt-4.1": {
+            "endpoint_variant": endpoint, "source": "operator", "revision": "fixture",
+        }}
+    request = _build_request(execution_kind="text", endpoint_variant=endpoint,
+                             model_id="gpt-4.1", input_payload={"input": "test"})
+    if status == 200:
+        result = adapter.execute(request)
+        assert result.reported_usage == expected
+        assert (result.tokens_in, result.tokens_out, result.cost) == (1000, 0, 0.0004)
+        assert "do-not-project" not in str(result.usage_context())
+    else:
+        with pytest.raises(ProviderExecutionError, match="^upstream rejected$") as raised:
+            adapter.execute(request)
+        error = raised.value
+        assert error.reported_usage == expected
+        assert error.usage_context == {"upstream_http_status": status}
+        assert error.tokens_in == error.tokens_out == error.cost == 0
+        assert error.retryable == (status in {429, 503})
+        assert error.error_code == {
+            400: "provider.invalid_request", 429: "provider.rate_limited",
+            503: "provider.upstream_unavailable",
+        }[status]
+    assert body_count == 1
+
+
+@pytest.mark.parametrize(("payload", "code"), [
+    ([], "provider.invalid_request"), (None, "provider.invalid_request"),
+    ("do-not-project", "provider.invalid_request"),
+    ({"usage": {"arbitrary": "do-not-project"}}, "provider.invalid_request"),
+    ({"error": {"code": "context_length_exceeded", "metadata": "do-not-project"}},
+     "provider.context_overflow"),
+])
+def test_http_error_without_message_does_not_echo_json(payload: object, code: str) -> None:
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(400, json=payload) if payload is not None
+        else httpx.Response(400, content="null"),
+    ))
+    with pytest.raises(ProviderExecutionError, match="^http 400$") as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+                                       model_id="gpt-4.1", input_payload={"input": "test"}))
+    assert raised.value.reported_usage is None
+    assert raised.value.usage_context == {"upstream_http_status": 400}
+    assert raised.value.error_code == code
+
+
+@pytest.mark.parametrize("usage", [
+    [100, 50], {}, {"input_tokens": 100}, {"output_tokens": 50},
+    {"input_tokens": 0, "output_tokens": 0},
+    *({"input_tokens": 100, "output_tokens": count} for count in (
+        -1, False, None, 1.25, "10", 2**31, 2**31 - 1,
+    )),
+    {"input_tokens": 100, "prompt_tokens": 101, "output_tokens": 50},
+    {"input_tokens": 100, "output_tokens": 50, "total_tokens": 151},
+    {"input_tokens": 100, "output_tokens": 50, "prompt_cache_miss_tokens": 20},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": ["bad details"]},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 120}},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 0},
+     "prompt_cache_hit_tokens": 20},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 80},
+     "cache_write_tokens": 21},
+    {"input_tokens": 100, "output_tokens": 50, "output_tokens_details": {"reasoning_tokens": 51}},
+    {"input_tokens": 100, "output_tokens": 50, "output_tokens_details": {"reasoning_tokens": 3},
+     "completion_tokens_details": {"reasoning_tokens": 4}},
+])
+@pytest.mark.parametrize("status", [200, 503])
+def test_invalid_or_missing_usage_is_not_reported_text_evidence(usage: object, status: int) -> None:
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(status, json={"usage": usage, "status": "completed",
+                                               "output_text": "ok"}),
+    ))
+    request = _build_request(execution_kind="text", endpoint_variant="responses",
+                             model_id="gpt-4.1", input_payload={"input": "test"})
+    if status == 200:
+        assert adapter.execute(request).reported_usage is None
+    else:
+        with pytest.raises(ProviderExecutionError) as raised:
+            adapter.execute(request)
+        assert raised.value.reported_usage is None
+        assert raised.value.cost == 0
+
+
+@pytest.mark.parametrize(("kind", "endpoint"), [
+    ("vision", "responses"), ("embedding", "embeddings"),
+])
+def test_openai_non_text_does_not_create_text_evidence(kind: str, endpoint: str) -> None:
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={
+            "usage": {"input_tokens": 100, "output_tokens": 50}, "status": "completed",
+            "output_text": "ok", "data": [{"embedding": [0.1]}],
+        }),
+    ))
+    result = adapter.execute(_build_request(execution_kind=kind, endpoint_variant=endpoint,
+                                            model_id="gpt-4.1", input_payload={"input": "test"}))
+    assert result.reported_usage is None
