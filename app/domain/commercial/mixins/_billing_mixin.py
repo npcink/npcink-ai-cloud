@@ -45,6 +45,7 @@ from app.domain.commercial.credits import (
     AI_CREDIT_RATE_VERSION,
     SUBSCRIPTION_TOPUP_SOURCE_TYPE,
 )
+from app.domain.commercial.currency import ACCOUNTING_CURRENCY
 from app.domain.commercial.errors import (
     CommercialConflictError,
     CommercialNotFoundError,
@@ -684,6 +685,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             ),
             tolerance=tolerance,
             snapshot_present=current_snapshot is not None,
+            snapshot_currency=current_snapshot.currency if current_snapshot is not None else None,
         )
         return {
             "site_id": site_id,
@@ -2535,7 +2537,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "site_id": str(getattr(snapshot, "site_id", "") or ""),
             "subscription_id": str(getattr(snapshot, "subscription_id", "") or ""),
             "plan_version_id": str(getattr(snapshot, "plan_version_id", "") or ""),
-            "currency": str(getattr(snapshot, "currency", "CNY") or "CNY"),
+            "currency": getattr(snapshot, "currency", None),
             "period_start_at": self._serialize_datetime(getattr(snapshot, "period_start_at", None)),
             "period_end_at": self._serialize_datetime(getattr(snapshot, "period_end_at", None)),
             "totals": getattr(snapshot, "totals_json", None) or {},
@@ -3532,6 +3534,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         snapshot_by_family: object,
         tolerance: dict[str, float],
         snapshot_present: bool,
+        snapshot_currency: str | None,
     ) -> dict[str, object]:
         comparable_keys = ("runs", "provider_calls", "tokens_total", "cost")
         deltas: dict[str, float | None] = {}
@@ -3554,19 +3557,20 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 return value
             return None
 
+        snapshot_is_cny = snapshot_currency == ACCOUNTING_CURRENCY
         for key in (
             CNY_COST_METER, "cost_cny_known_count", "cost_cny_unknown_count",
             "cost_cny_snapshot_missing_count",
         ):
             ledger_value = ledger_totals[key]
-            stored_value = evidence_number(snapshot_totals.get(key))
+            stored_value = evidence_number(snapshot_totals.get(key)) if snapshot_is_cny else None
             evidence_delta = (
                 float(abs(Decimal(str(ledger_value)) - Decimal(str(stored_value))))
                 if stored_value is not None else None
             )
             if key == CNY_COST_METER:
                 deltas[key] = evidence_delta if snapshot_present else ledger_value
-            if snapshot_present and evidence_delta != 0:
+            if snapshot_is_cny and evidence_delta != 0:
                 mismatches[key] = {
                     "ledger": ledger_value,
                     "snapshot": stored_value,
@@ -3583,7 +3587,9 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     amounts[family] = evidence_number(group[CNY_COST_METER])
             return amounts
 
-        if snapshot_present:
+        if snapshot_present and not snapshot_is_cny:
+            mismatches["currency"] = {"ledger": ACCOUNTING_CURRENCY, "snapshot": snapshot_currency}
+        elif snapshot_present:
             ledger_amounts = family_amounts(ledger_by_family)
             snapshot_amounts = family_amounts(snapshot_by_family)
             if ledger_amounts != snapshot_amounts:
@@ -3626,7 +3632,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             site_id=site_id,
             subscription_id=subscription.subscription_id,
             plan_version_id=subscription.plan_version_id,
-            currency="CNY",
+            currency=ACCOUNTING_CURRENCY,
             period_start_at=period_start_at,
             period_end_at=period_end_at,
             totals_json=cast(dict[str, object], totals),

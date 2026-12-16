@@ -247,3 +247,25 @@ def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapsh
     assert rebuilt["snapshot_id"] == snapshot["snapshot_id"]
     assert rebuilt["breakdown"] == snapshot["breakdown"]
     assert service.reconcile_billing_snapshot("site_alpha")["reconciliation"]["in_sync"] is True
+
+
+@pytest.mark.parametrize("backend", ["sqlite", "postgres"])
+@pytest.mark.parametrize("currency", ["CNY", "USD", ""])
+def test_reconciliation_checks_and_preserves_stored_snapshot_currency(tmp_path, request, backend, currency):
+    url = (request.getfixturevalue("disposable_pg") if backend == "postgres"
+           else f"sqlite+pysqlite:///{tmp_path / 'snapshot-currency.sqlite3'}")
+    if backend == "sqlite":
+        init_schema(url)
+    seed_read_costs(url)
+    service = CommercialService(url, now_factory=lambda: READ_NOW)
+    snapshot = service.rebuild_billing_snapshot("site_alpha")
+    with get_session(url) as session:
+        row = session.get(BillingSnapshot, snapshot["snapshot_id"])
+        row.currency = currency
+        session.commit()
+    inspection = service.reconcile_billing_snapshot("site_alpha")
+    assert inspection["snapshot"]["currency"] == currency
+    assert service.list_billing_snapshots("site_alpha")["items"][0]["currency"] == currency
+    assert inspection["reconciliation"]["in_sync"] is (currency == "CNY")
+    assert ("currency" in inspection["reconciliation"]["mismatches"]) is (currency != "CNY")
+    assert inspection["reconciliation"]["deltas"]["cost_cny"] == (0 if currency == "CNY" else None)
