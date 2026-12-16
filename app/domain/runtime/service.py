@@ -324,6 +324,7 @@ class _ManagedLookupExecutor(Protocol):
 
 
 _CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
+_IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE = "image context evidence is unavailable with native text pricing"
 
 
 def _require_native_text_released() -> None:
@@ -4264,6 +4265,9 @@ class RuntimeService:
                     idempotent_replay=True,
                 )
 
+            if has_saved_text_price_cny(merged_policy):
+                raise RuntimeErrorBase(503, "runtime.execute_failed", _IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE)
+
             worker_eligible_at: datetime | None = None
             if background_policy:
                 worker_eligible_at = self._media_recognition_worker_eligible_at(
@@ -4660,10 +4664,23 @@ class RuntimeService:
             run=run,
         ):
             return
-        if self._defer_background_image_context_evidence_run(
-            run,
-            repository=repository,
+        saved_policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+        # Inspect the saved marker before deserialization can discard a damaged candidate.
+        marked_snapshot = has_saved_text_price_cny(saved_policy) or (
+            read_text_price_cny(saved_policy.get("routing_candidates")) is not None
+        )
+        if not marked_snapshot and self._defer_background_image_context_evidence_run(
+            run, repository=repository,
         ):
+            return
+        selected_candidate = None if marked_snapshot else (
+            candidate or self._resolve_image_context_evidence_candidate(run, saved_policy)
+        )
+        if selected_candidate is None or selected_candidate.text_price_cny is not None:
+            self.run_lifecycle_service.fail_run(
+                repository, run, error_code="runtime.execute_failed",
+                error_message=_IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE,
+            )
             return
 
         payload = (
@@ -4671,7 +4688,6 @@ class RuntimeService:
             if isinstance(input_payload, dict)
             else self._get_execution_input_payload(run)
         )
-        selected_candidate = candidate or self._resolve_run_routing_candidate(run)
         provider = self.providers.get(selected_candidate.provider_id)
         if provider is None:
             self.run_lifecycle_service.fail_run(
@@ -6351,20 +6367,15 @@ class RuntimeService:
                 candidates.append(candidate)
         return candidates
 
-    def _resolve_run_routing_candidate(self, run: RunRecord) -> RoutingCandidate:
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+    def _resolve_image_context_evidence_candidate(
+        self, run: RunRecord, policy: dict[str, object],
+    ) -> RoutingCandidate:
         candidates = self._deserialize_routing_candidates(policy)
         if candidates:
             return candidates[0]
-        resolution = self.routing_service.resolve(
-            profile_id=run.profile_id,
-            execution_kind=(
-                "vision"
-                if run.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES
-                else run.execution_kind
-            ),
-        )
-        return resolution.selected_candidate
+        return self.routing_service.resolve(
+            profile_id=run.profile_id, execution_kind="vision",
+        ).selected_candidate
 
     def _build_execution_response(
         self,
