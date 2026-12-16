@@ -8,8 +8,10 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.route_identity import provider_connection_route
 from app.core.db import get_session
 from app.core.models import (
+    CatalogInstance,
     CatalogModel,
     CreditLedgerEntry,
     ProviderBudgetClaim,
@@ -22,7 +24,9 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.core.secrets import encrypt_provider_connection_secret
-from app.domain.catalog.pricing import TEXT_PRICE_CNY
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
+from app.domain.commercial.mixins import _runtime_mixin
+from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.routing.service import RoutingService
 from app.domain.runtime import service as outer_runtime
@@ -35,8 +39,14 @@ from tests.api.test_wordpress_ai_connector_runtime import (
     _payload,
     _resolve,
 )
-from tests.conftest import seed_verified_text_model_evidence
+from tests.conftest import (
+    TEST_INTERNAL_AUTH_TOKEN,
+    build_internal_headers,
+    seed_verified_text_model_evidence,
+)
 from tests.domain.test_native_text_pricing import QUOTE
+from tests.domain.test_provider_budget_postgres import disposable_pg as disposable_pg
+from tests.domain.test_provider_budget_postgres import disposable_pg_schema as disposable_pg_schema
 
 PRIMARY = "openai-wp-ai-connector-test"
 MODEL = "gpt-wp-ai-connector-test"
@@ -217,17 +227,20 @@ def test_text_dispatch_requires_the_frozen_configured_route(
 
 
 @pytest.mark.parametrize("mode", ["inline", "queue"])
-@pytest.mark.parametrize("case", ["closed", "valid", "bad-backup", "usd-limits", "connection-limits"])
+@pytest.mark.parametrize("case", ["closed", "valid", "valid-postgres", "bad-backup", "usd-limits", "connection-limits"])
 def test_native_text_static_preflight_before_commercial_acceptance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, case: str,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, mode: str, case: str,
 ) -> None:
-    url, client, _ = _build_client(tmp_path, qualify_text=False)
+    pg_url = request.getfixturevalue("disposable_pg") if case == "valid-postgres" else None
+    url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
     services = client.app.state.services
     services.providers.clear()
+    controlled_write = case in {"closed", "valid", "valid-postgres"}
     if case != "closed":
         # Only the unconditional release boundary is replaced inside this test.
         monkeypatch.setattr(outer_runtime, "_require_native_text_released", lambda: None)
     sent: list[str] = []
+    monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered legacy FX"))
 
     def reply(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "fixture.invalid" and request.method == "POST"
@@ -237,7 +250,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             assert len(pairs) == 2 and {(c.unit, c.status) for c in pairs} == {("CNY", "claimed")}
         return httpx.Response(200, json={
             "status": "completed", "output_text": "Fixture answer",
-            "usage": {"input_tokens": 1000, "output_tokens": 100},
+            "usage": {"input_tokens": 1000, "output_tokens": 100, "input_tokens_details": {"cached_tokens": 500}},
         })
 
     real_init = OpenAIProviderAdapter.__init__
@@ -257,23 +270,56 @@ def test_native_text_static_preflight_before_commercial_acceptance(
         if case == "bad-backup":
             profile = session.get_one(RoutingProfile, binding.profile_id)
             profile.default_policy_json = {**profile.default_policy_json, "allow_fallback": True}
-        for model_id in (MODEL, BACKUP_MODEL):
-            model = session.get_one(CatalogModel, model_id)
-            quote = None if model_id == BACKUP_MODEL and case == "bad-backup" else QUOTE
-            model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: quote}
         limits = {"daily_cny": 1, "monthly_cny": 1}
-        providers = {"openai": limits}
-        if case == "usd-limits":
-            providers = {"openai": {"daily_usd": 1, "monthly_usd": 1}}
-        elif case == "connection-limits":
-            connection.metadata_json = {**(connection.metadata_json or {}), "spend_budget": limits}
-            providers = {}
-        session.add(ServiceSetting(
-            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
-            enabled=True, status="ready", config_json={"providers": providers},
-        ))
+        if not controlled_write:
+            route = provider_connection_route(connection)
+            for model_id, instance_id in ((MODEL, PRIMARY), (BACKUP_MODEL, BACKUP)):
+                model = session.get_one(CatalogModel, model_id)
+                instance = session.get_one(CatalogInstance, instance_id)
+                quote = {**QUOTE, "route_fingerprint": text_dispatch_fingerprint(instance, route)}
+                model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: None if (
+                    model_id == BACKUP_MODEL and case == "bad-backup"
+                ) else quote}
+            providers = {"openai": limits}
+            if case == "usd-limits":
+                providers = {"openai": {"daily_usd": 1, "monthly_usd": 1}}
+            elif case == "connection-limits":
+                connection.metadata_json = {**(connection.metadata_json or {}), "spend_budget": limits}
+                providers = {}
+            session.add(ServiceSetting(
+                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+                enabled=True, status="ready", config_json={"providers": providers},
+            ))
         session.commit()
     seed_verified_text_model_evidence(url)
+
+    def publish_price(*, name: str, price_input: float) -> str:
+        with get_session(url) as session:
+            connection = session.get_one(ProviderConnection, "openai")
+            model = session.get_one(CatalogModel, MODEL)
+            current = {"expected_connection_updated_at": connection.updated_at.isoformat(),
+                       "expected_model_revision": model.revision}
+        result = client.put(
+            "/internal/service/admin/provider-connections/openai/text-price",
+            headers=build_internal_headers(idempotency_key=name), json={
+                **current, "model_id": MODEL, "instance_id": PRIMARY, "endpoint_variant": "responses",
+                "unit": CNY_TEXT_PRICE_UNIT, "price_input": price_input, "price_output": 8, "price_cache_read": 0.04,
+            },
+        )
+        assert result.status_code == 200, result.text
+        return result.json()["data"]["revision"]
+
+    price_revision = None
+    if controlled_write:
+        monkeypatch.setattr(services.settings, "internal_auth_token", TEST_INTERNAL_AUTH_TOKEN)
+        saved = client.patch(
+            "/internal/service/admin/service-settings/provider-account-spend-budget",
+            headers=build_internal_headers(idempotency_key="published-budget"),
+            json={"expected_revision": None, "providers": [{"provider_id": "openai", **limits}]},
+        )
+        assert saved.status_code == 200, saved.text
+        price_revision = publish_price(name="published-price", price_input=2)
+        assert not sent
     payload = _payload()
     if mode == "queue":
         payload.update(execution_pattern="whole_run_offload", task_backend={
@@ -281,7 +327,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "polling_interval_sec": 1,
         })
     response = _execute(client, payload, idempotency_key="cny-preflight")
-    if case != "valid":
+    if case not in {"valid", "valid-postgres"}:
         assert response.status_code == 503
         assert response.json()["error_code"] == "runtime.execute_failed"
         assert not sent
@@ -294,14 +340,23 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     run_id = response.json()["data"]["run_id"]
     if mode == "queue":
         assert response.json()["data"]["status"] == "queued" and not sent
+        assert publish_price(name="changed-after-queue", price_input=99) != price_revision
         worker = _build_runtime_service(services.settings, services.runtime_queue)
         worker.process_queued_runs(max_runs=1, timeout_seconds=0)
+    repeat = _execute(client, payload, idempotency_key="cny-preflight", trace_id="tracewpainative-replay0000000001")
+    assert repeat.status_code == 200 and repeat.json()["data"]["run_id"] == run_id
+    assert repeat.json()["data"]["idempotent_replay"] is True
     with get_session(url) as session:
-        assert session.get_one(RunRecord, run_id).status == "succeeded"
+        run = session.get_one(RunRecord, run_id)
+        assert run.status == "succeeded"
+        assert run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY]["revision"] == price_revision
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {("CNY", "reconciled", 0.00182)}
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
         payments = list(session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
         )))
         assert [(row.meter_key, row.quantity, row.currency) for row in payments] == [
-            ("cost_cny", 0.0028, "CNY"),
+            ("cost_cny", 0.00182, "CNY"),
         ]
         assert sent == ["/v1/responses"]

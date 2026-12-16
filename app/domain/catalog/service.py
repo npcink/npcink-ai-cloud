@@ -1,20 +1,31 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import InvalidOperation
 from typing import Any
 from uuid import uuid4
 
 from app.adapters.providers.base import ProviderAdapter, ProviderCatalogSnapshot
+from app.adapters.providers.compatibility import TEXT_ENDPOINTS
 from app.adapters.providers.registry import (
     EXECUTION_PROVIDER_SOURCE_ROLES,
     build_provider_adapters,
+    connection_can_supply_credential,
+    execution_connections_by_provider,
 )
+from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, ProviderConnection
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, project_text_price_cny, read_text_price_cny
+from app.domain.catalog.pricing import (
+    TEXT_PRICE_CNY,
+    TEXT_PRICE_FIELDS,
+    cny_text_rates,
+    project_text_price_cny,
+    read_text_price_cny,
+)
 from app.domain.health.scoring import assess_instance_health
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
@@ -29,8 +40,15 @@ from app.domain.hosted_model_defaults import (
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
+from app.domain.model_capabilities.contracts import model_supports_execution_kind
+from app.domain.model_capabilities.evidence import (
+    capability_evidence_is_current,
+    capability_route_fingerprint,
+    text_dispatch_fingerprint,
+)
 from app.domain.provider_connections.cost_evidence import native_quote_overrides
 from app.domain.provider_connections.model_allowlist import (
+    hosted_candidate_catalog_block,
     provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.model_identity import connection_runtime_provider_id
@@ -255,6 +273,96 @@ class CatalogService:
             [(provider_id, snapshot)], source=source, notes=notes, single_provider_id=provider_id,
         )
 
+    def write_text_price_cny(
+        self,
+        *,
+        connection_id: str,
+        model_id: str,
+        instance_id: str,
+        endpoint_variant: str,
+        expected_connection_updated_at: str,
+        expected_model_revision: str,
+        price: dict[str, object],
+    ) -> dict[str, Any]:
+        """Publish an operator-verified text tariff without fetching or dispatching."""
+        revision = self._build_catalog_revision()
+        source = "operator_text_price_cny"
+        if price.keys() - {"unit", *TEXT_PRICE_FIELDS}:
+            raise ValueError("only CNY text rates may be supplied")
+        quote = {**price, "source": source, "revision": revision}
+        try:
+            rates = cny_text_rates(quote)
+            if rates["price_input"] is None or rates["price_output"] is None:
+                raise ValueError("incomplete text rates")
+        except (InvalidOperation, OverflowError, ValueError) as error:
+            raise ValueError("explicit CNY input and output rates are required") from error
+
+        with get_session(self.database_url) as session:
+            repository = CatalogRepository(session)
+            repository.begin_publication()
+            connection = session.get(ProviderConnection, connection_id, with_for_update=True)
+            if connection is None or connection.updated_at.isoformat() != expected_connection_updated_at:
+                raise CatalogPublishConflict("catalog.text_price_stale", "reload the connection and catalog model")
+            config = connection.config_json if isinstance(connection.config_json, dict) else {}
+            provider_id = connection_runtime_provider_id(connection_id, config)
+            repository.lock_provider_model_identity(provider_id)
+            sources = execution_connections_by_provider(repository.list_enabled_provider_connections())
+            model = repository.get_model(model_id, for_update=True)
+            if model is not None and model.revision != expected_model_revision:
+                raise CatalogPublishConflict("catalog.text_price_stale", "reload the connection and catalog model")
+
+            def unverified() -> CatalogPublishConflict:
+                return CatalogPublishConflict(
+                    "catalog.text_price_route_unverified", "quote requires a unique verified text route",
+                )
+
+            if (
+                sources.get(provider_id) != [connection] or not (connection.base_url or "").strip()
+                or not connection_can_supply_credential(connection)
+                or model is None or model.provider_id != provider_id
+                or not model_supports_execution_kind(model.feature, "text")
+                or (model.raw_json is not None and not isinstance(model.raw_json, dict))
+            ):
+                raise unverified()
+            # A catalog model has one tariff. Do not copy it to a second protocol or route.
+            targets = [row for row in repository.list_instances_for_model(model_id)
+                       if row.endpoint_variant in TEXT_ENDPOINTS]
+            if len(targets) != 1:
+                raise unverified()
+            target = targets[0]
+            if (
+                (target.instance_id, target.provider_id, target.endpoint_variant)
+                != (instance_id, provider_id, endpoint_variant)
+                or hosted_candidate_catalog_block(target, model, provider_model_allowlist_from_connections([connection]))
+            ):
+                raise unverified()
+            route = provider_connection_route(connection)
+            fingerprint = capability_route_fingerprint(
+                capability="text", instance=target, route_identities={provider_id: route},
+            )
+            binding = text_dispatch_fingerprint(target, route)
+            if fingerprint is None or binding is None or not capability_evidence_is_current(
+                repository.get_capability_evidence(
+                    instance_id=instance_id, capability="text", route_fingerprint=fingerprint,
+                    for_update=True,
+                ), route_fingerprint=fingerprint,
+            ):
+                raise unverified()
+
+            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+                "unit": quote["unit"], "source": source, "revision": revision,
+                "route_fingerprint": binding, **{key: rate for key, rate in rates.items() if rate is not None},
+            }}
+            model.revision = revision
+            repository.create_revision(revision, provider_id, source=source, notes=f"model={model_id};instance={instance_id}")
+            result = {
+                "connection_id": connection_id, "provider_id": provider_id, "model_id": model_id,
+                "instance_id": instance_id, "endpoint_variant": endpoint_variant, "revision": revision,
+                TEXT_PRICE_CNY: project_text_price_cny(model),
+            }
+            session.commit()
+            return result
+
     def _store_snapshots(
         self,
         snapshots: list[tuple[str, ProviderCatalogSnapshot]],
@@ -267,6 +375,7 @@ class CatalogService:
         refreshed = [key for key, _ in snapshots if key]
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
+            repository.begin_publication()
             # Disabled or diagnostic rows can still hold price evidence, but only
             # enabled rows participated in routing before this publication guard.
             all_connections = repository.list_provider_connections(enabled_only=False)

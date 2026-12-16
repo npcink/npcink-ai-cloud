@@ -1225,8 +1225,8 @@ class ProviderBudgetService:
             raise self._native_budget_error("CNY attempt requires a frozen text protocol and route")
         quote = read_text_price_cny(snapshot)
         try:
-            if quote is None:
-                raise ValueError("missing snapshot")
+            if quote is None or quote.get("route_fingerprint") != proof:
+                raise ValueError("missing or mismatched snapshot")
             rates = cny_text_rates(quote)
             if rates["price_input"] is None or rates["price_output"] is None:
                 raise ValueError("partial snapshot")

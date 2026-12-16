@@ -33,7 +33,7 @@ def read_text_price_cny(container: object) -> dict[str, object] | None:
         return {}
     return {
         key: quote[key]
-        for key in ("unit", "source", "revision", *TEXT_PRICE_FIELDS)
+        for key in ("unit", "source", "revision", "route_fingerprint", *TEXT_PRICE_FIELDS)
         if key in quote
     }
 

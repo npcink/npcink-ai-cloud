@@ -266,6 +266,7 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
                           policy={"max_output_tokens": 50}, context_window=512)
         if changed == "proof" and index:
             run.policy_json[FROZEN_TEXT_ROUTES][request.instance_id] = "b" * 64
+            run.policy_json["routing_candidates"][0]["text_price_cny"]["route_fingerprint"] = "b" * 64
         service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=2 * index))
         with get_session(disposable_pg) as session:
             session.execute(text("SET LOCAL lock_timeout = '8s'"))

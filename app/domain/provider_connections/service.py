@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -31,8 +31,9 @@ from app.adapters.providers.registry import (
     SUPPORTED_CONNECTION_KINDS,
     build_provider_adapter_from_connection,
 )
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
-from app.core.db import build_postgres_advisory_lock_material, get_session
+from app.core.db import get_session
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
     CatalogInstance,
@@ -296,14 +297,8 @@ class ProviderConnectionAdminService:
                 normalized["metadata_json"]["model_ids"] = selected
                 self._validate_account_model_additions(normalized, row)
             if guarded_identity and session.get_bind().dialect.name == "postgresql":
-                # Recheck under a transaction-scoped lock after the upstream I/O.
-                lock_material = build_postgres_advisory_lock_material(
-                    "provider-model-identity.v1", normalized["provider_id"],
-                )
-                session.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"),
-                    {"material": lock_material},
-                )
+                # Recheck under the same identity lock as controlled tariff publication.
+                CatalogRepository(session).lock_provider_model_identity(normalized["provider_id"])
                 _reject_duplicate_model_provider(session, normalized)
             if operation == "update" and row is not None:
                 self._guard_last_runtime_candidate(

@@ -428,9 +428,9 @@ def _sqlite_url(tmp_path: Path) -> str:
 
 
 def _build_client(
-    tmp_path: Path, *, qualify_text: bool = True,
+    tmp_path: Path, *, qualify_text: bool = True, database_url: str | None = None,
 ) -> tuple[str, TestClient, WordPressAIConnectorTextProvider]:
-    database_url = _sqlite_url(tmp_path)
+    database_url = database_url or _sqlite_url(tmp_path)
     init_schema(database_url)
     seed_site_auth(
         database_url,

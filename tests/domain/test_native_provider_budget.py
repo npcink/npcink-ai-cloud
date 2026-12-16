@@ -53,7 +53,7 @@ def native_request(
         "endpoint_variant": endpoint,
     }
     if quote is not None:
-        candidate[TEXT_PRICE_CNY] = quote
+        candidate[TEXT_PRICE_CNY] = {"route_fingerprint": "a" * 64, **quote}
     run.policy_json = {
         "routing_candidates": [candidate],
         FROZEN_TEXT_ROUTES: {request.instance_id: "a" * 64},
@@ -179,6 +179,7 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         retry = reserve(session, run, replace(request, retry_count=1))
         assert not set(retry.claim_ids) & set(first.claim_ids)
         copy = dict(run.policy_json["routing_candidates"][0], instance_id="other-slot")
+        copy[TEXT_PRICE_CNY] = {**copy[TEXT_PRICE_CNY], "route_fingerprint": "b" * 64}
         run.policy_json["routing_candidates"].append(copy)
         run.policy_json[FROZEN_TEXT_ROUTES]["other-slot"] = "b" * 64
         switch = reserve(session, run, replace(request, instance_id="other-slot"))
@@ -187,7 +188,7 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         assert {(r.unit, r.reserved_cost) for r in counters} == {
             ("USD", 0.05), ("CNY", 0.0),
         }
-        run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY] = {**free, "revision": "changed"}
+        run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY]["revision"] = "changed"
         with pytest.raises(ProviderExecutionError, match="frozen claims"):
             reserve(session, run, request)
         assert len(list(session.scalars(select(ProviderBudgetClaim)))) == 8

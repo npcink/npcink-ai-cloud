@@ -57,8 +57,8 @@ from app.domain.audio_generation.workbench import (
     AudioWorkbenchError,
     AudioWorkbenchService,
 )
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, project_text_price_cny
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, TEXT_PRICE_FIELDS, project_text_price_cny
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import (
@@ -738,6 +738,21 @@ class ProviderConnectionPayload(BaseModel):
     secret: str | None = None
     secretless: bool | None = None
     confirm_interrupted_profile_ids: list[str] = Field(default_factory=list, max_length=8)
+
+
+class ProviderTextPricePayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=191)
+    instance_id: str = Field(min_length=1, max_length=191)
+    endpoint_variant: str = Field(min_length=1, max_length=64)
+    expected_connection_updated_at: str = Field(min_length=1, max_length=64)
+    expected_model_revision: str = Field(min_length=1, max_length=64)
+    unit: str = Field(min_length=1, max_length=32)
+    price_input: float = Field(strict=True)
+    price_output: float = Field(strict=True)
+    price_cache_read: float | None = Field(default=None, strict=True)
+    price_cache_write: float | None = Field(default=None, strict=True)
 
 
 class ProviderConnectionDeletePayload(BaseModel):
@@ -5784,6 +5799,36 @@ async def update_admin_provider_connection(
         ),
         revision="m6",
     )
+
+
+@router.put("/admin/provider-connections/{connection_id}/text-price")
+async def write_admin_provider_text_price(request: Request, connection_id: str, payload: ProviderTextPricePayload) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=True)
+    if auth is not None:
+        return auth
+    settings = get_cloud_services(request).settings
+    service = CatalogService(settings.database_url, providers={}, settings=settings)
+    prices = {"unit", *TEXT_PRICE_FIELDS}
+    try:
+        result = await run_in_threadpool(
+            service.write_text_price_cny, connection_id=connection_id,
+            price=payload.model_dump(include=prices, exclude_none=True), **payload.model_dump(exclude=prices),
+        )
+    except (CatalogPublishConflict, ValueError) as error:
+        conflict = isinstance(error, CatalogPublishConflict)
+        status = 409 if conflict else 422
+        code = error.error_code if isinstance(error, CatalogPublishConflict) else "catalog.text_price_invalid"
+        _record_provider_connection_audit(
+            request, event_kind="provider_connection.text_price", outcome="error", scope_id=connection_id,
+            error_code=code, message=str(error),
+        )
+        return JSONResponse(status_code=status, content=build_envelope(
+            status="error", error_code=code, message=str(error), revision="m6",
+        ))
+    _record_provider_connection_audit(
+        request, event_kind="provider_connection.text_price", outcome="succeeded", scope_id=connection_id, result=result,
+    )
+    return build_envelope(status="ok", message="CNY text price saved", data=result, revision=result["revision"])
 
 
 @router.post("/admin/provider-connections/preview-catalog")

@@ -4,11 +4,12 @@ from collections.abc import Collection
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, or_, select, tuple_
+from sqlalchemy import func, or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
+from app.core.db import build_postgres_advisory_lock_material
 from app.core.models import (
     CatalogCapabilityEvidence,
     CatalogInstance,
@@ -44,6 +45,19 @@ class CatalogRepository:
     def __init__(self, session: Session) -> None:
         self.session = session
 
+    def begin_publication(self) -> None:
+        connection = self.session.connection()
+        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+            # SQLite ignores FOR UPDATE, so serialize publication before reading the footprint.
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+    def lock_provider_model_identity(self, provider_id: str) -> None:
+        if self.session.get_bind().dialect.name == "postgresql":
+            material = build_postgres_advisory_lock_material("provider-model-identity.v1", provider_id)
+            self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"), {
+                "material": material,
+            })
+
     def get_latest_revision(self) -> CatalogRevision | None:
         statement = select(CatalogRevision).order_by(
             CatalogRevision.created_at.desc(),
@@ -57,13 +71,14 @@ class CatalogRepository:
         instance_id: str,
         capability: str,
         route_fingerprint: str,
+        for_update: bool = False,
     ) -> CatalogCapabilityEvidence | None:
         statement = select(CatalogCapabilityEvidence).where(
             CatalogCapabilityEvidence.instance_id == instance_id,
             CatalogCapabilityEvidence.capability == capability,
             CatalogCapabilityEvidence.route_fingerprint == route_fingerprint,
         )
-        return self.session.scalar(statement)
+        return self.session.scalar(statement.with_for_update() if for_update else statement)
 
     def latest_capability_evidence(
         self, instance_ids: Collection[str], capabilities: Collection[str],
@@ -196,8 +211,8 @@ class CatalogRepository:
         statement = select(CatalogProvider).where(CatalogProvider.provider_id.in_(provider_ids))
         return {row.provider_id: row for row in self.session.scalars(statement)}
 
-    def get_model(self, model_id: str) -> CatalogModel | None:
-        return self.session.get(CatalogModel, model_id)
+    def get_model(self, model_id: str, *, for_update: bool = False) -> CatalogModel | None:
+        return self.session.get(CatalogModel, model_id, with_for_update=for_update)
 
     def list_instances_for_model(self, model_id: str) -> list[CatalogInstance]:
         statement = (
