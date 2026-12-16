@@ -24,6 +24,7 @@ from app.domain.commercial.currency import cny_amount
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    NativeTextBudgetAttempt,
     NativeTextBudgetClaimReceipt,
     ProviderBudgetService,
 )
@@ -484,3 +485,16 @@ def test_native_dispatch_keeps_usage_without_legacy_estimation(
         assert (old.budget_cost_usd() is not None) == (model == "deepseek-v4-flash")
         replay = reserve(session, run, request)
         assert replay.replayed and replay.dispatch_request is None
+
+
+def test_native_chain_validation_requires_snapshot_order_and_protocol(native_budget_url: str) -> None:
+    run, request = native_request("chain-proof", endpoint="responses")
+    service = ProviderBudgetService()
+    attempt = NativeTextBudgetAttempt("openai", request.model_id, request.instance_id, 0)
+    with get_session(native_budget_url) as session:
+        run.policy_json["routing_explainability"] = {"candidate_order": [request.instance_id]}
+        service.validate_native_text_chain(run, [(attempt, "responses", None)])
+        run.policy_json["routing_explainability"] = {"candidate_order": ["other"]}
+        with pytest.raises(ProviderExecutionError, match="frozen text candidate order"):
+            service.validate_native_text_chain(run, [(attempt, "responses", None)])
+        session.rollback()
