@@ -119,8 +119,6 @@ def test_anysearch_provider_maps_bearer_response_and_region(monkeypatch: Any) ->
             "language": "zh-CN",
             "region": "CN",
         },
-        site_id="site-test",
-        run_id="run-test",
     )
 
     assert captured["endpoint"] == "https://api.anysearch.com/v1/search"
@@ -138,6 +136,38 @@ def test_anysearch_provider_maps_bearer_response_and_region(monkeypatch: Any) ->
     assert result.usage.cost == 0.01
 
 
+@pytest.mark.parametrize("body,expected_count", [
+    ('{"results":[null,{"title":"low","url":"https://example.test/low","score":0.49},'
+     '{"title":"edge","url":"https://example.test/edge","score":0.5}]}', 1),
+    ('{"results":{"not":"a list"}}', 0),
+    ('not JSON', None),
+])
+def test_tavily_evidence_threshold_and_malformed_response(
+    monkeypatch: pytest.MonkeyPatch, body: str, expected_count: int | None,
+) -> None:
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, text=body)), **kwargs,
+    ))
+    provider = TavilyWebSearchProvider(Settings(
+        _env_file=None, web_search_tavily_api_key="fake",
+        web_search_tavily_base_url="https://search.invalid",
+    ))
+    options = {"evidence_policy": {"min_score": 0.5, "required_sources": 2}}
+    if expected_count is None:
+        with pytest.raises(WebSearchProviderError) as error:
+            provider.search(query="bounded query", options=options)
+        assert error.value.error_code == "provider.invalid_response"
+        assert error.value.usage is not None
+        assert error.value.usage.error_code == "provider.invalid_response"
+        return
+    result = provider.search(query="bounded query", options=options).result_json
+    assert result["result_count"] == expected_count
+    assert [row["url"] for row in result["results"]] == ["https://example.test/edge"] * expected_count
+    assert result["evidence_gate"]["source_count"] == expected_count
+    assert result["evidence_gate"]["status"] == "insufficient_evidence"
+
+
 def test_anysearch_provider_rejects_unsupported_filters() -> None:
     provider = AnySearchWebSearchProvider(
         SimpleNamespace(
@@ -153,8 +183,6 @@ def test_anysearch_provider_rejects_unsupported_filters() -> None:
         provider.search(
             query="latest AI news",
             options={"intent": "news", "recency_days": 7},
-            site_id="site-test",
-            run_id="run-test",
         )
 
     assert error.value.error_code == "web_search.anysearch_filters_unsupported"
@@ -200,8 +228,6 @@ def test_anysearch_provider_maps_quota_error(monkeypatch: Any) -> None:
         provider.search(
             query="AI search",
             options={"intent": "general_research"},
-            site_id="site-test",
-            run_id="run-test",
         )
 
     assert error.value.error_code == "provider.quota_exhausted"
@@ -464,17 +490,15 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
     monkeypatch: Any,
 ) -> None:
     database_url, client = _build_client(tmp_path)
-    provider_run_ids: list[str] = []
+    provider_queries: list[str] = []
 
     def fake_search(
         self: TavilyWebSearchProvider,
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
-        provider_run_ids.append(run_id)
+        provider_queries.append(query)
         assert query == "latest WordPress AI search trends"
         assert options["intent"] == "news"
         return WebSearchExecutionResult(
@@ -601,7 +625,7 @@ def test_cloud_managed_web_search_executes_and_records_provider_usage(
     inactive = _execute(client, _payload(), nonce="nonce-inactive")
     assert inactive.status_code == 403
     assert inactive.json()["error_code"] == "auth.site_inactive"
-    assert provider_run_ids == [data["run_id"]]
+    assert provider_queries == ["latest WordPress AI search trends"]
 
     with get_session(database_url) as session:
         run = session.get(RunRecord, data["run_id"])
@@ -1030,8 +1054,6 @@ def test_zhihu_direct_answer_records_lane_credit_component(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         assert options["source_type"] == "zhida_deep"
         return WebSearchExecutionResult(
@@ -1225,14 +1247,10 @@ def test_tavily_key_pool_rotates_without_exposing_keys(monkeypatch: Any) -> None
     first = provider.search(
         query="latest WordPress AI search trends",
         options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pool_first",
     )
     second = provider.search(
         query="latest WordPress AI search trends",
         options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pool_second",
     )
 
     assert seen_keys == ["tvly-pool-a", "tvly-pool-b"]
@@ -1295,8 +1313,6 @@ def test_tavily_rejects_oversized_provider_response(monkeypatch: Any) -> None:
         provider.search(
             query="latest WordPress AI search trends",
             options={"intent": "news", "max_results": 3},
-            site_id="site_alpha",
-            run_id="run_tavily_oversized_response",
         )
 
     assert error.value.error_code == "provider.response_too_large"
@@ -1344,20 +1360,14 @@ def test_tavily_prefers_authoritative_sources_for_review_intents(monkeypatch: An
     fact_check = provider.search(
         query="WordPress 6.9 AI built in",
         options={"intent": "fact_check", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_fact_check",
     )
     pricing = provider.search(
         query="Tavily API costs",
         options={"intent": "pricing_snapshot", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pricing",
     )
     provider.search(
         query="latest WordPress AI search trends",
         options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_news",
     )
 
     assert captured_queries[0] == (
@@ -1423,8 +1433,6 @@ def test_tavily_key_pool_fails_over_after_rate_limit(monkeypatch: Any) -> None:
     ).search(
         query="latest WordPress AI search trends",
         options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pool_failover",
     )
 
     assert seen_keys == ["tvly-limited", "tvly-healthy"]
@@ -1484,14 +1492,10 @@ def test_tavily_key_pool_preserves_empty_label_alignment(monkeypatch: Any) -> No
     first = provider.search(
         query="latest WordPress AI search trends",
         options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_label_alignment_first",
     )
     second = provider.search(
         query="latest WordPress AI search trends",
         options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_label_alignment_second",
     )
 
     assert seen_keys == ["tvly-unlabeled", "tvly-labeled"]
@@ -1510,8 +1514,6 @@ def test_cloud_managed_web_search_accepts_npcink_ability_alias(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         return WebSearchExecutionResult(
             result_json={
@@ -1585,8 +1587,6 @@ def test_cloud_managed_web_search_uses_bocha_provider(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         return WebSearchExecutionResult(
             result_json={
@@ -1660,8 +1660,6 @@ def test_cloud_managed_web_search_uses_apify_provider(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         return WebSearchExecutionResult(
             result_json={
@@ -1734,8 +1732,6 @@ def test_cloud_managed_web_search_uses_zhihu_provider(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         assert options["intent"] == "zhihu_research"
         assert options["source_type"] == "zhihu_research"
@@ -1836,8 +1832,6 @@ def test_cloud_managed_web_search_requested_zhihu_overrides_default_provider(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         raise AssertionError("explicit provider=zhihu must not call Tavily")
 
@@ -1846,8 +1840,6 @@ def test_cloud_managed_web_search_requested_zhihu_overrides_default_provider(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         assert query == "AI writing research"
         assert options["provider"] == "zhihu"
@@ -1958,8 +1950,6 @@ def test_cloud_managed_web_search_zhida_intent_implies_zhihu_direct_answer(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         raise AssertionError("zhida intent must not fall back to Tavily")
 
@@ -1968,8 +1958,6 @@ def test_cloud_managed_web_search_zhida_intent_implies_zhihu_direct_answer(
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         assert options["provider"] == "zhihu"
         assert options["provider_mode"] == "zhihu"
@@ -2131,8 +2119,6 @@ def test_zhihu_provider_uses_bearer_secret_and_merges_hot_list(monkeypatch: Any)
             "include_hot_list": True,
             "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
         },
-        site_id="site_alpha",
-        run_id="run_zhihu_shape",
     )
 
     requests = [item for item in captured if "endpoint" in item]
@@ -2208,8 +2194,6 @@ def test_zhihu_research_does_not_mix_hot_list_by_default(monkeypatch: Any) -> No
             "source_type": "zhihu_research",
             "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
         },
-        site_id="site_alpha",
-        run_id="run_zhihu_no_hot_list",
     )
 
     requests = [item for item in captured if "endpoint" in item]
@@ -2279,14 +2263,10 @@ def test_zhihu_hot_topics_uses_cached_hot_list_without_search(monkeypatch: Any) 
     first = provider.search(
         query="知乎热榜",
         options=options,
-        site_id="site_alpha",
-        run_id="run_zhihu_hot_topics_first",
     )
     second = provider.search(
         query="知乎热榜",
         options=options,
-        site_id="site_alpha",
-        run_id="run_zhihu_hot_topics_second",
     )
 
     requests = [item for item in captured if "endpoint" in item]
@@ -2368,8 +2348,6 @@ def test_zhihu_global_search_uses_official_content_endpoint(monkeypatch: Any) ->
             "source_type": "zhihu_global_search",
             "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
         },
-        site_id="site_alpha",
-        run_id="run_zhihu_global_search",
     )
 
     requests = [item for item in captured if "endpoint" in item]
@@ -2444,8 +2422,6 @@ def test_zhihu_direct_answer_uses_chat_completions_contract(monkeypatch: Any) ->
             "source_type": "zhida_deep",
             "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
         },
-        site_id="site_alpha",
-        run_id="run_zhihu_direct_answer",
     )
 
     requests = [item for item in captured if "endpoint" in item]
@@ -2508,8 +2484,6 @@ def test_zhihu_direct_answer_provider_unavailable_returns_degraded_atom(
             "max_results": 5,
             "source_type": "zhida_deep",
         },
-        site_id="site_alpha",
-        run_id="run_zhihu_direct_answer_degraded",
     )
 
     assert result.usage.error_code == "provider.unavailable"
@@ -2547,8 +2521,6 @@ def test_zhihu_direct_answer_requires_configured_endpoint() -> None:
                 "max_results": 5,
                 "source_type": "zhida_simple",
             },
-            site_id="site_alpha",
-            run_id="run_zhihu_direct_answer_missing_endpoint",
         )
 
     assert error.value.error_code == "web_search.zhihu_endpoint_missing"
@@ -2618,8 +2590,6 @@ def test_apify_provider_uses_actor_query_string_and_bearer_auth(monkeypatch: Any
             "region": "US",
             "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
         },
-        site_id="site_alpha",
-        run_id="run_apify_shape",
     )
 
     assert captured["json"]["queries"] == "latest WordPress AI search trends"
@@ -2706,8 +2676,6 @@ def test_doubao_search_provider_uses_custom_web_contract(monkeypatch: Any) -> No
             "blocked_domains": ["example.net"],
             "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
         },
-        site_id="site_alpha",
-        run_id="run_doubao_shape",
     )
 
     assert captured["endpoint"] == "https://open.feedcoopapi.com/search_api/web_search"
@@ -2784,8 +2752,6 @@ def test_doubao_search_provider_surfaces_success_http_error_payload(
         provider.search(
             query="latest WordPress AI search trends",
             options={"intent": "news", "max_results": 3},
-            site_id="site_alpha",
-            run_id="run_doubao_error",
         )
 
     assert error.value.error_code == "web_search.doubao_http_error"

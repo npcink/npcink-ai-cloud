@@ -45,6 +45,7 @@ from app.domain.web_search.service import (
     TavilyWebSearchProvider,
     WebSearchExecutionResult,
     WebSearchProviderUsage,
+    WebSearchService,
 )
 from tests.api.service_routes_test_support import (
     _build_client,
@@ -929,7 +930,11 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
     }
     assert set(candidates) == {"gpt-5.4-mini", "gpt-5.5"}
     assert candidates["gpt-5.4-mini"]["endpoint_variant"] == "chat_completions"
-    assert candidates["gpt-5.4-mini"]["price_input"] == 1.25
+    assert {"price_input", "price_output"}.isdisjoint(candidates["gpt-5.4-mini"])
+    with get_session(database_url) as session:
+        saved = session.get_one(ProviderConnection, "partial_gateway")
+        override = saved.config_json["model_metadata_overrides"]["gpt-5.4-mini"]
+        assert (override["price_input"], override["price_output"]) == (1.25, 2.5)
     assert candidates["gpt-5.4-mini"]["capability_evidence"] == {}
     assert any(
         item["model_id"] == "gpt-5.6-sol" and item["reason"] == "not_in_runtime_catalog"
@@ -1853,14 +1858,10 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         assert query == "WordPress AI provider connection smoke test"
         assert options["provider"] == "tavily"
-        assert site_id == "admin_provider_connection_test"
-        assert run_id.startswith("provider-connection-test-search_tavily_probe-")
-        run_ids.append(run_id)
+        sent.append(query)
         return WebSearchExecutionResult(
             result_json={
                 "artifact_type": "web_search_results",
@@ -1886,7 +1887,18 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
             ),
         )
 
+    sent: list[str] = []
     run_ids: list[str] = []
+    original_execute = WebSearchService.execute
+
+    def observe_search(service: WebSearchService, **kwargs: Any) -> WebSearchExecutionResult:
+        result = original_execute(service, **kwargs)
+        assert kwargs["site_id"] == "admin_provider_connection_test"
+        assert kwargs["run_id"].startswith("provider-connection-test-search_tavily_probe-")
+        run_ids.append(kwargs["run_id"])
+        return result
+
+    monkeypatch.setattr(WebSearchService, "execute", observe_search)
     monkeypatch.setattr(TavilyWebSearchProvider, "search", fake_search)
     class FixedDateTime(DateTime):
         @classmethod
@@ -1954,6 +1966,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     assert third.json()["data"]["error_code"] == "provider.budget_exceeded"
     assert len(run_ids) == 2
     assert len(set(run_ids)) == 2
+    assert sent == ["WordPress AI provider connection smoke test"] * 2
     with get_session(database_url) as session:
         row = session.get(ProviderConnection, "search_tavily_probe")
         assert row is not None

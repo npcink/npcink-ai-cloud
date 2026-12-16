@@ -320,8 +320,6 @@ class WebSearchService:
                 result = provider.search(
                     query=query,
                     options=options,
-                    site_id=site_id,
-                    run_id=run_id,
                 )
             except WebSearchProviderError as error:
                 if budget_guard is not None and budget_session is not None and budget_claim_ids:
@@ -394,8 +392,6 @@ class _BaseWebSearchProvider(ABC):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult: ...
 
     def _usage(self, started: float, *, error_code: str | None = None) -> WebSearchProviderUsage:
@@ -421,8 +417,6 @@ class TavilyWebSearchProvider(_BaseWebSearchProvider):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         api_keys = _tavily_api_key_pool(self.settings)
         if not api_keys:
@@ -512,23 +506,17 @@ class TavilyWebSearchProvider(_BaseWebSearchProvider):
             ) from last_error
 
         usage = self._usage(started)
-        try:
-            payload = _json_payload(response, provider_id=self.provider_id, usage=usage)
-        except WebSearchProviderError:
-            raise
+        payload = _json_payload(response, provider_id=self.provider_id, usage=usage)
         raw_results = payload.get("results") if isinstance(payload, dict) else []
         if not isinstance(raw_results, list):
             raw_results = []
         intent = str(options.get("intent") or "general_research")
         results = _normalize_results(raw_results, intent=intent, provider_id=self.provider_id)
-        evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
-        results = _apply_evidence_policy(results, evidence_policy)
         result_json = _build_result_json(
             provider_id=self.provider_id,
             query=query,
             options=options,
             results=results,
-            evidence_policy=evidence_policy,
         )
         if selection and int(selection["key_count"]) > 1:
             result_json["provider_key_pool"] = {
@@ -556,10 +544,7 @@ class AnySearchWebSearchProvider(_BaseWebSearchProvider):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
-        del site_id, run_id
         api_key = str(self.settings.web_search_anysearch_api_key or "").strip()
         if not api_key:
             raise WebSearchProviderError(
@@ -596,9 +581,6 @@ class AnySearchWebSearchProvider(_BaseWebSearchProvider):
             request_body["zone"] = "cn" if region in {"cn", "china", "zh", "zh-cn"} else "intl"
 
         started = time.monotonic()
-        response: httpx.Response | None = None
-        last_error: Exception | None = None
-        error_code: str | None = None
         try:
             timeout_seconds = float(self.settings.web_search_anysearch_timeout_seconds)
             with httpx.Client(timeout=timeout_seconds) as client:
@@ -606,34 +588,22 @@ class AnySearchWebSearchProvider(_BaseWebSearchProvider):
                     endpoint,
                     headers={"Authorization": f"Bearer {api_key}"},
                     json=request_body,
+                ).raise_for_status()
+        except (httpx.RequestError, httpx.HTTPStatusError) as error:
+            if isinstance(error, httpx.TimeoutException):
+                error_code = "provider.timeout"
+                error_message = "AnySearch web search timed out"
+            elif isinstance(error, httpx.HTTPStatusError):
+                error_code = _map_anysearch_error(error.response)
+                error_message = _extract_http_error_message(
+                    error.response, provider_id=self.provider_id,
                 )
-                response.raise_for_status()
-        except httpx.TimeoutException as error:
-            last_error = error
-            error_code = "provider.timeout"
-            error_message = "AnySearch web search timed out"
-        except httpx.HTTPStatusError as error:
-            last_error = error
-            error_code = _map_anysearch_error(error.response)
-            error_message = _extract_http_error_message(
-                error.response,
-                provider_id=self.provider_id,
-            )
-            response = None
-        except httpx.RequestError as error:
-            last_error = error
-            error_code = "provider.network_error"
-            error_message = "AnySearch web search request failed"
-        else:
-            error_message = ""
-
-        if response is None:
-            usage = self._usage(started, error_code=error_code)
+            else:
+                error_code = "provider.network_error"
+                error_message = "AnySearch web search request failed"
             raise WebSearchProviderError(
-                error_code or "web_search.anysearch_http_error",
-                error_message or "AnySearch web search request failed",
-                usage=usage,
-            ) from last_error
+                error_code, error_message, usage=self._usage(started, error_code=error_code),
+            ) from error
 
         usage = self._usage(started)
         payload = _json_payload(response, provider_id=self.provider_id, usage=usage)
@@ -651,24 +621,18 @@ class AnySearchWebSearchProvider(_BaseWebSearchProvider):
                 "AnySearch response did not contain data.results",
                 usage=usage,
             )
-        raw_results = data.get("results") if isinstance(data, dict) else []
-        if not isinstance(raw_results, list):
-            raw_results = []
         intent = str(options.get("intent") or "general_research")
         results = _normalize_results(
-            raw_results,
+            data["results"],
             intent=intent,
             provider_id=self.provider_id,
             snippet_keys=("snippet", "content"),
         )
-        evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
-        results = _apply_evidence_policy(results, evidence_policy)
         result_json = _build_result_json(
             provider_id=self.provider_id,
             query=query,
             options=options,
             results=results,
-            evidence_policy=evidence_policy,
         )
         return WebSearchExecutionResult(result_json=result_json, usage=usage)
 
@@ -684,8 +648,6 @@ class BochaWebSearchProvider(_BaseWebSearchProvider):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         api_key = str(self.settings.web_search_bocha_api_key or "").strip()
         if not api_key:
@@ -755,15 +717,12 @@ class BochaWebSearchProvider(_BaseWebSearchProvider):
             url_keys=("url",),
             snippet_keys=("snippet", "summary", "content"),
         )
-        evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
-        results = _apply_evidence_policy(results, evidence_policy)
         return WebSearchExecutionResult(
             result_json=_build_result_json(
                 provider_id=self.provider_id,
                 query=query,
                 options=options,
                 results=results,
-                evidence_policy=evidence_policy,
             ),
             usage=usage,
         )
@@ -781,8 +740,6 @@ class DoubaoSearchWebSearchProvider(_BaseWebSearchProvider):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         api_key = str(self.settings.web_search_doubao_api_key or "").strip()
         if not api_key:
@@ -902,15 +859,12 @@ class DoubaoSearchWebSearchProvider(_BaseWebSearchProvider):
             url_keys=("Url",),
             snippet_keys=("Summary", "Snippet", "Content"),
         )
-        evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
-        results = _apply_evidence_policy(results, evidence_policy)
         return WebSearchExecutionResult(
             result_json=_build_result_json(
                 provider_id=self.provider_id,
                 query=query,
                 options=options,
                 results=results,
-                evidence_policy=evidence_policy,
             ),
             usage=usage,
         )
@@ -927,8 +881,6 @@ class ApifyWebSearchProvider(_BaseWebSearchProvider):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         api_token = str(self.settings.web_search_apify_api_token or "").strip()
         actor_id = str(self.settings.web_search_apify_actor_id or "").strip()
@@ -1005,15 +957,12 @@ class ApifyWebSearchProvider(_BaseWebSearchProvider):
             url_keys=("url", "link"),
             snippet_keys=("description", "snippet", "text", "content"),
         )
-        evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
-        results = _apply_evidence_policy(results, evidence_policy)
         return WebSearchExecutionResult(
             result_json=_build_result_json(
                 provider_id=self.provider_id,
                 query=query,
                 options=options,
                 results=results,
-                evidence_policy=evidence_policy,
             ),
             usage=usage,
         )
@@ -1031,8 +980,6 @@ class ZhihuWebSearchProvider(_BaseWebSearchProvider):
         *,
         query: str,
         options: dict[str, Any],
-        site_id: str,
-        run_id: str,
     ) -> WebSearchExecutionResult:
         access_secret = str(self.settings.web_search_zhihu_access_secret or "").strip()
         if not access_secret:
@@ -1229,15 +1176,12 @@ class ZhihuWebSearchProvider(_BaseWebSearchProvider):
         usage = self._usage(started)
         intent = str(options.get("intent") or "zhihu_research")
         results = _normalize_zhihu_results(raw_results, intent=intent)
-        evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
-        results = _apply_evidence_policy(results, evidence_policy)
         return WebSearchExecutionResult(
             result_json=_build_result_json(
                 provider_id=self.provider_id,
                 query=query,
                 options=options,
                 results=results,
-                evidence_policy=evidence_policy,
             ),
             usage=usage,
         )
@@ -1615,8 +1559,9 @@ def _build_result_json(
     query: str,
     options: dict[str, Any],
     results: list[dict[str, Any]],
-    evidence_policy: dict[str, Any],
 ) -> dict[str, Any]:
+    evidence_policy = _resolve_evidence_policy(options.get("evidence_policy"))
+    results = _apply_evidence_policy(results, evidence_policy)
     evidence_gate = _evidence_gate(results, evidence_policy)
     source_priority = _source_priority(str(options.get("intent") or "general_research"))
     evidence_pack = _build_search_evidence_pack(

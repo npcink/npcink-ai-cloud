@@ -6,8 +6,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 WEB_SEARCH_ABILITY = "npcink-cloud/web-search"
-NPCINK_WEB_SEARCH_ABILITY = "npcink-cloud/web-search"
-WEB_SEARCH_ABILITIES = frozenset({WEB_SEARCH_ABILITY, NPCINK_WEB_SEARCH_ABILITY})
+WEB_SEARCH_ABILITIES = frozenset({WEB_SEARCH_ABILITY})
 WEB_SEARCH_CONTRACT = "web_search.v1"
 SEARCH_EVIDENCE_PACK_CONTRACT = "search_evidence_pack.v1"
 SOURCE_EVIDENCE_CONTRACT = "source_evidence.v1"
