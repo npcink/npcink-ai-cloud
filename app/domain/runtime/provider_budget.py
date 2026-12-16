@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
@@ -459,9 +459,31 @@ class ProviderBudgetService:
         ):
             raise self._native_budget_error("image quote does not match the active route")
 
+    def claim_native_query(
+        self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
+        endpoint: str, amount: float, provider_ids: tuple[str, ...],
+    ) -> Callable[[bool], AbstractContextManager[NativeTextBudgetSettlement]]:
+        """One query per run, even if a replay selects a different source."""
+        self.require_fresh_source_group(session=session, run=run, provider_ids=provider_ids)
+        key = self._native_key(run, attempt)
+        tag = self._stable_id(json.dumps((run.site_id, endpoint, amount)))
+        receipt = self._claim_native(session, run, attempt.provider_id, None, key, tag, lambda: amount)
+        if receipt.replayed:
+            raise ProviderExecutionError(PROVIDER_BUDGET_DISPATCH_REPLAYED, "Query already reserved")
+
+        def settle(success: bool) -> AbstractContextManager[NativeTextBudgetSettlement]:
+            return self._native_settlement(
+                session=session, run=run, attempt=attempt, dispatch_key=key, quote_tag=tag,
+                claim_ids=receipt.claim_ids, tokens=(0, 0), price_dispatch=lambda: CnyTextCostEstimate(
+                    amount if success else None, "operator_per_query" if success else "usage_missing",
+                ),
+            )
+
+        return settle
+
     def _claim_native(
         self, session: Session, run: RunRecord, provider_id: str,
-        dispatch_request: ProviderExecutionRequest, dispatch_key: str, quote_tag: str,
+        dispatch_request: ProviderExecutionRequest | None, dispatch_key: str, quote_tag: str,
         reserve_amount: Callable[[], float],
     ) -> NativeTextBudgetClaimReceipt:
         policies, warning_ratio = self.native_limits(session, (provider_id,))

@@ -56,6 +56,7 @@ from app.domain.image_generation.provider_fetch import (
     ProviderImageFetchError,
     fetch_provider_image_url,
 )
+from app.domain.image_sources.contracts import image_query_price
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.probes import execute_probe
 from app.domain.provider_connections.cost_evidence import (
@@ -1495,6 +1496,14 @@ class ProviderConnectionAdminService:
                 "provider_connection.kind_unsupported",
                 f"unsupported provider kind: {resolved_kind!r}; "
                 f"allowed kinds: {', '.join(sorted(SUPPORTED_CONNECTION_KINDS))}",
+                status_code=400,
+            )
+        if resolved_kind.lower() == "image_source_provider" and (
+            {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys()
+            or ("query_price_cny" in raw_config and image_query_price(raw_config, normalized_provider_id, base_url) is None)
+        ):
+            raise ProviderConnectionAdminError(
+                "provider_connection.invalid_query_price", "Expected a nonnegative CNY/query price for this provider and base URL",
                 status_code=400,
             )
         config_json = {

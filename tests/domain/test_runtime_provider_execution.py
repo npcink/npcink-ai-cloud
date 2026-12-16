@@ -940,7 +940,17 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
 
     assert direct_repository_calls == 0
     assert direct_commercial_calls == 0
-    assert extracted_calls == 14
+    assert extracted_calls == 12
+    # Source success and failure now share one metering call inside the live CNY settlement.
+    source_tree = ast.parse((repository_root / "app/domain/image_sources/service.py").read_text())
+    source_calls = [
+        node for node in ast.walk(source_tree) if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"record_provider_call", "record_provider_call_usage"}
+    ]
+    source_call, = source_calls
+    assert ast.unparse(source_call.func) == "execution.record_provider_call"
+    assert any(arg.arg == "native_settlement" for arg in source_call.keywords)
     assert delegates_candidates
     assert service_provider_execute_calls == 0
     assert any(

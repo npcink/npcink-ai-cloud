@@ -364,9 +364,6 @@ def _apply_image_source_connection(
     settings.image_source_timeout_seconds = _positive_float(
         config.get("timeout_seconds"), settings.image_source_timeout_seconds
     )
-    settings.image_source_cost_per_query = _nonnegative_float(
-        config.get("cost_per_query") or config.get("cost"), settings.image_source_cost_per_query
-    )
     if not provider_seen:
         settings.image_source_provider = _string(config.get("provider_mode") or "auto").lower()
     return True

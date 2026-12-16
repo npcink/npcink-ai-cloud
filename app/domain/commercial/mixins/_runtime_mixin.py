@@ -821,9 +821,10 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 dedupe_key=f"provider_call:{provider_call.id}:{meter_key}",
                 payload_json=payload,
             )
-            # A confirmed single image needs no tokens. Unknown calls remain diagnostics.
+            # Stock search is charged once per sent query, independent of upstream cost evidence.
             unknown_native_call = (
                 meter_key == "provider_calls" and native_settlement is not None
+                and run.execution_kind != "image_source"
                 and (native_amount is None if run.execution_kind == "image_generation"
                      else provider_call.tokens_in == provider_call.tokens_out == 0)
             )

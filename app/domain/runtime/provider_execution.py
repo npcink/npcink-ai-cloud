@@ -354,7 +354,7 @@ class RuntimeProviderExecutionService:
                 tokens_out=usage.output_tokens if usage is not None else 0,
                 cost=0, retry_count=retry_count, fallback_used=fallback_used, error_code=error_code,
             )
-            return self._write_provider_call(
+            return self.record_provider_call(
                 repository=repository, run=run, command=command,
                 usage_context=context, native_settlement=settlement,
             )
@@ -366,14 +366,6 @@ class RuntimeProviderExecutionService:
         run: RunRecord,
         command: ProviderCallEvidenceCommand,
         usage_context: dict[str, object] | None = None,
-    ) -> ProviderCallRecord:
-        return self._write_provider_call(
-            repository=repository, run=run, command=command, usage_context=usage_context,
-        )
-
-    def _write_provider_call(
-        self, *, repository: RuntimeRepository, run: RunRecord,
-        command: ProviderCallEvidenceCommand, usage_context: dict[str, object] | None,
         native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> ProviderCallRecord:
         provider_call = repository.record_provider_call(
@@ -415,7 +407,7 @@ class RuntimeProviderExecutionService:
             )
         return provider_call
 
-    def _native_guard(self) -> ProviderBudgetService:
+    def native_guard(self) -> ProviderBudgetService:
         budget = self.budget_guard
         if not isinstance(budget, ProviderBudgetService):
             raise ProviderExecutionError(
@@ -427,7 +419,7 @@ class RuntimeProviderExecutionService:
     def validate_native_image_admission(
         self, *, session: Session, policy: dict[str, object], candidates: Sequence[ProviderCandidate], count: object,
     ) -> None:
-        budget = self._native_guard()
+        budget = self.native_guard()
         rows = policy.get("routing_candidates")
         evidence = policy.get("routing_explainability")
         if (
@@ -449,7 +441,7 @@ class RuntimeProviderExecutionService:
         self, *, execution_kind: str, policy: dict[str, object],
         candidates: Sequence[ProviderCandidate],
     ) -> ProviderBudgetService:
-        budget = self._native_guard()
+        budget = self.native_guard()
         budget.validate_native_text_chain(
             execution_kind=execution_kind, policy=policy, routes=[
                 (NativeTextBudgetAttempt(c.provider_id, c.model_id, c.instance_id, 0),
@@ -502,7 +494,7 @@ class RuntimeProviderExecutionService:
         if native_image:
             try:
                 # Admission/worker checked the chain; each reservation rechecks its actual target.
-                native_budget = self._native_guard()
+                native_budget = self.native_guard()
             except ProviderExecutionError as error:
                 fail_candidate(None, False, error.error_code, IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE)
                 return

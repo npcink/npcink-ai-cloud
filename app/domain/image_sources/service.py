@@ -8,9 +8,13 @@ from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import unquote, urlsplit
 
 import httpx
+from sqlalchemy import select
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.base import ProviderExecutionError
+from app.adapters.providers.registry import execution_connections_by_provider
 from app.core.config import Settings
+from app.core.models import ProviderConnection
+from app.core.secrets import decrypt_provider_connection_secret
 from app.domain.image_generation.contracts import (
     IMAGE_GENERATION_CLOUD_ABILITY,
     IMAGE_GENERATION_CONTRACT,
@@ -24,15 +28,17 @@ from app.domain.image_sources.contracts import (
     IMAGE_CANDIDATE_CONTRACT,
     ImageSourceContractViolation,
     coerce_positive_int,
+    image_query_price,
     validate_image_source_runtime_contract,
 )
 from app.domain.provider_response import provider_result_url, response_too_large
+from app.domain.runtime.provider_budget import NativeTextBudgetAttempt
+from app.domain.runtime.provider_execution import ProviderCallEvidenceCommand
 
 if TYPE_CHECKING:
-    from sqlalchemy.orm import Session
-
+    from app.adapters.repositories.runtime_repository import RuntimeRepository
     from app.core.models import RunRecord
-    from app.domain.runtime.provider_execution import ProviderBudgetGuard
+    from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 
 MAX_QUERY_CHARS = 300
 MAX_TEXT_CHARS = 300
@@ -49,7 +55,6 @@ class ImageSourceProviderUsage:
     instance_id: str
     region: str
     latency_ms: int
-    cost: float = 0.0
     error_code: str | None = None
 
 
@@ -80,20 +85,16 @@ class ImageSourceService:
     def execute(
         self,
         *,
-        site_id: str,
-        ability_name: str,
-        contract_version: str,
+        repository: RuntimeRepository,
+        run: RunRecord,
+        execution: RuntimeProviderExecutionService,
         input_payload: dict[str, Any],
-        run_id: str,
         site_knowledge_context: dict[str, Any] | None = None,
         llm_prompt_plan: dict[str, Any] | None = None,
-        budget_guard: ProviderBudgetGuard | None = None,
-        budget_session: Session | None = None,
-        budget_run: RunRecord | None = None,
     ) -> ImageSourceExecutionResult:
         validate_image_source_runtime_contract(
-            ability_name=ability_name,
-            contract_version=contract_version,
+            ability_name=run.ability_name,
+            contract_version=run.contract_version or "",
             input_payload=input_payload,
         )
         query = _image_source_provider_query(input_payload)
@@ -108,41 +109,39 @@ class ImageSourceService:
             llm_prompt_plan=llm_prompt_plan,
         )
         provider = _build_provider(_resolve_provider(self.settings, options["provider"]), self.settings)
-        permit = None
-        if budget_guard is not None:
-            if budget_session is None or budget_run is None:
-                raise ValueError("a budgeted source search requires its session and run")
-            try:
-                budget_guard.require_fresh_source_group(
-                    session=budget_session, run=budget_run, provider_ids=IMAGE_SOURCE_IDS,
-                )
-                # A missing credential is not a billable attempt.
-                _provider_key(self.settings, provider.provider_id)
-                request = ProviderExecutionRequest(
-                    run_id=run_id, site_id=site_id, ability_name=ability_name,
-                    profile_id=budget_run.profile_id, execution_kind=budget_run.execution_kind,
-                    model_id=provider.model_id, instance_id=provider.instance_id,
-                    endpoint_variant=provider.provider_id, trace_id=budget_run.trace_id or run_id,
-                    input_payload={}, policy={}, timeout_ms=0,
-                    budget_minimum_cost_usd=provider.query_cost,
-                )
-                permit = budget_guard.claim_for_dispatch(
-                    session=budget_session, run=budget_run, provider_id=provider.provider_id,
-                    model_id=provider.model_id, request=request,
-                )
-            except ProviderExecutionError as error:
-                raise ImageSourceProviderError(error.error_code, error.message) from error
-
-        actual_cost = None
+        session = repository.session
+        site_id, run_id = run.site_id, run.run_id
         try:
-            result = provider.search(query=query, options=options, site_id=site_id, run_id=run_id)
-            actual_cost = result.usage.cost
-            return result
-        finally:
-            if permit is not None and budget_guard is not None and budget_session is not None:
-                budget_guard.reconcile(
-                    session=budget_session, claim_ids=permit.claim_ids, actual_cost_usd=actual_cost or None,
+            settle = execution.native_guard().claim_native_query(
+                session=session, run=run, provider_ids=IMAGE_SOURCE_IDS,
+                attempt=NativeTextBudgetAttempt(provider.provider_id, provider.model_id, provider.instance_id, 0),
+                endpoint=provider.endpoint, amount=provider.query_price(repository),
+            )
+            session.commit()  # A committed permit cannot authorize another GET, even at zero price.
+            started = time.monotonic()
+            failure: ImageSourceProviderError | None = None
+            try:
+                result = provider.search(query=query, options=options, site_id=site_id, run_id=run_id)
+            except ImageSourceProviderError as error:
+                failure = error
+            except Exception:
+                failure = ImageSourceProviderError("provider.upstream_error", "Image source search failed")
+            with settle(failure is None) as proof:
+                execution.record_provider_call(
+                    repository=repository, run=run, native_settlement=proof,
+                    command=ProviderCallEvidenceCommand(
+                        provider_id=provider.provider_id, model_id=provider.model_id, instance_id=provider.instance_id,
+                        region=self.settings.deployment_region or "unspecified",
+                        latency_ms=max(0, int((time.monotonic() - started) * 1000)),
+                        tokens_in=0, tokens_out=0, cost=0, retry_count=0, fallback_used=False,
+                        error_code=failure.error_code if failure else None,
+                    ),
                 )
+            if failure:
+                raise failure
+            return result
+        except ProviderExecutionError as error:
+            raise ImageSourceProviderError(error.error_code, error.message) from error
 
 
 class _BaseImageProvider:
@@ -152,6 +151,39 @@ class _BaseImageProvider:
 
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        self.api_key = _provider_key(settings, self.provider_id)
+        base = str(getattr(settings, f"image_source_{self.provider_id}_base_url") or "").strip()
+        suffix = {"unsplash": "/search/photos", "pixabay": "/", "pexels": "/search"}[self.provider_id]
+        self.base_url = base.rstrip("/")
+        self.endpoint = self.base_url + suffix
+        parsed = urlsplit(self.endpoint)
+        if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+                or parsed.query or parsed.fragment):
+            raise ImageSourceProviderError("image_source.invalid_endpoint", "Invalid source endpoint")
+
+    def query_price(self, repository: RuntimeRepository) -> float:
+        rows = repository.session.scalars(select(ProviderConnection).where(
+            ProviderConnection.enabled.is_(True), ProviderConnection.provider_type == "image_source_provider",
+        ).execution_options(populate_existing=True))
+        matches = execution_connections_by_provider(rows).get(self.provider_id, [])
+        if len(matches) == 1:
+            row = matches[0]
+            config = row.config_json if isinstance(row.config_json, dict) else {}
+            price = image_query_price(config, self.provider_id, self.base_url)
+            if (
+                price is not None and config.get("kind") == "image_source_provider"
+                and config.get("provider_id") == self.provider_id
+                and (config.get("provider_mode") or "auto") == self.settings.image_source_provider
+                and row.base_url.rstrip("/") == self.base_url
+            ):
+                try:
+                    if decrypt_provider_connection_secret(row.secret_ciphertext, settings=self.settings) == self.api_key:
+                        return price
+                except RuntimeError:
+                    pass
+        raise ImageSourceProviderError(
+            "provider.budget_configuration_missing", "Missing or ambiguous source query price or binding",
+        )
 
     def search(
         self,
@@ -163,10 +195,6 @@ class _BaseImageProvider:
     ) -> ImageSourceExecutionResult:
         raise NotImplementedError
 
-    @property
-    def query_cost(self) -> float:
-        return max(0.0, float(self.settings.image_source_cost_per_query or 0.0))
-
     def _usage(self, started: float, *, error_code: str | None = None) -> ImageSourceProviderUsage:
         return ImageSourceProviderUsage(
             provider_id=self.provider_id,
@@ -174,7 +202,6 @@ class _BaseImageProvider:
             instance_id=self.instance_id,
             region=str(self.settings.deployment_region or "unspecified"),
             latency_ms=max(0, int((time.monotonic() - started) * 1000)),
-            cost=self.query_cost,
             error_code=error_code,
         )
 
@@ -183,7 +210,6 @@ class _BaseImageProvider:
         *,
         query: str,
         options: dict[str, Any],
-        url: str,
         params: dict[str, Any],
         response_key: str,
         normalize: Callable[[Any], dict[str, Any]],
@@ -191,9 +217,11 @@ class _BaseImageProvider:
     ) -> ImageSourceExecutionResult:
         started = time.monotonic()
         payload = self._request_json(
-            started=started, method="GET", url=url, params=params, headers=headers,
+            started=started, method="GET", url=self.endpoint, params=params, headers=headers,
             fast_first=options.get("latency_mode") == "fast_first",
         )
+        if not isinstance(payload.get(response_key), list):
+            raise ImageSourceProviderError("provider.invalid_response", "Invalid source query result")
         return _build_result(
             provider_id=self.provider_id,
             query=query,
@@ -216,7 +244,7 @@ class _BaseImageProvider:
             request_timeout = float(self.settings.image_source_timeout_seconds)
             if fast_first:
                 request_timeout = min(request_timeout, 4.0)
-            with httpx.Client(timeout=request_timeout) as client:
+            with httpx.Client(timeout=request_timeout, trust_env=False) as client:
                 response = client.request(
                     method,
                     url,
@@ -268,8 +296,6 @@ class UnsplashImageSourceProvider(_BaseImageProvider):
         site_id: str,
         run_id: str,
     ) -> ImageSourceExecutionResult:
-        api_key = _provider_key(self.settings, self.provider_id)
-        base_url = str(self.settings.image_source_unsplash_base_url or "").strip().rstrip("/")
         params: dict[str, Any] = {
             "query": query,
             "per_page": int(options["per_page"]),
@@ -279,9 +305,9 @@ class UnsplashImageSourceProvider(_BaseImageProvider):
         if options.get("color"):
             params["color"] = options["color"]
         return self._search_get(
-            query=query, options=options, url=f"{base_url}/search/photos", params=params,
+            query=query, options=options, params=params,
             response_key="results", normalize=_normalize_unsplash,
-            headers={"Authorization": f"Client-ID {api_key}"},
+            headers={"Authorization": f"Client-ID {self.api_key}"},
         )
 
 
@@ -296,12 +322,8 @@ class PixabayImageSourceProvider(_BaseImageProvider):
         site_id: str,
         run_id: str,
     ) -> ImageSourceExecutionResult:
-        api_key = _provider_key(self.settings, self.provider_id)
-        base_url = str(self.settings.image_source_pixabay_base_url or "").strip()
-        if base_url and not base_url.endswith("/"):
-            base_url = f"{base_url}/"
         params: dict[str, Any] = {
-            "key": api_key,
+            "key": self.api_key,
             "q": query,
             "per_page": int(options["per_page"]),
             "image_type": "photo",
@@ -313,7 +335,7 @@ class PixabayImageSourceProvider(_BaseImageProvider):
         if orientation == "portrait":
             params["orientation"] = "vertical"
         return self._search_get(
-            query=query, options=options, url=base_url, params=params,
+            query=query, options=options, params=params,
             response_key="hits", normalize=_normalize_pixabay,
         )
 
@@ -329,8 +351,6 @@ class PexelsImageSourceProvider(_BaseImageProvider):
         site_id: str,
         run_id: str,
     ) -> ImageSourceExecutionResult:
-        api_key = _provider_key(self.settings, self.provider_id)
-        base_url = str(self.settings.image_source_pexels_base_url or "").strip().rstrip("/")
         params: dict[str, Any] = {
             "query": query,
             "per_page": int(options["per_page"]),
@@ -338,9 +358,9 @@ class PexelsImageSourceProvider(_BaseImageProvider):
         if options.get("orientation") in {"landscape", "portrait", "square"}:
             params["orientation"] = options["orientation"]
         return self._search_get(
-            query=query, options=options, url=f"{base_url}/search", params=params,
+            query=query, options=options, params=params,
             response_key="photos", normalize=_normalize_pexels,
-            headers={"Authorization": api_key},
+            headers={"Authorization": self.api_key},
         )
 
 

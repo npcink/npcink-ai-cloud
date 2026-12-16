@@ -112,7 +112,6 @@ from app.domain.image_sources.contracts import (
 )
 from app.domain.image_sources.service import (
     ImageSourceProviderError,
-    ImageSourceProviderUsage,
     ImageSourceService,
 )
 from app.domain.media_artifacts import ArtifactStore, build_artifact_store
@@ -303,7 +302,7 @@ _SKIP_AUTO_SEARCH_ESTIMATE = (
 
 
 def _source_call_evidence(
-    usage: WebSearchProviderUsage | ImageSourceProviderUsage | ImageContextEvidenceProviderUsage,
+    usage: WebSearchProviderUsage | ImageContextEvidenceProviderUsage,
     *,
     error_code: str | None,
     tokens_in: int = 0,
@@ -5401,16 +5400,12 @@ class RuntimeService:
                 )
         try:
             execution = ImageSourceService(self.settings).execute(
-                site_id=run.site_id,
-                ability_name=run.ability_name,
-                contract_version=run.contract_version or "",
+                repository=repository,
+                run=run,
+                execution=self.provider_execution_service,
                 input_payload=payload,
-                run_id=run.run_id,
                 site_knowledge_context=site_knowledge_context,
                 llm_prompt_plan=llm_prompt_plan,
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_session=repository.session,
-                budget_run=run,
             )
         except ImageSourceContractViolation as error:
             self.run_lifecycle_service.fail_run(
@@ -5425,14 +5420,6 @@ class RuntimeService:
             )
             return
         except ImageSourceProviderError as error:
-            if error.usage is not None:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=_source_call_evidence(
-                        error.usage, error_code=error.usage.error_code or error.error_code,
-                    ),
-                )
             self.run_lifecycle_service.fail_run(
                 repository,
                 run,
@@ -5445,13 +5432,6 @@ class RuntimeService:
             )
             return
 
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=_source_call_evidence(
-                execution.usage, error_code=execution.usage.error_code,
-            ),
-        )
         self.run_lifecycle_service.succeed_run(
             repository,
             run,

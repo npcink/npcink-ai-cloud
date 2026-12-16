@@ -312,7 +312,6 @@ class Settings(BaseSettings):
     image_source_pexels_base_url: str = Field(default="https://api.pexels.com/v1")
     image_source_pexels_api_key: str | None = Field(default=None)
     image_source_timeout_seconds: float = Field(default=15.0)
-    image_source_cost_per_query: float = Field(default=0.0)
     openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1")
     openrouter_api_key: str | None = Field(default=None)
     openrouter_timeout_seconds: float = Field(default=30.0)
@@ -792,8 +791,6 @@ class Settings(BaseSettings):
         self.image_source_provider = image_source_provider
         if self.image_source_timeout_seconds <= 0:
             raise ValueError("image_source_timeout_seconds must be greater than 0")
-        if self.image_source_cost_per_query < 0:
-            raise ValueError("image_source_cost_per_query must be zero or greater")
         if (
             image_source_provider == "unsplash"
             and not str(self.image_source_unsplash_access_key or "").strip()
