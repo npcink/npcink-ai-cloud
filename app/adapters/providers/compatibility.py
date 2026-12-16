@@ -265,37 +265,13 @@ def estimate_token_cost(
     if all(rate is None for rate in relevant_rates):
         return TokenCostEstimate(total_cost=0.0, mode="unpriced")
 
-    cache_read_rate = (
-        price_cache_read if price_cache_read is not None else price_input
-    )
-    cache_write_rate = (
-        price_cache_write if price_cache_write is not None else price_input
-    )
-    missing_required_rate = (
-        usage.uncached_input_tokens > 0
-        and price_input is None
-        or usage.output_tokens > 0
-        and price_output is None
-        or usage.cache_read_tokens > 0
-        and cache_read_rate is None
-        or usage.cache_write_tokens > 0
-        and cache_write_rate is None
-    )
-    used_conservative_cache_rate = (
-        usage.cache_read_tokens > 0
-        and price_cache_read is None
-        and price_input is not None
-        or usage.cache_write_tokens > 0
-        and price_cache_write is None
-        and price_input is not None
-    )
-
     terms = (
         (price_input, usage.uncached_input_tokens),
-        (cache_read_rate, usage.cache_read_tokens),
-        (cache_write_rate, usage.cache_write_tokens),
+        (price_input if price_cache_read is None else price_cache_read, usage.cache_read_tokens),
+        (price_input if price_cache_write is None else price_cache_write, usage.cache_write_tokens),
         (price_output, usage.output_tokens),
     )
+    missing_required_rate = any(tokens > 0 and rate is None for rate, tokens in terms)
     if exact:
         total = sum((Decimal(str(rate or 0)) * tokens for rate, tokens in terms), Decimal(0))
         total /= 1_000_000
@@ -310,7 +286,10 @@ def estimate_token_cost(
 
     if missing_required_rate:
         mode = "partial_rates"
-    elif used_conservative_cache_rate:
+    elif price_input is not None and (
+        (usage.cache_read_tokens > 0 and price_cache_read is None)
+        or (usage.cache_write_tokens > 0 and price_cache_write is None)
+    ):
         mode = "conservative_input_rate"
     elif usage.cache_read_tokens > 0 or usage.cache_write_tokens > 0:
         mode = "cache_rates"

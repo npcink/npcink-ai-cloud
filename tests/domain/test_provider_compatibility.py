@@ -118,6 +118,31 @@ def test_cache_cost_is_conservative_when_cache_rates_are_unknown() -> None:
     assert estimate.mode == "conservative_input_rate"
 
 
+@pytest.mark.parametrize("exact", [False, True])
+@pytest.mark.parametrize(
+    ("price_input", "price_read", "price_write", "output", "mode", "cost"),
+    [
+        (2.0, None, 0.0, 2, "partial_rates", 0.000014),
+        (2.0, 0.0, None, 0, "conservative_input_rate", 0.000026),
+        (0.0, None, 0.0, 0, "conservative_input_rate", 0.0),
+        (2.0, 0.0, 0.0, 0, "cache_rates", 0.0),
+        (None, 0.0, 6.0, 0, "cache_rates", 0.000078),
+    ],
+)
+def test_cache_fallback_preserves_missing_rate_priority_and_explicit_zero(
+    exact, price_input, price_read, price_write, output, mode, cost,
+) -> None:
+    usage = normalize_anthropic_usage({
+        "cache_read_input_tokens": 7, "cache_creation_input_tokens": 13, "output_tokens": output,
+    })
+    estimate = estimate_token_cost(
+        usage,
+        price_input=price_input, price_output=None,
+        price_cache_read=price_read, price_cache_write=price_write, exact=exact,
+    )
+    assert (estimate.mode, estimate.total_cost) == (mode, cost)
+
+
 def test_observed_provider_cohort_repricing_uses_cache_rates_without_double_counting() -> (
     None
 ):
