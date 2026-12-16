@@ -351,7 +351,7 @@ def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
     commercial = CommercialService(disposable_pg)
     with get_session(disposable_pg) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
-        command, ids, _ = reserve_bound(session, budget)
+        command, receipt = reserve_bound(session, budget)
         session.commit()
     barrier = Barrier(3)
 
@@ -362,7 +362,8 @@ def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
             held = list(session.scalars(select(ProviderBudgetClaim)))
             assert {row.status for row in held} == {"claimed"}
             barrier.wait(timeout=10)
-            call = finish_bound(session, commercial, budget, command, ids[::-1] if index else ids)
+            returned = replace(receipt, claim_ids=receipt.claim_ids[::-1]) if index else receipt
+            call = finish_bound(session, commercial, budget, command, returned)
             sleep(0.08)
             assert {row.status for row in held} == {"reconciled"}
             session.commit()
@@ -377,6 +378,158 @@ def test_postgres_concurrent_native_results_share_one_call_cost_and_credit(
         assert len(claims) == 2 and {r.actual_cost for r in claims} == {0.00182}
         counters = _counter_state(session)
         assert len(counters) == 2 and {row[1] for row in counters.values()} == {0.00182}
+
+
+@pytest.mark.parametrize(("case", "http_status", "amount", "code"), [
+    ("success", 200, 0.00182, None),
+    ("rejected-output", 200, 0.00182, "provider.output_contract_invalid"),
+    ("incomplete", 200, 0.00182, "provider.output_contract_invalid"),
+    ("known-zero-output", 200, 0.00102, None),
+    ("explicit-zero-price", 200, 0.0, None),
+    ("client-error", 400, 0.00182, "provider.invalid_request"),
+    ("rate-limited", 429, 0.00182, "provider.rate_limited"),
+    ("unavailable", 503, 0.00182, "provider.upstream_unavailable"),
+    ("missing-output", 503, None, "provider.upstream_unavailable"),
+    ("bad-cache", 200, None, None),
+    ("timeout", None, None, "provider.timeout"),
+])
+def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter(
+    disposable_pg: str, monkeypatch: pytest.MonkeyPatch, case: str, http_status: int | None,
+    amount: float | None, code: str | None,
+) -> None:
+    import httpx
+
+    from app.adapters.providers.openai import OpenAIProviderAdapter
+    from app.adapters.repositories.runtime_repository import RuntimeRepository
+    from app.core.models import CreditLedgerEntry, ProviderCallRecord, RunRecord
+    from app.domain.commercial.service import CommercialService
+    from app.domain.routing.models import RoutingCandidate
+    from app.domain.runtime.provider_budget import NativeTextBudgetAttempt
+    from app.domain.runtime.provider_execution import ProviderOutputDecision
+    from tests.domain.test_native_call_metering import RUN_ID, _deny_fx, _events, seed_metering_run
+    from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
+    from tests.domain.test_native_text_pricing import QUOTE
+
+    seed_metering_run(disposable_pg)
+    _deny_fx(monkeypatch)
+    clock = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
+    budget = ProviderBudgetService(now_factory=lambda: clock[0])
+    commercial = CommercialService(disposable_pg)
+    service = RuntimeProviderExecutionService(usage_recorder=commercial)
+    quote = ({**QUOTE, "price_input": 0, "price_output": 0, "price_cache_read": 0}
+             if case == "explicit-zero-price" else QUOTE)
+    shaped, request = native_request(RUN_ID, quote=quote, endpoint="responses")
+    request = replace(request, model_id="deepseek-v4-flash", policy={"max_output_tokens": 100})
+    shaped.policy_json["routing_candidates"][0]["model_id"] = request.model_id
+    candidate = RoutingCandidate("openai", request.model_id, request.instance_id,
+                                 "responses", "fixture", 100, "healthy")
+
+    sent: list[str] = []
+
+    def reply(sent_request: httpx.Request) -> httpx.Response:
+        assert sent_request.url.host == "fixture.invalid"
+        sent.append(sent_request.url.path)
+        if http_status is None:
+            raise httpx.ReadTimeout("simulated deadline", request=sent_request)
+        usage = {"input_tokens": 1000, "output_tokens": 100,
+                 "input_tokens_details": {"cached_tokens": 500},
+                 "output_tokens_details": {"reasoning_tokens": 20},
+                 "cost": 9876, "raw": "spoofed"}
+        if case == "known-zero-output":
+            usage.update(output_tokens=0, output_tokens_details={})
+        elif case == "missing-output":
+            usage.pop("output_tokens")
+        elif case == "bad-cache":
+            usage["input_tokens_details"] = {"cached_tokens": 1200}
+        return httpx.Response(http_status, json={
+            "error": {"message": "mock failure"}, "output_text": "mock output",
+            "status": "incomplete" if case == "incomplete" else "completed", "usage": usage,
+        })
+
+    adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture",
+                                    transport=httpx.MockTransport(reply))
+    with get_session(disposable_pg) as session:
+        run = session.get_one(RunRecord, RUN_ID)
+        run.policy_json = shaped.policy_json
+        request = replace(request, site_id=run.site_id)
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        receipt = reserve(session, run, request, budget)
+        assert receipt.dispatch_request is not None
+        session.commit()
+        outcome: ProviderExecutionResult | ProviderExecutionError
+        try:
+            outcome = adapter.execute(receipt.dispatch_request)
+        except ProviderExecutionError as error:
+            outcome = error
+        if amount is not None and isinstance(outcome, ProviderExecutionResult):
+            assert outcome.cost > 0  # implicit legacy DeepSeek USD estimate is ignored
+        decision = (ProviderOutputDecision(False, {}, error_code=code or "",
+                                           usage_context={"raw": "spoofed"})
+                    if case == "rejected-output" else None)
+        clock[0] += timedelta(minutes=2)
+        call = service.record_native_text_call(
+            repository=RuntimeRepository(session), run=run, budget=budget, candidate=candidate,
+            receipt=receipt, outcome=outcome, output_decision=decision,
+        )
+        session.commit()
+        replay = reserve(session, run, request, budget)
+        assert replay.replayed and replay.dispatch_request is None
+        assert service.record_native_text_call(
+            repository=RuntimeRepository(session), run=run, budget=budget,
+            candidate=candidate, receipt=replace(replay, claim_ids=replay.claim_ids[::-1]),
+            outcome=ProviderExecutionError("provider.timeout", "unrelated replay result"),
+        ).id == call.id
+        assert sent == ["/v1/responses"]
+        assert (call.error_code, call.cost) == (code, 0)
+        assert list(session.scalars(select(ProviderCallRecord))) == [call]
+        events = _events(session, call.id)
+        payload = events["provider_calls"].payload_json
+        assert {"cost", "cost_usd", "raw"}.isdisjoint(payload)
+        assert payload["provider_id"] == "openai" and payload["error_code"] == code
+        assert "cost" not in events
+        credits = list(session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.provider_call_id == call.id,
+        )))
+        if amount is None:
+            assert (call.tokens_in, call.tokens_out) == (0, 0)
+            assert set(events) == {"provider_calls"} and not credits
+            assert "reasoning_tokens" not in payload
+        else:
+            expected_output = 0 if case == "known-zero-output" else 100
+            assert (call.tokens_in, call.tokens_out) == (1000, expected_output)
+            assert events["tokens_total"].quantity == 1000 + expected_output
+            assert payload.get("reasoning_tokens", 0) == (20 if expected_output else 0)
+            assert len(credits) == 1 and credits[0].source_type == "tokens_total"
+            assert events["cost_cny"].quantity == amount and events["cost_cny"].currency == "CNY"
+        if case == "timeout":
+            with pytest.raises(ProviderExecutionError, match="different disposition"):
+                budget.release_native_text_before_dispatch(
+                    session=session, run=run, claim_ids=receipt.claim_ids,
+                    attempt=NativeTextBudgetAttempt(
+                        "openai", request.model_id, request.instance_id, 0,
+                    ),
+                )
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 and {r.actual_cost for r in claims} == {amount}
+        assert {r.status for r in claims} == {"reconciled"}
+        counters = _counter_state(session)
+        expected_reserved = receipt.estimated_cost_cny if amount is None else amount
+        assert len(counters) == 2 and {row[1] for row in counters.values()} == {expected_reserved}
+        assert all("2026-12" in scope for scope in counters)
+        if case == "unavailable":
+            retry = reserve(session, run, replace(request, retry_count=1), budget)
+            assert retry.dispatch_request is not None
+            assert set(retry.claim_ids).isdisjoint(receipt.claim_ids)
+            with pytest.raises(ProviderExecutionError) as retry_error:
+                adapter.execute(retry.dispatch_request)
+            retry_call = service.record_native_text_call(
+                repository=RuntimeRepository(session), run=run, budget=budget,
+                candidate=candidate, receipt=retry, outcome=retry_error.value, retry_count=1,
+            )
+            session.commit()
+            assert retry_call.id != call.id and retry_call.retry_count == 1
+            assert _events(session, retry_call.id)["cost_cny"].quantity == 0.00182
+            assert sent == ["/v1/responses", "/v1/responses"]
 
 
 @pytest.mark.parametrize("case", ["aliased", "ambiguous", "mixed"])

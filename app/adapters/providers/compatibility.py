@@ -67,6 +67,16 @@ class NormalizedProviderUsage:
     def total_tokens(self) -> int:
         return self.total_input_tokens + self.output_tokens
 
+    def is_complete(self) -> bool:
+        parts = (self.uncached_input_tokens, self.cache_read_tokens, self.cache_write_tokens)
+        counts = (self.total_input_tokens, self.output_tokens, self.reasoning_tokens, *parts)
+        return (
+            all(type(count) is int and count >= 0 for count in counts)
+            and 0 < self.total_tokens <= 2_147_483_647
+            and sum(parts) == self.total_input_tokens
+            and self.reasoning_tokens <= self.output_tokens
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TokenCostEstimate:
@@ -175,8 +185,7 @@ def read_openai_usage(
         return normalized, None
 
     # The pair is required, and all-zero is the existing unknown/placeholder case.
-    if (input_field not in payload or output_field not in payload
-            or not 0 < normalized.total_tokens <= 2_147_483_647):
+    if input_field not in payload or output_field not in payload:
         return normalized, None
     alternative_input = "prompt_tokens" if input_field == "input_tokens" else "input_tokens"
     alternative_details = payload.get(f"{alternative_input}_details")
@@ -201,14 +210,14 @@ def read_openai_usage(
         (uncached_input_tokens, cache_misses),
         (reasoning_tokens, reasoning_counts),
     )
-    if reasoning_tokens > output_tokens or any(
+    if any(
         type(value) is not int or value != expected
         for expected, values in checks for value in values
     ):
         return normalized, None
-    if reasoning_tokens != normalized.reasoning_tokens:
-        return normalized, replace(normalized, reasoning_tokens=reasoning_tokens)
-    return normalized, normalized
+    reported = (replace(normalized, reasoning_tokens=reasoning_tokens)
+                if reasoning_tokens != normalized.reasoning_tokens else normalized)
+    return normalized, reported if reported.is_complete() else None
 
 
 def _usage_object(value: object) -> dict[str, Any]:

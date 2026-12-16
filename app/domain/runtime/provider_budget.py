@@ -420,10 +420,13 @@ class ProviderBudgetService:
     def native_text_settlement(
         self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
         claim_ids: tuple[str, ...], usage: NormalizedProviderUsage | None,
-        dispatched: bool = True,
+        endpoint_variant: str | None = None,
+        dispatch_request: ProviderExecutionRequest | None = None, dispatched: bool = True,
     ) -> Iterator[NativeTextBudgetSettlement]:
         """Hold the attempt and its original periods through local result metering."""
-        dispatch_key, quote, quote_tag, _ = self._native_identity(run, attempt)
+        dispatch_key, quote, quote_tag, endpoint = self._native_identity(run, attempt)
+        if dispatched and endpoint_variant != endpoint:
+            raise self._native_budget_error("CNY result does not match the frozen text protocol")
         expected = tuple(self._claim_id(dispatch_key, period, quote_tag)
                          for period in ("day", "month"))
         if len(claim_ids) != 2 or set(claim_ids) != set(expected):
@@ -446,8 +449,23 @@ class ProviderBudgetService:
                 raise self._native_budget_error("CNY attempt already has a different disposition")
             estimate = None
             if dispatched:
-                if usage is not None:
-                    self._validate_native_usage(usage)
+                # A replay can return an existing result, but cannot create the first one.
+                if (
+                    not isinstance(dispatch_request, ProviderExecutionRequest)
+                    or type(dispatch_request.retry_count) is not int
+                    or (
+                        dispatch_request.run_id, dispatch_request.site_id,
+                        dispatch_request.execution_kind, dispatch_request.endpoint_variant,
+                        dispatch_request.model_id, dispatch_request.instance_id,
+                        dispatch_request.retry_count,
+                    ) != (run.run_id, run.site_id, "text", endpoint,
+                          attempt.model_id, attempt.instance_id, attempt.retry_count)
+                ):
+                    raise self._native_budget_error(
+                        "CNY result requires a fresh matching dispatch request",
+                    )
+                if usage is not None and not usage.is_complete():
+                    raise self._native_budget_error("invalid normalized CNY usage")
                 estimate = (estimate_cny_text_cost(usage, quote) if usage is not None
                             else CnyTextCostEstimate(None, "usage_missing"))
                 if estimate.mode == "invalid_quote":
@@ -546,15 +564,6 @@ class ProviderBudgetService:
         if starts[0].replace(day=1) != starts[1]:
             raise invalid()
         return day.status
-
-    def _validate_native_usage(self, usage: NormalizedProviderUsage) -> None:
-        input_parts = (
-            usage.uncached_input_tokens, usage.cache_read_tokens, usage.cache_write_tokens,
-        )
-        if any(type(value) is not int or value < 0 for value in (
-            usage.total_input_tokens, usage.output_tokens, *input_parts,
-        )) or sum(input_parts) != usage.total_input_tokens:
-            raise self._native_budget_error("invalid normalized CNY usage")
 
     def _apply_settlement(
         self, counters: dict[str, ProviderBudgetCounter], claims: list[ProviderBudgetClaim],
@@ -1127,7 +1136,10 @@ class ProviderBudgetService:
         self, run: RunRecord, attempt: NativeTextBudgetAttempt,
     ) -> tuple[str, dict[str, object], str, str]:
         route = (attempt.provider_id, attempt.model_id, attempt.instance_id)
-        if run.execution_kind != "text" or not all(route) or attempt.retry_count < 0:
+        if (
+            run.execution_kind != "text" or not all(route)
+            or type(attempt.retry_count) is not int or not 0 <= attempt.retry_count <= 2_147_483_647
+        ):
             raise self._native_budget_error("CNY attempt requires a complete route and retry")
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         saved = policy.get("routing_candidates")

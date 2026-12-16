@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from time import monotonic_ns
 from typing import Any, Protocol
 
@@ -27,6 +27,7 @@ from app.domain.catalog.pricing import CnyTextCostEstimate
 from app.domain.runtime.models import model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
+    NativeTextBudgetClaimReceipt,
     ProviderBudgetClaimReceipt,
     ProviderBudgetService,
 )
@@ -290,23 +291,24 @@ class RuntimeProviderExecutionService:
         return assessment.usage_context() if assessment is not None else None
 
     def record_native_text_call(
-        self, *, repository: RuntimeRepository, run: RunRecord,
-        command: ProviderCallEvidenceCommand, budget: ProviderBudgetService,
-        claim_ids: tuple[str, ...], usage: NormalizedProviderUsage | None,
-        usage_context: dict[str, object] | None = None,
+        self, *, repository: RuntimeRepository, run: RunRecord, budget: ProviderBudgetService,
+        candidate: ProviderCandidate, receipt: NativeTextBudgetClaimReceipt,
+        outcome: ProviderExecutionResult | ProviderExecutionError,
+        retry_count: int = 0, fallback_used: bool = False,
+        output_decision: ProviderOutputDecision | None = None,
     ) -> ProviderCallRecord:
-        """Isolated CNY result seam; no real runtime caller may dispatch through it."""
-        if command.cost != 0 or command.budget_claim_ids or command.native_text_cost is not None:
-            raise ValueError("CNY settlement derives cost from the frozen quote and usage")
-        if usage is not None and (command.tokens_in, command.tokens_out) != (
-            usage.total_input_tokens, usage.output_tokens,
-        ):
-            raise ValueError("normalized CNY usage disagrees with call tokens")
+        """Settle one already-dispatched CNY attempt in isolation, not legacy cost or metadata."""
         attempt = NativeTextBudgetAttempt(
-            command.provider_id, command.model_id, command.instance_id, command.retry_count,
+            candidate.provider_id, candidate.model_id, candidate.instance_id, retry_count,
         )
+        usage = outcome.reported_usage
+        if not isinstance(usage, NormalizedProviderUsage) or not usage.is_complete():
+            usage = None
+        dispatch_request = None if receipt.replayed else receipt.dispatch_request
         with budget.native_text_settlement(
-            session=repository.session, run=run, attempt=attempt, claim_ids=claim_ids, usage=usage,
+            session=repository.session, run=run, attempt=attempt, claim_ids=receipt.claim_ids,
+            endpoint_variant=candidate.endpoint_variant, dispatch_request=dispatch_request,
+            usage=usage,
         ) as settlement:
             if settlement.replayed:
                 prior = repository.get_native_budget_call(run.run_id, settlement.day_claim_id)
@@ -315,20 +317,35 @@ class RuntimeProviderExecutionService:
                 ):
                     raise ValueError("CNY settlement has no matching call evidence")
                 return prior
-            context = dict(usage_context or {})
-            categories = ("input_tokens_uncached", "cache_read_tokens", "cache_write_tokens")
-            for key in categories:
-                context.pop(key, None)
+            context: dict[str, object] = {}
             if usage is not None:
                 context.update({
                     "input_tokens_uncached": usage.uncached_input_tokens,
                     "cache_read_tokens": usage.cache_read_tokens,
                     "cache_write_tokens": usage.cache_write_tokens,
                 })
+                if usage.reasoning_tokens:
+                    context["reasoning_tokens"] = usage.reasoning_tokens
+            if isinstance(outcome, ProviderExecutionError):
+                error_code = outcome.error_code
+                latency = (dispatch_request.timeout_ms if error_code == "provider.timeout"
+                           and dispatch_request is not None else 0)
+            else:
+                error_code = (output_decision.error_code
+                              if output_decision is not None and not output_decision.accepted
+                              else None)
+                latency = outcome.latency_ms
             assert settlement.estimate is not None
+            command = ProviderCallEvidenceCommand(
+                provider_id=attempt.provider_id, model_id=attempt.model_id,
+                instance_id=attempt.instance_id, region=candidate.region, latency_ms=latency,
+                tokens_in=usage.total_input_tokens if usage is not None else 0,
+                tokens_out=usage.output_tokens if usage is not None else 0,
+                cost=0, retry_count=retry_count, fallback_used=fallback_used, error_code=error_code,
+                native_text_cost=settlement.estimate,
+            )
             return self._write_provider_call(
-                repository=repository, run=run,
-                command=replace(command, native_text_cost=settlement.estimate),
+                repository=repository, run=run, command=command,
                 usage_context=context, native_budget_claim_id=settlement.day_claim_id,
             )
 

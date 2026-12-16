@@ -10,7 +10,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.adapters.providers.base import ProviderExecutionError
+from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionResult
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.adapters.repositories.stats_repository import StatsRepository
@@ -30,10 +30,11 @@ from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, estimate_cny_
 from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX
 from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.commercial.service import CommercialService
-from app.domain.routing.models import FROZEN_TEXT_ROUTES
+from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     NativeTextBudgetAttempt,
+    NativeTextBudgetClaimReceipt,
     ProviderBudgetService,
 )
 from app.domain.runtime.provider_execution import (
@@ -396,31 +397,46 @@ def reserve_usd_then_set_cny(
 
 def reserve_bound(
     session: Session, budget: ProviderBudgetService, *, quote: dict[str, object] = QUOTE,
-    retry: int = 0, usage: NormalizedProviderUsage | None = USAGE,
-) -> tuple[ProviderCallEvidenceCommand, tuple[str, ...], float]:
+    retry: int = 0,
+) -> tuple[ProviderCallEvidenceCommand, NativeTextBudgetClaimReceipt]:
     run = session.get_one(RunRecord, RUN_ID)
     shaped, request = native_request(RUN_ID, quote=quote)
     run.policy_json = shaped.policy_json
     request = replace(request, site_id=run.site_id, retry_count=retry)
     command = replace(
         COMMAND, provider_id="openai", model_id=request.model_id, instance_id=request.instance_id,
-        retry_count=retry, tokens_in=usage.total_input_tokens if usage else 0,
-        tokens_out=usage.output_tokens if usage else 0,
+        retry_count=retry,
     )
     result = reserve(session, run, request, budget)
-    assert not result.replayed
-    return command, result.claim_ids, result.estimated_cost_cny
+    assert not result.replayed and result.dispatch_request is not None
+    return command, result
 
 
 def finish_bound(
     session: Session, commercial: CommercialService, budget: ProviderBudgetService,
-    command: ProviderCallEvidenceCommand, ids: tuple[str, ...],
+    command: ProviderCallEvidenceCommand, receipt: NativeTextBudgetClaimReceipt,
     usage: NormalizedProviderUsage | None = USAGE,
 ) -> ProviderCallRecord:
+    candidate = RoutingCandidate(command.provider_id, command.model_id, command.instance_id,
+                                 "chat_completions", command.region, 100, "healthy")
+    bogus = {"provider_id": "spoofed", "reasoning_tokens": 999, "cache_read_tokens": 99,
+             "cost": 99, "raw": "spoofed"}
+    outcome: ProviderExecutionResult | ProviderExecutionError
+    if command.error_code:
+        outcome = ProviderExecutionError(
+            command.error_code, "synthetic failure", reported_usage=usage, usage_context=bogus,
+            tokens_in=command.tokens_in, tokens_out=command.tokens_out, cost=99,
+        )
+    else:
+        outcome = ProviderExecutionResult(
+            output=bogus, latency_ms=command.latency_ms, tokens_in=command.tokens_in,
+            tokens_out=command.tokens_out, cost=99, reported_usage=usage,
+            cache_read_tokens=99, reasoning_tokens=999,
+        )
     return RuntimeProviderExecutionService(usage_recorder=commercial).record_native_text_call(
         repository=RuntimeRepository(session), run=session.get_one(RunRecord, RUN_ID),
-        command=command, budget=budget, claim_ids=ids, usage=usage,
-        usage_context={"native_text_cost": "spoofed", "cost_usd": 99, "cache_read_tokens": 99},
+        budget=budget, candidate=candidate, receipt=receipt, outcome=outcome,
+        retry_count=command.retry_count, fallback_used=command.fallback_used,
     )
 
 
@@ -431,6 +447,10 @@ def assert_single_native_write(session: Session, call: ProviderCallRecord) -> No
     assert events["cost_cny"].quantity == 0.00182
     assert events["cost_cny"].currency == "CNY"
     assert events["cache_read_tokens"].quantity == 500
+    payload = events["provider_calls"].payload_json
+    assert payload["provider_id"] == call.provider_id
+    assert payload["error_code"] == call.error_code
+    assert {"raw", "cost", "cost_usd", "reasoning_tokens"}.isdisjoint(payload)
     credits = list(session.scalars(select(CreditLedgerEntry).where(
         CreditLedgerEntry.provider_call_id == call.id,
     )))
@@ -449,7 +469,8 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
     with get_session(database_url) as session:
         before = _entitlements(session)
         reserve_usd_then_set_cny(session, budget, "unchanged-usd-inflight", cny_limit=0.0001)
-        command, ids, reserved = reserve_bound(session, budget)
+        command, receipt = reserve_bound(session, budget)
+        ids, reserved = receipt.claim_ids, receipt.estimated_cost_cny
         assert reserved < 0.0001
         session.commit()
         clock[0] += timedelta(minutes=2)
@@ -458,17 +479,21 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
         session.delete(setting)
         session.commit()
         command = replace(command, error_code=error)
-        call = finish_bound(session, commercial, budget, command, ids)
+        call = finish_bound(session, commercial, budget, command, receipt)
         # Same pair, different evidence and reversed IDs: keep the first result.
         duplicate = finish_bound(
-            session, commercial, budget, replace(command, latency_ms=300), ids[::-1],
+            session, commercial, budget, replace(command, latency_ms=300),
+            replace(receipt, claim_ids=ids[::-1]),
         )
-        assert duplicate.id == call.id and duplicate.latency_ms == command.latency_ms
+        assert duplicate.id == call.id
+        assert receipt.dispatch_request is not None
+        expected_latency = receipt.dispatch_request.timeout_ms if error else command.latency_ms
+        assert duplicate.latency_ms == call.latency_ms == expected_latency
         assert call.cost == 0 and call.error_code == error
         call_id = call.id
         session.commit()
     with get_session(database_url) as session:
-        call = finish_bound(session, commercial, budget, command, ids)
+        call = finish_bound(session, commercial, budget, command, receipt)
         assert call.id == call_id
         assert_single_native_write(session, call)
         event = _events(session, call.id)["provider_calls"]
@@ -490,6 +515,10 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
 @pytest.mark.parametrize(("kind", "usage", "amount"), [
     ("missing", None, None),
     ("empty", NormalizedProviderUsage(0, 0, 0, 0, 0), None),
+    ("bad-split", replace(USAGE, uncached_input_tokens=400), None),
+    ("bad-reasoning", replace(USAGE, reasoning_tokens=101), None),
+    ("bool-reasoning", replace(USAGE, reasoning_tokens=True), None),
+    ("too-large", replace(USAGE, output_tokens=2**31 - 1), None),
     ("free", USAGE, 0.0),
     ("micro", NormalizedProviderUsage(1, 0, 0, 1, 0), 0.00000004),
 ])
@@ -505,15 +534,23 @@ def test_bound_native_missing_usage_and_exact_zero_are_not_equivalent(
         quote = QUOTE
     with get_session(database_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
-        command, ids, reserved = reserve_bound(session, budget, quote=quote, usage=usage)
-        call = finish_bound(session, commercial, budget, command, ids, usage)
+        # Conflicting legacy token fields cannot price an unreported attempt.
+        command, receipt = reserve_bound(session, budget, quote=quote)
+        reserved = receipt.estimated_cost_cny
+        if kind == "missing":
+            session.get_one(RunRecord, RUN_ID).ability_family = "vision"
+        call = finish_bound(session, commercial, budget, command, receipt, usage)
         events = _events(session, call.id)
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2
         assert all(r.actual_cost == amount and r.status == "reconciled" for r in claims)
         assert "cost" not in events
         if amount is None:
-            assert "cost_cny" not in events
+            assert (call.tokens_in, call.tokens_out, call.cost) == (0, 0, 0)
+            assert set(events) == {"provider_calls"}
+            assert not list(session.scalars(select(CreditLedgerEntry).where(
+                CreditLedgerEntry.provider_call_id == call.id,
+            )))
             evidence = events["provider_calls"].payload_json["native_text_cost"]
             assert evidence["estimate_mode"] == "usage_missing"
         else:
@@ -531,7 +568,8 @@ def test_native_release_requires_no_dispatch_and_does_not_create_call_or_credits
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
-        command, ids, reserved = reserve_bound(session, budget)
+        command, receipt = reserve_bound(session, budget)
+        ids, reserved = receipt.claim_ids, receipt.estimated_cost_cny
         assert reserved > 0
         attempt = NativeTextBudgetAttempt(
             command.provider_id, command.model_id, command.instance_id, command.retry_count,
@@ -542,7 +580,7 @@ def test_native_release_requires_no_dispatch_and_does_not_create_call_or_credits
                 session=session, run=run, attempt=attempt, claim_ids=pair,
             )
         with pytest.raises(ProviderExecutionError, match="different disposition"):
-            finish_bound(session, commercial, budget, command, ids)
+            finish_bound(session, commercial, budget, command, receipt)
         session.commit()
         assert not list(session.scalars(select(ProviderCallRecord)))
         assert not list(session.scalars(select(UsageMeterEvent)))
@@ -563,15 +601,16 @@ def test_native_distinct_retry_settles_each_attempt_once(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
-        first, ids, _ = reserve_bound(session, budget)
-        retry, retry_ids, _ = reserve_bound(session, budget, retry=1)
-        assert set(ids).isdisjoint(retry_ids)
+        first, receipt = reserve_bound(session, budget)
+        retry, retry_receipt = reserve_bound(session, budget, retry=1)
+        assert set(receipt.claim_ids).isdisjoint(retry_receipt.claim_ids)
         earlier = finish_bound(
-            session, commercial, budget, replace(first, error_code="provider.timeout"), ids,
+            session, commercial, budget, replace(first, error_code="provider.timeout"), receipt,
         )
-        later = finish_bound(session, commercial, budget, retry, retry_ids)
+        later = finish_bound(session, commercial, budget, retry, retry_receipt)
         assert earlier.id != later.id and later.retry_count == 1
-        assert finish_bound(session, commercial, budget, retry, retry_ids[::-1]).id == later.id
+        reversed_retry = replace(retry_receipt, claim_ids=retry_receipt.claim_ids[::-1])
+        assert finish_bound(session, commercial, budget, retry, reversed_retry).id == later.id
         assert len(list(session.scalars(select(ProviderCallRecord)))) == 2
         counters = session.scalars(select(ProviderBudgetCounter))
         assert {r.reserved_cost for r in counters} == {0.00364}
@@ -613,7 +652,8 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
         else:
             seed_native_budget(session, daily_cny=1, monthly_cny=1)
             usd_ids = None
-        command, ids, _ = reserve_bound(session, budget)
+        command, receipt = reserve_bound(session, budget)
+        ids = receipt.claim_ids
         run = session.get_one(RunRecord, RUN_ID)
         day = session.get_one(ProviderBudgetClaim, ids[0])
         month = session.get_one(ProviderBudgetClaim, ids[1])
@@ -626,8 +666,8 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
         elif corruption == "one-id":
             ids = ids[:1]
         elif corruption == "spliced":
-            _, retry_ids, _ = reserve_bound(session, budget, retry=1)
-            ids = (ids[0], retry_ids[1])
+            _, retry_receipt = reserve_bound(session, budget, retry=1)
+            ids = (ids[0], retry_receipt.claim_ids[1])
         elif corruption == "usd-pair":
             assert usd_ids is not None
             ids = usd_ids
@@ -669,7 +709,7 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
         # Persist an independent outer runtime failure receipt even after the caught error.
         run.status = "failed"
         with pytest.raises(ProviderExecutionError, match="CNY"):
-            finish_bound(session, commercial, budget, command, ids)
+            finish_bound(session, commercial, budget, command, replace(receipt, claim_ids=ids))
         session.commit()
         assert run.status == "failed"
         assert _budget_evidence(session) == before
@@ -691,7 +731,8 @@ def test_cny_route_evidence_cannot_reuse_or_release_an_existing_pair(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
-        command, ids, reserved = reserve_bound(session, budget)
+        command, receipt = reserve_bound(session, budget)
+        ids, reserved = receipt.claim_ids, receipt.estimated_cost_cny
         run = session.get_one(RunRecord, RUN_ID)
         attempt = NativeTextBudgetAttempt(
             command.provider_id, command.model_id, command.instance_id, command.retry_count,
@@ -704,7 +745,7 @@ def test_cny_route_evidence_cannot_reuse_or_release_an_existing_pair(
 
         call = None
         if action == "result-replay":
-            call = finish_bound(session, commercial, budget, command, ids)
+            call = finish_bound(session, commercial, budget, command, receipt)
         if action == "release-replay":
             release()
         session.commit()
@@ -714,9 +755,9 @@ def test_cny_route_evidence_cannot_reuse_or_release_an_existing_pair(
         route = {**original.policy_json["routing_candidates"][0], "display_name": "renamed"}
         run.policy_json = {**original.policy_json, "routing_candidates": [route]}
         request = replace(request, site_id=run.site_id)
-        receipt = reserve(session, run, request, budget)
-        assert receipt.replayed and receipt.claim_ids == ids
-        assert receipt.estimated_cost_cny == reserved
+        replay = reserve(session, run, request, budget)
+        assert replay.replayed and replay.claim_ids == ids
+        assert replay.estimated_cost_cny == reserved
         if change == "endpoint":
             route["endpoint_variant"] = "responses"
             request = replace(request, endpoint_variant="responses")
@@ -732,7 +773,8 @@ def test_cny_route_evidence_cannot_reuse_or_release_an_existing_pair(
             elif action.startswith("release"):
                 release()
             else:
-                finish_bound(session, commercial, budget, command, ids[::-1])
+                finish_bound(session, commercial, budget, command,
+                             replace(receipt, claim_ids=ids[::-1]))
         session.commit()
         assert _budget_evidence(session) == before
         if call is not None:
@@ -759,18 +801,19 @@ def test_bound_call_budget_and_meter_commit_or_rollback_together(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
-        command, ids, _ = reserve_bound(session, budget)
+        command, receipt = reserve_bound(session, budget)
+        ids = receipt.claim_ids
         session.commit()
         before = _budget_evidence(session)
         if settlement_failure == "meter-after-insert":
             run = session.get_one(RunRecord, RUN_ID)
             run.status = "failed"
             with pytest.raises(RuntimeError, match="after real meter"):
-                finish_bound(session, failed_commercial, budget, command, ids)
+                finish_bound(session, failed_commercial, budget, command, receipt)
             session.commit()
             assert run.status == "failed"
         else:
-            finish_bound(session, commercial, budget, command, ids)
+            finish_bound(session, commercial, budget, command, receipt)
             session.rollback()
     with get_session(database_url) as session:
         assert _budget_evidence(session) == before
@@ -779,6 +822,63 @@ def test_bound_call_budget_and_meter_commit_or_rollback_together(
         assert not list(session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.provider_call_id.is_not(None),
         )))
-        call = finish_bound(session, commercial, budget, command, ids[::-1])
+        call = finish_bound(session, commercial, budget, command,
+                            replace(receipt, claim_ids=ids[::-1]))
         assert_single_native_write(session, call)
         session.commit()
+
+
+@pytest.mark.parametrize("retry", [True, False, 1.0, -1, 2_147_483_648])
+def test_native_reservation_rejects_invalid_retry_without_occupancy(
+    database_url: str, retry: Any,
+) -> None:
+    with get_session(database_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError, match="complete route and retry"):
+            reserve_bound(session, ProviderBudgetService(), retry=retry)
+        session.commit()
+        assert _budget_evidence(session) == ([], [])
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("replayed", None), ("dispatch_request", None), ("run_id", "different-run"),
+    ("site_id", "different-site"), ("model_id", "different-model"),
+    ("instance_id", "different-instance"), ("endpoint_variant", "responses"),
+    ("execution_kind", "vision"), ("retry_count", 1),
+])
+def test_first_native_result_requires_matching_fresh_dispatch_receipt(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, field: str, value: object,
+) -> None:
+    _deny_fx(monkeypatch)
+    budget = ProviderBudgetService()
+    commercial = CommercialService(database_url)
+    with get_session(database_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, receipt = reserve_bound(session, budget)
+        dispatched = receipt.dispatch_request
+        assert dispatched is not None
+        run = session.get_one(RunRecord, RUN_ID)
+        session.commit()
+        if field == "replayed":
+            bad = reserve(session, run, dispatched, budget)
+            assert bad.replayed and bad.dispatch_request is None
+        elif field == "dispatch_request":
+            bad = replace(receipt, dispatch_request=None)
+        else:
+            bad = replace(receipt, dispatch_request=replace(dispatched, **{field: value}))
+        assert bad.claim_ids == receipt.claim_ids
+        before = _budget_evidence(session)
+        run.status = "failed"
+        with pytest.raises(ProviderExecutionError, match="fresh matching dispatch request"):
+            finish_bound(session, commercial, budget, command, bad)
+        session.commit()
+        assert run.status == "failed" and _budget_evidence(session) == before
+        assert {r.status for r in session.scalars(select(ProviderBudgetClaim))} == {"claimed"}
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(UsageMeterEvent)))
+        assert not list(session.scalars(select(CreditLedgerEntry)))
+        call = finish_bound(session, commercial, budget, command, receipt)
+        replay = reserve(session, run, dispatched, budget)
+        assert replay.replayed and replay.dispatch_request is None
+        assert finish_bound(session, commercial, budget, command, replay).id == call.id
+        assert_single_native_write(session, call)
