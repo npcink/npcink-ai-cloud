@@ -389,6 +389,7 @@ def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(
     settings = Settings(
         _env_file=None,
         environment="development",
+        openai_sample_catalog_profile="free-gpt55",
         tei_provider_enabled=True,
         tei_base_url="http://tei.local",
         tei_model_ids="BAAI/bge-m3, jinaai/jina-embeddings-v3",
@@ -398,6 +399,8 @@ def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(
 
     providers = build_provider_adapters(settings)
 
+    assert isinstance(providers["openai"], OpenAIProviderAdapter)
+    assert providers["openai"].sample_catalog_profile == "free-gpt55"
     assert "litellm" not in providers
     assert "vllm" not in providers
     assert "tei" not in providers

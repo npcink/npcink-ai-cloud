@@ -58,19 +58,6 @@ SUPPORTED_CONNECTION_KINDS = (
 ALLOWED_IMAGE_RESPONSE_FORMATS = frozenset({"url", "b64_json"})
 
 
-def build_provider_adapters(
-    settings: Settings,
-    *,
-    include_enabled_connections: bool = False,
-    connection_source_roles: Iterable[str] | None = EXECUTION_PROVIDER_SOURCE_ROLES,
-) -> dict[str, ProviderAdapter]:
-    return build_provider_adapters_with_overrides(
-        settings,
-        include_enabled_connections=include_enabled_connections,
-        connection_source_roles=connection_source_roles,
-    )
-
-
 def resolve_live_provider_adapters(
     settings: Settings,
     *,
@@ -119,27 +106,20 @@ def resolve_execution_provider_adapters(
     return providers
 
 
-def build_provider_adapters_with_overrides(
+def build_provider_adapters(
     settings: Settings,
     *,
-    openai_sample_catalog_profile: str | None = None,
     include_enabled_connections: bool = False,
     connection_source_roles: Iterable[str] | None = EXECUTION_PROVIDER_SOURCE_ROLES,
 ) -> dict[str, ProviderAdapter]:
     providers: dict[str, ProviderAdapter] = {}
-    allow_sample_fallback = _allow_sample_provider_fallback(settings)
-
-    if allow_sample_fallback:
+    if _allow_sample_provider_fallback(settings):
         providers[OpenAIProviderAdapter.provider_id] = OpenAIProviderAdapter(
             base_url=settings.openai_base_url,
             api_key=None,
             organization=None,
             timeout_seconds=settings.openai_timeout_seconds,
-            sample_catalog_profile=(
-                settings.openai_sample_catalog_profile
-                if openai_sample_catalog_profile is None
-                else openai_sample_catalog_profile
-            ),
+            sample_catalog_profile=settings.openai_sample_catalog_profile,
             app_name=settings.project_name,
             allow_sample_catalog=True,
             allow_sample_execution=True,
