@@ -230,9 +230,17 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
         snapshot_candidates = service.resolve(marked_request)["candidates"]
         saved = snapshot_candidates[0]
         assert saved[TEXT_PRICE_CNY] == QUOTE
-        assert all(saved[key] is None for key in (
-            "price_input", "price_output", "price_cache_read", "price_cache_write",
-        ))
+        legacy_price_keys = ("price_input", "price_output", "price_cache_read", "price_cache_write")
+        assert all(saved[key] is None for key in legacy_price_keys)
+        with get_session(harness.database_url) as session:
+            model = session.get_one(CatalogModel, adapter.model_id)
+            assert model.price_input == 99.0 and model.raw_json[TEXT_PRICE_CNY] == QUOTE
+        # A previously stored mixed snapshot is read without mutating its JSON.
+        damaged = {**saved, **dict.fromkeys(legacy_price_keys, 99.0), TEXT_PRICE_CNY: None}
+        restored_damaged, = service._deserialize_routing_candidates({"routing_candidates": [damaged]})
+        assert restored_damaged.text_price_cny == {}
+        assert all(getattr(restored_damaged, key) is None for key in legacy_price_keys)
+        assert all(damaged[key] == 99.0 for key in legacy_price_keys)
         before_admission = admission_counts()
         for refused in (marked_request, runtime_request(
             idempotency_key="cny-inline", allow_fallback=False, retry_max=0,
@@ -257,6 +265,7 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
             assert row is not None and row.policy_json is not None
             typed_candidate = service._deserialize_routing_candidates(row.policy_json)[0]
             assert typed_candidate.text_price_cny == QUOTE
+            assert all(getattr(typed_candidate, key) is None for key in legacy_price_keys)
             assert estimate_cny_text_cost(USAGE, typed_candidate.text_price_cny) == (
                 CnyTextCostEstimate(0.001820, "cache_rates")
             )
