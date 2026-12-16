@@ -215,9 +215,11 @@ class ProviderBudgetService:
         """Reject mixed or altered routes before any candidate can be sent."""
         saved = policy.get("routing_candidates")
         evidence = policy.get("routing_explainability")
+        frozen = policy.get(FROZEN_TEXT_ROUTES)
         order = [attempt.instance_id for attempt, _, _ in routes]
         if (
             not routes or not isinstance(saved, list) or len(saved) != len(routes)
+            or not isinstance(frozen, dict) or len(frozen) != len(routes)
             or not isinstance(evidence, dict) or evidence.get("candidate_order") != order
         ):
             raise self._native_budget_error("CNY chain requires the frozen text candidate order")
