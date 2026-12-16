@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.commercial_repository import CommercialRepository
 from app.core.db import dispose_engine, get_session
 from app.core.models import (
@@ -28,6 +29,7 @@ from tests.api.service_routes_test_support import (
     _seed_openai_text_model_allowlist,
 )
 from tests.conftest import (
+    bind_fixture_provider_route,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
@@ -452,8 +454,10 @@ def test_service_site_keys_support_limit_offset_and_desc_sort(tmp_path: Path) ->
 def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     tmp_path: Path,
 ) -> None:
-    database_url, client = _build_client(tmp_path)
+    provider = OpenAIProviderAdapter()
+    database_url, client = _build_client(tmp_path, providers={"openai": provider})
     _seed_openai_text_model_allowlist(database_url)
+    bind_fixture_provider_route(database_url, provider)
 
     client.post(
         "/internal/service/accounts",

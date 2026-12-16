@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import TYPE_CHECKING, Protocol
 
 from app.domain.model_capabilities.probes import (
@@ -12,7 +13,8 @@ from app.domain.model_capabilities.probes import (
 )
 
 if TYPE_CHECKING:
-    from app.adapters.repositories.catalog_repository import CatalogRepository, ProviderRoute
+    from app.adapters.providers.route_identity import ProviderRoute, ProviderRouteTarget
+    from app.adapters.repositories.catalog_repository import CatalogRepository
     from app.core.models import CatalogInstance
 
 CAPABILITY_EVIDENCE_MAX_AGE = timedelta(days=30)
@@ -69,7 +71,7 @@ _PROBE_FINGERPRINTS = {
 
 
 def capability_route_fingerprint(
-    *, capability: str, instance: CatalogInstance, route_identities: dict[str, ProviderRoute],
+    *, capability: str, instance: ProviderRouteTarget, route_identities: dict[str, ProviderRoute],
 ) -> str | None:
     builder = _PROBE_FINGERPRINTS.get(capability)
     if builder is None:
@@ -85,6 +87,16 @@ def capability_route_fingerprint(
         model_id=instance.model_id,
         endpoint_variant=instance.endpoint_variant,
     )
+
+
+def text_dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute) -> str | None:
+    fingerprint = capability_route_fingerprint(
+        capability="text", instance=instance, route_identities={instance.provider_id: route},
+    )
+    if fingerprint is None:
+        return None
+    # Capability evidence is also keyed by instance in its table; the frozen proof is standalone.
+    return sha256(f"{instance.instance_id}\0{fingerprint}".encode()).hexdigest()
 
 
 def verified_route_instance_ids(

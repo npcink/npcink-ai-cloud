@@ -40,7 +40,7 @@ from app.domain.runtime.models import (
     RuntimeRequest,
 )
 from app.domain.runtime.service import RuntimeService
-from tests.conftest import seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_fixture_provider_route, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -61,7 +61,9 @@ def _runtime_service(
             redis_url="redis://localhost:6379/0",
             internal_auth_token="i" * 32,
         )
-    return RuntimeService(database_url, settings=settings, **kwargs)
+    service = RuntimeService(database_url, settings=settings, **kwargs)
+    bind_fixture_provider_route(database_url, service.providers["openai"])
+    return service
 
 
 def _register_runtime_callback(database_url: str, callback_url: str) -> None:

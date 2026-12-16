@@ -28,6 +28,7 @@ from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from tests.conftest import (
+    bind_fixture_provider_route,
     seed_provider_model_allowlist,
     seed_site_auth,
     seed_verified_text_model_evidence,
@@ -519,6 +520,9 @@ def test_site_qa_candidates_share_the_provider_time_budget(
                 provider_id=adapter.provider_id,
                 kind="test_provider",
                 model_ids=[adapter.model_id],
+            )
+            bind_fixture_provider_route(
+                harness.database_url, adapter, connection_id=adapter.provider_id,
             )
         seed_verified_text_model_evidence(harness.database_url)
         with get_session(harness.database_url) as session:

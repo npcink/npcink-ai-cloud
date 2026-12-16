@@ -80,6 +80,7 @@ from app.domain.web_search.service import (
     WebSearchService,
 )
 from tests.conftest import (
+    bind_fixture_provider_route,
     build_auth_headers,
     merge_json_headers,
     seed_openai_model_allowlist,
@@ -1102,6 +1103,7 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     provider = RecordingProviderAdapter()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
     seed_openai_model_allowlist(database_url)
+    bind_fixture_provider_route(database_url, provider)
     seed_verified_text_model_evidence(database_url)
     payload = {
         "site_id": "site_alpha",

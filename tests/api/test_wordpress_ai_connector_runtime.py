@@ -85,6 +85,7 @@ from tests.conftest import (
     TEST_KEY_ID,
     TEST_PORTAL_JWT_SECRET,
     TEST_SECRET,
+    bind_fixture_provider_route,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
@@ -478,6 +479,7 @@ def _build_client(
             )
         )
         session.commit()
+        bind_fixture_provider_route(database_url, provider)
         session.add(
             CatalogCapabilityEvidence(
                 instance_id="openai-wp-ai-vision-test",

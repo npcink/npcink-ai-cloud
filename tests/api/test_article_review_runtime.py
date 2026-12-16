@@ -18,6 +18,7 @@ from app.domain.article_review.contract import ABILITY, PROFILE, REQUEST_CONTRAC
 from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 from tests.api.test_runtime_execute import _build_client
 from tests.conftest import (
+    bind_fixture_provider_route,
     build_auth_headers,
     merge_json_headers,
     seed_openai_model_allowlist,
@@ -100,6 +101,7 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     provider = ReviewProvider("provider_error" if mode == "provider_error" else json.dumps(output))
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
     seed_openai_model_allowlist(database_url)
+    bind_fixture_provider_route(database_url, provider)
     seed_verified_text_model_evidence(database_url)
     body = json.dumps(payload).encode()
     path = "/v1/runtime/execute"

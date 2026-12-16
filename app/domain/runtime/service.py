@@ -23,6 +23,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.registry import build_provider_adapters
 from app.adapters.queue.base import RuntimeQueue
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings, get_settings
@@ -132,7 +133,7 @@ from app.domain.media_governance.contracts import (
 from app.domain.media_governance.service import MediaGovernanceAuditService
 from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
 from app.domain.routing.models import RoutingCandidate, RoutingResolution
-from app.domain.routing.service import RoutingService
+from app.domain.routing.service import FROZEN_TEXT_ROUTES, RoutingService, frozen_text_routes_match
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.artifact_coordination import (
     RuntimeArtifactCoordinationConfig,
@@ -266,6 +267,7 @@ from app.domain.web_search.service import (
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+    profile_uses_text_pricing,
 )
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
@@ -519,6 +521,7 @@ class RuntimeService:
         )
         should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
 
+        merged_policy.pop(FROZEN_TEXT_ROUTES, None)
         # The routing snapshot already contains the public candidates in dispatch order.
         candidates = cast(list[dict[str, object]], merged_policy["routing_candidates"])
         task_backend_status = "queued" if should_enqueue else "running"
@@ -690,6 +693,12 @@ class RuntimeService:
                 )
                 self.run_lifecycle_service.publish_queue_signal(run.run_id)
                 return response
+
+            if not self._check_frozen_text_routes(run, repository, resolution.candidates):
+                session.commit()
+                return self._build_execution_response(
+                    run, repository=repository, idempotent_replay=False,
+                )
 
             provider_input_payload = request.input_payload
             if connector_envelope is not None:
@@ -2806,7 +2815,10 @@ class RuntimeService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
-        if not candidates and not _has_saved_text_price_cny(policy):
+        if (
+            not candidates and FROZEN_TEXT_ROUTES not in policy
+            and not _has_saved_text_price_cny(policy)
+        ):
             # Compatibility for missing snapshots, never a repair of malformed native pricing.
             resolution = self.routing_service.resolve(
                 profile_id=run.profile_id,
@@ -2823,6 +2835,9 @@ class RuntimeService:
             return
         if run.policy_json is not policy:
             run.policy_json = policy
+
+        if not self._check_frozen_text_routes(run, repository, candidates):
+            return
 
         try:
             input_payload = self._get_execution_input_payload(run)
@@ -2871,6 +2886,21 @@ class RuntimeService:
             input_payload=input_payload,
             finalization_context=connector_envelope,
         )
+
+    def _check_frozen_text_routes(
+        self, run: RunRecord, repository: RuntimeRepository, candidates: list[RoutingCandidate],
+    ) -> bool:
+        if frozen_text_routes_match(
+            CatalogRepository(repository.session),
+            policy=run.policy_json if isinstance(run.policy_json, dict) else {},
+            candidates=candidates, adapters=self.providers,
+        ):
+            return True
+        self.run_lifecycle_service.fail_run(
+            repository, run, error_code="routing.text_route_changed",
+            error_message="The configured text route changed; no model request was sent.",
+        )
+        return False
 
     def _preprocess_provider_input(
         self,
@@ -6110,6 +6140,14 @@ class RuntimeService:
         resolution = self.routing_service.resolve(
             profile_id=request.profile_id, execution_kind=request.execution_kind,
         )
+        if profile_uses_text_pricing(resolution.profile_id, resolution.execution_kind) and any(
+            not candidate.text_dispatch_fingerprint
+            and getattr(self.providers.get(candidate.provider_id), "connection_route", None)
+            is not None
+            for candidate in resolution.candidates
+        ):
+            # A previously configured adapter cannot become an unbound route at admission.
+            raise RoutingNoCandidatesError(resolution.profile_id)
         slots = self._select_connector_slots(request, connector_envelope, resolution)
         # Only a profile can prefer an eligible instance. Never reorder fixed slots.
         if not slots:
@@ -6150,6 +6188,13 @@ class RuntimeService:
         policy["routing_candidates"] = [
             self._serialize_routing_candidate(candidate) for candidate in resolution.candidates
         ]
+        if any(candidate.text_dispatch_fingerprint for candidate in resolution.candidates):
+            policy[FROZEN_TEXT_ROUTES] = {
+                candidate.instance_id: candidate.text_dispatch_fingerprint
+                for candidate in resolution.candidates
+            }
+        else:
+            policy.pop(FROZEN_TEXT_ROUTES, None)
         policy["routing_explainability"] = {
             "router_version": resolution.router_version,
             "profile_id": resolution.profile_id,

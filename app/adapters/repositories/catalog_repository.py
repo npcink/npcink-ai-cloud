@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from collections.abc import Collection
-from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -9,12 +8,7 @@ from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
-from app.adapters.providers.openai import (
-    model_metadata_override,
-    normalize_model_metadata_overrides,
-    responses_nonthinking_model,
-    text_endpoint_matches,
-)
+from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
 from app.core.models import (
     CatalogCapabilityEvidence,
     CatalogInstance,
@@ -28,50 +22,10 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
-from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
-from app.domain.provider_connections.model_identity import (
-    OPENAI_COMPATIBLE_CONNECTION_KINDS,
-    connection_model_namespace,
-    resolve_runtime_model_id,
-)
+from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.wordpress_ai_connector.routing_profiles import (
     runtime_candidate_source_profile_id,
 )
-
-# Only connection settings that can change the text request itself. Model lists,
-# capability labels and image-delivery settings must not expire text evidence.
-_TEXT_ROUTE_CONFIG_KEYS = frozenset({
-    "kind", "organization", "group_id", "api_version", "model_namespace_prefix",
-    "default_reasoning_effort", "supports_prompt_cache_key",
-})
-
-
-@dataclass(frozen=True)
-class ProviderRoute:
-    identity: str
-    text_identity: str
-    namespace: str
-    overrides: dict[str, dict[str, object]]
-    responses_nonthinking_model: str | None
-
-    def identity_for(self, instance: CatalogInstance, capability: str) -> str | None:
-        if capability not in {"text", "vision"}:
-            return self.identity
-        upstream_id = resolve_runtime_model_id(instance.model_id, self.namespace)
-        identity = self.identity
-        if capability == "text":
-            # Block a pending protocol change even before catalog refresh.
-            override = model_metadata_override(self.overrides, upstream_id, instance.model_id)
-            if not text_endpoint_matches(instance.endpoint_variant, override):
-                return None
-            identity = self.text_identity
-        # Older probes did not send the opt-out even with identical saved config.
-        if (
-            instance.endpoint_variant == "responses"
-            and upstream_id == self.responses_nonthinking_model
-        ):
-            return f"{identity}:responses-effort-none:v1"
-        return identity
 
 
 def provider_route_identities(connections: list[ProviderConnection]) -> dict[str, ProviderRoute]:
@@ -79,37 +33,12 @@ def provider_route_identities(connections: list[ProviderConnection]) -> dict[str
     routes: dict[str, ProviderRoute] = {}
     for connection in connections:
         config = connection.config_json if isinstance(connection.config_json, dict) else {}
-        provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
+        provider_id = connection_runtime_provider_id(connection.connection_id, config)
         if not provider_id or provider_id in routes:
             continue
-        base_url = str(connection.base_url or "").strip()
-        kind = str(config.get("kind") or connection.provider_type).strip().lower()
-        compatible = kind in OPENAI_COMPATIBLE_CONNECTION_KINDS
-        routes[provider_id] = ProviderRoute(
-            identity=(
-                provider_id if connection.connection_id == provider_id else
-                build_provider_connection_route_identity(
-                    connection_id=connection.connection_id, base_url=base_url, config=config,
-                )
-            ),
-            text_identity=build_provider_connection_route_identity(
-                connection_id=connection.connection_id, base_url=base_url,
-                config={"kind": connection.provider_type, **{
-                    key: value for key, value in config.items()
-                    if key in _TEXT_ROUTE_CONFIG_KEYS
-                }},
-            ),
-            namespace=connection_model_namespace(provider_id, config, kind),
-            overrides=(
-                normalize_model_metadata_overrides(config.get("model_metadata_overrides"))
-                if compatible else {}
-            ),
-            responses_nonthinking_model=(
-                responses_nonthinking_model(base_url, config.get("default_reasoning_effort"))
-                if compatible else None
-            ),
-        )
+        routes[provider_id] = provider_connection_route(connection)
     return routes
+
 
 class CatalogRepository:
     def __init__(self, session: Session) -> None:

@@ -11,6 +11,7 @@ from app.adapters.providers.base import ProviderAdapter
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.providers.tei import TEIProviderAdapter
 from app.core.config import Settings
@@ -188,6 +189,28 @@ def build_provider_adapter_from_connection(
     return _build_provider_adapter_from_connection(settings, connection)
 
 
+def execution_connections_by_provider(
+    connections: Iterable[ProviderConnection],
+) -> dict[str, list[ProviderConnection]]:
+    grouped: dict[str, list[ProviderConnection]] = {}
+    for connection in connections:
+        if not connection.enabled or connection.source_role not in EXECUTION_PROVIDER_SOURCE_ROLES:
+            continue
+        config = connection.config_json if isinstance(connection.config_json, dict) else {}
+        provider_id = connection_runtime_provider_id(connection.connection_id, config)
+        if provider_id:
+            grouped.setdefault(provider_id, []).append(connection)
+    return grouped
+
+
+def connection_can_supply_credential(connection: ProviderConnection) -> bool:
+    config = connection.config_json if isinstance(connection.config_json, dict) else {}
+    kind = _coerce_string(config.get("kind") or connection.provider_type).lower()
+    return bool(_coerce_string(connection.secret_ciphertext)) or _connection_kind_allows_secretless(
+        kind, secretless=bool(config.get("secretless")),
+    )
+
+
 def _allow_sample_provider_fallback(settings: Settings) -> bool:
     environment = str(settings.environment or "").strip().lower()
     return environment in {"development", "dev", "test"}
@@ -258,6 +281,7 @@ def _build_provider_adapter_from_connection(
     )
     if adapter is not None:
         cast(Any, adapter).provider_connection_id = connection.connection_id
+        cast(Any, adapter).connection_route = provider_connection_route(connection)
     return adapter
 
 
