@@ -4,7 +4,7 @@
 
 **当前交接：00–20 本地排查和可独立实施的简化已完成。** 日常修改查[场景反查](#20-场景反查与本地验收2026-12-15)，功能取舍查[第 19 项](#19-兼容暂停与待决策2026-12-15)。[M4 开发候选](#m4-单主切换回执2026-12-15)已切为 Flash 单主并补价。**勿直接退到旧版或用不含新指纹规则的分支覆盖 M4。** [切换与恢复](provider-simplification.md#41-m4-单主与静态估价2026-12-15)。未改默认推理，隔离实测的[同稿摘要](#真实编辑证据与下一步)待人工审核，两批额度均关闭。
 
-**人民币进度**：[立项与推理边界](provider-simplification.md#42-人民币单币种与推理取舍2026-12-15)；04c 已隔离验证原生预占、结算和单写，[05](provider-simplification.md#47-cny-05费用只读契约仅本机真实入口仍关闭) 已核对费用、预算、报价及运行／Admin／Portal 读方。[06](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链) 已收通用连接、两个向量固定槽和普通目录发布的预算／报价第二写权，并修正既有 embedding 验证的尝试身份；06a3 已删除 Admin 单模型试跑独立 USD 估价及旧价展示，06b2 已让 WordPress `site_answer` 内联／队列取证复用真实父运行的同一预算守卫，避免 embedding 在限额不足时绕过预算出站；06b3 已让同一父 run 的多段／多文档／多媒体 embedding 使用有界独立预算尝试身份，并阻止既有回执重放再次出站。剩余是派发身份／请求上限／usage、接入同一预算与计量链、退出活跃 USD／FX、做 07 回归；旧表单／保护、旧 USD 投影和快照写兼容须在对应退出条件满足后删除，历史只读不改义。当前未开启真实 CNY 保存／派发，未改默认推理。
+**人民币进度**：[立项与推理边界](provider-simplification.md#42-人民币单币种与推理取舍2026-12-15)；04c 已隔离验证原生预占、结算和单写，[05](provider-simplification.md#47-cny-05费用只读契约仅本机真实入口仍关闭) 已核对费用、预算、报价及运行／Admin／Portal 读方。[06](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链) 已收通用连接、两个向量固定槽和普通目录发布的预算／报价第二写权，并修正既有 embedding 验证的尝试身份；06a3 已删除 Admin 单模型试跑独立 USD 估价及旧价展示，06b2 已让 WordPress `site_answer` 内联／队列取证复用真实父运行的同一预算守卫，避免 embedding 在限额不足时绕过预算出站；06b3 已让同一父 run 的多段／多文档／多媒体 embedding 使用有界独立预算尝试身份，并阻止既有回执重放再次出站；06b4 将四处 SiteKnowledge 运行接线收至一个入口。剩余是派发身份／请求上限／usage、接入同一预算与计量链、退出活跃 USD／FX、做 07 回归；旧表单／保护、旧 USD 投影和快照写兼容须在对应退出条件满足后删除，历史只读不改义。当前未开启真实 CNY 保存／派发，未改默认推理。
 
 ## 怎样继续
 
@@ -346,6 +346,11 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-06b2 WordPress site_answer 取证预算接线（2026-12-16，仅本机）
 
 [供应商 §48／CNY-06b2](provider-simplification.md#cny-06b2wordpress-site_answer-取证复用父运行预算上下文2026-12-16仅本机隔离)：修复 WordPress `site_answer` 内联和队列 factual-evidence embedding 构造漏传 `budget_guard`／`budget_run` 的旁路。现在由 RuntimeService 的既有准备路径把同一预算守卫和真实父 `RunRecord` 传入 WordPressOperationRuntime，再传给 SiteKnowledgeService；不复制预算算法，不替代普通 search，保留失败安全降级、错误码、脱敏和文本 provider 不出站。仓内内联／队列回归通过；隔离模拟矩阵另证日／月不足与 strict 缺配置时 0 向量／0 文本出站且无 claim，预算关闭命中时 1 向量／1 文本出站但无 claim，向量请求失败时 1 向量／0 文本出站并保留日／月两条保守 claim。未调用真实供应商，外层事务提交／崩溃恢复未验证；CNY-06b3 已处理同一父 run 多段／多文档／多媒体的尝试身份；文本派发与请求上限仍未进入本批。
+
 ### CNY-06b3 SiteKnowledge 多段预算尝试身份（2026-12-16，仅本机）
 
-[供应商 §48／CNY-06b3](provider-simplification.md#cny-06b3siteknowledge-多段-embedding-使用独立有界预算尝试身份2026-12-16仅本机隔离)：修复同一 SiteKnowledge 父 run 的多段、多个文档和媒体 embedding 共用固定预算 replay key 的旁路。现在沿用既有 ProviderBudgetService 与父 run，首个尝试保留旧 key，后续以父 run+局部 ordinal 的短稳定标识区分每次真实向量请求；不把 ordinal 伪装成 `retry_count`，不按内容 hash，不创建第二套预算器。既有回执显式标记为 replay，重放在 Provider 出站前停止；预算不足仍无出站，Provider 失败仍保守保留 claim。长 run_id 的 key 长度、日／月边界、同 run 重复和无真实供应商回归已验证。refresh／rebuild、确定性后端、进度、额度和外层事务契约未改；崩溃安全未验证。
+[供应商 §48／CNY-06b3](provider-simplification.md#cny-06b3siteknowledge-多段-embedding-使用独立有界预算尝试身份2026-12-16仅本机隔离)：修复同一 SiteKnowledge 父 run 的多段、多个文档和媒体 embedding 共用固定预算 replay key 的旁路。现在沿用既有 ProviderBudgetService 与父 run，无后缀且 base≤249 字符时保留旧 key，其余对完整组合生成稳定短键，给 `:month` 留余量；后续以 ordinal 区分同父 run 的实际向量请求；不把 ordinal 伪装成 `retry_count`，不按内容 hash，不创建第二套预算器。既有回执显式标记为 replay，重放在 Provider 出站前停止；预算不足仍无出站，Provider 失败仍保守保留 claim。长 run_id 的 key 长度、日／月边界、同 run 重复和无真实供应商回归已验证。refresh／rebuild、确定性后端、进度、额度和外层事务契约未改；崩溃安全未验证。
+
+### CNY-06b4 SiteKnowledge 运行接线去重（2026-12-16，仅本机）
+
+[供应商 §48／CNY-06b4](provider-simplification.md#cny-06b4siteknowledge-运行接线只改一处2026-12-16仅本机)：普通知识运行、媒体投影、图片上下文和 WordPress 取证复用 `RuntimeService._site_knowledge_for_run`。仅同步保留进度回执，同步和媒体保留两类账户额度；WordPress 惰性构造且复用原 repository，普通文本不初始化检索。取证失败与脱敏、预算身份／结算、外层事务、生产配置及暂停能力边界不变。

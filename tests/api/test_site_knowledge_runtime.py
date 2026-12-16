@@ -913,7 +913,17 @@ def test_media_projection_sync_and_natural_language_search(tmp_path: Path) -> No
     assert result["results"][0]["url"].endswith("/mountain-lake.jpg")
 
 
-def test_sync_then_search_and_status_coverage(tmp_path: Path) -> None:
+def test_sync_then_search_and_status_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    quota_lookups = []
+    resolve_limits = RuntimeService._resolve_site_knowledge_account_limit
+
+    def observed_limits(self, *, repository, site_id):
+        quota_lookups.append(site_id)
+        return resolve_limits(self, repository=repository, site_id=site_id)
+
+    monkeypatch.setattr(RuntimeService, "_resolve_site_knowledge_account_limit", observed_limits)
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path, settings_overrides={"site_knowledge_embedding_provider": "tei",
             "tei_provider_enabled": True, "tei_base_url": "http://tei.local",
@@ -1051,6 +1061,7 @@ def test_sync_then_search_and_status_coverage(tmp_path: Path) -> None:
         },
         idempotency_key="status-after-sync",
     )
+    assert quota_lookups == ["site_alpha"]  # Only the queued sync needs account quotas.
     status_data = status_result["json"]["data"]["result"]
     assert status_data["status"] == "ready"
     assert status_data["contract_version"] == "site_knowledge_status.v1"

@@ -813,9 +813,17 @@ def _get_result(
     return client.get(path, headers=headers)
 
 
-def test_wordpress_ai_connector_runtime_executes_standard_text(tmp_path: Path) -> None:
+def test_wordpress_ai_connector_runtime_executes_standard_text(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     database_url, client, provider = _build_client(tmp_path)
 
+    def unexpected_vector_backend(_settings):
+        pytest.fail("ordinary text generation must not construct the vector backend")
+
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.service.build_vector_backend", unexpected_vector_backend,
+    )
     response = _execute(client, _payload())
 
     assert response.status_code == 200
@@ -4867,7 +4875,12 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
         )
         chunk = metadata[42]["chunks"][0]
 
+    search_repositories = []
+    metadata_repositories = []
+    read_metadata = SiteKnowledgeRepository.grounding_metadata_for_post_ids
+
     def search(self, **kwargs):
+        search_repositories.append(self.repository)
         return {"status": "ready", "evidence_gate": {"status": "passed"}, "results": [{
             "post_id": 42, "source_type": "post", "chunk_index": 0, "chunk": chunk, "score": 0.9}]}
 
@@ -4881,7 +4894,12 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
         return ProviderExecutionResult(output={"output_text": text}, latency_ms=1,
             tokens_in=10, tokens_out=10, cost=0)
 
+    def observed_metadata(self, **kwargs):
+        metadata_repositories.append(self)
+        return read_metadata(self, **kwargs)
+
     monkeypatch.setattr(SiteKnowledgeService, "search", search)
+    monkeypatch.setattr(SiteKnowledgeRepository, "grounding_metadata_for_post_ids", observed_metadata)
     monkeypatch.setattr(provider, "execute", execute)
     payload = _grounded_payload()
     payload["storage_mode"] = storage_mode
@@ -4889,6 +4907,8 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["status"] == ("failed" if forged else "succeeded")
+    assert len(search_repositories) == len(metadata_repositories) == 1
+    assert metadata_repositories[0] is search_repositories[0]
     if not forged:
         output = data["result"]["output"]
         assert output["grounded_evidence"]["status"] == ("available" if complete else "partial")

@@ -15,6 +15,7 @@
 - 失败归属看 `execute_candidate_chain` 的 `fail_candidate`（第 16 节）；查重复执行看 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的指纹与重放（第 17 节）。
 - 托管画像来源、超时与重试的缺省值看第 18–19 节；不要把模型执行预算当作连接或健康检查超时。
 - 查询多或主备资格异常看第 20 节；同一尝试的费用/失败证据看第 21 节；后台换模型后旧任务为何仍用原模型看第 22 节。
+- 改 SiteKnowledge 的运行预算或 embedding 用量接线，只改 `RuntimeService._site_knowledge_for_run`（[CNY-06b4](provider-simplification.md#cny-06b4siteknowledge-运行接线只改一处2026-12-16仅本机)）。进度与账户额度仍由实际入口决定；WordPress 仅在事实取证时构造服务，不接管运行事务。
 - 查实际 HTTP 重发、同实例重试和换槽差异看第 23 节。专项能力名校验看第 24 节；入队、领取、终态看第 25 节。API 装配、首次和重试响应看第 26 节。诊断汇总和精确运行看第 27 节。
 
 ## 1. 执行契约的六个公共字段

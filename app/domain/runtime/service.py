@@ -239,7 +239,7 @@ from app.domain.site_knowledge.metrics import (
     record_site_knowledge_run_metric,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
-from app.domain.site_knowledge.service import SiteKnowledgeService
+from app.domain.site_knowledge.service import ProgressCallback, SiteKnowledgeService
 from app.domain.site_ops_analysis.contracts import (
     SITE_OPS_ANALYSIS_ABILITIES,
     SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
@@ -350,10 +350,7 @@ class RuntimeService:
         self.providers = (
             providers if providers is not None else build_provider_adapters(self.settings)
         )
-        self.wordpress_operation_runtime = WordPressOperationRuntime(
-            settings=self.settings,
-            providers=self.providers,
-        )
+        self.wordpress_operation_runtime = WordPressOperationRuntime()
         self.run_projector = RuntimeRunProjector()
         self.diagnostics_query_service = RuntimeDiagnosticsQueryService(
             database_url=self.database_url,
@@ -3341,18 +3338,11 @@ class RuntimeService:
             else self._get_execution_input_payload(run)
         )
         execution_started_at = datetime.now(UTC)
-        site_account_id = ""
-        account_vector_document_limit: int | None = None
-        account_media_image_limit: int | None = None
-        if run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
-            (
-                site_account_id,
-                account_vector_document_limit,
-                account_media_image_limit,
-            ) = self._resolve_site_knowledge_account_limit(
-                repository=repository,
-                site_id=run.site_id,
-            )
+        is_sync = run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+        account_limits = (
+            self._resolve_site_knowledge_account_limit(repository=repository, site_id=run.site_id)
+            if is_sync else ("", None, None)
+        )
 
         def record_progress(progress: dict[str, Any]) -> None:
             run.result_json = {
@@ -3368,35 +3358,12 @@ class RuntimeService:
             repository.session.flush()
             repository.session.commit()
 
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
+        try:
+            result_json = self._site_knowledge_for_run(
                 run,
                 repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
-        try:
-            result_json = SiteKnowledgeService(
-                repository.session,
-                settings=self.settings,
-                providers=self.providers,
-                progress_callback=record_progress
-                if run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
-                else None,
-                embedding_usage_callback=record_embedding_usage,
-                account_id=site_account_id,
-                account_vector_document_limit=account_vector_document_limit,
-                account_media_image_limit=account_media_image_limit,
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_run=run,
+                progress_callback=record_progress if is_sync else None,
+                account_limits=account_limits,
             ).execute(
                 site_id=run.site_id,
                 ability_name=run.ability_name,
@@ -3441,6 +3408,43 @@ class RuntimeService:
             result_json=result_json,
             execution_started_at=execution_started_at,
             settings=self.settings,
+        )
+
+    def _site_knowledge_for_run(
+        self,
+        run: RunRecord,
+        *,
+        repository: RuntimeRepository,
+        progress_callback: ProgressCallback | None = None,
+        account_limits: tuple[str, int | None, int | None] = ("", None, None),
+    ) -> SiteKnowledgeService:
+        def record_embedding_usage(
+            provider_id: str,
+            provider_request: ProviderExecutionRequest,
+            provider_result: ProviderExecutionResult | None,
+            provider_error: ProviderExecutionError | None,
+        ) -> None:
+            self._record_site_knowledge_embedding_provider_call(
+                run,
+                repository=repository,
+                provider_id=provider_id,
+                provider_request=provider_request,
+                provider_result=provider_result,
+                provider_error=provider_error,
+            )
+
+        account_id, vector_document_limit, media_image_limit = account_limits
+        return SiteKnowledgeService(
+            repository.session,
+            settings=self.settings,
+            providers=self.providers,
+            progress_callback=progress_callback,
+            embedding_usage_callback=record_embedding_usage,
+            account_id=account_id,
+            account_vector_document_limit=vector_document_limit,
+            account_media_image_limit=media_image_limit,
+            budget_guard=self.provider_execution_service.budget_guard,
+            budget_run=run,
         )
 
     def _resolve_site_knowledge_account_limit(
@@ -4994,39 +4998,12 @@ class RuntimeService:
                 "background media recognition produced no projectable evidence",
             )
 
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
-                run,
-                repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
-        (
-            account_id,
-            account_vector_document_limit,
-            account_media_image_limit,
-        ) = self._resolve_site_knowledge_account_limit(
+        projection = self._site_knowledge_for_run(
+            run,
             repository=repository,
-            site_id=run.site_id,
-        )
-        projection = SiteKnowledgeService(
-            repository.session,
-            settings=self.settings,
-            providers=self.providers,
-            embedding_usage_callback=record_embedding_usage,
-            account_id=account_id,
-            account_vector_document_limit=account_vector_document_limit,
-            account_media_image_limit=account_media_image_limit,
-            budget_guard=self.provider_execution_service.budget_guard,
-            budget_run=run,
+            account_limits=self._resolve_site_knowledge_account_limit(
+                repository=repository, site_id=run.site_id,
+            ),
         ).sync(
             site_id=run.site_id,
             input_payload={
@@ -5471,30 +5448,8 @@ class RuntimeService:
             ),
         )
 
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
-                run,
-                repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
         try:
-            result = SiteKnowledgeService(
-                repository.session,
-                settings=self.settings,
-                providers=self.providers,
-                embedding_usage_callback=record_embedding_usage,
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_run=run,
-            ).execute(
+            result = self._site_knowledge_for_run(run, repository=repository).execute(
                 site_id=run.site_id,
                 ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
                 contract_version=SITE_KNOWLEDGE_CONTRACTS[SITE_KNOWLEDGE_SEARCH_ABILITY],
@@ -5828,21 +5783,6 @@ class RuntimeService:
         repository: RuntimeRepository,
         connector_envelope: dict[str, Any],
     ) -> dict[str, Any]:
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
-                run,
-                repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
         source_artifact = self._load_wordpress_operation_artifact_input(
             repository,
             site_id=run.site_id,
@@ -5855,12 +5795,9 @@ class RuntimeService:
         prepared_input = self.wordpress_operation_runtime.apply_site_knowledge_reference(
             site_id=run.site_id,
             run_id=run.run_id,
-            session=repository.session,
             input_payload=connector_envelope,
             provider_input=provider_input,
-            embedding_usage_callback=record_embedding_usage,
-            budget_guard=self.provider_execution_service.budget_guard,
-            budget_run=run,
+            site_knowledge_for_run=lambda: self._site_knowledge_for_run(run, repository=repository),
         )
         # Grounding content is transient; providers cannot supply citation identities.
         setattr(  # noqa: B010 - per-execution evidence, never an ORM column.

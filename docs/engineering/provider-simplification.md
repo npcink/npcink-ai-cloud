@@ -707,7 +707,7 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 
 1. **连接写权**：06a1 关闭通用保存这个第二写方，06a1v 同样保护两个向量专用固定槽；06a1p 修正既有 embedding 验证的尝试身份，不改变向量计价。
 2. **目录刷新与试跑**：06a2 已堵普通目录发布丢报价标记、退回裸 USD 的路径；06a3 已移除 Admin 试跑独立 USD 估价及旧价展示，原生／混合／坏 CNY 证据在未切换期明确阻断。下一步验证原有非文本边界及共用派发身份，不能把本机阻断当成真实 CNY 接入。
-3. **实际派发**：验证冻结候选与实际连接／协议同一身份，实际出站请求受同一输出上限约束；一次预占只授予一次派发许可，证明单次请求、真实 usage 及失败边界，不能以本机幂等声称厂商只调一次。本机合成反例待查（本批未改）：同一站点知识同步的一个 run 连发 3 段向量只占 1 笔；WebSearch 同秒两个合法连接测试只占 1 笔，异秒各记一笔。CNY-06b2 已补 WordPress `site_answer` 内联和队列 factual-evidence 检索的同一 `budget_guard`／真实父 `budget_run` 接线；CNY-06b3 已为 SiteKnowledge 同一父 run 的多段／多文档／多媒体 embedding 接上有界独立预算尝试身份，并把既有回执重放变为停止派发。
+3. **实际派发**：06b1 修正 WebSearch 同秒试跑身份，06b2 接入 WordPress 取证预算，06b3 修正 SiteKnowledge 同步多次向量派发的预算身份，06b4 将四处向量运行接线收至一处。仍待验证冻结候选与实际连接／协议同一身份、实际请求受同一输出上限约束、一次预占只授予一次派发，以及真实 usage 和失败边界。本机尚待处理的文本反例：同厂同模型不同实例主备可能共用旧预占；WordPress `site_answer` 命中后 Responses 在模拟的两个 400 后完成，3 次 HTTP 只记 1 次且 400 带回的 usage 未保留。不能用本机幂等声称厂商只调一次。
 4. **预算、结算和计量**：接入已经隔离验证的同一预占、结算与单写。真实入口另行授权；先确认旧写方已停、在途和旧预占已妥善结束、消费者与兼容窗口落实，再退出活跃新 USD／FX 计价。最后做 07 的定向回归与独立切换门禁。
 
 退出时删除旧 USD 表单及其覆盖保护、已失效的旧运行拦截和试跑退路。连接内旧字段的原样保留／冻结只保护存量，等受控入口接管或确认存量清零再删除这段兼容，不能在通用入口恢复写权。旧 USD 读投影须等受支持消费者迁完；`snapshot_compat` 须等旧快照写方退役且历史兼容验收后才从新写链去掉。历史美元实值、已固化人民币、快照 FX 与对账证据仍按原义只读，不回填、改标或重算。
@@ -759,9 +759,15 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **回退：** 回退本提交会恢复 WordPress factual-evidence 绕过预算守卫的路径，不应在后续共用派发前回退或开放真实入口；不涉及迁移、历史账、真实额度或共享环境。
 #### CNY-06b3：SiteKnowledge 多段 embedding 使用独立有界预算尝试身份（2026-12-16，仅本机隔离）
 
-- **改前反例：** SiteKnowledge 的多个文本段、文档或媒体 embedding 都只带父 `run_id`，既有预算 replay key 还包含固定 `retry_count=0`，同一同步 run 的第二个真实向量请求可能复用第一笔日／月 claim；同 run 重放则可能再次出站。带最长合法 `run_id` 时，直接拼接长 ordinal 还会超过既有 `dispatch_key` 的 255 字节列。
-- **最小处置：** `ProviderExecutionRequest` 增加可选 `budget_attempt_id`，不改 `retry_count`、父 `run_id` 或业务重试语义。SiteKnowledge 在每次 `sync`／`search` 操作开始把局部 ordinal 归零：首个 embedding 保留旧 dispatch key 以识别已有回执，后续请求用父 run 与 ordinal 生成短 SHA-256 标识，不包含文本内容，受既有单次同步上界约束。预算服务只在该标识非空时扩展既有 dispatch key，不建第二套预算器。
+- **改前反例：** SiteKnowledge 的多个文本段、文档或媒体 embedding 都只带父 `run_id`，既有预算 replay key 还包含固定 `retry_count=0`，同一同步 run 的第二个真实向量请求可能复用第一笔日／月 claim；同 run 重放则可能再次出站。带最长合法 `run_id` 时，直接拼接长 ordinal 还会超过既有 `dispatch_key` 的 255 字符列。
+- **最小处置：** `ProviderExecutionRequest` 增加可选 `budget_attempt_id`，不改 `retry_count`、父 `run_id` 或业务重试语义。SiteKnowledge 在每次 `sync`／`search` 操作开始把 ordinal 归零，后续请求用父 run 与 ordinal 生成标识，不包含文本内容。预算服务在没有后缀且旧 base 不超过 249 字符时保留旧 key（给 `:month` 留 6 字符），否则对完整组合生成稳定短键；CNY 原生键不变，不建第二套预算器。
 - **重放与失败：** 预算回执显式带 `replayed`；SiteKnowledge 遇已有回执在 Provider 调用前抛出 `site_knowledge.embedding_budget_replayed`，不把旧回执当新派发许可，也不做内容缓存或索引恢复。日／月不足仍由既有 claim 预占拒绝；Provider 故障仍按既有 `actual_cost_usd=None` 保守结算，后续同尝试重放停止。
-- **验证：** 仓内隔离 SQLite 覆盖最长 191 字符 run、同父 run 两个 embedding 的不同短身份、日／月上限第二次拒绝且只一次 Provider 出站、同 run 回执重放 0 次出站；`tests/domain/test_site_knowledge_budget_attempts.py` 与既有预算回归共 38 项通过，SiteKnowledge／运行 API 定向回归共 165 项通过。主会话另有私有 PostgreSQL 的同步、多媒体、队列及旧索引矩阵复验。未调用真实供应商。
+- **验证：** 仓内隔离 SQLite 覆盖最长 191 字符 run、同父 run 两个 embedding 的不同短身份、日／月上限第二次拒绝且只一次 Provider 出站、同 run 回执重放 0 次出站；`tests/domain/test_site_knowledge_budget_attempts.py` 与既有预算回归共 38 项通过，SiteKnowledge／运行 API 定向回归共 165 项通过。主会话对 `d10ab991` 独立复验：SQLite 签名队列、媒体、旧索引；私有 PostgreSQL 服务直调 19 组（跨期／并发、额度二次检查、长键、模拟像素）。旧 `5d2974cd` 回执重放 0 出站；两篇 82 段对应 164 条日／月 claim。未调用真实供应商。
 - **契约边界：** 保留 refresh 逐篇替换、rebuild 清理、确定性 embedding、进度／额度及父 run／usage；本批不为崩溃安全提前提交半成品，也未验证进程崩溃后的原子恢复。文本派发身份、请求上限和 usage 另按 §48 后续处理。
 - **回退：** 回退会使同一 run 的多段 embedding 重新共享旧 replay key，并恢复重放出站风险；在统一派发链验收前不应回退或开放真实入口。不涉及 schema、迁移、历史账、真实额度或共享环境。
+
+#### CNY-06b4：SiteKnowledge 运行接线只改一处（2026-12-16，仅本机）
+
+- 普通 sync／search／status、后台媒体投影、图片上下文、WordPress 取证统一经 [RuntimeService._site_knowledge_for_run](../../app/domain/runtime/service.py) 绑定 session、设置、适配器、真实父 run、预算守卫和用量回调。不再维护四份回调或在 WordPress 里拼装预算。仅普通同步传进度回调；同步及媒体投影保留账号与向量文档／媒体图片额度，其他入口不查这些额度。
+- WordPress 仅在启用事实取证时取得服务，查找来源证据复用同一服务的 repository；普通 `text_generation` 不构造向量后端。保留取证失败／未就绪／无证据、脱敏、引证及 No Store 语义。预算身份、外层提交、路由、推理不变。
+- 仓内回归钉住普通文本不初始化向量后端、取证共用同一 repository、签名同步才查询账户额度，并沿用进度、用量及索引对照。隔离 SQLite 的 `check:changed -- --base d10ab991` 通过（394 项，含 Ruff／mypy／发布策略），额外 113 项媒体投影、图片上下文、额度和预算回归通过。可单独回退本接线收敛而保留 06b1–3 修复；不需要迁移，不是共享环境或实付验证。

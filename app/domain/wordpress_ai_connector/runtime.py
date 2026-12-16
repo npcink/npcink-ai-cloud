@@ -5,29 +5,17 @@ import json
 import math
 import re
 from collections.abc import Callable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy.orm import Session
-
-from app.adapters.providers.base import (
-    ProviderAdapter,
-    ProviderExecutionError,
-    ProviderExecutionRequest,
-    ProviderExecutionResult,
-)
 from app.adapters.providers.compatibility import estimate_text_tokens
-from app.core.config import Settings
-from app.core.models import RunRecord
 from app.domain.media_artifacts.input_loading import LoadedArtifactInput
 from app.domain.runtime.errors import RuntimeExecutionContractError
 from app.domain.runtime.models import model_max_retries, model_timeout_ms, runtime_int
-from app.domain.runtime.provider_execution import ProviderBudgetGuard, ProviderOutputDecision
+from app.domain.runtime.provider_execution import ProviderOutputDecision
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_CONTRACTS,
     SITE_KNOWLEDGE_SEARCH_ABILITY,
 )
-from app.domain.site_knowledge.repository import SiteKnowledgeRepository
-from app.domain.site_knowledge.service import SiteKnowledgeService
 from app.domain.wordpress_ai_connector.contracts import (
     WORDPRESS_OPERATION_CONTRACT,
     WP_AI_STANDARD_TEXT_MAX_TOKENS,
@@ -45,10 +33,9 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
 )
 
-EmbeddingUsageCallback = Callable[
-    [str, ProviderExecutionRequest, ProviderExecutionResult | None, ProviderExecutionError | None],
-    None,
-]
+if TYPE_CHECKING:
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+
 
 def _reject_non_json_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant: {value}")
@@ -56,15 +43,6 @@ def _reject_non_json_constant(value: str) -> None:
 
 class WordPressOperationRuntime:
     """Adapts bounded WordPress capabilities and registered evidence requests."""
-
-    def __init__(
-        self,
-        *,
-        settings: Settings,
-        providers: dict[str, ProviderAdapter],
-    ) -> None:
-        self.settings = settings
-        self.providers = providers
 
     def source_artifact_id(self, input_payload: dict[str, Any]) -> str:
         operation_contract = self._dict_or_empty(input_payload.get("operation_contract"))
@@ -275,31 +253,25 @@ class WordPressOperationRuntime:
         *,
         site_id: str,
         run_id: str,
-        session: Session,
         input_payload: dict[str, Any],
         provider_input: dict[str, Any],
-        embedding_usage_callback: EmbeddingUsageCallback,
-        budget_guard: ProviderBudgetGuard | None = None,
-        budget_run: RunRecord | None = None,
+        site_knowledge_for_run: Callable[[], SiteKnowledgeService],
     ) -> dict[str, Any]:
         operation_contract = self._dict_or_empty(input_payload.get("operation_contract"))
         scene_request = self._dict_or_empty(operation_contract.get("request"))
         task_contract = self._dict_or_empty(scene_request.get("task_contract"))
         if requires_evidence(task_contract):
             return self._apply_factual_evidence(
-                site_id=site_id, run_id=run_id, session=session,
+                site_id=site_id, run_id=run_id,
                 scene_request=scene_request, provider_input=provider_input,
-                embedding_usage_callback=embedding_usage_callback,
-                budget_guard=budget_guard, budget_run=budget_run,
+                site_knowledge_for_run=site_knowledge_for_run,
             )
         return provider_input
 
     def _apply_factual_evidence(
-        self, *, site_id: str, run_id: str, session: Session,
+        self, *, site_id: str, run_id: str,
         scene_request: dict[str, Any], provider_input: dict[str, Any],
-        embedding_usage_callback: EmbeddingUsageCallback,
-        budget_guard: ProviderBudgetGuard | None = None,
-        budget_run: RunRecord | None = None,
+        site_knowledge_for_run: Callable[[], SiteKnowledgeService],
     ) -> dict[str, Any]:
         reference = self._dict_or_empty(scene_request.get("site_knowledge_reference"))
         if reference.get("enabled") is not True or reference.get("mode") != "site_factual_evidence":
@@ -307,11 +279,8 @@ class WordPressOperationRuntime:
                 "grounded_answer.reference_required", "Factual evidence must be enabled"
             )
         try:
-            result = SiteKnowledgeService(
-                session, settings=self.settings, providers=self.providers,
-                embedding_usage_callback=embedding_usage_callback,
-                budget_guard=budget_guard, budget_run=budget_run,
-            ).execute(
+            site_knowledge = site_knowledge_for_run()
+            result = site_knowledge.execute(
                 site_id=site_id, run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
                 contract_version=SITE_KNOWLEDGE_CONTRACTS[SITE_KNOWLEDGE_SEARCH_ABILITY],
@@ -329,7 +298,7 @@ class WordPressOperationRuntime:
             post_ids = [
                 item["post_id"] for item in result.get("results", []) if isinstance(item, dict)
             ]
-            metadata = SiteKnowledgeRepository(session).grounding_metadata_for_post_ids(
+            metadata = site_knowledge.repository.grounding_metadata_for_post_ids(
                 site_id=site_id, post_ids=post_ids,
             )
         except Exception as error:

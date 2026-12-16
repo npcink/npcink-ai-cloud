@@ -967,10 +967,9 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
     primary = SequenceProvider("primary", [outcome])
     fallback = SequenceProvider("fallback", [provider_success("must not run")])
     recorder = RecordingUsageRecorder()
-    from app.core.config import Settings
     from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
-    runtime = WordPressOperationRuntime(settings=Settings(environment="test"), providers={})
+    runtime = WordPressOperationRuntime()
     service = execution_service(
         providers={"primary": primary, "fallback": fallback},
         controller=RecordingRunController(),
