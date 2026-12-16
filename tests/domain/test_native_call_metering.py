@@ -871,7 +871,7 @@ def test_native_reservation_rejects_invalid_retry_without_occupancy(
     ("replayed", None), ("dispatch_request", None), ("run_id", "different-run"),
     ("site_id", "different-site"), ("model_id", "different-model"),
     ("instance_id", "different-instance"), ("endpoint_variant", "responses"),
-    ("execution_kind", "vision"), ("retry_count", 1),
+    ("execution_kind", "vision"), ("retry_count", 1), ("skip_legacy_text_cost", False),
 ])
 def test_first_native_result_requires_matching_fresh_dispatch_receipt(
     database_url: str, monkeypatch: pytest.MonkeyPatch, field: str, value: object,

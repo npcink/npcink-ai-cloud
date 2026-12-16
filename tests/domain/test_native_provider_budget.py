@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.adapters.providers import openai as openai_module
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.adapters.providers.compatibility import assess_context_budget
 from app.adapters.providers.openai import OpenAIProviderAdapter
@@ -409,3 +410,77 @@ def test_native_reservation_counts_schema_at_highest_input_rate_with_or_without_
         counters = list(session.scalars(select(ProviderBudgetCounter)))
         assert {counter.period_kind for counter in counters} == {"day", "month"}
         assert all(counter.reserved_cost == 0.00284 for counter in counters)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("price_input", 2.0), ("price_output", 0.0), ("price_cache_read", 0.04),
+    ("price_cache_write", 2.0), ("budget_minimum_cost_usd", 0.015),
+])
+def test_native_reservation_rejects_legacy_rates_without_occupancy(
+    native_budget_url: str, field: str, value: float,
+) -> None:
+    run, request = native_request("mixed-request")
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError, match="cannot include legacy USD prices"):
+            reserve(session, run, replace(request, **{field: value}))
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert reserve(session, run, request).dispatch_request is not None
+
+
+@pytest.mark.parametrize("endpoint", ["responses", "chat_completions", "ollama_chat"])
+@pytest.mark.parametrize("model", ["deepseek-v4-flash", "plain-model"])
+def test_native_dispatch_keeps_usage_without_legacy_estimation(
+    native_budget_url: str, monkeypatch: pytest.MonkeyPatch, endpoint: str, model: str,
+) -> None:
+    run, request = native_request("usage-only", endpoint=endpoint)
+    request = replace(request, model_id=model, input_payload={"input": "short"})
+    run.policy_json["routing_candidates"][0]["model_id"] = model
+    delivered = []
+    replies = {
+        "responses": {"output_text": "ok", "status": "completed",
+                      "usage": {"input_tokens": 1000, "output_tokens": 100}},
+        "chat_completions": {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                             "usage": {"prompt_tokens": 1000, "completion_tokens": 100}},
+        "ollama_chat": {"message": {"content": "ok"}, "done": True,
+                        "prompt_eval_count": 1000, "eval_count": 100},
+    }
+
+    def reply(sent: httpx.Request) -> httpx.Response:
+        delivered.append(json.loads(sent.content))
+        return httpx.Response(200, json=replies[endpoint])
+
+    real_estimate = openai_module.estimate_token_cost
+    calls = []
+
+    def track_legacy_estimate(*args, **kwargs):
+        calls.append(kwargs)
+        return real_estimate(*args, **kwargs)
+
+    monkeypatch.setattr(openai_module, "estimate_token_cost", track_legacy_estimate)
+    adapter = OpenAIProviderAdapter(
+        api_key="fixture", base_url="https://fixture.invalid", transport=httpx.MockTransport(reply),
+        model_metadata_overrides={model: {
+            "endpoint_variant": endpoint, "source": "operator", "revision": "v1",
+        }},
+    )
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        receipt = reserve(session, run, request)
+        dispatch = receipt.dispatch_request
+        assert dispatch is not None and dispatch.skip_legacy_text_cost
+        assert not request.skip_legacy_text_cost
+        session.commit()
+        native = adapter.execute(dispatch)
+        assert not calls and native.reported_usage is not None
+        assert native.budget_cost_usd() is None and not native.cost_estimate_mode
+        assert delivered[0].keys().isdisjoint({"skip_legacy_text_cost", "price_input", "price_output"})
+        old = adapter.execute(replace(dispatch, skip_legacy_text_cost=False))
+        assert native.reported_usage == old.reported_usage and delivered[0] == delivered[1]
+        assert len(calls) == 1
+        assert (old.cost > 0) == (model == "deepseek-v4-flash")
+        assert (old.budget_cost_usd() is not None) == (model == "deepseek-v4-flash")
+        replay = reserve(session, run, request)
+        assert replay.replayed and replay.dispatch_request is None

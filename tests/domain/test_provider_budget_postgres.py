@@ -461,8 +461,10 @@ def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter
             outcome = adapter.execute(receipt.dispatch_request)
         except ProviderExecutionError as error:
             outcome = error
-        if amount is not None and isinstance(outcome, ProviderExecutionResult):
-            assert outcome.cost > 0  # implicit legacy DeepSeek USD estimate is ignored
+        assert outcome.cost == 0  # shared legacy slot: no estimate, not a free USD quote.
+        if isinstance(outcome, ProviderExecutionResult):
+            assert not outcome.cost_estimate_mode
+            assert outcome.budget_cost_usd() is None
         decision = (ProviderOutputDecision(False, {}, error_code=code or "",
                                            usage_context={"raw": "spoofed"})
                     if case == "rejected-output" else None)

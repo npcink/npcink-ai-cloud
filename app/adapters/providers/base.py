@@ -84,6 +84,8 @@ class ProviderExecutionRequest:
     budget_attempt_id: str = ""
     # Internal fixed-fee floor for the old unpriced spend-budget path, not a wire field.
     budget_minimum_cost_usd: float = 0.0
+    # Set by native text reservation only; never read from client options or sent on the wire.
+    skip_legacy_text_cost: bool = field(default=False, repr=False)
 
 
 def require_request_context_budget(
@@ -160,7 +162,7 @@ class ProviderExecutionResult:
     @classmethod
     def from_usage(
         cls, *, output: dict[str, Any], latency_ms: int, usage: NormalizedProviderUsage,
-        estimate: TokenCostEstimate, finish_reason: str = "stop",
+        estimate: TokenCostEstimate | None, finish_reason: str = "stop",
         media_candidates: tuple[ProviderMediaCandidate, ...] = (),
         reported_usage: NormalizedProviderUsage | None = None,
     ) -> ProviderExecutionResult:
@@ -171,7 +173,8 @@ class ProviderExecutionResult:
             uncached_input_tokens=usage.uncached_input_tokens,
             cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
             reasoning_tokens=usage.reasoning_tokens,
-            cost=estimate.total_cost, cost_estimate_mode=estimate.mode,
+            cost=estimate.total_cost if estimate is not None else 0.0,
+            cost_estimate_mode=estimate.mode if estimate is not None else "",
             reported_usage=reported_usage,
         )
 

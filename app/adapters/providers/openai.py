@@ -1012,7 +1012,10 @@ class OpenAIProviderAdapter:
             )
 
         usage, normalized_usage, reported_usage = self._read_text_usage(request, response_json)
-        cost_estimate = self._estimate_cost_details(request, normalized_usage)
+        cost_estimate = (
+            None if request.skip_legacy_text_cost
+            else self._estimate_cost_details(request, normalized_usage)
+        )
         if request.endpoint_variant == "ollama_chat":
             message = response_json.get("message")
             output_text = self._extract_message_content(message)
@@ -1028,13 +1031,13 @@ class OpenAIProviderAdapter:
                 latency_ms=latency_ms,
                 tokens_in=normalized_usage.total_input_tokens,
                 tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost,
+                cost=cost_estimate.total_cost if cost_estimate is not None else 0.0,
                 finish_reason=str(
                     response_json.get("done_reason")
                     or ("stop" if response_json.get("done") is True else "unknown")
                 ),
                 reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode,
+                cost_estimate_mode=cost_estimate.mode if cost_estimate is not None else "",
                 reported_usage=reported_usage,
             )
 
@@ -1357,7 +1360,7 @@ class OpenAIProviderAdapter:
             latency_ms=latency_ms,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
-            cost=self._estimate_cost_details(
+            cost=(0.0 if request.skip_legacy_text_cost else self._estimate_cost_details(
                 request,
                 NormalizedProviderUsage(
                     total_input_tokens=tokens_in,
@@ -1366,7 +1369,7 @@ class OpenAIProviderAdapter:
                     cache_read_tokens=0,
                     cache_write_tokens=0,
                 ),
-            ).total_cost,
+            ).total_cost),
             media_candidates=media_candidates,
         )
 

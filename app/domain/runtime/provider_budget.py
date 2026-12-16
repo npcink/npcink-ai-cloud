@@ -216,6 +216,11 @@ class ProviderBudgetService:
         dispatch_key, quote, quote_tag, endpoint = self._native_identity(run, attempt)
         if request.endpoint_variant != endpoint:
             raise self._native_budget_error("CNY request does not match the frozen text protocol")
+        if any(rate is not None for rate in (
+            request.price_input, request.price_output, request.price_cache_read,
+            request.price_cache_write,
+        )) or request.budget_minimum_cost_usd != 0:
+            raise self._native_budget_error("CNY text request cannot include legacy USD prices")
         dispatch_request, output_tokens = self._normalize_native_request(request)
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         config = row.config_json if row is not None and row.enabled else None
@@ -477,6 +482,7 @@ class ProviderBudgetService:
                 # A replay can return an existing result, but cannot create the first one.
                 if (
                     not isinstance(dispatch_request, ProviderExecutionRequest)
+                    or dispatch_request.skip_legacy_text_cost is not True
                     or type(dispatch_request.retry_count) is not int
                     or (
                         dispatch_request.run_id, dispatch_request.site_id,
@@ -1163,7 +1169,9 @@ class ProviderBudgetService:
         if output_tokens is None:
             output_tokens = DEFAULT_OUTPUT_TOKEN_BUDGET
         payload[wire_key] = output_tokens
-        return replace(request, input_payload=payload, policy=policy), output_tokens
+        return replace(
+            request, input_payload=payload, policy=policy, skip_legacy_text_cost=True,
+        ), output_tokens
 
     @staticmethod
     def _output_bound(request: ProviderExecutionRequest) -> int:
