@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC
 from typing import Any
 
 from app.core.models import ServiceSetting
@@ -12,12 +13,14 @@ from app.domain.portal_registration import (
     registration_policy,
 )
 from app.domain.runtime.provider_budget import (
-    DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
-    DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
     DEFAULT_WARNING_RATIO,
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
 )
-from app.domain.runtime.provider_budget_policy import cny_budget_policy_view, has_cny_budget_marker
+from app.domain.runtime.provider_budget_policy import (
+    cny_budget_policy_view,
+    invalid_native_budget_container,
+)
 from app.domain.service_settings_values import (
     DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
     SERVICE_SETTING_KIND_COMMERCIAL,
@@ -184,80 +187,38 @@ def serialize_provider_account_spend_budget(
     row: ServiceSetting | None,
 ) -> dict[str, Any]:
     """Expose the operator budget policy without exposing provider credentials."""
-    default_config = {
-        "warning_ratio": DEFAULT_WARNING_RATIO,
-        "conservative_unpriced_cost_usd": DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
-        "require_provider_configuration": DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
-        "providers": [],
-    }
     if row is None:
         return {
-            "setting_id": SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            **serialize(None, setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET),
             "setting_kind": SERVICE_SETTING_KIND_RUNTIME,
-            "enabled": False,
-            "configured": False,
             "status": STATUS_DISABLED,
-            "config": default_config,
-            "secrets": {},
-            "last_tested_at": "",
-            "last_error_code": "",
-            "last_error_message": "",
-            "credential_value_exposure": "none",
+            "revision": None,
+            "config": {"warning_ratio": DEFAULT_WARNING_RATIO, "providers": []},
         }
 
     raw_config = _dict(row.config_json)
-
-    def _bounded_float(value: Any, *, default: float, minimum: float = 0.0) -> float:
-        try:
-            parsed = float(value)
-        except (TypeError, ValueError):
-            return default
-        if parsed != parsed or parsed in (float("inf"), float("-inf")):
-            return default
-        return max(minimum, parsed)
-
-    raw_providers = _dict(raw_config.get("providers"))
-    providers: list[dict[str, Any]] = []
-    for provider_id, raw_policy in sorted(raw_providers.items()):
-        native = cny_budget_policy_view(raw_policy)
-        if native is not None:
-            providers.append({"provider_id": str(provider_id), **native})
-            continue
-        if not isinstance(raw_policy, dict):
-            continue
-        providers.append(
-            {
-                "provider_id": str(provider_id),
-                "account_class": _string(raw_policy.get("account_class")) or "paid",
-                "daily_usd": _bounded_float(raw_policy.get("daily_usd"), default=0),
-                "monthly_usd": _bounded_float(raw_policy.get("monthly_usd"), default=0),
-            }
-        )
-    serialized = serialize(row)
-    serialized["config"] = {
-        "warning_ratio": min(
-            1.0,
-            max(
-                0.01,
-                _bounded_float(raw_config.get("warning_ratio"), default=DEFAULT_WARNING_RATIO),
-            ),
-        ),
-        "conservative_unpriced_cost_usd": _bounded_float(
-            raw_config.get("conservative_unpriced_cost_usd"),
-            default=DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
-            minimum=0.000001,
-        ),
-        "require_provider_configuration": bool(
-            raw_config.get("require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION)
-        ),
-        "providers": providers,
+    providers = [
+        {"provider_id": provider_id, **(cny_budget_policy_view(policy) or {"status": "missing_config"})}
+        for provider_id, policy in sorted(_dict(raw_config.get("providers")).items())
+    ]
+    serialized = {
+        **serialize(row),
+        "revision": provider_budget_revision(row),
+        "config": {"warning_ratio": ProviderBudgetService.warning_ratio(raw_config), "providers": providers},
     }
     if row.enabled and (not providers or any(
-        item.get("status", "ready") != "ready" for item in providers
-    ) or (not isinstance(raw_config.get("providers"), dict) and has_cny_budget_marker(raw_config))):
+        item["status"] != "ready" for item in providers
+    ) or invalid_native_budget_container(row.config_json)):
         serialized["configured"] = False
         serialized["status"] = STATUS_MISSING_CONFIG
     return serialized
+
+
+def provider_budget_revision(row: ServiceSetting | None) -> str | None:
+    if row is None:
+        return None
+    stamp = row.updated_at
+    return (stamp.astimezone(UTC) if stamp.tzinfo else stamp.replace(tzinfo=UTC)).isoformat()
 
 
 def _public_config(config: dict[str, Any]) -> dict[str, Any]:

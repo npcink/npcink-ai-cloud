@@ -110,8 +110,6 @@ from app.domain.runtime.models import (
     runtime_int,
 )
 from app.domain.runtime.provider_budget import (
-    DEFAULT_CONSERVATIVE_UNPRICED_COST_USD,
-    DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
     DEFAULT_WARNING_RATIO,
     ProviderBudgetService,
 )
@@ -856,21 +854,17 @@ class ProviderBudgetProviderPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider_id: str = Field(min_length=1, max_length=64)
-    account_class: Literal["paid", "test"] = "paid"
-    daily_usd: float = Field(default=0, ge=0, le=1_000_000)
-    monthly_usd: float = Field(default=0, ge=0, le=1_000_000)
+    unit: Literal["CNY"] = "CNY"
+    daily_cny: float = Field(strict=True)
+    monthly_cny: float = Field(strict=True)
 
 
 class ProviderAccountSpendBudgetPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
-    warning_ratio: float = Field(default=DEFAULT_WARNING_RATIO, ge=0.01, le=1)
-    conservative_unpriced_cost_usd: float = Field(
-        default=DEFAULT_CONSERVATIVE_UNPRICED_COST_USD, gt=0, le=1000,
-    )
-    require_provider_configuration: bool = DEFAULT_REQUIRE_PROVIDER_CONFIGURATION
-    providers: list[ProviderBudgetProviderPayload] = Field(default_factory=list)
+    expected_revision: str | None = Field(max_length=64)
+    warning_ratio: float = Field(default=DEFAULT_WARNING_RATIO, ge=0.01, le=1, strict=True)
+    providers: list[ProviderBudgetProviderPayload] = Field(min_length=1)
 
 
 class ServiceSettingsEmailTestPayload(BaseModel):
@@ -4824,7 +4818,7 @@ async def update_admin_provider_account_spend_budget(
                 services.settings.database_url,
                 services.settings,
             ).save_provider_account_spend_budget,
-            payload=payload.model_dump(mode="json"),
+            payload=payload.model_dump(mode="json", exclude_unset=True),
         )
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(

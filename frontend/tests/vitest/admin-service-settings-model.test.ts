@@ -73,15 +73,14 @@ function response(overrides: Partial<ServiceSettingsData['settings']> = {}): Ser
           'provider_account_spend_budget',
           {
             warning_ratio: 0.85,
-            conservative_unpriced_cost_usd: 0.05,
-            require_provider_configuration: true,
             providers: [
-              { provider_id: 'openai', account_class: 'paid', daily_usd: 5, monthly_usd: 100 },
+              { provider_id: 'openai', status: 'missing_config' },
             ],
           },
           { enabled: false, configured: false, status: 'disabled' }
         ),
         setting_kind: 'runtime',
+        revision: 'r1',
         runtime: {
           status: 'ok',
           warning_ratio: 0.85,
@@ -159,17 +158,14 @@ describe('service settings response projection', () => {
       siteRelink: { enabled: true, cooldown_days: '120' },
       platformPreferences: { timezone: 'Asia/Shanghai' },
       providerBudget: {
-        enabled: false,
+        expected_revision: 'r1',
         warning_ratio: '85',
-        conservative_unpriced_cost_usd: '0.05',
-        require_provider_configuration: true,
         providers: [
           {
             row_id: 'provider-budget-row-0',
             provider_id: 'openai',
-            account_class: 'paid',
-            daily_usd: '5',
-            monthly_usd: '100',
+            daily_cny: '',
+            monthly_cny: '',
           },
         ],
       },
@@ -191,10 +187,8 @@ describe('service settings response projection', () => {
     });
     expect(projection.savedForms.providerBudget).toEqual(buildProviderBudgetForm());
     expect(projection.savedForms.providerBudget).toEqual({
-      enabled: false,
+      expected_revision: null,
       warning_ratio: '80',
-      conservative_unpriced_cost_usd: '0.05',
-      require_provider_configuration: true,
       providers: [],
     });
   });
@@ -204,11 +198,12 @@ describe('service settings response projection', () => {
       provider_budget: {
         ...setting('provider_account_spend_budget', {}, { enabled: false, status: 'disabled' }),
         setting_kind: 'runtime',
+        revision: 'r1',
       },
     });
 
     expect(projectServiceSettingsForms(partial).savedForms.providerBudget.warning_ratio).toBe('80');
-    expect(projectServiceSettingsForms(partial).savedForms.providerBudget.conservative_unpriced_cost_usd).toBe('0.05');
+    expect(projectServiceSettingsForms(partial).providerBudgetRuntimeUnavailable).toBe(true);
 
     const noisy = response({
       provider_budget: {
@@ -218,6 +213,7 @@ describe('service settings response projection', () => {
           { enabled: true, status: 'ready' },
         ),
         setting_kind: 'runtime',
+        revision: 'r1',
       },
     });
 
@@ -229,12 +225,12 @@ describe('service settings response projection', () => {
       provider_budget: {
         ...setting('provider_account_spend_budget', {}, { enabled: false, status: 'disabled' }),
         setting_kind: 'runtime',
+        revision: 'r1',
         config: null as unknown as ProviderBudgetSetting['config'],
       },
     });
 
     const projection = projectServiceSettingsForms(malformed);
-    expect(projection.providerBudgetLegacyWriteAllowed).toBe(false);
     expect(projection.providerBudgetRuntimeUnavailable).toBe(true);
     expect(projection.savedForms.providerBudget.providers).toEqual([]);
     expect(projection.savedForms.portal.public_base_url).toBe('https://cloud.example.com');
@@ -304,9 +300,9 @@ describe('service settings response projection', () => {
 
 it('selects runtime budget keys once for aliased connections', () => {
   expect(providerBudgetOptions([
-    {provider_id: 'openai', connection_id: 'mqzj', display_name: 'Npcink Cloud', enabled: true},
-    {provider_id: 'openai', connection_id: 'second', display_name: 'Backup', enabled: false},
-    {provider_id: 'deepseek', display_name: 'DeepSeek', enabled: true},
+    {provider_id: 'openai', connection_id: 'mqzj', display_name: 'Npcink Cloud', enabled: true, budget_selectable: true},
+    {provider_id: 'openai', connection_id: 'second', display_name: 'Backup', enabled: false, budget_selectable: true},
+    {provider_id: 'deepseek', display_name: 'DeepSeek', enabled: true, budget_selectable: true},
   ])).toEqual([
     {value: 'openai', label: 'Npcink Cloud / Backup (openai)'},
     {value: 'deepseek', label: 'DeepSeek (deepseek)'},
@@ -343,22 +339,13 @@ it.each([
 
 
 describe('provider budget drafts', () => {
-  it('starts every add dialog with a separate paid draft, not a stored row', () => {
-    expect(newProviderBudgetRow('fresh')).toEqual({
-      row_id: 'fresh', provider_id: '', account_class: 'paid', daily_usd: '5', monthly_usd: '100',
-    });
+  it('starts each add dialog empty and rejects zero, invalid and sub-tick inputs', () => {
+    expect(newProviderBudgetRow('fresh')).toEqual({ row_id: 'fresh', provider_id: '', daily_cny: '', monthly_cny: '' });
     expect(buildProviderBudgetForm().providers).not.toBe(buildProviderBudgetForm().providers);
-  });
-
-  it('distinguishes missing limits, test zero and paid zero for both form paths', () => {
-    for (const kind of ['paid', 'test'] as const) {
-      for (const invalid of ['', ' ', '-1', 'bad', 'Infinity']) {
-        expect(budgetLimitIssue(invalid, kind)).toBe('invalid');
-      }
-      expect(budgetLimitIssue('0.01', kind)).toBeNull();
+    for (const invalid of ['', ' ', '-1', '0', '0.0000000001', '1000001', 'Infinity']) {
+      expect(budgetLimitIssue(invalid)).toBe(true);
     }
-    expect(budgetLimitIssue('0', 'paid')).toBe('paid-zero');
-    expect(budgetLimitIssue('0', 'test')).toBeNull();
+    for (const valid of ['0.000000001', '.002', '1000000']) expect(budgetLimitIssue(valid)).toBe(false);
   });
 });
 
@@ -368,7 +355,7 @@ it('keeps native CNY runtime evidence without generating legacy USD rows', () =>
   Object.assign(budget.config, { providers: [
     { provider_id: 'openai', account_class: 'paid', unit: 'CNY', status: 'ready', daily_cny: 1, monthly_cny: 10 },
   ] });
-  Object.assign(budget.runtime!, { legacy_write_allowed: false, items: [
+  Object.assign(budget.runtime!, { items: [
     { provider_id: 'openai', account_class: 'paid', period_kind: 'day', unit: 'CNY',
       limit_cost_cny: 1, reserved_cost_cny: 0.000000001, remaining_cost_cny: 0.999999999,
       utilization_ratio: 0, warning: false, exceeded: false },
@@ -376,8 +363,7 @@ it('keeps native CNY runtime evidence without generating legacy USD rows', () =>
   const projection = projectServiceSettingsForms(source);
   expect(projection.providerBudgetRuntimeUnavailable).toBe(false);
   expect(projection.data.settings.provider_budget.runtime?.items[0]).toMatchObject({ reserved_cost_cny: 0.000000001 });
-  expect(projection.providerBudgetLegacyWriteAllowed).toBe(false);
-  expect(projection.savedForms.providerBudget.providers).toEqual([]);
+  expect(projection.savedForms.providerBudget.providers[0]).toMatchObject({ daily_cny: '1', monthly_cny: '10' });
   expect(providerBudgetReadRows(projection.data.settings.provider_budget)).toMatchObject([
     { unit: 'CNY', reserved: 1e-9, limit: 1 },
     { unit: 'CNY', reserved: null, limit: 10, remaining: null },
@@ -390,11 +376,11 @@ it('keeps native CNY runtime evidence without generating legacy USD rows', () =>
 it.each([
   { unit: 'USD', daily_cny: 1 }, { unit: null, status: 'mixed_units' },
   { unit: 'CNY', status: 'invalid_config' }, { daily_usd: null },
-])('protects invalid or contradictory saved budget evidence %j even with an allow marker', (patch) => {
+  { unit: 'CNY', status: 'ready', daily_cny: 1, monthly_cny: 10, daily_usd: 2 },
+  { unit: 'CNY', status: 'ready', daily_cny: 1 },
+])('keeps incomplete or legacy evidence %j out of editable CNY amounts', (patch) => {
   const source = response();
   Object.assign(source.settings.provider_budget.config.providers[0], patch);
-  source.settings.provider_budget.runtime!.legacy_write_allowed = true;
   const projection = projectServiceSettingsForms(source);
-  expect(projection.providerBudgetLegacyWriteAllowed).toBe(false);
-  expect(projection.savedForms.providerBudget.providers).toEqual([]);
+  expect(projection.savedForms.providerBudget.providers[0]).toMatchObject({ provider_id: 'openai', daily_cny: '', monthly_cny: '' });
 });

@@ -8,7 +8,7 @@ from sqlalchemy import event, select
 
 from app.core.config import Settings
 from app.core.db import get_engine, get_session, init_schema
-from app.core.models import ProviderBudgetCounter, ServiceSetting
+from app.core.models import ProviderBudgetCounter, ProviderConnection, ServiceSetting
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
@@ -22,11 +22,8 @@ from tests.domain.test_provider_budget_postgres import (  # noqa: F401 (fixture 
 )
 
 SETTING = SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
-CNY_CONFIG = {"providers": {"openai": {"daily_cny": 2e-9, "monthly_cny": 3e-9}}}
-USD_PAYLOAD = {
-    "enabled": True,
-    "providers": [{"provider_id": "openai", "daily_usd": 1, "monthly_usd": 10}],
-}
+CNY_ENTRY = {"provider_id": "openai", "daily_cny": 2e-9, "monthly_cny": 3e-9}
+CNY_CONFIG = {"providers": {"openai": {"daily_cny": 3e-9, "monthly_cny": 3e-9}}}
 
 
 @pytest.mark.parametrize(
@@ -37,7 +34,7 @@ USD_PAYLOAD = {
         ("postgres", True),
     ],
 )
-def test_legacy_save_waits_and_rereads_before_replacing_budget(
+def test_cny_save_waits_and_rereads_before_replacing_budget(
     backend: str,
     initial_insert: bool,
     tmp_path: Path,
@@ -50,8 +47,12 @@ def test_legacy_save_waits_and_rereads_before_replacing_budget(
         init_schema(url)
     engine = get_engine(url)
     admin = ServiceSettingsAdminService(url, Settings(_env_file=None, environment="test"))
+    with get_session(url) as session:
+        session.add(ProviderConnection(connection_id="openai", provider_type="openai_compatible", display_name="OpenAI"))
+        session.commit()
+    revision = None
     if not initial_insert:
-        assert admin.save_provider_account_spend_budget(USD_PAYLOAD)["enabled"] is True
+        revision = admin.save_provider_account_spend_budget({"expected_revision": None, "providers": [CNY_ENTRY]})["revision"]
     waiting = Event()
     old_started = Event()
 
@@ -63,10 +64,10 @@ def test_legacy_save_waits_and_rereads_before_replacing_budget(
         ):
             waiting.set()
 
-    def old_form() -> str:
+    def stale_form() -> str:
         old_started.set()
         try:
-            admin.save_provider_account_spend_budget({**USD_PAYLOAD, "warning_ratio": 0.61})
+            admin.save_provider_account_spend_budget({"expected_revision": revision, "providers": [CNY_ENTRY]})
         except ServiceSettingsAdminError as error:
             assert error.status_code == 409
             return error.error_code
@@ -80,12 +81,13 @@ def test_legacy_save_waits_and_rereads_before_replacing_budget(
                 setting = ServiceSetting(setting_id=SETTING, setting_kind="runtime", enabled=True)
                 session.add(setting)
             setting.config_json = CNY_CONFIG
+            setting.updated_at = datetime(2026, 12, 31, tzinfo=UTC)
             session.flush()
-            result = pool.submit(old_form)
+            result = pool.submit(stale_form)
             observed = waiting.wait(5)
             session.commit()
             assert observed, "the old form did not contend on the budget write boundary"
-            assert result.result(timeout=5) == "service_settings.provider_budget_cny_protected"
+            assert result.result(timeout=5) == "service_settings.provider_budget_revision_changed"
         with get_session(url) as session:
             assert session.get_one(ServiceSetting, SETTING).config_json == CNY_CONFIG
     finally:

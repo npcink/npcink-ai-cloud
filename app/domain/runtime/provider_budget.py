@@ -204,7 +204,7 @@ class ProviderBudgetService:
             claim_ids, warning = self._reserve_new_dispatch(
                 session=session, run=run, dispatch_key=dispatch_key, provider_id=provider_id,
                 account_class=account_class, daily_limit=daily_limit, monthly_limit=monthly_limit,
-                estimated_cost=estimated_cost, warning_ratio=self._warning_ratio(config), unit=_USD,
+                estimated_cost=estimated_cost, warning_ratio=self.warning_ratio(config), unit=_USD,
             )
         return ProviderBudgetClaimReceipt(claim_ids, estimated_cost, warning)
 
@@ -249,7 +249,7 @@ class ProviderBudgetService:
                     "valid explicit CNY day and month limits are required",
                 )
             policies[provider_id] = policy
-        return policies, self._warning_ratio(config)
+        return policies, self.warning_ratio(config)
 
     def claim_native_text(
         self, *, session: Session, run: RunRecord, provider_id: str,
@@ -776,7 +776,7 @@ class ProviderBudgetService:
             )
         }
         provider_ids.update(cny_counters)
-        warning_ratio = self._warning_ratio(config)
+        warning_ratio = self.warning_ratio(config)
         items: list[dict[str, Any]] = []
         issues: list[dict[str, Any]] = []
         missing_ids: set[str] = set()
@@ -925,7 +925,6 @@ class ProviderBudgetService:
             "configured_provider_count": len(providers),
             "missing_provider_ids": sorted(missing_ids),
             "configuration_issues": issues,
-            "legacy_write_allowed": not self.has_cny_budget_state(session, row, connections),
             "items": items,
             "connections": [
                 {
@@ -933,6 +932,7 @@ class ProviderBudgetService:
                     "connection_id": connection.connection_id,
                     "display_name": connection.display_name,
                     "enabled": bool(connection.enabled),
+                    "budget_selectable": connection.source_role in EXECUTION_PROVIDER_SOURCE_ROLES,
                 }
                 for connection in connections
             ],
@@ -996,46 +996,7 @@ class ProviderBudgetService:
                 return candidate
         return None
 
-    @staticmethod
-    def has_cny_budget_state(
-        session: Session,
-        row: ServiceSetting | None,
-        connections: list[ProviderConnection] | None = None,
-    ) -> bool:
-        if row is not None and has_cny_budget_marker(row.config_json):
-            return True
-        if connections is None:
-            connections = list(session.scalars(select(ProviderConnection)))
-        if any(
-            has_cny_budget_marker(sources)
-            for connection in connections
-            for sources in ProviderBudgetService._stored_connection_budget_sources(connection)
-        ):
-            return True
-        return bool(
-            session.scalar(
-                select(ProviderBudgetCounter.scope_key)
-                .where(
-                    or_(
-                        ProviderBudgetCounter.unit == _CNY,
-                        ProviderBudgetCounter.scope_key.like("cny:%"),
-                    )
-                )
-                .limit(1)
-            )
-            or session.scalar(
-                select(ProviderBudgetClaim.claim_id)
-                .where(
-                    or_(
-                        ProviderBudgetClaim.unit == _CNY,
-                        ProviderBudgetClaim.dispatch_key.like("cny:%"),
-                    )
-                )
-                .limit(1)
-            )
-        )
-
-    def lock_legacy_settings_row(self, session: Session) -> ServiceSetting | None:
+    def lock_budget_settings_row(self, session: Session) -> tuple[ServiceSetting | None, bool]:
         self._begin_sqlite_budget_write(session)
 
         def locked_row() -> ServiceSetting | None:
@@ -1047,10 +1008,11 @@ class ProviderBudgetService:
             )
 
         row = locked_row()
+        created = row is None
         if row is None and session.get_bind().dialect.name == "postgresql":
             # FOR UPDATE cannot lock a missing row. Serialize initial inserts on
             # the existing primary key, then re-read whoever won before checking.
-            session.execute(
+            created = session.scalar(
                 postgres_insert(ServiceSetting)
                 .values(
                     setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
@@ -1060,9 +1022,10 @@ class ProviderBudgetService:
                     status="missing_config",
                 )
                 .on_conflict_do_nothing(index_elements=[ServiceSetting.setting_id])
-            )
+                .returning(ServiceSetting.setting_id)
+            ) is not None
             row = locked_row()
-        return row
+        return row, created
 
     @staticmethod
     def _require_unit(unit: str, expected: str) -> None:
@@ -1337,7 +1300,7 @@ class ProviderBudgetService:
             return 0.0
 
     @staticmethod
-    def _warning_ratio(config: dict[str, Any]) -> float:
+    def warning_ratio(config: dict[str, Any]) -> float:
         try:
             return min(1.0, max(0.01, float(config.get("warning_ratio") or DEFAULT_WARNING_RATIO)))
         except (TypeError, ValueError):
