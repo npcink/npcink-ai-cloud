@@ -51,6 +51,8 @@ os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_EMBEDDING_PROVIDER"] = "deterministic"
 os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND"] = "postgres_json"
 os.environ["NPCINK_CLOUD_OTEL_EXPORTER_OTLP_ENDPOINT"] = ""
 
+from app.adapters.providers.base import ProviderAdapter
+from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.repositories.catalog_repository import (
     CatalogRepository,
@@ -273,6 +275,15 @@ def bind_fixture_provider_route(
         row = session.get_one(ProviderConnection, connection_id)
         adapter.base_url = row.base_url
         adapter.connection_route = provider_connection_route(row)
+
+
+def bound_openai_fixture(
+    database_url: str, adapter: ProviderAdapter | None = None,
+) -> ProviderAdapter:
+    """Use offline execution under the same saved identity as these contract fixtures."""
+    chosen = OpenAIProviderAdapter(api_key=None) if adapter is None else adapter
+    bind_fixture_provider_route(database_url, chosen)
+    return chosen
 
 
 def seed_openai_model_allowlist(
