@@ -9,7 +9,8 @@ from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, defer
 
 from app.adapters.providers.base import (
     ProviderAdapter,
@@ -17,12 +18,17 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.registry import execution_connections_by_provider
+from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
 from app.core.config import Settings, get_settings
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
+from app.core.models import ProviderConnection
 from app.domain.agent_workflow_metadata import (
     SITE_KNOWLEDGE_SUGGESTION_AGENT_ID,
     get_agent_handoff_metadata,
 )
+from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
@@ -77,6 +83,9 @@ from app.domain.site_knowledge.related_content_search_quality import (
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID,
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
@@ -183,8 +192,7 @@ class SiteKnowledgeService:
             self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
             and self.embedding_model == SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
         )
-        self._embedding_attempt_run_id = ""
-        self._embedding_attempt_index = 0
+        self._reset_embedding_attempts("")
 
     def execute(
         self,
@@ -1304,6 +1312,65 @@ class SiteKnowledgeService:
             ability_name=ability_name,
         )
 
+    def _reset_embedding_attempts(self, run_id: str) -> None:
+        self._embedding_attempt_run_id = str(run_id or "")
+        self._embedding_attempt_index = 0
+        self._local_embedding_route: ProviderRoute | None = None
+
+    def _local_embedding_binding(self) -> ProviderRoute | None:
+        # Resolve uniqueness once per operation. Only the dedicated slot needs a secret check.
+        rows = self.repository.session.scalars(
+            select(ProviderConnection)
+            .where(ProviderConnection.enabled.is_(True))
+            .options(defer(ProviderConnection.secret_ciphertext))
+            .execution_options(populate_existing=True)
+        )
+        sources = execution_connections_by_provider(rows).get(self.embedding_provider_id, [])
+        if len(sources) != 1:
+            return None
+        row = sources[0]
+        if not is_local_preview_embedding_connection(self.settings, row):
+            return None
+        config = row.config_json
+        if (
+            row.connection_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID
+            and row.source_role == "execution_source"
+            and row.provider_type == config.get("kind", row.provider_type) == "openai_compatible"
+            and not row.secret_ciphertext
+            and config.get("secretless") is True
+            and config.get("site_knowledge_model_id") == self.embedding_model
+            and all(
+                isinstance(config.get(key), list) and value in config[key]
+                for key, value in (
+                    ("capability_ids", "embedding"),
+                    ("runtime_profile_ids", "embed.default"),
+                    ("model_ids", self.embedding_model),
+                )
+            )
+        ):
+            return provider_connection_route(row)
+        return None
+
+    def _verified_local_embedding(self, provider: ProviderAdapter) -> ProviderRoute | None:
+        route = self._local_embedding_route or self._local_embedding_binding()
+        if (
+            route is not None
+            and self.local_multimodal_embedding
+            and self.embedding_dimensions == SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
+            and type(provider) is OpenAIProviderAdapter
+            and getattr(provider, "provider_connection_id", None)
+            == SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID
+            and getattr(provider, "connection_route", None) == route
+            and provider.provider_id == self.embedding_provider_id
+            and provider.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+            and provider.allow_http_without_api_key
+            and not provider.api_key
+            and not provider.extra_headers
+            and provider.transport is None
+        ):
+            return route
+        return None
+
     def _embed_text_with_provider(
         self,
         text: str,
@@ -1347,13 +1414,28 @@ class SiteKnowledgeService:
                     "site knowledge embedding budget context is not configured",
                 )
             try:
-                budget_claim = self.budget_guard.claim_for_dispatch(
-                    session=self.repository.session,
-                    run=self.budget_run,
-                    provider_id=self.embedding_provider_id,
-                    model_id=model_id,
-                    request=provider_request,
-                )
+                if self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
+                    route = self._verified_local_embedding(provider)
+                    if route is None:
+                        raise SiteKnowledgeBackendError(
+                            "provider.budget_configuration_missing",
+                            "local embedding connection is not verified",
+                        )
+                    if self._local_embedding_route is None:
+                        self.budget_guard.require_fresh_source_group(
+                            session=self.repository.session, run=self.budget_run,
+                            provider_ids=(self.embedding_provider_id,),
+                        )
+                        self._local_embedding_route = route
+                    budget_claim = None
+                else:
+                    budget_claim = self.budget_guard.claim_for_dispatch(
+                        session=self.repository.session,
+                        run=self.budget_run,
+                        provider_id=self.embedding_provider_id,
+                        model_id=model_id,
+                        request=provider_request,
+                    )
             except ProviderExecutionError as error:
                 if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
                     raise SiteKnowledgeBackendError(
@@ -1407,10 +1489,6 @@ class SiteKnowledgeService:
                 "site_knowledge.embedding_invalid", "Embedding must be finite and nonzero"
             )
         return vector
-
-    def _reset_embedding_attempts(self, run_id: str) -> None:
-        self._embedding_attempt_run_id = str(run_id or "")
-        self._embedding_attempt_index = 0
 
     def _next_embedding_attempt_id(self, run_id: str) -> str:
         normalized_run_id = str(run_id or "")

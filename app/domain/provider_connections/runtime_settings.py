@@ -374,11 +374,12 @@ def _apply_embedding_connection(
     config: dict[str, Any],
 ) -> bool:
     if provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
-        return _apply_local_preview_embedding_connection(
-            settings,
-            row=row,
-            config=config,
-        )
+        if not is_local_preview_embedding_connection(settings, row):
+            return False
+        settings.site_knowledge_embedding_provider = SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
+        settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
+        settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
+        return True
     if provider_id != SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
         return False
     if row.status != "ready":
@@ -409,12 +410,8 @@ def _apply_embedding_connection(
     return True
 
 
-def _apply_local_preview_embedding_connection(
-    settings: Settings,
-    *,
-    row: ProviderConnection,
-    config: dict[str, Any],
-) -> bool:
+def is_local_preview_embedding_connection(settings: Settings, row: ProviderConnection) -> bool:
+    config = _dict(row.config_json)
     environment = str(settings.environment or "").strip().lower()
     if environment not in {"development", "dev", "test"}:
         return False
@@ -442,9 +439,6 @@ def _apply_local_preview_embedding_connection(
     if _string(config.get("metric")).upper() != SITE_KNOWLEDGE_LOCAL_PREVIEW_METRIC:
         return False
 
-    settings.site_knowledge_embedding_provider = SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
-    settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
-    settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
     return True
 
 

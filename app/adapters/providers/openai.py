@@ -45,6 +45,7 @@ from app.domain.provider_connections.model_identity import (
     resolve_runtime_model_id,
 )
 from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
 
@@ -780,6 +781,10 @@ class OpenAIProviderAdapter:
             headers=headers,
             timeout=timeout_seconds,
             transport=self.transport,
+            trust_env=not (
+                endpoint_variant == "ollama_embeddings"
+                and self.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+            ),
         )
 
     def _build_http_request(
