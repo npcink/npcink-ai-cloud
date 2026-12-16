@@ -78,6 +78,7 @@ from app.domain.hosted_model_defaults import (
     FREE_GPT55_TEXT_PROFILE_ID,
     LEGACY_BALANCED_TEXT_PROFILE_ID,
     VISION_AI_PROFILE_ID,
+    requires_native_text_pricing,
 )
 from app.domain.image_context_evidence.contracts import (
     IMAGE_CONTEXT_EVIDENCE_ABILITIES,
@@ -194,7 +195,6 @@ from app.domain.runtime.provider_execution import (
     ProviderOutputDecision,
     ProviderOutputFinalizationError,
     RuntimeProviderExecutionService,
-    requires_native_text_pricing,
 )
 from app.domain.runtime.result_normalization import (
     RuntimeResultNormalizationCommand,
@@ -599,7 +599,7 @@ class RuntimeService:
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
-            native_text = requires_native_text_pricing(request)
+            native_text = requires_native_text_pricing(request.profile_id, request.execution_kind)
             if native_text and not frozen_text_routes_match(
                 CatalogRepository(session), policy=merged_policy,
                 candidates=resolution.candidates, adapters=self.providers,
@@ -2817,7 +2817,7 @@ class RuntimeService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
-        native_text = requires_native_text_pricing(run)
+        native_text = requires_native_text_pricing(run.profile_id, run.execution_kind)
         if (
             not native_text and not candidates and FROZEN_TEXT_ROUTES not in policy
             and not has_saved_text_price_cny(policy)

@@ -83,7 +83,8 @@ P2 剩余旧写点：搜索／Reader／图片来源的显式与隐式派发，�
 - **实机检查。** 核对互斥、停入口及写方、排空后验证源码备份和数据库归档，正式 `m4:preview:sync` 升 `20261216_0095`。API 与 worker 的 `app`、`migrations` 受控文件逐个哈希匹配。正式 PATCH 预算、PUT 报价均 200；两容器回读 `text.ai` 唯一官方 DeepSeek Flash Responses，每百万输入／命中／输出 ¥2／0.04／8，DeepSeek 日／月 ¥1／5，SiliconFlow ¥3／15。本地向量绑定通过，保留 2,307 段；调用记录仍为 11,324，旧 USD 回执 28 条均已结。首页、live、容器内鉴权 ready 均 200，代理对 ready 按设计 404。未实发模型、未改 WP；[取舍与恢复](simplification-decisions.md#responses-主线与来源取舍)。
 - **A1 首次预检（历史停止记录）：** 无法证明实际扣费绝不超过 ¥0.45；此前的输入留量与本地预占不能保证供应商扣费上限。本轮未加载测试凭据，模型请求 0、费用 ¥0；A2 未启动，M4 未变更。
 - **B1a 仅离线协议：** `app/domain/web_search/deepseek.py` 只构造 Search／Fetch 请求和解析结果。调用方给不含 `/v1` 的 API 根地址，沿用客户端 `build_request`；产品查询上限 128 字符。协议、搜索预算及运行回归 96 项通过，含拒绝布尔值和空分数。未接运行入口、未切流或启用计费。
-- **B2 Cloud 已实现单选，未切 M4。** `ImageSourceService` 按选定图库只请求一次；`auto`／`cloud` 默认 Pexels，已固定来源时拒绝冲突。无凭据、空结果、失败或预算拒绝均不改选。`fast_first`／`complete` 不再控制并发或补全。托管图库重载不沿用停用密钥；未托管密钥不清除。保留三家鉴权、过滤、来源署名与原预算，未新增人民币费率。图库与连接回归 117 项、相关契约 6 项、PC 12 项通过。Toolbox 的选择与本地记忆由其仓独立交付，跨仓联调另验。
+- **托管文本归属。** 通用执行器不再反向依赖 WordPress 连接器；接纳、队列及派发共用 `hosted_model_defaults.requires_native_text_pricing`。对照原规则 78 组一致，含原依赖门禁、签名路由、报价与私有 PostgreSQL 在内 319 项通过。未引入独立图片零价派发或账本。
+- **B2 Cloud 已实现单选，未切 M4。** `ImageSourceService` 按选定图库只请求一次；`auto`／`cloud` 默认 Pexels，已固定来源时拒绝冲突。无凭据、空结果、失败或预算拒绝均不改选。`fast_first`／`complete` 不再控制并发或补全。托管图库重载不沿用停用密钥；未托管密钥不清除。保留三家鉴权、过滤、来源署名与原预算，未新增人民币费率。图库与连接回归 117 项、相关契约 6 项、PC 12 项通过。Toolbox 基于 `1f82e112` 的独立补丁已验收，合成站 PC 通过，未提交、未部署。
 - **A1 后续独立验收通过（2026-12-16）：** 固定 `0be15d9e`，隔离合成站单题经签名 Addon，`list_posts` → `get_post` → 正确终稿，3/3 POST 完成。应用出口预占 ¥0.45，不是绝对扣费上限或实扣；Cloud 按合成目录计量 ¥0.026298，日月不相加。验收许可已关闭。脱敏回执：`smart-ask-testing/a1-wp-0be15d9e-once/README.md`。
 - **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。
 - **A2 静态核对：** `m4:preview:sync` 按当前工作树打包，含未忽略的未跟踪文件，不接受指定提交。获准后用独立、干净的 detached 工作树核完整 SHA 与包清单，不能从开发分支 HEAD 同步；依赖或编排不符即停。脚本可在 API 排空前迁移，超时仍能继续，`recover` 只启动容器，不能代替停写或恢复备份。

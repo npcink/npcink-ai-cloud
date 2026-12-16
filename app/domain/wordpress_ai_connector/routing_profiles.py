@@ -4,7 +4,16 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import (
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
+    VISION_AI_PROFILE_ID,
+    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+)
+from app.domain.hosted_model_defaults import (
+    runtime_candidate_source_profile_id as runtime_candidate_source_profile_id,
+)
 from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 
 # The revision prefix protects operator choices (including empty slots) on refresh.
@@ -16,32 +25,16 @@ HOSTED_PROFILE_CONTRACT = MappingProxyType({
     "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
 })
 
-WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
-WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
-WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID = "wp-ai.classification"
 WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
 WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID = "wp-ai.image-editing"
 WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID = "wp-ai.audio-generation"
 
-# These profiles retain distinct execution contracts but use one candidate chain.
-TEXT_MODEL_CONSUMER_PROFILE_IDS = frozenset({
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
-})
 TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID}
 
 
 def profile_uses_text_pricing(profile_id: str, execution_kind: str) -> bool:
     # The shared chain includes vision.ai, not independent vision routes.
     return profile_id in TEXT_MODEL_PROFILE_IDS or execution_kind == "text"
-
-
-def runtime_candidate_source_profile_id(profile_id: str) -> str:
-    if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
-        return WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    return profile_id
 
 
 def wordpress_ai_profile_supports_endpoint(profile_id: str, endpoint_variant: str) -> bool:
