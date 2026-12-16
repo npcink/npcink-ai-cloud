@@ -5365,6 +5365,9 @@ class RuntimeService:
                 run_id=run.run_id,
                 site_knowledge_context=site_knowledge_context,
                 llm_prompt_plan=llm_prompt_plan,
+                budget_guard=self.provider_execution_service.budget_guard,
+                budget_session=repository.session,
+                budget_run=run,
             )
         except ImageSourceContractViolation as error:
             self.run_lifecycle_service.fail_run(

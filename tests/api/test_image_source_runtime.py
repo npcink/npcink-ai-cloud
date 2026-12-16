@@ -18,8 +18,12 @@ from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
     SITE_STATUS_INACTIVE,
+    CreditLedgerEntry,
+    ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     RunRecord,
+    ServiceSetting,
     Site,
     UsageMeterEvent,
 )
@@ -34,6 +38,10 @@ from app.domain.image_sources.service import (
     PexelsImageSourceProvider,
     PixabayImageSourceProvider,
     UnsplashImageSourceProvider,
+)
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
 )
 from app.domain.site_knowledge.service import SiteKnowledgeService
 from tests.conftest import (
@@ -588,6 +596,144 @@ def test_image_source_parallel_provider_failure_keeps_successful_candidates(
     attempts = {item["provider"]: item for item in result["provider_attempts"]}
     assert attempts["unsplash"]["status"] == "failed"
     assert attempts["pixabay"]["status"] == "ready"
+
+
+@pytest.mark.parametrize("mode", ["denied", "partial", "fast-batch", "complete", "failed", "no-key"])
+def test_image_source_fanout_budgets_every_submitted_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+) -> None:
+    database_url, client = _build_client(tmp_path, settings_overrides={
+        "image_source_provider": "auto", "image_source_auto_strategy": "fast_first",
+        "image_source_unsplash_access_key": "fixture", "image_source_pixabay_api_key": "fixture",
+        "image_source_pexels_api_key": "" if mode == "no-key" else "fixture",
+        "image_source_cost_per_query": 0.002,
+        **{f"image_source_{key}_base_url": f"https://{key}.invalid"
+           for key in ("unsplash", "pixabay", "pexels")},
+    })
+    accepted = {
+        "denied": set(), "partial": {"pixabay"}, "no-key": set(),
+        "fast-batch": {"unsplash", "pixabay", "pexels"},
+        "complete": {"unsplash", "pixabay", "pexels"}, "failed": {"unsplash", "pixabay"},
+    }[mode]
+    configured = {"pexels"} if mode == "no-key" else accepted
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"conservative_unpriced_cost_usd": 0.01,
+                         "require_provider_configuration": True,
+                         "providers": {key: {"daily_usd": 1, "monthly_usd": 1}
+                                       for key in configured}},
+        ))
+        session.commit()
+    sent: list[str] = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        provider = request.url.host.split(".")[0]
+        assert request.url.host == f"{provider}.invalid" and request.method == "GET"
+        sent.append(provider)
+        if mode == "failed":
+            return httpx.Response(503, json={"message": "offline"})
+        asset = f"https://example.com/{provider}/image.jpg"
+        page = f"https://example.com/{provider}/1"
+        image = {"id": 1, "width": 1600, "height": 1200, "imageWidth": 1600, "imageHeight": 1200}
+        return httpx.Response(200, json={
+            "results": [{**image, "urls": {"regular": asset}, "links": {"html": page}}],
+            "hits": [{**image, "largeImageURL": asset, "previewURL": asset, "pageURL": page}],
+            "photos": [{**image, "url": page, "src": {"large": asset, "medium": asset}}],
+        })
+
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kwargs: original_client(
+        transport=httpx.MockTransport(send), **kwargs,
+    ))
+    if mode == "fast-batch":
+        wait = image_source_service.wait
+        # All three are in the same completed batch, but fast-first publishes only one source.
+        monkeypatch.setattr(image_source_service, "wait", lambda futures, **kw: wait(futures))
+    payload = _payload({"provider": "pexels" if mode == "no-key" else "auto", "latency_mode": (
+        "fast_first" if mode == "fast-batch" else "complete"
+    )})
+    try:
+        data = _execute(client, payload).json()["data"]
+        replay = _execute(client, payload, nonce="image-budget-repeat").json()["data"]
+        assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
+        assert sorted(sent) == sorted(accepted)
+        if accepted and mode != "failed":
+            assert data["status"] == "succeeded"
+            assert data["result"]["provider_mode"] == "parallel"
+            assert len(data["result"]["resolved_providers"]) == (3 if mode == "complete" else 1)
+        else:
+            assert data["status"] == "failed"
+            assert data["error_code"] == {
+                "failed": "provider.upstream_error", "no-key": "image_source.pexels_key_missing",
+                "denied": "provider.budget_configuration_missing",
+            }[mode]
+    finally:
+        client.close()
+    with get_session(database_url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(accepted)
+        assert {(row.provider_id, row.period_kind) for row in claims} == {
+            (provider, period) for provider in accepted for period in ("day", "month")
+        }
+        expected_actual = 0.01 if mode == "failed" else 0.002
+        assert all(row.actual_cost == expected_actual and row.status == "reconciled" for row in claims)
+        assert len(list(session.scalars(select(ProviderBudgetCounter)))) == len(claims)
+        calls = list(session.scalars(select(ProviderCallRecord)))
+        assert len(calls) == int(bool(accepted))
+        credits = sorted((row.source_type, row.ai_credit_delta) for row in session.scalars(
+            select(CreditLedgerEntry),
+        ))
+        assert credits == ([('image_recommendation', -3.0)] if accepted else []) + [('runs', -1.0)]
+        if calls:
+            assert calls[0].provider_id in accepted
+            assert calls[0].cost == {"failed": 0.0, "complete": 0.006}.get(mode, 0.002)
+
+
+def test_image_source_existing_receipt_cannot_replay_with_another_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client = _build_client(tmp_path)
+    try:
+        settings = client.app.state.services.settings
+        payload = _payload()
+        run = RunRecord(run_id="image-same-run", site_id="site_alpha", execution_kind="image_source",
+                        ability_name=payload["ability_name"], profile_id="image-source.managed")
+        sent: list[str] = []
+
+        def fake_search(self: Any, **_: Any) -> ImageSourceExecutionResult:
+            sent.append(self.provider_id)
+            return ImageSourceExecutionResult({}, self._usage(0))
+
+        monkeypatch.setattr(UnsplashImageSourceProvider, "search", fake_search)
+        monkeypatch.setattr(PixabayImageSourceProvider, "search", fake_search)
+        with get_session(database_url) as session:
+            budgets = ServiceSetting(
+                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                setting_kind="runtime", enabled=True, status="ready",
+                config_json={"providers": {key: {"daily_usd": 1, "monthly_usd": 1}
+                                           for key in ("unsplash", "pixabay")}},
+            )
+            session.add(budgets)
+            session.commit()
+            kwargs = dict(site_id=run.site_id, ability_name=run.ability_name,
+                          contract_version=payload["contract_version"], run_id=run.run_id,
+                          budget_guard=ProviderBudgetService(), budget_session=session, budget_run=run)
+            service = ImageSourceService(settings)
+            service.execute(input_payload=payload["input"], **kwargs)
+            session.commit()
+            budgets.enabled = False
+            session.commit()
+            with pytest.raises(ImageSourceProviderError) as error:
+                service.execute(input_payload={**payload["input"], "provider": "pixabay"}, **kwargs)
+            assert error.value.error_code == "provider.budget_dispatch_replayed"
+            assert error.value.usage is None
+            session.commit()
+            assert sent == ["unsplash"]
+            assert len(list(session.scalars(select(ProviderBudgetClaim)))) == 2
+    finally:
+        client.close()
 
 
 def test_image_source_fast_first_parallel_returns_after_first_success(
@@ -1625,9 +1771,9 @@ def test_image_source_auto_random_selects_configured_provider(monkeypatch: Any) 
 
     monkeypatch.setattr(image_source_service.random, "choice", fake_choice)
 
-    assert image_source_service._resolve_provider(settings, "auto") == "pexels"
+    assert image_source_service._resolve_providers(settings, {"provider": "auto"}) == ["pexels"]
     assert choices == [("pixabay", "pexels")]
-    assert image_source_service._resolve_provider(settings, "pixabay") == "pixabay"
+    assert image_source_service._resolve_providers(settings, {"provider": "pixabay"}) == ["pixabay"]
     assert choices == [("pixabay", "pexels")]
 
 

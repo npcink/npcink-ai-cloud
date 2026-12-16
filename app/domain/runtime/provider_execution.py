@@ -97,6 +97,10 @@ class ProviderUsageRecorder(Protocol):
 
 
 class ProviderBudgetGuard(Protocol):
+    def require_fresh_source_group(
+        self, *, session: Session, run: RunRecord, provider_ids: tuple[str, ...],
+    ) -> None: ...
+
     def claim_for_dispatch(
         self,
         *,

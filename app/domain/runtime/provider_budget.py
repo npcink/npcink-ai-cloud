@@ -123,6 +123,20 @@ class ProviderBudgetService:
             )
         return receipt
 
+    def require_fresh_source_group(
+        self, *, session: Session, run: RunRecord, provider_ids: tuple[str, ...],
+    ) -> None:
+        """Keep a repeat fan-out from selecting a different subset of funded sources."""
+        self._lock_dispatch(session, f"source-group:{run.run_id}")
+        if session.scalar(select(ProviderBudgetClaim.claim_id).where(
+            ProviderBudgetClaim.run_id == run.run_id,
+            ProviderBudgetClaim.provider_id.in_(provider_ids),
+        ).limit(1)) is not None:
+            raise ProviderExecutionError(
+                PROVIDER_BUDGET_DISPATCH_REPLAYED,
+                "provider dispatch already has a budget receipt; not sent again",
+            )
+
     def reserve_legacy(
         self,
         *,
