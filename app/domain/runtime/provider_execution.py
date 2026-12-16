@@ -20,7 +20,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.repositories.runtime_repository import RuntimeRepository
-from app.core.error_taxonomy import get_error_taxonomy
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
 from app.domain.runtime.models import model_max_retries, model_timeout_ms
@@ -30,6 +30,7 @@ from app.domain.runtime.provider_budget import (
     NativeTextBudgetSettlement,
     ProviderBudgetClaimReceipt,
     ProviderBudgetService,
+    has_saved_text_price_cny,
 )
 
 
@@ -434,6 +435,24 @@ class RuntimeProviderExecutionService:
             )
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+        native_budget: ProviderBudgetService | None = None
+        if has_saved_text_price_cny(policy) or any(
+            getattr(candidate, "text_price_cny", None) is not None for candidate in candidates
+        ):
+            # RuntimeService still blocks these snapshots before reaching this isolated chain.
+            if not isinstance(self.budget_guard, ProviderBudgetService):
+                fail_candidate(None, False, "provider.budget_configuration_missing",
+                               "CNY chain requires a provider budget guard")
+                return
+            native_budget = self.budget_guard
+            try:
+                native_budget.validate_native_text_chain(run, [
+                    (NativeTextBudgetAttempt(c.provider_id, c.model_id, c.instance_id, 0),
+                     c.endpoint_variant, c.context_window) for c in candidates
+                ])
+            except ProviderExecutionError as error:
+                fail_candidate(None, False, error.error_code, self._safe_error_message(run, error.message))
+                return
         input_payload = self.input_preprocessor(
             run,
             repository=repository,
@@ -504,23 +523,37 @@ class RuntimeProviderExecutionService:
                     timeout_ms=remaining_ms,
                     contract_version=run.contract_version or "",
                     context_window=candidate.context_window,
-                    price_input=candidate.price_input,
-                    price_output=candidate.price_output,
-                    price_cache_read=candidate.price_cache_read,
-                    price_cache_write=candidate.price_cache_write,
+                    price_input=candidate.price_input if native_budget is None else None,
+                    price_output=candidate.price_output if native_budget is None else None,
+                    price_cache_read=candidate.price_cache_read if native_budget is None else None,
+                    price_cache_write=candidate.price_cache_write if native_budget is None else None,
                     retry_count=retry_count,
                     budget_attempt_id=budget_attempt_id,
                 )
                 budget_claim: ProviderBudgetClaimReceipt | None = None
+                native_receipt: NativeTextBudgetClaimReceipt | None = None
                 if self.budget_guard is not None:
                     try:
-                        budget_claim = self.budget_guard.claim_for_dispatch(
-                            session=repository.session,
-                            run=run,
-                            provider_id=candidate.provider_id,
-                            model_id=candidate.model_id,
-                            request=provider_request,
-                        )
+                        if native_budget is not None:
+                            native_receipt = native_budget.claim_native_text(
+                                session=repository.session, run=run, provider_id=candidate.provider_id,
+                                request=provider_request,
+                            )
+                            dispatch_request = native_receipt.dispatch_request
+                            if native_receipt.replayed or dispatch_request is None:
+                                raise ProviderExecutionError(
+                                    PROVIDER_BUDGET_DISPATCH_REPLAYED,
+                                    "provider dispatch already has a budget receipt; not sent again",
+                                )
+                            provider_request = dispatch_request
+                        else:
+                            budget_claim = self.budget_guard.claim_for_dispatch(
+                                session=repository.session,
+                                run=run,
+                                provider_id=candidate.provider_id,
+                                model_id=candidate.model_id,
+                                request=provider_request,
+                            )
                     except ProviderExecutionError as error:
                         last_candidate, last_fallback_used = candidate, fallback_used
                         self._sanitize_review_error(run, error)
@@ -535,7 +568,8 @@ class RuntimeProviderExecutionService:
                         return
                 preflight_usage_context: dict[str, object] | None = None
                 try:
-                    preflight_usage_context = self.enforce_context_budget(provider_request)
+                    if native_receipt is None:  # native reservation already checked this request
+                        preflight_usage_context = self.enforce_context_budget(provider_request)
                     # Checkpoint admission, reservations and earlier attempt evidence;
                     # the open Session acquires a new connection only after Provider I/O.
                     repository.session.commit()
@@ -544,7 +578,15 @@ class RuntimeProviderExecutionService:
                         deadline_ns = now_ns + timeout_ms * 1_000_000
                     remaining_ms = (deadline_ns - now_ns) // 1_000_000
                     if remaining_ms <= 0:
-                        if self.budget_guard is not None and budget_claim is not None:
+                        if native_receipt is not None and native_budget is not None:
+                            native_budget.release_native_text_before_dispatch(
+                                session=repository.session, run=run, claim_ids=native_receipt.claim_ids,
+                                attempt=NativeTextBudgetAttempt(
+                                    candidate.provider_id, candidate.model_id,
+                                    candidate.instance_id, retry_count,
+                                ),
+                            )
+                        elif self.budget_guard is not None and budget_claim is not None:
                             self.budget_guard.reconcile(
                                 session=repository.session,
                                 claim_ids=budget_claim.claim_ids,
@@ -578,15 +620,22 @@ class RuntimeProviderExecutionService:
                             **(error.usage_context or {}),
                         }
                     self._sanitize_review_error(run, error)
-                    self.record_provider_call(
-                        repository=repository, run=run,
-                        command=ProviderCallEvidenceCommand.from_error(
-                            candidate, error, timeout_ms=provider_request.timeout_ms,
-                            retry_count=retry_count, fallback_used=fallback_used,
-                            budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
-                        ),
-                        usage_context=error.usage_context,
-                    )
+                    if native_receipt is not None and native_budget is not None:
+                        self.record_native_text_call(
+                            repository=repository, run=run, budget=native_budget, candidate=candidate,
+                            receipt=native_receipt, outcome=error, retry_count=retry_count,
+                            fallback_used=fallback_used,
+                        )
+                    else:
+                        self.record_provider_call(
+                            repository=repository, run=run,
+                            command=ProviderCallEvidenceCommand.from_error(
+                                candidate, error, timeout_ms=provider_request.timeout_ms,
+                                retry_count=retry_count, fallback_used=fallback_used,
+                                budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
+                            ),
+                            usage_context=error.usage_context,
+                        )
                     last_error_code = error.error_code
                     last_error_message = (
                         IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE
@@ -618,24 +667,30 @@ class RuntimeProviderExecutionService:
                     provider_output=provider_result.output,
                     finish_reason=provider_result.finish_reason,
                 )
-                usage_context = {
-                    **(preflight_usage_context or {}), **provider_result.usage_context(),
-                }
                 if not decision.accepted:
                     last_candidate, last_fallback_used = candidate, fallback_used
                     last_error_code = decision.error_code
                     last_error_message = self._safe_error_message(run, decision.error_message)
-                    usage_context.update(decision.usage_context or {})
-                self.record_provider_call(
-                    repository=repository, run=run,
-                    command=ProviderCallEvidenceCommand.from_result(
-                        candidate, provider_result, retry_count=retry_count,
-                        fallback_used=fallback_used,
-                        error_code=None if decision.accepted else decision.error_code,
-                        budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
-                    ),
-                    usage_context=usage_context,
-                )
+                if native_receipt is not None and native_budget is not None:
+                    self.record_native_text_call(
+                        repository=repository, run=run, budget=native_budget, candidate=candidate,
+                        receipt=native_receipt, outcome=provider_result, output_decision=decision,
+                        retry_count=retry_count, fallback_used=fallback_used,
+                    )
+                else:
+                    self.record_provider_call(
+                        repository=repository, run=run,
+                        command=ProviderCallEvidenceCommand.from_result(
+                            candidate, provider_result, retry_count=retry_count,
+                            fallback_used=fallback_used,
+                            error_code=None if decision.accepted else decision.error_code,
+                            budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
+                        ),
+                        usage_context={
+                            **(preflight_usage_context or {}), **provider_result.usage_context(),
+                            **(decision.usage_context or {} if not decision.accepted else {}),
+                        },
+                    )
                 if not decision.accepted:
                     if decision.error_code not in {
                         "provider.output_incomplete",

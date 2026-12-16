@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -39,6 +39,7 @@ from app.core.models import (
     ServiceSetting,
 )
 from app.domain.catalog.pricing import (
+    TEXT_PRICE_CNY,
     CnyTextCostEstimate,
     cny_text_rates,
     estimate_cny_text_cost,
@@ -60,6 +61,13 @@ DEFAULT_WARNING_RATIO = 0.8
 DEFAULT_REQUIRE_PROVIDER_CONFIGURATION = True
 _USD = "USD"
 _CNY = "CNY"
+
+
+def has_saved_text_price_cny(policy: dict[str, object]) -> bool:
+    candidates = policy.get("routing_candidates")
+    return isinstance(candidates, list) and any(
+        isinstance(item, dict) and TEXT_PRICE_CNY in item for item in candidates
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -199,6 +207,28 @@ class ProviderBudgetService:
                 estimated_cost=estimated_cost, warning_ratio=self._warning_ratio(config), unit=_USD,
             )
         return ProviderBudgetClaimReceipt(claim_ids, estimated_cost, warning)
+
+    def validate_native_text_chain(
+        self, run: RunRecord, routes: Sequence[tuple[NativeTextBudgetAttempt, str, int | None]],
+    ) -> None:
+        """Reject mixed or altered routes before any candidate can be sent."""
+        policy = run.policy_json
+        saved = policy.get("routing_candidates")
+        evidence = policy.get("routing_explainability")
+        order = [attempt.instance_id for attempt, _, _ in routes]
+        if (
+            not routes or not isinstance(saved, list) or len(saved) != len(routes)
+            or not isinstance(evidence, dict) or evidence.get("candidate_order") != order
+        ):
+            raise self._native_budget_error("CNY chain requires the frozen text candidate order")
+        for (attempt, endpoint, context_window), snapshot in zip(routes, saved, strict=True):
+            if (
+                not isinstance(snapshot, dict)
+                or (snapshot.get("instance_id"), snapshot.get("endpoint_variant"),
+                    snapshot.get("context_window")) != (attempt.instance_id, endpoint, context_window)
+            ):
+                raise self._native_budget_error("CNY chain requires the frozen text candidates")
+            self._native_identity(run, attempt)
 
     def claim_native_text(
         self, *, session: Session, run: RunRecord, provider_id: str,

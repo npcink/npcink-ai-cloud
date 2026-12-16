@@ -869,3 +869,9 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **反例：** 规范请求即使没有明文旧价，DeepSeek Flash 的三种文本协议仍会走旧模型 USD 兜底，其他模型也会走一次空估价；最终账只有 CNY，不是双扣。四个旧 token 单价及非零的旧固定费下界也可混入原生请求。私有 PostgreSQL 和 MockTransport 17 组改前 11 红。
 - **收口：** 存在任一旧 token 单价（包括零）或非零旧固定费下界时，隔离入口在预占前拒绝。只由原生预占的规范请求设置内部标记，沿用同一适配器、HTTP 和可信用量解析，跳过 USD 估价及模型兜底。原结果契约保留零占位且无估价模式，`budget_cost_usd()` 仍为未知，不表示免费。重放不返派发许可，首次结果必须带此规范请求。既有 USD、FX、普通请求路径、真实 CNY 两端的拦截和历史证据不变；这不是公开参数。
 - **验证：** 私有 PostgreSQL 的旧价注入与三协议适配器 17 项全部通过；`check:changed -- --base b9b4eb6e` 含定向 166 项、Ruff、mypy 和发行策略。原 USD 路径对照仍运行相同估价、发出一样的请求包；人民币成功或失败只使用原结算的 CNY 证据。全程离线。
+
+#### CNY-06h1：候选链接入隔离原生预算（2026-12-16）
+
+- **范围：** 仅 `RuntimeProviderExecutionService.execute_candidate_chain` 的隔离候选调用接入既有 `claim_native_text`、冻结 `dispatch_request` 与 `record_native_text_call`；RuntimeService 现有接纳／worker 两处仍在上游阻断，旧 USD 候选仍走旧 guard。
+- **保护：** 只要策略或候选有 CNY 快照，就要求完整冻结候选顺序、协议、实例及路由证据，并拒绝混合、损坏、无预算、旧限额或缺快照降级 USD。预占提交后才 I/O；旧回执不重派，已发失败按原 CNY 结算，明确未发才释放。错误、拒绝输出、重试和换实例沿用同一候选循环。
+- **验证：** 私有 PostgreSQL MockTransport 的三协议候选链 51 组从 33 红转全绿，覆盖正常／未知／零价／失败／重试／备用／重放／旧 USD／预算边界，未改变旧路径；本批未开放真实入口。

@@ -188,7 +188,7 @@ from app.domain.runtime.models import (
     runtime_int,
     uses_run_queue,
 )
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import ProviderBudgetService, has_saved_text_price_cny
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     ProviderOutputDecision,
@@ -324,13 +324,6 @@ class _ManagedLookupExecutor(Protocol):
 
 
 _CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
-
-
-def _has_saved_text_price_cny(policy: dict[str, object]) -> bool:
-    candidates = policy.get("routing_candidates")
-    return isinstance(candidates, list) and any(
-        isinstance(item, dict) and TEXT_PRICE_CNY in item for item in candidates
-    )
 
 
 class RuntimeService:
@@ -603,7 +596,7 @@ class RuntimeService:
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
-            if _has_saved_text_price_cny(merged_policy):
+            if has_saved_text_price_cny(merged_policy):
                 # Refuse before commercial admission can consume run credits.
                 raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
             selected_candidate = resolution.selected_candidate
@@ -2818,7 +2811,7 @@ class RuntimeService:
         candidates = self._deserialize_routing_candidates(policy)
         if (
             not candidates and FROZEN_TEXT_ROUTES not in policy
-            and not _has_saved_text_price_cny(policy)
+            and not has_saved_text_price_cny(policy)
         ):
             # Compatibility for missing snapshots, never a repair of malformed native pricing.
             resolution = self.routing_service.resolve(
@@ -2827,7 +2820,7 @@ class RuntimeService:
             )
             policy = self._apply_routing_snapshot(policy, resolution)
             candidates = resolution.candidates
-        if _has_saved_text_price_cny(policy):
+        if has_saved_text_price_cny(policy):
             # Includes damaged native snapshots. Block before grounding or any Provider write.
             self.run_lifecycle_service.fail_run(
                 repository, run, error_code="runtime.execute_failed",
