@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 import httpx
 from sqlalchemy import select
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.base import ProviderExecutionError
 from app.adapters.providers.registry import execution_connections_by_provider
 from app.core.config import Settings
 from app.core.models import ProviderConnection
@@ -32,6 +32,7 @@ from app.domain.web_search.contracts import (
     GROUNDED_ANSWER_CONTRACT,
     SEARCH_EVIDENCE_PACK_CONTRACT,
     SOURCE_EVIDENCE_CONTRACT,
+    SOURCE_EXTRACTION_PREVIEW_CONTRACT,
     TOPIC_CANDIDATE_CONTRACT,
     WEB_SEARCH_ABILITY,
     WEB_SEARCH_CONTRACT,
@@ -40,7 +41,7 @@ from app.domain.web_search.contracts import (
     coerce_positive_int,
     validate_web_search_runtime_contract,
 )
-from app.domain.web_search.deepseek import parse_search, search_request
+from app.domain.web_search.deepseek import fetch_request, parse_fetch, parse_search, search_request
 
 if TYPE_CHECKING:
     from sqlalchemy.orm import Session
@@ -87,90 +88,6 @@ class WebSearchProviderError(RuntimeError):
         self.usage = usage
 
 
-@dataclass(slots=True)
-class JinaReader:
-    settings: Settings
-    budget_guard: ProviderBudgetGuard | None = None
-    budget_session: Session | None = None
-    budget_run: RunRecord | None = None
-
-    @property
-    def base_url(self) -> str:
-        return str(self.settings.web_search_jina_reader_base_url or "").strip().rstrip("/")
-
-    @property
-    def cost_per_page(self) -> float:
-        return max(0.0, float(self.settings.web_search_jina_reader_cost_per_page or 0.0))
-
-    def read_page(
-        self, source_url: str, *, page_index: int = 0, markdown: bool = False,
-        max_bytes: int | None = MAX_READER_RESPONSE_BYTES,
-    ) -> tuple[httpx.Response, WebSearchProviderUsage]:
-        base_url = self.base_url
-        if not base_url:
-            raise WebSearchProviderError(
-                "web_search.reader_not_configured", "Cloud-managed source reader is not configured",
-            )
-        headers = {"Accept": "text/plain"}
-        if markdown:
-            headers["X-Return-Format"] = "markdown"
-        api_key = str(self.settings.web_search_jina_reader_api_key or "").strip()
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-        usage = WebSearchProviderUsage(
-            provider_id="jina_reader", model_id="url-reader", instance_id="cloud-managed",
-            region=str(self.settings.deployment_region or "unspecified"), latency_ms=0,
-        )
-        cost = self.cost_per_page
-        timeout = float(self.settings.web_search_jina_reader_timeout_seconds)
-        guard, session, run = self.budget_guard, self.budget_session, self.budget_run
-        claim = None
-        if guard is not None:
-            if session is None or run is None:
-                raise ValueError("budget session and run are required when a budget guard is configured")
-            request = ProviderExecutionRequest(
-                run_id=run.run_id, site_id=run.site_id, ability_name=run.ability_name,
-                profile_id=run.profile_id, execution_kind="web_search", model_id=usage.model_id,
-                instance_id=usage.instance_id, endpoint_variant=usage.provider_id,
-                trace_id=run.trace_id or run.run_id, input_payload={}, policy={},
-                timeout_ms=int(timeout * 1000), budget_minimum_cost_usd=cost,
-                budget_attempt_id=f"jina-page-{page_index}" if page_index else "",
-            )
-            try:
-                claim = guard.claim_for_dispatch(
-                    session=session, run=run, provider_id=usage.provider_id,
-                    model_id=usage.model_id, request=request,
-                )
-            except ProviderExecutionError as error:
-                raise WebSearchProviderError(error.error_code, error.message) from error
-
-        actual_cost = None
-        started = time.monotonic()
-        try:
-            with httpx.Client(timeout=timeout) as client:
-                response = client.get(f"{base_url}/{source_url}", headers=headers).raise_for_status()
-                if max_bytes is not None and response_too_large(response, max_bytes=max_bytes):
-                    raise httpx.HTTPError("provider response exceeded the accepted size limit")
-            usage.cost = cost
-            # A zero default is not price evidence for this legacy source.
-            actual_cost = cost or None
-            return response, usage
-        except httpx.TimeoutException as error:
-            usage.error_code = "provider.timeout"
-            raise WebSearchProviderError(
-                usage.error_code, "Cloud-managed source reader timed out", usage=usage,
-            ) from error
-        except httpx.HTTPError as error:
-            usage.error_code = "provider.reader_error"
-            raise WebSearchProviderError(
-                usage.error_code, "Cloud-managed source reader failed", usage=usage,
-            ) from error
-        finally:
-            usage.latency_ms = max(0, int((time.monotonic() - started) * 1000))
-            if claim is not None and guard is not None and session is not None:
-                guard.reconcile(session=session, claim_ids=claim.claim_ids, actual_cost_usd=actual_cost)
-
-
 class WebSearchService:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
@@ -205,6 +122,9 @@ class WebSearchService:
             raise WebSearchProviderError("web_search.source_unavailable", "Mismatched search run")
         provider = options["provider"]
         source = options["source_type"]
+        preview = source == "deepseek_fetch"
+        if preview and (run_id != budget_run.run_id or budget_run.execution_kind != "web_search" or probe_connection_id is not None):
+            raise WebSearchContractViolation("web_search.unsupported_source", "Preview requires a direct request")
         origin = SEARCH_ORIGINS[provider]
         key, amount = self._connection(budget_session, provider, source, probe_connection_id)
         usage = WebSearchProviderUsage(
@@ -213,7 +133,9 @@ class WebSearchService:
         with httpx.Client(base_url=origin, timeout=15, trust_env=False, follow_redirects=False,
                           headers={"Authorization": f"Bearer {key}"}) as client:
             count = options["max_results"]
-            if provider == "deepseek_search":
+            if preview:
+                request = fetch_request(client, query)
+            elif provider == "deepseek_search":
                 request = search_request(client, query, count)
             else:
                 hot = source == "zhihu_hot_list"
@@ -226,6 +148,7 @@ class WebSearchService:
                 settle = budget_guard.claim_native_query(
                     session=budget_session, run=budget_run, provider_ids=tuple(SEARCH_ORIGINS),
                     attempt=NativeTextBudgetAttempt(provider, source, usage.instance_id, 0),
+                    unit="page" if preview else "query",
                     endpoint=str(request.url.copy_with(query=None)), amount=amount,
                 )
             except ProviderExecutionError as error:
@@ -240,8 +163,11 @@ class WebSearchService:
                     if provider == "deepseek_search":
                         billable = False
                     usage.error_code = _map_provider_http_error(response)
-                elif response_too_large(response, max_bytes=MAX_PROVIDER_RESPONSE_BYTES):
+                elif response_too_large(response, max_bytes=MAX_READER_RESPONSE_BYTES if preview else MAX_PROVIDER_RESPONSE_BYTES):
                     usage.error_code = "provider.response_too_large"
+                elif preview:
+                    page, billable = parse_fetch(response)
+                    result = _page_preview(query, page, options)
                 else:
                     if provider == "deepseek_search":
                         rows, billable = parse_search(response)
@@ -297,9 +223,32 @@ def search_price(config: dict[str, Any], provider: str, source: str, base_url: s
         if not isinstance(rates, dict) or rates.keys() - ZHIHU_SOURCES.values() or "query_price_cny" in config:
             return None
         config = {**config, "query_price_cny": rates.get(source)}
+    elif provider == "deepseek_search" and source == "deepseek_fetch" and "query_prices_cny" not in config:
+        return source_query_price(config, provider, base_url, unit="page")
     elif source != provider or "query_prices_cny" in config:
         return None
     return source_query_price(config, provider, base_url)
+
+
+def _page_preview(url: str, page: dict[str, str], options: dict[str, Any]) -> dict[str, Any]:
+    # Fetch does not attest the final URL. A paid page is not verified evidence.
+    content = page["content"].strip()
+    return {
+        "artifact_type": "source_extraction_preview", "contract_version": SOURCE_EXTRACTION_PREVIEW_CONTRACT,
+        "output_contract": SOURCE_EXTRACTION_PREVIEW_CONTRACT, "composition_role": "external_source_extraction_preview",
+        "status": "blocked", "provider": options["provider"], "provider_mode": "cloud_managed_reader",
+        "requested_provider": options["requested_provider"], "intent": options["intent"], "source_type": options["source_type"],
+        "requested_url": url, "resolved_url": "", "url_match": page["url_match"],
+        "title": page["title"][:MAX_RESULT_TITLE_CHARS], "language": "", "published_at": "",
+        "content_hash": hashlib.sha256(content.encode()).hexdigest() if content else "",
+        "char_count": len(content), "word_count": len(content.split()),
+        "preview_start": content[:600], "preview_end": content[-600:],
+        "coverage": {"level": "unavailable", "reader_bounded": True, "complete_capture_claimed": False,
+                     "warnings": ["Final URL unverified. Preview only."]},
+        "content_trust": "untrusted_external_source", "prompt_injection_review_required": True,
+        "result_count": 0, "results": [], "sources": [], "workflow_metadata": _web_search_workflow_metadata(options),
+        "write_posture": "suggestion_only", "direct_wordpress_write": False,
+    }
 
 
 def _build_options(payload: dict[str, Any], resolved: tuple[str, str, str, str]) -> dict[str, Any]:

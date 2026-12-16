@@ -119,21 +119,22 @@ def validate_web_search_runtime_contract(
             f"field '{forbidden_path}'",
         )
     if str(input_payload.get("intent") or "").strip() == "source_extraction_preview":
-        source_url = validate_public_source_url(
-            input_payload.get("source_url") or input_payload.get("query"),
-        )
-        query_url = validate_public_source_url(input_payload.get("query"))
-        if query_url.rstrip("/") != source_url.rstrip("/"):
+        source_url = validate_public_source_url(input_payload.get("source_url"))
+        if validate_public_source_url(input_payload.get("query")) != source_url:
             raise WebSearchContractViolation(
-                "web_search.source_query_mismatch",
-                "source extraction query and source_url must identify the same URL",
+                "web_search.source_query_mismatch", "Preview requires one identical URL",
             )
+        count = input_payload.get("max_results", 1)
+        if (type(count) is not int or count != 1 or input_payload.get("provider", "auto") not in ("auto", "deepseek_search")
+                or "source_type" in input_payload or "managed_source" in input_payload):
+            raise WebSearchContractViolation("web_search.unsupported_source", "Expected one page preview")
+        return "source_extraction_preview", input_payload.get("provider", "auto"), "deepseek_search", "deepseek_fetch"
     return resolve_search_source(input_payload)
 
 
 def resolve_search_source(payload: dict[str, Any]) -> tuple[str, str, str, str]:
     if "source_url" in payload or str(payload.get("intent") or "").strip() == "source_extraction_preview":
-        raise WebSearchContractViolation("web_search.preview_paused", "Source preview is paused")
+        raise WebSearchContractViolation("web_search.unsupported_source", "Page URLs require an explicit preview")
     query = payload.get("query")
     if not isinstance(query, str) or not query.strip():
         raise WebSearchContractViolation("web_search.query_required", "Search query is required")
@@ -160,7 +161,9 @@ def resolve_search_source(payload: dict[str, Any]) -> tuple[str, str, str, str]:
 
 
 def validate_public_source_url(value: Any) -> str:
-    source_url = str(value or "").strip()
+    source_url = value.strip() if isinstance(value, str) else ""
+    if any(ch.isspace() or ord(ch) < 32 or ch == "\\" for ch in source_url):
+        raise WebSearchContractViolation("web_search.source_url_invalid", "Invalid public URL")
     if len(source_url) > 2048:
         raise WebSearchContractViolation(
             "web_search.source_url_too_long",
@@ -168,6 +171,7 @@ def validate_public_source_url(value: Any) -> str:
         )
     try:
         parsed = urlsplit(source_url)
+        _ = parsed.port
     except ValueError as error:
         raise WebSearchContractViolation(
             "web_search.source_url_invalid",
@@ -178,7 +182,7 @@ def validate_public_source_url(value: Any) -> str:
             "web_search.source_url_invalid",
             "source extraction requires one public HTTP or HTTPS URL",
         )
-    if parsed.username or parsed.password:
+    if parsed.username is not None or parsed.password is not None:
         raise WebSearchContractViolation(
             "web_search.source_url_credentials_forbidden",
             "source extraction URL may not contain credentials",
@@ -195,7 +199,7 @@ def validate_public_source_url(value: Any) -> str:
         address = ipaddress.ip_address(host)
     except ValueError:
         address = None
-    if address is None and re.fullmatch(r"[0-9.]+", host):
+    if address is None and (not re.fullmatch(r"[a-z0-9.-]+", host) or re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host)):
         raise WebSearchContractViolation(
             "web_search.source_url_not_public",
             "source extraction URL may not use an alternate numeric IP address",
@@ -205,7 +209,7 @@ def validate_public_source_url(value: Any) -> str:
             "web_search.source_url_not_public",
             "source extraction URL must use a public hostname",
         )
-    if address is not None and not address.is_global:
+    if address is not None and (not address.is_global or address.is_multicast or "%" in host):
         raise WebSearchContractViolation(
             "web_search.source_url_not_public",
             "source extraction URL may not use a private or reserved IP address",

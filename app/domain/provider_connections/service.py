@@ -8,7 +8,6 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import httpx
 from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
@@ -81,9 +80,6 @@ from app.domain.provider_connections.projection import (
     public_image_evidence,
     sanitize_config,
 )
-from app.domain.provider_connections.runtime_settings import (
-    apply_provider_connection_runtime_settings,
-)
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.availability import paused_runtime_feature
@@ -95,8 +91,6 @@ from app.domain.site_knowledge.vector_profile_contract import (
 from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT, ZHIHU_SOURCES
 from app.domain.web_search.service import (
     SEARCH_ORIGINS,
-    JinaReader,
-    WebSearchProviderError,
     WebSearchService,
     search_price,
 )
@@ -129,13 +123,11 @@ _PUBLIC_PROVIDER_TEST_ERROR_CODES = {
     "provider.network_error": "provider.network_error",
     "provider.output_contract_invalid": "provider.output_contract_invalid",
     "provider.rate_limited": "provider.rate_limited",
-    "provider.reader_error": "provider.reader_error",
     "provider.response_too_large": "provider.response_too_large",
     "provider.timeout": "provider.timeout",
     "provider.unavailable": "provider.unavailable",
     "web_search.unsupported_source": "web_search.unsupported_source",
     "web_search.source_unavailable": "web_search.source_unavailable",
-    "web_search.reader_not_configured": "web_search.reader_not_configured",
     "provider.quota_exhausted": "provider.quota_exhausted",
 }
 
@@ -361,7 +353,6 @@ class ProviderConnectionAdminService:
                 self.settings,
                 row,
                 config=normalized["config_json"],
-                provider_id=normalized["provider_id"],
             )
             row.status = _connection_status(
                 enabled=row.enabled,
@@ -1126,7 +1117,7 @@ class ProviderConnectionAdminService:
             )
 
         if str(serialized.get("kind") or "").strip().lower() == "web_search_provider":
-            return self._build_web_search_test_result(row, serialized, now=now, session=session)
+            return self._build_web_search_test_result(row, serialized, now=now)
 
         if str(serialized.get("kind") or "").strip().lower() in _RUNTIME_CONFIG_CONNECTION_KINDS:
             return _test_result(
@@ -1227,12 +1218,8 @@ class ProviderConnectionAdminService:
         serialized: dict[str, Any],
         *,
         now: datetime,
-        session: Session,
     ) -> dict[str, Any]:
         provider_id = str(serialized.get("provider_id") or "").strip().lower()
-        if provider_id == "jina_reader":
-            return self._build_jina_reader_test_result(row, serialized, now=now, session=session)
-
         input_payload = {
             "contract_version": WEB_SEARCH_CONTRACT,
             "query": "WordPress AI provider connection smoke test",
@@ -1299,74 +1286,6 @@ class ProviderConnectionAdminService:
                 "latency_ms": int(result.usage.latency_ms),
                 "write_posture": str(result_json.get("write_posture") or "suggestion_only"),
                 "direct_wordpress_write": bool(result_json.get("direct_wordpress_write")),
-            },
-        )
-
-    def _build_jina_reader_test_result(
-        self,
-        row: ProviderConnection,
-        serialized: dict[str, Any],
-        *,
-        now: datetime,
-        session: Session,
-    ) -> dict[str, Any]:
-        test_settings = self.settings.model_copy(deep=True)
-        apply_provider_connection_runtime_settings(test_settings)
-        test_run = RunRecord(
-            run_id=f"provider-connection-test-{row.connection_id}-{uuid4().hex}",
-            site_id="admin_provider_connection_test", ability_name=WEB_SEARCH_ABILITY,
-            profile_id="admin.web_search_probe", execution_kind="web_search",
-        )
-        reader = JinaReader(test_settings, ProviderBudgetService(), session, test_run)
-        if not reader.base_url:
-            return _test_result(
-                connection=serialized,
-                status="missing_base_url",
-                stage="web_search_reader_probe",
-                error_code="provider_connection.missing_base_url",
-                message="web search reader base URL is missing",
-                now=now,
-            )
-
-        try:
-            response, usage = reader.read_page("https://example.com/", max_bytes=None)
-            readable_count = 1 if bytes(response.content[:4096]).strip() else 0
-        except Exception as error:
-            # Keep the existing probe error classification, never return the raw driver message.
-            cause = error.__cause__ if isinstance(error, WebSearchProviderError) else None
-            error_code = _map_test_error_code(cause if isinstance(cause, httpx.HTTPError) else error)
-            return _test_result(
-                connection=serialized,
-                status=error_code.rsplit(".", 1)[-1],
-                stage="web_search_reader_probe",
-                error_code=error_code,
-                message="web search reader probe failed",
-                now=now,
-            )
-
-        if readable_count < 1:
-            return _test_result(
-                connection=serialized,
-                status="reader_empty",
-                stage="web_search_reader_probe",
-                error_code="provider_connection.reader_empty",
-                message="web search reader returned no readable content",
-                now=now,
-            )
-
-        return _test_result(
-            connection=serialized,
-            status="ready",
-            stage="web_search_reader_probe",
-            error_code="",
-            message="web search reader returned 1 readable source candidates",
-            now=now,
-            probe={
-                "provider_id": "jina_reader",
-                "result_count": readable_count,
-                "latency_ms": usage.latency_ms,
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
             },
         )
 
@@ -1473,11 +1392,6 @@ class ProviderConnectionAdminService:
                     )
                     if same_provider:
                         secretless = bool(existing_config.get("secretless"))
-        if (
-            normalized_provider_type == "web_search_provider"
-            and normalized_provider_id == "jina_reader"
-        ):
-            secretless = True
         resolved_kind = _string(payload.get("kind") or normalized_provider_type)
         if resolved_kind.lower() not in SUPPORTED_CONNECTION_KINDS:
             raise ProviderConnectionAdminError(
@@ -1489,14 +1403,16 @@ class ProviderConnectionAdminService:
         if resolved_kind.lower() == "web_search_provider" and normalized_provider_id in SEARCH_ORIGINS:
             if normalized_provider_id == "zhihu":
                 rates = raw_config.get("query_prices_cny", {})
-                invalid = (not isinstance(rates, dict) or "query_price_cny" in raw_config
+                invalid = (not isinstance(rates, dict) or "query_price_cny" in raw_config or "page_price_cny" in raw_config
                            or any(search_price(raw_config, "zhihu", name, base_url) is None for name in rates))
             else:
-                invalid = ("query_prices_cny" in raw_config or ("query_price_cny" in raw_config
-                           and search_price(raw_config, normalized_provider_id, normalized_provider_id, base_url) is None))
-            if invalid or {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys():
+                invalid = "query_prices_cny" in raw_config or any(
+                    field in raw_config and search_price(raw_config, normalized_provider_id, source, base_url) is None
+                    for field, source in (("query_price_cny", "deepseek_search"), ("page_price_cny", "deepseek_fetch"))
+                )
+            if invalid or {"cost", "cost_per_query", "price_per_query_usd", "cost_per_page", "price_per_page_usd"} & raw_config.keys():
                 raise ProviderConnectionAdminError(
-                    "provider_connection.invalid_query_price", "Invalid search CNY/query quote", status_code=400,
+                    "provider_connection.invalid_query_price", "Invalid query or page CNY quote", status_code=400,
                 )
         if resolved_kind.lower() == "image_source_provider" and (
             {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys()
@@ -1594,7 +1510,6 @@ class ProviderConnectionAdminService:
             self.settings,
             row,
             config=config,
-            provider_id=provider_id,
         )
         status = _connection_status(
             enabled=bool(row.enabled),
@@ -1693,17 +1608,14 @@ class ProviderConnectionAdminService:
                 self.settings,
                 row,
                 config=config,
-                provider_id=provider_id,
             )
             if not configured:
                 item["reason"] = credential_error or "unavailable"
                 continue
 
             if kind == "web_search_provider":
-                if provider_id == "jina_reader":
-                    item.update(effective=True, reason="enhancer", slot="web_search_reader")
-                elif provider_id in SEARCH_ORIGINS:
-                    sources = ZHIHU_SOURCES.values() if provider_id == "zhihu" else (provider_id,)
+                if provider_id in SEARCH_ORIGINS:
+                    sources = ZHIHU_SOURCES.values() if provider_id == "zhihu" else (provider_id, "deepseek_fetch")
                     if search_rows.get(provider_id) != [row] or not row.secret_ciphertext:
                         item["reason"] = "unavailable"
                     elif any(search_price(config, provider_id, source, row.base_url) is not None for source in sources):
@@ -2059,10 +1971,9 @@ def _credential_readiness(
     row: ProviderConnection,
     *,
     config: dict[str, Any],
-    provider_id: str,
 ) -> tuple[bool, str]:
     kind = _string(config.get("kind") or row.provider_type).lower()
-    if kind != "image_source_provider" and (config.get("secretless") or provider_id == "jina_reader"):
+    if kind != "image_source_provider" and config.get("secretless"):
         return True, ""
     ciphertext = str(row.secret_ciphertext or "").strip()
     if not ciphertext:
@@ -2377,7 +2288,7 @@ def _disable_competing_runtime_connections(
 def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:
     normalized_kind = _string(kind).lower()
     normalized_provider_id = _string(provider_id).lower()
-    if normalized_kind == "web_search_provider" and normalized_provider_id != "jina_reader":
+    if normalized_kind == "web_search_provider":
         return f"web_search_{normalized_provider_id}" if normalized_provider_id in SEARCH_ORIGINS else ""
     if normalized_kind in {"embedding_provider", "rerank_provider", "vector_store_provider"}:
         return normalized_kind

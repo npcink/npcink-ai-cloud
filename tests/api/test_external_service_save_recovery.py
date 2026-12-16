@@ -29,7 +29,7 @@ def _payload(provider_id: str, **updates: Any) -> dict[str, Any]:
     }
 
 
-def test_reader_ui_save_contract_enables_and_disables_without_replacing_primary(
+def test_retired_reader_cannot_probe_or_replace_primary(
     tmp_path: Path,
 ) -> None:
     _, client = _build_client(tmp_path, providers={})
@@ -49,6 +49,9 @@ def test_reader_ui_save_contract_enables_and_disables_without_replacing_primary(
     assert response.json()["data"]["configured"] is True
     assert response.json()["data"]["runtime_profile_ids"] == ["web-search.reader"]
     assert response.json()["data"]["metadata"]["service_role"] == "enhancer"
+    assert response.json()["data"]["runtime_effective"] is False
+    probe = client.post(f"{path}/external_jina_reader/test", headers=build_internal_headers(idempotency_key="old-probe"))
+    assert probe.json()["data"]["ok"] is False
     disabled = client.patch(f"{path}/external_jina_reader",
                             headers=build_internal_headers(idempotency_key="reader-disable"),
                             json={**reader, "enabled": False})

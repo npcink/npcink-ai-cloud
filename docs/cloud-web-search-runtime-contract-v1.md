@@ -58,8 +58,7 @@ Use the existing authorized connection and daily/monthly CNY budget settings:
 - `zhihu`: `https://developer.zhihu.com`, `config.query_prices_cny` keyed by
   `zhihu_search` or `zhihu_hot_list`. Each operation needs its own quote.
 
-Each quote has exactly `provider_id`, `base_url`, `unit="CNY/query"` and a
-nonnegative numeric `amount`. Explicit zero is valid. Missing rates, legacy
+Search quotes have exactly `provider_id`, `base_url`, `unit="CNY/query"` and a nonnegative numeric `amount`; the explicit Fetch preview quote uses `page_price_cny` with `unit="CNY/page"`. Explicit zero is valid. Missing rates, legacy
 per-query settings, changed origins and missing limits do not authorize a call.
 Reconfigure deliberately; no migration from old keys, prices or USD budgets.
 
@@ -134,8 +133,28 @@ For Zhihu require `provider=zhihu` and the following pairs. If supplied,
 
 Old `source_type=zhihu_research`, Zhihu global search, direct answers and
 conflicting selectors are rejected, not routed to general search. Toolbox owns
-manual refresh and caching. `source_extraction_preview` and inputs containing
-`source_url` are blocked pending B6; no URL is forwarded for search instead.
+manual refresh and caching. `source_url` is never forwarded to Search.
+
+## Explicit single-page preview
+
+Only a direct inline signed `web_search.v1` request with
+`intent=source_extraction_preview`, identical `query` and `source_url`
+(public HTTP/S URL up to 2,048 characters), and one page (`max_results` omitted
+or `1`) can call [Fetch](https://api-docs.deepseek.com/zh-cn/api/fetch/).
+Omit source selectors; `provider` may be omitted, `auto` or `deepseek_search`.
+No automatic search, Admin probe or result list can trigger Fetch. Cloud sends
+one POST to the fixed API origin, not to the submitted URL, without following
+redirects. URL validation is syntactic, not proof of final DNS or destination.
+
+`deepseek_search` shares daily/monthly limits with Search but requires an
+independent `config.page_price_cny` quote. HTTP 200 with valid nonblank content
+uses the page price; empty content or non-200 records zero. Timeout, oversized
+or malformed success retains the reservation with unknown cost. A successful
+run can still have a `blocked` `source_extraction_preview.v1` artifact:
+`url_match=unverified`, blank `resolved_url`, zero evidence and no sources.
+Only bounded, untrusted preview excerpts (up to 600 characters at each end)
+are returned. Never promote the requested URL or arbitrary response metadata
+to evidence. The paused WordPress drafting surface remains paused.
 
 ## Atomic Output Contracts
 

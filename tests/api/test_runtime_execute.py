@@ -340,7 +340,12 @@ def test_runtime_auto_web_search_enriches_provider_input(
     assert search_credits[0].ai_credit_delta == -5.0
 
 
-def test_runtime_auto_web_search_rejects_retired_zhihu_deepsearch(
+@pytest.mark.parametrize("selectors", [
+    {"intent": "zhida_deepsearch", "provider": "zhihu"},
+    {"intent": "source_extraction_preview", "query": "https://example.org/a", "source_url": "https://example.org/a", "max_results": 1},
+])
+def test_runtime_auto_web_search_rejects_retired_or_preview_source(
+    selectors: dict[str, Any],
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
@@ -372,8 +377,7 @@ def test_runtime_auto_web_search_rejects_retired_zhihu_deepsearch(
                 "topic": "latest WordPress AI search trends",
                 "search_policy": {
                     "mode": "required",
-                    "intent": "zhida_deepsearch",
-                    "provider": "zhihu",
+                    **selectors,
                 },
             },
         )

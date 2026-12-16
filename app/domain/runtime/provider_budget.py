@@ -7,7 +7,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import and_, inspect, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -461,7 +461,7 @@ class ProviderBudgetService:
 
     def claim_native_query(
         self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
-        endpoint: str, amount: float, provider_ids: tuple[str, ...],
+        endpoint: str, amount: float, provider_ids: tuple[str, ...], unit: Literal["query", "page"] = "query",
     ) -> Callable[[bool | None], AbstractContextManager[NativeTextBudgetSettlement]]:
         """One query per run, even if a replay selects a different source."""
         self.require_fresh_source_group(session=session, run=run, provider_ids=provider_ids)
@@ -476,7 +476,7 @@ class ProviderBudgetService:
                 session=session, run=run, attempt=attempt, dispatch_key=key, quote_tag=tag,
                 claim_ids=receipt.claim_ids, tokens=(0, 0), price_dispatch=lambda: CnyTextCostEstimate(
                     amount if billable else (0.0 if billable is False else None),
-                    "operator_per_query" if billable else ("query_not_billed" if billable is False else "query_unknown"),
+                    f"operator_per_{unit}" if billable else ("query_not_billed" if billable is False else "query_unknown"),
                 ),
             )
 

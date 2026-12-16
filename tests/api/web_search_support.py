@@ -29,6 +29,12 @@ def seed_search(settings: Settings, mode: str = "ok") -> None:
                 }
             }
         )
+        if key == "deepseek_search" and mode.startswith("page"):
+            config["page_price_cny"] = {
+                **quote,
+                "unit": "CNY/page",
+                "amount": 0 if mode == "page_free" else 0.006,
+            }
         admin.save_connection(
             {
                 "connection_id": f"search_{key}",
@@ -44,6 +50,7 @@ def seed_search(settings: Settings, mode: str = "ok") -> None:
             },
             operation="create",
         )
+    mode = mode.removeprefix("page_")
     limits = {
         "daily_cny": 0.001 if mode == "day" else 1,
         "monthly_cny": 0.001 if mode == "month" else 2,

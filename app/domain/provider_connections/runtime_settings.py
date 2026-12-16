@@ -94,16 +94,10 @@ def apply_provider_connection_runtime_settings(
         capability_ids = _string_list(config.get("capability_ids"))
         runtime_profile_ids = _string_list(config.get("runtime_profile_ids"))
         # Runtime resolves priced search connections directly. Never copy their secrets to Settings.
-        if kind == "web_search_provider" and provider_id != "jina_reader":
+        if kind == "web_search_provider":
             continue
         credential = _decrypt_connection_credential(settings, row)
-        if not _connection_configured(row, config, provider_id, credential):
-            continue
-        if kind == "web_search_provider":
-            _apply_reader(settings, row, credential, config)
-            projection.web_search_count += 1
-            projection.applied_count += 1
-            applied_provider_channels.add(provider_channel_key)
+        if not _string(credential) and not config.get("secretless"):
             continue
         if kind == "image_source_provider":
             applied = _apply_image_source_connection(
@@ -173,32 +167,12 @@ def _reset_managed_runtime_selections(settings: Settings) -> None:
     """Reset DB-owned selections so disabling a connection takes effect immediately."""
 
     settings.web_search_provider = "disabled"
-    settings.web_search_jina_reader_enabled = False
     settings.image_source_provider = "disabled"
     settings.site_knowledge_embedding_provider = "deterministic"
     settings.site_knowledge_embedding_model = "BAAI/bge-m3"
     settings.site_knowledge_embedding_dimensions = 1024
     settings.site_knowledge_rerank_provider = "disabled"
     settings.site_knowledge_vector_backend = "postgres_json"
-
-
-def _apply_reader(settings: Settings, row: ProviderConnection, credential: str, config: dict[str, Any]) -> None:
-    settings.web_search_jina_reader_enabled = True
-    settings.web_search_jina_reader_base_url = (
-        row.base_url or settings.web_search_jina_reader_base_url
-    )
-    if credential:
-        settings.web_search_jina_reader_api_key = credential
-    settings.web_search_jina_reader_timeout_seconds = _positive_float(
-        config.get("timeout_seconds"), settings.web_search_jina_reader_timeout_seconds
-    )
-    settings.web_search_jina_reader_max_pages = _int(
-        config.get("max_pages"), settings.web_search_jina_reader_max_pages
-    )
-    settings.web_search_jina_reader_cost_per_page = _nonnegative_float(
-        config.get("cost_per_page") or config.get("cost"),
-        settings.web_search_jina_reader_cost_per_page,
-    )
 
 
 def _apply_image_source_connection(
@@ -415,17 +389,6 @@ def _decrypt_connection_credential(settings: Settings, row: ProviderConnection) 
         return ""
 
 
-def _connection_configured(
-    row: ProviderConnection,
-    config: dict[str, Any],
-    provider_id: str,
-    credential: str,
-) -> bool:
-    if provider_id == "jina_reader":
-        return True
-    return bool(_string(credential)) or bool(config.get("secretless"))
-
-
 def _dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -457,16 +420,6 @@ def _positive_float(value: object, default: object) -> float:
     except (TypeError, ValueError):
         number = float(raw_default or 0)
     return max(0.001, number)
-
-
-def _nonnegative_float(value: object, default: object) -> float:
-    raw_value: Any = value
-    raw_default: Any = default
-    try:
-        number = float(raw_value)
-    except (TypeError, ValueError):
-        number = float(raw_default or 0)
-    return max(0.0, number)
 
 
 def _int(value: object, default: object) -> int:

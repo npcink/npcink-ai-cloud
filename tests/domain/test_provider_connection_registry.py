@@ -1631,7 +1631,7 @@ def test_image_source_connections_are_selectable_unless_pinned(
     dispose_engine(database_url)
 
 
-def test_jina_reader_remains_independent_when_primary_search_changes(
+def test_retired_reader_cannot_become_an_execution_source(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1652,7 +1652,7 @@ def test_jina_reader_remains_independent_when_primary_search_changes(
             "jina_reader",
             "https://r.jina.ai",
             ["web-search.reader"],
-            None,
+            "unused-synthetic",
         ),
         (
             "search_bocha",
@@ -1687,10 +1687,10 @@ def test_jina_reader_remains_independent_when_primary_search_changes(
 
     projection = apply_provider_connection_runtime_settings(settings)
 
-    assert projection.web_search_count == 1
+    assert projection.web_search_count == 0
     assert settings.web_search_provider == "disabled"
     assert not settings.web_search_bocha_api_key
-    assert settings.web_search_jina_reader_enabled is True
+    assert connections["search_jina_reader"]["runtime_effective"] is False
 
     dispose_engine(database_url)
 

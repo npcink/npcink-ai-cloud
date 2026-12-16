@@ -62,7 +62,6 @@ def _build_client(
         "web_search_provider": "tavily",
         "web_search_tavily_api_key": "placeholder-tavily-key",
         "web_search_bocha_api_key": "",
-        "web_search_jina_reader_api_key": "",
         "web_search_apify_api_token": "",
         "web_search_tavily_cost_per_query": 0.002,
     }
@@ -141,6 +140,11 @@ def _execute(
     [
         "http://127.0.0.1/private",
         "http://127.1/private",
+        "http://0x7f.0.0.1/private",
+        "http://%31%32%37.0.0.1/",
+        "http://example.org:invalid/",
+        "https://example.org/\nother",
+        "https://[::1]/private",
         "http://169.254.169.254/latest/meta-data",
         "http://localhost/article",
         "https://user:password@example.com/article",
@@ -234,9 +238,7 @@ def test_web_search_rejects_provider_keys_in_runtime_input(tmp_path: Path) -> No
 def test_signed_search_single_dispatch(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected: float | None
 ) -> None:
-    url, client = _build_client(
-        tmp_path, settings_overrides={"web_search_jina_reader_enabled": True}
-    )
+    url, client = _build_client(tmp_path)
     seed_search(client.app.state.services.settings, mode)
     sent = []
     zhihu = mode.startswith("zhihu")
@@ -419,4 +421,134 @@ def test_reject_unsupported_source_before_acceptance(
     with get_session(url) as session:
         assert not session.scalar(select(RunRecord)) and not session.scalar(
             select(ProviderBudgetClaim)
+        )
+
+
+@pytest.mark.parametrize(
+    "mode,amount",
+    [
+        ("content", 0.006),
+        ("free", 0),
+        ("empty", 0),
+        ("403", 0),
+        ("timeout", None),
+        ("malformed", None),
+        ("oversize", None),
+    ],
+)
+def test_signed_explicit_fetch_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, amount: float | None
+) -> None:
+    db, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, "page_" + mode)
+    url = "https://example.org/" + "a" * 138
+    sent = []
+
+    def send(self: object, request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        assert str(request.url) == "https://api.deepseek.com/v1/tools/fetch"
+        assert json.loads(request.content) == {"url": url}
+        with get_session(db) as other:
+            claims = list(other.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2 and all(
+                c.status == "claimed" and c.reserved_cost == (0 if mode == "free" else 0.006)
+                for c in claims
+            )
+        if mode == "timeout":
+            raise httpx.ReadTimeout("sensitive-error")
+        if mode == "403":
+            return httpx.Response(403, text="sensitive-error")
+        if mode == "malformed":
+            return httpx.Response(200, json={"content": "sensitive-error"})
+        text = (
+            ""
+            if mode == "empty"
+            else "A" * (500001 if mode == "oversize" else 700) + "private-middle" + "Z" * 700
+        )
+        return httpx.Response(
+            200, json={"title": "Title", "content": text, "resolved_url": url, "matched": True}
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    payload = _payload(
+        {"query": url, "source_url": url, "intent": "source_extraction_preview", "max_results": 1}
+    )
+    response = _execute(client, payload)
+    assert response.status_code == 200, response.text
+    assert "sensitive-error" not in response.text and "private-middle" not in response.text
+    data = response.json()["data"]
+    assert data["status"] == ("succeeded" if mode in ("content", "free", "empty") else "failed")
+    if data["status"] == "succeeded":
+        result = data["result"]
+        assert result["output_contract"] == "source_extraction_preview.v1"
+        assert (
+            result["status"] == "blocked"
+            and result["url_match"] == "unverified"
+            and not result["resolved_url"]
+        )
+        assert result["result_count"] == 0 and result["sources"] == result["results"] == []
+        assert result["preview_start"] == ("" if mode == "empty" else "A" * 600)
+        assert not result["direct_wordpress_write"] and result["prompt_injection_review_required"]
+    assert _execute(client, payload, nonce="replay-fetch").json()["data"]["idempotent_replay"]
+    assert sent == ["POST"]
+    with get_session(db) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert {c.period_kind for c in claims} == {"day", "month"} and all(
+            c.actual_cost == amount and c.status == "reconciled" for c in claims
+        )
+        assert len(claims) == 2 and all(
+            session.get(ProviderBudgetCounter, c.scope_key).reserved_cost
+            == (c.reserved_cost if amount is None else amount)
+            for c in claims
+        )
+        assert len(list(session.scalars(select(CreditLedgerEntry)))) == 2
+        (call,) = session.scalars(select(ProviderCallRecord))
+        assert call.model_id == "deepseek_fetch" and call.provider_id == "deepseek_search"
+        assert [
+            (e.meter_key, e.quantity)
+            for e in session.scalars(select(UsageMeterEvent))
+            if e.meter_key.startswith("cost")
+        ] == ([] if amount is None else [("cost_cny", amount)])
+
+
+@pytest.mark.parametrize(
+    "mode,extra",
+    [
+        ("ok", {}),
+        ("page_day", {}),
+        ("page_month", {}),
+        ("page_missing", {}),
+        ("page", {"provider": "zhihu"}),
+        ("page", {"source_type": "web_search"}),
+        ("page", {"max_results": 2}),
+    ],
+)
+def test_fetch_cannot_borrow_search_quote_or_change_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, extra: dict[str, Any]
+) -> None:
+    db, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, mode)
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP")
+    )
+    url = "https://example.org/article"
+    response = _execute(
+        client,
+        _payload(
+            {
+                "query": url,
+                "source_url": url,
+                "intent": "source_extraction_preview",
+                "max_results": 1,
+                **extra,
+            }
+        ),
+    )
+    if extra:
+        assert response.status_code == 400
+    else:
+        assert response.json()["data"]["status"] == "failed"
+    with get_session(db) as session:
+        assert not session.scalar(select(ProviderBudgetClaim)) and not session.scalar(
+            select(ProviderCallRecord)
         )

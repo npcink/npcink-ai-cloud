@@ -280,12 +280,6 @@ class Settings(BaseSettings):
     web_search_doubao_search_path: str = Field(default="/search_api/web_search")
     web_search_doubao_timeout_seconds: float = Field(default=15.0)
     web_search_doubao_cost_per_query: float = Field(default=0.02)
-    web_search_jina_reader_enabled: bool = Field(default=False)
-    web_search_jina_reader_base_url: str = Field(default="https://r.jina.ai")
-    web_search_jina_reader_api_key: str | None = Field(default=None)
-    web_search_jina_reader_timeout_seconds: float = Field(default=15.0)
-    web_search_jina_reader_max_pages: int = Field(default=2)
-    web_search_jina_reader_cost_per_page: float = Field(default=0.0)
     web_search_apify_base_url: str = Field(default="https://api.apify.com/v2")
     web_search_apify_api_token: str | None = Field(default=None)
     web_search_apify_actor_id: str = Field(default="apify/google-search-scraper")
@@ -687,12 +681,6 @@ class Settings(BaseSettings):
         doubao_search_path = str(self.web_search_doubao_search_path or "").strip()
         if doubao_search_path and not doubao_search_path.startswith("/"):
             raise ValueError("web_search_doubao_search_path must be empty or start with /")
-        if self.web_search_jina_reader_timeout_seconds <= 0:
-            raise ValueError("web_search_jina_reader_timeout_seconds must be greater than 0")
-        if self.web_search_jina_reader_max_pages <= 0:
-            raise ValueError("web_search_jina_reader_max_pages must be greater than 0")
-        if self.web_search_jina_reader_cost_per_page < 0:
-            raise ValueError("web_search_jina_reader_cost_per_page must be zero or greater")
         if self.web_search_apify_timeout_seconds <= 0:
             raise ValueError("web_search_apify_timeout_seconds must be greater than 0")
         if self.web_search_apify_cost_per_query < 0:

@@ -105,3 +105,18 @@ def test_automatic_plan_cannot_sanitize_unsupported_source_into_search(
     assert plan is not None
     with pytest.raises(WebSearchContractViolation):
         resolve_search_source(plan.to_web_search_input())
+
+
+@pytest.mark.parametrize("unit", ["CNY/query", "USD/page", "CNY/page"])
+def test_page_quote_is_bound_to_fetch_only(unit: str) -> None:
+    origin = SEARCH_ORIGINS["deepseek_search"]
+    quote = {"provider_id": "deepseek_search", "unit": unit, "base_url": origin, "amount": 0}
+    config = {"page_price_cny": quote}
+    assert search_price(config, "deepseek_search", "deepseek_fetch", origin) == (
+        0 if unit == "CNY/page" else None
+    )
+    assert search_price(config, "deepseek_search", "deepseek_search", origin) is None
+    assert (
+        search_price({**config, "cost_per_page": 0}, "deepseek_search", "deepseek_fetch", origin)
+        is None
+    )

@@ -59,7 +59,6 @@ def provider_model_allowlist_from_connections(
             provider_id in fallback_execution_provider_ids
             or str(row.secret_ciphertext or "").strip()
             or config.get("secretless")
-            or provider_id == "jina_reader"
         ):
             continue
         model_ids = connection_model_ids(config, metadata)

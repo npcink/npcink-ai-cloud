@@ -68,7 +68,6 @@ def _build_client(
         "web_search_provider": "disabled",
         "web_search_tavily_api_key": "",
         "web_search_bocha_api_key": "",
-        "web_search_jina_reader_api_key": "",
         "web_search_apify_api_token": "",
         "image_source_provider": "disabled",
         "image_source_unsplash_access_key": "",
