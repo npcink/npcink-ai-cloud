@@ -197,7 +197,7 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 - **模拟保存与首轮真实请求分开**：[离线草稿](../current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)在模拟厂商响应下跑通两次保存匹配。经授权的 M4 隔离实测则使用 `44222c36`、同一篇图片迁移草稿（289 字符，正文去末尾换行后 UTF-8 SHA-256 前 12 位 `6cc6a6082157`）和真实 `deepseek-flash`。标题成功，摘要没有完成。实测未写回建议，无人工采纳或自然上报；不可将两批拼成完整验收。见 [P] 37。
 - **首轮额度已关闭**：`pnpm run provider:call-ledger status --experiment-id flash-editor-20261215` 为 `closed`，标题、摘要派发前分别原子 claim，实发 2/2，剩余 0；无探测、重发、备用或 Qwen。输入共 1,012、输出共 783（含推理，缓存命中 0）。按[官方价格](https://api-docs.deepseek.com/quick_start/pricing/)峰值估算 USD 0.0012432，调用时约 12:17 UTC 属非高峰，按半价估算 USD 0.0006216，均低于 USD 0.05；未核账单。[账本](../real-editor-cohort-operations-v1.md)限制次数，不能因失败、剩余金额或换工作树重开。再次调用、额外探测或共享切换均须另行授权。
 - **第二轮已关账，剩余 0**：[P] 38–39，另获最多 5 次、USD 0.05 授权。`pnpm run provider:call-ledger status --experiment-id flash-none-20261215` 为 `closed`（`verified-summary-returned`）。2026-12-15 12:50 UTC，逐项 claim、实际 HTTPS POST 5/5，复合验证 4 次、同稿摘要 1 次，无重发或备用。输入 1,005、输出 74，缓存命中和推理均 0。按[官方价格](https://api-docs.deepseek.com/quick_start/pricing/)每百万未命中输入 / 输出 USD 0.30 / 1.20，峰值估算 USD 0.0003903，按调用时非高峰半价估算 USD 0.00019515；未核厂商账单。不得因金额有余而追加。
-- **下一步先人工看稿，无需再付费生成**：本地 `flash-none-summary-review.txt` 对照 `flash-editor-draft.txt`，看是否准确、遗漏关键步骤、能否直接采用。未在 WordPress 写回生成结果，未证明自然反馈链。若要切换共享连接，另行确认[切换与回退顺序](provider-simplification.md#40-单主切换与回退2026-12-15)；不可沿用临时库证明。
+- **下一步先人工看稿，无需再付费生成**：见[同稿样本初评与验收](provider-simplification.md#同稿样本初评与验收)。未在 WordPress 写回生成结果，未证明自然反馈链。若要切换共享连接，另行确认[切换与回退顺序](provider-simplification.md#40-单主切换与回退2026-12-15)；不可沿用临时库证明。
 
 ### 只删除无消费者的实现
 
