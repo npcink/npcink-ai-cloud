@@ -18,12 +18,19 @@ from app.core.models import (
     SITE_STATUS_INACTIVE,
     AccountEntitlementSnapshot,
     CreditLedgerEntry,
+    ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     RunRecord,
+    ServiceSetting,
     Site,
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
+)
 from app.domain.web_search.contracts import (
     WebSearchContractViolation,
     validate_public_source_url,
@@ -300,6 +307,156 @@ def _execute(
         )
     )
     return client.post("/v1/runtime/execute", content=body, headers=headers)
+
+
+@pytest.mark.parametrize(("mode", "replies", "hosts", "error_code"), [
+    ("active", (200,), ("tavily",), None),
+    ("active", (400, 200), ("tavily",), "web_search.tavily_http_error"),
+    ("active", (401,), ("tavily",), "provider.auth_invalid"),
+    ("active", (403,), ("tavily",), "provider.auth_invalid"),
+    ("active", (429, 429), ("tavily", "tavily"), "provider.rate_limited"),
+    ("active", (503,), ("tavily",), "provider.unavailable"),
+    ("active", (503, "timeout"), ("tavily", "tavily"), "provider.timeout"),
+    ("active", (429, 200), ("tavily", "tavily"), None),
+    ("day", (200,), (), "provider.budget_exceeded"),
+    ("month", (200,), (), "provider.budget_exceeded"),
+    ("missing", (200,), (), "provider.budget_configuration_missing"),
+    ("cny-only", (200,), (), "provider.budget_configuration_missing"),
+    ("off", (200,), ("tavily",), None),
+    ("loose", (200,), ("tavily",), None),
+    ("auto-budget-fallback", (200,), ("bocha",), None),
+    ("auto-error-fallback", (503,), ("tavily", "bocha"), None),
+    ("auto-all-denied", (200,), (), "web_search.provider_fallback_exhausted"),
+    ("auto-exhausted", (503,), ("tavily",), "web_search.provider_fallback_exhausted"),
+])
+def test_signed_web_search_dispatch_uses_existing_budget_and_preserves_accounting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str,
+    replies: tuple[int | str, ...], hosts: tuple[str, ...], error_code: str | None,
+) -> None:
+    auto = mode.startswith("auto-")
+    database_url, client = _build_client(tmp_path, settings_overrides={
+        "web_search_tavily_base_url": "https://tavily.invalid",
+        "web_search_tavily_api_keys": "synthetic-second-key" if len(replies) > 1 else "",
+        "web_search_bocha_api_key": "synthetic-bocha-key" if auto else "",
+        "web_search_bocha_base_url": "https://bocha.invalid",
+        "web_search_bocha_cost_per_query": 0.003,
+    })
+    tavily_limits = {"daily_usd": 1.0, "monthly_usd": 2.0}
+    if mode in {"day", "auto-budget-fallback", "auto-all-denied"}:
+        tavily_limits["daily_usd"] = 0.009
+    if mode == "month":
+        tavily_limits["monthly_usd"] = 0.009
+    providers = {} if mode in {"missing", "loose"} else {"tavily": tavily_limits}
+    if mode == "cny-only":
+        providers["tavily"] = {"daily_cny": 1.0, "monthly_cny": 2.0}
+    if auto and mode not in {"auto-all-denied", "auto-exhausted"}:
+        providers["bocha"] = {"daily_usd": 1.0, "monthly_usd": 2.0}
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=mode != "off", status="ready",
+            config_json={"require_provider_configuration": mode != "loose", "providers": providers,
+                         "conservative_unpriced_cost_usd": 0.01},
+        ))
+        session.commit()
+
+    monkeypatch.setattr("app.domain.web_search.service._TAVILY_POOL_CURSOR", {})
+    monkeypatch.setattr("app.domain.web_search.service._TAVILY_POOL_QUARANTINED_UNTIL", {})
+    sent: list[str] = []
+    tavily_keys: list[str] = []
+    tavily_replies = iter(replies)
+
+    def send(request: httpx.Request) -> httpx.Response:
+        assert request.method == "POST"
+        if request.url.host == "bocha.invalid":
+            sent.append("bocha")
+            return httpx.Response(200, json={"webPages": {"value": []}})
+        assert request.url.host == "tavily.invalid"
+        sent.append("tavily")
+        tavily_keys.append(json.loads(request.content)["api_key"])
+        reply = next(tavily_replies)
+        if reply == "timeout":
+            raise httpx.ReadTimeout("offline deadline", request=request)
+        assert isinstance(reply, int)
+        return httpx.Response(reply, json={"results": []} if reply == 200 else {
+            "error": "offline refusal",
+        })
+
+    original_client = httpx.Client
+    def mock_client(**kwargs: Any) -> httpx.Client:
+        return original_client(transport=httpx.MockTransport(send), **kwargs)
+
+    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", mock_client)
+    settlements: dict[tuple[str, ...], float | None] = {}
+    reconcile = ProviderBudgetService.reconcile
+
+    def record_settlement(self: ProviderBudgetService, **kwargs: Any) -> None:
+        ids = kwargs["claim_ids"]
+        assert ids not in settlements
+        settlements[ids] = kwargs["actual_cost_usd"]
+        reconcile(self, **kwargs)
+
+    monkeypatch.setattr(ProviderBudgetService, "reconcile", record_settlement)
+    payload = _payload({"provider": "auto" if auto else "tavily"})
+    try:
+        response = _execute(client, payload)
+        assert response.status_code == 200
+        data = response.json()["data"]
+        replay = _execute(client, payload, nonce="web-search-budget-replay").json()["data"]
+        assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
+        assert tuple(sent) == hosts
+        assert len(tavily_keys) == len(set(tavily_keys))
+        assert data["status"] == ("succeeded" if error_code is None else "failed")
+        assert data.get("error_code") == (error_code or "")
+        if auto and error_code is None:
+            expected_fallback_error = (
+                "provider.budget_exceeded" if mode == "auto-budget-fallback"
+                else "provider.unavailable"
+            )
+            assert data["result"]["provider_fallback_errors"][0]["error_code"] == expected_fallback_error
+    finally:
+        client.close()
+    with get_session(database_url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        counters = {row.scope_key: row for row in session.scalars(select(ProviderBudgetCounter))}
+        calls = list(session.scalars(select(ProviderCallRecord)))
+        credits = sorted(
+            (row.source_type, row.ai_credit_delta) for row in session.scalars(select(CreditLedgerEntry))
+        )
+        meters = list(session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.provider_call_id.is_not(None),
+        )))
+        claimed = set(hosts) if mode not in {"off", "loose"} else set()
+        assert len(settlements) == len(claimed)
+        assert sorted(claim_id for pair in settlements for claim_id in pair) == sorted(
+            row.claim_id for row in claims
+        )
+        assert {(row.provider_id, row.period_kind, row.unit, row.status) for row in claims} == {
+            (provider, period, "USD", "reconciled")
+            for provider in claimed for period in ("day", "month")
+        }
+        assert len(claims) == len(counters) == 2 * len(claimed)
+        for claim in claims:
+            known_cost = 0.003 if claim.provider_id == "bocha" else 0.002
+            unknown_tavily = claim.provider_id == "tavily" and (
+                mode in {"auto-error-fallback", "auto-exhausted"}
+                or str(error_code).startswith("provider.")
+            )
+            ids = next(pair for pair in settlements if claim.claim_id in pair)
+            assert settlements[ids] == (None if unknown_tavily else known_cost)
+            assert claim.actual_cost == (0.01 if unknown_tavily else known_cost)
+            assert counters[claim.scope_key].reserved_cost == claim.actual_cost
+        if not hosts or (auto and error_code is not None):
+            assert calls == meters == []
+            assert credits == [("runs", -1.0)]
+        else:
+            call, = calls
+            assert (call.provider_id, call.error_code, call.cost) == (
+                hosts[-1], error_code, 0.003 if hosts[-1] == "bocha" else 0.002,
+            )
+            assert sorted(event.meter_key for event in meters) == ["cost", "cost_cny", "provider_calls"]
+            assert all(event.provider_call_id == call.id for event in meters)
+            assert credits == [("runs", -1.0), ("web_search", -5.0)]
 
 
 def test_cloud_managed_web_search_executes_and_records_provider_usage(

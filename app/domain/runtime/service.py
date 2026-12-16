@@ -261,6 +261,7 @@ from app.domain.web_search.contracts import (
     WebSearchContractViolation,
 )
 from app.domain.web_search.service import (
+    WebSearchExecutionResult,
     WebSearchProviderError,
     WebSearchProviderUsage,
     WebSearchService,
@@ -3206,6 +3207,28 @@ class RuntimeService:
             set_transient_runtime_result(run, normalized_result.transient_result)
         return normalized_result.durable_result
 
+    def _execute_managed_web_search(
+        self,
+        run: RunRecord,
+        *,
+        repository: RuntimeRepository,
+        ability_name: str,
+        contract_version: str,
+        input_payload: dict[str, Any],
+        run_id: str,
+    ) -> WebSearchExecutionResult:
+        # The search service owns both the dispatch permit and its settlement.
+        return WebSearchService(self.settings).execute(
+            site_id=run.site_id,
+            ability_name=ability_name,
+            contract_version=contract_version,
+            input_payload=input_payload,
+            run_id=run_id,
+            budget_guard=self.provider_execution_service.budget_guard,
+            budget_session=repository.session,
+            budget_run=run,
+        )
+
     def _apply_automatic_web_search(
         self,
         run: RunRecord,
@@ -3232,15 +3255,13 @@ class RuntimeService:
             return input_payload
 
         try:
-            search_result = WebSearchService(self.settings).execute(
-                site_id=run.site_id,
+            search_result = self._execute_managed_web_search(
+                run,
+                repository=repository,
                 ability_name=WEB_SEARCH_ABILITY,
                 contract_version=WEB_SEARCH_CONTRACT,
                 input_payload=plan.to_web_search_input(),
                 run_id=f"{run.run_id}:automatic-web-search",
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_session=repository.session,
-                budget_run=run,
             )
         except WebSearchProviderError as error:
             if error.usage is not None:
@@ -3689,8 +3710,9 @@ class RuntimeService:
             else self._get_execution_input_payload(run)
         )
         try:
-            execution = WebSearchService(self.settings).execute(
-                site_id=run.site_id,
+            execution = self._execute_managed_web_search(
+                run,
+                repository=repository,
                 ability_name=run.ability_name,
                 contract_version=run.contract_version or "",
                 input_payload=payload,
@@ -3715,7 +3737,6 @@ class RuntimeService:
                     run=run,
                     command=_source_call_evidence(
                         error.usage, error_code=error.usage.error_code or error.error_code,
-                        budget_claim_ids=error.usage.budget_claim_ids,
                     ),
                 )
             self.run_lifecycle_service.fail_run(
@@ -3739,10 +3760,7 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=_source_call_evidence(
-                execution.usage, error_code=execution.usage.error_code,
-                budget_claim_ids=execution.usage.budget_claim_ids,
-            ),
+            command=_source_call_evidence(execution.usage, error_code=execution.usage.error_code),
             usage_context=usage_context,
         )
         self.run_lifecycle_service.succeed_run(

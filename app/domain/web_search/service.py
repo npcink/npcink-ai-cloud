@@ -407,8 +407,7 @@ class TavilyWebSearchProvider(_BaseWebSearchProvider):
             try:
                 timeout_seconds = float(self.settings.web_search_tavily_timeout_seconds)
                 with httpx.Client(timeout=timeout_seconds) as client:
-                    response = client.post(endpoint, json=request_body)
-                    response.raise_for_status()
+                    response = client.post(endpoint, json=request_body).raise_for_status()
                 break
             except httpx.TimeoutException as error:
                 last_error = error
