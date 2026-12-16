@@ -12,7 +12,6 @@ Cloud to write WordPress content.
 Cloud accepts these static managed ability names:
 
 - `npcink-cloud/web-search`
-- `npcink-cloud/web-search`
 
 The matching contract version is:
 
@@ -49,57 +48,33 @@ does not change runtime routing or create a Cloud workflow truth.
 
 ## Cloud-Managed Providers
 
-MVP provider support is Cloud-owned and configured by Cloud operators through
-`/admin/ai-resources` using DB-managed provider connections. Search providers
-use `kind=web_search_provider`; URL reader enhancement uses the same provider
-connection path.
+B5 replaces the five general search implementations, not the WordPress signing
+contract. A single enabled execution connection (`kind=web_search_provider`)
+with a configured credential and matching provider ID and origin is required.
+Use the existing authorized connection and daily/monthly CNY budget settings:
 
-Supported built-in provider IDs:
+- `deepseek_search`: `https://api.deepseek.com` (no `/v1` suffix),
+  `config.query_price_cny`. This is not the text model's connection or budget.
+- `zhihu`: `https://developer.zhihu.com`, `config.query_prices_cny` keyed by
+  `zhihu_search` or `zhihu_hot_list`. Each operation needs its own quote.
 
-- `tavily`
-- `bocha`
-- `doubao_search`
-- `apify`
-- `jina_reader`
-- `zhihu`
-- `anysearch`
+Each quote has exactly `provider_id`, `base_url`, `unit="CNY/query"` and a
+nonnegative numeric `amount`. Explicit zero is valid. Missing rates, legacy
+per-query settings, changed origins and missing limits do not authorize a call.
+Reconfigure deliberately; no migration from old keys, prices or USD budgets.
 
-`anysearch` is an optional unified AI search provider. Its Cloud adapter uses
-the Bearer-authenticated `POST /v1/search` endpoint and normalizes
-`data.results[].title/url/snippet/content` into the existing evidence contract.
-The first adapter version supports query, language, region (`cn`/`intl`), and
-bounded `max_results`; it fails closed when recency or domain filters are
-requested because those filters are not part of AnySearch's documented unified
-API request shape. AnySearch MCP and Skill packages are not part of the Cloud
-runtime integration.
-
-Provider credentials must be stored as provider connection secrets. Runtime
-requests must never carry provider API keys. Secrets are encrypted at rest and
-returned to admin browsers only as masked configured/missing status.
-
-`doubao_search` uses the Doubao Search Custom web endpoint with API Key bearer
-authentication. The built-in adapter requests `SearchType=web`, requires
-source URLs, and normalizes `Result.WebResults` into the existing evidence
-contract. Global edition and model-integrated search tools are outside this
-provider connection.
-
-The retired `/admin/web-search` page and
-`/internal/service/admin/web-search-providers` env-writer API are not the
-operator path anymore. New changes should use the provider connection CRUD
-surface instead:
-
-- `GET /internal/service/admin/provider-connections`
-- `POST /internal/service/admin/provider-connections`
-- `PATCH /internal/service/admin/provider-connections/{connection_id}`
-- `DELETE /internal/service/admin/provider-connections/{connection_id}`
-- `POST /internal/service/admin/provider-connections/{connection_id}/test`
-
-The runtime may still project DB provider connections onto legacy in-process
-settings fields while the search adapters are being simplified. That bridge is
-an implementation detail, not a supported env configuration surface.
-
-The WordPress-side search key path is intentionally removed from Toolbox. The
-default customer path uses Cloud-managed search.
+Direct search, explicit automated evidence requests and Admin search probes
+reserve before sending. There is one attempt, no provider substitution, retry,
+redirect or implicit Reader request, even with `allow_fallback=true`.
+[DeepSeek Search](https://api-docs.deepseek.com/zh-cn/api/search/) uses
+[the billing condition](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
+before local filtering: valid nonempty results on HTTP 200 use the configured
+price; an empty list or a non-200 response records zero. A valid Zhihu success
+uses its configured operation rate. Unknown outcomes (including timeout,
+malformed success or Zhihu errors) retain the reservation without recording a
+known amount. These are operator estimates, not supplier invoices. Connection
+probes do not generate customer usage. A runtime configuration failure can
+follow run acceptance but adds no search call or search credit charge.
 
 ## Input Shape
 
@@ -121,7 +96,6 @@ default customer path uses Cloud-managed search.
     "region": "US",
     "allowed_domains": [],
     "blocked_domains": [],
-    "enhance_with_reader": false,
     "evidence_policy": {
       "min_score": 0,
       "required_sources": 1,
@@ -143,200 +117,32 @@ Supported first intents:
 - `pricing_snapshot`
 - `product_comparison`
 - `source_discovery`
-- `source_extraction_preview`
 - `external_links`
-- `zhihu_global_search`
 - `zhihu_research`
 - `zhihu_hot_topics`
-- `zhida_simple`
-- `zhida_deep`
-- `zhida_deepsearch`
 
-### Exact source extraction preview
+Queries are nonblank and limited to 128 Unicode characters by product policy;
+never truncate. Generic requests omit `provider` or use `auto` or
+`deepseek_search`; optional `source_type` and `managed_source` are `web_search`.
+For Zhihu require `provider=zhihu` and the following pairs. If supplied,
+`managed_source` must equal the business intent.
 
-`intent=source_extraction_preview` reuses the existing
-`npcink-cloud/web-search` runtime ability but bypasses provider search ranking.
-It requires one public `source_url`, calls the Cloud-managed URL Reader for
-that exact URL, and returns a bounded `source_extraction_preview.v1` artifact.
-
-The artifact exposes requested/resolved URL matching, title and publication
-metadata when supplied by the Reader, content hash, bounded start/end preview,
-word and character counts, and an explicit coverage warning. It never claims
-that Reader output proves complete capture, never returns WordPress write
-instructions, and remains `suggestion_only`.
-
-Cloud rejects credential-bearing URLs, localhost/test/local hostnames, and
-private or reserved IP literals before calling the Reader. A Reader response
-whose URL host or article path differs from the request is returned as
-`blocked` without readable content.
-
-`zhihu_global_search` is the Zhihu Open Platform full-web search lane, not the
-generic Tavily/Bocha/Apify provider pool. Toolbox or other local callers may
-use a fixed managed source request:
-
-```json
-{
-  "intent": "zhihu_global_search",
-  "provider": "zhihu",
-  "source_type": "zhihu_global_search",
-  "write_posture": "suggestion_only"
-}
-```
-
-Cloud normalizes this lane into `source_evidence.v1`. It is useful for
-high-trust external evidence, citation candidates, current facts, and comparison
-material. The default upstream path is the official Zhihu content endpoint:
-
-```json
-{
-  "method": "GET",
-  "path": "/api/v1/content/global_search",
-  "query": {
-    "Query": "AI 写作事实核查",
-    "Count": 5
-  }
-}
-```
-
-When `recency_days` is supplied, Cloud may add the same date filter shape used
-by the Zhihu playground: `publish_time>=YYYY-MM-DD AND publish_time<=YYYY-MM-DD`.
-
-`zhihu_research` is a first-version pre-writing research lane. Toolbox may use a
-fixed managed source request:
-
-```json
-{
-  "intent": "zhihu_research",
-  "provider": "zhihu",
-  "source_type": "zhihu_research",
-  "write_posture": "suggestion_only"
-}
-```
-
-This is not a generic provider router exposed to WordPress. It asks Cloud to call
-the configured Zhihu Open Platform source and normalize topic, question, author,
-and engagement signals as source candidates for the current query. Hot-list
-lookup is opt-in and should be displayed as a separate product section when used,
-not mixed into current-topic results by default. The caller must treat the result
-as pre-writing evidence only: no copying source text, no automatic rewriting into
-an article, no publishing, and no WordPress write authority.
-
-The default upstream request shape is:
-
-```json
-{
-  "method": "GET",
-  "path": "/api/v1/content/zhihu_search",
-  "query": {
-    "Query": "AI 写作准备",
-    "Count": 5
-  }
-}
-```
-
-`zhihu_hot_topics` is a separate topic-pool lane. Toolbox may use a fixed managed
-source request:
-
-```json
-{
-  "intent": "zhihu_hot_topics",
-  "provider": "zhihu",
-  "source_type": "zhihu_hot_list",
-  "write_posture": "suggestion_only"
-}
-```
-
-Cloud may serve this lane from a server-side TTL cache. Hot topics are trend
-signals only; callers must not treat them as verified facts, generated article
-plans, or WordPress write instructions. A user should pick a topic manually, then
-run focused Zhihu research or broader web verification before drafting.
-
-The default upstream request shape is:
-
-```json
-{
-  "method": "GET",
-  "path": "/api/v1/content/hot_list",
-  "query": {
-    "Limit": 20
-  }
-}
-```
-
-`zhida_simple`, `zhida_deep`, and `zhida_deepsearch` are Zhihu direct-answer
-lanes. Toolbox or other local callers may use fixed managed source requests:
-
-```json
-{
-  "intent": "zhida_deep",
-  "provider": "zhihu",
-  "source_type": "zhida_deep",
-  "write_posture": "suggestion_only"
-}
-```
-
-Cloud normalizes these lanes into `grounded_answer.v1`. The answer text is a
-reviewable preview only. It may support FAQ/AEO answers, short answer previews,
-or research conclusion previews, but it must not be inserted as final article
-text or published without the local/Core review path.
-
-The default upstream request shape is:
-
-```json
-{
-  "method": "POST",
-  "path": "/v1/chat/completions",
-  "body": {
-    "model": "zhida-thinking-1p5",
-    "messages": [
-      {
-        "role": "user",
-        "content": "AI 写作前应该准备什么？"
-      }
-    ],
-    "stream": false
-  }
-}
-```
-
-Mode-to-model mapping follows the public playground bundle:
-
-| Cloud source type | Zhihu mode | Playground model |
+| Intent | Required source_type | Operation |
 | --- | --- | --- |
-| `zhida_simple` | `simple` | `zhida-fast-1p5` |
-| `zhida_deep` | `deep` | `zhida-thinking-1p5` |
-| `zhida_deepsearch` | `deepsearch` | `zhida-agent` |
+| `zhihu_research` | `zhihu_search` | Content search |
+| `zhihu_hot_topics` | `zhihu_hot_list` | Manual hot list from the authorized Toolbox workflow |
 
-Cloud keeps compatibility with explicitly configured legacy or playground proxy
-paths, but the default configuration uses the official Bearer-auth endpoints:
-`/api/v1/content/zhihu_search`, `/api/v1/content/global_search`,
-`/api/v1/content/hot_list`, and `/v1/chat/completions`.
+Old `source_type=zhihu_research`, Zhihu global search, direct answers and
+conflicting selectors are rejected, not routed to general search. Toolbox owns
+manual refresh and caching. `source_extraction_preview` and inputs containing
+`source_url` are blocked pending B6; no URL is forwarded for search instead.
 
 ## Atomic Output Contracts
 
-The search runtime is the shared execution lane for four product-level atomic
-capabilities:
-
-| Atomic capability | Runtime source | Output contract | Product use |
-| --- | --- | --- | --- |
-| Global web search | Cloud-managed search providers or Zhihu full-web search | `source_evidence.v1` | External facts, citation candidates, competitor or product context |
-| Zhihu search | Cloud-managed Zhihu search | `source_evidence.v1` plus optional `topic_candidate.v1` | Audience questions, viewpoints, objections, and citation candidates |
-| Hot list | Cloud-managed Zhihu hot-list cache | `topic_candidate.v1` plus supporting `source_evidence.v1` | Daily topic pool and trend signals |
-| Direct answer | Cloud-managed Zhihu direct-answer lanes or downstream answer composer over accepted evidence | `grounded_answer.v1` | Short answer preview, FAQ/AEO draft, or research conclusion preview |
-
-This runtime returns `atomic_outputs` as an additive projection:
-
-- `source_evidence`: normalized source cards under `source_evidence.v1`;
-- `topic_candidates`: topic-selection candidates under `topic_candidate.v1`;
-- `grounded_answer`: a `grounded_answer.v1` placeholder with
-  `status=not_generated`, or a reviewable direct-answer preview when a
-  configured direct-answer lane is called.
-
-The direct-answer atom must stay suggestion-only. Even when Cloud receives
-answer text from Zhihu direct answer, Web Search must not turn provider text into
-a final article, draft insertion, or publishable WordPress write. This keeps
-provider execution in Cloud while product composition, approval, and WordPress
-writes remain local.
+`atomic_outputs` includes `source_evidence` (`source_evidence.v1`),
+`topic_candidates` (`topic_candidate.v1`) and only a `status=not_generated`
+placeholder for `grounded_answer.v1`. Domain filters, minimum score and the
+required number of sources determine evidence usability, not billing.
 
 ## Automatic Search Preflight
 
@@ -359,7 +165,6 @@ Supported input controls:
     "provider": "auto",
     "max_results": 3,
     "recency_days": 7,
-    "enhance_with_reader": false,
     "evidence_policy": {
       "required_sources": 1,
       "no_hit_policy": "abstain"
@@ -385,8 +190,7 @@ component rate, or the generic Web Search rate when provider selection remains
 automatic. A realized search Provider call records its own `provider_calls`
 usage event and AI-credit ledger component with
 `managed_source=web_search`; this remains separate from the downstream model
-call. Provider-specific components such as Zhihu direct-answer modes retain
-their more specific rate and source type. Dry-run and contract failures before
+call. Dry-run and contract failures before
 a Provider call do not create search usage or credit consumption.
 
 The search query is resolved from `search_policy.query`, `search_query`,
@@ -418,7 +222,7 @@ see whether search was skipped, dry-run, failed, or used. This evidence remains
   "artifact_type": "web_search_results",
   "composition_role": "external_web_evidence",
   "status": "ready",
-  "provider": "tavily",
+  "provider": "deepseek_search",
   "intent": "general_research",
   "query_hash": "sha256...",
   "query_chars": 36,
@@ -438,7 +242,7 @@ see whether search was skipped, dry-run, failed, or used. This evidence remains
 	      "url": "https://example.com/result",
 	      "snippet": "Short provider-normalized snippet.",
 	      "score": 0.91,
-	      "source": "tavily",
+	      "source": "deepseek_search",
 	      "suggested_use": "external_research",
 	      "write_posture": "suggestion_only",
 	      "direct_wordpress_write": false
@@ -454,7 +258,7 @@ see whether search was skipped, dry-run, failed, or used. This evidence remains
     "result_count": 1,
     "source_count": 1,
     "required_sources": 1,
-    "provider": "tavily",
+    "provider": "deepseek_search",
     "sections": [
       "external_sources",
       "citation_candidates",
@@ -465,7 +269,7 @@ see whether search was skipped, dry-run, failed, or used. This evidence remains
         "title": "Example result",
         "url": "https://example.com/result",
         "snippet": "Short provider-normalized snippet.",
-        "source": "tavily",
+        "source": "deepseek_search",
         "suggested_use": "external_research",
         "citation_candidate": true,
         "write_posture": "suggestion_only",
@@ -477,7 +281,7 @@ see whether search was skipped, dry-run, failed, or used. This evidence remains
         "title": "Example result",
         "url": "https://example.com/result",
         "snippet": "Short provider-normalized snippet.",
-        "source": "tavily",
+        "source": "deepseek_search",
         "suggested_use": "external_research",
         "citation_candidate": true,
         "write_posture": "suggestion_only",
@@ -519,7 +323,7 @@ see whether search was skipped, dry-run, failed, or used. This evidence remains
     {
       "title": "Example result",
       "url": "https://example.com/result",
-      "source": "tavily"
+      "source": "deepseek_search"
     }
   ],
   "write_posture": "suggestion_only",

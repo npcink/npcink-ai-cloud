@@ -23,6 +23,8 @@ from app.core.models import (
     CatalogModel,
     ModelReferenceModel,
     ModelReferenceSource,
+    ProviderBudgetClaim,
+    ProviderCallRecord,
     ProviderConnection,
     ServiceAuditEvent,
     ServiceSetting,
@@ -42,9 +44,7 @@ from app.domain.model_references import MODELS_DEV_API_URL
 from app.domain.provider_connections import service as provider_connection_service
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.web_search.service import (
-    TavilyWebSearchProvider,
     WebSearchExecutionResult,
-    WebSearchProviderUsage,
     WebSearchService,
 )
 from tests.api.service_routes_test_support import (
@@ -1840,52 +1840,28 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         "/internal/service/admin/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-create"),
         json={
-            "connection_id": "search_tavily_probe",
-            "provider_id": "tavily",
+            "connection_id": "search_deepseek_search_probe",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
-            "display_name": "Tavily probe",
+            "display_name": "DeepSeek Search probe",
             "enabled": True,
-            "base_url": "https://api.tavily.test",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "tavily-provider-secret",
+            "credential": "deepseek_search-provider-secret",
+            "config": {"query_price_cny": {"unit": "CNY/query", "amount": 0.01,
+                        "provider_id": "deepseek_search", "base_url": "https://api.deepseek.com"}},
         },
     )
 
-    def fake_search(
-        self: TavilyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-    ) -> WebSearchExecutionResult:
-        assert query == "WordPress AI provider connection smoke test"
-        assert options["provider"] == "tavily"
-        sent.append(query)
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "provider": "tavily",
-                "result_count": 1,
-                "results": [
-                    {
-                        "title": "Do not expose this result title",
-                        "url": "https://example.com/source",
-                        "snippet": "Do not expose this snippet",
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=17,
-                cost=0.01,
-            ),
-        )
+    def send(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.deepseek.com/v1/tools/search"
+        sent.append(json.loads(request.content)["query"])
+        return httpx.Response(200, json={"results": [{
+            "title": "Do not expose this result title", "url": "https://example.com/source",
+            "snippet": "Do not expose this snippet", "rerank_score": 3,
+        }]})
 
     sent: list[str] = []
     run_ids: list[str] = []
@@ -1894,12 +1870,13 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     def observe_search(service: WebSearchService, **kwargs: Any) -> WebSearchExecutionResult:
         result = original_execute(service, **kwargs)
         assert kwargs["site_id"] == "admin_provider_connection_test"
-        assert kwargs["run_id"].startswith("provider-connection-test-search_tavily_probe-")
+        assert kwargs["run_id"].startswith("provider-connection-test-search_deepseek_search_probe-")
         run_ids.append(kwargs["run_id"])
         return result
 
     monkeypatch.setattr(WebSearchService, "execute", observe_search)
-    monkeypatch.setattr(TavilyWebSearchProvider, "search", fake_search)
+    client_type = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: client_type(transport=httpx.MockTransport(send), **kw))
     class FixedDateTime(DateTime):
         @classmethod
         def now(cls, tz: Any = None) -> DateTime:
@@ -1913,12 +1890,11 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
             enabled=True,
             status="ready",
             config_json={
-                "conservative_unpriced_cost_usd": 0.01,
                 "providers": {
-                    "tavily": {
+                    "deepseek_search": {
                         "account_class": "paid",
-                        "daily_usd": 0.025,
-                        "monthly_usd": 0.025,
+                        "daily_cny": 0.025,
+                        "monthly_cny": 0.025,
                     },
                 },
             },
@@ -1926,7 +1902,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         session.commit()
 
     response = client.post(
-        "/internal/service/admin/provider-connections/search_tavily_probe/test",
+        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test"),
     )
 
@@ -1935,30 +1911,31 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     data = payload["data"]
     assert data["ok"] is True
     assert data["stage"] == "web_search_probe"
+    assert data["probe"]["latency_ms"] >= 0
     assert data["probe"] == {
-        "provider_id": "tavily",
+        "provider_id": "deepseek_search",
         "result_count": 1,
-        "latency_ms": 17,
+        "latency_ms": data["probe"]["latency_ms"],
         "write_posture": "suggestion_only",
         "direct_wordpress_write": False,
     }
     serialized = json.dumps(payload)
-    assert "tavily-provider-secret" not in serialized
+    assert "deepseek_search-provider-secret" not in serialized
     assert "Do not expose this result title" not in serialized
     with get_session(database_url) as session:
-        row = session.get(ProviderConnection, "search_tavily_probe")
+        row = session.get(ProviderConnection, "search_deepseek_search_probe")
         assert row is not None
         assert row.status == "ready"
         assert row.last_tested_at is not None
         assert row.last_error_code in {None, ""}
     second = client.post(
-        "/internal/service/admin/provider-connections/search_tavily_probe/test",
+        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-2"),
     )
     assert second.status_code == 200, second.text
     assert second.json()["data"]["ok"] is True
     third = client.post(
-        "/internal/service/admin/provider-connections/search_tavily_probe/test",
+        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-3"),
     )
     assert third.status_code == 200, third.text
@@ -1968,11 +1945,15 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     assert len(set(run_ids)) == 2
     assert sent == ["WordPress AI provider connection smoke test"] * 2
     with get_session(database_url) as session:
-        row = session.get(ProviderConnection, "search_tavily_probe")
+        row = session.get(ProviderConnection, "search_deepseek_search_probe")
         assert row is not None
         assert row.status == "budget_exceeded"
         assert row.last_tested_at is not None
         assert row.last_error_code == "provider.budget_exceeded"
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 4 and {c.run_id for c in claims} == set(run_ids)
+        assert all(c.unit == "CNY" and c.actual_cost == 0.01 and c.status == "reconciled" for c in claims)
+        assert not session.scalar(select(ProviderCallRecord))
 
 
 def test_admin_provider_connection_test_runs_jina_reader_probe_as_secretless_enhancement(

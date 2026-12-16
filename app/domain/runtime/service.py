@@ -194,7 +194,11 @@ from app.domain.runtime.models import (
     runtime_int,
     uses_run_queue,
 )
-from app.domain.runtime.provider_budget import ProviderBudgetService, has_saved_text_price_cny
+from app.domain.runtime.provider_budget import (
+    NativeTextBudgetSettlement,
+    ProviderBudgetService,
+    has_saved_text_price_cny,
+)
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     ProviderOutputDecision,
@@ -3246,8 +3250,18 @@ class RuntimeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> WebSearchExecutionResult:
-        # The search service owns both the dispatch permit and its settlement.
+        def record(usage: WebSearchProviderUsage, proof: NativeTextBudgetSettlement, result: dict[str, Any]) -> None:
+            context = self._build_web_search_usage_context(input_payload, result_json=result)
+            if run.execution_kind != "web_search":
+                context.update(managed_source="web_search", source_type=input_payload.get("intent"))
+            self.provider_execution_service.record_provider_call(
+                repository=repository, run=run, native_settlement=proof,
+                command=_source_call_evidence(usage, error_code=usage.error_code),
+                usage_context={**context, "provider": usage.provider_id},
+            )
+
         return WebSearchService(self.settings).execute(
+            record=record,
             site_id=run.site_id,
             ability_name=ability_name,
             contract_version=contract_version,
@@ -3292,13 +3306,6 @@ class RuntimeService:
                 run_id=f"{run.run_id}:automatic-web-search",
             )
         except WebSearchProviderError as error:
-            if error.usage is not None:
-                self._record_automatic_web_search_provider_call(
-                    run,
-                    repository=repository,
-                    usage=error.usage,
-                    intent=plan.intent,
-                )
             report = plan.to_report(
                 status="failed",
                 error_code=error.error_code,
@@ -3311,7 +3318,6 @@ class RuntimeService:
                     "instance_id": str(getattr(error.usage, "instance_id", "") or ""),
                     "region": str(getattr(error.usage, "region", "") or ""),
                     "latency_ms": max(0, int(getattr(error.usage, "latency_ms", 0) or 0)),
-                    "cost": max(0.0, float(getattr(error.usage, "cost", 0.0) or 0.0)),
                     "error_code": str(getattr(error.usage, "error_code", "") or ""),
                 }
             self._record_automatic_web_search_report(run, policy=policy, report=report)
@@ -3347,12 +3353,6 @@ class RuntimeService:
                 )
             return input_payload
 
-        self._record_automatic_web_search_provider_call(
-            run,
-            repository=repository,
-            usage=search_result.usage,
-            intent=plan.intent,
-        )
         report = build_automatic_web_search_success_report(
             plan,
             search_result.result_json,
@@ -3363,26 +3363,6 @@ class RuntimeService:
             input_payload,
             result_json=search_result.result_json,
             report=report,
-        )
-
-    def _record_automatic_web_search_provider_call(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        usage: WebSearchProviderUsage,
-        intent: str,
-    ) -> None:
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=_source_call_evidence(usage, error_code=usage.error_code),
-            usage_context={
-                "managed_source": "web_search",
-                "source_type": intent,
-                "intent": intent,
-                "provider": str(usage.provider_id or ""),
-            },
         )
 
     def _record_automatic_web_search_report(
@@ -3759,14 +3739,6 @@ class RuntimeService:
             )
             return
         except WebSearchProviderError as error:
-            if error.usage is not None:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=_source_call_evidence(
-                        error.usage, error_code=error.usage.error_code or error.error_code,
-                    ),
-                )
             self.run_lifecycle_service.fail_run(
                 repository,
                 run,
@@ -3783,12 +3755,6 @@ class RuntimeService:
         usage_context = self._build_web_search_usage_context(payload, result_json=result_json)
         result_json["usage_summary"] = self._build_web_search_usage_summary(
             run,
-            usage_context=usage_context,
-        )
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=_source_call_evidence(execution.usage, error_code=execution.usage.error_code),
             usage_context=usage_context,
         )
         self.run_lifecycle_service.succeed_run(

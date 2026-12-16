@@ -15,6 +15,7 @@ from app.adapters.providers.registry import execution_connections_by_provider
 from app.core.config import Settings
 from app.core.models import ProviderConnection
 from app.core.secrets import decrypt_provider_connection_secret
+from app.domain.commercial.currency import source_query_price
 from app.domain.image_generation.contracts import (
     IMAGE_GENERATION_CLOUD_ABILITY,
     IMAGE_GENERATION_CONTRACT,
@@ -28,7 +29,6 @@ from app.domain.image_sources.contracts import (
     IMAGE_CANDIDATE_CONTRACT,
     ImageSourceContractViolation,
     coerce_positive_int,
-    image_query_price,
     validate_image_source_runtime_contract,
 )
 from app.domain.provider_response import provider_result_url, response_too_large
@@ -126,7 +126,7 @@ class ImageSourceService:
                 failure = error
             except Exception:
                 failure = ImageSourceProviderError("provider.upstream_error", "Image source search failed")
-            with settle(failure is None) as proof:
+            with settle(True if failure is None else None) as proof:
                 execution.record_provider_call(
                     repository=repository, run=run, native_settlement=proof,
                     command=ProviderCallEvidenceCommand(
@@ -169,7 +169,7 @@ class _BaseImageProvider:
         if len(matches) == 1:
             row = matches[0]
             config = row.config_json if isinstance(row.config_json, dict) else {}
-            price = image_query_price(config, self.provider_id, self.base_url)
+            price = source_query_price(config, self.provider_id, self.base_url)
             if (
                 price is not None and config.get("kind") == "image_source_provider"
                 and config.get("provider_id") == self.provider_id

@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.domain.commercial.currency import cny_amount
-
 IMAGE_SOURCE_CLOUD_ABILITY = "npcink-cloud/search-image-source"
 IMAGE_SOURCE_TOOLBOX_ABILITY = "npcink-toolbox/search-image-source"
 IMAGE_SOURCE_ABILITIES = frozenset({IMAGE_SOURCE_CLOUD_ABILITY, IMAGE_SOURCE_TOOLBOX_ABILITY})
@@ -13,21 +11,6 @@ IMAGE_SOURCE_EXECUTION_KIND = "image_source"
 IMAGE_SOURCE_ABILITY_FAMILY = "knowledge"
 IMAGE_SOURCE_DATA_CLASSIFICATION = "public_reference_media"
 IMAGE_CANDIDATE_CONTRACT = "image_candidate.v1"
-
-
-def image_query_price(config: dict[str, Any], provider_id: str, base_url: str) -> float | None:
-    quote = config.get("query_price_cny")
-    if (
-        not isinstance(quote, dict) or set(quote) != {"unit", "amount", "provider_id", "base_url"}
-        or quote["provider_id"] != provider_id or not base_url or quote["base_url"] != base_url.rstrip("/")
-        or quote["unit"] != "CNY/query" or type(quote["amount"]) not in (int, float)
-        or {"cost", "cost_per_query", "price_per_query_usd", "currency", "unit"} & config.keys()
-    ):
-        return None
-    try:
-        return float(cny_amount(quote["amount"]))
-    except (ValueError, ArithmeticError):
-        return None
 
 
 ALLOWED_IMAGE_SOURCE_PROVIDERS = frozenset({"auto", "cloud", "unsplash", "pixabay", "pexels"})

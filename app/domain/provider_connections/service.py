@@ -30,6 +30,7 @@ from app.adapters.providers.registry import (
     _RUNTIME_CONFIG_CONNECTION_KINDS,
     SUPPORTED_CONNECTION_KINDS,
     build_provider_adapter_from_connection,
+    execution_connections_by_provider,
 )
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
@@ -47,6 +48,7 @@ from app.core.secrets import decrypt_provider_connection_secret, encrypt_provide
 from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
 from app.domain.catalog.pricing import IMAGE_PRICE_CNY, TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
+from app.domain.commercial.currency import source_query_price
 from app.domain.image_generation.materialization import (
     ImageGenerationArtifactMaterializationError,
     clean_provider_image,
@@ -56,7 +58,6 @@ from app.domain.image_generation.provider_fetch import (
     ProviderImageFetchError,
     fetch_provider_image_url,
 )
-from app.domain.image_sources.contracts import image_query_price
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.probes import execute_probe
 from app.domain.provider_connections.cost_evidence import (
@@ -91,8 +92,14 @@ from app.domain.runtime.provider_budget_policy import CONNECTION_SPEND_BUDGET
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS,
 )
-from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT
-from app.domain.web_search.service import JinaReader, WebSearchProviderError, WebSearchService
+from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT, ZHIHU_SOURCES
+from app.domain.web_search.service import (
+    SEARCH_ORIGINS,
+    JinaReader,
+    WebSearchProviderError,
+    WebSearchService,
+    search_price,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_PROFILE_SPECS,
@@ -126,28 +133,9 @@ _PUBLIC_PROVIDER_TEST_ERROR_CODES = {
     "provider.response_too_large": "provider.response_too_large",
     "provider.timeout": "provider.timeout",
     "provider.unavailable": "provider.unavailable",
-    "web_search.apify_actor_missing": "web_search.apify_actor_missing",
-    "web_search.apify_api_token_missing": "web_search.apify_api_token_missing",
-    "web_search.apify_http_error": "web_search.apify_http_error",
-    "web_search.anysearch_api_key_missing": "web_search.anysearch_api_key_missing",
-    "web_search.anysearch_endpoint_missing": "web_search.anysearch_endpoint_missing",
-    "web_search.anysearch_filters_unsupported": "web_search.anysearch_filters_unsupported",
-    "web_search.anysearch_http_error": "web_search.anysearch_http_error",
-    "web_search.bocha_api_key_missing": "web_search.bocha_api_key_missing",
-    "web_search.bocha_http_error": "web_search.bocha_http_error",
-    "web_search.doubao_api_key_missing": "web_search.doubao_api_key_missing",
-    "web_search.doubao_endpoint_missing": "web_search.doubao_endpoint_missing",
-    "web_search.doubao_http_error": "web_search.doubao_http_error",
-    "web_search.provider_fallback_exhausted": "web_search.provider_fallback_exhausted",
-    "web_search.provider_not_configured": "web_search.provider_not_configured",
-    "web_search.provider_not_supported": "web_search.provider_not_supported",
-    "web_search.query_required": "web_search.query_required",
+    "web_search.unsupported_source": "web_search.unsupported_source",
+    "web_search.source_unavailable": "web_search.source_unavailable",
     "web_search.reader_not_configured": "web_search.reader_not_configured",
-    "web_search.tavily_api_key_missing": "web_search.tavily_api_key_missing",
-    "web_search.tavily_http_error": "web_search.tavily_http_error",
-    "web_search.zhihu_access_secret_missing": "web_search.zhihu_access_secret_missing",
-    "web_search.zhihu_endpoint_missing": "web_search.zhihu_endpoint_missing",
-    "web_search.zhihu_http_error": "web_search.zhihu_http_error",
     "provider.quota_exhausted": "provider.quota_exhausted",
 }
 
@@ -1245,9 +1233,6 @@ class ProviderConnectionAdminService:
         if provider_id == "jina_reader":
             return self._build_jina_reader_test_result(row, serialized, now=now, session=session)
 
-        test_settings = self.settings.model_copy(deep=True)
-        apply_provider_connection_runtime_settings(test_settings)
-        test_settings.web_search_provider = provider_id
         input_payload = {
             "contract_version": WEB_SEARCH_CONTRACT,
             "query": "WordPress AI provider connection smoke test",
@@ -1257,6 +1242,8 @@ class ProviderConnectionAdminService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
+        if provider_id == "zhihu":
+            input_payload.update(intent="zhihu_research", source_type="zhihu_search")
         try:
             with get_session(self.database_url) as session:
                 test_run = RunRecord(
@@ -1268,7 +1255,8 @@ class ProviderConnectionAdminService:
                     policy_json={"provider": provider_id},
                 )
                 try:
-                    result = WebSearchService(test_settings).execute(
+                    result = WebSearchService(self.settings).execute(
+                        probe_connection_id=row.connection_id,
                         site_id="admin_provider_connection_test",
                         ability_name=WEB_SEARCH_ABILITY,
                         contract_version=WEB_SEARCH_CONTRACT,
@@ -1498,9 +1486,21 @@ class ProviderConnectionAdminService:
                 f"allowed kinds: {', '.join(sorted(SUPPORTED_CONNECTION_KINDS))}",
                 status_code=400,
             )
+        if resolved_kind.lower() == "web_search_provider" and normalized_provider_id in SEARCH_ORIGINS:
+            if normalized_provider_id == "zhihu":
+                rates = raw_config.get("query_prices_cny", {})
+                invalid = (not isinstance(rates, dict) or "query_price_cny" in raw_config
+                           or any(search_price(raw_config, "zhihu", name, base_url) is None for name in rates))
+            else:
+                invalid = ("query_prices_cny" in raw_config or ("query_price_cny" in raw_config
+                           and search_price(raw_config, normalized_provider_id, normalized_provider_id, base_url) is None))
+            if invalid or {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys():
+                raise ProviderConnectionAdminError(
+                    "provider_connection.invalid_query_price", "Invalid search CNY/query quote", status_code=400,
+                )
         if resolved_kind.lower() == "image_source_provider" and (
             {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys()
-            or ("query_price_cny" in raw_config and image_query_price(raw_config, normalized_provider_id, base_url) is None)
+            or ("query_price_cny" in raw_config and source_query_price(raw_config, normalized_provider_id, base_url) is None)
         ):
             raise ProviderConnectionAdminError(
                 "provider_connection.invalid_query_price", "Expected a nonnegative CNY/query price for this provider and base URL",
@@ -1668,16 +1668,8 @@ class ProviderConnectionAdminService:
         """
 
         projection: dict[str, dict[str, Any]] = {}
-        primary_seen = False
+        search_rows = execution_connections_by_provider(row for row in rows if row.provider_type == "web_search_provider")
         singleton_slots_seen: set[str] = set()
-        primary_provider_ids = {
-            "tavily",
-            "bocha",
-            "doubao_search",
-            "apify",
-            "zhihu",
-            "anysearch",
-        }
         image_mode: str | None = None
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
         singleton_kinds = {
@@ -1710,12 +1702,14 @@ class ProviderConnectionAdminService:
             if kind == "web_search_provider":
                 if provider_id == "jina_reader":
                     item.update(effective=True, reason="enhancer", slot="web_search_reader")
-                elif provider_id in primary_provider_ids:
-                    if primary_seen:
-                        item["reason"] = "secondary"
+                elif provider_id in SEARCH_ORIGINS:
+                    sources = ZHIHU_SOURCES.values() if provider_id == "zhihu" else (provider_id,)
+                    if search_rows.get(provider_id) != [row] or not row.secret_ciphertext:
+                        item["reason"] = "unavailable"
+                    elif any(search_price(config, provider_id, source, row.base_url) is not None for source in sources):
+                        item.update(effective=True, reason="primary")
                     else:
-                        item.update(effective=True, reason="primary", slot="web_search_primary")
-                        primary_seen = True
+                        item["reason"] = "price_missing"
                 else:
                     item["reason"] = "unsupported"
                 continue
@@ -2384,7 +2378,7 @@ def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:
     normalized_kind = _string(kind).lower()
     normalized_provider_id = _string(provider_id).lower()
     if normalized_kind == "web_search_provider" and normalized_provider_id != "jina_reader":
-        return "web_search_primary"
+        return f"web_search_{normalized_provider_id}" if normalized_provider_id in SEARCH_ORIGINS else ""
     if normalized_kind in {"embedding_provider", "rerank_provider", "vector_store_provider"}:
         return normalized_kind
     return ""

@@ -85,8 +85,9 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
     assert connections[0]["enabled"] is True
     settings = client.app.state.services.settings.model_copy(deep=True)
     apply_provider_connection_runtime_settings(settings)
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_tavily_api_key == "test-primary-key"
+    assert settings.web_search_provider == "disabled"
+    assert not settings.web_search_tavily_api_key
+    assert connections[0]["configured"] is True
     assert not settings.web_search_bocha_api_key
 
 

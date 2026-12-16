@@ -5,6 +5,8 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
+ZHIHU_SOURCES = {"zhihu_research": "zhihu_search", "zhihu_hot_topics": "zhihu_hot_list"}
+PRODUCT_QUERY_LIMIT = 128  # Product boundary, not the upstream query limit.
 WEB_SEARCH_ABILITY = "npcink-cloud/web-search"
 WEB_SEARCH_ABILITIES = frozenset({WEB_SEARCH_ABILITY})
 WEB_SEARCH_CONTRACT = "web_search.v1"
@@ -36,14 +38,9 @@ ALLOWED_WEB_SEARCH_INTENTS = frozenset(
         "pricing_snapshot",
         "product_comparison",
         "source_discovery",
-        "source_extraction_preview",
         "external_links",
-        "zhihu_global_search",
         "zhihu_research",
         "zhihu_hot_topics",
-        "zhida_simple",
-        "zhida_deep",
-        "zhida_deepsearch",
     }
 )
 
@@ -88,7 +85,7 @@ def validate_web_search_runtime_contract(
     ability_name: str,
     contract_version: str,
     input_payload: dict[str, Any],
-) -> None:
+) -> tuple[str, str, str, str]:
     if ability_name not in WEB_SEARCH_ABILITIES:
         raise WebSearchContractViolation(
             "web_search.unknown_ability",
@@ -131,6 +128,35 @@ def validate_web_search_runtime_contract(
                 "web_search.source_query_mismatch",
                 "source extraction query and source_url must identify the same URL",
             )
+    return resolve_search_source(input_payload)
+
+
+def resolve_search_source(payload: dict[str, Any]) -> tuple[str, str, str, str]:
+    if "source_url" in payload or str(payload.get("intent") or "").strip() == "source_extraction_preview":
+        raise WebSearchContractViolation("web_search.preview_paused", "Source preview is paused")
+    query = payload.get("query")
+    if not isinstance(query, str) or not query.strip():
+        raise WebSearchContractViolation("web_search.query_required", "Search query is required")
+    if len(query) > PRODUCT_QUERY_LIMIT:
+        raise WebSearchContractViolation("web_search.query_too_long", "Search query exceeds 128 characters")
+    if any(name in payload and not isinstance(payload[name], str)
+           for name in ("intent", "provider", "source_type", "managed_source")):
+        raise WebSearchContractViolation("web_search.unsupported_source", "Search source must be a string")
+    intent = str(payload.get("intent") or "general_research").strip()
+    requested = str(payload.get("provider") or "auto").strip().lower()
+    source = str(payload.get("source_type") or "").strip()
+    managed = str(payload.get("managed_source") or "").strip()
+    if intent in ZHIHU_SOURCES:
+        valid = requested == "zhihu" and source == ZHIHU_SOURCES[intent] and managed in {"", intent}
+        provider = "zhihu"
+    else:
+        valid = (intent in ALLOWED_WEB_SEARCH_INTENTS and requested in {"auto", "deepseek_search"}
+                 and source in {"", "web_search"} and managed in {"", "web_search"})
+        provider = "deepseek_search"
+        source = provider
+    if not valid:
+        raise WebSearchContractViolation("web_search.unsupported_source", "Unsupported or conflicting search source")
+    return intent, requested, provider, source
 
 
 def validate_public_source_url(value: Any) -> str:

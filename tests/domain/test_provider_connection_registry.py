@@ -1335,11 +1335,10 @@ def test_runtime_settings_project_capability_provider_connections(
 
     projection = apply_provider_connection_runtime_settings(settings)
 
-    assert projection.applied_count == 3
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_zhihu_base_url == "https://developer.zhihu.example"
-    assert settings.web_search_zhihu_access_secret == "zhihu-secret"
-    assert settings.web_search_zhihu_hot_list_cache_ttl_seconds == 120
+    assert projection.applied_count == 2
+    assert settings.web_search_provider == "disabled"
+    assert not settings.web_search_zhihu_access_secret
+    assert not settings.web_search_tavily_api_key
     assert settings.image_source_provider == "auto"
     assert settings.image_source_unsplash_access_key == "unsplash-secret"
     assert projection.embedding_count == 0
@@ -1351,12 +1350,12 @@ def test_runtime_settings_project_capability_provider_connections(
 
     serialized = service.list_connections()
     serialized_connections = {item["connection_id"]: item for item in serialized["connections"]}
-    assert serialized_connections["search_tavily"]["enabled"] is False
+    assert serialized_connections["search_tavily"]["enabled"] is True
     assert serialized_connections["search_zhihu"]["enabled"] is True
     assert serialized_connections["search_tavily"]["runtime_effective"] is False
-    assert serialized_connections["search_tavily"]["runtime_effective_reason"] == "disabled"
-    assert serialized_connections["search_zhihu"]["runtime_effective"] is True
-    assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "primary"
+    assert serialized_connections["search_tavily"]["runtime_effective_reason"] == "unsupported"
+    assert serialized_connections["search_zhihu"]["runtime_effective"] is False
+    assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "price_missing"
     assert serialized_connections["image_unsplash"]["runtime_effective"] is True
     assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "selectable"
     assert serialized_connections["embedding_siliconflow"]["enabled"] is False
@@ -1538,146 +1537,21 @@ def test_runtime_settings_reject_undeclared_site_knowledge_model(
     dispose_engine(database_url)
 
 
-def test_provider_connection_runtime_selection_uses_fixed_slots_without_priority(
-    tmp_path: Path,
-) -> None:
+def test_runtime_search_slots_do_not_share_credentials_or_disable_each_other(tmp_path: Path) -> None:
+    from tests.api.web_search_support import seed_search
+
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
     service = ProviderConnectionAdminService(database_url, settings)
-
-    service.save_connection(
-        {
-            "connection_id": "search_tavily",
-            "provider_id": "tavily",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "Tavily",
-            "enabled": True,
-            "base_url": "https://api.tavily.com",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.managed"],
-            "credential": "tavily-key",
-        }
-    )
-    bocha_payload = {
-        "connection_id": "search_bocha",
-        "provider_id": "bocha",
-        "provider_type": "web_search_provider",
-        "kind": "web_search_provider",
-        "display_name": "Bocha",
-        "enabled": True,
-        "base_url": "https://api.bochaai.com/v1",
-        "capability_ids": ["web_search"],
-        "runtime_profile_ids": ["web-search.managed"],
-    }
-    service.save_connection(bocha_payload)
-
-    pending_connections = {
-        item["connection_id"]: item for item in service.list_connections()["connections"]
-    }
-    assert pending_connections["search_tavily"]["enabled"] is True
-    assert pending_connections["search_bocha"]["status"] == "missing_secret"
-
-    service.save_connection({**bocha_payload, "credential": "bocha-key"})
-
-    connections = {
-        item["connection_id"]: item for item in service.list_connections()["connections"]
-    }
-    assert connections["search_tavily"]["enabled"] is False
-    assert connections["search_bocha"]["enabled"] is True
-    assert "note" not in connections["search_bocha"]
-    assert "priority" not in connections["search_bocha"]
-
-    projection = apply_provider_connection_runtime_settings(settings)
-
-    assert projection.web_search_count == 1
-    assert settings.web_search_bocha_api_key == "bocha-key"
-
-    dispose_engine(database_url)
-
-
-def test_runtime_settings_project_doubao_search_custom_connection(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
-    service = ProviderConnectionAdminService(database_url, settings)
-
-    service.save_connection(
-        {
-            "connection_id": "search_doubao_search",
-            "provider_id": "doubao_search",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "Doubao Search",
-            "enabled": True,
-            "base_url": "https://open.feedcoopapi.com",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.managed"],
-            "config": {
-                "provider_mode": "auto",
-                "search_path": "/search_api/web_search",
-                "timeout_seconds": 12,
-                "cost_per_query": 0.02,
-            },
-            "credential": "doubao-search-key",
-        }
-    )
-
-    projection = apply_provider_connection_runtime_settings(settings)
-
-    assert projection.web_search_count == 1
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_doubao_base_url == "https://open.feedcoopapi.com"
-    assert settings.web_search_doubao_api_key == "doubao-search-key"
-    assert settings.web_search_doubao_search_path == "/search_api/web_search"
-    assert settings.web_search_doubao_timeout_seconds == 12
-    assert settings.web_search_doubao_cost_per_query == 0.02
-    assert "doubao-search-key" not in str(service.list_connections())
-
-    dispose_engine(database_url)
-
-
-def test_runtime_settings_project_anysearch_connection(tmp_path: Path) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
-    service = ProviderConnectionAdminService(database_url, settings)
-
-    service.save_connection(
-        {
-            "connection_id": "search_anysearch",
-            "provider_id": "anysearch",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "AnySearch",
-            "enabled": True,
-            "base_url": "https://api.anysearch.com",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.managed"],
-            "config": {
-                "provider_mode": "auto",
-                "timeout_seconds": 18,
-                "cost_per_query": 0.01,
-            },
-            "credential": "anysearch-key",
-        }
-    )
-
-    projection = apply_provider_connection_runtime_settings(settings)
-
-    assert projection.web_search_count == 1
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_anysearch_base_url == "https://api.anysearch.com"
-    assert settings.web_search_anysearch_api_key == "anysearch-key"
-    assert settings.web_search_anysearch_timeout_seconds == 18
-    assert settings.web_search_anysearch_cost_per_query == 0.01
-    assert "anysearch-key" not in str(service.list_connections())
-
+    seed_search(settings)
+    rows = {item["provider_id"]: item for item in service.list_connections()["connections"]}
+    assert set(rows) == {"deepseek_search", "zhihu"}
+    assert all(row["enabled"] and row["runtime_effective"] for row in rows.values())
+    assert all("priority" not in row for row in rows.values())
+    assert "synthetic-search-only" not in str(rows)
+    assert apply_provider_connection_runtime_settings(settings).web_search_count == 0
+    assert not settings.web_search_zhihu_access_secret
     dispose_engine(database_url)
 
 
@@ -1806,16 +1680,16 @@ def test_jina_reader_remains_independent_when_primary_search_changes(
     connections = {
         item["connection_id"]: item for item in service.list_connections()["connections"]
     }
-    assert connections["search_tavily"]["enabled"] is False
+    assert connections["search_tavily"]["runtime_effective"] is False
     assert connections["search_bocha"]["enabled"] is True
     assert connections["search_jina_reader"]["enabled"] is True
     assert connections["search_jina_reader"]["configured"] is True
 
     projection = apply_provider_connection_runtime_settings(settings)
 
-    assert projection.web_search_count == 2
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_bocha_api_key == "bocha-key"
+    assert projection.web_search_count == 1
+    assert settings.web_search_provider == "disabled"
+    assert not settings.web_search_bocha_api_key
     assert settings.web_search_jina_reader_enabled is True
 
     dispose_engine(database_url)

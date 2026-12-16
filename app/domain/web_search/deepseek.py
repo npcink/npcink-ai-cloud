@@ -2,9 +2,7 @@
 
 import httpx
 
-from app.domain.web_search.contracts import validate_public_source_url
-
-PRODUCT_QUERY_LIMIT = 128  # Cloud product policy, not the provider's query limit.
+from app.domain.web_search.contracts import PRODUCT_QUERY_LIMIT, validate_public_source_url
 
 
 def search_request(client: httpx.Client, query: str, count: int) -> httpx.Request:

@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, inspect, or_, select, text
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
@@ -62,7 +62,7 @@ from app.domain.catalog.pricing import (
     read_image_price_cny,
     read_text_price_cny,
 )
-from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, cny_amount
+from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, QUERY_COST_MODES, cny_amount
 from app.domain.model_capabilities.evidence import (
     image_dispatch_fingerprint,
     verified_route_instance_ids,
@@ -462,7 +462,7 @@ class ProviderBudgetService:
     def claim_native_query(
         self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
         endpoint: str, amount: float, provider_ids: tuple[str, ...],
-    ) -> Callable[[bool], AbstractContextManager[NativeTextBudgetSettlement]]:
+    ) -> Callable[[bool | None], AbstractContextManager[NativeTextBudgetSettlement]]:
         """One query per run, even if a replay selects a different source."""
         self.require_fresh_source_group(session=session, run=run, provider_ids=provider_ids)
         key = self._native_key(run, attempt)
@@ -471,11 +471,12 @@ class ProviderBudgetService:
         if receipt.replayed:
             raise ProviderExecutionError(PROVIDER_BUDGET_DISPATCH_REPLAYED, "Query already reserved")
 
-        def settle(success: bool) -> AbstractContextManager[NativeTextBudgetSettlement]:
+        def settle(billable: bool | None) -> AbstractContextManager[NativeTextBudgetSettlement]:
             return self._native_settlement(
                 session=session, run=run, attempt=attempt, dispatch_key=key, quote_tag=tag,
                 claim_ids=receipt.claim_ids, tokens=(0, 0), price_dispatch=lambda: CnyTextCostEstimate(
-                    amount if success else None, "operator_per_query" if success else "usage_missing",
+                    amount if billable else (0.0 if billable is False else None),
+                    "operator_per_query" if billable else ("query_not_billed" if billable is False else "query_unknown"),
                 ),
             )
 
@@ -818,7 +819,12 @@ class ProviderBudgetService:
                 object.__setattr__(settlement, "_consume", consume)
             try:
                 yield settlement
-                if dispatched and not consumed:
+                # A connection test has no persisted customer run or commercial ledger.
+                if dispatched and not consumed and not (
+                    estimate is not None and estimate.mode in QUERY_COST_MODES
+                    and run.profile_id == "admin.web_search_probe" and run.site_id == "admin_provider_connection_test"
+                    and run.execution_kind == "web_search" and inspect(run).transient
+                ):
                     raise ValueError("native CNY settlement completed without call metering")
             finally:
                 object.__setattr__(settlement, "_consume", None)
@@ -1073,6 +1079,7 @@ class ProviderBudgetService:
                 policy, unit = legacy_policy, _USD
             account_class = str(policy.get("account_class") or "paid").strip()
             for kind, start, end in periods:
+                limit: Decimal | float
                 if native is not None:
                     limit = cny_amount(native["daily_cny" if kind == "day" else "monthly_cny"])
                 else:
@@ -1084,7 +1091,7 @@ class ProviderBudgetService:
                         missing_ids.add(provider_id)
                     continue
                 scoped = by_provider.get(provider_id, [])
-                if unit == _CNY:
+                if isinstance(limit, Decimal):
                     scope = self._scope_key(
                         provider_id=provider_id,
                         account_class=account_class,
@@ -1117,7 +1124,10 @@ class ProviderBudgetService:
                         issue(provider_id, unit, "invalid_counter")
                         continue
                     try:
-                        reserved = cny_amount(counter.reserved_cost if counter is not None else 0)
+                        reserved_cny = cny_amount(counter.reserved_cost if counter is not None else 0)
+                        ratio = float(reserved_cny / limit)
+                        remaining = float(limit - reserved_cny)
+                        reserved = float(reserved_cny)
                     except (InvalidOperation, ValueError):
                         issue(provider_id, unit, "invalid_counter")
                         continue
@@ -1136,12 +1146,13 @@ class ProviderBudgetService:
                     reserved = (
                         self._positive_float(counter.reserved_cost) if counter is not None else 0.0
                     )
+                    ratio = reserved / limit
+                    remaining = limit - reserved
                 digits = CNY_AMOUNT_DECIMAL_PLACES if unit == _CNY else 6
-                ratio = float(reserved / limit)
                 totals = {
                     "limit_cost": round(float(limit), digits),
                     "reserved_cost": round(float(reserved), digits),
-                    "remaining_cost": round(float(max(0, limit - reserved)), digits),
+                    "remaining_cost": round(max(0.0, remaining), digits),
                 }
                 items.append(
                     {

@@ -45,6 +45,7 @@ from app.domain.commercial.credits import (
 from app.domain.commercial.currency import (
     ACCOUNTING_CURRENCY,
     PROVIDER_COST_CURRENCY,
+    QUERY_COST_MODES,
     SERVICE_SETTING_ACCOUNTING_FX,
     cny_amount,
     cost_snapshot,
@@ -821,10 +822,11 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 dedupe_key=f"provider_call:{provider_call.id}:{meter_key}",
                 payload_json=payload,
             )
-            # Stock search is charged once per sent query, independent of upstream cost evidence.
+            # Source search is charged once per sent query, independent of upstream cost evidence.
             unknown_native_call = (
                 meter_key == "provider_calls" and native_settlement is not None
-                and run.execution_kind != "image_source"
+                and native_estimate is not None
+                and native_estimate.mode not in QUERY_COST_MODES
                 and (native_amount is None if run.execution_kind == "image_generation"
                      else provider_call.tokens_in == provider_call.tokens_out == 0)
             )

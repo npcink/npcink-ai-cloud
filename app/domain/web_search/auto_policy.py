@@ -4,8 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any
 
-from app.domain.web_search.contracts import ALLOWED_WEB_SEARCH_INTENTS, WEB_SEARCH_CONTRACT
-from app.domain.web_search.service import WEB_SEARCH_PROVIDER_ORDER
+from app.domain.web_search.contracts import WEB_SEARCH_CONTRACT
 
 AUTO_SEARCH_TRIGGER_INTENTS = frozenset(
     {
@@ -33,7 +32,7 @@ class AutomaticWebSearchPlan:
     recency_days: int
     language: str
     region: str
-    enhance_with_reader: bool
+    source_fields: dict[str, Any]
     evidence_policy: dict[str, Any]
 
     @property
@@ -54,7 +53,7 @@ class AutomaticWebSearchPlan:
             "recency_days": self.recency_days,
             "language": self.language,
             "region": self.region,
-            "enhance_with_reader": self.enhance_with_reader,
+            **self.source_fields,
             "evidence_policy": self.evidence_policy,
             "write_posture": "suggestion_only",
         }
@@ -70,7 +69,6 @@ class AutomaticWebSearchPlan:
             "query_chars": len(self.query),
             "max_results": self.max_results,
             "recency_days": self.recency_days,
-            "enhance_with_reader": self.enhance_with_reader,
             "error_code": error_code,
             "message": message,
             "write_posture": "suggestion_only",
@@ -152,7 +150,11 @@ def build_automatic_web_search_plan(
         ),
         language=_normalize_token(policy.get("language") or input_payload.get("language")),
         region=_normalize_token(policy.get("region") or input_payload.get("region")),
-        enhance_with_reader=_bool(policy.get("enhance_with_reader")),
+        source_fields={
+            name: policy.get(name, input_payload.get(name))
+            for name in ("source_type", "managed_source", "source_url", "allowed_domains", "blocked_domains")
+            if name in policy or name in input_payload
+        },
         evidence_policy=_normalize_evidence_policy(policy.get("evidence_policy")),
     )
 
@@ -173,9 +175,6 @@ def build_automatic_web_search_success_report(
             "provider": str(result_json.get("provider") or plan.provider),
             "result_count": result_count,
             "evidence_gate": evidence_gate,
-            "reader_enhancement": result_json.get("reader_enhancement")
-            if isinstance(result_json.get("reader_enhancement"), dict)
-            else {},
             "usage_summary": _usage_summary(usage),
         }
     )
@@ -210,21 +209,19 @@ def _normalize_mode(value: Any) -> str:
 
 def _normalize_intent(value: Any) -> str:
     intent = str(value or "").strip().lower()
-    return intent if intent in ALLOWED_WEB_SEARCH_INTENTS else "general_research"
+    return intent or "general_research"
 
 
 def _normalize_provider(value: Any) -> str:
-    provider = str(value or "auto").strip().lower()
-    return provider if provider in {"auto", *WEB_SEARCH_PROVIDER_ORDER} else "auto"
+    return str(value or "auto").strip().lower()
 
 
 def _normalize_query(value: Any) -> str:
-    return " ".join(str(value or "").split())[:500].strip()
+    return value if isinstance(value, str) and value.strip() else ""
 
 
 def _fallback_query(*, ability_name: str, workflow_id: str) -> str:
-    query = " ".join(part for part in (workflow_id, ability_name) if part).strip()
-    return query[:500]
+    return " ".join(part for part in (workflow_id, ability_name) if part).strip()
 
 
 def _default_recency_days(intent: str) -> int:
@@ -287,6 +284,5 @@ def _usage_summary(usage: Any) -> dict[str, Any]:
         "instance_id": str(getattr(usage, "instance_id", "") or ""),
         "region": str(getattr(usage, "region", "") or ""),
         "latency_ms": max(0, int(getattr(usage, "latency_ms", 0) or 0)),
-        "cost": max(0.0, float(getattr(usage, "cost", 0.0) or 0.0)),
         "error_code": str(getattr(usage, "error_code", "") or ""),
     }
