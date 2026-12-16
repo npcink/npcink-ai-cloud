@@ -132,8 +132,8 @@ from app.domain.media_governance.contracts import (
 )
 from app.domain.media_governance.service import MediaGovernanceAuditService
 from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
-from app.domain.routing.models import RoutingCandidate, RoutingResolution
-from app.domain.routing.service import FROZEN_TEXT_ROUTES, RoutingService, frozen_text_routes_match
+from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
+from app.domain.routing.service import RoutingService, frozen_text_routes_match
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.artifact_coordination import (
     RuntimeArtifactCoordinationConfig,

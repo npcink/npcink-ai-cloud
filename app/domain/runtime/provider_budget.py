@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,6 +20,7 @@ from app.adapters.providers.compatibility import (
     estimate_provider_input_tokens,
     estimate_token_cost,
 )
+from app.adapters.providers.openai import TEXT_ENDPOINTS
 from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
 from app.core.db import build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
@@ -37,6 +39,7 @@ from app.domain.catalog.pricing import (
 )
 from app.domain.commercial.currency import CNY_AMOUNT_DECIMAL_PLACES, cny_amount
 from app.domain.provider_connections.model_identity import connection_runtime_provider_id
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget_policy import (
     CONNECTION_SPEND_BUDGET,
     has_cny_budget_marker,
@@ -179,7 +182,9 @@ class ProviderBudgetService:
         ):
             raise self._native_budget_error("CNY reservation requires a matching text request")
         output_tokens = self._output_bound(request, native=True)
-        dispatch_key, quote, quote_tag = self._native_identity(run, attempt)
+        dispatch_key, quote, quote_tag, endpoint = self._native_identity(run, attempt)
+        if request.endpoint_variant != endpoint:
+            raise self._native_budget_error("CNY request does not match the frozen text protocol")
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         config = row.config_json if row is not None and row.enabled else None
         if not isinstance(config, dict) or invalid_native_budget_container(config):
@@ -403,7 +408,7 @@ class ProviderBudgetService:
         dispatched: bool = True,
     ) -> Iterator[NativeTextBudgetSettlement]:
         """Hold the attempt and its original periods through local result metering."""
-        dispatch_key, quote, quote_tag = self._native_identity(run, attempt)
+        dispatch_key, quote, quote_tag, _ = self._native_identity(run, attempt)
         expected = tuple(self._claim_id(dispatch_key, period, quote_tag)
                          for period in ("day", "month"))
         if len(claim_ids) != 2 or set(claim_ids) != set(expected):
@@ -1077,7 +1082,7 @@ class ProviderBudgetService:
 
     def _native_identity(
         self, run: RunRecord, attempt: NativeTextBudgetAttempt,
-    ) -> tuple[str, dict[str, object], str]:
+    ) -> tuple[str, dict[str, object], str, str]:
         route = (attempt.provider_id, attempt.model_id, attempt.instance_id)
         if run.execution_kind != "text" or not all(route) or attempt.retry_count < 0:
             raise self._native_budget_error("CNY attempt requires a complete route and retry")
@@ -1085,11 +1090,22 @@ class ProviderBudgetService:
         saved = policy.get("routing_candidates")
         snapshots = [
             item for item in (saved if isinstance(saved, list) else [])
-            if isinstance(item, dict) and (
-                item.get("provider_id"), item.get("model_id"), item.get("instance_id"),
-            ) == route
+            if isinstance(item, dict) and item.get("instance_id") == attempt.instance_id
         ]
-        quote = read_text_price_cny(snapshots[0]) if len(snapshots) == 1 else None
+        if len(snapshots) != 1 or (
+            snapshots[0].get("provider_id"), snapshots[0].get("model_id"),
+        ) != route[:2]:
+            raise self._native_budget_error("CNY attempt requires a matching frozen text candidate")
+        snapshot = snapshots[0]
+        endpoint = snapshot.get("endpoint_variant")
+        frozen = policy.get(FROZEN_TEXT_ROUTES)
+        proof = frozen.get(attempt.instance_id) if isinstance(frozen, dict) else None
+        if (
+            not isinstance(endpoint, str) or endpoint not in TEXT_ENDPOINTS
+            or not isinstance(proof, str) or re.fullmatch(r"[0-9a-f]{64}", proof) is None
+        ):
+            raise self._native_budget_error("CNY attempt requires a frozen text protocol and route")
+        quote = read_text_price_cny(snapshot)
         try:
             if quote is None:
                 raise ValueError("missing snapshot")
@@ -1104,11 +1120,12 @@ class ProviderBudgetService:
         quote_tag = self._stable_id(json.dumps(
             {
                 "rates": rates, "source": quote["source"], "revision": quote["revision"],
-                "unit": quote["unit"],
+                "unit": quote["unit"], "endpoint": endpoint, "route": proof,
             },
             ensure_ascii=False, sort_keys=True, separators=(",", ":"),
         ))
-        return f"cny:{self._stable_id(identity)}", quote, quote_tag
+        # Keep the attempt key fixed: changed route evidence is a conflict, not a second permit.
+        return f"cny:{self._stable_id(identity)}", quote, quote_tag, endpoint
 
     def _claim_id(self, dispatch_key: str, period: str, quote_tag: str = "") -> str:
         tag = f":{quote_tag}" if quote_tag else ""

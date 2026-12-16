@@ -15,6 +15,7 @@ from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, RunRecord, ServiceSetting
 from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.commercial.currency import cny_amount
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     NativeTextBudgetClaimReceipt,
@@ -36,16 +37,23 @@ def native_budget_url(tmp_path: Path) -> Iterator[str]:
 
 def native_request(
     run_id: str, *, quote: dict[str, object] | None = QUOTE,
+    endpoint: str = "chat_completions",
 ) -> tuple[RunRecord, ProviderExecutionRequest]:
     run, request = _budget_run(run_id)
     run.execution_kind = "text"
     candidate: dict[str, object] = {
         "provider_id": "openai", "model_id": request.model_id, "instance_id": request.instance_id,
+        "endpoint_variant": endpoint,
     }
     if quote is not None:
         candidate[TEXT_PRICE_CNY] = quote
-    run.policy_json = {"routing_candidates": [candidate]}
-    return run, replace(request, execution_kind="text", policy={"max_output_tokens": 1})
+    run.policy_json = {
+        "routing_candidates": [candidate],
+        FROZEN_TEXT_ROUTES: {request.instance_id: "a" * 64},
+    }
+    return run, replace(
+        request, execution_kind="text", endpoint_variant=endpoint, policy={"max_output_tokens": 1},
+    )
 
 
 def seed_native_budget(session: Session, **policy: float) -> None:
@@ -92,10 +100,11 @@ def test_native_reservation_uses_chinese_input_max_cache_rate_and_all_output_bou
 ) -> None:
     run, request = native_request("bounds", quote={
         **QUOTE, "price_input": 2, "price_cache_read": 3, "price_cache_write": 4,
-    })
+    }, endpoint="responses")
     request = replace(
-        request, endpoint_variant="responses",
-        input_payload={"input": "汉" * 50, "max_tokens": 20, "params": {"max_output_tokens": 100}},
+        request, input_payload={
+            "input": "汉" * 50, "max_tokens": 20, "params": {"max_output_tokens": 100},
+        },
         policy={"max_output_tokens": 5, "max_completion_tokens": 90, TEXT_PRICE_CNY: {}},
     )
     with get_session(native_budget_url) as session:
@@ -152,6 +161,7 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         assert not set(retry.claim_ids) & set(first.claim_ids)
         copy = dict(run.policy_json["routing_candidates"][0], instance_id="other-slot")
         run.policy_json["routing_candidates"].append(copy)
+        run.policy_json[FROZEN_TEXT_ROUTES]["other-slot"] = "b" * 64
         switch = reserve(session, run, replace(request, instance_id="other-slot"))
         assert not set(switch.claim_ids) & set(first.claim_ids + retry.claim_ids)
         counters = session.scalars(select(ProviderBudgetCounter))
@@ -180,8 +190,8 @@ def test_native_grid_can_carry_a_tick_after_a_large_balance() -> None:
 def test_native_reservation_rejects_unbounded_wire_options(
     native_budget_url: str, endpoint: str, payload: dict[str, object], wire_key: str, value: int,
 ) -> None:
-    run, request = native_request("unsafe-wire")
-    request = replace(request, endpoint_variant=endpoint, input_payload=payload)
+    run, request = native_request("unsafe-wire", endpoint=endpoint)
+    request = replace(request, input_payload=payload)
     adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture")
     _, body = adapter._build_http_request(request)  # construct only, never send
     assert body[wire_key] == value
@@ -197,9 +207,9 @@ def test_native_reservation_rejects_unbounded_wire_options(
 def test_native_reservation_accepts_single_completion_and_normal_wp_options(
     native_budget_url: str,
 ) -> None:
-    run, request = native_request("bounded-wire")
+    run, request = native_request("bounded-wire", endpoint="responses")
     request = replace(
-        request, endpoint_variant="responses",
+        request,
         input_payload={"input": "字", "params": {"max_output_tokens": 10, "temperature": 0},
                        "n": 1, "extra": {}},
     )
@@ -209,3 +219,36 @@ def test_native_reservation_accepts_single_completion_and_normal_wp_options(
     with get_session(native_budget_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
         assert reserve(session, run, request).estimated_cost_cny == 0.000082
+
+
+@pytest.mark.parametrize(("endpoint", "proof", "request_endpoint"), [
+    (None, "valid", "responses"), ("responses", "valid", ""),
+    ("chat", "valid", "chat"), ("image_generations", "valid", "image_generations"),
+    ("embeddings", "valid", "embeddings"), ("responses", "valid", "chat_completions"),
+    ("responses", "missing", "responses"), ("responses", "list", "responses"),
+    ("responses", "wrong-instance", "responses"), ("responses", "invalid", "responses"),
+    ("responses", "short", "responses"),
+])
+def test_native_reservation_rejects_unproven_protocol_before_creating_a_pair(
+    native_budget_url: str, endpoint: str | None, proof: str, request_endpoint: str,
+) -> None:
+    run, request = native_request("unproven-route", endpoint="responses")
+    candidate = run.policy_json["routing_candidates"][0]
+    if endpoint is None:
+        candidate.pop("endpoint_variant")
+    else:
+        candidate["endpoint_variant"] = endpoint
+    if proof == "missing":
+        run.policy_json.pop(FROZEN_TEXT_ROUTES)
+    elif proof != "valid":
+        run.policy_json[FROZEN_TEXT_ROUTES] = {
+            "list": ["a" * 64], "wrong-instance": {"wrong": "a" * 64},
+            "invalid": {request.instance_id: "g" * 64}, "short": {request.instance_id: "a"},
+        }[proof]
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        with pytest.raises(ProviderExecutionError, match="CNY"):
+            reserve(session, run, replace(request, endpoint_variant=request_endpoint))
+        session.commit()
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+        assert not list(session.scalars(select(ProviderBudgetClaim)))

@@ -19,7 +19,8 @@ from app.core.models import (
     ServiceSetting,
 )
 from app.core.secrets import encrypt_provider_connection_secret
-from app.domain.routing.service import FROZEN_TEXT_ROUTES, RoutingService
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
+from app.domain.routing.service import RoutingService
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.workers.runtime_queue import _build_runtime_service
 from tests.api.test_wordpress_ai_connector_runtime import (

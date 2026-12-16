@@ -30,6 +30,7 @@ from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, estimate_cny_
 from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX
 from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.commercial.service import CommercialService
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     NativeTextBudgetAttempt,
@@ -452,6 +453,10 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
         assert reserved < 0.0001
         session.commit()
         clock[0] += timedelta(minutes=2)
+        # Original receipts settle without a current policy or route lookup.
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        session.delete(setting)
+        session.commit()
         command = replace(command, error_code=error)
         call = finish_bound(session, commercial, budget, command, ids)
         # Same pair, different evidence and reversed IDs: keep the first result.
@@ -594,6 +599,7 @@ def _budget_evidence(session: Session) -> tuple[list[object], list[object]]:
     "missing-counter", "missing-claim", "duplicate", "one-id", "spliced", "usd-pair",
     "counter-unit", "claim-unit", "split-status", "wrong-period", "wrong-account", "wrong-run",
     "wrong-provider", "wrong-model", "wrong-instance", "wrong-retry", "changed-quote",
+    "changed-endpoint", "changed-route",
 ])
 def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
     database_url: str, monkeypatch: pytest.MonkeyPatch, corruption: str,
@@ -640,6 +646,13 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
         elif corruption == "changed-quote":
             drift, _ = native_request(RUN_ID, quote={**QUOTE, "revision": "different"})
             run.policy_json = drift.policy_json
+        elif corruption == "changed-endpoint":
+            drift, _ = native_request(RUN_ID, endpoint="responses")
+            run.policy_json = drift.policy_json
+        elif corruption == "changed-route":
+            run.policy_json = {
+                **run.policy_json, FROZEN_TEXT_ROUTES: {command.instance_id: "b" * 64},
+            }
         else:
             if corruption == "wrong-retry":
                 command = replace(command, retry_count=1)
@@ -647,8 +660,10 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
                 field = f"{corruption.removeprefix('wrong-')}_id"
                 command = replace(command, **{field: "other"})
                 candidate = {**run.policy_json["routing_candidates"][0], field: "other"}
-                revised = [*run.policy_json["routing_candidates"], candidate]
-                run.policy_json = {"routing_candidates": revised}
+                run.policy_json = {
+                    **run.policy_json, "routing_candidates": [candidate],
+                    FROZEN_TEXT_ROUTES: {command.instance_id: "a" * 64},
+                }
         session.commit()
         before = _budget_evidence(session)
         # Persist an independent outer runtime failure receipt even after the caught error.
@@ -663,6 +678,69 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
         assert not list(session.scalars(select(CreditLedgerEntry).where(
             CreditLedgerEntry.provider_call_id.is_not(None),
         )))
+
+
+@pytest.mark.parametrize("change", ["endpoint", "proof"])
+@pytest.mark.parametrize("action", ["reserve", "release", "release-replay", "result-replay"])
+def test_cny_route_evidence_cannot_reuse_or_release_an_existing_pair(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, change: str, action: str,
+) -> None:
+    _deny_fx(monkeypatch)
+    clock = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
+    budget = ProviderBudgetService(now_factory=lambda: clock[0])
+    commercial = CommercialService(database_url)
+    with get_session(database_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        command, ids, reserved = reserve_bound(session, budget)
+        run = session.get_one(RunRecord, RUN_ID)
+        attempt = NativeTextBudgetAttempt(
+            command.provider_id, command.model_id, command.instance_id, command.retry_count,
+        )
+
+        def release() -> None:
+            budget.release_native_text_before_dispatch(
+                session=session, run=run, attempt=attempt, claim_ids=ids[::-1],
+            )
+
+        call = None
+        if action == "result-replay":
+            call = finish_bound(session, commercial, budget, command, ids)
+        if action == "release-replay":
+            release()
+        session.commit()
+        before = _budget_evidence(session)
+        clock[0] += timedelta(minutes=2)
+        original, request = native_request(RUN_ID)
+        route = {**original.policy_json["routing_candidates"][0], "display_name": "renamed"}
+        run.policy_json = {**original.policy_json, "routing_candidates": [route]}
+        request = replace(request, site_id=run.site_id)
+        receipt = reserve(session, run, request, budget)
+        assert receipt.replayed and receipt.claim_ids == ids
+        assert receipt.estimated_cost_cny == reserved
+        if change == "endpoint":
+            route["endpoint_variant"] = "responses"
+            request = replace(request, endpoint_variant="responses")
+            run.policy_json = {**original.policy_json, "routing_candidates": [route]}
+        else:
+            run.policy_json = {
+                **run.policy_json, FROZEN_TEXT_ROUTES: {command.instance_id: "b" * 64},
+            }
+        session.commit()
+        with pytest.raises(ProviderExecutionError, match="CNY"):
+            if action == "reserve":
+                reserve(session, run, request, budget)
+            elif action.startswith("release"):
+                release()
+            else:
+                finish_bound(session, commercial, budget, command, ids[::-1])
+        session.commit()
+        assert _budget_evidence(session) == before
+        if call is not None:
+            assert_single_native_write(session, call)
+        else:
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert not list(session.scalars(select(UsageMeterEvent)))
+            assert not list(session.scalars(select(CreditLedgerEntry)))
 
 
 @pytest.mark.parametrize("settlement_failure", ["caller-rollback", "meter-after-insert"])

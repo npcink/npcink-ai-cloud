@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+FROZEN_TEXT_ROUTES = "frozen_text_routes"
+
 
 @dataclass(slots=True)
 class RoutingCandidate:

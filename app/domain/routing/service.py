@@ -30,13 +30,11 @@ from app.domain.routing.errors import (
     RoutingNoCandidatesError,
     RoutingProfileNotFoundError,
 )
-from app.domain.routing.models import RoutingCandidate, RoutingResolution
+from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
     profile_uses_text_pricing,
 )
-
-FROZEN_TEXT_ROUTES = "frozen_text_routes"
 
 
 def frozen_text_routes_match(

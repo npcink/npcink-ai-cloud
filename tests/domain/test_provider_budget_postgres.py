@@ -26,6 +26,7 @@ from app.adapters.providers.base import (
 )
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
 from app.core.models import ProviderBudgetClaim
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
 from tests.domain.test_provider_budget import _budget_run, _counter_state, _save_budget_limits
@@ -247,8 +248,9 @@ def test_concurrent_dispatch_uses_each_budget_permit_at_most_once(
         ] * 2)
 
 
+@pytest.mark.parametrize("changed", [None, "endpoint", "proof"])
 def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
-    disposable_pg: str,
+    disposable_pg: str, changed: str | None,
 ) -> None:
     from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
 
@@ -257,23 +259,40 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
     start = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
     barrier = Barrier(3)
 
-    def attempt(index: int) -> tuple[str, ...]:
-        run, request = native_request("pg-cny-month-replay")
+    def attempt(index: int) -> tuple[str, tuple[str, ...]]:
+        endpoint = "responses" if changed == "endpoint" and index else "chat_completions"
+        run, request = native_request("pg-cny-month-replay", endpoint=endpoint)
+        if changed == "proof" and index:
+            run.policy_json[FROZEN_TEXT_ROUTES][request.instance_id] = "b" * 64
         service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=2 * index))
         with get_session(disposable_pg) as session:
             session.execute(text("SET LOCAL lock_timeout = '8s'"))
             barrier.wait(timeout=10)
-            ids = reserve(session, run, request, service).claim_ids
+            try:
+                receipt = reserve(session, run, request, service)
+            except ProviderExecutionError as exc:
+                assert "two frozen claims" in str(exc)
+                session.commit()
+                return "conflict", ()
             session.commit()
-            return ids
+            return ("replayed" if receipt.replayed else "new"), receipt.claim_ids
 
     with ThreadPoolExecutor(max_workers=3) as threads:
         results = list(threads.map(attempt, range(3)))
-    assert len(set(results)) == 1
+    dispositions = [disposition for disposition, _ in results]
+    assert dispositions.count("new") == 1
+    winner = dispositions.index("new")
+    ids = results[winner][1]
+    assert len(ids) == 2
+    for index, item in enumerate(results):
+        if index == winner:
+            continue
+        matching = changed is None or bool(index) == bool(winner)
+        assert item == (("replayed", ids) if matching else ("conflict", ()))
     with get_session(disposable_pg) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert {(row.claim_id, row.unit) for row in claims} == {
-            (claim_id, "CNY") for claim_id in results[0]
+            (claim_id, "CNY") for claim_id in ids
         }
         assert len(_counter_state(session)) == 2
 
