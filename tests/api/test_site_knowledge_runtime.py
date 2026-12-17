@@ -51,6 +51,7 @@ from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.rerankers import (
     MAX_RERANK_DOCUMENT_CHARS,
     JinaSiteKnowledgeReranker,
+    SiliconFlowSiteKnowledgeReranker,
     SiteKnowledgeRerankError,
 )
 from app.domain.site_knowledge.service import (
@@ -1903,9 +1904,13 @@ def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_
         ("ok", 2, 4, [2, 1, 6, 5, 4], [2, 4], "applied", ""),
         ("timeout", 2, 4, [1, 2, 3, 4, 5], [2, 4], "failed", "timeout"),
         ("bad", 0, 2, [1, 2], [2], "failed", "invalid_response"),
+        ("503", 2, 4, [1, 2, 3, 4, 5], [2], "failed", "provider_error"),
     ],
 )
+@pytest.mark.parametrize("provider", ["jina", "siliconflow"])
 def test_signed_native_article_projection(
+    request,
+    provider,
     tmp_path,
     monkeypatch,
     mode,
@@ -1946,6 +1951,8 @@ def test_signed_native_article_projection(
     def post(url, **kwargs):
         count = len(kwargs["json"]["documents"])
         observed.append(count)
+        if mode == "503":
+            return httpx.Response(503, request=httpx.Request("POST", url))
         if mode == "timeout" and len(observed) == 2:
             raise httpx.ReadTimeout("private error")
         return httpx.Response(
@@ -1962,7 +1969,27 @@ def test_signed_native_article_projection(
         "app.domain.site_knowledge.service.build_vector_backend",
         lambda _: SimpleNamespace(search=search),
     )
-    monkeypatch.setattr("app.domain.site_knowledge.rerankers.httpx.post", post)
+    if mode != "disabled" and provider == "siliconflow":
+
+        def transport(req):
+            assert req.method == "POST" and req.url.path == "/v1/rerank"
+            return post(str(req.url), json=json.loads(req.content))
+
+        mock = httpx.Client(
+            base_url="https://mock.invalid", transport=httpx.MockTransport(transport)
+        )
+        request.addfinalizer(mock.close)
+
+        def inject(settings):
+            # Only the synthetic service sees this identity; no registered settings path.
+            settings.site_knowledge_rerank_provider = provider
+            return SiliconFlowSiteKnowledgeReranker(mock)
+
+        monkeypatch.setattr(
+            "app.domain.site_knowledge.service.build_site_knowledge_reranker", inject
+        )
+    else:
+        monkeypatch.setattr("app.domain.site_knowledge.rerankers.httpx.post", post)
     _, _, _, client = _build_client(
         tmp_path,
         settings_overrides={
@@ -1977,7 +2004,7 @@ def test_signed_native_article_projection(
     if reason:
         rank["reason"] = reason
     if status == "applied":
-        rank["provider"] = "jina"
+        rank["provider"] = provider
     if status == "failed":
         rank["fallback"] = "vector_order"
     assert data["result"] == {
