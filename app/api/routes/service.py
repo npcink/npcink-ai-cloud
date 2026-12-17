@@ -5816,17 +5816,23 @@ async def update_admin_provider_connection(
 
 
 @router.put("/admin/provider-connections/{connection_id}/text-price")
-async def write_admin_provider_text_price(request: Request, connection_id: str, payload: ProviderTextPricePayload) -> Any:
+async def write_admin_provider_text_price(
+    request: Request, connection_id: str, payload: ProviderTextPricePayload
+) -> Any:
     return await _write_admin_provider_price(request, connection_id, payload)
 
 
 @router.put("/admin/provider-connections/{connection_id}/image-price")
-async def write_admin_provider_image_price(request: Request, connection_id: str, payload: ProviderImagePricePayload) -> Any:
+async def write_admin_provider_image_price(
+    request: Request, connection_id: str, payload: ProviderImagePricePayload
+) -> Any:
     return await _write_admin_provider_price(request, connection_id, payload)
 
 
 async def _write_admin_provider_price(
-    request: Request, connection_id: str, payload: ProviderTextPricePayload | ProviderImagePricePayload,
+    request: Request,
+    connection_id: str,
+    payload: ProviderTextPricePayload | ProviderImagePricePayload,
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -5838,24 +5844,44 @@ async def _write_admin_provider_price(
     prices = {"unit", "price_per_image"} if image else {"unit", *TEXT_PRICE_FIELDS}
     try:
         result = await run_in_threadpool(
-            service.write_model_price_cny, connection_id=connection_id, capability="image_generation" if image else "text",
-            price=payload.model_dump(include=prices, exclude_none=True), **payload.model_dump(exclude=prices),
+            service.write_model_price_cny,
+            connection_id=connection_id,
+            capability="image_generation" if image else "text",
+            price=payload.model_dump(include=prices, exclude_none=True),
+            **payload.model_dump(exclude=prices),
         )
     except (CatalogPublishConflict, ValueError) as error:
         conflict = isinstance(error, CatalogPublishConflict)
         status = 409 if conflict else 422
-        code = error.error_code if isinstance(error, CatalogPublishConflict) else f"catalog.{kind}_price_invalid"
+        code = (
+            error.error_code
+            if isinstance(error, CatalogPublishConflict)
+            else f"catalog.{kind}_price_invalid"
+        )
         _record_provider_connection_audit(
-            request, event_kind=f"provider_connection.{kind}_price", outcome="error", scope_id=connection_id,
-            error_code=code, message=str(error),
+            request,
+            event_kind=f"provider_connection.{kind}_price",
+            outcome="error",
+            scope_id=connection_id,
+            error_code=code,
+            message=str(error),
         )
         return JSONResponse(status_code=status, content=build_envelope(
             status="error", error_code=code, message=str(error), revision="m6",
         ))
     _record_provider_connection_audit(
-        request, event_kind=f"provider_connection.{kind}_price", outcome="succeeded", scope_id=connection_id, result=result,
+        request,
+        event_kind=f"provider_connection.{kind}_price",
+        outcome="succeeded",
+        scope_id=connection_id,
+        result=result,
     )
-    return build_envelope(status="ok", message=f"CNY {kind} price saved", data=result, revision=result["revision"])
+    return build_envelope(
+        status="ok",
+        message=f"CNY {kind} price saved",
+        data=result,
+        revision=result["revision"],
+    )
 
 
 @router.post("/admin/provider-connections/preview-catalog")
