@@ -567,9 +567,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 "runs": 0,
                 "provider_calls": 0,
                 "tokens_total": 0.0,
-                "provider_cost": 0.0,
                 "shadow_revenue": 0.0,
-                "margin_delta": 0.0,
                 "tariff_class": tariff["tariff_class"],
                 "tariff_source": tariff["tariff_source"],
                 "base_run_price": tariff["base_run_price"],
@@ -593,12 +591,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 getattr(matched_run, "ability_family", ""),
             )
             item["provider_calls"] = self._coerce_int(item.get("provider_calls")) + 1
-            item["provider_cost"] = round(
-                self._coerce_float(item.get("provider_cost"))
-                + self._coerce_float(provider_call.cost),
-                6,
-            )
-
         for event in token_events:
             matched_run = run_lookup.get(str(getattr(event, "run_id", "") or ""))
             item = ensure_item(
@@ -617,22 +609,18 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         for item in items_by_key.values():
             runs_total = self._coerce_int(item.get("runs"))
             tokens_total = self._coerce_float(item.get("tokens_total"))
-            provider_cost = self._coerce_float(item.get("provider_cost"))
             shadow_revenue = round(
                 runs_total * self._coerce_float(item.get("base_run_price"))
                 + (tokens_total / 1000.0) * self._coerce_float(item.get("per_1k_tokens_price")),
                 6,
             )
-            margin_delta = round(shadow_revenue - provider_cost, 6)
             serialized_item = {
                 "ability_key": item["ability_key"],
                 "ability_family": item["ability_family"],
                 "runs": runs_total,
                 "provider_calls": self._coerce_int(item.get("provider_calls")),
                 "tokens_total": round(tokens_total, 6),
-                "provider_cost": round(provider_cost, 6),
                 "shadow_revenue": shadow_revenue,
-                "margin_delta": margin_delta,
                 "tariff_class": item["tariff_class"],
                 "tariff_source": item["tariff_source"],
             }
@@ -650,9 +638,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                     "runs": 0,
                     "provider_calls": 0,
                     "tokens_total": 0.0,
-                    "provider_cost": 0.0,
                     "shadow_revenue": 0.0,
-                    "margin_delta": 0.0,
                     "tariff_class": family_tariff["tariff_class"],
                     "tariff_source": family_tariff["tariff_source"],
                 }
@@ -665,22 +651,13 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 self._coerce_float(family_item.get("tokens_total")) + tokens_total,
                 6,
             )
-            family_item["provider_cost"] = round(
-                self._coerce_float(family_item.get("provider_cost")) + provider_cost,
-                6,
-            )
             family_item["shadow_revenue"] = round(
                 self._coerce_float(family_item.get("shadow_revenue")) + shadow_revenue,
-                6,
-            )
-            family_item["margin_delta"] = round(
-                self._coerce_float(family_item.get("margin_delta")) + margin_delta,
                 6,
             )
 
         ability_items.sort(
             key=lambda item: (
-                self._coerce_float(item.get("provider_cost")),
                 self._coerce_int(item.get("runs")),
                 self._coerce_float(item.get("tokens_total")),
             ),
@@ -689,7 +666,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         family_items = sorted(
             family_map.values(),
             key=lambda item: (
-                self._coerce_float(item.get("provider_cost")),
                 self._coerce_int(item.get("runs")),
                 self._coerce_float(item.get("tokens_total")),
             ),
@@ -698,7 +674,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         attention_items = [
             item for item in ability_items if str(item.get("tariff_source") or "") != "ability"
         ][:resolved_limit]
-        # The old display order and simulated USD margins do not select a yuan family.
+        # Cost cues use the full CNY sample, not the activity ranking.
         cny_by_family = [
             (family, cny_cost_from_calls(samples))
             for family, samples in sorted(cny_samples_by_family.items())
@@ -730,19 +706,11 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                     sum(self._coerce_float(item.get("tokens_total")) for item in ability_items),
                     6,
                 ),
-                "provider_cost": round(
-                    sum(self._coerce_float(item.get("provider_cost")) for item in ability_items),
-                    6,
-                ),
                 "provider_cost_cny": cny_cost_from_calls(
                     chain.from_iterable(cny_samples_by_family.values()),
                 ),
                 "shadow_revenue": round(
                     sum(self._coerce_float(item.get("shadow_revenue")) for item in ability_items),
-                    6,
-                ),
-                "margin_delta": round(
-                    sum(self._coerce_float(item.get("margin_delta")) for item in ability_items),
                     6,
                 ),
             },

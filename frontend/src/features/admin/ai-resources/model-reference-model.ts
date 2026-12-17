@@ -29,14 +29,6 @@ export type ModelReferenceEntry = {
   };
   context_window?: number | null;
   output_limit?: number | null;
-  price: {
-    input?: number | null;
-    output?: number | null;
-    cache_read?: number | null;
-    cache_write?: number | null;
-    unit: string;
-    billing_truth: boolean;
-  };
   source_updated_at: string;
   synced_at: string;
   is_deprecated: boolean;
@@ -110,22 +102,6 @@ export function formatReferenceContextTitle(reference: ModelReferenceEntry): str
   const contextWindow = typeof reference.context_window === 'number' ? reference.context_window : null;
   const outputLimit = typeof reference.output_limit === 'number' ? reference.output_limit : null;
   return `${formatRawTokenCount(contextWindow)} / ${formatRawTokenCount(outputLimit)} tokens`;
-}
-
-export function formatReferencePrice(
-  reference: ModelReferenceEntry,
-  cacheLabel: string,
-  missingLabel: string
-): string {
-  if (!hasReferencePrice(reference)) return missingLabel;
-  const input = typeof reference.price.input === 'number' ? `$${reference.price.input}` : '-';
-  const output = typeof reference.price.output === 'number' ? `$${reference.price.output}` : '-';
-  const cacheRead = typeof reference.price.cache_read === 'number' ? `$${reference.price.cache_read}` : '';
-  const cacheWrite = typeof reference.price.cache_write === 'number' ? `$${reference.price.cache_write}` : '';
-  const cache = cacheRead || cacheWrite
-    ? ` · ${cacheLabel} ${cacheRead || '-'} / ${cacheWrite || '-'}`
-    : '';
-  return `${input} / ${output}${cache}`;
 }
 
 export function modelReferenceCapabilityTags(reference: ModelReferenceEntry): string[] {
@@ -360,13 +336,6 @@ function formatCompactTokenCount(value: number | null): string {
 function formatRawTokenCount(value: number | null): string {
   if (typeof value !== 'number') return '-';
   return new Intl.NumberFormat('en-US').format(value);
-}
-
-export function hasReferencePrice(reference: ModelReferenceEntry): boolean {
-  return typeof reference.price.input === 'number'
-    || typeof reference.price.output === 'number'
-    || typeof reference.price.cache_read === 'number'
-    || typeof reference.price.cache_write === 'number';
 }
 
 function catalogDisplayFeature(modelId: string, catalogFeature: string): string {

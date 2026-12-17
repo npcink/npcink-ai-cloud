@@ -3,7 +3,6 @@ import { modelIdentityKeys, upstreamModelId } from '@/features/admin/ai-resource
 import {
   buildModelVisibilityRows,
   formatReferenceContext,
-  formatReferencePrice,
   modelReferenceSourceNeedsSync,
   modelReferenceFreshness,
   normalizeProviderCatalogPreview,
@@ -24,13 +23,6 @@ const reference: ModelReferenceEntry = {
   capability_flags: { reasoning: true, tool_call: true },
   context_window: 400_000,
   output_limit: 128_000,
-  price: {
-    input: 1.25,
-    output: 10,
-    cache_read: 0.125,
-    unit: 'usd_per_million_tokens',
-    billing_truth: false,
-  },
   source_updated_at: '2026-08-15T00:00:00Z',
   synced_at: '2026-08-15T00:01:00Z',
   is_deprecated: false,
@@ -190,7 +182,7 @@ describe('AI resources model reference projection', () => {
     expect(modelReferenceFreshness(current, { ...source, source_id: 'another-source' }, now)).toBe('unconfirmed');
   });
 
-  it('preserves accepted sync, context, price, and missing-intelligence semantics', () => {
+  it('preserves accepted sync, context, and missing-intelligence semantics', () => {
     expect(modelReferenceSourceNeedsSync(null, Date.parse('2026-08-15T01:00:00Z'))).toBe(true);
     expect(modelReferenceSourceNeedsSync({
       source_id: 'models.dev',
@@ -202,7 +194,6 @@ describe('AI resources model reference projection', () => {
       last_error_message: '',
     }, Date.parse('2026-08-15T01:00:00Z'))).toBe(false);
     expect(formatReferenceContext(reference, 'Missing')).not.toBe('Missing');
-    expect(formatReferencePrice(reference, 'cache', 'Missing')).toBe('$1.25 / $10 · cache $0.125 / -');
     expect(buildModelVisibilityRows({
       references: [reference],
       catalogPreview: null,

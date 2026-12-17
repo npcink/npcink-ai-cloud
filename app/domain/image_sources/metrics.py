@@ -5,8 +5,13 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import case, func, select
 
+from app.adapters.repositories.provider_cost_query import (
+    provider_cost_cny_aggregates,
+    with_provider_cost_cny,
+)
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, RunRecord
+from app.domain.commercial.provider_cost import ProviderCostCny, provider_cost_cny
 from app.domain.image_sources.contracts import IMAGE_SOURCE_ABILITIES
 
 
@@ -15,7 +20,7 @@ class ProviderMetricsRow(NamedTuple):
     call_count: object
     error_count: object
     latency_total_ms: object
-    cost_total: object
+    provider_cost_cny: ProviderCostCny
     last_seen_at: datetime | None
 
 
@@ -66,7 +71,6 @@ class ImageSourceMetricsService:
                         )
                     ),
                     func.sum(ProviderCallRecord.latency_ms),
-                    func.sum(ProviderCallRecord.cost),
                     func.max(ProviderCallRecord.created_at),
                 )
                 .join(RunRecord, ProviderCallRecord.run_id == RunRecord.run_id)
@@ -76,6 +80,8 @@ class ImageSourceMetricsService:
                     RunRecord.started_at <= current_time,
                 )
             )
+            call_statement, ticks = with_provider_cost_cny(call_statement)
+            call_statement = call_statement.add_columns(*provider_cost_cny_aggregates(ticks))
             if site_id:
                 call_statement = call_statement.where(RunRecord.site_id == site_id)
             provider_rows = [
@@ -84,7 +90,10 @@ class ImageSourceMetricsService:
                     call_count=call_count,
                     error_count=error_count,
                     latency_total_ms=latency_total,
-                    cost_total=cost_total,
+                    provider_cost_cny=provider_cost_cny(
+                        int(total_ticks or 0), known=int(known), samples=int(call_count),
+                        legacy_missing=int(missing or 0),
+                    ),
                     last_seen_at=last_seen_at if isinstance(last_seen_at, datetime) else None,
                 )
                 for (
@@ -92,8 +101,10 @@ class ImageSourceMetricsService:
                     call_count,
                     error_count,
                     latency_total,
-                    cost_total,
                     last_seen_at,
+                    total_ticks,
+                    known,
+                    missing,
                 ) in session.execute(
                     call_statement.group_by(ProviderCallRecord.provider_id).order_by(
                         func.count(ProviderCallRecord.id).desc(),
@@ -130,7 +141,7 @@ class ImageSourceMetricsService:
                     "calls": self._coerce_int(row.call_count),
                     "errors": self._coerce_int(row.error_count),
                     "latency_total_ms": self._coerce_int(row.latency_total_ms),
-                    "cost_total": self._coerce_float(row.cost_total),
+                    "provider_cost_cny": row.provider_cost_cny,
                     "last_seen_at": self._format_datetime(row.last_seen_at),
                 }
             )
@@ -251,7 +262,7 @@ class ImageSourceMetricsService:
             "errors": errors,
             "error_rate": self._rate(errors, calls),
             "avg_latency_ms": self._average_int([latency_total], denominator=calls),
-            "cost_total": round(self._coerce_float(group.get("cost_total")), 6),
+            "provider_cost_cny": group["provider_cost_cny"],
             "last_seen_at": str(group.get("last_seen_at") or ""),
         }
 
@@ -277,19 +288,6 @@ class ImageSourceMetricsService:
             except ValueError:
                 return 0
         return 0
-
-    @staticmethod
-    def _coerce_float(value: object) -> float:
-        if isinstance(value, bool):
-            return float(value)
-        if isinstance(value, int | float):
-            return float(value)
-        if isinstance(value, str):
-            try:
-                return float(value)
-            except ValueError:
-                return 0.0
-        return 0.0
 
     @staticmethod
     def _average_int(values: list[int], *, denominator: int | None = None) -> int:

@@ -22,6 +22,7 @@ from app.core.db import get_session
 from app.core.models import (
     CatalogModel,
     ModelReferenceModel,
+    ModelReferenceOverride,
     ModelReferenceSource,
     ProviderBudgetClaim,
     ProviderCallRecord,
@@ -1213,7 +1214,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
     assert sync_data["surface"] == "admin_model_reference_sync"
     assert sync_data["source_id"] == "models.dev"
     assert sync_data["model_count"] == 4
-    assert sync_data["price_unit"] == "usd_per_1m_tokens"
+    assert "price_unit" not in sync_data
     assert sync_data["billing_truth"] is False
     assert sync_data["boundary"]["reference_only"] is True
     assert sync_data["boundary"]["routing_truth"] is False
@@ -1235,14 +1236,9 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
     assert data["items"][0]["model_id"] == "gpt-5.5"
     assert data["items"][0]["feature"] == "text"
     assert data["items"][0]["capability_flags"]["reasoning"] is True
-    assert data["items"][0]["price"] == {
-        "input": 1.25,
-        "output": 10.0,
-        "cache_read": 0.125,
-        "cache_write": None,
-        "unit": "usd_per_1m_tokens",
-        "billing_truth": False,
-    }
+    assert all("price" not in item for item in data["items"])
+    assert data["items"][0]["output_limit"] == 64000
+    assert data["items"][0]["release_date"] == "2026-06-01"
     assert "OpenAI" in json.dumps(data)
 
     image_response = client.get(
@@ -1266,7 +1262,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
     assert deepseek_data["items"][0]["model_id"] == "deepseek-v4-flash"
     assert deepseek_data["items"][0]["feature"] == "text"
     assert deepseek_data["items"][0]["context_window"] == 128000
-    assert deepseek_data["items"][0]["price"]["cache_read"] == 0.0028
+    assert all("price" not in item for item in deepseek_data["items"])
     assert deepseek_data["items"][1]["model_id"] == "deepseek-v4-pro"
 
     active_response = client.get(
@@ -1286,6 +1282,71 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
         )
         assert row is not None
         assert row.context_window == 256000
+        assert row.price_unit == ""
+        assert row.price_input is row.price_output is None
+        assert row.price_cache_read is row.price_cache_write is None
+        assert row.raw_json["model"]["name"] == "GPT-5.5"
+        assert "cost" not in row.raw_json["model"]
+
+
+def test_admin_model_references_ignore_old_prices_and_clear_refreshed_snapshots(
+    tmp_path: Path,
+) -> None:
+    database_url, client = _build_client(tmp_path)
+    path = "/internal/service/admin/model-references"
+    with get_session(database_url) as session:
+        session.add(ModelReferenceSource(
+            source_id="models.dev", display_name="models.dev",
+            metadata_json={"price_unit": "usd_per_1m_tokens", "note": "keep"},
+        ))
+        session.flush()
+        session.add(ModelReferenceModel(
+            source_id="models.dev", provider_id="fixture", model_id="sample",
+            price_input=1, price_output=2, price_cache_read=3, price_cache_write=4,
+            raw_json={"model": {"cost": {"input": 1}}},
+        ))
+        session.add(ModelReferenceOverride(
+            provider_id="fixture", model_id="sample", price_input_override=42,
+            feature_override="vision", status_override="reviewed",
+        ))
+        session.commit()
+
+    def check_reference() -> None:
+        response = client.get(path, headers=build_internal_headers())
+        assert response.status_code == 200
+        item, = response.json()["data"]["items"]
+        assert "price" not in item and "price_unit" not in item
+        assert item["override_present"] and item["feature"] == "vision"
+        assert item["status"] == "reviewed"
+
+    check_reference()
+    error = client.post(
+        f"{path}/sync", headers=build_internal_headers(idempotency_key="reference-empty"),
+        json={"payload": {"providers": {}}},
+    )
+    assert error.status_code == 502
+    with get_session(database_url) as session:
+        source = session.get_one(ModelReferenceSource, "models.dev")
+        assert source.status == "error" and source.metadata_json == {"note": "keep"}
+        assert session.scalars(select(ModelReferenceModel)).one().price_input == 1
+    model = {
+        "name": "Updated", "cost": {"input": 23},
+        "variants": [{"name": "extended", "cost": {"output": 25}}],
+    }
+    synced = client.post(
+        f"{path}/sync", headers=build_internal_headers(idempotency_key="reference-refresh"),
+        json={"payload": {"fixture": {"models": {"sample": model}}}},
+    )
+    assert synced.status_code == 200
+    check_reference()
+    with get_session(database_url) as session:
+        row = session.scalars(select(ModelReferenceModel)).one()
+        assert row.price_input is row.price_output is None
+        assert row.price_cache_read is row.price_cache_write is None
+        assert row.price_unit == ""
+        assert row.raw_json["model"] == {"name": "Updated", "variants": [{"name": "extended"}]}
+        assert session.get_one(ModelReferenceSource, "models.dev").metadata_json == {"note": "keep"}
+        assert session.scalars(select(ModelReferenceOverride)).one().price_input_override == 42
 
 
 def test_admin_model_references_sync_rejects_caller_controlled_source_url_before_http(

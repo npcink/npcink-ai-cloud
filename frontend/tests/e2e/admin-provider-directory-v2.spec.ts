@@ -877,7 +877,6 @@ test('large model directories render one bounded page and reset pagination when 
     capability_flags: {},
     context_window: 128000,
     output_limit: 8192,
-    price: { input: 1, output: 2, unit: 'USD', billing_truth: false },
     source_updated_at: '2026-07-12T00:00:00Z',
     synced_at: referenceCheckedAt,
     is_deprecated: false,
@@ -980,7 +979,6 @@ test('model reference loading continues past the API page limit', async ({ page 
     capability_flags: {},
     context_window: 128000,
     output_limit: 8192,
-    price: { input: 1, output: 2, unit: 'USD', billing_truth: false },
     source_updated_at: '2026-07-12T00:00:00Z',
     synced_at: referenceCheckedAt,
     is_deprecated: false,
@@ -1409,7 +1407,7 @@ test('reference models are separate from account models and catalog fetch preser
   const reference = {
     source_id: 'models.dev', source_label: 'models.dev', provider_id: 'deepseek', provider_label: 'DeepSeek',
     model_id: 'reference-only', display_name: 'Reference only', family: 'reference', feature: 'text', status: 'active',
-    modalities: { input: ['text'], output: ['text'] }, capability_flags: {}, price: { unit: 'USD', billing_truth: false },
+    modalities: { input: ['text'], output: ['text'] }, capability_flags: {},
     source_updated_at: '', synced_at: new Date().toISOString(), is_deprecated: false, override_present: false,
   };
   await page.route('**/api/admin/model-references?**', async (route) => {
@@ -1519,13 +1517,13 @@ for (const recent of [true, false]) {
   });
 }
 
-test('a fresh source cannot make a retained old record current again', async ({ page }) => {
+test('a fresh source cannot make a retained old record current again', async ({ page }, testInfo) => {
   await installProviderDirectoryHarness(page);
   const checkedAt = new Date().toISOString();
   const records = ['current-account-model', 'old-account-model'].map((model_id, index) => ({
     source_id: 'models.dev', source_label: 'models.dev', provider_id: 'openai', provider_label: 'OpenAI', model_id,
     display_name: model_id, family: 'text', feature: 'text', status: 'reference', modalities: {}, capability_flags: {},
-    context_window: 128000, output_limit: 8192, price: { input: index ? 999 : 1, output: 2, unit: 'usd_per_1m_tokens', billing_truth: false },
+    context_window: index ? 64000 : 128000, output_limit: 8192,
     synced_at: index ? '2000-01-01T00:00:00Z' : checkedAt, source_updated_at: '', is_deprecated: false, override_present: false,
   }));
   await page.route('**/api/admin/model-references?**', route => route.fulfill({ json: buildAdminApiEnvelope({ items: records, total: 2,
@@ -1543,7 +1541,7 @@ test('a fresh source cannot make a retained old record current again', async ({ 
   const oldModel = dialog.getByRole('row').filter({ hasText: 'old-account-model' });
   await oldModel.locator('summary').click();
   await expect(oldModel).toContainText(/unavailable|暂无可用的最新参考资料/);
-  await expect(oldModel).not.toContainText('$999');
+  await expect(oldModel.locator('[title="64,000 / 8,192 tokens"]')).toHaveCount(0);
   await dialog.getByRole('tab', { name: /Reference information|参考资料/ }).click();
   await expect(dialog.locator('[data-ui="account-model-references"] [data-ui="reference-record"]')).toHaveCount(1);
   await dialog.locator('[data-ui="model-reference-browse"] > summary').click();
@@ -1551,15 +1549,25 @@ test('a fresh source cannot make a retained old record current again', async ({ 
   await dialog.getByRole('checkbox', { name: /Show historical|显示历史/ }).check();
   const historical = dialog.locator('[data-ui="model-reference-browse"] [data-ui="reference-record"]');
   await expect(historical).toContainText(/Absent from the latest|最新来源未再返回/);
-  await expect(historical).toContainText('$999');
+  await expect(historical).toContainText('64K / 8.2K');
+  await expect(historical).toContainText('models.dev');
+  await expect(dialog.locator('[data-ui="account-model-references"]')).toContainText('128K / 8.2K');
+  await expect(dialog.locator('[data-ui="model-reference-panel"]')).not.toContainText(/Reference price|参考价|[$¥]/i);
+  await page.screenshot({ path: testInfo.outputPath('references-1440.png') });
   await expect(historical.getByRole('switch')).toHaveCount(0);
   await dialog.getByRole('tab', { name: /Model management|模型管理/ }).click();
   const currentModel = dialog.getByRole('row').filter({ hasText: 'current-account-model' });
   await currentModel.locator('summary').click();
-  await expect(currentModel).toContainText('$1 / $2');
+  const context = currentModel.locator('[title="128,000 / 8,192 tokens"]');
+  await expect(context).toBeVisible();
+  await expect(currentModel).not.toContainText(/Reference price|参考价|[$¥]/i);
+  await page.setViewportSize({ width: 1056, height: 900 });
+  await expect(context).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath('model-details-1056.png') });
   await page.clock.fastForward(24 * 60 * 60 * 1000 + 60_000);
   await expect(currentModel).toContainText(/unavailable|暂无可用的最新参考资料/);
-  await expect(currentModel).not.toContainText('$1 / $2');
+  await expect(context).toHaveCount(0);
 });
 
 test('a delayed reference failure does not leak into another supplier workbench', async ({ page }) => {
