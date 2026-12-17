@@ -23,6 +23,7 @@ from app.core.db import get_session, init_schema
 from app.core.models import (
     CreditLedgerEntry,
     ProviderCallRecord,
+    RunRecord,
     SiteKnowledgeChunk,
     SiteKnowledgeDocument,
     SiteKnowledgeIndexJobMetric,
@@ -911,6 +912,46 @@ def test_media_projection_sync_and_natural_language_search(tmp_path: Path) -> No
     assert result["results"][0]["source_id"] == 501
     assert result["results"][0]["suggested_use"] == "media_library_candidate"
     assert result["results"][0]["url"].endswith("/mountain-lake.jpg")
+
+
+def test_inline_site_knowledge_acceptance_is_visible_before_embedding_io(
+    tmp_path: Path,
+) -> None:
+    provider = _FakeEmbeddingProvider(provider_id="siliconflow")
+    database_url, settings, runtime_queue, client = _build_client(
+        tmp_path,
+        settings_overrides={
+            "site_knowledge_embedding_provider": "siliconflow",
+            "site_knowledge_embedding_model": "BAAI/bge-m3",
+            "site_knowledge_embedding_dimensions": 1024,
+            "siliconflow_provider_enabled": True,
+            "siliconflow_api_key": "placeholder-siliconflow-key",
+        },
+        providers={"siliconflow": provider},
+    )
+    sync_result = _execute(client, _sync_payload(), idempotency_key="acceptance-seed")
+    assert sync_result["status_code"] == 200
+    RuntimeService(
+        database_url, settings=settings, providers={"siliconflow": provider}, runtime_queue=runtime_queue
+    ).process_next_queued_run(timeout_seconds=0)
+
+    observed: dict[str, object] = {}
+    original_execute = provider.execute
+
+    def observe(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        with get_session(database_url) as observer:
+            run = observer.get(RunRecord, request.run_id)
+            observed["status"] = run.status if run is not None else None
+            observed["documents"] = observer.query(SiteKnowledgeDocument).count()
+        return original_execute(request)
+
+    provider.execute = observe
+    search_payload = _search_payload("Cloud vector launch notes")
+    search_payload["execution_pattern"] = "inline"
+    search_result = _execute(client, search_payload, idempotency_key="acceptance-before-io")
+
+    assert search_result["status_code"] == 200
+    assert observed == {"status": "running", "documents": 1}
 
 
 def test_sync_then_search_and_status_coverage(

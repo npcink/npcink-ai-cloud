@@ -875,6 +875,10 @@ class RuntimeService:
                 self.run_lifecycle_service.publish_queue_signal(run.run_id)
                 return response
 
+            # Inline site-knowledge providers must never observe an uncommitted
+            # acceptance.  Keep the durable run visible before any remote/vector
+            # I/O; queue execution already has this boundary above.
+            session.commit()
             self._execute_site_knowledge_run(
                 run,
                 repository=repository,
