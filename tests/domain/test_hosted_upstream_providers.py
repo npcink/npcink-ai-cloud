@@ -11,7 +11,6 @@ from app.adapters.providers.base import (
     ProviderExecutionError,
     ProviderExecutionRequest,
 )
-from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import (
     _instantiate_connection_adapter,
@@ -50,7 +49,6 @@ def _build_request(
 @pytest.mark.parametrize(("adapter_type", "path"), [
     (OpenAIProviderAdapter, "/models"),
     (AnthropicProviderAdapter, "/v1/models"),
-    (LiteLLMGatewayProviderAdapter, "/model/info"),
 ])
 @pytest.mark.parametrize(("status", "body", "failure", "detail"), [
     (0, "", "timeout", "timed out"),
@@ -83,114 +81,13 @@ def test_catalog_failure_is_not_a_sample_or_execution_retry(
     assert calls == [("GET", path)]
 
 
-def test_litellm_provider_fetches_model_info_and_executes_with_raw_model_id() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.method == "GET":
-            assert request.url.path.endswith("/model/info")
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {
-                            "model_name": "openai/gpt-4.1-mini",
-                            "litellm_params": {
-                                "model": "openai/gpt-4.1-mini",
-                                "custom_llm_provider": "openai",
-                            },
-                            "model_info": {
-                                "mode": "chat",
-                                "supports_function_calling": True,
-                            },
-                        }
-                    ]
-                },
-            )
-
-        assert request.url.path.endswith("/chat/completions")
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["model"] == "gpt-4.1-mini"
-        return httpx.Response(
-            200,
-            json={
-                "model": "gpt-4.1-mini",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "gateway ok"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 4},
-            },
-        )
-
-    adapter = LiteLLMGatewayProviderAdapter(
-        base_url="http://litellm.local",
-        transport=httpx.MockTransport(handler),
-    )
-
-    snapshot = adapter.fetch_catalog()
-    assert [model.model_id for model in snapshot.models] == ["litellm/gpt-4.1-mini"]
-    assert snapshot.models[0].raw_json["upstream_model_id"] == "gpt-4.1-mini"
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="litellm/gpt-4.1-mini",
-            input_payload={"messages": [{"role": "user", "content": "hello"}]},
-        )
-    )
-    assert result.output["output_text"] == "gateway ok"
-
-
-def test_vllm_provider_works_without_api_key_and_namespaces_model_ids() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert "authorization" not in {key.lower(): value for key, value in request.headers.items()}
-        if request.method == "GET":
-            assert request.url.path.endswith("/models")
-            return httpx.Response(
-                200,
-                json={"data": [{"id": "Qwen/Qwen2.5-7B-Instruct", "context_window": 32768}]},
-            )
-
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["model"] == "Qwen/Qwen2.5-7B-Instruct"
-        return httpx.Response(
-            200,
-            json={
-                "model": "Qwen/Qwen2.5-7B-Instruct",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "vllm ok"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 6, "completion_tokens": 3},
-            },
-        )
-
-    adapter = _instantiate_connection_adapter(
-        Settings(_env_file=None, environment="test"), provider_id="local-qwen", display_name="test",
-        kind="vllm", base_url="http://vllm.local/v1", credential="", secretless=True, config={},
-    )
-    assert isinstance(adapter, OpenAIProviderAdapter)
-    assert not adapter.prompt_cache_affinity_enabled
-    adapter.transport = httpx.MockTransport(handler)
-
-    snapshot = adapter.fetch_catalog()
-    assert snapshot.provider_id == "local-qwen"
-    assert snapshot.adapter_type == "vllm"
-    assert [model.model_id for model in snapshot.models] == ["vllm/Qwen/Qwen2.5-7B-Instruct"]
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="vllm/Qwen/Qwen2.5-7B-Instruct",
-            input_payload={"messages": [{"role": "user", "content": "hello"}]},
-        )
-    )
-    assert result.output["output_text"] == "vllm ok"
+@pytest.mark.parametrize("kind", ["litellm", "litellm_gateway", "vllm", "openrouter"])
+def test_retired_gateway_has_no_adapter_even_with_explicit_endpoint(kind: str) -> None:
+    assert _instantiate_connection_adapter(
+        Settings(_env_file=None, environment="test"),
+        provider_id="deepseek", display_name="retired", kind=kind,
+        base_url="https://api.deepseek.com/v1", credential="synthetic", secretless=False, config={},
+    ) is None
 
 
 def test_tei_provider_uses_configured_catalog_and_embeddings_endpoint() -> None:
@@ -344,31 +241,6 @@ def test_siliconflow_z_image_rejects_unsupported_work_before_dispatch(options: d
             )
         )
     assert error.value.error_code == "provider.unsupported_operation"
-
-
-def test_openrouter_provider_sets_router_headers_and_namespaces_model_ids() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers["Authorization"] == "Bearer or-key"
-        assert request.headers["HTTP-Referer"] == "https://magick.example.com"
-        assert request.headers["X-Title"] == "Npcink AI Cloud"
-        return httpx.Response(
-            200,
-            json={"data": [{"id": "openai/gpt-4.1-mini"}]},
-        )
-
-    settings = Settings(_env_file=None, environment="test")
-    adapter = _instantiate_connection_adapter(
-        settings, provider_id="router", display_name="test", kind="openrouter", base_url="",
-        credential="or-key", secretless=False, config={"site_url": "https://magick.example.com"},
-    )
-    assert isinstance(adapter, OpenAIProviderAdapter)
-    assert not adapter.prompt_cache_affinity_enabled
-    adapter.transport = httpx.MockTransport(handler)
-
-    snapshot = adapter.fetch_catalog()
-    assert snapshot.provider_id == "router"
-    assert snapshot.adapter_type == "openrouter"
-    assert [model.model_id for model in snapshot.models] == ["openrouter/openai/gpt-4.1-mini"]
 
 
 def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(

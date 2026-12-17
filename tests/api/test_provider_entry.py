@@ -29,6 +29,7 @@ COMPAT = "openai_compatible"
         ("deepseek", COMPAT, DS + "?proxy=1"),
         ("deepseek", COMPAT, ""),
         ("deepseek", "litellm", DS),
+        ("deepseek", "litellm_gateway", DS),
         ("deepseek", COMPAT, QW),
         ("custom", COMPAT, DS),
         ("qwen", COMPAT, "https://coding.dashscope.aliyuncs.com/v1"),
