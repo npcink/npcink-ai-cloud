@@ -66,6 +66,7 @@ from tests.conftest import (
     seed_openai_model_allowlist,
     seed_site_auth,
     seed_text_pricing,
+    seed_verified_text_model_evidence,
 )
 
 # Synthetic prices only, never provider defaults.
@@ -1084,6 +1085,7 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
         tmp_path,
         providers={"openai": planner_provider},
     )
+    _bind_planner(database_url, planner_provider)
 
     def fail_site_knowledge_execute(
         self: SiteKnowledgeService,
@@ -1188,7 +1190,30 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
     assert [call.provider_id for call in provider_calls] == ["unsplash"]
 
 
-@pytest.mark.parametrize("case", ["priced", "missing", "over-limit", "timeout", "automatic"])
+def _bind_planner(url: str, provider: OpenAIProviderAdapter, *, case: str = "priced") -> None:
+    seed_openai_model_allowlist(url, model_ids=["gpt-5.5"])
+    if case != "unverified":
+        seed_verified_text_model_evidence(url)
+    bind_fixture_provider_route(url, provider)
+    with get_session(url) as session:
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        prices = setting.config_json["providers"]
+        if case != "missing":
+            session.delete(setting)
+            session.flush()
+            seed_text_pricing(
+                session, ["openai-global-free-gpt55"],
+                daily_cny=0.000001 if case == "over-limit" else 1,
+            )
+            session.flush()
+            setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        setting.config_json = {"providers": {**prices, **setting.config_json["providers"]}}
+        session.commit()
+
+
+@pytest.mark.parametrize(
+    "case", ["priced", "missing", "over-limit", "timeout", "automatic", "unverified"],
+)
 def test_signed_native_keyword_planning_is_not_a_second_stock_query(tmp_path, monkeypatch, case):
     sent = []
 
@@ -1205,20 +1230,8 @@ def test_signed_native_keyword_planning_is_not_a_second_stock_query(tmp_path, mo
 
     provider = OpenAIProviderAdapter(sample_catalog_profile="free-gpt55", transport=httpx.MockTransport(send))
     url, client = _build_client(tmp_path, providers={"openai": provider})
-    seed_openai_model_allowlist(url, model_ids=["gpt-5.5"])
-    bind_fixture_provider_route(url, provider)
+    _bind_planner(url, provider, case=case)
     provider.allow_http_without_api_key = True
-    with get_session(url) as session:
-        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        prices = setting.config_json["providers"]
-        if case != "missing":
-            session.delete(setting)
-            session.flush()
-            seed_text_pricing(session, ["openai-global-free-gpt55"], daily_cny=0.000001 if case == "over-limit" else 1)
-            session.flush()
-            setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        setting.config_json = {"providers": {**prices, **setting.config_json["providers"]}}
-        session.commit()
     original_client = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **kw: original_client(**{**kw, "transport": httpx.MockTransport(send)}))
     payload = _payload({"generate_keywords": case != "automatic", "latency_mode": "complete"})
@@ -1249,6 +1262,7 @@ def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_avail
         tmp_path,
         providers={"openai": planner_provider},
     )
+    _bind_planner(database_url, planner_provider)
 
     def fake_site_knowledge_execute(
         self: SiteKnowledgeService,

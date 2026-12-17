@@ -76,6 +76,10 @@ def execute_probe(
         return provider.execute(request)
     if budget_database_url is None:
         raise ValueError("budget database URL is required for provider probes")
+    if request.profile_id == "text.probe":
+        from app.domain.provider_connections.model_tests import execute_text_probe
+
+        return execute_text_probe(budget_database_url, provider, request)
     run = RunRecord(
         run_id=request.run_id,
         site_id=request.site_id,
@@ -205,7 +209,10 @@ def _probe_generation(
             endpoint_variant=endpoint_variant,
             trace_id=trace_id,
             input_payload=payload,
-            policy={"capability_probe": True},
+            policy={
+                "capability_probe": True, "allow_fallback": False, "retry_max": 0,
+                "max_output_tokens": 512,
+            },
             timeout_ms=remaining_ms,
         )
         try:
@@ -222,6 +229,8 @@ def _probe_generation(
             ):
                 return CapabilityProbeResult("unsupported", error.error_code)
             return CapabilityProbeResult("verification_failed", error.error_code)
+        if result.finish_reason != "stop":
+            return CapabilityProbeResult("verification_failed", "capability_probe.incomplete")
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if kind == "schema":
             try:

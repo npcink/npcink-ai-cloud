@@ -1001,6 +1001,14 @@ class ProviderBudgetService:
                              and run.execution_kind == "web_search")
                             or (estimate.mode not in QUERY_COST_MODES
                                 and run.account_id is None and run.subscription_id is None
+                                and run.profile_id == "text.probe"
+                                and run.ability_name == "npcink-cloud/capability-probe"
+                                and run.site_id == "admin-capability-probe"
+                                and run.execution_kind == "text"
+                                and run.run_id.startswith("capability_probe_")
+                                and (run.policy_json or {}).get("capability_probe") is True)
+                            or (estimate.mode not in QUERY_COST_MODES
+                                and run.account_id is None and run.subscription_id is None
                                 and run.profile_id == run.ability_name == "admin.model-test"
                                 and run.site_id == "admin-model-test"
                                 and run.execution_kind == "text"

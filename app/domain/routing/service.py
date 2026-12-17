@@ -16,12 +16,14 @@ from app.adapters.repositories.catalog_repository import (
 from app.core.db import get_session
 from app.domain.catalog.pricing import (
     catalog_cache_price,
+    current_text_quote,
     read_image_price_cny,
     read_text_price_cny,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
+    verified_route_instance_ids,
     verified_routes_by_capability,
 )
 from app.domain.provider_connections.model_allowlist import (
@@ -39,17 +41,6 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
     profile_uses_text_pricing,
 )
-
-
-def text_adapter_matches(
-    candidate: RoutingCandidate, adapter: ProviderAdapter | None, expected: object,
-) -> bool:
-    route = getattr(adapter, "connection_route", None)
-    if expected is None:
-        return route is None  # Neither side may silently lose a configured binding.
-    return (
-        isinstance(route, ProviderRoute) and expected == text_dispatch_fingerprint(candidate, route)
-    )
 
 
 def frozen_text_routes_match(
@@ -76,22 +67,39 @@ def frozen_text_routes_match(
     unique = [sources[0] for sources in by_provider.values() if len(sources) == 1]
     routes = provider_route_identities(unique)
     allowlist = provider_model_allowlist_from_connections(unique)
+    # Freeze the quote, not the right to dispatch after evidence expires or is revoked.
+    instances = repository.list_instances_by_ids(candidate_order)
+    verified = verified_route_instance_ids(
+        repository, instances=instances, capability="text", route_identities=routes,
+    )
+    if verified != set(candidate_order):
+        return False
+    models = repository.models_by_id({instance.model_id for instance in instances})
+    for instance in instances:
+        model = models.get(instance.model_id)
+        if model is None or hosted_candidate_catalog_block(instance, model, allowlist):
+            return False
+        if not model_supports_execution_kind(model.feature, "text"):
+            return False
+        route = routes.get(instance.provider_id)
+        if route is None or frozen[instance.instance_id] != text_dispatch_fingerprint(
+            instance, route,
+        ):
+            return False
     for candidate in candidates:
         provider_id = candidate.provider_id
         expected = frozen[candidate.instance_id]
         adapter = adapters.get(provider_id)
-        if not text_adapter_matches(candidate, adapter, expected):
-            return False
+        adapter_route = getattr(adapter, "connection_route", None)
         sources = by_provider.get(provider_id, [])
-        if expected is None and not sources:
-            continue  # deliberately unbound (environment adapter or injection with no saved source)
         route = routes.get(provider_id)
         base_url = sources[0].base_url.strip().rstrip("/") if route is not None else ""
         if (
             not isinstance(expected, str) or not expected or route is None
+            or not isinstance(adapter_route, ProviderRoute)
+            or text_dispatch_fingerprint(candidate, adapter_route) != expected
             or not connection_can_supply_credential(sources[0])
             or not base_url or str(getattr(adapter, "base_url", "")).rstrip("/") != base_url
-            or not allowlist.allows(provider_id=provider_id, model_id=candidate.model_id)
             or expected != text_dispatch_fingerprint(candidate, route)
         ):
             return False
@@ -136,7 +144,7 @@ class RoutingService:
             models_by_id = repository.models_by_id({row.model_id for row in instances})
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
             uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
-            needs_evidence = uses_text_model or execution_kind in {
+            needs_evidence = uses_text_pricing or execution_kind in {
                 "vision", "image_generation", "audio_generation",
             }
             connections = repository.list_enabled_provider_connections()
@@ -146,11 +154,7 @@ class RoutingService:
             text_connections = (
                 execution_connections_by_provider(connections) if uses_text_pricing else {}
             )
-            routes = (
-                provider_route_identities(connections)
-                if needs_evidence or uses_text_pricing
-                else {}
-            )
+            routes = provider_route_identities(connections) if needs_evidence else {}
             required: tuple[str, ...] = (execution_kind,)
             if uses_text_model and execution_kind == "vision":
                 required = ("text", "vision")
@@ -184,13 +188,13 @@ class RoutingService:
                 continue
             if any(instance.instance_id not in ids for ids in proofs.values()):
                 continue
-            supports_text = model_supports_execution_kind(model.feature, "text")
-            if uses_text_model and not supports_text:
+            if uses_text_pricing and not model_supports_execution_kind(model.feature, "text"):
                 continue
-            text_price_cny = (
-                read_text_price_cny(model.raw_json)
-                if uses_text_pricing and supports_text else None
-            )
+            text_price_cny = read_text_price_cny(model.raw_json) if uses_text_pricing else None
+            if text_price_cny is not None and not current_text_quote(
+                text_price_cny, model.revision, fingerprint or "",
+            ):
+                text_price_cny = {}  # Invalid at admission; never reprice an existing snapshot.
             candidates.append(
                 RoutingCandidate(
                     provider_id=instance.provider_id,

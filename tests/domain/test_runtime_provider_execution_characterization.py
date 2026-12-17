@@ -18,7 +18,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
-from app.adapters.providers.compatibility import DEFAULT_TEXT_ENDPOINT
+from app.adapters.providers.compatibility import DEFAULT_TEXT_ENDPOINT, NormalizedProviderUsage
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
@@ -41,7 +41,7 @@ SITE_ID = "site_provider_characterization"
 
 class RecordingProviderAdapter:
     adapter_type = "characterization"
-    endpoint_variant = "characterization"
+    endpoint_variant = DEFAULT_TEXT_ENDPOINT
 
     def __init__(
         self,
@@ -106,14 +106,16 @@ class RecordingProviderAdapter:
                 f"unexpected attempt {outcome_index} for provider {self.provider_id}"
             )
         outcome = self.outcomes[outcome_index]
+        inputs = int(outcome.get("tokens_in") or 0)
+        outputs = int(outcome.get("tokens_out") or 0)
+        usage = NormalizedProviderUsage(inputs, outputs, inputs, 0, 0) if inputs + outputs else None
         error_code = str(outcome.get("error_code") or "")
         if error_code:
             raise ProviderExecutionError(
                 error_code,
                 str(outcome.get("error_message") or error_code),
                 retryable=(bool(outcome["retryable"]) if "retryable" in outcome else None),
-                tokens_in=int(outcome.get("tokens_in") or 0),
-                tokens_out=int(outcome.get("tokens_out") or 0),
+                tokens_in=inputs, tokens_out=outputs, reported_usage=usage,
                 cost=float(outcome.get("cost") or 0.0),
             )
 
@@ -123,8 +125,7 @@ class RecordingProviderAdapter:
         return ProviderExecutionResult(
             output=dict(output),
             latency_ms=int(outcome.get("latency_ms") or 0),
-            tokens_in=int(outcome.get("tokens_in") or 0),
-            tokens_out=int(outcome.get("tokens_out") or 0),
+            tokens_in=inputs, tokens_out=outputs, reported_usage=usage,
             cost=float(outcome.get("cost") or 0.0),
         )
 
@@ -139,6 +140,7 @@ class RuntimeHarness:
 def runtime_harness(
     tmp_path: Path,
     adapters: list[RecordingProviderAdapter],
+    *, configured: bool = True,
 ) -> Iterator[RuntimeHarness]:
     database_url = f"sqlite+pysqlite:///{tmp_path / 'provider-execution.sqlite3'}"
     settings = Settings(
@@ -155,6 +157,21 @@ def runtime_harness(
         settings=settings,
     ).refresh_catalog()
     seed_site_auth(database_url, site_id=SITE_ID)
+    if configured:
+        for adapter in adapters:
+            seed_provider_model_allowlist(
+                database_url,
+                provider_id=adapter.provider_id,
+                kind="test_provider",
+                model_ids=[adapter.model_id],
+            )
+            bind_fixture_provider_route(
+                database_url, adapter, connection_id=adapter.provider_id,
+            )
+        seed_verified_text_model_evidence(database_url)
+        with get_session(database_url) as session:
+            seed_text_pricing(session, [adapter.instance_id for adapter in adapters])
+            session.commit()
     try:
         yield RuntimeHarness(
             database_url=database_url,
@@ -296,8 +313,8 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 11,
                 "tokens_out": 0,
                 "provider_cost_cny": {
-                    "amount": None, "status": "unknown", "known_count": 0,
-                    "unknown_count": 1, "legacy_missing_snapshot_count": 0,
+                    "amount": 0.000022, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
                 },
                 "retry_count": 0,
                 "fallback_used": False,
@@ -314,8 +331,8 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 8,
                 "tokens_out": 5,
                 "provider_cost_cny": {
-                    "amount": None, "status": "unknown", "known_count": 0,
-                    "unknown_count": 1, "legacy_missing_snapshot_count": 0,
+                    "amount": 0.000056, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
                 },
                 "retry_count": 1,
                 "fallback_used": False,
@@ -424,8 +441,8 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             ("provider_fallback", None, "", False, True),
         ]
         assert result["provider_calls"][0]["provider_cost_cny"] == {
-            "amount": None, "status": "unknown", "known_count": 0,
-            "unknown_count": 1, "legacy_missing_snapshot_count": 0,
+            "amount": 0.000008, "status": "complete", "known_count": 1,
+            "unknown_count": 0, "legacy_missing_snapshot_count": 0,
         }
         assert result["provider_calls"][1] == {
             "provider_id": "provider_fallback",
@@ -436,8 +453,8 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             "tokens_in": 7,
             "tokens_out": 6,
             "provider_cost_cny": {
-                "amount": None, "status": "unknown", "known_count": 0,
-                "unknown_count": 1, "legacy_missing_snapshot_count": 0,
+                "amount": 0.000062, "status": "complete", "known_count": 1,
+                "unknown_count": 0, "legacy_missing_snapshot_count": 0,
             },
             "retry_count": 0,
             "fallback_used": True,
@@ -515,17 +532,6 @@ def test_site_qa_candidates_share_the_provider_time_budget(
         outcomes=[answer],
     )
     with runtime_harness(tmp_path, [primary, backup]) as harness:
-        for adapter in (primary, backup):
-            seed_provider_model_allowlist(
-                harness.database_url,
-                provider_id=adapter.provider_id,
-                kind="test_provider",
-                model_ids=[adapter.model_id],
-            )
-            bind_fixture_provider_route(
-                harness.database_url, adapter, connection_id=adapter.provider_id,
-            )
-        seed_verified_text_model_evidence(harness.database_url)
         with get_session(harness.database_url) as session:
             CatalogRepository(session).upsert_routing_binding(
                 profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -533,7 +539,6 @@ def test_site_qa_candidates_share_the_provider_time_budget(
                 selection_policy_json={"mode": "ordered"},
                 revision="site-qa-time-budget",
             )
-            seed_text_pricing(session, [primary.instance_id, backup.instance_id])
             session.commit()
         response = harness.service.execute(
             replace(
@@ -670,6 +675,8 @@ def test_non_fallbackable_error_stops_immediately_and_preserves_usage_evidence(
             ("tokens_in", 19.0),
             ("tokens_out", 3.0),
             ("tokens_total", 22.0),
+            ("cost_cny", 0.000062),
+            ("input_tokens_uncached", 19.0),
         ]
 
 

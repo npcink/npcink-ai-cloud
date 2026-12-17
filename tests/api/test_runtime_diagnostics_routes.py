@@ -905,8 +905,7 @@ def test_service_routes_runtime_callback_dispatch_recovery_is_operator_visible(
         callback_requests.append(json.loads(request.content.decode("utf-8")))
         return httpx.Response(202)
 
-    database_url, client = _build_client(tmp_path)
-    _seed_openai_text_model_allowlist(database_url)
+    database_url, client = _build_client(tmp_path, priced_text=True)
     seed_site_auth(
         database_url,
         site_id="site_recovery",
@@ -1020,8 +1019,7 @@ def test_service_routes_runtime_callback_dispatch_recovery_is_operator_visible(
 def test_service_routes_runtime_backlog_diagnostics_exposes_scope_and_stale_layers(
     tmp_path: Path,
 ) -> None:
-    database_url, client = _build_client(tmp_path)
-    _seed_openai_text_model_allowlist(database_url)
+    database_url, client = _build_client(tmp_path, priced_text=True)
     seed_site_auth(
         database_url,
         site_id="site_backlog_a",

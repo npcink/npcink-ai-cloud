@@ -21,12 +21,11 @@ from app.adapters.providers.base import (
 from app.adapters.providers.compatibility import NormalizedProviderUsage, has_media_input
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
-from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
+from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
 from app.domain.hosted_model_defaults import (
     requires_native_image_pricing,
-    requires_native_text_pricing,
 )
 from app.domain.runtime.models import model_max_retries, model_timeout_ms
 from app.domain.runtime.provider_budget import (
@@ -249,47 +248,22 @@ class RuntimeProviderExecutionService:
     ) -> ProviderExecutionResult:
         retry = request.retry_count
         session = repository.session
-        if self.needs_text_budget(request.profile_id, "text", [candidate]):
-            budget = self.native_guard()
-            receipt = budget.claim_native_text(
-                session=session, run=run, provider_id=candidate.provider_id, request=request,
+        budget = self.native_guard()
+        receipt = budget.claim_native_text(
+            session=session, run=run, provider_id=candidate.provider_id, request=request,
+        )
+        dispatch = receipt.require_dispatch()
+        session.commit()
+        try:
+            outcome: ProviderExecutionResult | ProviderExecutionError = provider.execute(
+                dispatch
             )
-            dispatch = receipt.require_dispatch()
-            session.commit()
-            try:
-                outcome: ProviderExecutionResult | ProviderExecutionError = provider.execute(
-                    dispatch
-                )
-            except ProviderExecutionError as error:
-                outcome = error
-            self.record_native_text_call(
-                repository=repository, run=run, budget=budget, candidate=candidate,
-                receipt=receipt, outcome=outcome, retry_count=retry,
-            )
-        else:
-            # Unbound local samples only; no configured adapter can enter here.
-            try:
-                outcome = self.execute_provider(
-                    provider, request, session=session, run=run, provider_id=candidate.provider_id,
-                )
-                command = ProviderCallEvidenceCommand.from_result(
-                    candidate, outcome, retry_count=retry
-                )
-            except ProviderExecutionError as error:
-                if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
-                    raise
-                outcome = error
-                command = ProviderCallEvidenceCommand.from_error(
-                    candidate,
-                    error,
-                    timeout_ms=request.timeout_ms,
-                    retry_count=retry,
-                )
-            self.record_provider_call(
-                repository=repository, run=run, command=command,
-                usage_context={"source_type": "image_prompt_translation"}
-                if request.ability_name == "npcink-cloud/image-prompt-translation" else None,
-            )
+        except ProviderExecutionError as error:
+            outcome = error
+        self.record_native_text_call(
+            repository=repository, run=run, budget=budget, candidate=candidate,
+            receipt=receipt, outcome=outcome, retry_count=retry,
+        )
         if isinstance(outcome, ProviderExecutionError):
             raise outcome
         return outcome
@@ -553,18 +527,6 @@ class RuntimeProviderExecutionService:
             )
         budget.native_limits(session, (c.provider_id for c in candidates))
 
-    def needs_text_budget(
-        self, profile_id: str, execution_kind: str, candidates: Sequence[ProviderCandidate],
-    ) -> bool:
-        # Production execution adapters carry their DB connection identity. A missing
-        # quote or stripped queue proof must not turn a managed route into a sample.
-        return requires_native_text_pricing(profile_id, execution_kind) or (
-            execution_kind == "text" and any(
-                getattr(self.providers.get(c.provider_id), "connection_route", None) is not None
-                for c in candidates
-            )
-        )
-
     def _require_native_text_chain(
         self, *, execution_kind: str, policy: dict[str, object],
         candidates: Sequence[ProviderCandidate],
@@ -629,7 +591,7 @@ class RuntimeProviderExecutionService:
                 )
                 return
         elif (
-            self.needs_text_budget(run.profile_id, run.execution_kind, candidates)
+            run.execution_kind == "text"
             or has_saved_text_price_cny(policy)
             or any(
                 getattr(c, "text_price_cny", None) is not None

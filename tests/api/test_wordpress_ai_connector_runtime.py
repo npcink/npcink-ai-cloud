@@ -43,6 +43,7 @@ from app.core.models import (
     HealthSnapshot,
     MediaArtifact,
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     ProviderConnection,
     RoutingBinding,
@@ -3602,19 +3603,119 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
-@pytest.mark.parametrize("daily_limit", [0.055, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
-def test_text_model_probe_budgets_each_dispatched_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
-) -> None:
-    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+def _price_first_probe(database_url, client, provider, daily_limit=1):
+    row = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+    ).json()["data"]["available_instances"]["text"][0]
+    assert row["connection_id"] == "openai" and row["text_price_cny"]["status"] == "missing"
+    price = client.put(
+        "/internal/service/admin/provider-connections/openai/text-price",
+        headers=build_internal_headers(idempotency_key="first-price"),
+        json={
+            **{key: row[key] for key in (
+                "model_id", "instance_id", "endpoint_variant", "expected_model_revision",
+                "expected_connection_updated_at",
+            )},
+            "unit": row["text_price_cny"]["unit"], "price_input": 2, "price_output": 8,
+        },
+    )
+    assert price.status_code == 200, price.text
+    assert not provider.requests
     with get_session(database_url) as session:
         session.add(ServiceSetting(
             setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
             status="ready", config_json={"providers": {"openai": {
-                "daily_usd": daily_limit, "monthly_usd": 1,
+                "daily_cny": daily_limit, "monthly_cny": 1,
             }}},
         ))
         session.commit()
+
+
+def test_rebind_same_price_after_endpoint_change_requires_explicit_input(tmp_path: Path) -> None:
+    url, client, provider = _build_client(tmp_path, qualify_text=False)
+    _price_first_probe(url, client, provider)
+    with get_session(url) as session:
+        session.get_one(ProviderConnection, "openai").base_url = "https://changed.test/v1"
+        session.commit()
+    row = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+    ).json()["data"]["available_instances"]["text"][0]
+    view = row["text_price_cny"]
+    assert view["status"] == "invalid" and view["is_free"] is None
+    assert set(view["rates"].values()) == {None}
+    response = client.put(
+        "/internal/service/admin/provider-connections/openai/text-price",
+        headers=build_internal_headers(idempotency_key="rebind-price"),
+        json={
+            **{key: row[key] for key in (
+                "model_id", "instance_id", "endpoint_variant", "expected_model_revision",
+                "expected_connection_updated_at",
+            )},
+            "unit": view["unit"], "price_input": 2, "price_output": 8,
+        },
+    )
+    assert response.status_code == 200 and not provider.requests
+    assert response.json()["data"]["revision"] != row["expected_model_revision"]
+
+
+@pytest.mark.parametrize(
+    "fault", [
+        "missing-price", "wrong-model", "missing-model", "missing-usage", "timeout", "length",
+        "tool_calls",
+    ]
+)
+def test_probe_does_not_release_unknown_cost_or_accept_wrong_results(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    url, client, provider = _build_client(tmp_path, qualify_text=False)
+    if fault != "missing-price":
+        _price_first_probe(url, client, provider, daily_limit=0.005)
+    sent = []
+
+    def execute(request):
+        sent.append(request)
+        if fault == "timeout":
+            raise ProviderExecutionError("provider.timeout", "timeout")
+        return ProviderExecutionResult(
+            output={"output_text": "ready", "reported_model_id": (
+                None if fault == "missing-model" else
+                "other" if fault == "wrong-model" else request.model_id
+            )},
+            latency_ms=1, tokens_in=7, tokens_out=4, cost=0,
+            finish_reason=fault if fault in {"length", "tool_calls"} else "stop",
+        )
+
+    monkeypatch.setattr(provider, "execute", execute)
+    response = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=build_internal_headers(idempotency_key="probe-fault"),
+        json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
+    )
+    assert response.status_code == 400
+    assert len(sent) == (0 if fault == "missing-price" else 1)
+    if fault == "missing-usage":
+        assert response.json()["error_code"] == "provider.budget_exceeded"
+    if fault in {"missing-model", "wrong-model"}:
+        assert response.json()["error_code"] == "model_test.model_mismatch"
+    if fault in {"tool_calls", "length"}:
+        assert response.json()["error_code"] == "capability_probe.incomplete"
+    with get_session(url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent)
+        for claim in claims:
+            counter = session.get_one(ProviderBudgetCounter, claim.scope_key)
+            assert claim.unit == "CNY" and claim.actual_cost is None
+            assert counter.reserved_cost == claim.reserved_cost > 0
+
+
+@pytest.mark.parametrize("daily_limit", [0.0042, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
+def test_text_model_probe_budgets_each_dispatched_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+    _price_first_probe(database_url, client, provider, daily_limit)
     sent: list[ProviderExecutionRequest] = []
 
     def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -3629,7 +3730,12 @@ def test_text_model_probe_budgets_each_dispatched_request(
         output = ["ready", '{"status":"ready"}'][len(sent)]
         sent.append(request)
         return ProviderExecutionResult(
-            output={"output_text": output}, latency_ms=1, tokens_in=7, tokens_out=4, cost=0.01,
+            output={"output_text": output, "reported_model_id": request.model_id},
+            latency_ms=1, tokens_in=7, tokens_out=4, cost=0,
+            reported_usage=NormalizedProviderUsage(
+                total_input_tokens=7, output_tokens=4, uncached_input_tokens=7,
+                cache_read_tokens=0, cache_write_tokens=0,
+            ),
         )
 
     monkeypatch.setattr(provider, "execute", execute)
@@ -3657,7 +3763,7 @@ def test_text_model_probe_budgets_each_dispatched_request(
     with get_session(database_url) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2 * len(sent) and {claim.run_id for claim in claims} == run_ids
-        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.000046)}
         assert not list(session.scalars(select(RunRecord)))
         assert not list(session.scalars(select(ProviderCallRecord)))
 

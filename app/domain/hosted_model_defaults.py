@@ -37,15 +37,6 @@ def runtime_candidate_source_profile_id(profile_id: str) -> str:
     return profile_id
 
 
-def requires_native_text_pricing(profile_id: str, execution_kind: str) -> bool:
-    # Bind admission and dispatch to the same owner even when the quote is missing.
-    return (
-        execution_kind == "text"
-        and profile_id != VISION_AI_PROFILE_ID
-        and runtime_candidate_source_profile_id(profile_id) == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    )
-
-
 def requires_native_image_pricing(profile_id: str, execution_kind: str) -> bool:
     return (
         execution_kind == "image_generation"

@@ -3,10 +3,12 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from dataclasses import FrozenInstanceError, dataclass
+from hashlib import sha256
 from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
@@ -18,10 +20,17 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import ProviderCallRecord, RunRecord, Site
-from app.domain.runtime.provider_budget import NativeTextBudgetSettlement
+from app.core.models import ProviderBudgetClaim, ProviderCallRecord, RunRecord, ServiceSetting, Site
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    NativeTextBudgetSettlement,
+    ProviderBudgetService,
+)
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     ProviderOutputDecision,
@@ -33,6 +42,7 @@ from app.domain.runtime.provider_execution import (
 class RecordingUsageRecorder:
     def __init__(self) -> None:
         self.calls: list[dict[str, object]] = []
+        self.amounts: list[float | None] = []
 
     def record_provider_call_usage(
         self,
@@ -43,6 +53,8 @@ class RecordingUsageRecorder:
         usage_context: dict[str, object] | None = None,
         native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> None:
+        if native_settlement is not None:
+            self.amounts.append(native_settlement.consume(session, provider_call).amount_cny)
         self.calls.append(
             {
                 "session": session,
@@ -58,7 +70,7 @@ class Candidate:
     provider_id: str
     model_id: str
     instance_id: str
-    endpoint_variant: str = "test"
+    endpoint_variant: str = "responses"
     region: str = "test-region"
     context_window: int | None = None
     price_input: float | None = None
@@ -80,6 +92,8 @@ class SequenceProvider:
         raise AssertionError("catalog is not used by provider execution tests")
 
     def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        if request.execution_kind == "text":
+            assert request.skip_legacy_text_cost is True
         self.attempts.append(request.retry_count)
         outcome = self.outcomes[len(self.attempts) - 1]
         if isinstance(outcome, ProviderExecutionError):
@@ -157,7 +171,7 @@ def create_run(
         execution_tier="cloud",
         execution_pattern="inline",
         data_classification=data_classification,
-        profile_id="text.balanced",
+        profile_id="vision.default" if execution_kind == "vision" else "text.balanced",
         canonical_run_id=None,
         status="running",
         idempotency_key=f"idem-{run_id}",
@@ -284,6 +298,7 @@ def provider_success(text: str) -> ProviderExecutionResult:
         tokens_in=4,
         tokens_out=3,
         cost=0.2,
+        reported_usage=NormalizedProviderUsage(4, 3, 4, 0, 0),
     )
 
 
@@ -298,6 +313,7 @@ def execution_service(
     return RuntimeProviderExecutionService(
         usage_recorder=usage_recorder or RecordingUsageRecorder(),
         providers=providers,
+        budget_guard=ProviderBudgetService(),
         run_controller=controller,
         input_preprocessor=lambda run, **kwargs: kwargs["input_payload"],
         output_preparer=output_preparer
@@ -309,6 +325,67 @@ def execution_service(
         ),
         output_finalizer=output_finalizer or (lambda run, **kwargs: kwargs["provider_output"]),
     )
+
+
+def execute_chain(
+    service: RuntimeProviderExecutionService, *, repository: RuntimeRepository,
+    run: RunRecord, candidates: list[Candidate], input_payload: dict[str, Any],
+) -> None:
+    # These engine tests start after routing. Freeze the same ordered inputs as admission.
+    if run.execution_kind == "text":
+        proofs = {
+            c.instance_id: sha256(
+                f"{c.provider_id}:{c.model_id}:{c.instance_id}:{c.endpoint_variant}".encode()
+            ).hexdigest() for c in candidates
+        }
+        run.policy_json = {
+            **run.policy_json,
+            FROZEN_TEXT_ROUTES: proofs,
+            "routing_explainability": {"candidate_order": [c.instance_id for c in candidates]},
+            "routing_candidates": [{
+                "provider_id": c.provider_id, "model_id": c.model_id,
+                "instance_id": c.instance_id, "endpoint_variant": c.endpoint_variant,
+                "context_window": c.context_window,
+                TEXT_PRICE_CNY: {
+                    "unit": CNY_TEXT_PRICE_UNIT, "source": "operator_text_price_cny",
+                    "revision": "fixture", "route_fingerprint": proofs[c.instance_id],
+                    "price_input": 2, "price_output": 8,
+                    "price_cache_read": 0.04, "price_cache_write": 3,
+                },
+            } for c in candidates],
+        }
+    if run.execution_kind in {"text", "vision"}:
+        limits = (
+            {"daily_cny": 1, "monthly_cny": 10} if run.execution_kind == "text"
+            else {"daily_usd": 1, "monthly_usd": 10}
+        )
+        repository.session.merge(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+            enabled=True, status="ready", config_json={"providers": {
+                c.provider_id: limits for c in candidates
+            }},
+        ))
+        repository.session.flush()
+    service.execute_candidate_chain(
+        repository=repository, run=run, candidates=candidates, input_payload=input_payload,
+    )
+
+
+def test_text_without_frozen_quote_never_dispatches(database_url: str) -> None:
+    provider = SequenceProvider("primary", [provider_success("must not run")])
+    service = execution_service(
+        providers={"primary": provider}, controller=RecordingRunController(),
+    )
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        run = create_run(repository, run_id="run_missing_quote")
+        service.execute_candidate_chain(
+            repository=repository, run=run, input_payload={"input": "short"},
+            candidates=[Candidate("primary", "model", "instance")],
+        )
+        assert (run.status, run.error_code) == ("failed", "provider.budget_configuration_missing")
+        assert not provider.attempts and not repository.list_provider_calls(run.run_id)
+        assert session.scalar(select(ProviderBudgetClaim)) is None
 
 
 def test_candidate_engine_retries_then_falls_back_and_succeeds(database_url: str) -> None:
@@ -333,7 +410,8 @@ def test_candidate_engine_retries_then_falls_back_and_succeeds(database_url: str
             run_id="run_retry_fallback",
             policy={"allow_fallback": True, "max_retries": 1, "timeout_ms": 500},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[
@@ -355,8 +433,9 @@ def test_candidate_engine_retries_then_falls_back_and_succeeds(database_url: str
         ]
 
 
+@pytest.mark.parametrize("kind", ["text", "vision"])
 def test_context_preflight_skips_small_model_and_falls_back_without_upstream_call(
-    database_url: str,
+    database_url: str, kind: str,
 ) -> None:
     primary = SequenceProvider("primary", [provider_success("must not run")])
     fallback = SequenceProvider("fallback", [provider_success("fallback result")])
@@ -371,10 +450,12 @@ def test_context_preflight_skips_small_model_and_falls_back_without_upstream_cal
         repository = RuntimeRepository(session)
         run = create_run(
             repository,
+            execution_kind=kind,
             run_id="run_context_preflight_fallback",
             policy={"allow_fallback": True, "max_retries": 2},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[
@@ -401,6 +482,12 @@ def test_context_preflight_skips_small_model_and_falls_back_without_upstream_cal
         assert run.status == "succeeded"
         assert run.selected_provider_id == "fallback"
         provider_calls = repository.list_provider_calls(run.run_id)
+        if kind == "text":
+            assert [(c.provider_id, c.error_code) for c in provider_calls] == [("fallback", None)]
+            assert usage_recorder.amounts == [0.000032]
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2 and all(c.provider_id == "fallback" for c in claims)
+            return
         assert [call.error_code for call in provider_calls] == [
             "provider.context_overflow",
             None,
@@ -426,8 +513,9 @@ def test_context_preflight_skips_small_model_and_falls_back_without_upstream_cal
 
 
 @pytest.mark.parametrize("source, estimated_tokens", [("a" * 300, 75), ("文😀" * 25000, 50000)])
+@pytest.mark.parametrize("kind", ["text", "vision"])
 def test_context_preflight_fails_closed_without_rewriting_or_upstream_usage(
-    database_url: str,
+    database_url: str, kind: str,
     source: str,
     estimated_tokens: int,
 ) -> None:
@@ -445,10 +533,12 @@ def test_context_preflight_fails_closed_without_rewriting_or_upstream_usage(
         repository = RuntimeRepository(session)
         run = create_run(
             repository,
+            execution_kind=kind,
             run_id="run_context_preflight_fail_closed",
             policy={"allow_fallback": False, "max_retries": 2},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[
@@ -468,6 +558,10 @@ def test_context_preflight_fails_closed_without_rewriting_or_upstream_usage(
         assert run.status == "failed"
         assert run.error_code == "provider.context_overflow"
         provider_calls = repository.list_provider_calls(run.run_id)
+        if kind == "text":
+            assert provider_calls == [] and usage_recorder.calls == []
+            assert session.scalar(select(ProviderBudgetClaim)) is None
+            return
         assert len(provider_calls) == 1
         assert provider_calls[0].tokens_in == 0
         assert provider_calls[0].tokens_out == 0
@@ -485,7 +579,10 @@ def test_context_preflight_fails_closed_without_rewriting_or_upstream_usage(
         assert "input" not in usage_recorder.calls[0]["usage_context"]
 
 
-def test_provider_result_passes_cache_usage_context_to_metering(database_url: str) -> None:
+@pytest.mark.parametrize("kind", ["text", "vision"])
+def test_provider_result_passes_cache_usage_context_to_metering(
+    database_url: str, kind: str,
+) -> None:
     provider = SequenceProvider(
         "primary",
         [
@@ -500,6 +597,7 @@ def test_provider_result_passes_cache_usage_context_to_metering(database_url: st
                 cache_write_tokens=100,
                 reasoning_tokens=20,
                 cost_estimate_mode="cache_rates",
+                reported_usage=NormalizedProviderUsage(1000, 50, 100, 800, 100, 20),
             )
         ],
     )
@@ -512,8 +610,9 @@ def test_provider_result_passes_cache_usage_context_to_metering(database_url: st
 
     with get_session(database_url) as session:
         repository = RuntimeRepository(session)
-        run = create_run(repository, run_id="run_cache_metering")
-        service.execute_candidate_chain(
+        run = create_run(repository, execution_kind=kind, run_id="run_cache_metering")
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[Candidate("primary", "model", "instance")],
@@ -526,8 +625,14 @@ def test_provider_result_passes_cache_usage_context_to_metering(database_url: st
             "cache_read_tokens": 800,
             "cache_write_tokens": 100,
             "reasoning_tokens": 20,
-            "cache_hit_ratio": 0.8,
-            "cost_estimate_mode": "cache_rates",
+            **({"cache_hit_ratio": 0.8, "cost_estimate_mode": "cache_rates"}
+               if kind == "vision" else {}),
+        }
+        assert usage_recorder.amounts == ([0.000932] if kind == "text" else [])
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2
+        assert {(c.unit, c.status, c.actual_cost) for c in claims} == {
+            ("CNY", "reconciled", 0.000932) if kind == "text" else ("USD", "reconciled", 0.004)
         }
 
 
@@ -549,7 +654,8 @@ def test_candidate_engine_stops_on_nonfallbackable_error(database_url: str) -> N
             run_id="run_nonfallbackable",
             policy={"allow_fallback": True, "max_retries": 2},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[
@@ -590,7 +696,8 @@ def test_candidate_engine_canonicalizes_image_provider_errors_before_persistence
             execution_kind="image_generation",
             policy={"allow_fallback": False},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[Candidate("primary", "model-primary", "instance-primary")],
@@ -624,7 +731,8 @@ def test_candidate_engine_redacts_no_store_provider_error_before_persistence(
             policy={"allow_fallback": False, "storage_mode": "no_store"},
             data_classification="pii",
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[Candidate("primary", "model-primary", "instance-primary")],
@@ -658,7 +766,8 @@ def test_candidate_engine_canonicalizes_vision_provider_errors_before_persistenc
             execution_kind="vision",
             policy={"allow_fallback": False},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[Candidate("primary", "model-primary", "instance-primary")],
@@ -671,7 +780,8 @@ def test_candidate_engine_canonicalizes_vision_provider_errors_before_persistenc
         assert leaked_message not in (run.error_message or "")
 
 
-def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
+@pytest.mark.parametrize("kind", ["text", "vision"])
+def test_candidate_engine_rejected_output_falls_back(database_url: str, kind: str) -> None:
     primary = SequenceProvider("primary", [provider_success("reject")])
     fallback = SequenceProvider("fallback", [provider_success("accept")])
     usage_recorder = RecordingUsageRecorder()
@@ -700,10 +810,12 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
         repository = RuntimeRepository(session)
         run = create_run(
             repository,
+            execution_kind=kind,
             run_id="run_rejected_fallback",
             policy={"allow_fallback": True},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[
@@ -724,6 +836,12 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
             (4, 3, 0), (4, 3, 0),
         ]
         assert len(usage_recorder.calls) == 2
+        if kind == "text":
+            assert usage_recorder.amounts == [0.000032, 0.000032]
+            assert [c["usage_context"] for c in usage_recorder.calls] == [
+                {"input_tokens_uncached": 4, "cache_read_tokens": 0, "cache_write_tokens": 0},
+            ] * 2
+            return
         assert usage_recorder.calls[1]["usage_context"] == {}
         assert usage_recorder.calls[0]["usage_context"] == {
             "output_quality_reason": "test_rejected_shape",
@@ -752,7 +870,8 @@ def test_candidate_engine_rejected_output_retries_before_success(database_url: s
             run_id="run_rejected_retry",
             policy={"allow_fallback": False, "max_retries": 1},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[Candidate("primary", "model-primary", "instance-primary")],
@@ -812,7 +931,8 @@ def test_finalization_failure_follows_success_evidence_and_cancel_stops_attempts
             output_finalizer=fail_finalization,
             usage_recorder=usage_recorder,
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
             candidates=[
@@ -837,7 +957,8 @@ def test_finalization_failure_follows_success_evidence_and_cancel_stops_attempts
             providers={"cancel": canceled_provider},
             controller=RecordingRunController(cancel_on_check=1),
         )
-        canceled_service.execute_candidate_chain(
+        execute_chain(
+            canceled_service,
             repository=repository,
             run=canceled_run,
             candidates=[Candidate("cancel", "model", "instance")],
@@ -981,10 +1102,12 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
     result = provider_success("a partial paragraph")
     result.finish_reason = reason
     result.tokens_in, result.tokens_out, result.cost = 100, 50, 0.25
+    result.reported_usage = NormalizedProviderUsage(100, 50, 100, 0, 0)
     outcome = result
     if reason == "responses_incomplete":
         outcome = ProviderExecutionError(
             "provider.output_contract_invalid", "incomplete", tokens_in=100,
+            reported_usage=result.reported_usage,
             tokens_out=50, cost=0.25, usage_context={"response_status": "incomplete"},
         )
     primary = SequenceProvider("primary", [outcome])
@@ -1004,10 +1127,11 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
         run = create_run(
             repository, run_id="run_partial", policy={"allow_fallback": True, "max_retries": 2}
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository,
             run=run,
-            candidates=[Candidate("primary", "m", "i"), Candidate("fallback", "m", "i")],
+            candidates=[Candidate("primary", "m", "i"), Candidate("fallback", "m", "fallback-i")],
             input_payload={
                 "input": "original",
                 "metadata": {
@@ -1022,6 +1146,7 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
         calls = repository.list_provider_calls(run.run_id)
         assert len(calls) == 1
         assert calls[0].tokens_out == 50 and calls[0].cost == 0
+        assert recorder.amounts == [0.0006]
 
 
 @pytest.mark.parametrize("terminal", ["provider.output_incomplete", "provider.output_too_large"])
@@ -1041,7 +1166,8 @@ def test_terminal_output_rejection_keeps_the_actual_slot_without_resending(
             repository, run_id="run_rejected_backup",
             policy={"allow_fallback": True, "max_retries": 1},
         )
-        service.execute_candidate_chain(
+        execute_chain(
+            service,
             repository=repository, run=run, input_payload={},
             candidates=[
                 Candidate("missing", "m1", "i1"), Candidate("backup", "m2", "i2"),

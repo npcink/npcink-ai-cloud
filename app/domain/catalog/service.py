@@ -356,8 +356,8 @@ class CatalogService:
                 raise unverified()
             # A catalog model has one tariff. Do not copy it to a second protocol or route.
             endpoints = {"image_generations"} if image else TEXT_ENDPOINTS
-            targets = [row for row in repository.list_instances_for_model(model_id)
-                       if row.endpoint_variant in endpoints]
+            instances = repository.list_instances_for_model(model_id)
+            targets = [row for row in instances if row.endpoint_variant in endpoints]
             if len(targets) != 1:
                 raise unverified()
             target = targets[0]
@@ -376,7 +376,15 @@ class CatalogService:
             binding = (image_dispatch_fingerprint if image else text_dispatch_fingerprint)(
                 target, route
             )
-            if fingerprint is None or binding is None or not capability_evidence_is_current(
+            if fingerprint is None or binding is None:
+                raise unverified()
+            # Bootstrap the same bound tariff for a first Responses text probe. A price
+            # is not capability evidence; consumers must verify the route separately.
+            can_price_before_probe = (
+                capability == "text" and model.feature == "text"
+                and target.endpoint_variant == "responses" and len(instances) == 1
+            )
+            if not can_price_before_probe and not capability_evidence_is_current(
                 repository.get_capability_evidence(
                     instance_id=instance_id, capability=capability, route_fingerprint=fingerprint,
                     for_update=True,

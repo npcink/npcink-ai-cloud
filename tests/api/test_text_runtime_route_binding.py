@@ -11,6 +11,7 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.route_identity import provider_connection_route
 from app.core.db import get_session
 from app.core.models import (
+    CatalogCapabilityEvidence,
     CatalogInstance,
     CatalogModel,
     CreditLedgerEntry,
@@ -29,7 +30,11 @@ from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.routing.service import RoutingService
-from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
+from app.domain.runtime.provider_budget import (
+    IMAGE_PROMPT_ROUTE,
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+)
+from app.domain.runtime.service import RuntimeService
 from app.workers.runtime_queue import _build_runtime_service
 from tests.api.test_article_review_runtime import review_payload
 from tests.api.test_wordpress_ai_connector_runtime import (
@@ -39,7 +44,9 @@ from tests.api.test_wordpress_ai_connector_runtime import (
     _editorial_notes_payload,
     _execute,
     _get_result,
+    _image_payload,
     _payload,
+    _price_image,
     _resolve,
 )
 from tests.conftest import (
@@ -72,7 +79,8 @@ BACKUP = "zz-openai-wp-ai-connector-fallback-test"
 
 @pytest.mark.parametrize("scenario", [
     "stable", "label-price-rotation", "host-reverified", "model-removed", "warm-stale",
-    "warm-disabled", "credential-removed", "protocol-changed", "duplicate-late",
+    "unhealthy", "deprecated", "warm-disabled", "credential-removed", "protocol-changed",
+    "duplicate-late",
     "bad-endpoint", "bad-model", "bad-instance", "empty-model", "duplicate-inline",
     "stable-inline", "drift-inline", "withdrawn-inline",
     "ordered", "reversed", "no-order", "no-quote", "no-snapshot", "no-cny-limits",
@@ -198,6 +206,10 @@ def test_text_dispatch_requires_the_frozen_configured_route(
             )
         elif scenario == "host-reverified":
             row.base_url = "https://b.invalid/v1"
+        elif scenario == "unhealthy":
+            session.get_one(CatalogInstance, PRIMARY).health_status = "unhealthy"
+        elif scenario == "deprecated":
+            session.get_one(CatalogModel, MODEL).is_deprecated = True
         elif scenario == "model-removed":
             row.config_json = {**row.config_json, "model_ids": []}
         elif scenario == "warm-disabled":
@@ -347,6 +359,13 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
         )
     ]
     + [
+        pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
+        for use in ("ordinary", "text.balanced", "text.free-gpt55")
+        for mode, case in (("inline", "unverified"), ("queue", "unverified"), ("queue", "revoked"))
+    ]
+    + [
+        pytest.param("ordinary", "inline", "wrong-source"),
+        pytest.param("ordinary", "queue", "old-revision"),
         pytest.param("smart-ask", "queue", "valid-postgres", id="smart-ask-queue-valid-postgres"),
         pytest.param(
             "ordinary", "inline", "unpriced-legacy", id="ordinary-unpriced-with-legacy-limits"
@@ -365,7 +384,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
     services = client.app.state.services
     services.providers.clear()
-    controlled_write = case in {"free", "valid", "valid-postgres", "quote-lost"}
+    controlled_write = case in {"free", "valid", "valid-postgres", "quote-lost", "revoked"}
     payload, profile_id, output = _shared_text_request(use)
     sent: list[str] = []
 
@@ -418,7 +437,11 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             for model_id, instance_id in ((MODEL, PRIMARY), (BACKUP_MODEL, BACKUP)):
                 model = session.get_one(CatalogModel, model_id)
                 instance = session.get_one(CatalogInstance, instance_id)
-                quote = {**QUOTE, "route_fingerprint": text_dispatch_fingerprint(instance, route)}
+                quote = {
+                    **QUOTE, "route_fingerprint": text_dispatch_fingerprint(instance, route),
+                    "source": "other" if case == "wrong-source" else "operator_text_price_cny",
+                    "revision": "old" if case == "old-revision" else model.revision,
+                }
                 if case not in {"unpriced", "unpriced-legacy"} and not (
                     model_id == BACKUP_MODEL and case == "unpriced-backup"
                 ):
@@ -439,7 +462,8 @@ def test_native_text_static_preflight_before_commercial_acceptance(
                 enabled=True, status="ready", config_json={"providers": providers},
             ))
         session.commit()
-    seed_verified_text_model_evidence(url)
+    if case != "unverified":
+        seed_verified_text_model_evidence(url)
 
     def publish_price(*, name: str, price_input: float) -> str:
         with get_session(url) as session:
@@ -484,8 +508,10 @@ def test_native_text_static_preflight_before_commercial_acceptance(
         })
     response = _execute(client, payload, idempotency_key="cny-preflight")
     if not controlled_write:
-        assert response.status_code == 503
-        assert response.json()["error_code"] == "runtime.execute_failed"
+        assert (response.status_code, response.json()["error_code"]) == (
+            (400, "routing.no_candidates") if case == "unverified"
+            else (503, "runtime.execute_failed")
+        )
         assert not sent
         with get_session(url) as session:
             for table in (RunRecord, ProviderBudgetClaim, ProviderCallRecord, UsageMeterEvent,
@@ -498,6 +524,14 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     if mode == "queue":
         assert response.json()["data"]["status"] == "queued" and not sent
         assert publish_price(name="changed-after-queue", price_input=99) != price_revision
+        if case == "revoked":
+            with get_session(url) as session:
+                proof = session.scalars(select(CatalogCapabilityEvidence).where(
+                    CatalogCapabilityEvidence.instance_id == PRIMARY,
+                    CatalogCapabilityEvidence.capability == "text",
+                )).one()
+                proof.state = "failed"
+                session.commit()
         if case == "quote-lost":
             with get_session(url) as session:
                 run = session.get_one(RunRecord, run_id)
@@ -516,10 +550,13 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     )
     assert repeat.status_code == 200 and repeat.json()["data"]["run_id"] == run_id
     assert repeat.json()["data"]["idempotent_replay"] is True
-    if case == "quote-lost":
+    if case in {"quote-lost", "revoked"}:
         with get_session(url) as session:
             run = session.get_one(RunRecord, run_id)
-            assert (run.status, run.error_code) == ("failed", "runtime.execute_failed")
+            assert (run.status, run.error_code) == (
+                "failed",
+                "routing.text_route_changed" if case == "revoked" else "runtime.execute_failed",
+            )
             assert not list(session.scalars(select(ProviderBudgetClaim)))
             assert not list(session.scalars(select(ProviderCallRecord)))
             assert all(
@@ -743,3 +780,53 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
                 "CNY",
                 0.0028,
             )
+
+
+@pytest.mark.parametrize("mode", ["inline", "queue"])
+def test_required_image_translation_needs_live_text_evidence(tmp_path: Path, mode: str) -> None:
+    url, client, provider = _build_client(tmp_path, price_text=True)
+    _price_image(url, client, price=0.125, budget=False)
+    with get_session(url) as session:
+        for profile in ("text.free-gpt55", "text.balanced"):
+            session.get_one(RoutingBinding, profile).candidate_instance_ids = [PRIMARY]
+        session.commit()
+
+    def remove_proof() -> None:
+        with get_session(url) as session:
+            session.delete(session.scalars(select(CatalogCapabilityEvidence).where(
+                CatalogCapabilityEvidence.instance_id == PRIMARY,
+                CatalogCapabilityEvidence.capability == "text",
+            )).one())
+            session.commit()
+
+    payload = _image_payload({"prompt": "办公室插图", "review": {
+        "source_prompt_reviewed_by_operator": True, "prompt_translation_mode": "required",
+    }})
+    if mode == "queue":
+        payload.update(execution_pattern="whole_run_offload", task_backend={
+            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred",
+            "polling_interval_sec": 1,
+        })
+    else:
+        remove_proof()
+    response = _execute(client, payload, idempotency_key="translation-proof")
+    assert response.status_code == 200, response.text
+    if mode == "queue":
+        assert response.json()["data"]["status"] == "queued"
+        with get_session(url) as session:
+            snapshot = session.scalars(select(RunRecord)).one().policy_json[IMAGE_PROMPT_ROUTE]
+            assert snapshot[FROZEN_TEXT_ROUTES][PRIMARY]
+            assert snapshot["routing_candidates"][0][TEXT_PRICE_CNY]
+        remove_proof()
+        worker = RuntimeService(
+            url, settings=client.app.state.services.settings, providers={"openai": provider},
+        )
+        assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
+    assert not provider.requests
+    with get_session(url) as session:
+        run = session.scalars(select(RunRecord)).one()
+        assert (run.status, run.error_code) == (
+            "failed", "image_generation.prompt_translation_unavailable",
+        )
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(ProviderBudgetClaim)))

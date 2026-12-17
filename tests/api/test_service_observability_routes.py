@@ -20,7 +20,6 @@ from app.workers.ops_cadence import run_due_tasks
 from tests.api.service_routes_test_support import (
     _build_client,
     _runtime_service_settings,
-    _seed_openai_text_model_allowlist,
 )
 from tests.conftest import (
     build_auth_headers,
@@ -290,8 +289,7 @@ def test_image_source_readonly_metrics_summarizes_fast_first_runtime(
 
 
 def test_service_routes_cleanup_retention_and_record_audit(tmp_path: Path) -> None:
-    database_url, client = _build_client(tmp_path)
-    _seed_openai_text_model_allowlist(database_url)
+    database_url, client = _build_client(tmp_path, priced_text=True)
     seed_site_auth(
         database_url,
         site_id="site_cleanup",

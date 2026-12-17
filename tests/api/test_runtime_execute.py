@@ -23,6 +23,7 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import SAMPLE_IMAGE_PNG, OpenAIProviderAdapter
 from app.adapters.queue.in_memory import InMemoryRuntimeQueue
@@ -33,15 +34,19 @@ from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     SITE_API_KEY_STATUS_REVOKED,
     AccountSubscription,
+    CatalogCapabilityEvidence,
     CatalogInstance,
     CatalogModel,
+    CatalogProvider,
     CreditLedgerEntry,
     MediaArtifact,
     PlanVersion,
+    ProviderBudgetClaim,
     ProviderCallRecord,
     RoutingBinding,
     RunRecord,
     RuntimeGuardEvent,
+    ServiceSetting,
     Site,
     SiteApiKey,
     UsageMeterEvent,
@@ -74,6 +79,10 @@ from app.domain.media_artifacts.store import (
 )
 from app.domain.runtime.errors import RuntimeQuotaExceededError
 from app.domain.runtime.models import RuntimeRequest
+from app.domain.runtime.provider_budget import (
+    IMAGE_PROMPT_ROUTE,
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+)
 from app.domain.runtime.service import RuntimeService
 from app.domain.web_search.service import (
     WebSearchExecutionResult,
@@ -82,15 +91,13 @@ from app.domain.web_search.service import (
 from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from tests.api.web_search_support import seed_search
 from tests.conftest import (
-    bind_fixture_provider_route,
+    bind_priced_text_fixture,
     build_auth_headers,
     merge_json_headers,
     seed_openai_model_allowlist,
     seed_provider_model_allowlist,
     seed_site_auth,
-    seed_text_pricing,
     seed_verified_capability_evidence_for_catalog,
-    seed_verified_text_model_evidence,
 )
 
 
@@ -105,6 +112,25 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'runtime-api.sqlite3'}"
 
 
+class MeteredSample(OpenAIProviderAdapter):
+    def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        result = super().execute(request)
+        if request.execution_kind == "text":
+            result.reported_usage = NormalizedProviderUsage(
+                result.tokens_in, result.tokens_out, result.tokens_in, 0, 0,
+            )
+        return result
+
+
+def _bind_text(database_url: str, provider: ProviderAdapter) -> None:
+    with get_session(database_url) as session:
+        models = list(session.scalars(select(CatalogModel.model_id).where(
+            CatalogModel.provider_id == "openai", CatalogModel.feature == "text",
+        )))
+    seed_openai_model_allowlist(database_url, model_ids=models)
+    bind_priced_text_fixture(database_url, provider)
+
+
 def _build_client(
     tmp_path: Path,
     *,
@@ -113,11 +139,37 @@ def _build_client(
     callback_dispatcher: RuntimeCallbackDispatcher | None = None,
     settings_overrides: dict[str, object] | None = None,
     bootstrap_catalog: bool = True,
+    qualify_text: bool = True,
+    translation: bool = False,
 ) -> tuple[str, TestClient]:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     if bootstrap_catalog:
+        providers = providers or {"openai": MeteredSample()}
         CatalogService(database_url, providers=providers).refresh_catalog()
+        if qualify_text and "openai" in providers:
+            _bind_text(database_url, providers["openai"])
+        if translation:
+            # Keep the legacy sample image dispatch separate from the CNY text account.
+            image_id = "fixture_image"
+            providers = {**providers, image_id: providers["openai"]}
+            with get_session(database_url) as session:
+                session.add(CatalogProvider(provider_id=image_id, display_name="Image fixture",
+                                            adapter_type="openai"))
+                session.flush()
+                model = session.get_one(CatalogModel, GROK_IMAGINE_IMAGE_MODEL_ID)
+                model.provider_id = image_id
+                for instance in session.scalars(select(CatalogInstance).where(
+                    CatalogInstance.model_id == model.model_id,
+                )):
+                    instance.provider_id = image_id
+                setting = session.get_one(
+                    ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                )
+                setting.config_json = {**setting.config_json, "providers": {
+                    **setting.config_json["providers"], image_id: {"account_class": "test"},
+                }}
+                session.commit()
         seed_verified_capability_evidence_for_catalog(database_url)
     seed_site_auth(
         database_url,
@@ -197,6 +249,7 @@ class SequencedProviderAdapter(OpenAIProviderAdapter):
         outcome = outcomes[min(attempt_index, len(outcomes) - 1)]
         if outcome["kind"] == "error":
             retryable = outcome.get("retryable")
+            usage = outcome.get("reported_usage")
             raise ProviderExecutionError(
                 str(outcome["error_code"]),
                 str(outcome["message"]),
@@ -204,6 +257,7 @@ class SequencedProviderAdapter(OpenAIProviderAdapter):
                 tokens_in=int(outcome.get("tokens_in", 0)),
                 tokens_out=int(outcome.get("tokens_out", 0)),
                 cost=float(outcome.get("cost", 0.0)),
+                reported_usage=usage if isinstance(usage, NormalizedProviderUsage) else None,
             )
 
         output_text = str(outcome.get("output_text", "sequenced success"))
@@ -248,7 +302,18 @@ class RecordingProviderAdapter(OpenAIProviderAdapter):
 
 
 def _mock_search_wire(settings: Settings, monkeypatch: Any, *, failure: bool = False) -> None:
+    with get_session(settings.database_url) as session:
+        budget = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        text_limits = budget.config_json["providers"]
+        session.delete(budget)
+        session.commit()
     seed_search(settings, "legacy-parent")
+    with get_session(settings.database_url) as session:
+        budget = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        budget.config_json = {**budget.config_json, "providers": {
+            **budget.config_json["providers"], **text_limits,
+        }}
+        session.commit()
 
     def send(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://api.deepseek.com/v1/tools/search"
@@ -279,7 +344,7 @@ def test_runtime_auto_web_search_enriches_provider_input(
     provider = RecordingProviderAdapter()
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
+    _bind_text(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_alpha",
@@ -370,7 +435,7 @@ def test_runtime_auto_web_search_rejects_retired_or_preview_source(
     provider = RecordingProviderAdapter()
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
+    _bind_text(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_alpha",
@@ -418,7 +483,7 @@ def test_runtime_auto_web_search_is_included_in_budget_preflight(
     provider = RecordingProviderAdapter()
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
+    _bind_text(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_alpha",
@@ -466,7 +531,7 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
     provider = RecordingProviderAdapter()
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
+    _bind_text(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_alpha",
@@ -534,7 +599,7 @@ def test_runtime_auto_web_search_dry_run_does_not_call_search(
     provider = RecordingProviderAdapter()
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
+    _bind_text(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_alpha",
@@ -605,7 +670,7 @@ def test_runtime_auto_web_search_requires_openclaw_declaration(
     provider = RecordingProviderAdapter()
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
+    _bind_text(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_alpha",
@@ -954,6 +1019,11 @@ def test_execute_route_runs_and_supports_idempotency(tmp_path: Path) -> None:
         "tokens_in",
         "tokens_out",
         "tokens_total",
+        "cost_cny",
+        "input_tokens_uncached",
+    ]
+    assert [(event.quantity, event.currency) for event in meter_events[-2:]] == [
+        (0.000048, "CNY"), (4.0, None),
     ]
     assert all(event.ability_family == "workflow" for event in meter_events)
 
@@ -1005,15 +1075,11 @@ def test_execute_route_defaults_text_requests_to_free_gpt55(tmp_path: Path) -> N
 def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     provider = RecordingProviderAdapter()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
-    seed_openai_model_allowlist(database_url)
-    bind_fixture_provider_route(database_url, provider)
-    seed_verified_text_model_evidence(database_url)
     with get_session(database_url) as session:
         primary = "openai-us-east-text-balanced"
         session.get_one(
             RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
         ).candidate_instance_ids = [primary]
-        seed_text_pricing(session, [primary])
         session.commit()
     payload = {
         "site_id": "site_alpha",
@@ -1058,7 +1124,7 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
 def test_execute_route_defaults_image_generation_to_grok_imagine(
     tmp_path: Path,
 ) -> None:
-    database_url, client = _build_client(tmp_path)
+    database_url, client = _build_client(tmp_path, qualify_text=False)
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-cloud/generate-image",
@@ -1176,7 +1242,7 @@ def test_inline_image_cleanup_failure_is_quarantined_before_failed_run_commit(
 
     database_url, client = _build_client(
         tmp_path,
-        providers={"openai": InvalidSecondImageProvider()},
+        providers={"openai": InvalidSecondImageProvider()}, qualify_text=False,
     )
     delete_calls: list[str] = []
 
@@ -1309,7 +1375,7 @@ def test_image_generation_provider_errors_never_publish_upstream_bodies(
     )
     database_url, client = _build_client(
         tmp_path,
-        providers={"openai": provider},
+        providers={"openai": provider}, qualify_text=False,
         callback_dispatcher=callback_dispatcher,
     )
     seed_site_auth(
@@ -3174,6 +3240,7 @@ def test_execute_route_enqueues_whole_run_offload_and_worker_completes_it(
     worker = RuntimeService(
         database_url,
         settings=_runtime_service_settings(database_url),
+        providers=client.app.state.services.providers,
         runtime_queue=runtime_queue,
     )
     processed = worker.process_next_queued_run(timeout_seconds=1)
@@ -3291,6 +3358,7 @@ def test_cancel_route_cancels_queued_whole_run_before_worker_claim(tmp_path: Pat
     worker = RuntimeService(
         database_url,
         settings=_runtime_service_settings(database_url),
+        providers=client.app.state.services.providers,
         runtime_queue=runtime_queue,
     )
     assert worker.process_next_queued_run(timeout_seconds=1) is None
@@ -3444,6 +3512,7 @@ def test_execute_route_worker_can_drain_multiple_queued_runs_in_one_poll_cycle(
     worker = RuntimeService(
         database_url,
         settings=_runtime_service_settings(database_url),
+        providers=client.app.state.services.providers,
         runtime_queue=runtime_queue,
     )
     processed = worker.process_queued_runs(max_runs=2, timeout_seconds=1)
@@ -4869,6 +4938,7 @@ def test_failed_run_keeps_usage_without_untrusted_money_after_purge(
                         "error_code": "provider.invalid_request",
                         "message": "bad prompt payload",
                         "retryable": False,
+                        "reported_usage": NormalizedProviderUsage(9, 4, 9, 0, 0),
                         "tokens_in": 9,
                         "tokens_out": 4,
                         "cost": 0.42,
@@ -4930,7 +5000,10 @@ def test_failed_run_keeps_usage_without_untrusted_money_after_purge(
         ("tokens_in", 9.0),
         ("tokens_out", 4.0),
         ("tokens_total", 13.0),
+        ("cost_cny", 0.00005),  # (9 * 2 + 4 * 8) / 1M, never the untrusted 0.42.
+        ("input_tokens_uncached", 9.0),
     ]
+    assert meter_events[-2].currency == "CNY"
 
     with get_session(database_url) as session:
         meter_after = [
@@ -5226,6 +5299,7 @@ def test_openclaw_write_like_analysis_returns_proposal_input_envelope(tmp_path: 
     ((), FREE_GPT55_TEXT_PROFILE_ID, None),
     ((FREE_GPT55_TEXT_PROFILE_ID,), "text.balanced", None),
     ((FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"), None, None),
+    ((), None, None),  # Both profiles present, but no verified text route.
     ((), None, FREE_GPT55_TEXT_PROFILE_ID),
     ((FREE_GPT55_TEXT_PROFILE_ID,), None, "text.balanced"),
 ])
@@ -5256,7 +5330,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
             return super().execute(request)
 
     provider = TranslatingImageProvider()
-    database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    database_url, client = _build_client(tmp_path, providers={"openai": provider}, translation=True)
     with get_session(database_url) as session:
         for profile_id in removed:
             binding = session.get(RoutingBinding, profile_id)
@@ -5267,6 +5341,13 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
             chosen = session.get_one(CatalogInstance, binding.candidate_instance_ids[0])
             model = session.get_one(CatalogModel, chosen.model_id)
             model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {}}
+        elif not removed and expected_profile is None:
+            proofs = list(session.scalars(select(CatalogCapabilityEvidence).where(
+                CatalogCapabilityEvidence.capability == "text",
+            )))
+            assert proofs
+            for proof in proofs:
+                session.delete(proof)
         session.commit()
     payload = {
         "site_id": "site_alpha",
@@ -5322,9 +5403,19 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
     if expected_profile is None:
         data = response.json()["data"]
         assert data["status"] == "failed"
-        assert data["error_code"] == "image_generation.prompt_translation_unavailable"
+        assert replay.json()["data"]["run_id"] == data["run_id"]
         assert not provider.requests  # Neither the required translation nor actual generation ran.
         with get_session(database_url) as session:
+            run = session.get_one(RunRecord, data["run_id"])
+            route = run.policy_json[IMAGE_PROMPT_ROUTE]
+            if cny_profile:
+                # The verified route resolves, but its damaged quote blocks the first claim.
+                assert route["profile_id"] == cny_profile
+                assert route["routing_candidates"][0][TEXT_PRICE_CNY] == {}
+            else:
+                assert route == {}
+            assert data["error_code"] == "image_generation.prompt_translation_unavailable"
+            assert not list(session.scalars(select(ProviderBudgetClaim)))
             assert not list(session.scalars(select(ProviderCallRecord)))
             assert not list(session.scalars(select(UsageMeterEvent).where(
                 UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
@@ -5373,7 +5464,7 @@ def test_image_generation_stops_when_reviewed_prompt_translation_fails(
             return super().execute(request)
 
     provider = FailingTranslationProvider()
-    database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    database_url, client = _build_client(tmp_path, providers={"openai": provider}, translation=True)
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-cloud/generate-image",
@@ -5498,7 +5589,7 @@ def test_image_generation_retries_prompt_translation_before_generation(
             return super().execute(request)
 
     provider = RetryTranslationProvider()
-    database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    database_url, client = _build_client(tmp_path, providers={"openai": provider}, translation=True)
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-cloud/generate-image",

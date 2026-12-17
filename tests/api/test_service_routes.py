@@ -840,8 +840,7 @@ def test_service_routes_plan_version_label_conflict_is_readable(tmp_path: Path) 
 
 
 def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    database_url, client = _build_client(tmp_path)
-    _seed_openai_text_model_allowlist(database_url)
+    database_url, client = _build_client(tmp_path, priced_text=True)
 
     client.post(
         "/internal/service/accounts",
@@ -2458,8 +2457,7 @@ def test_credit_ledger_consume_credit_delta_must_be_integer(
 def test_service_routes_inspect_commercial_policy_and_reconciliation(
     tmp_path: Path,
 ) -> None:
-    database_url, client = _build_client(tmp_path)
-    _seed_openai_text_model_allowlist(database_url)
+    database_url, client = _build_client(tmp_path, priced_text=True)
 
     client.post(
         "/internal/service/accounts",
