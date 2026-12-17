@@ -22,7 +22,6 @@ from app.adapters.providers.base import (
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import execution_connections_by_provider
 from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
-from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL
 from app.core.config import (
     DEFAULT_EMBEDDING_MODEL,
     DEFAULT_EMBEDDING_PROVIDER,
@@ -97,9 +96,12 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
-    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_DIMENSIONS,
+    VL_METRIC,
+    VL_SPACE_ID,
     embedding_space_id,
+    matches_vl_profile,
 )
 
 if TYPE_CHECKING:
@@ -1464,9 +1466,9 @@ class SiteKnowledgeService:
             or run is None
             or self.settings.site_knowledge_vector_backend != "postgres_json"
             or self.vector_backend is not None
-            or self.embedding_model != VL_MODEL
+            or self.embedding_space_id != VL_SPACE_ID
             or self.embedding_dimensions != VL_DIMENSIONS
-            or self.settings.site_knowledge_vector_metric_type != "COSINE"
+            or self.settings.site_knowledge_vector_metric_type != VL_METRIC
             or not isinstance(run.policy_json, dict)
             or not isinstance(run.policy_json.get("embedding_price_cny"), dict)
         ):
@@ -1477,7 +1479,7 @@ class SiteKnowledgeService:
         source = self._embedding_source()
         if (
             source is None
-            or source.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
+            or not matches_vl_profile(source)
             or provider_connection_route(source).identity
             != run.policy_json["embedding_price_cny"].get("route")
         ):

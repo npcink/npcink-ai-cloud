@@ -23,7 +23,6 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import has_media_input
 from app.adapters.providers.registry import build_provider_adapters
-from app.adapters.providers.siliconflow import VL_MODEL
 from app.adapters.queue.base import RuntimeQueue
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
@@ -256,7 +255,10 @@ from app.domain.site_knowledge.metrics import (
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import ProgressCallback, SiteKnowledgeService
-from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_MODEL,
+)
 from app.domain.site_ops_analysis.contracts import (
     SITE_OPS_ANALYSIS_ABILITIES,
     SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
