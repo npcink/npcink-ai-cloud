@@ -2,9 +2,16 @@
 
 ## Status
 
-Accepted.
+**Revised 2026-12-17 — CNY only.** During internal development the operator
+retired dollar accounting without a compatibility period. Only a live CNY
+settlement authorizes a new `cost_cny` meter. Missing evidence is unknown,
+not free. Retire the paired USD meter, fallback rate, exchange settings,
+conversion helpers and Admin exchange panel together. Existing CNY evidence
+is read as stored, never revalued. Package and credit rules are unchanged.
 
-## Date
+The original decision below is historical, not instructions to restore FX.
+
+## Original date
 
 2026-07-28.
 

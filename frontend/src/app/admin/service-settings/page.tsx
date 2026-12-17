@@ -35,7 +35,6 @@ import {
   SMTP_TIMEOUT_FALLBACK,
   projectServiceSettingsForms,
   assertServiceSetting,
-  type AccountingFxForm,
   type AlipayForm,
   type EmailForm,
   type PlatformPreferencesForm,
@@ -43,7 +42,6 @@ import {
   providerBudgetReadRows,
   type ProviderBudgetForm,
   type ProviderBudgetProviderForm,
-  type NormalizedServiceSettingsData,
   type PortalPublicForm,
   type QQForm,
   type RegistrationForm,
@@ -53,14 +51,13 @@ import {
   type SiteRelinkPolicyForm,
 } from '@/features/admin/service-settings/service-settings-model';
 
-type ServiceSettingsTab = 'portal' | 'registration' | 'qq' | 'email' | 'payment' | 'accounting' | 'provider-budget' | 'site-relink' | 'system';
+type ServiceSettingsTab = 'portal' | 'registration' | 'qq' | 'email' | 'payment' | 'provider-budget' | 'site-relink' | 'system';
 const SERVICE_SETTINGS_TAB_IDS: readonly ServiceSettingsTab[] = [
   'portal',
   'registration',
   'qq',
   'email',
   'payment',
-  'accounting',
   'provider-budget',
   'site-relink',
   'system',
@@ -352,7 +349,7 @@ export default function AdminServiceSettingsPage() {
   const [editingField, setEditingField] = useState('');
   const [pendingTab, setPendingTab] = useState<ServiceSettingsTab | null>(null);
   const [pendingNavigationHref, setPendingNavigationHref] = useState('');
-  const [data, setData] = useState<NormalizedServiceSettingsData | null>(null);
+  const [data, setData] = useState<ServiceSettingsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState('');
   const operationRef = useRef(false);
@@ -420,12 +417,6 @@ export default function AdminServiceSettingsPage() {
     enabled: true,
     cooldown_days: RELINK_DAYS_FALLBACK,
   });
-  const [accountingFxForm, setAccountingFxForm] = useState<AccountingFxForm>({
-    usd_cny_rate: '7.200000',
-    effective_date: '2026-07-01',
-    source: 'operator_approved',
-    note: '',
-  });
   const [platformPreferencesForm, setPlatformPreferencesForm] = useState<PlatformPreferencesForm>({
     timezone: 'Asia/Shanghai',
   });
@@ -491,7 +482,6 @@ export default function AdminServiceSettingsPage() {
         setRegistrationForm(nextSavedForms.registration);
         setEmailForm(nextSavedForms.email);
         setAlipayForm(nextSavedForms.payment);
-        setAccountingFxForm(nextSavedForms.accounting);
         setSiteRelinkPolicyForm(nextSavedForms.siteRelink);
         setPlatformPreferencesForm(nextSavedForms.platformPreferences);
         setProviderBudgetForm(nextSavedForms.providerBudget);
@@ -580,7 +570,6 @@ export default function AdminServiceSettingsPage() {
       ['qq_login', t('admin.service_settings.metric_qq_login', {}, 'QQ login')],
       ['portal_email', t('admin.service_settings.metric_email', {}, 'Email delivery')],
       ['alipay_payment', t('admin.service_settings.metric_payment', {}, 'Payment')],
-      ['accounting_fx', t('admin.service_settings.metric_accounting_fx', {}, 'Accounting FX')],
       ['site_relink_policy', t('admin.service_settings.metric_site_relink', {}, 'Site relink')],
       ['provider_budget', t('admin.service_settings.metric_provider_budget', {}, 'AI budget')],
     ] as const;
@@ -833,26 +822,6 @@ export default function AdminServiceSettingsPage() {
     );
   }
 
-  function submitAccountingFx(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (activeValidationIssues.length > 0) {
-      setValidationAttempted(true);
-      setEditingField('');
-      return;
-    }
-    void saveJson(
-      '/api/admin/service-settings/accounting-fx',
-      {
-        usd_cny_rate: Number(accountingFxForm.usd_cny_rate),
-        effective_at: `${accountingFxForm.effective_date}T00:00:00Z`,
-        source: accountingFxForm.source,
-        note: accountingFxForm.note,
-      },
-      'accounting-fx',
-      t('admin.service_settings.accounting_fx_saved', {}, 'Accounting FX rate saved.')
-    );
-  }
-
   function canWriteBudget() {
     return providerBudgetReadReadyRef.current && savedFormsRef.current?.providerBudget.expected_revision === providerBudgetForm.expected_revision
       && !providerBudgetRuntimeReadActive.current && !settingsRequestActiveRef.current
@@ -1049,9 +1018,6 @@ export default function AdminServiceSettingsPage() {
     if (activeTab === 'site-relink') {
       return JSON.stringify(siteRelinkPolicyForm) !== JSON.stringify(savedForms.siteRelink);
     }
-    if (activeTab === 'accounting') {
-      return JSON.stringify(accountingFxForm) !== JSON.stringify(savedForms.accounting);
-    }
     if (activeTab === 'provider-budget') {
       return JSON.stringify(providerBudgetForm) !== JSON.stringify(savedForms.providerBudget);
     }
@@ -1158,36 +1124,6 @@ export default function AdminServiceSettingsPage() {
         );
       }
     }
-    if (activeTab === 'accounting') {
-      const rate = Number(accountingFxForm.usd_cny_rate);
-      if (!Number.isFinite(rate) || rate < 0.000001 || rate > 20) {
-        addIssue('usd_cny_rate',
-          t(
-            'admin.service_settings.validation_accounting_fx_rate',
-            {},
-            'Enter a USD/CNY rate from 0.000001 to 20.'
-          )
-        );
-      }
-      if (!accountingFxForm.effective_date) {
-        addIssue('effective_date',
-          t(
-            'admin.service_settings.validation_accounting_fx_date',
-            {},
-            'Select the accounting rate effective date.'
-          )
-        );
-      }
-      if (!accountingFxForm.source.trim()) {
-        addIssue('source',
-          t(
-            'admin.service_settings.validation_accounting_fx_source',
-            {},
-            'Enter the accounting rate source.'
-          )
-        );
-      }
-    }
     if (activeTab === 'provider-budget') {
       const warningRatio = Number(providerBudgetForm.warning_ratio);
       if (!Number.isFinite(warningRatio) || warningRatio < 1 || warningRatio > 100) {
@@ -1246,7 +1182,6 @@ export default function AdminServiceSettingsPage() {
     if (activeTab === 'email') setEmailForm(saved.email);
     if (activeTab === 'payment') setAlipayForm(saved.payment);
     if (activeTab === 'site-relink') setSiteRelinkPolicyForm(saved.siteRelink);
-    if (activeTab === 'accounting') setAccountingFxForm(saved.accounting);
     if (activeTab === 'system') setPlatformPreferencesForm(saved.platformPreferences);
     if (activeTab === 'provider-budget') setProviderBudgetForm(saved.providerBudget);
     if (activeTab === 'qq') setQqCredentialRevealed(false);
@@ -1363,16 +1298,6 @@ export default function AdminServiceSettingsPage() {
       tone: activeTab === 'payment' && activeGroupDirty
         ? 'attention'
         : settingTone(data?.settings.alipay_payment.status || 'missing_config'),
-    },
-    {
-      id: 'accounting',
-      label: t('admin.service_settings.tab_accounting', {}, '成本核算'),
-      description: activeTab === 'accounting' && activeGroupDirty
-        ? t('admin.service_settings.unsaved_short', {}, 'Unsaved')
-        : statusLabel(data?.settings.accounting_fx.status || 'missing_config', t),
-      tone: activeTab === 'accounting' && activeGroupDirty
-        ? 'attention'
-        : settingTone(data?.settings.accounting_fx.status || 'missing_config'),
     },
     {
       id: 'provider-budget',
@@ -1737,127 +1662,6 @@ export default function AdminServiceSettingsPage() {
             </div>
           </form>
         </div>
-      ) : null}
-
-      {activeTab === 'accounting' ? (
-          <div id="service-settings-accounting" aria-labelledby="service-settings-tab-accounting" className="grid gap-3" role="tabpanel">
-            <div className="flex min-w-0 items-baseline gap-3">
-              <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
-                {t('admin.service_settings.accounting_fx_title', {}, 'USD/CNY accounting rate')}
-              </h2>
-              <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                {t(
-                  'admin.service_settings.accounting_fx_desc',
-                  {},
-                  'Provider costs remain in USD; Cloud snapshots the approved rate and the converted CNY amount for operator accounting.'
-                )}
-              </p>
-            </div>
-            {activeStateNotice}
-            <form className="grid gap-3" noValidate
-              onFocusCapture={handleValidationInput} onInputCapture={handleValidationInput}
-              onBlurCapture={handleValidationBlur} onSubmit={submitAccountingFx}>
-              <AdminConfigurationTable
-                ariaLabel={t('admin.service_settings.accounting_fx_title', {}, 'USD/CNY accounting rate')}
-                itemHeading={t('admin.service_settings.configuration_item', {}, 'Setting')}
-                valueHeading={t('admin.service_settings.current_value', {}, 'Current value')}
-                detailHeading={t('admin.service_settings.action_or_note', {}, 'Action / note')}
-                density="compact"
-              >
-                <AdminConfigurationRow
-                  rowId="accounting-fx-rate"
-                  label={t('admin.service_settings.accounting_fx_rate_label', {}, 'CNY per USD')}
-                  value={<input
-                    className="input w-full"
-                    type="number"
-                    min="0.000001"
-                    max="20"
-                    step="0.000001"
-                    data-validation-field="usd_cny_rate" value={accountingFxForm.usd_cny_rate}
-                    onChange={(event) => setAccountingFxForm((current) => ({
-                      ...current,
-                      usd_cny_rate: event.target.value,
-                    }))}
-                  />}
-                  detail={t(
-                    'admin.service_settings.accounting_fx_rate_detail',
-                    {},
-                    'One global operator-approved rate. It is not a customer currency selector.'
-                  )}
-                />
-                <AdminConfigurationRow
-                  rowId="accounting-fx-effective-date"
-                  label={t('admin.service_settings.accounting_fx_effective_label', {}, 'Effective date')}
-                  value={<input
-                    className="input w-full"
-                    type="date"
-                    data-validation-field="effective_date" value={accountingFxForm.effective_date}
-                    onChange={(event) => setAccountingFxForm((current) => ({
-                      ...current,
-                      effective_date: event.target.value,
-                    }))}
-                  />}
-                  detail={stringValue(data.settings.accounting_fx.config.rate_version)}
-                />
-                <AdminConfigurationRow
-                  rowId="accounting-fx-source"
-                  label={t('admin.service_settings.accounting_fx_source_label', {}, 'Source')}
-                  value={<input
-                    className="input w-full"
-                    maxLength={128}
-                    data-validation-field="source" value={accountingFxForm.source}
-                    onChange={(event) => setAccountingFxForm((current) => ({
-                      ...current,
-                      source: event.target.value,
-                    }))}
-                  />}
-                  detail={t(
-                    'admin.service_settings.accounting_fx_source_detail',
-                    {},
-                    'For example: operator-approved monthly accounting rate.'
-                  )}
-                />
-                <AdminConfigurationRow
-                  rowId="accounting-fx-note"
-                  label={t('admin.service_settings.accounting_fx_note_label', {}, 'Note')}
-                  value={<input
-                    className="input w-full"
-                    maxLength={500}
-                    data-validation-field="note" value={accountingFxForm.note}
-                    onChange={(event) => setAccountingFxForm((current) => ({
-                      ...current,
-                      note: event.target.value,
-                    }))}
-                  />}
-                  detail={data.settings.accounting_fx.config.is_fallback
-                    ? t(
-                        'admin.service_settings.accounting_fx_fallback',
-                        {},
-                        'The fallback rate is active. Save an operator-approved rate before relying on CNY margin reporting.'
-                      )
-                    : t(
-                        'admin.service_settings.accounting_fx_snapshot_note',
-                        {},
-                        'New provider-cost events snapshot this rate version; historical snapshots are not rewritten.'
-                      )}
-                />
-              </AdminConfigurationTable>
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  className="btn btn-primary btn-sm"
-                  disabled={
-                    saving === 'accounting-fx' ||
-                    !activeGroupDirty
-                  }
-                >
-                  {saving === 'accounting-fx'
-                    ? t('admin.service_settings.saving', {}, 'Saving')
-                    : t('admin.service_settings.save_accounting_fx', {}, 'Save accounting rate')}
-                </button>
-              </div>
-            </form>
-          </div>
       ) : null}
 
       {activeTab === 'provider-budget' ? (

@@ -29,6 +29,7 @@ from app.core.models import (
     RunRecord,
     UsageMeterEvent,
 )
+from app.domain.commercial.currency import ACCOUNTING_CURRENCY
 from app.domain.commercial.provider_cost import provider_cost_cny
 
 router = APIRouter(prefix="/admin/economics", tags=["service"])
@@ -64,7 +65,6 @@ REVENUE_NOTE = (
     "active_paid_accounts and trialing_accounts are current subscription "
     "snapshots, not month-scoped history."
 )
-ACCOUNTING_CURRENCY = "CNY"
 
 
 def _month_bounds(month: str) -> tuple[datetime, datetime] | None:

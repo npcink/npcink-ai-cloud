@@ -480,7 +480,8 @@ class RuntimeProviderExecutionService:
             latency_ms=command.latency_ms,
             tokens_in=command.tokens_in,
             tokens_out=command.tokens_out,
-            cost=command.cost,
+            # The legacy column is not monetary evidence. Only CNY settlements write money.
+            cost=command.cost if native_settlement is not None else 0.0,
             retry_count=command.retry_count,
             fallback_used=command.fallback_used,
             error_code=command.error_code,

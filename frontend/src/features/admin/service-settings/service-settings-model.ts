@@ -20,7 +20,6 @@ export type ServiceSettingsData = {
     qq_login: ServiceSetting;
     portal_email: ServiceSetting;
     alipay_payment: ServiceSetting;
-    accounting_fx?: ServiceSetting;
     site_relink_policy: ServiceSetting;
     platform_preferences: ServiceSetting;
     media_recognition_policy: ServiceSetting;
@@ -73,12 +72,6 @@ export type ProviderBudgetSetting = ServiceSetting & {
   runtime?: ProviderBudgetRuntime;
 };
 
-export type NormalizedServiceSettingsData = ServiceSettingsData & {
-  settings: ServiceSettingsData['settings'] & {
-    accounting_fx: ServiceSetting;
-  };
-};
-
 export type PortalPublicForm = {
   enabled: boolean;
   public_base_url: string;
@@ -124,13 +117,6 @@ export type SiteRelinkPolicyForm = {
   cooldown_days: string;
 };
 
-export type AccountingFxForm = {
-  usd_cny_rate: string;
-  effective_date: string;
-  source: string;
-  note: string;
-};
-
 export type PlatformPreferencesForm = {
   timezone: string;
 };
@@ -141,7 +127,6 @@ export type SavedServiceSettingsForms = {
   qq: QQForm;
   email: EmailForm;
   payment: AlipayForm;
-  accounting: AccountingFxForm;
   siteRelink: SiteRelinkPolicyForm;
   platformPreferences: PlatformPreferencesForm;
   providerBudget: ProviderBudgetForm;
@@ -161,7 +146,7 @@ export type ProviderBudgetProviderForm = {
 };
 
 export type ServiceSettingsProjection = {
-  data: NormalizedServiceSettingsData;
+  data: ServiceSettingsData;
   savedForms: SavedServiceSettingsForms;
   emailConfigExpanded: boolean;
   providerBudgetRuntimeUnavailable: boolean;
@@ -298,27 +283,6 @@ export function buildProviderBudgetForm(
   };
 }
 
-function fallbackAccountingFx(): ServiceSetting {
-  return {
-    setting_id: 'commercial_accounting_fx',
-    enabled: true,
-    configured: false,
-    status: 'missing_config',
-    config: {
-      usd_cny_rate: '7.200000',
-      effective_at: '2026-07-01T00:00:00Z',
-      source: 'platform_default',
-      note: '',
-      rate_version: 'usd-cny-20260701T000000Z-7_200000',
-      is_fallback: true,
-    },
-    secrets: {},
-    last_tested_at: '',
-    last_error_code: '',
-    last_error_message: '',
-  };
-}
-
 export function projectServiceSettingsForms(
   source: ServiceSettingsData
 ): ServiceSettingsProjection {
@@ -328,7 +292,7 @@ export function projectServiceSettingsForms(
   if (!source?.settings || typeof source.settings !== 'object' || Array.isArray(source.settings)) {
     throw new TypeError('Service settings response is invalid.');
   }
-  for (const key of [...required, 'accounting_fx', 'portal_registration'] as const) {
+  for (const key of [...required, 'portal_registration'] as const) {
     const setting = source.settings[key];
     if (setting === undefined && !required.includes(key as typeof required[number])) continue;
     assertServiceSetting(setting, key);
@@ -343,7 +307,6 @@ export function projectServiceSettingsForms(
   const qq = source.settings.qq_login;
   const email = source.settings.portal_email;
   const alipay = source.settings.alipay_payment;
-  const accountingFx = source.settings.accounting_fx || fallbackAccountingFx();
   const siteRelinkPolicy = source.settings.site_relink_policy;
   const platformPreferences = source.settings.platform_preferences;
   const budgetSource = source.settings.provider_budget;
@@ -400,13 +363,6 @@ export function projectServiceSettingsForms(
       private_key: '',
       public_key: '',
     },
-    accounting: {
-      usd_cny_rate: stringValue(accountingFx.config.usd_cny_rate) || '7.200000',
-      effective_date:
-        stringValue(accountingFx.config.effective_at).slice(0, 10) || '2026-07-01',
-      source: stringValue(accountingFx.config.source) || 'operator_approved',
-      note: stringValue(accountingFx.config.note),
-    },
     siteRelink: {
       enabled: siteRelinkPolicy.enabled,
       cooldown_days: stringValue(siteRelinkPolicy.config.cooldown_days) || RELINK_DAYS_FALLBACK,
@@ -422,7 +378,6 @@ export function projectServiceSettingsForms(
       ...source,
       settings: {
         ...source.settings,
-        accounting_fx: accountingFx,
         provider_budget: providerBudget,
       },
     },

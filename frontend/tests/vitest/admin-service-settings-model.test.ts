@@ -52,12 +52,6 @@ function response(overrides: Partial<ServiceSettingsData['settings']> = {}): Ser
         notify_url: 'https://cloud.example.com/open/payments/alipay/notify',
         return_url: 'https://cloud.example.com/open/payments/alipay/return',
       }),
-      accounting_fx: setting('accounting_fx', {
-        usd_cny_rate: 7.25,
-        effective_at: '2026-08-15T00:00:00Z',
-        source: 'operator_approved',
-        note: 'August rate',
-      }),
       site_relink_policy: setting('site_relink_policy', { cooldown_days: 120 }),
       platform_preferences: setting('platform_preferences', {
         timezone: 'Asia/Shanghai',
@@ -149,12 +143,6 @@ describe('service settings response projection', () => {
         private_key: '',
         public_key: '',
       },
-      accounting: {
-        usd_cny_rate: '7.25',
-        effective_date: '2026-08-15',
-        source: 'operator_approved',
-        note: 'August rate',
-      },
       siteRelink: { enabled: true, cooldown_days: '120' },
       platformPreferences: { timezone: 'Asia/Shanghai' },
       providerBudget: {
@@ -234,30 +222,6 @@ describe('service settings response projection', () => {
     expect(projection.providerBudgetRuntimeUnavailable).toBe(true);
     expect(projection.savedForms.providerBudget.providers).toEqual([]);
     expect(projection.savedForms.portal.public_base_url).toBe('https://cloud.example.com');
-  });
-
-  it('supplies the accepted accounting fallback when an older response omits it', () => {
-    const source = response();
-    delete source.settings.accounting_fx;
-
-    const projection = projectServiceSettingsForms(source);
-
-    expect(projection.data.settings.accounting_fx).toMatchObject({
-      setting_id: 'commercial_accounting_fx',
-      configured: false,
-      status: 'missing_config',
-      config: {
-        usd_cny_rate: '7.200000',
-        source: 'platform_default',
-        is_fallback: true,
-      },
-    });
-    expect(projection.savedForms.accounting).toEqual({
-      usd_cny_rate: '7.200000',
-      effective_date: '2026-07-01',
-      source: 'platform_default',
-      note: '',
-    });
   });
 
   it('uses safe email defaults and expands configuration only for attention states', () => {

@@ -8,7 +8,6 @@ import pytest
 from app.core.models import ServiceSetting
 from app.domain.service_settings_projection import (
     serialize,
-    serialize_accounting_fx,
     serialize_media_recognition_policy,
     serialize_platform_preferences,
     serialize_site_relink_policy,
@@ -62,9 +61,6 @@ def test_missing_settings_keep_distinct_policy_defaults() -> None:
     timezone = serialize_platform_preferences(None)
     assert timezone["configured"] is False
     assert timezone["config"] == {"timezone": "Asia/Shanghai"}
-    fx = serialize_accounting_fx(None)
-    assert fx["configured"] is False
-    assert fx["config"]["is_fallback"] is True
 
 
 @pytest.mark.parametrize("daily_limit", [0, -1, None, "invalid"])
@@ -86,23 +82,3 @@ def test_media_projection_normalizes_saved_values_without_rewriting_policy(
         "daily_limit": 100,
     }
     assert row.config_json == config
-
-
-def test_disabled_fx_ignores_saved_rate_and_keeps_fallback_contract() -> None:
-    row = ServiceSetting(
-        enabled=False,
-        config_json={
-            "usd_cny_rate": "8.0",
-            "effective_at": "2026-09-01T00:00:00+00:00",
-            "source": "manual",
-        },
-    )
-    result = serialize_accounting_fx(row)
-    assert result["enabled"] is True
-    assert result["status"] == "missing_config"
-    assert result["config"]["is_fallback"] is True
-    assert result["config"]["usd_cny_rate"] == "7.200000"
-    row.enabled = True
-    result = serialize_accounting_fx(row)
-    assert result["configured"] is True
-    assert result["config"]["usd_cny_rate"] == "8.000000"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Iterator
 from contextlib import nullcontext
 from dataclasses import replace
@@ -185,7 +186,9 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
         assert response.status == "succeeded" and observed == [response.run_id]
         with get_session(harness.database_url) as session:
             assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
-            assert len(list(session.scalars(select(UsageMeterEvent)))) == 7
+            assert Counter(session.scalars(select(UsageMeterEvent.meter_key))) == {
+                "runs": 1, "provider_calls": 1, "tokens_in": 1, "tokens_out": 1, "tokens_total": 1,
+            }
             assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
             assert all(
                 c.status == "reconciled" for c in session.scalars(select(ProviderBudgetClaim))
@@ -214,7 +217,9 @@ def test_inflight_replay_reuses_durable_run_without_another_provider_call(tmp_pa
         assert replayed.run_id == response.run_id and replayed.idempotent_replay is True
         with get_session(harness.database_url) as session:
             assert len(list(session.scalars(select(RunRecord)))) == 1
-            assert len(list(session.scalars(select(UsageMeterEvent)))) == 7
+            assert Counter(session.scalars(select(UsageMeterEvent.meter_key))) == {
+                "runs": 1, "provider_calls": 1, "tokens_in": 1, "tokens_out": 1, "tokens_total": 1,
+            }
             assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
 
 
@@ -293,7 +298,9 @@ def test_retry_checkpoints_previous_call_evidence_before_next_provider_wait(tmp_
             assert len(list(session.scalars(select(ProviderCallRecord)))) == 2
             meters = list(session.scalars(select(UsageMeterEvent)))
             # The zero output-token meter on the failed attempt remains omitted.
-            assert len(meters) == 12
+            assert Counter(m.meter_key for m in meters) == {
+                "runs": 1, "provider_calls": 2, "tokens_in": 2, "tokens_out": 1, "tokens_total": 2,
+            }
             assert sum(m.quantity for m in meters if m.meter_key == "tokens_total") == 157
             assert sum(m.quantity for m in meters if m.meter_key == "provider_calls") == 2
 

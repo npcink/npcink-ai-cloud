@@ -17,7 +17,6 @@ from app.core.models import (
     AccountSubscription,
     CreditLedgerEntry,
     PaidCreditGrant,
-    ServiceSetting,
     Site,
     UsageMeterEvent,
 )
@@ -145,27 +144,7 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
     service = CommercialService(database_url)
 
     with get_session(database_url) as session:
-        session.add(
-            ServiceSetting(
-                setting_id="commercial_accounting_fx",
-                setting_kind="commercial",
-                enabled=True,
-                config_json={
-                    "usd_cny_rate": "7.100000",
-                    "effective_at": "2026-07-01T00:00:00+00:00",
-                    "source": "test-approved",
-                    "note": "",
-                    "rate_version": "usd-cny-20260701T000000Z-7_100000",
-                },
-                secret_ciphertext_json={},
-                status="ready",
-                last_tested_at=None,
-                last_error_code="",
-                last_error_message="",
-                metadata_json={},
-            )
-        )
-        session.flush()
+        injected = {"cost": 9, "cost_usd": 8, "cost_cny": 7, "accounting_fx": "spoof"}
         subscription = session.scalar(select(AccountSubscription))
         assert subscription is not None
         runtime_repository = RuntimeRepository(session)
@@ -213,6 +192,7 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
             run=run,
             provider_call=provider_call,
             usage_context={
+                **injected,
                 "input_tokens_uncached": 100,
                 "cache_read_tokens": 800,
                 "cache_write_tokens": 100,
@@ -232,8 +212,7 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
             event for event in events if event.meter_key == "provider_calls"
         )
         provider_payload = dict(provider_event.payload_json or {})
-        cost_usd_event = next(event for event in events if event.meter_key == "cost")
-        cost_cny_event = next(event for event in events if event.meter_key == "cost_cny")
+        assert all(injected.keys().isdisjoint(event.payload_json or {}) for event in events)
         accounting_costs = service._aggregate_accounting_costs(events)
         credit_source_types = set(
             session.scalars(
@@ -249,26 +228,17 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
         "tokens_in": 1000.0,
         "tokens_out": 50.0,
         "tokens_total": 1050.0,
-        "cost": 0.004,
-        "cost_cny": 0.0284,
         "input_tokens_uncached": 100.0,
         "cache_read_tokens": 800.0,
         "cache_write_tokens": 100.0,
     }
     assert provider_payload["cache_hit_ratio"] == 0.8
     assert provider_payload["cost_estimate_mode"] == "cache_rates"
-    assert cost_usd_event.currency == "USD"
-    assert cost_cny_event.currency == "CNY"
-    assert cost_usd_event.payload_json["accounting_fx"]["rate_version"] == (
-        "usd-cny-20260701T000000Z-7_100000"
-    )
-    assert cost_cny_event.payload_json["cost_usd"] == 0.004
-    assert cost_cny_event.payload_json["cost_cny"] == 0.0284
     assert accounting_costs == {
-        "cost_cny": 0.0284,
-        "cost_cny_snapshot_missing_count": 0.0,
-        "cost_cny_known_count": 1,
-        "cost_cny_unknown_count": 0,
+        "cost_cny": 0,
+        "cost_cny_snapshot_missing_count": 0,
+        "cost_cny_known_count": 0,
+        "cost_cny_unknown_count": 1,
     }
     assert credit_source_types == {"tokens_total"}
     dispose_engine(database_url)
