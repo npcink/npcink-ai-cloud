@@ -41,8 +41,9 @@ def test_text_rerank_only_remaps_original_documents(reported):
             }
         return httpx.Response(200, json=payload)
 
-    with httpx.Client(base_url="https://mock.invalid", transport=httpx.MockTransport(respond)) as c:
-        outcome = SiliconFlowSiteKnowledgeReranker(c).rerank(query="问", results=originals)
+    outcome = SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(respond)).rerank(
+        query="问", results=originals
+    )
     assert [row["post_id"] for row in outcome.results] == [2, 1]
     assert [row["chunk"] for row in outcome.results] == ["乙", "文"]
     assert all("reranked" not in row for row in originals)
@@ -64,20 +65,51 @@ def test_malformed_rank_discards_whole_group(patch):
         rows = [{"index": 0, "relevance_score": 0.1}, {"index": 1, "relevance_score": 0.9, **patch}]
         return httpx.Response(200, content=json.dumps({"results": rows}))
 
-    with httpx.Client(base_url="https://mock.invalid", transport=httpx.MockTransport(respond)) as c:
-        with pytest.raises(SiteKnowledgeRerankError) as error:
-            SiliconFlowSiteKnowledgeReranker(c).rerank(
-                query="q", results=[{"title": "A"}, {"title": "B"}]
-            )
+    with pytest.raises(SiteKnowledgeRerankError) as error:
+        SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(respond)).rerank(
+            query="q", results=[{"title": "A"}, {"title": "B"}]
+        )
     assert error.value.public_reason == "invalid_response"
 
 
 def test_rerank_rejects_nontext_before_dispatch():
-    with httpx.Client(
-        base_url="https://mock.invalid",
-        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected request")),
-    ) as c:
-        with pytest.raises(SiteKnowledgeRerankError):
-            SiliconFlowSiteKnowledgeReranker(c).rerank(
-                query="q", results=[{"chunk": {"image": "x"}}, {"title": "B"}]
-            )
+    def respond(request):
+        pytest.fail("unexpected request")
+
+    with pytest.raises(SiteKnowledgeRerankError):
+        SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(respond)).rerank(
+            query="q", results=[{"chunk": {"image": "x"}}, {"title": "B"}]
+        )
+
+
+@pytest.mark.parametrize(
+    ("query", "rows"),
+    [
+        ("x" * 501, [{"title": "x"}] * 2),
+        ("q", [{"title": "x"}] * 31),
+        ("q", [None, {"title": "x"}]),
+    ],
+)
+def test_invalid_group_never_sent(query, rows):
+    transport = httpx.MockTransport(lambda _: pytest.fail("unexpected request"))
+    with pytest.raises(SiteKnowledgeRerankError, match="Invalid rerank group"):
+        SiliconFlowSiteKnowledgeReranker(transport).rerank(query=query, results=rows)
+
+
+def test_protocol_rejects_network_transport():
+    with httpx.HTTPTransport() as transport, pytest.raises(TypeError, match="MockTransport"):
+        SiliconFlowSiteKnowledgeReranker(transport)
+
+
+def test_boundary_group_never_follows_redirect():
+    calls = []
+
+    def respond(request):
+        calls.append(str(request.url))
+        return httpx.Response(307, headers={"Location": "https://other.invalid/"})
+
+    with pytest.raises(SiteKnowledgeRerankError, match="request failed"):
+        SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(respond)).rerank(
+            query="问" * 500, results=[{"chunk": "x"}] * 30
+        )
+    assert calls == ["https://api.siliconflow.cn/v1/rerank"]

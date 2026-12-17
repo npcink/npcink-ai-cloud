@@ -14,6 +14,7 @@ from app.core.db import get_session, init_schema
 from app.core.models import (
     Account,
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     ProviderConnection,
     RunRecord,
@@ -421,3 +422,75 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
                 run, repository=RuntimeRepository(db), input_payload=payload
             )
             assert run.status == "failed" and len(delivered) == expected
+
+
+@pytest.mark.parametrize("fault", ["missing-quote", "missing-rate", "daily_cny", "monthly_cny"])
+def test_embedding_cny_denied_before_dispatch(vector_db, fault):
+    url, row, quote = vector_db
+    provider = adapter(row, lambda _: pytest.fail("unexpected embedding dispatch"))
+    svc = RuntimeService(url, providers={"siliconflow": provider}).provider_execution_service
+    with get_session(url) as db:
+        run = db.get(RunRecord, RUN_ID)
+        expected = "provider.budget_configuration_missing"
+        if fault == "missing-quote":
+            run.policy_json = {}
+        elif fault == "missing-rate":
+            quote = {k: v for k, v in quote.items() if k != "price_input"}
+            run.policy_json = {"embedding_price_cny": quote}
+        else:
+            # The frozen 2048-token ceiling requires CNY 0.004096 in both periods.
+            limits = {"daily_cny": 1, "monthly_cny": 5}
+            limits[fault] = 0.004
+            setting = db.get(ServiceSetting, "provider_account_spend_budget")
+            setting.config_json = {"providers": {"siliconflow": limits}}
+            expected = "provider.budget_exceeded"
+        db.commit()
+    with pytest.raises(ProviderExecutionError) as exc:
+        svc.execute_embedding_segment(database_url=url, request=segment(), frozen_quote=quote)
+    assert exc.value.error_code == expected
+    assert not exc.value.retryable
+    with get_session(url) as db:
+        for model in (ProviderBudgetClaim, ProviderCallRecord, UsageMeterEvent):
+            assert db.scalar(select(model)) is None
+        assert not any(db.scalars(select(ProviderBudgetCounter.reserved_cost)))
+
+
+@pytest.mark.parametrize(
+    "usage",
+    [
+        {"prompt_tokens": 5, "completion_tokens": 1},
+        {"prompt_tokens": 5, "total_tokens": 4},
+        {"prompt_tokens": -1},
+    ],
+)
+def test_embedding_cny_invalid_usage_keeps_reservation(vector_db, usage):
+    url, row, quote = vector_db
+    sent = []
+
+    def reply(request):
+        sent.append(request.method)
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"index": 0, "embedding": [1] * 4096}],
+                "model": VL_MODEL,
+                "usage": usage,
+            },
+        )
+
+    provider = adapter(row, reply)
+    svc = RuntimeService(url, providers={"siliconflow": provider}).provider_execution_service
+    result = svc.execute_embedding_segment(database_url=url, request=segment(), frozen_quote=quote)
+    assert sent == ["POST"] and result.reported_usage is None
+    with get_session(url) as db:
+        assert db.query(ProviderCallRecord).count() == 1
+        claims = list(db.scalars(select(ProviderBudgetClaim)))
+        assert sorted(c.period_kind for c in claims) == ["day", "month"]
+        assert all(c.status == "reconciled" and c.actual_cost is None for c in claims)
+        counters = list(db.scalars(select(ProviderBudgetCounter)))
+        assert sorted(c.period_kind for c in counters) == ["day", "month"]
+        assert all(c.unit == "CNY" and c.reserved_cost == pytest.approx(0.004096) for c in counters)
+        assert (
+            db.scalar(select(UsageMeterEvent).where(UsageMeterEvent.meter_key == "cost_cny"))
+            is None
+        )

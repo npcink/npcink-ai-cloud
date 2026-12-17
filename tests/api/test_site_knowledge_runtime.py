@@ -1906,7 +1906,6 @@ def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_
 )
 @pytest.mark.parametrize("provider", ["jina", "siliconflow"])
 def test_signed_native_article_projection(
-    request,
     provider,
     tmp_path,
     monkeypatch,
@@ -1972,15 +1971,10 @@ def test_signed_native_article_projection(
             assert req.method == "POST" and req.url.path == "/v1/rerank"
             return post(str(req.url), json=json.loads(req.content))
 
-        mock = httpx.Client(
-            base_url="https://mock.invalid", transport=httpx.MockTransport(transport)
-        )
-        request.addfinalizer(mock.close)
-
         def inject(settings):
             # Only the synthetic service sees this identity; no registered settings path.
             settings.site_knowledge_rerank_provider = provider
-            return SiliconFlowSiteKnowledgeReranker(mock)
+            return SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(transport))
 
         monkeypatch.setattr(
             "app.domain.site_knowledge.service.build_site_knowledge_reranker", inject
