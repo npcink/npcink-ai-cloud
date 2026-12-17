@@ -96,6 +96,13 @@ Record removals and changed behavior there with rationale, replacement and verif
 
 跨仓联调排障从 Cloud/门户往下时，优先用 `run_id` 关联；勿用 Toolbox/Addon 本地可读 trace（如 `web_search_*`）直接搜 Cloud（会与 Cloud 侧 `traceparent` hex/hash 对不上）。后续有痛再完善；不改 runtime/trace 代码。
 
+## 119 共享开发服务器（迁移前）
+
+涉及 119 的 Docker、构建或测试，先读[119 操作与交接指南](docs/119-rootless-development-pilot-v1.md)，
+按指南只读复核。仅使用 `dxy` 专用 SSH 配置和 `docker --context rootless`；
+不得使用管理账户、操作共享 Docker、其他项目或宿主机全局配置。
+M4 仍是现用开发目标。复核通过不授权部署、迁移服务或切换入口，须另行取得明确授权。
+
 ## Hard stops (ask a human)
 
 - No production Deploy, host mutation, or `production` promotion unless a human
