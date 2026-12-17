@@ -3,13 +3,16 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionResult
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
+    ProviderBudgetClaim,
     ProviderConnection,
+    ServiceSetting,
     Site,
     SiteKnowledgeChunk,
     SiteKnowledgeDocument,
@@ -88,13 +91,26 @@ def test_fixed_vector_profile_saves_only_after_a_valid_probe(
     settings = _settings(database_url)
     service = SiteKnowledgeVectorProfileAdminService(database_url, settings)
 
-    monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda _adapter, _request: _probe_result(
-            vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS
-        ),
-    )
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {SITE_KNOWLEDGE_VECTOR_PROVIDER_ID: {
+                "daily_usd": 1, "monthly_usd": 1,
+            }}},
+        ))
+        session.commit()
+
+    def execute(_adapter, request):
+        with get_session(database_url) as session:
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert {claim.period_kind for claim in claims} == {"day", "month"}
+            assert {(claim.run_id, claim.status, claim.provider_id) for claim in claims} == {
+                (request.run_id, "claimed", SITE_KNOWLEDGE_VECTOR_PROVIDER_ID),
+            }
+            assert request.model_id == SITE_KNOWLEDGE_VECTOR_MODEL_ID
+        return _probe_result(vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS)
+
+    monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", execute)
 
     initial = service.get_profile()
     assert initial["status"] == "not_configured"

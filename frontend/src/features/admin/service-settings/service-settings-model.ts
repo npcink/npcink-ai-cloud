@@ -28,44 +28,47 @@ export type ServiceSettingsData = {
   };
 };
 
-export type ProviderBudgetProvider = {
+type NativeBudgetProvider = {
   provider_id: string;
-  account_class: 'paid' | 'test' | string;
-  daily_usd: number;
-  monthly_usd: number;
+  unit?: 'CNY' | null;
+  status: string;
+  daily_cny?: number | null;
+  monthly_cny?: number | null;
 };
+
+type BudgetUnit = 'USD' | 'CNY';
+
+type BudgetConfigurationIssue = { provider_id: string | null; unit: BudgetUnit | null; status: string };
 
 export type ProviderBudgetRuntimeItem = {
   provider_id: string;
   account_class: string;
-  period_kind: 'day' | 'month' | string;
+  period_kind: 'day' | 'month';
   period_start_at?: string;
   period_end_at?: string;
-  limit_cost_usd: number;
-  reserved_cost_usd: number;
-  remaining_cost_usd: number;
   utilization_ratio: number;
   warning: boolean;
   exceeded: boolean;
-};
+} & ({ unit?: 'USD'; limit_cost_usd: number; reserved_cost_usd: number; remaining_cost_usd: number }
+  | { unit: 'CNY'; limit_cost_cny: number; reserved_cost_cny: number; remaining_cost_cny: number });
 
 export type ProviderBudgetRuntime = {
   status: string;
   warning_ratio: number;
   configured_provider_count: number;
   missing_provider_ids: string[];
+  configuration_issues?: BudgetConfigurationIssue[];
   items: ProviderBudgetRuntimeItem[];
-  connections: Array<{ provider_id: string; connection_id?: string; display_name: string; enabled: boolean }>;
+  connections: Array<{ provider_id: string; connection_id?: string; display_name: string; enabled: boolean; budget_selectable?: boolean }>;
   generated_at: string;
   period_timezone: string;
 };
 
 export type ProviderBudgetSetting = ServiceSetting & {
+  revision: string | null;
   config: {
     warning_ratio: number;
-    conservative_unpriced_cost_usd: number;
-    require_provider_configuration: boolean;
-    providers: ProviderBudgetProvider[];
+    providers: NativeBudgetProvider[];
   };
   runtime?: ProviderBudgetRuntime;
 };
@@ -145,19 +148,16 @@ export type SavedServiceSettingsForms = {
 };
 
 export type ProviderBudgetForm = {
-  enabled: boolean;
+  expected_revision: string | null;
   warning_ratio: string;
-  conservative_unpriced_cost_usd: string;
-  require_provider_configuration: boolean;
   providers: ProviderBudgetProviderForm[];
 };
 
 export type ProviderBudgetProviderForm = {
   row_id: string;
   provider_id: string;
-  account_class: 'paid' | 'test';
-  daily_usd: string;
-  monthly_usd: string;
+  daily_cny: string;
+  monthly_cny: string;
 };
 
 export type ServiceSettingsProjection = {
@@ -178,21 +178,34 @@ export function assertServiceSetting(value: unknown, name = 'response'): asserts
   }
 }
 
+const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const budgetAmount = (value: unknown): value is number => finite(value) && value >= 0;
+const budgetAmountKeys = ['limit_cost', 'reserved_cost', 'remaining_cost'];
+
 function validBudgetRuntime(value: unknown): value is ProviderBudgetRuntime {
   if (!isRecord(value)) return false;
-  const finite = (item: unknown) => typeof item === 'number' && Number.isFinite(item);
-  return typeof value.status === 'string' && finite(value.warning_ratio)
+  return ['ok', 'disabled', 'missing_config', 'warning', 'exceeded'].includes(String(value.status)) && finite(value.warning_ratio)
+    && (value.configuration_issues === undefined || Array.isArray(value.configuration_issues)
+      && value.configuration_issues.every((issue) => isRecord(issue)
+        && (issue.provider_id === null || typeof issue.provider_id === 'string')
+        && (issue.unit === null || issue.unit === 'USD' || issue.unit === 'CNY')
+        && typeof issue.status === 'string'))
     && Number.isInteger(value.configured_provider_count) && Number(value.configured_provider_count) >= 0
     && typeof value.generated_at === 'string' && typeof value.period_timezone === 'string'
     && Array.isArray(value.missing_provider_ids) && value.missing_provider_ids.every((id) => typeof id === 'string')
     && Array.isArray(value.connections) && value.connections.every((item) => isRecord(item)
       && typeof item.provider_id === 'string' && Boolean(item.provider_id.trim())
       && typeof item.display_name === 'string' && typeof item.enabled === 'boolean'
-      && (item.connection_id === undefined || typeof item.connection_id === 'string'))
+      && (item.connection_id === undefined || typeof item.connection_id === 'string')
+      && (item.budget_selectable === undefined || typeof item.budget_selectable === 'boolean'))
     && Array.isArray(value.items) && value.items.every((item) => isRecord(item)
       && typeof item.provider_id === 'string' && typeof item.account_class === 'string'
       && ['day', 'month'].includes(String(item.period_kind))
-      && ['limit_cost_usd', 'reserved_cost_usd', 'remaining_cost_usd', 'utilization_ratio'].every((key) => finite(item[key]))
+      && budgetAmount(item.utilization_ratio)
+      && (item.unit === 'CNY'
+        ? budgetAmountKeys.every((key) => budgetAmount(item[`${key}_cny`]) && !Object.hasOwn(item, `${key}_usd`))
+        : (item.unit === undefined || item.unit === 'USD')
+          && budgetAmountKeys.every((key) => budgetAmount(item[`${key}_usd`]) && !Object.hasOwn(item, `${key}_cny`)))
       && typeof item.warning === 'boolean' && typeof item.exceeded === 'boolean'
       && (item.period_start_at === undefined || typeof item.period_start_at === 'string')
       && (item.period_end_at === undefined || typeof item.period_end_at === 'string'));
@@ -219,47 +232,70 @@ function boolValue(value: unknown, fallback: boolean): boolean {
   return typeof value === 'boolean' ? value : fallback;
 }
 
-function providerBudgetProviders(value: unknown): ProviderBudgetProviderForm[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item, index) => {
-    if (!item || typeof item !== 'object') return [];
-    const record = item as Record<string, unknown>;
-    const accountClass = stringValue(record.account_class) === 'test' ? 'test' : 'paid';
-    return [{
-      row_id: `provider-budget-row-${index}`,
-      provider_id: stringValue(record.provider_id),
-      account_class: accountClass,
-      daily_usd: stringValue(record.daily_usd) || '0',
-      monthly_usd: stringValue(record.monthly_usd) || '0',
-    }];
-  });
+export function providerBudgetReadRows(budget: ProviderBudgetSetting | undefined) {
+  const runtime = budget?.runtime;
+  const rows = (runtime?.items ?? []).map((item) => ({
+    provider_id: item.provider_id, period_kind: item.period_kind, unit: item.unit ?? 'USD',
+    reserved: (item.unit === 'CNY' ? item.reserved_cost_cny : item.reserved_cost_usd) as number | null,
+    limit: (item.unit === 'CNY' ? item.limit_cost_cny : item.limit_cost_usd) as number | null,
+    remaining: (item.unit === 'CNY' ? item.remaining_cost_cny : item.remaining_cost_usd) as number | null,
+    evidence: item as ProviderBudgetRuntimeItem | undefined,
+  }));
+  // A known configured cap doesn't establish occupancy. In particular a zero
+  // test cap, a missing period, or a corrupt counter is not a recorded zero.
+  for (const row of Array.isArray(budget?.config.providers) ? budget.config.providers : []) {
+    if (!isRecord(row) || row.unit !== 'CNY' || typeof row.provider_id !== 'string'
+      || !['ready', 'missing_config'].includes(String(row.status))) continue;
+    if (rows.some((item) => item.provider_id === row.provider_id && item.unit !== 'CNY')) continue;
+    for (const [period_kind, limit] of [['day', row.daily_cny], ['month', row.monthly_cny]] as const) {
+      if (!rows.some((item) => item.provider_id === row.provider_id && item.period_kind === period_kind)) {
+        rows.push({ provider_id: row.provider_id, unit: 'CNY', period_kind,
+          limit: budgetAmount(limit) ? limit : null, reserved: null, remaining: null, evidence: undefined });
+      }
+    }
+  }
+  return rows;
+}
+
+// Client-only placeholders and compatibility for older responses, not server policy.
+export const SMTP_PORT_FALLBACK = '465';
+export const SMTP_TIMEOUT_FALLBACK = '20';
+export const RELINK_DAYS_FALLBACK = '90';
+
+export function newProviderBudgetRow(row_id = ''): ProviderBudgetProviderForm {
+  return { row_id, provider_id: '', daily_cny: '', monthly_cny: '' };
+}
+
+export function budgetLimitIssue(raw: string): boolean {
+  const value = Number(raw);
+  return !/^(?:\d+(?:\.\d{0,9})?|\.\d{1,9})$/.test(raw) || value <= 0 || value > 1_000_000;
 }
 
 function fallbackProviderBudget(): ProviderBudgetSetting {
   return {
-    setting_id: 'provider_account_spend_budget',
-    setting_kind: 'runtime',
-    enabled: false,
-    configured: false,
-    status: 'disabled',
-    config: {
-      warning_ratio: 0.8,
-      conservative_unpriced_cost_usd: 0.05,
-      require_provider_configuration: true,
-      providers: [],
-    },
-    secrets: {},
-    last_tested_at: '',
-    last_error_code: '',
-    last_error_message: '',
+    setting_id: 'provider_account_spend_budget', setting_kind: 'runtime', revision: null,
+    enabled: false, configured: false, status: 'disabled', config: { warning_ratio: 0.8, providers: [] },
+    secrets: {}, last_tested_at: '', last_error_code: '', last_error_message: '',
   };
 }
 
-function providerBudgetWarningPercent(config: unknown): string {
-  const raw = (config as { warning_ratio?: unknown } | null | undefined)?.warning_ratio;
-  const parsed = typeof raw === 'number' && Number.isFinite(raw) ? raw : 0.8;
-  const bounded = Math.min(1, Math.max(0.01, parsed));
-  return String(Math.round(bounded * 1000) / 10);
+export function buildProviderBudgetForm(
+  { revision, config }: ProviderBudgetSetting = fallbackProviderBudget(),
+): ProviderBudgetForm {
+  const storedLimit = (value: unknown) => finite(value) && value > 0 && value <= 1_000_000
+    && Number(value.toFixed(9)) === value ? value.toFixed(9).replace(/\.?0+$/, '') : '';
+  return {
+    expected_revision: revision,
+    warning_ratio: String(Number((config.warning_ratio * 100).toFixed(6))),
+    providers: config.providers.map((item, index) => {
+      const ready = item.unit === 'CNY' && item.status === 'ready'
+        && !Object.hasOwn(item, 'daily_usd') && !Object.hasOwn(item, 'monthly_usd');
+      const daily = ready && storedLimit(item.daily_cny);
+      const monthly = ready && storedLimit(item.monthly_cny);
+      return { row_id: `provider-budget-row-${index}`, provider_id: item.provider_id,
+        daily_cny: daily && monthly ? daily : '', monthly_cny: daily && monthly ? monthly : '' };
+    }),
+  };
 }
 
 function fallbackAccountingFx(): ServiceSetting {
@@ -292,7 +328,7 @@ export function projectServiceSettingsForms(
   if (!source?.settings || typeof source.settings !== 'object' || Array.isArray(source.settings)) {
     throw new TypeError('Service settings response is invalid.');
   }
-  for (const key of [...required, 'accounting_fx', 'provider_budget', 'portal_registration'] as const) {
+  for (const key of [...required, 'accounting_fx', 'portal_registration'] as const) {
     const setting = source.settings[key];
     if (setting === undefined && !required.includes(key as typeof required[number])) continue;
     assertServiceSetting(setting, key);
@@ -310,11 +346,18 @@ export function projectServiceSettingsForms(
   const accountingFx = source.settings.accounting_fx || fallbackAccountingFx();
   const siteRelinkPolicy = source.settings.site_relink_policy;
   const platformPreferences = source.settings.platform_preferences;
-  const rawProviderBudget = source.settings.provider_budget || fallbackProviderBudget();
-  const providerBudgetRuntimeUnavailable = Boolean(source.settings.provider_budget)
-    && !validBudgetRuntime(rawProviderBudget.runtime);
-  const providerBudget = { ...rawProviderBudget,
-    runtime: providerBudgetRuntimeUnavailable ? undefined : rawProviderBudget.runtime };
+  const budgetSource = source.settings.provider_budget;
+  const validBudget = isRecord(budgetSource) && typeof budgetSource.enabled === 'boolean'
+    && typeof budgetSource.status === 'string' && isRecord(budgetSource.config) && isRecord(budgetSource.secrets);
+  const rawProviderBudget = validBudget ? budgetSource : fallbackProviderBudget();
+  const { config, runtime, revision } = rawProviderBudget;
+  const validConfig = validBudget && finite(config.warning_ratio) && Array.isArray(config.providers)
+    && (revision === null ? !rawProviderBudget.enabled && config.providers.length === 0
+      : typeof revision === 'string' && Boolean(revision))
+    && config.providers.every((row) => isRecord(row) && typeof row.provider_id === 'string' && Boolean(row.provider_id))
+    && new Set(config.providers.map((row) => row.provider_id)).size === config.providers.length;
+  const providerBudgetRuntimeUnavailable = !validConfig || !validBudgetRuntime(runtime);
+  const providerBudget = { ...rawProviderBudget, runtime: validBudgetRuntime(runtime) ? runtime : undefined };
   const emailSmtpUsername = stringValue(email.config.smtp_username);
   const emailFromAddress = stringValue(email.config.from_email);
   const emailUsernameSameAsFromEmail =
@@ -338,13 +381,13 @@ export function projectServiceSettingsForms(
     email: {
       enabled: email.enabled,
       smtp_host: stringValue(email.config.smtp_host),
-      smtp_port: stringValue(email.config.smtp_port) || '465',
+      smtp_port: stringValue(email.config.smtp_port) || SMTP_PORT_FALLBACK,
       smtp_username: emailUsernameSameAsFromEmail ? emailFromAddress : emailSmtpUsername,
       smtp_username_same_as_from_email: emailUsernameSameAsFromEmail,
       smtp_password: '',
       smtp_use_ssl: boolValue(email.config.smtp_use_ssl, true),
       smtp_use_starttls: boolValue(email.config.smtp_use_starttls, false),
-      smtp_timeout_seconds: stringValue(email.config.smtp_timeout_seconds) || '20',
+      smtp_timeout_seconds: stringValue(email.config.smtp_timeout_seconds) || SMTP_TIMEOUT_FALLBACK,
       from_email: emailFromAddress,
       from_name: stringValue(email.config.from_name),
       reply_to: stringValue(email.config.reply_to),
@@ -366,24 +409,12 @@ export function projectServiceSettingsForms(
     },
     siteRelink: {
       enabled: siteRelinkPolicy.enabled,
-      cooldown_days: stringValue(siteRelinkPolicy.config.cooldown_days) || '90',
+      cooldown_days: stringValue(siteRelinkPolicy.config.cooldown_days) || RELINK_DAYS_FALLBACK,
     },
     platformPreferences: {
       timezone: platformTimezone(platformPreferences.config),
     },
-    providerBudget: {
-      enabled: providerBudget.enabled,
-      warning_ratio: providerBudgetWarningPercent(providerBudget.config),
-      conservative_unpriced_cost_usd:
-        stringValue((providerBudget.config as { conservative_unpriced_cost_usd?: unknown } | null | undefined)?.conservative_unpriced_cost_usd) || '0.05',
-      require_provider_configuration: boolValue(
-        (providerBudget.config as { require_provider_configuration?: unknown } | null | undefined)?.require_provider_configuration,
-        true,
-      ),
-      providers: providerBudgetProviders(
-        (providerBudget.config as { providers?: unknown } | null | undefined)?.providers,
-      ),
-    },
+    providerBudget: validConfig ? buildProviderBudgetForm(providerBudget) : buildProviderBudgetForm(),
   };
 
   return {
@@ -405,7 +436,8 @@ export function projectServiceSettingsForms(
 export function providerBudgetOptions(connections: ProviderBudgetRuntime['connections']) {
   const groups = new Map<string, string[]>();
   for (const connection of connections) {
-    const id = connection.provider_id.trim();
+    if (connection.budget_selectable !== true) continue;
+    const id = connection.provider_id;
     if (!id) continue;
     const labels = groups.get(id) || [];
     const name = connection.display_name || connection.connection_id || id;

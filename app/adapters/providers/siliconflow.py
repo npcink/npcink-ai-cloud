@@ -1,16 +1,26 @@
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from typing import Any
 
 import httpx
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.base import (
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+    ProviderExecutionResult,
+)
+from app.adapters.providers.compatibility import read_openai_usage
 from app.adapters.providers.openai import OpenAIProviderAdapter
+
+VL_MODEL = "Qwen/Qwen3-VL-Embedding-8B"
+VL_DIMENSIONS = 4096
 
 
 class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
+    direct_image_origin = "https://api.siliconflow.cn/v1"
     provider_id = "siliconflow"
     display_name = "SiliconFlow"
     adapter_type = "siliconflow"
@@ -18,7 +28,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
     def __init__(
         self,
         *,
-        base_url: str = "https://api.siliconflow.cn/v1",
+        base_url: str = direct_image_origin,
         api_key: str,
         timeout_seconds: float = 30.0,
         app_name: str = "npcink-ai-cloud",
@@ -44,23 +54,39 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
 
     def _build_http_request(self, request: ProviderExecutionRequest) -> tuple[str, dict[str, Any]]:
         path, payload = super()._build_http_request(request)
+        if request.endpoint_variant == "embeddings" and payload.get("model") == VL_MODEL:
+            source = payload["input"]
+            if (
+                not isinstance(source, str) or not source.strip()
+                or set(request.input_payload) not in ({"text"}, {"input"})
+                or any(rate is not None for rate in (
+                    request.price_input, request.price_output,
+                    request.price_cache_read, request.price_cache_write,
+                ))
+            ):
+                raise ProviderExecutionError(
+                    "provider.invalid_request",
+                    "VL embedding requires one text input",
+                    retryable=False,
+                )
         if request.endpoint_variant != "image_generations" or (
-            payload.get("model") != "Tongyi-MAI/Z-Image-Turbo"
+            payload.get("model") not in {"Tongyi-MAI/Z-Image-Turbo", "Kwai-Kolors/Kolors"}
         ):
             return path, payload
         options = self._resolve_request_options(request.input_payload)
         count = options.get("n", 1)
         if isinstance(count, bool) or not isinstance(count, int) or count != 1:
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Z-Image-Turbo supports one image per request"
+                "provider.unsupported_operation",
+                "Native image generation supports one image per request",
             )
-        # Native Z-Image accepts image_size, not the platform's ratio/resolution
+        # Native single-image requests use image_size, not the platform's ratio/resolution
         # hints. Its documented response is images[].url; do not force an OpenAI
         # response_format or forward generic parameters it does not advertise.
         image_payload: dict[str, Any] = {
             "model": payload["model"],
             "prompt": payload["prompt"],
-            "image_size": self._z_image_size(options, payload),
+            "image_size": self._image_size(options, payload),
         }
         for key in ("seed", "negative_prompt"):
             if key in payload:
@@ -69,8 +95,53 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
                 image_payload[key] = options[key]
         return path, image_payload
 
+    def _build_http_result(
+        self, request: ProviderExecutionRequest, response_json: dict[str, Any], latency_ms: int,
+        *, sent_payload: dict[str, Any],
+    ) -> ProviderExecutionResult:
+        if request.endpoint_variant != "embeddings" or sent_payload.get("model") != VL_MODEL:
+            return super()._build_http_result(
+                request, response_json, latency_ms, sent_payload=sent_payload,
+            )
+        # One segment per call. Never take row zero from a malformed batch.
+        rows = response_json.get("data")
+        row = rows[0] if isinstance(rows, list) and len(rows) == 1 else None
+        raw = row.get("embedding") if isinstance(row, dict) else None
+        invalid = ProviderExecutionError(
+            "provider.output_contract_invalid", "Invalid VL embedding response", retryable=False,
+        )
+        if (
+            response_json.get("model") != VL_MODEL or not isinstance(row, dict)
+            or type(row.get("index")) is not int or row["index"] != 0
+            or not isinstance(raw, list) or len(raw) != VL_DIMENSIONS
+            or any(type(x) not in (int, float) for x in raw)
+        ):
+            raise invalid
+        try:
+            norm = math.hypot(*raw)
+        except OverflowError:
+            raise invalid from None
+        if not math.isfinite(norm) or not norm:
+            raise invalid
+
+        usage = response_json.get("usage")
+        # Embeddings have no generated tokens; an explicit contradiction is not evidence.
+        _, reported = read_openai_usage(
+            {"completion_tokens": 0, **usage} if isinstance(usage, dict) else {},
+            input_field="prompt_tokens", output_field="completion_tokens", verify_reported=True,
+        )
+        if reported and reported.output_tokens:
+            reported = None
+        return ProviderExecutionResult(
+            output={"embedding": [x / norm for x in raw], "dimensions": VL_DIMENSIONS,
+                    "model_id": VL_MODEL, "reported_model_id": response_json["model"],
+                    "requested_model_id": request.model_id},
+            latency_ms=latency_ms, tokens_in=reported.total_input_tokens if reported else 0,
+            tokens_out=0, cost=0, reported_usage=reported,
+        )
+
     @staticmethod
-    def _z_image_size(options: dict[str, Any], payload: dict[str, Any]) -> str:
+    def _image_size(options: dict[str, Any], payload: dict[str, Any]) -> str:
         size = payload.get("image_size") or options.get("size")
         if size is not None:
             match = re.fullmatch(r"([0-9]+)x([0-9]+)", str(size))
@@ -79,7 +150,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             ):
                 return str(size)
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Z-Image-Turbo image size is not supported"
+                "provider.unsupported_operation", "Native image size is not supported"
             )
         ratio = str(options.get("aspect_ratio") or "1:1")
         match = re.fullmatch(r"([1-9][0-9]?):([1-9][0-9]?)", ratio)
@@ -87,7 +158,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
         edge = {"low": 512, "medium": 1024, "high": 1536}.get(resolution)
         if match is None or edge is None:
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Z-Image-Turbo image dimensions are not supported"
+                "provider.unsupported_operation", "Native image dimensions are not supported"
             )
         width_ratio, height_ratio = (int(value) for value in match.groups())
         longest = max(width_ratio, height_ratio)

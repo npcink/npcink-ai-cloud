@@ -8,6 +8,7 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import dispose_engine, init_schema
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import IMAGE_PRICE_CNY, TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from tests.conftest import (
     build_auth_headers,
@@ -55,7 +56,7 @@ def test_catalog_models_response_shape_is_stable(tmp_path: Path) -> None:
         "platform_models",
     }
 
-    model = payload["data"]["items"][0]
+    model = next(row for row in payload["data"]["items"] if row["model_id"] == "gpt-4.1-mini")
     assert set(model.keys()) == {
         "model_id",
         "provider_id",
@@ -63,13 +64,19 @@ def test_catalog_models_response_shape_is_stable(tmp_path: Path) -> None:
         "feature",
         "status",
         "context_window",
-        "price_input",
-        "price_output",
+        IMAGE_PRICE_CNY,
+        TEXT_PRICE_CNY,
         "is_deprecated",
         "fallback_candidate",
         "revision",
         "recommended_profiles",
         "platform_model",
+    }
+    assert model[IMAGE_PRICE_CNY] is None
+    assert model[TEXT_PRICE_CNY] == {
+        "unit": "per_million_tokens_cny", "status": "missing", "is_free": None,
+        "rates": {"price_input": None, "price_output": None,
+                  "price_cache_read": None, "price_cache_write": None},
     }
     assert set(payload["data"]["platform_models"].keys()) == {
         "surface",

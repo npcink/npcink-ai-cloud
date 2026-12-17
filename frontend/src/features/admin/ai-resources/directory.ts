@@ -2,6 +2,7 @@
 
 import { useQuery } from '@tanstack/react-query';
 import { createApiClient } from '@/lib/api-client';
+import { readProviderCostCny } from '../provider-cost-cny';
 import type {
   ProviderModelHealth,
   ProviderModelHealthRow,
@@ -62,7 +63,7 @@ function normalizeProviderModelHealthRow(
     p95_latency_ms: toOptionalLatencyMs(record.p95_latency_ms),
     tokens_in: toBoundedCount(record.tokens_in),
     tokens_out: toBoundedCount(record.tokens_out),
-    cost: record.cost_known === false || typeof record.cost !== 'number' || !Number.isFinite(record.cost) || record.cost < 0 ? null : record.cost,
+    provider_cost_cny: readProviderCostCny(record.provider_cost_cny, record.call_count),
     retry_count: toBoundedCount(record.retry_count),
     fallback_count: toBoundedCount(record.fallback_count),
     last_error_code: String(record.last_error_code || ''),

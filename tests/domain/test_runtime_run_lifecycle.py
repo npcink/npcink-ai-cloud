@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterator
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -253,6 +253,37 @@ def test_creation_command_maps_every_durable_field_and_processing_timestamp(
         assert queued.processing_started_at is None
 
 
+@pytest.mark.parametrize(("mode", "ttl", "keeps_input"), [
+    ("no_store", "60", False), ("result_only", 0, False),
+    ("full_store_with_ttl", 60, True), ("legacy", "bad", True),
+])
+def test_terminal_storage_and_expiry_apply_to_every_outcome(
+    database_url: str, mode: str, ttl: object, keeps_input: bool,
+) -> None:
+    service = _service(database_url)
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        for status in ("succeeded", "failed", "canceled"):
+            command = replace(_creation_command(f"storage_{status}"), policy_json={
+                "storage_mode": mode, "retention_ttl": ttl,
+            })
+            run = service.create_durable_run(repository=repository, command=command)
+            if status == "succeeded":
+                RecordingExecutor()(run, repository=repository)
+            elif status == "failed":
+                repository.mark_run_failed(run, error_code="test", error_message="failure")
+            else:
+                repository.mark_run_canceled(run)
+            session.refresh(run)
+            assert run.status == status and run.finished_at is not None
+            assert run.input_json == (command.input_json if keeps_input else {})
+            assert run.execution_input_ciphertext is None
+            assert run.callback_status == "not_requested"
+            assert run.callback_next_attempt_at is None
+            expires = run.finished_at + timedelta(seconds=60) if str(ttl) == "60" else None
+            assert run.retention_expires_at == expires
+
+
 def test_terminal_transition_seams_preserve_evidence_retention_and_callback(
     database_url: str,
 ) -> None:
@@ -350,12 +381,18 @@ def test_fingerprints_and_idempotent_replay_are_canonical_and_conflict_exactly(
         request,
         {**policy, "retention_ttl": 120},
     )
-    identity = service.build_request_fingerprint(request, policy, client_identity=True)
-    assert identity != service.build_request_fingerprint(
-        replace(request, storage_mode="no_store"), policy, client_identity=True,
+    identity = service.build_request_fingerprint(request)
+    # Frozen pre-refactor digests: policy snapshots (even empty) differ from client identity.
+    assert fingerprint == "36883ceb35effea421137e9dfc17c16b5295bc9fa54190189ba9fef190335f65"
+    assert identity == "57cb1bcbb14ce4886522a8adfa7fd8b4f886c20f61e0647c393a7c4924481b8e"
+    assert service.build_request_fingerprint(request, {}) == (
+        "21afa3af3b7d372d0b728b367b61d98e20d338f5db12215a741b1e130d931a5d"
     )
     assert identity != service.build_request_fingerprint(
-        replace(request, timeout_seconds=1), policy, client_identity=True,
+        replace(request, storage_mode="no_store"),
+    )
+    assert identity != service.build_request_fingerprint(
+        replace(request, timeout_seconds=1),
     )
     # The legacy hash must remain byte-compatible for saved pre-v2 requests.
     assert fingerprint == service.build_request_fingerprint(
@@ -495,7 +532,10 @@ def test_site_scoped_views_result_and_provider_evidence(database_url: str) -> No
             "latency_ms": 17,
             "tokens_in": 3,
             "tokens_out": 5,
-            "cost": 0.01,
+            "provider_cost_cny": {
+                "amount": None, "status": "unknown", "known_count": 0, "unknown_count": 1,
+                "legacy_missing_snapshot_count": 1,
+            },
             "retry_count": 0,
             "fallback_used": False,
             "error_code": None,
@@ -733,4 +773,3 @@ def test_lifecycle_dependency_boundary_and_runtime_service_facades() -> None:
     assert "repository.record_provider_call(" not in service_source
     assert "self.provider_execution_service.record_provider_call(" in service_source
     assert "def _execute_existing_run(" in service_source
-    assert "def _execute_candidate_chain(" in service_source

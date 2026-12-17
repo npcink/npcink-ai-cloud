@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import hashlib
-import hmac
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any
 
 import httpx
 
+from app.adapters.callbacks.signing import projection_callback_headers
 from app.adapters.repositories.commercial_account_site_repository import (
     CommercialAccountSiteRepository,
 )
@@ -18,70 +18,10 @@ from app.core.db import get_session, require_database_connection
 from app.core.logging import configure_logging, get_logger
 from app.core.models import SITE_STATUS_ACTIVE
 from app.domain.usage.rollup import UsageRollupService
+from app.workers.support import coerce_int, dict_items, dict_value
 
 CALLBACK_ROUTE = "/npcink/open/v1/router/diagnostics/callback"
 CALLBACK_EVENT = "router.diagnostics.batch"
-
-
-def _coerce_int(value: object, default: int = 0) -> int:
-    try:
-        return int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _dict_value(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
-
-
-def _dict_items(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [
-        {str(key): item for key, item in candidate.items()}
-        for candidate in value
-        if isinstance(candidate, dict)
-    ]
-
-
-def _build_trace_id(seed: str) -> str:
-    return hashlib.sha256(seed.encode("utf-8")).hexdigest()[:32]
-
-
-def _build_traceparent(trace_id: str) -> str:
-    normalized = "".join(ch for ch in trace_id.lower() if ch in "0123456789abcdef")
-    if len(normalized) != 32:
-        normalized = hashlib.sha256(trace_id.encode("utf-8")).hexdigest()[:32]
-    parent_id = hashlib.sha256(f"{normalized}|parent".encode()).hexdigest()[:16]
-    return f"00-{normalized}-{parent_id}-01"
-
-
-def _callback_canonical(
-    *,
-    route: str,
-    site_id: str,
-    key_id: str,
-    timestamp: str,
-    event: str,
-    callback_id: str,
-    traceparent: str,
-    raw_body: str,
-) -> str:
-    return "\n".join(
-        [
-            "POST",
-            route,
-            site_id,
-            key_id,
-            timestamp,
-            event,
-            callback_id,
-            traceparent,
-            hashlib.sha256(raw_body.encode("utf-8")).hexdigest(),
-        ]
-    )
 
 
 def _build_callback_url(base_url: str) -> str:
@@ -91,9 +31,9 @@ def _build_callback_url(base_url: str) -> str:
 def _resolve_callback_config(site: Any) -> dict[str, str] | None:
     if site is None:
         return None
-    metadata = _dict_value(getattr(site, "metadata_json", None))
-    projection_callbacks = _dict_value(metadata.get("projection_callbacks"))
-    diagnostics_callback = _dict_value(projection_callbacks.get("router_diagnostics"))
+    metadata = dict_value(getattr(site, "metadata_json", None))
+    projection_callbacks = dict_value(metadata.get("projection_callbacks"))
+    diagnostics_callback = dict_value(projection_callbacks.get("router_diagnostics"))
 
     enabled_raw = diagnostics_callback.get(
         "enabled", metadata.get("router_diagnostics_callback_enabled", True)
@@ -142,40 +82,25 @@ def _dispatch_callback(
     transport: httpx.BaseTransport | None = None,
 ) -> dict[str, Any]:
     validate_runtime_callback_target(callback_url)
-    raw_body = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+    body = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     timestamp = str(int(datetime.now(UTC).timestamp()))
     callback_id = hashlib.sha256(
         f"{site_id}|{payload.get('generated_at', '')}|{payload.get('config_revision', '')}".encode()
     ).hexdigest()[:32]
-    traceparent = _build_traceparent(_build_trace_id(f"{site_id}|{callback_id}|{CALLBACK_EVENT}"))
-    canonical = _callback_canonical(
+    headers = projection_callback_headers(
         route=CALLBACK_ROUTE,
         site_id=site_id,
         key_id=key_id,
+        secret=secret,
         timestamp=timestamp,
         event=CALLBACK_EVENT,
         callback_id=callback_id,
-        traceparent=traceparent,
-        raw_body=raw_body,
+        trace_seed=f"{site_id}|{callback_id}|{CALLBACK_EVENT}",
+        body=body,
     )
-    signature = hmac.new(
-        hashlib.sha256(secret.encode("utf-8")).hexdigest().encode("utf-8"),
-        canonical.encode("utf-8"),
-        hashlib.sha256,
-    ).hexdigest()
-    headers = {
-        "content-type": "application/json",
-        "X-Npcink-Site-Id": site_id,
-        "X-Npcink-Key-Id": key_id,
-        "X-Npcink-Timestamp": timestamp,
-        "X-Npcink-Signature": signature,
-        "X-Npcink-Cloud-Event": CALLBACK_EVENT,
-        "X-Npcink-Callback-Id": callback_id,
-        "traceparent": traceparent,
-    }
 
     with httpx.Client(transport=transport, timeout=20.0) as client:
-        response = client.post(callback_url, content=raw_body, headers=headers)
+        response = client.post(callback_url, content=body, headers=headers)
         response.raise_for_status()
 
     return {
@@ -208,7 +133,7 @@ def run_once(
         recent_minutes=settings.router_diagnostics_worker_recent_minutes,
         config_revision="cloud_runtime_summary_worker",
     )
-    site_batches = _dict_items(sink_result.get("site_batches"))
+    site_batches = dict_items(sink_result.get("site_batches"))
     sites_by_id = {site.site_id: site for site in sites}
     callback_attempted_total = 0
     callback_delivered_total = 0
@@ -258,11 +183,11 @@ def run_once(
         "recent_minutes": settings.router_diagnostics_worker_recent_minutes,
         "site_limit": settings.router_diagnostics_worker_site_limit,
         "sites_total": len(site_batches),
-        "stored_batches_total": _coerce_int(sink_result.get("stored_batches_total")),
+        "stored_batches_total": coerce_int(sink_result.get("stored_batches_total")),
         "delivery_owner": str(sink_result.get("delivery_owner") or ""),
         "rollup_scope_kind": str(sink_result.get("scope_kind") or ""),
-        "regressions_total": _coerce_int(sink_result.get("regressions_total")),
-        "quality_regressions_total": _coerce_int(sink_result.get("quality_regressions_total")),
+        "regressions_total": coerce_int(sink_result.get("regressions_total")),
+        "quality_regressions_total": coerce_int(sink_result.get("quality_regressions_total")),
         "callback_attempted_total": callback_attempted_total,
         "callback_delivered_total": callback_delivered_total,
         "callback_failed_total": callback_failed_total,

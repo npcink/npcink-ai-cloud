@@ -11,37 +11,25 @@ from app.adapters.repositories.stats_repository import StatsRepository
 from app.core.db import get_session
 from app.core.models import (
     CatalogInstance,
+    CatalogModel,
     HealthSnapshot,
     ProviderCallRecord,
     RunRecord,
 )
+from app.domain.catalog.pricing import (
+    CNY_TEXT_PRICE_UNIT,
+    IMAGE_PRICE_CNY,
+    TEXT_PRICE_CNY,
+    TEXT_PRICE_FIELDS,
+    project_image_price_cny,
+    project_text_price_cny,
+)
+from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.health.scoring import assess_instance_health
-from app.domain.usage.value_helpers import (
-    _average_latency as _average_latency_value,
-)
-from app.domain.usage.value_helpers import (
-    _calculate_percentile as _calculate_percentile_value,
-)
-from app.domain.usage.value_helpers import (
-    _coerce_non_negative_int as _coerce_non_negative_int_value,
-)
-from app.domain.usage.value_helpers import (
-    _format_datetime as _format_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _format_datetime_or_empty as _format_datetime_or_empty_value,
-)
-from app.domain.usage.value_helpers import (
-    _normalize_datetime as _normalize_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _normalize_required_datetime as _normalize_required_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _parse_logs_analytics_datetime as _parse_logs_analytics_datetime_value,
-)
-from app.domain.usage.value_helpers import (
-    _safe_rate as _safe_rate_value,
+from app.domain.usage import value_helpers
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    profile_uses_text_pricing,
+    runtime_candidate_source_profile_id,
 )
 
 
@@ -67,6 +55,39 @@ def _dict_value(value: object) -> dict[str, object]:
 
 def _datetime_value(value: object) -> datetime | None:
     return value if isinstance(value, datetime) else None
+
+
+def _profile_text_price_cny(
+    candidate_rows: list[dict[str, Any]], bound_instance_ids: list[str],
+) -> dict[str, Any]:
+    # Keep a vanished slot in coverage. Repeated IDs are one catalog candidate.
+    by_id = {row["instance_id"]: row[TEXT_PRICE_CNY] for row in candidate_rows}
+    counts = dict.fromkeys(("ready", "partial", "missing", "invalid"), 0)
+    rates: dict[str, list[float]] = {field: [] for field in TEXT_PRICE_FIELDS}
+    for key in dict.fromkeys(bound_instance_ids):
+        quote = by_id.get(key)
+        if quote is None:
+            counts["missing"] += 1
+            continue
+        counts[quote["status"]] += 1
+        for field, value in quote["rates"].items():
+            if value is not None:
+                rates[field].append(value)
+    if not bound_instance_ids:
+        status = "no_samples"
+    elif counts["ready"] == sum(counts.values()):
+        status = "complete"
+    elif counts["ready"] or counts["partial"]:
+        status = "partial"
+    else:
+        status = "unavailable"
+    return {
+        "unit": CNY_TEXT_PRICE_UNIT, "status": status, "counts": counts,
+        "ranges": {
+            key: {"min": min(values) if values else None, "max": max(values) if values else None}
+            for key, values in rates.items()
+        },
+    }
 
 
 class UsageInstanceNotFoundError(ValueError):
@@ -122,31 +143,31 @@ class UsageService:
         )
 
     def _average_latency(self, latencies: list[int]) -> int:
-        return _average_latency_value(latencies)
+        return value_helpers._average_latency(latencies)
 
     def _safe_rate(self, numerator: int, denominator: int) -> float:
-        return _safe_rate_value(numerator, denominator)
+        return value_helpers._safe_rate(numerator, denominator)
 
     def _normalize_datetime(self, value: datetime | None) -> datetime | None:
-        return _normalize_datetime_value(value)
+        return value_helpers._normalize_datetime(value)
 
     def _normalize_required_datetime(self, value: datetime) -> datetime:
-        return _normalize_required_datetime_value(value)
+        return value_helpers._normalize_required_datetime(value)
 
     def _format_datetime(self, value: datetime) -> str:
-        return _format_datetime_value(value)
+        return value_helpers._format_datetime(value)
 
     def _format_datetime_or_empty(self, value: datetime | None) -> str:
-        return _format_datetime_or_empty_value(value)
+        return value_helpers._format_datetime_or_empty(value)
 
     def _parse_logs_analytics_datetime(self, value: str) -> datetime | None:
-        return _parse_logs_analytics_datetime_value(value)
+        return value_helpers._parse_logs_analytics_datetime(value)
 
     def _coerce_non_negative_int(self, value: Any) -> int:
-        return _coerce_non_negative_int_value(value)
+        return value_helpers._coerce_non_negative_int(value)
 
     def _calculate_percentile(self, values: list[int], percentile: float) -> int:
-        return _calculate_percentile_value(values, percentile)
+        return value_helpers._calculate_percentile(values, percentile)
 
     def get_instance_stats(
         self,
@@ -377,6 +398,41 @@ class UsageService:
             },
         }
 
+    def _hosted_catalog(
+        self, *, include_unbound_instances: bool,
+    ) -> tuple[list[dict[str, Any]], list[CatalogInstance]]:
+        with get_session(self.database_url) as session:
+            repository = StatsRepository(session)
+            profiles = repository.list_profiles()
+            bindings = {
+                row.profile_id: row.candidate_instance_ids
+                for row in repository.list_routing_bindings()
+            }
+            slots = {}
+            for profile in profiles:
+                source = runtime_candidate_source_profile_id(profile.profile_id)
+                slots[profile.profile_id] = list(bindings.get(source, []))
+            if include_unbound_instances:
+                instances = repository.list_instances()
+            else:
+                bound_ids = dict.fromkeys(key for chain in slots.values() for key in chain)
+                instances = repository.list_instances_by_ids(list(bound_ids))
+
+        # Keep missing and repeated slots in the evidence. Only existing instances count.
+        providers = {row.instance_id: str(row.provider_id or "").strip() for row in instances}
+        items = []
+        for profile in profiles:
+            ids = slots[profile.profile_id]
+            candidates = [providers[key] for key in ids if key in providers]
+            items.append({
+                "profile_id": profile.profile_id,
+                "execution_kind": profile.execution_kind,
+                "candidate_total": len(candidates),
+                "candidate_instance_ids": ids,
+                "provider_ids": sorted({provider for provider in candidates if provider}),
+            })
+        return items, instances
+
     def get_hosted_discovery(
         self,
         *,
@@ -384,43 +440,7 @@ class UsageService:
     ) -> dict[str, Any]:
         now = self.now_factory()
 
-        with get_session(self.database_url) as session:
-            repository = StatsRepository(session)
-            profiles = repository.list_profiles()
-            instances = repository.list_instances()
-
-        instances_by_id = {instance.instance_id: instance for instance in instances}
-        profile_items: list[dict[str, Any]] = []
-
-        with get_session(self.database_url) as session:
-            repository = StatsRepository(session)
-            for profile in profiles:
-                binding = repository.get_routing_binding(profile.profile_id)
-                candidate_instance_ids = (
-                    list(binding.candidate_instance_ids) if binding is not None else []
-                )
-                candidate_instances = [
-                    instances_by_id[instance_id]
-                    for instance_id in candidate_instance_ids
-                    if instance_id in instances_by_id
-                ]
-                provider_ids = sorted(
-                    {
-                        str(instance.provider_id or "").strip()
-                        for instance in candidate_instances
-                        if str(instance.provider_id or "").strip()
-                    }
-                )
-                profile_items.append(
-                    {
-                        "profile_id": profile.profile_id,
-                        "execution_kind": profile.execution_kind,
-                        "candidate_total": len(candidate_instances),
-                        "candidate_instance_ids": candidate_instance_ids,
-                        "provider_ids": provider_ids,
-                    }
-                )
-
+        profile_items, instances = self._hosted_catalog(include_unbound_instances=True)
         instance_items = [
             {
                 "instance_id": instance.instance_id,
@@ -469,11 +489,13 @@ class UsageService:
                 ]
             )
 
+        uses_text_pricing = profile_uses_text_pricing(profile.profile_id, profile.execution_kind)
         models_by_id = {model.model_id: model for model in models}
         candidate_rows = [
             self._serialize_hosted_instance_metadata(
                 instance,
                 models_by_id.get(instance.model_id),
+                include_text_pricing=uses_text_pricing,
             )
             for instance in instances
         ]
@@ -485,16 +507,6 @@ class UsageService:
                 if str(tag).strip()
             }
         )
-        price_inputs = [
-            float(row["price_input"])
-            for row in candidate_rows
-            if row.get("price_input") is not None
-        ]
-        price_outputs = [
-            float(row["price_output"])
-            for row in candidate_rows
-            if row.get("price_output") is not None
-        ]
         providers = sorted(
             {
                 str(row.get("provider_id") or "").strip()
@@ -514,14 +526,10 @@ class UsageService:
             "candidate_instance_ids": candidate_instance_ids,
             "provider_ids": providers,
             "capability_tags": capability_tags,
-            "pricing": {
-                "source": "catalog",
-                "unit": "per_million_tokens_usd",
-                "input_min": min(price_inputs) if price_inputs else None,
-                "input_max": max(price_inputs) if price_inputs else None,
-                "output_min": min(price_outputs) if price_outputs else None,
-                "output_max": max(price_outputs) if price_outputs else None,
-            },
+            "pricing_cny": (
+                _profile_text_price_cny(candidate_rows, candidate_instance_ids)
+                if uses_text_pricing else None
+            ),
             "candidates": candidate_rows,
         }
 
@@ -690,41 +698,10 @@ class UsageService:
             }
         )
 
-        with get_session(self.database_url) as session:
-            repository = StatsRepository(session)
-            profiles = repository.list_profiles()
-            bindings = {
-                profile.profile_id: repository.get_routing_binding(profile.profile_id)
-                for profile in profiles
-            }
-            instance_ids = [
-                instance_id
-                for binding in bindings.values()
-                if binding is not None
-                for instance_id in list(binding.candidate_instance_ids or [])
-            ]
-            instances = repository.list_instances_by_ids(instance_ids)
-
-        instances_by_id = {instance.instance_id: instance for instance in instances}
+        profiles, _ = self._hosted_catalog(include_unbound_instances=False)
         profile_matches: list[dict[str, Any]] = []
-
         for profile in profiles:
-            binding = bindings.get(profile.profile_id)
-            candidate_instance_ids = (
-                list(binding.candidate_instance_ids) if binding is not None else []
-            )
-            candidate_instances = [
-                instances_by_id[instance_id]
-                for instance_id in candidate_instance_ids
-                if instance_id in instances_by_id
-            ]
-            candidate_provider_ids = sorted(
-                {
-                    str(instance.provider_id or "").strip()
-                    for instance in candidate_instances
-                    if str(instance.provider_id or "").strip()
-                }
-            )
+            candidate_provider_ids = profile["provider_ids"]
             matched_provider_ids = [
                 provider_id
                 for provider_id in candidate_provider_ids
@@ -737,9 +714,9 @@ class UsageService:
             ]
             profile_matches.append(
                 {
-                    "profile_id": profile.profile_id,
-                    "execution_kind": profile.execution_kind,
-                    "candidate_instance_ids": candidate_instance_ids,
+                    "profile_id": profile["profile_id"],
+                    "execution_kind": profile["execution_kind"],
+                    "candidate_instance_ids": profile["candidate_instance_ids"],
                     "candidate_provider_ids": candidate_provider_ids,
                     "matched_provider_ids": matched_provider_ids,
                     "degraded_provider_ids": degraded_match_ids,
@@ -1662,6 +1639,7 @@ class UsageService:
             "fallback_total": 0,
             "fallback_rate": 0.0,
             "last_seen_at": "",
+            "provider_cost_cny": provider_cost_cny(0, known=0, samples=0),
         }
 
     def _build_provider_window_from_metrics(
@@ -1688,6 +1666,7 @@ class UsageService:
             "fallback_total": fallback_total,
             "fallback_rate": self._safe_rate(fallback_total, calls_total),
             "last_seen_at": self._format_datetime_or_empty(last_seen_at),
+            "provider_cost_cny": metrics["provider_cost_cny"],
         }
 
     def _build_run_window_from_metrics(
@@ -1739,7 +1718,7 @@ class UsageService:
             "fallback_rate": self._safe_rate(fallback_total, runs_total),
             "tokens_in_total": _coerce_int(provider_metrics.get("tokens_in_total")),
             "tokens_out_total": _coerce_int(provider_metrics.get("tokens_out_total")),
-            "cost_total": round(_coerce_float(provider_metrics.get("cost_total")), 6),
+            "provider_cost_cny": provider_metrics["provider_cost_cny"],
             "active_sites_total": _coerce_int(run_metrics.get("active_sites_total")),
             "latency_ms_p50": self._calculate_percentile(latency_values, 50.0),
             "latency_ms_p95": self._calculate_percentile(latency_values, 95.0),
@@ -1807,16 +1786,6 @@ class UsageService:
             if snapshot_measured_at > current_measured_at:
                 latest_by_instance[snapshot.instance_id] = snapshot
         return latest_by_instance
-
-    def _run_latency_ms(self, run: RunRecord) -> int | None:
-        started_at = self._normalize_datetime(run.started_at)
-        finished_at = self._normalize_datetime(run.finished_at)
-        if started_at is None or finished_at is None:
-            return None
-        delta_ms = int(round((finished_at - started_at).total_seconds() * 1000))
-        return max(0, delta_ms)
-
-
 
     def _is_in_window(self, value: datetime | None, start_at: datetime, end_at: datetime) -> bool:
         normalized = self._normalize_datetime(value)
@@ -1902,7 +1871,9 @@ class UsageService:
     def _serialize_hosted_instance_metadata(
         self,
         instance: CatalogInstance,
-        model: Any | None,
+        model: CatalogModel | None,
+        *,
+        include_text_pricing: bool = True,
     ) -> dict[str, Any]:
         capability_tags = [
             str(tag).strip() for tag in list(instance.capability_tags or []) if str(tag).strip()
@@ -1915,8 +1886,8 @@ class UsageService:
             "endpoint_variant": instance.endpoint_variant,
             "health_status": instance.health_status,
             "capability_tags": capability_tags,
-            "price_input": None if model is None else model.price_input,
-            "price_output": None if model is None else model.price_output,
+            TEXT_PRICE_CNY: project_text_price_cny(model) if include_text_pricing else None,
+            IMAGE_PRICE_CNY: project_image_price_cny(model, endpoint_variant=instance.endpoint_variant),
             "revision": "" if model is None else str(model.revision or ""),
             "updated_at": self._format_datetime_or_empty(instance.updated_at),
         }

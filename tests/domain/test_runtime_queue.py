@@ -27,6 +27,7 @@ from app.core.models import (
 )
 from app.core.secrets import encrypt_runtime_terminal_callback_secret
 from app.domain.catalog.service import CatalogService
+from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.errors import (
     RuntimeCallbackConfigurationError,
     RuntimeExecutionContractError,
@@ -39,7 +40,7 @@ from app.domain.runtime.models import (
     RuntimeRequest,
 )
 from app.domain.runtime.service import RuntimeService
-from tests.conftest import seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -60,7 +61,9 @@ def _runtime_service(
             redis_url="redis://localhost:6379/0",
             internal_auth_token="i" * 32,
         )
-    return RuntimeService(database_url, settings=settings, **kwargs)
+    service = RuntimeService(database_url, settings=settings, **kwargs)
+    bind_priced_text_fixture(database_url, service.providers["openai"])
+    return service
 
 
 def _register_runtime_callback(database_url: str, callback_url: str) -> None:
@@ -396,6 +399,12 @@ def test_claim_next_queued_run_uses_atomic_update_returning(tmp_path: Path) -> N
         run = session.get(RunRecord, queued.run_id)
         assert run is not None
         run.worker_eligible_at = datetime.now(UTC) - timedelta(seconds=1)
+        run.execution_kind = BATCH_KIND
+        session.flush()
+        repository = RuntimeRepository(session)
+        assert repository.claim_run_if_queued(queued.run_id) is None
+        assert repository.claim_next_queued_run() is None
+        run.execution_kind = "text"
         session.commit()
 
     with get_session(database_url) as session:

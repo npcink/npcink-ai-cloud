@@ -3,12 +3,10 @@ from __future__ import annotations
 from typing import Any, Protocol
 
 from app.domain.audio_generation.contracts import (
-    AUDIO_GENERATION_ABILITIES,
     AudioGenerationContractViolation,
     validate_audio_generation_runtime_contract,
 )
 from app.domain.cloud_batch_runtime.contracts import (
-    CLOUD_BATCH_RUNTIME_ABILITIES,
     CloudBatchRuntimeContractViolation,
     validate_cloud_batch_runtime_contract,
 )
@@ -19,27 +17,22 @@ from app.domain.connector_runtime.contracts import (
     validate_connector_site_binding,
 )
 from app.domain.image_context_evidence.contracts import (
-    IMAGE_CONTEXT_EVIDENCE_ABILITIES,
     ImageContextEvidenceContractViolation,
     validate_image_context_evidence_runtime_contract,
 )
 from app.domain.image_generation.contracts import (
-    IMAGE_GENERATION_ABILITIES,
     ImageGenerationContractViolation,
     validate_image_generation_runtime_contract,
 )
 from app.domain.image_sources.contracts import (
-    IMAGE_SOURCE_ABILITIES,
     ImageSourceContractViolation,
     validate_image_source_runtime_contract,
 )
 from app.domain.media_batch_plans.contracts import (
-    MEDIA_BATCH_PLAN_ABILITIES,
     MediaBatchPlanContractViolation,
     validate_media_batch_plan_runtime_contract,
 )
 from app.domain.media_governance.contracts import (
-    MEDIA_GOVERNANCE_AUDIT_ABILITIES,
     MediaGovernanceAuditContractViolation,
     validate_media_governance_audit_runtime_contract,
 )
@@ -57,18 +50,17 @@ from app.domain.runtime.models import (
     SENSITIVE_RUNTIME_DATA_CLASSIFICATIONS,
     RuntimeRequest,
     normalize_runtime_task_backend,
+    runtime_int,
 )
 from app.domain.site_knowledge.contracts import (
     SiteKnowledgeContractViolation,
     validate_site_knowledge_runtime_contract,
 )
 from app.domain.site_ops_analysis.contracts import (
-    SITE_OPS_ANALYSIS_ABILITIES,
     SiteOpsAnalysisContractViolation,
     validate_site_ops_analysis_runtime_contract,
 )
 from app.domain.web_search.contracts import (
-    WEB_SEARCH_ABILITIES,
     WebSearchContractViolation,
     validate_web_search_runtime_contract,
 )
@@ -77,6 +69,33 @@ from app.domain.wordpress_ai_connector.contracts import (
     WordPressOperationContractViolation,
     validate_wordpress_operation_contract,
 )
+
+
+def build_base_execution_contract(request: RuntimeRequest) -> dict[str, object]:
+    """Only fields shared by all paths; profile, dispatch and classification vary."""
+    return {
+        "ability_name": request.ability_name,
+        "contract_version": request.contract_version,
+        "storage_mode": request.storage_mode,
+        "timeout_seconds": max(0, request.timeout_seconds),
+        "retry_max": max(0, request.retry_max),
+        "retention_ttl": max(0, request.retention_ttl),
+    }
+
+
+def policy_with_execution_limits(
+    base: dict[str, object], *, timeout_seconds: int, retry_max: int | None, retention_ttl: int,
+) -> dict[str, object]:
+    """Seconds-based limits only. Managed profiles already carry exact milliseconds."""
+    policy = dict(base)
+    if timeout_seconds > 0:
+        policy["timeout_seconds"] = timeout_seconds
+        policy["timeout_ms"] = timeout_seconds * 1000
+    if retry_max is not None and retry_max >= 0:
+        policy["retry_max"] = policy["max_retries"] = retry_max
+    if retention_ttl > 0:
+        policy["retention_ttl"] = retention_ttl
+    return policy
 
 
 class CallbackTargetResolver(Protocol):
@@ -152,11 +171,6 @@ class RuntimeContractValidator:
             )
         except CloudBatchRuntimeContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in CLOUD_BATCH_RUNTIME_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "cloud_batch_runtime.unknown_ability",
-                "cloud batch runtime ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "cloud_batch_runtime.execution_pattern_invalid",
@@ -173,11 +187,6 @@ class RuntimeContractValidator:
             )
         except ImageSourceContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in IMAGE_SOURCE_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "image_source.unknown_ability",
-                "image source ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "step_offload"}:
             raise RuntimeExecutionContractError(
                 "image_source.inline_required",
@@ -194,11 +203,6 @@ class RuntimeContractValidator:
             )
         except AudioGenerationContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in AUDIO_GENERATION_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "audio_generation.unknown_ability",
-                "audio generation ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "audio_generation.execution_pattern_invalid",
@@ -215,11 +219,6 @@ class RuntimeContractValidator:
             )
         except ImageGenerationContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in IMAGE_GENERATION_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "image_generation.unknown_ability",
-                "image generation ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "image_generation.execution_pattern_invalid",
@@ -236,11 +235,6 @@ class RuntimeContractValidator:
             )
         except MediaBatchPlanContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in MEDIA_BATCH_PLAN_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "media_batch_plan.unknown_ability",
-                "media batch plan ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "media_batch_plan.inline_required",
@@ -257,11 +251,6 @@ class RuntimeContractValidator:
             )
         except MediaGovernanceAuditContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "media_governance_audit.unknown_ability",
-                "media governance audit ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "media_governance_audit.inline_required",
@@ -278,11 +267,6 @@ class RuntimeContractValidator:
             )
         except SiteOpsAnalysisContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in SITE_OPS_ANALYSIS_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "site_ops_analysis.unknown_ability",
-                "site ops analysis ability_name is not supported",
-            )
         if request.execution_pattern not in {"inline", "whole_run_offload"}:
             raise RuntimeExecutionContractError(
                 "site_ops_analysis.execution_pattern_unsupported",
@@ -299,11 +283,6 @@ class RuntimeContractValidator:
             )
         except ImageContextEvidenceContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "image_context_evidence.unknown_ability",
-                "image context evidence ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "image_context_evidence.inline_required",
@@ -393,11 +372,6 @@ class RuntimeContractValidator:
             )
         except WebSearchContractViolation as error:
             raise RuntimeExecutionContractError(error.error_code, error.message) from error
-        if request.ability_name not in WEB_SEARCH_ABILITIES:
-            raise RuntimeExecutionContractError(
-                "web_search.unknown_ability",
-                "web search ability_name is not supported",
-            )
         if request.execution_pattern != "inline":
             raise RuntimeExecutionContractError(
                 "web_search.inline_required",
@@ -453,23 +427,18 @@ class RuntimeContractValidator:
             )
 
         execution_contract: dict[str, object] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": resolution.profile_id,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "task_backend": task_backend,
             "callback_target": callback_target,
         }
         ability_contract = self._wordpress_ai_contract_provenance(request)
         if ability_contract:
             execution_contract["ability_contract"] = ability_contract
-        # The schema's default zero only controls runtime retries. Toolbox's
-        # explicit opt-out also forbids provider compatibility resends.
+        # Toolbox's explicit zero with fallback disabled preserves a single
+        # runtime attempt even if a later commercial policy offers more.
         if (
             request.ability_name == "npcink-toolbox/ai-content-support"
             and request.contract_version == "hosted_ai_content_support.v1"
@@ -519,31 +488,28 @@ class RuntimeContractValidator:
         *,
         execution_contract: dict[str, object],
     ) -> dict[str, object]:
-        policy = dict(merged_policy)
         timeout_seconds = max(
             0,
-            self._coerce_int(execution_contract.get("timeout_seconds"), default=0),
+            runtime_int(execution_contract.get("timeout_seconds")),
         )
         retry_max = max(
             0,
-            self._coerce_int(execution_contract.get("retry_max"), default=0),
+            runtime_int(execution_contract.get("retry_max")),
         )
         retention_ttl = max(
             0,
-            self._coerce_int(execution_contract.get("retention_ttl"), default=0),
+            runtime_int(execution_contract.get("retention_ttl")),
         )
         task_backend = execution_contract.get("task_backend")
         callback_target = execution_contract.get("callback_target")
         callback_target = callback_target if isinstance(callback_target, dict) else {}
 
-        if timeout_seconds > 0:
-            policy["timeout_seconds"] = timeout_seconds
-            policy["timeout_ms"] = timeout_seconds * 1000
-        if retry_max > 0 or execution_contract.get("retry_max") == 0:
-            policy["retry_max"] = retry_max
-            policy["max_retries"] = retry_max
-        if retention_ttl > 0:
-            policy["retention_ttl"] = retention_ttl
+        policy = policy_with_execution_limits(
+            merged_policy,
+            timeout_seconds=timeout_seconds,
+            retry_max=retry_max if retry_max or execution_contract.get("retry_max") == 0 else None,
+            retention_ttl=retention_ttl,
+        )
         if isinstance(task_backend, dict) and task_backend:
             policy["task_backend"] = task_backend
         policy["storage_mode"] = str(
@@ -588,10 +554,10 @@ class RuntimeContractValidator:
         if not execution_contract:
             return policy
 
-        timeout_seconds = max(0, self._coerce_int(policy.get("timeout_seconds"), default=0))
+        timeout_seconds = max(0, runtime_int(policy.get("timeout_seconds")))
         contract_timeout_seconds = max(
             0,
-            self._coerce_int(execution_contract.get("timeout_seconds"), default=0),
+            runtime_int(execution_contract.get("timeout_seconds")),
         )
         if contract_timeout_seconds > 0 and timeout_seconds > contract_timeout_seconds:
             raise RuntimeExecutionContractError(
@@ -600,10 +566,10 @@ class RuntimeContractValidator:
                 "execution contract",
             )
 
-        retry_max = max(0, self._coerce_int(policy.get("retry_max"), default=0))
+        retry_max = max(0, runtime_int(policy.get("retry_max")))
         contract_retry_max = max(
             0,
-            self._coerce_int(execution_contract.get("retry_max"), default=0),
+            runtime_int(execution_contract.get("retry_max")),
         )
         if retry_max > contract_retry_max:
             raise RuntimeExecutionContractError(
@@ -612,11 +578,14 @@ class RuntimeContractValidator:
             )
         if execution_contract.get("single_provider_attempt") is True:
             policy = {**policy, "allow_fallback": False, "max_retries": 0}
+        elif policy.get("connector_primary_instance_id"):
+            # A fixed slot gets one attempt even if an override fits the profile ceiling.
+            policy = {**policy, "retry_max": 0, "max_retries": 0}
 
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
         contract_retention_ttl = max(
             0,
-            self._coerce_int(execution_contract.get("retention_ttl"), default=0),
+            runtime_int(execution_contract.get("retention_ttl")),
         )
         if contract_retention_ttl > 0 and retention_ttl > contract_retention_ttl:
             raise RuntimeExecutionContractError(
@@ -677,18 +646,3 @@ class RuntimeContractValidator:
                 "runtime.contract_retention_exceeded",
                 f"retention_ttl exceeds max allowed value {RUNTIME_MAX_RETENTION_TTL}",
             )
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default

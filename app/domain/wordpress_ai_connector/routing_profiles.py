@@ -1,31 +1,40 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Any
 
-from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import (
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
+    VISION_AI_PROFILE_ID,
+    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+)
+from app.domain.hosted_model_defaults import (
+    runtime_candidate_source_profile_id as runtime_candidate_source_profile_id,
+)
+from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 
-WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"
-WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID = "wp-ai.editorial"
-WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID = "wp-ai.classification"
-WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
+# The revision prefix protects operator choices (including empty slots) on refresh.
+ADMIN_PROFILE_REVISION_PREFIX = "runtime-profiles-admin-"
+HOSTED_PROFILE_SURFACE = "hosted_runtime_profiles"
+HOSTED_PROFILE_CONTRACT = MappingProxyType({
+    "platform_kind": "wordpress",
+    "connector_id": "wordpress_ai_connector",
+    "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+})
+
 WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID = "wp-ai.image-editing"
 WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID = "wp-ai.audio-generation"
 
-# These profiles retain distinct execution contracts but use one candidate chain.
-TEXT_MODEL_CONSUMER_PROFILE_IDS = frozenset({
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    TEXT_AI_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
-})
 TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID}
 
 
-def runtime_candidate_source_profile_id(profile_id: str) -> str:
-    if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
-        return WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
-    return profile_id
+def profile_uses_text_pricing(profile_id: str, execution_kind: str) -> bool:
+    # The shared chain includes vision.ai, not independent vision routes.
+    return profile_id in TEXT_MODEL_PROFILE_IDS or execution_kind == "text"
 
 
 def wordpress_ai_profile_supports_endpoint(profile_id: str, endpoint_variant: str) -> bool:
@@ -36,17 +45,6 @@ def wordpress_ai_profile_supports_endpoint(profile_id: str, endpoint_variant: st
     return True
 
 
-WP_AI_CONNECTOR_PROFILE_IDS = (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    VISION_AI_PROFILE_ID,
-    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
-    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-)
-
-
 @dataclass(frozen=True, slots=True)
 class WordPressAIConnectorProfileSpec:
     profile_id: str
@@ -55,12 +53,21 @@ class WordPressAIConnectorProfileSpec:
     label: str
     execution_kind: str
     tasks: tuple[str, ...]
-    ordered_tiers: tuple[str, ...]
     timeout_ms: int
     max_timeout_ms: int
     allow_fallback: bool
     max_retries: int
     description: str
+    # Only binding owners rank candidates on bootstrap.
+    ordered_tiers: tuple[str, ...] = ()
+
+    def managed_policy_fields(self) -> dict[str, object]:
+        """Shared by the profile and binding, for both bootstrap and Admin saves."""
+        return {
+            "managed_surface": HOSTED_PROFILE_SURFACE,
+            **HOSTED_PROFILE_CONTRACT,
+            "task_group": self.group_id,
+        }
 
 
 WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
@@ -85,7 +92,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Editorial text",
         execution_kind="text",
         tasks=(),
-        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy", "quality"),
         timeout_ms=60_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -99,7 +105,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Classification",
         execution_kind="text",
         tasks=("editorial_notes",),
-        ordered_tiers=("free-gpt55", "hosted-free", "balanced", "economy"),
         timeout_ms=25_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -113,7 +118,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         label="Vision understanding",
         execution_kind="vision",
         tasks=("alt_text_suggest",),
-        ordered_tiers=("default", "quality"),
         timeout_ms=60_000,
         max_timeout_ms=60_000,
         allow_fallback=True,
@@ -189,12 +193,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID = {
 WP_AI_CONNECTOR_PROFILE_SPECS_BY_TASK = {
     task: spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS for task in spec.tasks
 }
-
-
-def resolve_wordpress_ai_connector_profile_spec(
-    profile_id: str,
-) -> WordPressAIConnectorProfileSpec | None:
-    return WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
 
 
 def resolve_wordpress_ai_connector_profile_id(input_payload: dict[str, Any]) -> str:

@@ -15,6 +15,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { useSession } from '@/hooks/useSession';
 import {
   getPortalSiteDisplayName,
+  siteConnectionLabel,
   getPortalSiteUrl,
   getPortalSiteUrlDisplay,
   getPortalWordPressAdminUrl,
@@ -55,22 +56,6 @@ function siteRemovalNotice(t: PortalTranslator, relinkAvailableAt: string): stri
   );
 }
 
-
-function siteConnectionLabel(site: Site, t: PortalTranslator): string {
-  if (site.status === 'active') {
-    return t('portal.sites.table_ready', {}, 'Connected');
-  }
-  if (site.status === 'inactive') {
-    return t('portal.site_status_inactive', {}, 'Inactive');
-  }
-  if (site.status === 'provisioning') {
-    return t('portal.site_status_provisioning', {}, 'Provisioning');
-  }
-  if (site.status === 'suspended') {
-    return t('portal.site_status_suspended', {}, 'Suspended');
-  }
-  return t('portal.site_status_unknown', {}, 'Unknown');
-}
 
 function SiteConnectionStatus({ site, t }: { site: Site; t: PortalTranslator }) {
   const label = siteConnectionLabel(site, t);

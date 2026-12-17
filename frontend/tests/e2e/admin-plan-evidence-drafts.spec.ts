@@ -353,9 +353,11 @@ test('valid background empty catalog cannot unmount an ordinary draft', async ({
   const state = await harness(page);
   await page.goto('/admin/plans?focus=pro'); await expect(inputs(page).first()).toHaveValue('99');
   await inputs(page).first().fill('77'); state.catalog = 'empty';
-  const before = state.reads.length;
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => /Refresh catalog|刷新目录/.test(button.textContent || ''))?.click());
-  await expect.poll(() => state.reads.length).toBeGreaterThan(before);
+  const before = state.requests.filter(request => request === 'GET /api/admin/plans').length;
+  // Simulate a background refresh without moving focus out of the open modal.
+  const refresh = page.getByRole('button', { name: /^(Refresh catalog|刷新目录)$/, includeHidden: true });
+  await refresh.evaluate((button: HTMLButtonElement) => button.click());
+  await expect.poll(() => state.requests.filter(request => request === 'GET /api/admin/plans').length).toBe(before + 1);
   await expect(page.getByText(/No standard packages|暂无标准套餐/)).toBeAttached();
   await expect(inputs(page).first()).toHaveValue('77'); await expect(save(page)).toBeEnabled();
   expect(state.writes).toHaveLength(0);

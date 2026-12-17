@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, load_only
 
+from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.core.models import ProviderCallRecord, RunRecord, UsageMeterEvent
 
 
@@ -162,10 +163,10 @@ class CommercialUsageQueries:
         since: datetime | None = None,
         run_ids: list[str] | None = None,
         limit: int | None = None,
-    ) -> list[ProviderCallRecord]:
-        statement = select(ProviderCallRecord)
-        if site_id or ability_family:
-            statement = statement.join(RunRecord, RunRecord.run_id == ProviderCallRecord.run_id)
+    ) -> list[tuple[ProviderCallRecord, int | None, str | None]]:
+        statement, ticks = with_provider_cost_cny(select(ProviderCallRecord))
+        statement = statement.outerjoin(RunRecord, RunRecord.run_id == ProviderCallRecord.run_id)
+        statement = statement.add_columns(ticks, RunRecord.ability_family)
         if site_id:
             statement = statement.where(RunRecord.site_id == site_id)
         if ability_family:
@@ -182,7 +183,7 @@ class CommercialUsageQueries:
         )
         if limit is not None and limit > 0:
             statement = statement.limit(limit)
-        return list(self.session.scalars(statement))
+        return [(call, ticks, family) for call, ticks, family in self.session.execute(statement)]
 
     def summarize_usage_meter_by_site(
         self,

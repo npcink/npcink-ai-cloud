@@ -4,12 +4,16 @@ import hashlib
 import json
 import math
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from typing import Any
 
 WORDPRESS_SCENE_MARKER = "\n\nScene input:\n"
 PROMPT_CACHE_KEY_VERSION = "npcink-pc-v1"
+DEFAULT_TEXT_ENDPOINT = "chat_completions"
+TEXT_ENDPOINTS = (DEFAULT_TEXT_ENDPOINT, "responses", "ollama_chat")
 DEFAULT_OUTPUT_TOKEN_BUDGET = 1024
+OUTPUT_TOKEN_LIMIT_KEYS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
 ESTIMATED_IMAGE_TOKENS = 1200
 
 _CONTEXT_OVERFLOW_ERROR_TYPES = frozenset(
@@ -63,6 +67,16 @@ class NormalizedProviderUsage:
     def total_tokens(self) -> int:
         return self.total_input_tokens + self.output_tokens
 
+    def is_complete(self) -> bool:
+        parts = (self.uncached_input_tokens, self.cache_read_tokens, self.cache_write_tokens)
+        counts = (self.total_input_tokens, self.output_tokens, self.reasoning_tokens, *parts)
+        return (
+            all(type(count) is int and count >= 0 for count in counts)
+            and 0 < self.total_tokens <= 2_147_483_647
+            and sum(parts) == self.total_input_tokens
+            and self.reasoning_tokens <= self.output_tokens
+        )
+
 
 @dataclass(frozen=True, slots=True)
 class TokenCostEstimate:
@@ -100,35 +114,54 @@ class ContextBudgetAssessment:
         }
 
 
+def single_user_input(endpoint: str, prompt: str, image_url: str | None = None) -> dict[str, Any]:
+    """Build a diagnostic turn for the selected route, not a tool history."""
+    responses = endpoint == "responses"
+    content: str | list[dict[str, Any]] = prompt
+    if image_url:
+        content = [
+            {"type": "input_text" if responses else "text", "text": prompt},
+            {"type": "input_image", "image_url": image_url}
+            if responses else {"type": "image_url", "image_url": {"url": image_url}},
+        ]
+    return {"input" if responses else "messages": [{"role": "user", "content": content}]}
+
+
 def normalize_openai_usage(
     usage: object,
     *,
     input_field: str,
     output_field: str,
 ) -> NormalizedProviderUsage:
-    payload = usage if isinstance(usage, dict) else {}
-    details_field = (
-        "input_tokens_details" if input_field == "input_tokens" else "prompt_tokens_details"
-    )
-    details = payload.get(details_field)
-    details = details if isinstance(details, dict) else {}
+    normalized, _ = read_openai_usage(usage, input_field=input_field, output_field=output_field,
+                                     verify_reported=False)
+    return normalized
 
-    cache_read_tokens = _first_nonnegative_int(
-        details.get("cached_tokens"),
-        payload.get("prompt_cache_hit_tokens"),
-        payload.get("cache_hit_tokens"),
-        payload.get("input_cache_hit_tokens"),
+
+def read_openai_usage(
+    usage: object,
+    *,
+    input_field: str,
+    output_field: str,
+    verify_reported: bool,
+) -> tuple[NormalizedProviderUsage, NormalizedProviderUsage | None]:
+    """Keep the legacy projection, but never treat its repaired counts as reported evidence."""
+    payload = usage if isinstance(usage, dict) else {}
+    details = _usage_object(payload.get(f"{input_field}_details"))
+    cache_reads = (
+        *_present_usage_values(details, "cached_tokens"),
+        *_present_usage_values(payload, "prompt_cache_hit_tokens", "cache_hit_tokens",
+                               "input_cache_hit_tokens"),
     )
-    cache_write_tokens = _first_nonnegative_int(
-        details.get("cache_write_tokens"),
-        payload.get("cache_write_tokens"),
-        payload.get("cache_creation_input_tokens"),
+    cache_writes = (
+        *_present_usage_values(details, "cache_write_tokens"),
+        *_present_usage_values(payload, "cache_write_tokens", "cache_creation_input_tokens"),
     )
-    cache_miss_tokens = _first_nonnegative_int(
-        payload.get("prompt_cache_miss_tokens"),
-        payload.get("cache_miss_tokens"),
-        payload.get("input_cache_miss_tokens"),
-    )
+    cache_misses = _present_usage_values(payload, "prompt_cache_miss_tokens", "cache_miss_tokens",
+                                         "input_cache_miss_tokens")
+    cache_read_tokens = _first_nonnegative_int(*cache_reads)
+    cache_write_tokens = _first_nonnegative_int(*cache_writes)
+    cache_miss_tokens = _first_nonnegative_int(*cache_misses)
     total_input_tokens = _nonnegative_int(payload.get(input_field))
     output_tokens = _nonnegative_int(payload.get(output_field))
 
@@ -150,19 +183,62 @@ def normalize_openai_usage(
     elif categorized_input_tokens > total_input_tokens:
         total_input_tokens = categorized_input_tokens
 
-    output_details = payload.get("output_tokens_details")
-    if not isinstance(output_details, dict):
-        output_details = payload.get("completion_tokens_details")
-    output_details = output_details if isinstance(output_details, dict) else {}
-
-    return NormalizedProviderUsage(
+    responses_output = payload.get("output_tokens_details")
+    chat_output = payload.get("completion_tokens_details")
+    output_details = responses_output if isinstance(responses_output, dict) else chat_output
+    normalized = NormalizedProviderUsage(
         total_input_tokens=total_input_tokens,
         output_tokens=output_tokens,
         uncached_input_tokens=uncached_input_tokens,
         cache_read_tokens=cache_read_tokens,
         cache_write_tokens=cache_write_tokens,
-        reasoning_tokens=_nonnegative_int(output_details.get("reasoning_tokens")),
+        reasoning_tokens=_nonnegative_int(_usage_object(output_details).get("reasoning_tokens")),
     )
+    if not verify_reported:
+        return normalized, None
+
+    # The pair is required, and all-zero is the existing unknown/placeholder case.
+    if input_field not in payload or output_field not in payload:
+        return normalized, None
+    alternative_input = "prompt_tokens" if input_field == "input_tokens" else "input_tokens"
+    alternative_details = payload.get(f"{alternative_input}_details")
+    if any(value is not None and not isinstance(value, dict) for value in (
+        payload.get(f"{input_field}_details"), alternative_details, responses_output, chat_output,
+    )):
+        return normalized, None
+    alternative_output = "completion_tokens" if output_field == "output_tokens" else "output_tokens"
+    reasoning_counts = (
+        *_present_usage_values(_usage_object(responses_output), "reasoning_tokens"),
+        *_present_usage_values(_usage_object(chat_output), "reasoning_tokens"),
+    )
+    reasoning_tokens = _nonnegative_int(reasoning_counts[0]) if reasoning_counts else 0
+    alternate = _usage_object(alternative_details)
+    checks = (
+        (total_input_tokens, _present_usage_values(payload, input_field, alternative_input)),
+        (output_tokens, _present_usage_values(payload, output_field, alternative_output)),
+        (normalized.total_tokens, _present_usage_values(payload, "total_tokens")),
+        (cache_read_tokens, (*cache_reads, *_present_usage_values(alternate, "cached_tokens"))),
+        (cache_write_tokens, (*cache_writes,
+                              *_present_usage_values(alternate, "cache_write_tokens"))),
+        (uncached_input_tokens, cache_misses),
+        (reasoning_tokens, reasoning_counts),
+    )
+    if any(
+        type(value) is not int or value != expected
+        for expected, values in checks for value in values
+    ):
+        return normalized, None
+    reported = (replace(normalized, reasoning_tokens=reasoning_tokens)
+                if reasoning_tokens != normalized.reasoning_tokens else normalized)
+    return normalized, reported if reported.is_complete() else None
+
+
+def _usage_object(value: object) -> dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _present_usage_values(payload: dict[str, Any], *fields: str) -> tuple[object, ...]:
+    return tuple(payload[field] for field in fields if field in payload)
 
 
 def normalize_anthropic_usage(usage: object) -> NormalizedProviderUsage:
@@ -191,6 +267,7 @@ def estimate_token_cost(
     price_output: float | None,
     price_cache_read: float | None,
     price_cache_write: float | None,
+    exact: bool = False,
 ) -> TokenCostEstimate:
     relevant_rates = (
         price_input,
@@ -201,47 +278,37 @@ def estimate_token_cost(
     if all(rate is None for rate in relevant_rates):
         return TokenCostEstimate(total_cost=0.0, mode="unpriced")
 
-    cache_read_rate = (
-        price_cache_read if price_cache_read is not None else price_input
+    terms = (
+        (price_input, usage.uncached_input_tokens),
+        (price_input if price_cache_read is None else price_cache_read, usage.cache_read_tokens),
+        (price_input if price_cache_write is None else price_cache_write, usage.cache_write_tokens),
+        (price_output, usage.output_tokens),
     )
-    cache_write_rate = (
-        price_cache_write if price_cache_write is not None else price_input
-    )
-    missing_required_rate = (
-        usage.uncached_input_tokens > 0
-        and price_input is None
-        or usage.output_tokens > 0
-        and price_output is None
-        or usage.cache_read_tokens > 0
-        and cache_read_rate is None
-        or usage.cache_write_tokens > 0
-        and cache_write_rate is None
-    )
-    used_conservative_cache_rate = (
-        usage.cache_read_tokens > 0
-        and price_cache_read is None
-        and price_input is not None
-        or usage.cache_write_tokens > 0
-        and price_cache_write is None
-        and price_input is not None
-    )
-
-    total_cost = (
-        ((price_input or 0.0) * usage.uncached_input_tokens)
-        + ((cache_read_rate or 0.0) * usage.cache_read_tokens)
-        + ((cache_write_rate or 0.0) * usage.cache_write_tokens)
-        + ((price_output or 0.0) * usage.output_tokens)
-    ) / 1_000_000
+    missing_required_rate = any(tokens > 0 and rate is None for rate, tokens in terms)
+    if exact:
+        total = sum((Decimal(str(rate or 0)) * tokens for rate, tokens in terms), Decimal(0))
+        total /= 1_000_000
+        total_cost = float(total)
+        if Decimal(str(total_cost)) != total:
+            raise ValueError("exact token cost cannot round-trip through the stored amount")
+    else:
+        total_cost = 0.0
+        for rate, tokens in terms:
+            total_cost += (rate or 0.0) * tokens
+        total_cost = round(total_cost / 1_000_000, 6)
 
     if missing_required_rate:
         mode = "partial_rates"
-    elif used_conservative_cache_rate:
+    elif price_input is not None and (
+        (usage.cache_read_tokens > 0 and price_cache_read is None)
+        or (usage.cache_write_tokens > 0 and price_cache_write is None)
+    ):
         mode = "conservative_input_rate"
     elif usage.cache_read_tokens > 0 or usage.cache_write_tokens > 0:
         mode = "cache_rates"
     else:
         mode = "standard_rates"
-    return TokenCostEstimate(total_cost=round(total_cost, 6), mode=mode)
+    return TokenCostEstimate(total_cost=total_cost, mode=mode)
 
 
 def build_prompt_cache_key(
@@ -330,6 +397,7 @@ def assess_context_budget(
     estimated_input_tokens = estimate_provider_input_tokens(
         input_payload,
         endpoint_variant=endpoint_variant,
+        execution_kind=execution_kind,
     )
     requested_output_tokens = estimate_output_token_budget(
         input_payload,
@@ -352,6 +420,7 @@ def estimate_provider_input_tokens(
     input_payload: dict[str, Any],
     *,
     endpoint_variant: str,
+    execution_kind: str = "text",
 ) -> int:
     options = _merged_request_options(input_payload)
     messages = options.get("messages")
@@ -375,6 +444,19 @@ def estimate_provider_input_tokens(
     tools = options.get("tools")
     if isinstance(tools, list) and tools:
         estimated_tokens += estimate_text_tokens(_safe_json_dumps(tools))
+
+    response_format = options.get("response_format")
+    if (
+        execution_kind == "text"
+        and endpoint_variant in TEXT_ENDPOINTS
+        and isinstance(response_format, dict)
+        and response_format.get("type") == "json_schema"
+    ):
+        descriptor = response_format.get("json_schema")
+        if not isinstance(descriptor, dict) and endpoint_variant == "responses":
+            descriptor = response_format  # Responses also accepts the flat form.
+        if isinstance(descriptor, dict) and isinstance(schema := descriptor.get("schema"), dict):
+            estimated_tokens += estimate_text_tokens(_safe_json_dumps(schema))
     return max(0, estimated_tokens)
 
 
@@ -386,7 +468,7 @@ def estimate_output_token_budget(
     if execution_kind == "embedding":
         return 0
     options = _merged_request_options(input_payload)
-    for key in ("max_output_tokens", "max_completion_tokens", "max_tokens"):
+    for key in OUTPUT_TOKEN_LIMIT_KEYS:
         value = _nonnegative_int(options.get(key))
         if value > 0:
             return value

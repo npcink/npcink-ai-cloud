@@ -19,6 +19,7 @@ from app.core.models import (
     SiteKnowledgeSearchMetric,
 )
 from app.domain.commercial.credits import SITE_KNOWLEDGE_INDEX_METERING_CLASS
+from app.domain.observability import run_metrics
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_STATUS_ABILITY,
@@ -83,7 +84,7 @@ def record_site_knowledge_run_metric(
     execution_started_at: datetime,
     settings: Settings,
 ) -> None:
-    finished_at = _to_utc(run.finished_at) or datetime.now(UTC)
+    finished_at = run_metrics.to_utc(run.finished_at) or datetime.now(UTC)
     if run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
         _record_index_job_metric(
             session=session,
@@ -129,7 +130,7 @@ def record_site_knowledge_failure_metric(
     execution_started_at: datetime,
     settings: Settings,
 ) -> None:
-    finished_at = _to_utc(run.finished_at) or datetime.now(UTC)
+    finished_at = run_metrics.to_utc(run.finished_at) or datetime.now(UTC)
     if run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
         _record_index_job_metric(
             session=session,
@@ -287,11 +288,11 @@ class SiteKnowledgeObservabilityService:
         failure_groups = self._build_failure_groups(index_metrics, search_metrics)
         return {
             "contract_version": "magick-vector-observability-summary-v1",
-            "generated_at": self._format_datetime(current_time),
+            "generated_at": run_metrics.format_datetime(current_time),
             "window": {
                 "hours": bounded_hours,
-                "start_at": self._format_datetime(start_at),
-                "end_at": self._format_datetime(current_time),
+                "start_at": run_metrics.format_datetime(start_at),
+                "end_at": run_metrics.format_datetime(current_time),
             },
             "totals": totals,
             "health": self._build_health(totals),
@@ -314,7 +315,7 @@ class SiteKnowledgeObservabilityService:
             "index_snapshots": [
                 self._snapshot_summary(snapshot) for snapshot in latest_snapshots.values()
             ],
-            "errors": [self._error_summary(row) for row in error_rows],
+            "errors": [run_metrics.error_summary(row) for row in error_rows],
         }
 
     def get_account_document_breakdown(
@@ -414,32 +415,34 @@ class SiteKnowledgeObservabilityService:
             "index_jobs_total": index_jobs_total,
             "index_succeeded_total": int(index_row[1] or 0),
             "index_failed_total": index_failed_total,
-            "index_success_rate": self._success_rate(index_jobs_total, index_failed_total),
+            "index_success_rate": run_metrics.success_rate(index_jobs_total, index_failed_total),
             "accepted_documents_total": int(index_row[3] or 0),
             "indexed_documents_total": int(index_row[4] or 0),
             "indexed_chunks_total": int(index_row[5] or 0),
             "failed_documents_total": int(index_row[6] or 0),
             "deleted_entries_total": int(index_row[7] or 0),
-            "avg_index_duration_ms": self._optional_avg(index_row[8]),
-            "p95_index_duration_ms": self._p95(
+            "avg_index_duration_ms": run_metrics.optional_avg(index_row[8]),
+            "p95_index_duration_ms": run_metrics.p95(
                 [int(metric.duration_ms or 0) for metric in index_metrics]
             ),
-            "last_index_job_finished_at": self._format_datetime(index_row[9]),
+            "last_index_job_finished_at": run_metrics.format_datetime(index_row[9]),
             "search_queries_total": search_queries_total,
             "search_succeeded_total": int(search_row[1] or 0),
             "search_failed_total": search_failed_total,
-            "search_success_rate": self._success_rate(search_queries_total, search_failed_total),
+            "search_success_rate": run_metrics.success_rate(
+                search_queries_total, search_failed_total,
+            ),
             "no_hit_total": no_hit_total,
             "no_hit_rate": round(no_hit_total / max(1, search_queries_total), 4)
             if search_queries_total
             else 0.0,
-            "avg_search_latency_ms": self._optional_avg(search_row[4]),
-            "p95_search_latency_ms": self._p95(
+            "avg_search_latency_ms": run_metrics.optional_avg(search_row[4]),
+            "p95_search_latency_ms": run_metrics.p95(
                 [int(metric.latency_ms or 0) for metric in search_metrics]
             ),
             "avg_top1_score": round(float(search_row[5] or 0.0), 4),
             "avg_result_score": round(float(search_row[6] or 0.0), 4),
-            "last_search_finished_at": self._format_datetime(search_row[7]),
+            "last_search_finished_at": run_metrics.format_datetime(search_row[7]),
             "active_site_count": max(int(index_row[10] or 0), int(search_row[8] or 0)),
             "indexed_site_count": len(latest_snapshots),
             "current_document_count": document_count,
@@ -455,7 +458,7 @@ class SiteKnowledgeObservabilityService:
             "no_hit_total": no_hit_total,
             "no_hit_rate": round(no_hit_total / max(1, queries_total), 4) if queries_total else 0.0,
             "avg_top1_score": round(float(row[3] or 0.0), 4),
-            "avg_latency_ms": self._optional_avg(row[4]),
+            "avg_latency_ms": run_metrics.optional_avg(row[4]),
         }
 
     def _build_sites(
@@ -483,7 +486,8 @@ class SiteKnowledgeObservabilityService:
             item["index_jobs_total"] += 1
             item["index_failed_total"] += int(metric.status == "failed")
             item["last_index_job_finished_at"] = max(
-                str(item["last_index_job_finished_at"]), self._format_datetime(metric.finished_at)
+                str(item["last_index_job_finished_at"]),
+                run_metrics.format_datetime(metric.finished_at),
             )
         for search in search_metrics:
             sites[search.site_id]["search_failed_total"] += int(search.status == "failed")
@@ -508,7 +512,7 @@ class SiteKnowledgeObservabilityService:
                 group["count"] += 1
                 group["last_seen_at"] = max(
                     group["last_seen_at"],
-                    self._format_datetime(metric.finished_at or metric.created_at),
+                    run_metrics.format_datetime(metric.finished_at or metric.created_at),
                 )
         return sorted(
             groups.values(),
@@ -531,12 +535,14 @@ class SiteKnowledgeObservabilityService:
             "no_hit_total": no_hit_total,
             "no_hit_rate": round(no_hit_total / max(1, queries_total), 4) if queries_total else 0.0,
             "avg_top1_score": round(float(row[3] or 0.0), 4),
-            "avg_latency_ms": self._optional_avg(row[4]),
-            "last_search_finished_at": self._format_datetime(row[5]),
+            "avg_latency_ms": run_metrics.optional_avg(row[4]),
+            "last_search_finished_at": run_metrics.format_datetime(row[5]),
             "document_count": int(snapshot.document_count or 0) if snapshot else 0,
             "chunk_count": int(snapshot.chunk_count or 0) if snapshot else 0,
-            "last_indexed_at": self._format_datetime(snapshot.last_indexed_at) if snapshot else "",
-            "captured_at": self._format_datetime(snapshot.captured_at) if snapshot else "",
+            "last_indexed_at": (
+                run_metrics.format_datetime(snapshot.last_indexed_at) if snapshot else ""
+            ),
+            "captured_at": run_metrics.format_datetime(snapshot.captured_at) if snapshot else "",
         }
 
     def _snapshot_summary(self, snapshot: SiteKnowledgeIndexSnapshot) -> dict[str, object]:
@@ -546,19 +552,12 @@ class SiteKnowledgeObservabilityService:
             "chunk_count": int(snapshot.chunk_count or 0),
             "post_type_counts": snapshot.post_type_counts_json or {},
             "source_type_counts": snapshot.source_type_counts_json or {},
-            "last_indexed_at": self._format_datetime(snapshot.last_indexed_at),
+            "last_indexed_at": run_metrics.format_datetime(snapshot.last_indexed_at),
             "embedding_provider": snapshot.embedding_provider,
             "embedding_model": snapshot.embedding_model,
             "embedding_dimensions": int(snapshot.embedding_dimensions or 0),
             "vector_backend": snapshot.vector_backend,
-            "captured_at": self._format_datetime(snapshot.captured_at),
-        }
-
-    def _error_summary(self, row: Any) -> dict[str, object]:
-        return {
-            "error_code": str(row[0] or ""),
-            "count": int(row[1] or 0),
-            "last_seen_at": self._format_datetime(row[2]),
+            "captured_at": run_metrics.format_datetime(snapshot.captured_at),
         }
 
     def _build_health(self, totals: dict[str, object]) -> dict[str, object]:
@@ -642,8 +641,8 @@ class SiteKnowledgeObservabilityService:
             bucket = buckets[index]
             timeline.append(
                 {
-                    "bucket_start_at": self._format_datetime(bucket_start),
-                    "bucket_end_at": self._format_datetime(
+                    "bucket_start_at": run_metrics.format_datetime(bucket_start),
+                    "bucket_end_at": run_metrics.format_datetime(
                         min(end_at, bucket_start + timedelta(seconds=bucket_seconds))
                     ),
                     "index_jobs_total": bucket["index_jobs_total"],
@@ -662,36 +661,9 @@ class SiteKnowledgeObservabilityService:
         bucket_count: int,
         bucket_seconds: int,
     ) -> int:
-        created_at = _to_utc(value) or start_at
+        created_at = run_metrics.to_utc(value) or start_at
         offset = max(0, int((created_at - start_at).total_seconds()))
         return min(bucket_count - 1, offset // bucket_seconds)
-
-    def _success_rate(self, total: int, failed: int) -> float:
-        if total <= 0:
-            return 0.0
-        return round((total - failed) / total, 4)
-
-    def _optional_avg(self, value: Any) -> int:
-        if value is None:
-            return 0
-        return int(round(float(value)))
-
-    def _p95(self, values: list[int]) -> int:
-        clean_values = sorted(value for value in values if value >= 0)
-        if not clean_values:
-            return 0
-        index = int((len(clean_values) - 1) * 0.95)
-        return clean_values[index]
-
-    def _format_datetime(self, value: Any) -> str:
-        if value is None:
-            return ""
-        if isinstance(value, datetime):
-            resolved = _to_utc(value)
-            if resolved is None:
-                return ""
-            return resolved.isoformat().replace("+00:00", "Z")
-        return str(value)
 
 
 def _record_index_job_metric(
@@ -930,16 +902,8 @@ def _coerce_float(value: object, *, default: float) -> float:
 def _duration_ms(start_at: datetime | None, end_at: datetime | None) -> int:
     if start_at is None or end_at is None:
         return 0
-    resolved_start = _to_utc(start_at)
-    resolved_end = _to_utc(end_at)
+    resolved_start = run_metrics.to_utc(start_at)
+    resolved_end = run_metrics.to_utc(end_at)
     if resolved_start is None or resolved_end is None:
         return 0
     return max(0, int((resolved_end - resolved_start).total_seconds() * 1000))
-
-
-def _to_utc(value: datetime | None) -> datetime | None:
-    if value is None:
-        return None
-    if value.tzinfo is None:
-        return value.replace(tzinfo=UTC)
-    return value.astimezone(UTC)

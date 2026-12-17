@@ -7,3 +7,8 @@
 # Public RFC 6238 SHA-1 test seed (ASCII 12345678901234567890), Base32 assertion.
 # Exact reviewed historical finding only; not an issued credential.
 3fd4913a90948fba4e6d518172c036adeed59a40:tests/core/test_portal_totp_codec.py:generic-api-key:33
+
+# Synthetic RuntimeRequest channel and execution_kind fields, not credentials.
+# Only these two historical lines reported by Gitleaks 8.24.3.
+2a4feb3b9c2a60e6421aea8fca00c4170a4bff1f:tests/domain/test_runtime_run_projection.py:generic-api-key:332
+2a4feb3b9c2a60e6421aea8fca00c4170a4bff1f:tests/api/test_runtime_request_mapping.py:generic-api-key:95

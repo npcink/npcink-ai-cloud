@@ -5,10 +5,12 @@ from typing import Any, cast
 
 from sqlalchemy import select
 
-from app.adapters.providers.base import ProviderAdapter, known_provider_cost_usd
+from app.adapters.providers.base import ProviderAdapter
+from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.core.config import Settings
 from app.core.db import get_session
-from app.core.models import ProviderCallRecord, RunRecord, UsageMeterEvent
+from app.core.models import ProviderCallRecord, RunRecord
+from app.domain.commercial.provider_cost import cny_cost_from_calls
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
     AUDIO_NARRATION_PROFILE_ID,
@@ -599,14 +601,14 @@ def _provider_call_evidence(
     if not database_url or not run_ids:
         return {}
     with get_session(database_url) as session:
-        statement = (
-            select(ProviderCallRecord)
+        statement, ticks = with_provider_cost_cny(select(ProviderCallRecord))
+        records = session.execute(
+            statement.add_columns(ticks)
             .where(ProviderCallRecord.run_id.in_(run_ids))
             .order_by(ProviderCallRecord.created_at.desc(), ProviderCallRecord.id.desc())
-        )
-        rows = list(session.scalars(statement))
+        ).all()
     evidence: dict[str, dict[str, Any]] = {}
-    for row in rows:
+    for row, amount_ticks in records:
         if row.run_id in evidence:
             continue
         evidence[row.run_id] = {
@@ -616,7 +618,7 @@ def _provider_call_evidence(
             "latency_ms": row.latency_ms,
             "tokens_in": row.tokens_in,
             "tokens_out": row.tokens_out,
-            "cost": row.cost,
+            "provider_cost_cny": cny_cost_from_calls([(amount_ticks, float(row.cost or 0))]),
             "retry_count": row.retry_count,
             "fallback_used": bool(row.fallback_used),
             "error_code": row.error_code or "",
@@ -678,41 +680,25 @@ def _build_provider_model_health_window(
     recent_call_limit: int,
     now: datetime,
 ) -> dict[str, Any]:
-    rows: list[ProviderCallRecord] = []
-    cost_modes: dict[int | None, str] = {}
+    grouped: dict[tuple[str, str], list[ProviderCallRecord]] = {}
+    cny_ticks: dict[int, int | None] = {}
     since = now - timedelta(hours=hours)
     if database_url:
         with get_session(database_url) as session:
-            statement = (
-                select(ProviderCallRecord)
+            statement, ticks = with_provider_cost_cny(select(ProviderCallRecord))
+            sampled = session.execute(
+                statement.add_columns(ticks)
                 .where(ProviderCallRecord.created_at >= since)
                 .order_by(ProviderCallRecord.created_at.desc(), ProviderCallRecord.id.desc())
                 .limit(recent_call_limit)
             )
-            rows = list(session.scalars(statement))
-            cost_modes = (
-                {
-                    event.provider_call_id: str(
-                        (event.payload_json or {}).get("cost_estimate_mode") or ""
-                    )
-                    for event in session.scalars(
-                        select(UsageMeterEvent).where(
-                            UsageMeterEvent.provider_call_id.in_([row.id for row in rows]),
-                            UsageMeterEvent.meter_key == "provider_calls",
-                        )
-                    )
-                }
-                if rows
-                else {}
-            )
-
-    grouped: dict[tuple[str, str], list[ProviderCallRecord]] = {}
-    for row in rows:
-        provider_id = str(row.provider_id or "")
-        model_id = str(row.model_id or "")
-        if not provider_id or not model_id:
-            continue
-        grouped.setdefault((provider_id, model_id), []).append(row)
+            for row, amount_ticks in sampled:
+                provider_id = str(row.provider_id or "")
+                model_id = str(row.model_id or "")
+                if not provider_id or not model_id:
+                    continue
+                grouped.setdefault((provider_id, model_id), []).append(row)
+                cny_ticks[row.id] = amount_ticks
 
     health_rows = [
         _provider_model_health_row(
@@ -720,7 +706,7 @@ def _build_provider_model_health_window(
             model_id,
             records,
             recent_call_limit=recent_call_limit,
-            cost_modes=cost_modes,
+            cny_ticks=cny_ticks,
         )
         for (provider_id, model_id), records in grouped.items()
     ]
@@ -757,7 +743,7 @@ def _provider_model_health_row(
     records: list[ProviderCallRecord],
     *,
     recent_call_limit: int,
-    cost_modes: dict[int | None, str] | None = None,
+    cny_ticks: dict[int, int | None],
 ) -> dict[str, Any]:
     call_count = len(records)
     success_count = sum(1 for record in records if not record.error_code)
@@ -775,11 +761,6 @@ def _provider_model_health_row(
     )
     last_observed = max((_iso(record.created_at) for record in records), default="")
     last_error = next((record.error_code for record in records if record.error_code), "")
-    unpriced_call_count = sum(
-        known_provider_cost_usd(float(record.cost or 0), (cost_modes or {}).get(record.id, ""))
-        is None
-        for record in records
-    )
     return {
         "provider_id": provider_id,
         "model_id": model_id,
@@ -792,9 +773,9 @@ def _provider_model_health_row(
         "p95_latency_ms": p95_latency_ms,
         "tokens_in": sum(int(record.tokens_in or 0) for record in records),
         "tokens_out": sum(int(record.tokens_out or 0) for record in records),
-        "cost": sum(float(record.cost or 0.0) for record in records),
-        "cost_known": unpriced_call_count == 0,
-        "unpriced_call_count": unpriced_call_count,
+        "provider_cost_cny": cny_cost_from_calls(
+            (cny_ticks.get(record.id), float(record.cost or 0)) for record in records
+        ),
         "retry_count": sum(int(record.retry_count or 0) for record in records),
         "fallback_count": sum(1 for record in records if bool(record.fallback_used)),
         "last_error_code": str(last_error or ""),
@@ -858,17 +839,6 @@ def _build_provider_model_alert_summary(
                     row=row,
                 )
             )
-        if float(row.get("cost") or 0.0) >= 1.0:
-            alerts.append(
-                _provider_model_alert(
-                    code="provider_model.cost_threshold",
-                    severity="warning",
-                    provider_id=provider_id,
-                    model_id=model_id,
-                    message="Observed cost crossed the diagnostic threshold for this window.",
-                    row=row,
-                )
-            )
         if int(row.get("fallback_count") or 0) > 0:
             alerts.append(
                 _provider_model_alert(
@@ -892,7 +862,6 @@ def _build_provider_model_alert_summary(
         "thresholds": {
             "minimum_success_rate": 0.95,
             "p95_latency_ms": 20_000,
-            "cost": 1.0,
         },
         "alerts": alerts[:20],
         "boundary": {
@@ -923,7 +892,7 @@ def _provider_model_alert(
             "call_count": int(row.get("call_count") or 0),
             "success_rate": float(row.get("success_rate") or 0.0),
             "p95_latency_ms": row.get("p95_latency_ms"),
-            "cost": float(row.get("cost") or 0.0),
+            "provider_cost_cny": row.get("provider_cost_cny"),
             "fallback_count": int(row.get("fallback_count") or 0),
             "content_exposed": False,
         },

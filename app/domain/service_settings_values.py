@@ -56,3 +56,21 @@ def _positive_int(value: object, *, default: int) -> int:
     except (TypeError, ValueError):
         return default
     return parsed if parsed > 0 else default
+
+
+def platform_timezone(config: object) -> str:
+    return _string(_dict(config).get("timezone")) or DEFAULT_PLATFORM_TIMEZONE
+
+
+def media_recognition_config(value: object) -> dict[str, Any]:
+    """Read only the stored schedule and limit; writes still reject invalid input."""
+    config = _dict(value)
+    return {
+        "window_start": _normalize_clock(config.get("window_start"))
+        or DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
+        "window_end": _normalize_clock(config.get("window_end"))
+        or DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
+        "daily_limit": _positive_int(
+            config.get("daily_limit"), default=DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
+        ),
+    }

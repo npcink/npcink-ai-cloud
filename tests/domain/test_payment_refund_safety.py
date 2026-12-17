@@ -16,7 +16,7 @@ from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import PaidCreditGrant, PaymentRefund
 from app.domain.commercial.errors import CommercialValidationError
 from app.domain.commercial.payment_gateways import get_payment_gateway_provider
-from tests.domain.test_payment_gateways import _alipay_test_keys
+from tests.alipay_test_support import alipay_test_keys
 from tests.domain.test_payment_service import _audit, _seed_account_and_plan, _service, _sqlite_url
 
 
@@ -153,7 +153,7 @@ def test_real_refund_adapter_outcome_persists_safe_state(
         amount=199,
     )
     service.mark_payment_order_paid(order_id=str(order["order_id"]), amount=199)
-    key, private_pem, public_pem = _alipay_test_keys()
+    key, private_pem, public_pem = alipay_test_keys()
     gateway = get_payment_gateway_provider(
         "alipay",
         config={

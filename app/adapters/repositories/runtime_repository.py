@@ -8,6 +8,10 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
+from app.adapters.repositories.provider_cost_query import (
+    call_meter_ownership,
+    with_provider_cost_cny,
+)
 from app.core.models import (
     RUN_CALLBACK_STATUS_DELIVERED,
     RUN_CALLBACK_STATUS_DISPATCHING,
@@ -21,6 +25,8 @@ from app.core.models import (
     Site,
     UsageMeterEvent,
 )
+from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, NATIVE_TEXT_COST
+from app.domain.commercial.provider_cost import ProviderCostCny, cny_cost_from_calls
 from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.models import (
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
@@ -30,9 +36,9 @@ from app.domain.runtime.models import (
     RUNTIME_DIAGNOSTIC_CANCEL_STUCK_AFTER_SECONDS,
     RUNTIME_DIAGNOSTIC_QUEUED_STALE_AFTER_SECONDS,
     RUNTIME_DIAGNOSTIC_RUNNING_STALE_AFTER_SECONDS,
-    RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL,
     RUNTIME_STORAGE_MODE_NO_STORE,
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
+    runtime_int,
 )
 from app.domain.runtime.provider_evidence import (
     PROVIDER_EVIDENCE_METER_KEYS,
@@ -156,25 +162,23 @@ class RuntimeRepository:
         run.fallback_used = fallback_used
         run.error_code = None
         run.error_message = None
-        run.finished_at = terminal_at
         run.canceled_at = None
-        run.retention_expires_at = self._resolve_retention_expires_at(run, terminal_at)
-        run.execution_input_ciphertext = None
-        self._apply_terminal_input_storage_policy(run)
-        self._schedule_callback_delivery(run, terminal_at)
-        self.session.flush()
-        return run
+        return self._finish_run(run, terminal_at)
+
+    @staticmethod
+    def _claimable_run_filter() -> SQLAFilter:
+        return (
+            (RunRecord.status == "queued")
+            & (RunRecord.execution_kind != BATCH_KIND)
+            & (
+                RunRecord.worker_eligible_at.is_(None)
+                | (RunRecord.worker_eligible_at <= datetime.now(UTC))
+            )
+        )
 
     def claim_run_if_queued(self, run_id: str) -> RunRecord | None:
-        now = datetime.now(UTC)
         return self._claim_queued_run(
-            update(RunRecord).where(
-                RunRecord.run_id == run_id,
-                RunRecord.execution_kind != BATCH_KIND,
-                RunRecord.status == "queued",
-                (RunRecord.worker_eligible_at.is_(None))
-                | (RunRecord.worker_eligible_at <= now),
-            )
+            update(RunRecord).where(RunRecord.run_id == run_id, self._claimable_run_filter())
         )
 
     def claim_next_queued_run(
@@ -183,11 +187,7 @@ class RuntimeRepository:
         media_derivative_site_running_limit: int | None = None,
         excluded_media_sites: tuple[str, ...] = (),
     ) -> RunRecord | None:
-        now = datetime.now(UTC)
-        eligible_filter = (RunRecord.worker_eligible_at.is_(None)) | (
-            RunRecord.worker_eligible_at <= now
-        )
-        runnable_filter = eligible_filter & (RunRecord.execution_kind != BATCH_KIND)
+        runnable_filter = self._claimable_run_filter()
         if media_derivative_site_running_limit and media_derivative_site_running_limit > 0:
             saturated_sites = (
                 select(RunRecord.site_id)
@@ -212,7 +212,7 @@ class RuntimeRepository:
 
         oldest_queued_run_id = (
             select(RunRecord.run_id)
-            .where(RunRecord.status == "queued", runnable_filter)
+            .where(runnable_filter)
             .order_by(RunRecord.started_at.asc(), RunRecord.run_id.asc())
             .limit(1)
             .scalar_subquery()
@@ -220,7 +220,6 @@ class RuntimeRepository:
         return self._claim_queued_run(
             update(RunRecord).where(
                 RunRecord.run_id == oldest_queued_run_id,
-                RunRecord.status == "queued",
                 runnable_filter,
             )
         )
@@ -240,16 +239,10 @@ class RuntimeRepository:
             .returning(RunRecord.run_id)
             .execution_options(synchronize_session=False)
         ).first()
-        if claimed_row is None:
-            self.session.flush()
-            return None
-
-        claimed_run_id = str(claimed_row[0] or "")
-        if not claimed_run_id:
-            self.session.flush()
-            return None
-
         self.session.flush()
+        if claimed_row is None or not claimed_row[0]:
+            return None
+        claimed_run_id = str(claimed_row[0])
         return self.session.get(RunRecord, claimed_run_id, populate_existing=True)
 
     def count_running_media_derivative_runs(self, site_id: str) -> int:
@@ -303,14 +296,8 @@ class RuntimeRepository:
             run.selected_instance_id = instance_id
         if fallback_used is not None:
             run.fallback_used = fallback_used
-        run.finished_at = terminal_at
         run.canceled_at = None
-        run.retention_expires_at = self._resolve_retention_expires_at(run, terminal_at)
-        run.execution_input_ciphertext = None
-        self._apply_terminal_input_storage_policy(run)
-        self._schedule_callback_delivery(run, terminal_at)
-        self.session.flush()
-        return run
+        return self._finish_run(run, terminal_at)
 
     def request_run_cancel(self, run: RunRecord, *, now: datetime | None = None) -> RunRecord:
         requested_at = now or datetime.now(UTC)
@@ -330,16 +317,10 @@ class RuntimeRepository:
         run.status = "canceled"
         run.error_code = "runtime.canceled"
         run.error_message = message
-        run.finished_at = terminal_at
         run.canceled_at = terminal_at
         if run.cancel_requested_at is None:
             run.cancel_requested_at = terminal_at
-        run.retention_expires_at = self._resolve_retention_expires_at(run, terminal_at)
-        run.execution_input_ciphertext = None
-        self._apply_terminal_input_storage_policy(run)
-        self._schedule_callback_delivery(run, terminal_at)
-        self.session.flush()
-        return run
+        return self._finish_run(run, terminal_at)
 
     def record_provider_call(
         self,
@@ -375,6 +356,19 @@ class RuntimeRepository:
         self.session.flush()
         return record
 
+    def get_native_budget_call(self, run_id: str, day_claim_id: str) -> ProviderCallRecord | None:
+        return self.session.scalars(
+            select(ProviderCallRecord)
+            .join(UsageMeterEvent, UsageMeterEvent.provider_call_id == ProviderCallRecord.id)
+            .where(
+                ProviderCallRecord.run_id == run_id,
+                UsageMeterEvent.run_id == run_id,
+                UsageMeterEvent.meter_key == "provider_calls",
+                UsageMeterEvent.payload_json[NATIVE_TEXT_COST][NATIVE_BUDGET_DAY_CLAIM_ID]
+                .as_string() == day_claim_id,
+            )
+        ).one_or_none()
+
     def list_provider_calls(self, run_id: str) -> list[ProviderCallRecord]:
         statement = (
             select(ProviderCallRecord)
@@ -382,6 +376,19 @@ class RuntimeRepository:
             .order_by(ProviderCallRecord.id.asc())
         )
         return list(self.session.scalars(statement))
+
+    def list_provider_calls_with_cny(
+        self, run_id: str,
+    ) -> list[tuple[ProviderCallRecord, ProviderCostCny]]:
+        statement, ticks = with_provider_cost_cny(select(ProviderCallRecord))
+        rows = self.session.execute(
+            statement.add_columns(ticks).where(ProviderCallRecord.run_id == run_id)
+            .order_by(ProviderCallRecord.id.asc())
+        )
+        return [
+            (call, cny_cost_from_calls([(amount_ticks, call.cost)]))
+            for call, amount_ticks in rows
+        ]
 
     def purge_expired_run_results(
         self,
@@ -495,12 +502,8 @@ class RuntimeRepository:
         model_id: str | None = None,
         ability_name: str | None = None,
     ) -> tuple[list[ProviderEvidenceRecord], bool]:
-        statement = (
-            select(
-                ProviderCallRecord,
-                RunRecord.site_id,
-                RunRecord.ability_name,
-            )
+        statement, ticks = with_provider_cost_cny(
+            select(ProviderCallRecord, RunRecord.site_id, RunRecord.ability_name)
             .join(RunRecord, RunRecord.run_id == ProviderCallRecord.run_id)
             .where(ProviderCallRecord.created_at >= since)
         )
@@ -517,8 +520,8 @@ class RuntimeRepository:
             ProviderCallRecord.id.desc(),
         ).limit(max(1, limit) + 1)
         records: list[ProviderEvidenceRecord] = []
-        for call, resolved_site_id, resolved_ability_name in self.session.execute(
-            statement
+        for call, resolved_site_id, resolved_ability_name, cost_ticks in self.session.execute(
+            statement.add_columns(ticks)
         ):
             records.append(
                 ProviderEvidenceRecord(
@@ -537,6 +540,7 @@ class RuntimeRepository:
                     fallback_used=bool(call.fallback_used),
                     error_code=str(call.error_code or ""),
                     created_at=call.created_at,
+                    cost_cny_ticks=cost_ticks,
                 )
             )
         truncated = len(records) > max(1, limit)
@@ -567,7 +571,9 @@ class RuntimeRepository:
                     UsageMeterEvent.quantity,
                     UsageMeterEvent.payload_json,
                 )
+                .join(ProviderCallRecord, ProviderCallRecord.id == UsageMeterEvent.provider_call_id)
                 .where(
+                    *call_meter_ownership(),
                     UsageMeterEvent.provider_call_id.in_(chunk),
                     UsageMeterEvent.meter_key.in_(PROVIDER_EVIDENCE_METER_KEYS),
                 )
@@ -1287,64 +1293,27 @@ class RuntimeRepository:
         self.session.flush()
         return run
 
-    def _resolve_retention_expires_at(
-        self,
-        run: RunRecord,
-        terminal_at: datetime,
-    ) -> datetime | None:
+    def _finish_run(self, run: RunRecord, terminal_at: datetime) -> RunRecord:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        if self._get_storage_mode(policy) == RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL:
-            retention_ttl = self._coerce_int(policy.get("retention_ttl"))
-            if retention_ttl <= 0:
-                return None
-            return terminal_at + timedelta(seconds=retention_ttl)
-        retention_ttl = self._coerce_int(policy.get("retention_ttl"))
-        if retention_ttl <= 0:
-            return None
-        return terminal_at + timedelta(seconds=retention_ttl)
-
-    def _schedule_callback_delivery(
-        self,
-        run: RunRecord,
-        scheduled_at: datetime,
-    ) -> None:
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        if not self._has_callback_target(policy):
-            run.callback_status = RUN_CALLBACK_STATUS_NOT_REQUESTED
-            run.callback_next_attempt_at = None
-            run.callback_delivered_at = None
-            run.callback_last_error_code = None
-            run.callback_last_error_message = None
-            return
-
-        run.callback_status = RUN_CALLBACK_STATUS_PENDING
-        run.callback_next_attempt_at = scheduled_at
-        run.callback_delivered_at = None
-
-    def _apply_terminal_input_storage_policy(self, run: RunRecord) -> None:
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        storage_mode = self._get_storage_mode(policy)
-        if storage_mode in {
-            RUNTIME_STORAGE_MODE_NO_STORE,
-            RUNTIME_STORAGE_MODE_RESULT_ONLY,
+        ttl = runtime_int(policy.get("retention_ttl"))
+        run.finished_at = terminal_at
+        run.retention_expires_at = terminal_at + timedelta(seconds=ttl) if ttl > 0 else None
+        run.execution_input_ciphertext = None
+        if str(policy.get("storage_mode") or "") in {
+            RUNTIME_STORAGE_MODE_NO_STORE, RUNTIME_STORAGE_MODE_RESULT_ONLY,
         }:
             run.input_json = {}
+
+        requested = self._has_callback_target(policy)
+        run.callback_status = (
+            RUN_CALLBACK_STATUS_PENDING if requested else RUN_CALLBACK_STATUS_NOT_REQUESTED
+        )
+        run.callback_next_attempt_at = terminal_at if requested else None
+        run.callback_delivered_at = None
         run.callback_last_error_code = None
         run.callback_last_error_message = None
-
-    def _coerce_int(self, value: object | None) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return 0
-        return 0
+        self.session.flush()
+        return run
 
     def _has_callback_target(self, policy: dict[str, object]) -> bool:
         runtime_callback = policy.get("runtime_callback")
@@ -1354,12 +1323,6 @@ class RuntimeRepository:
                 return True
         callback_url = str(policy.get("callback_url") or "").strip()
         return bool(callback_url)
-
-    def _get_storage_mode(self, policy: dict[str, object]) -> str:
-        storage_mode = str(policy.get("storage_mode") or "")
-        if storage_mode == RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL:
-            return RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL
-        return storage_mode
 
     def _normalize_timestamp(self, value: datetime) -> datetime:
         if value.tzinfo is None:

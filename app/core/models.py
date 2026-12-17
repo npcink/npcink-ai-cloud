@@ -1815,6 +1815,9 @@ class ProviderBudgetCounter(Base):
     """Atomic reserved spend for one provider/account-class period."""
 
     __tablename__ = "provider_budget_counters"
+    __table_args__ = (
+        CheckConstraint("unit IN ('USD', 'CNY')", name="ck_provider_budget_counters_unit"),
+    )
 
     scope_key: Mapped[str] = mapped_column(String(255), primary_key=True)
     provider_id: Mapped[str] = mapped_column(String(64), index=True)
@@ -1822,8 +1825,9 @@ class ProviderBudgetCounter(Base):
     period_kind: Mapped[str] = mapped_column(String(16), index=True)
     period_start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     period_end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
-    limit_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    reserved_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    unit: Mapped[str] = mapped_column(String(3))
+    limit_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    reserved_cost: Mapped[float] = mapped_column(Float, default=0.0)
     warning_emitted: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -1842,6 +1846,7 @@ class ProviderBudgetClaim(Base):
     __tablename__ = "provider_budget_claims"
     __table_args__ = (
         UniqueConstraint("dispatch_key", name="uq_provider_budget_claims_dispatch"),
+        CheckConstraint("unit IN ('USD', 'CNY')", name="ck_provider_budget_claims_unit"),
     )
 
     claim_id: Mapped[str] = mapped_column(String(191), primary_key=True)
@@ -1852,8 +1857,9 @@ class ProviderBudgetClaim(Base):
     provider_id: Mapped[str] = mapped_column(String(64), index=True)
     account_class: Mapped[str] = mapped_column(String(32), index=True)
     period_kind: Mapped[str] = mapped_column(String(16), index=True)
-    reserved_cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
-    actual_cost_usd: Mapped[float | None] = mapped_column(Float)
+    unit: Mapped[str] = mapped_column(String(3))
+    reserved_cost: Mapped[float] = mapped_column(Float, default=0.0)
+    actual_cost: Mapped[float | None] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(32), default="claimed", index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -110,10 +110,15 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
     "app/api/routes/stats.py": ("tests/api/test_stats_routes.py",),
 }
 
-# The shared helper affects both route families; keep their coverage in sync.
+# Shared helpers inherit the coverage of every route that imports them.
 API_IMPACT_SPECS["app/api/commercial_route_support.py"] = (
     API_IMPACT_SPECS["app/api/routes/portal.py"]
     + API_IMPACT_SPECS["app/api/routes/service.py"]
+)
+API_IMPACT_SPECS["app/api/runtime_route_support.py"] = (
+    API_IMPACT_SPECS["app/api/routes/runtime.py"]
+    + API_IMPACT_SPECS["app/api/routes/runs.py"]
+    + API_IMPACT_SPECS["app/api/routes/media_derivatives.py"]
 )
 
 

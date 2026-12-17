@@ -187,7 +187,7 @@ _WORKFLOWS: dict[str, WorkflowMetadata] = {
         ),
         stop_conditions=(
             "Provider not configured",
-            "Provider fallback exhausted",
+            "Search provider unavailable",
             "Insufficient evidence",
         ),
         direct_wordpress_write=False,

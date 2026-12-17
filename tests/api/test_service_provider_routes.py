@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC
+from datetime import datetime as DateTime
 from pathlib import Path
 from typing import Any
 
@@ -18,15 +20,20 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.api.routes import service as service_routes
 from app.core.db import get_session
 from app.core.models import (
+    CatalogModel,
     ModelReferenceModel,
     ModelReferenceSource,
+    ProviderBudgetClaim,
+    ProviderCallRecord,
     ProviderConnection,
     ServiceAuditEvent,
+    ServiceSetting,
     Site,
 )
 from app.core.secrets import (
     decrypt_provider_connection_secret,
 )
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_PROFILE_ID,
@@ -34,11 +41,11 @@ from app.domain.hosted_model_defaults import (
     VISION_AI_PROFILE_ID,
 )
 from app.domain.model_references import MODELS_DEV_API_URL
+from app.domain.provider_connections import service as provider_connection_service
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.web_search.service import (
-    TavilyWebSearchProvider,
     WebSearchExecutionResult,
-    WebSearchProviderUsage,
+    WebSearchService,
 )
 from tests.api.service_routes_test_support import (
     _build_client,
@@ -301,8 +308,6 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
         tmp_path,
         settings_overrides={
             "openai_api_key": "openai-test-secret",
-            "openai_provider_label": "GPT 5.5 hosted",
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
             "minimax_group_id": "group-test-secret",
         },
@@ -636,7 +641,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    _, client = _build_client(tmp_path)
+    database_url, client = _build_client(tmp_path)
 
     def fake_fetch_catalog(self: Any) -> ProviderCatalogSnapshot:
         provider_id = str(getattr(self, "provider_id", "") or "")
@@ -716,6 +721,17 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert test_data["receipt"]["audit_filters"]["event_kind"] == "provider_connection.test"
     assert "deepseek-secret-value" not in json.dumps(test_response.json())
 
+    # Persist a synthetic quote directly; the real CNY writer remains closed.
+    with get_session(database_url) as session:
+        model = session.get(CatalogModel, "deepseek/deepseek-chat")
+        assert model is not None
+        model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+            "revision": "quote-private-marker", "price_input": 0, "price_output": 0,
+            "price_cache_write": 5,
+        }}
+        session.commit()
+
     routing_response = client.get(
         "/internal/service/admin/runtime-profiles",
         headers=build_internal_headers(),
@@ -732,6 +748,12 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert deepseek_instances[0]["provider_display_name"] == "DeepSeek"
     assert deepseek_instances[0]["adapter_type"] == "openai"
     assert deepseek_instances[0]["model_id"] == "deepseek/deepseek-chat"
+    assert "quote-private-marker" not in routing_response.text
+    native = deepseek_instances[0][TEXT_PRICE_CNY]
+    assert native["status"] == "ready"
+    assert native["rates"]["price_input"] == 0
+    assert native["rates"]["price_cache_write"] == 5
+    assert native["is_free"] is False
 
 
 def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(
@@ -880,6 +902,10 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         row.config_json = {
             **row.config_json,
             "model_ids": ["gpt-5.4-mini", "gpt-5.5", "gpt-5.6-sol"],
+            "model_metadata_overrides": {"gpt-5.4-mini": {
+                "endpoint_variant": "chat_completions", "source": "admin", "revision": "1",
+                "price_input": 1.25, "price_output": 2.5,
+            }},
         }
         session.commit()
 
@@ -902,7 +928,18 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         for item in runtime_response.json()["data"]["available_instances"]["text"]
         if item["provider_id"] == "openai"
     }
-    assert set(candidates) == {"gpt-5.4-mini", "gpt-5.5", "gpt-5.6-sol"}
+    assert set(candidates) == {"gpt-5.4-mini", "gpt-5.5"}
+    assert candidates["gpt-5.4-mini"]["endpoint_variant"] == "chat_completions"
+    assert {"price_input", "price_output"}.isdisjoint(candidates["gpt-5.4-mini"])
+    with get_session(database_url) as session:
+        saved = session.get_one(ProviderConnection, "partial_gateway")
+        override = saved.config_json["model_metadata_overrides"]["gpt-5.4-mini"]
+        assert (override["price_input"], override["price_output"]) == (1.25, 2.5)
+    assert candidates["gpt-5.4-mini"]["capability_evidence"] == {}
+    assert any(
+        item["model_id"] == "gpt-5.6-sol" and item["reason"] == "not_in_runtime_catalog"
+        for item in runtime_response.json()["data"]["unavailable_models"]
+    )
     assert candidates["gpt-5.5"]["upstream_status"] == "current"
     assert candidates["gpt-5.4-mini"]["upstream_status"] == ("missing_from_latest_catalog")
     assert candidates["gpt-5.4-mini"]["catalog_source"] == "configured_selection"
@@ -1338,23 +1375,23 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
     initial_connections = {
         item["connection_id"]: item for item in initial_response.json()["data"]["connections"]
     }
-    assert "search_apify" not in initial_connections
+    assert "search_deepseek_search" not in initial_connections
     assert "web_search_tavily" not in initial_connections
 
     create_response = client.post(
         "/internal/service/admin/provider-connections",
-        headers=build_internal_headers(idempotency_key="provider-connection-apify-save"),
+        headers=build_internal_headers(idempotency_key="provider-connection-deepseek_search-save"),
         json={
-            "connection_id": "search_apify",
-            "provider_id": "apify",
+            "connection_id": "search_deepseek_search",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
-            "display_name": "Apify",
+            "display_name": "DeepSeek Search",
             "enabled": True,
-            "base_url": "https://api.apify.com/v2",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "apify-provider-secret",
+            "credential": "deepseek_search-provider-secret",
         },
     )
     assert create_response.status_code == 200, create_response.text
@@ -1370,17 +1407,19 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
         item for item in projection["connections"] if item.get("kind") == "web_search_provider"
     ]
 
-    assert list(connections.keys()).count("search_apify") == 1
-    assert connections["search_apify"]["provider_id"] == "apify"
-    assert connections["search_apify"]["status"] == "ready"
-    assert connections["search_apify"]["configuration_status"] == "ready"
-    assert connections["search_apify"]["verification_status"] == "not_observed"
-    assert connections["search_apify"]["attention_required"] is True
-    assert connections["search_apify"]["attention_reasons"] == ["verification_not_observed"]
-    assert [item["connection_id"] for item in web_search_connections] == ["search_apify"]
+    assert list(connections.keys()).count("search_deepseek_search") == 1
+    assert connections["search_deepseek_search"]["provider_id"] == "deepseek_search"
+    assert connections["search_deepseek_search"]["status"] == "ready"
+    assert connections["search_deepseek_search"]["configuration_status"] == "ready"
+    assert connections["search_deepseek_search"]["verification_status"] == "not_observed"
+    assert connections["search_deepseek_search"]["attention_required"] is True
+    assert connections["search_deepseek_search"]["attention_reasons"] == [
+        "verification_not_observed"
+    ]
+    assert [item["connection_id"] for item in web_search_connections] == ["search_deepseek_search"]
     capabilities = {item["capability_id"]: item for item in projection["capabilities"]}
-    assert capabilities["web_search"]["connection_ids"] == ["search_apify"]
-    assert "apify-provider-secret" not in json.dumps(projection)
+    assert capabilities["web_search"]["connection_ids"] == ["search_deepseek_search"]
+    assert "deepseek_search-provider-secret" not in json.dumps(projection)
 
 
 def _assert_admin_provider_test_failure_is_redacted(
@@ -1506,8 +1545,9 @@ def test_admin_provider_connection_test_redacts_catalog_fetch_exception(
     )
 
 
+@pytest.mark.parametrize("failure", ["merge", "store"])
 def test_admin_provider_connection_test_redacts_catalog_sync_exception(
-    tmp_path: Path,
+    tmp_path: Path, failure: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client = _build_client(tmp_path)
@@ -1554,11 +1594,13 @@ def test_admin_provider_connection_test_redacts_catalog_sync_exception(
         "app.adapters.providers.openai.OpenAIProviderAdapter.fetch_catalog",
         fake_fetch_catalog,
     )
-    monkeypatch.setattr(
-        CatalogService,
-        "store_provider_snapshot",
-        fail_store_provider_snapshot,
-    )
+    if failure == "merge":
+        monkeypatch.setattr(
+            "app.domain.provider_connections.service.merge_configured_catalog_candidates",
+            fail_store_provider_snapshot,
+        )
+    else:
+        monkeypatch.setattr(CatalogService, "store_provider_snapshot", fail_store_provider_snapshot)
 
     _assert_admin_provider_test_failure_is_redacted(
         database_url=database_url,
@@ -1586,12 +1628,12 @@ def test_admin_provider_connection_test_redacts_web_search_exception(
         headers=build_internal_headers(idempotency_key="provider-search-failure-create"),
         json={
             "connection_id": "search_failure",
-            "provider_id": "tavily",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
             "display_name": "Search failure",
             "enabled": True,
-            "base_url": "https://api.tavily.test",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
             "credential": "search-probe-secret-value",
@@ -1623,66 +1665,6 @@ def test_admin_provider_connection_test_redacts_web_search_exception(
         redacted_values=(
             "search-probe-secret-value",
             "/srv/private/search.py",
-            "traceback",
-        ),
-    )
-
-
-def test_admin_provider_connection_test_redacts_jina_reader_exception(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, client = _build_client(tmp_path)
-    create_response = client.post(
-        "/internal/service/admin/provider-connections",
-        headers=build_internal_headers(idempotency_key="provider-reader-failure-create"),
-        json={
-            "connection_id": "reader_failure",
-            "provider_id": "jina_reader",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "Reader failure",
-            "enabled": True,
-            "base_url": "https://r.jina.test",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.reader"],
-        },
-    )
-    assert create_response.status_code == 200, create_response.text
-
-    class FailingReaderClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout > 0
-
-        def __enter__(self) -> FailingReaderClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, url: str, *, headers: dict[str, str]) -> httpx.Response:
-            assert url == "https://r.jina.test/https://example.com/"
-            assert headers == {"Accept": "text/plain"}
-            raise RuntimeError(
-                "network connect reader-secret-value at /srv/private/reader.py with traceback"
-            )
-
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.httpx.Client",
-        FailingReaderClient,
-    )
-
-    _assert_admin_provider_test_failure_is_redacted(
-        database_url=database_url,
-        client=client,
-        connection_id="reader_failure",
-        idempotency_key="provider-reader-failure-test",
-        expected_stage="web_search_reader_probe",
-        expected_error_code="provider_connection.network_error",
-        expected_message="web search reader probe failed",
-        redacted_values=(
-            "reader-secret-value",
-            "/srv/private/reader.py",
             "traceback",
         ),
     )
@@ -1800,59 +1782,72 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         "/internal/service/admin/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-create"),
         json={
-            "connection_id": "search_tavily_probe",
-            "provider_id": "tavily",
+            "connection_id": "search_deepseek_search_probe",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
-            "display_name": "Tavily probe",
+            "display_name": "DeepSeek Search probe",
             "enabled": True,
-            "base_url": "https://api.tavily.test",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "tavily-provider-secret",
+            "credential": "deepseek_search-provider-secret",
+            "config": {"query_price_cny": {"unit": "CNY/query", "amount": 0.01,
+                        "provider_id": "deepseek_search", "base_url": "https://api.deepseek.com"}},
         },
     )
 
-    def fake_search(
-        self: TavilyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        assert query == "WordPress AI provider connection smoke test"
-        assert options["provider"] == "tavily"
-        assert site_id == "admin_provider_connection_test"
-        assert run_id.startswith("provider-connection-test-search_tavily_probe-")
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "provider": "tavily",
-                "result_count": 1,
-                "results": [
-                    {
-                        "title": "Do not expose this result title",
-                        "url": "https://example.com/source",
-                        "snippet": "Do not expose this snippet",
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=17,
-            ),
-        )
+    def send(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.deepseek.com/v1/tools/search"
+        sent.append(json.loads(request.content)["query"])
+        return httpx.Response(200, json={"results": [{
+            "title": "Do not expose this result title", "url": "https://example.com/source",
+            "snippet": "Do not expose this snippet", "rerank_score": 3,
+        }]})
 
-    monkeypatch.setattr(TavilyWebSearchProvider, "search", fake_search)
+    sent: list[str] = []
+    run_ids: list[str] = []
+    original_execute = WebSearchService.execute
+
+    def observe_search(service: WebSearchService, **kwargs: Any) -> WebSearchExecutionResult:
+        result = original_execute(service, **kwargs)
+        assert kwargs["site_id"] == "admin_provider_connection_test"
+        assert kwargs["run_id"].startswith("provider-connection-test-search_deepseek_search_probe-")
+        run_ids.append(kwargs["run_id"])
+        return result
+
+    monkeypatch.setattr(WebSearchService, "execute", observe_search)
+    client_type = httpx.Client
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: client_type(transport=httpx.MockTransport(send), **kw)
+    )
+
+    class FixedDateTime(DateTime):
+        @classmethod
+        def now(cls, tz: Any = None) -> DateTime:
+            return DateTime(2026, 12, 16, 12, 0, 0, tzinfo=tz or UTC)
+
+    monkeypatch.setattr(provider_connection_service, "datetime", FixedDateTime)
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget",
+            setting_kind="runtime",
+            enabled=True,
+            status="ready",
+            config_json={
+                "providers": {
+                    "deepseek_search": {
+                        "account_class": "paid",
+                        "daily_cny": 0.025,
+                        "monthly_cny": 0.025,
+                    },
+                },
+            },
+        ))
+        session.commit()
 
     response = client.post(
-        "/internal/service/admin/provider-connections/search_tavily_probe/test",
+        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test"),
     )
 
@@ -1861,105 +1856,51 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     data = payload["data"]
     assert data["ok"] is True
     assert data["stage"] == "web_search_probe"
+    assert data["probe"]["latency_ms"] >= 0
     assert data["probe"] == {
-        "provider_id": "tavily",
-        "result_count": 1,
-        "latency_ms": 17,
-        "write_posture": "suggestion_only",
-        "direct_wordpress_write": False,
-    }
-    serialized = json.dumps(payload)
-    assert "tavily-provider-secret" not in serialized
-    assert "Do not expose this result title" not in serialized
-    with get_session(database_url) as session:
-        row = session.get(ProviderConnection, "search_tavily_probe")
-        assert row is not None
-        assert row.status == "ready"
-        assert row.last_tested_at is not None
-        assert row.last_error_code in {None, ""}
-
-
-def test_admin_provider_connection_test_runs_jina_reader_probe_as_secretless_enhancement(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, client = _build_client(tmp_path)
-    create_response = client.post(
-        "/internal/service/admin/provider-connections",
-        headers=build_internal_headers(idempotency_key="provider-connection-jina-reader-create"),
-        json={
-            "connection_id": "search_jina_reader_probe",
-            "provider_id": "jina_reader",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "Jina Reader probe",
-            "enabled": True,
-            "base_url": "https://r.jina.test",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.reader"],
-        },
-    )
-    assert create_response.status_code == 200, create_response.text
-    created = create_response.json()["data"]
-    assert created["configured"] is True
-    assert created["status"] == "ready"
-
-    def fail_web_search_execute(*args: object, **kwargs: object) -> None:
-        raise AssertionError("Jina Reader probe must not run the primary web search service")
-
-    class FakeReaderClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout > 0
-
-        def __enter__(self) -> FakeReaderClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, url: str, *, headers: dict[str, str]) -> httpx.Response:
-            assert url == "https://r.jina.test/https://example.com/"
-            assert headers == {"Accept": "text/plain"}
-            return httpx.Response(
-                200,
-                content=b"Readable source text that must not leak.",
-                request=httpx.Request("GET", url),
-            )
-
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.WebSearchService.execute",
-        fail_web_search_execute,
-    )
-    monkeypatch.setattr("app.domain.provider_connections.service.httpx.Client", FakeReaderClient)
-
-    response = client.post(
-        "/internal/service/admin/provider-connections/search_jina_reader_probe/test",
-        headers=build_internal_headers(idempotency_key="provider-connection-jina-reader-test"),
-    )
-
-    assert response.status_code == 200, response.text
-    payload = response.json()
-    data = payload["data"]
-    assert data["ok"] is True
-    assert data["stage"] == "web_search_reader_probe"
-    assert data["probe"] == {
-        "provider_id": "jina_reader",
+        "provider_id": "deepseek_search",
         "result_count": 1,
         "latency_ms": data["probe"]["latency_ms"],
         "write_posture": "suggestion_only",
         "direct_wordpress_write": False,
     }
-    assert isinstance(data["probe"]["latency_ms"], int)
-    assert data["probe"]["latency_ms"] >= 0
     serialized = json.dumps(payload)
-    assert "Readable source text" not in serialized
+    assert "deepseek_search-provider-secret" not in serialized
+    assert "Do not expose this result title" not in serialized
     with get_session(database_url) as session:
-        row = session.get(ProviderConnection, "search_jina_reader_probe")
+        row = session.get(ProviderConnection, "search_deepseek_search_probe")
         assert row is not None
         assert row.status == "ready"
-        assert (row.config_json or {})["secretless"] is True
         assert row.last_tested_at is not None
         assert row.last_error_code in {None, ""}
+    second = client.post(
+        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
+        headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-2"),
+    )
+    assert second.status_code == 200, second.text
+    assert second.json()["data"]["ok"] is True
+    third = client.post(
+        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
+        headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-3"),
+    )
+    assert third.status_code == 200, third.text
+    assert third.json()["data"]["ok"] is False
+    assert third.json()["data"]["error_code"] == "provider.budget_exceeded"
+    assert len(run_ids) == 2
+    assert len(set(run_ids)) == 2
+    assert sent == ["WordPress AI provider connection smoke test"] * 2
+    with get_session(database_url) as session:
+        row = session.get(ProviderConnection, "search_deepseek_search_probe")
+        assert row is not None
+        assert row.status == "budget_exceeded"
+        assert row.last_tested_at is not None
+        assert row.last_error_code == "provider.budget_exceeded"
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 4 and {c.run_id for c in claims} == set(run_ids)
+        assert all(
+            c.unit == "CNY" and c.actual_cost == 0.01 and c.status == "reconciled" for c in claims
+        )
+        assert not session.scalar(select(ProviderCallRecord))
 
 
 def test_admin_provider_connection_test_reports_missing_secret_without_leaking(
@@ -2052,7 +1993,6 @@ def test_admin_provider_connections_env_import_route_is_retired(
         settings_overrides={
             "openai_api_key": "openai-env-secret",
             "openai_base_url": "https://env-openai.test/v1",
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-env-secret",
             "minimax_group_id": "minimax-env-group",
         },
@@ -2092,7 +2032,7 @@ def test_admin_provider_connections_can_be_deleted(
         headers=build_internal_headers(idempotency_key="provider-connection-create-delete"),
         json={
             "connection_id": "delete_me_provider",
-            "provider_id": "delete_me",
+            "provider_id": "zhihu",
             "provider_type": "web_search_provider",
             "display_name": "Delete me",
             "enabled": True,

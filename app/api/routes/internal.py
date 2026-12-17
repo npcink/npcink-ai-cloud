@@ -8,11 +8,12 @@ from pydantic import BaseModel, Field
 
 from app.adapters.notifications.base import PortalEmailDeliveryError
 from app.adapters.notifications.smtp import build_portal_email_sender
+from app.adapters.providers.base import ProviderCatalogRefreshError
 from app.adapters.providers.registry import resolve_live_provider_adapters
 from app.api.auth import authorize_internal_request
 from app.api.envelope import build_envelope
 from app.core.services import CloudServices
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.service_settings import resolve_portal_public_base_url
 
 router = APIRouter(prefix="/internal", tags=["internal"])
@@ -65,6 +66,22 @@ async def refresh_catalog(
     providers = payload.providers if payload is not None else None
     try:
         result = service.refresh_catalog(provider_ids=providers or None)
+    except CatalogPublishConflict as error:
+        return JSONResponse(
+            status_code=409,
+            content=build_envelope(
+                status="error", error_code=error.error_code, message="Catalog publication blocked"
+            ),
+        )
+    except ProviderCatalogRefreshError:
+        return JSONResponse(
+            status_code=502,
+            content=build_envelope(
+                status="error",
+                error_code="catalog.provider_fetch_failed",
+                message="provider catalog refresh failed",
+            ),
+        )
     except ValueError:
         return JSONResponse(
             status_code=400,

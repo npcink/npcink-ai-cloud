@@ -6,13 +6,10 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any, cast
 
-from app.adapters.providers.registry import resolve_live_provider_adapters
 from app.core.config import Settings, get_settings
 from app.core.db import require_database_connection, worker_database_connection_retries
 from app.core.logging import configure_logging, get_logger
-from app.domain.catalog.service import CatalogService
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.customer_journey.service import CustomerJourneyService
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
@@ -24,23 +21,12 @@ from app.domain.usage.rollup import UsageRollupService
 from app.workers.alert_provider_degradation import run_once as run_alert_provider_degradation
 from app.workers.heartbeat import WorkerHeartbeat
 from app.workers.latency_probe_summary import run_once as run_latency_probe_summary
+from app.workers.provider_healthcheck import run_once as run_provider_healthcheck
 from app.workers.router_diagnostics_summary import run_once as run_router_diagnostics_summary
+from app.workers.support import coerce_int, dict_value
 
 CADENCE_SCOPE_KIND = "ops_cadence"
 CADENCE_SCOPE_ID = "managed"
-
-
-def _coerce_int(value: object, default: int = 0) -> int:
-    try:
-        return int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _dict_value(value: object) -> dict[str, object]:
-    if not isinstance(value, dict):
-        return {}
-    return {str(key): item for key, item in value.items()}
 
 
 @dataclass(frozen=True)
@@ -105,12 +91,12 @@ def _run_site_knowledge_observability_cleanup(settings: Settings) -> dict[str, o
 def _run_usage_rollup(settings: Settings) -> dict[str, object]:
     result = UsageRollupService(settings.database_url).generate_rollups()
     return {
-        "rollups_total": _coerce_int(result.get("rollups_total")),
-        "sites_total": _coerce_int(result.get("sites_total")),
-        "profile_rollups_total": _coerce_int(result.get("profile_rollups_total")),
-        "instance_rollups_total": _coerce_int(result.get("instance_rollups_total")),
-        "health_snapshot_reads": _coerce_int(result.get("health_snapshot_reads")),
-        "timings_ms": _dict_value(result.get("timings_ms")),
+        "rollups_total": coerce_int(result.get("rollups_total")),
+        "sites_total": coerce_int(result.get("sites_total")),
+        "profile_rollups_total": coerce_int(result.get("profile_rollups_total")),
+        "instance_rollups_total": coerce_int(result.get("instance_rollups_total")),
+        "health_snapshot_reads": coerce_int(result.get("health_snapshot_reads")),
+        "timings_ms": dict_value(result.get("timings_ms")),
     }
 
 
@@ -122,12 +108,12 @@ def _run_editor_assist_quality_detection(settings: Settings) -> dict[str, object
         if isinstance(raw_candidates, list)
         else []
     )
-    totals = _dict_value(summary.get("totals"))
+    totals = dict_value(summary.get("totals"))
     return {
         "contract_version": str(summary.get("contract_version") or ""),
         "window_hours": 168,
-        "session_total": _coerce_int(totals.get("session_total")),
-        "resolved_session_total": _coerce_int(totals.get("resolved_session_total")),
+        "session_total": coerce_int(totals.get("session_total")),
+        "resolved_session_total": coerce_int(totals.get("resolved_session_total")),
         "sample_stage": str(totals.get("sample_stage") or "insufficient"),
         "issue_candidate_total": len(candidates),
         "sustained_issue_candidate_total": sum(
@@ -142,7 +128,7 @@ def _run_editor_assist_quality_detection(settings: Settings) -> dict[str, object
                 "task_key": str(item.get("task_key") or ""),
                 "confidence": str(item.get("confidence") or ""),
                 "persistence": str(item.get("persistence") or ""),
-                "sample_size": _coerce_int(item.get("sample_size")),
+                "sample_size": coerce_int(item.get("sample_size")),
             }
             for item in candidates
         ],
@@ -200,13 +186,7 @@ def _run_alert_provider_degradation_summary(settings: Settings) -> dict[str, obj
 
 
 def _run_provider_health_scan(settings: Settings) -> dict[str, object]:
-    result = CatalogService(
-        settings.database_url,
-        providers=resolve_live_provider_adapters(
-            settings,
-            include_enabled_connections=True,
-        ),
-    ).scan_provider_health()
+    result = run_provider_healthcheck(settings)
     return {
         "providers_total": len(list(result.get("providers") or [])),
         "scanned_count": int(result.get("scanned_count") or 0),
@@ -447,7 +427,7 @@ def build_cadence_summary(
         else:
             freshness = "fresh"
 
-        last_error_payload = _dict_value(_dict_value(last_error).get("payload"))
+        last_error_payload = dict_value(dict_value(last_error).get("payload"))
         last_error_at_value = str((last_error or {}).get("created_at") or "")
         last_error_message = str(last_error_payload.get("message") or "")
         last_error_code = str(last_error_payload.get("error_code") or "")

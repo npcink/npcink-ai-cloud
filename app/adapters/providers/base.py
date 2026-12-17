@@ -4,6 +4,12 @@ import math
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from app.adapters.providers.compatibility import (
+    ContextBudgetAssessment,
+    NormalizedProviderUsage,
+    TokenCostEstimate,
+    assess_context_budget,
+)
 from app.core.error_taxonomy import get_error_taxonomy
 
 IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE = "image generation provider request failed"
@@ -74,7 +80,29 @@ class ProviderExecutionRequest:
     price_cache_read: float | None = None
     price_cache_write: float | None = None
     retry_count: int = 0
-    single_provider_attempt: bool = False
+    # Optional stable identity for multiple non-retry dispatches within one parent run.
+    budget_attempt_id: str = ""
+    # Set by native text reservation only; never read from client options or sent on the wire.
+    skip_legacy_text_cost: bool = field(default=False, repr=False)
+
+
+def require_request_context_budget(
+    request: ProviderExecutionRequest,
+) -> ContextBudgetAssessment | None:
+    assessment = assess_context_budget(
+        request.input_payload,
+        context_window=request.context_window,
+        execution_kind=request.execution_kind,
+        endpoint_variant=request.endpoint_variant,
+    )
+    if assessment is not None and not assessment.fits:
+        raise ProviderExecutionError(
+            "provider.context_overflow",
+            "estimated context requirement exceeds the selected model budget",
+            retryable=False,
+            usage_context=assessment.usage_context(),
+        )
+    return assessment
 
 
 @dataclass(frozen=True, slots=True)
@@ -127,6 +155,33 @@ class ProviderExecutionResult:
     reasoning_tokens: int = 0
     cost_estimate_mode: str = ""
     cache_affinity_applied: bool | None = None
+    reported_usage: NormalizedProviderUsage | None = field(default=None, repr=False)
+    image_model_evidence: str | None = None
+
+    def confirms_single_image(self, price: float) -> bool:
+        return self.cost == 0 and len(self.media_candidates) == 1 and (
+            self.image_model_evidence == "reported"
+            or (self.image_model_evidence == "direct_request" and price == 0)
+        )
+
+    @classmethod
+    def from_usage(
+        cls, *, output: dict[str, Any], latency_ms: int, usage: NormalizedProviderUsage,
+        estimate: TokenCostEstimate | None, finish_reason: str = "stop",
+        media_candidates: tuple[ProviderMediaCandidate, ...] = (),
+        reported_usage: NormalizedProviderUsage | None = None,
+    ) -> ProviderExecutionResult:
+        return cls(
+            output=output, latency_ms=latency_ms, finish_reason=finish_reason,
+            media_candidates=media_candidates,
+            tokens_in=usage.total_input_tokens, tokens_out=usage.output_tokens,
+            uncached_input_tokens=usage.uncached_input_tokens,
+            cache_read_tokens=usage.cache_read_tokens, cache_write_tokens=usage.cache_write_tokens,
+            reasoning_tokens=usage.reasoning_tokens,
+            cost=estimate.total_cost if estimate is not None else 0.0,
+            cost_estimate_mode=estimate.mode if estimate is not None else "",
+            reported_usage=reported_usage,
+        )
 
     def budget_cost_usd(self) -> float | None:
         return known_provider_cost_usd(self.cost, self.cost_estimate_mode)
@@ -185,6 +240,7 @@ class ProviderExecutionError(Exception):
         tokens_out: int = 0,
         cost: float = 0.0,
         usage_context: dict[str, object] | None = None,
+        reported_usage: NormalizedProviderUsage | None = None,
     ) -> None:
         super().__init__(message)
         self.error_code = error_code
@@ -196,6 +252,7 @@ class ProviderExecutionError(Exception):
         self.tokens_out = max(0, int(tokens_out))
         self.cost = max(0.0, float(cost))
         self.usage_context = dict(usage_context) if isinstance(usage_context, dict) else None
+        self.reported_usage = reported_usage
 
 
 class ProviderAdapter(Protocol):

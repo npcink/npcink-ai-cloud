@@ -18,18 +18,21 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.compatibility import DEFAULT_TEXT_ENDPOINT
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderCallRecord, UsageMeterEvent
 from app.domain.catalog.service import CatalogService
-from app.domain.runtime import provider_execution
+from app.domain.runtime import provider_budget, provider_execution
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from tests.conftest import (
+    bind_fixture_provider_route,
     seed_provider_model_allowlist,
     seed_site_auth,
+    seed_text_pricing,
     seed_verified_text_model_evidence,
 )
 
@@ -38,6 +41,7 @@ SITE_ID = "site_provider_characterization"
 
 class RecordingProviderAdapter:
     adapter_type = "characterization"
+    endpoint_variant = "characterization"
 
     def __init__(
         self,
@@ -75,7 +79,7 @@ class RecordingProviderAdapter:
                     instances=[
                         CatalogInstanceSeed(
                             instance_id=self.instance_id,
-                            endpoint_variant="characterization",
+                            endpoint_variant=self.endpoint_variant,
                             region="test-region",
                             capability_tags=["text", self.tier],
                             is_default=self.tier == "balanced",
@@ -291,7 +295,10 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "latency_ms": 0,
                 "tokens_in": 11,
                 "tokens_out": 0,
-                "cost": 0.12,
+                "provider_cost_cny": {
+                    "amount": 0.864, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                },
                 "retry_count": 0,
                 "fallback_used": False,
                 "error_code": "provider.rate_limited",
@@ -306,7 +313,10 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "latency_ms": 47,
                 "tokens_in": 8,
                 "tokens_out": 5,
-                "cost": 0.34,
+                "provider_cost_cny": {
+                    "amount": 2.448, "status": "complete", "known_count": 1,
+                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                },
                 "retry_count": 1,
                 "fallback_used": False,
                 "error_code": None,
@@ -413,6 +423,10 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             ),
             ("provider_fallback", None, "", False, True),
         ]
+        assert result["provider_calls"][0]["provider_cost_cny"] == {
+            "amount": 0.576, "status": "complete", "known_count": 1,
+            "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+        }
         assert result["provider_calls"][1] == {
             "provider_id": "provider_fallback",
             "model_id": "model_fallback",
@@ -421,7 +435,10 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             "latency_ms": 61,
             "tokens_in": 7,
             "tokens_out": 6,
-            "cost": 0.27,
+            "provider_cost_cny": {
+                "amount": 1.944, "status": "complete", "known_count": 1,
+                "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+            },
             "retry_count": 0,
             "fallback_used": True,
             "error_code": None,
@@ -456,8 +473,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
     monkeypatch.setattr(provider_execution, "monotonic_ns", lambda: now_ns)
     calls: list[tuple[str, int]] = []
     if preflight_ms:
-        execution_service = provider_execution.RuntimeProviderExecutionService
-        original_preflight = execution_service.enforce_context_budget
+        original_preflight = provider_budget.require_request_context_budget
 
         def slow_backup_preflight(request: ProviderExecutionRequest) -> dict[str, object] | None:
             nonlocal now_ns
@@ -466,10 +482,12 @@ def test_site_qa_candidates_share_the_provider_time_budget(
             return original_preflight(request)
 
         monkeypatch.setattr(
-            execution_service, "enforce_context_budget", staticmethod(slow_backup_preflight)
+            provider_budget, "require_request_context_budget", slow_backup_preflight
         )
 
     class TimedAdapter(RecordingProviderAdapter):
+        endpoint_variant = DEFAULT_TEXT_ENDPOINT
+
         def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
             nonlocal now_ns
             calls.append((request.model_id, request.timeout_ms))
@@ -504,6 +522,9 @@ def test_site_qa_candidates_share_the_provider_time_budget(
                 kind="test_provider",
                 model_ids=[adapter.model_id],
             )
+            bind_fixture_provider_route(
+                harness.database_url, adapter, connection_id=adapter.provider_id,
+            )
         seed_verified_text_model_evidence(harness.database_url)
         with get_session(harness.database_url) as session:
             CatalogRepository(session).upsert_routing_binding(
@@ -512,6 +533,7 @@ def test_site_qa_candidates_share_the_provider_time_budget(
                 selection_policy_json={"mode": "ordered"},
                 revision="site-qa-time-budget",
             )
+            seed_text_pricing(session, [primary.instance_id, backup.instance_id])
             session.commit()
         response = harness.service.execute(
             replace(
@@ -691,3 +713,33 @@ def test_retryable_error_marks_exhaustion_after_the_configured_last_attempt(
         assert run["retryable"] is True
         assert run["retry_exhausted"] is True
         assert run["provider_call_count"] == 3
+
+
+@pytest.mark.parametrize("preferred", ["backup", "not-bound", ""])
+def test_resolve_and_execute_share_profile_preference_without_adding_candidates(
+    tmp_path: Path, preferred: str,
+) -> None:
+    ledger: list[dict[str, object]] = []
+    adapters = [
+        RecordingProviderAdapter(
+            provider_id=name, model_id=name, instance_id=name, tier=tier,
+            outcomes=[{"output": {"output_text": "ok"}}], attempt_ledger=ledger,
+        )
+        for name, tier in (("primary", "balanced"), ("backup", "economy"))
+    ]
+    with runtime_harness(tmp_path, adapters) as harness:
+        request = runtime_request(idempotency_key="preferred", allow_fallback=False, retry_max=0)
+        with get_session(harness.database_url) as session:
+            profile = CatalogRepository(session).get_routing_profile(request.profile_id)
+            assert profile is not None
+            profile.default_policy_json = {
+                **profile.default_policy_json, "preferred_instance_id": preferred,
+            }
+            session.commit()
+        plan = harness.service.resolve(request)
+        assert ledger == []
+        result = harness.service.execute(request)
+        order = ["backup", "primary"] if preferred == "backup" else ["primary", "backup"]
+        assert [item["instance_id"] for item in ledger] == [order[0]]
+        assert plan["selected_candidate"]["instance_id"] == result.instance_id == order[0]
+        assert plan["policy"]["routing_explainability"]["candidate_order"] == order

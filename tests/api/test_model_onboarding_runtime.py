@@ -7,13 +7,25 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 
+from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.registry import build_enabled_connection_provider_adapters
 from app.core.db import get_session
-from app.core.models import ProviderCallRecord, ProviderConnection, RoutingBinding, Site
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    CatalogRevision,
+    ProviderCallRecord,
+    ProviderConnection,
+    RoutingBinding,
+    Site,
+)
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT
+from app.domain.catalog.service import CatalogService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
-from tests.api.service_routes_test_support import _build_client
+from tests.api.service_routes_test_support import _build_client, _runtime_service_settings
 from tests.api.test_wordpress_ai_connector_runtime import CONNECTOR_SITE_URL, _execute, _payload
 from tests.conftest import (
     build_internal_headers,
@@ -100,6 +112,52 @@ def test_provider_id_collision_does_not_overwrite_existing_connection(
     }).is_success
 
 
+@pytest.mark.parametrize(("provider_id", "prefix", "upstream_id", "catalog_id"), [
+    ("qwen", None, "Qwen/Max", "qwen/Qwen/Max"),
+    ("custom", " /local/ ", "Vendor/Max", "local/Vendor/Max"),
+    ("custom", "", "Vendor/Max", "Vendor/Max"),
+    ("openai", None, "Vendor/Max", "Vendor/Max"),
+    ("qwen", "local", "qwen/max", "local/qwen/max"),
+])
+def test_saved_model_id_round_trips_from_account_to_request(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+    provider_id: str, prefix: str | None, upstream_id: str, catalog_id: str,
+) -> None:
+    accounts, calls = upstream
+    accounts["fixture-key-a"] = [upstream_id]
+    db, client = _build_client(tmp_path, providers={})
+    config: dict = {"model_ids": [upstream_id]}
+    if prefix is not None:
+        config["model_namespace_prefix"] = prefix
+    body = supplier(provider_id=provider_id, config=config)
+    preview = mutate(client, "POST", "/preview-catalog", "preview", body)
+    assert preview.json()["data"]["model_ids"] == [catalog_id]
+    assert mutate(client, "POST", "", "save", body).is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    with get_session(db) as session:
+        assert list(session.scalars(select(CatalogModel.model_id).where(
+            CatalogModel.provider_id == provider_id,
+        ))) == [catalog_id]
+    calls.clear()
+    for key, model_id in [("raw", upstream_id), ("catalog", catalog_id)]:
+        result = mutate(client, "POST", "/first-gateway/model-tests", key, {
+            "model_id": model_id, "prompt": "fixture title",
+        })
+        assert result.is_success, result.text
+        assert result.json()["data"]["model_id"] == catalog_id
+    assert calls == [("fixture-key-a", upstream_id)] * 2
+
+
+def test_repeated_namespace_cannot_alias_a_different_account_model(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    _, client = _build_client(tmp_path, providers={})
+    body = supplier(config={"model_ids": ["fixture-gateway/fixture-gateway/zeta"]})
+    result = mutate(client, "POST", "", "bad-id", body)
+    assert result.status_code == 400
+    assert result.json()["error_code"] == "provider_connection.account_model_required"
+
+
 def test_replacement_key_proves_retained_models_before_switching_accounts(
     tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
 ) -> None:
@@ -181,6 +239,28 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
     profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
     assert profile["candidate_instance_ids"] == [instances[0]["instance_id"]]
 
+    configured = client.patch(
+        "/internal/service/admin/service-settings/provider-account-spend-budget",
+        headers=build_internal_headers(idempotency_key="title-cny-budget"),
+        json={"expected_revision": None, "providers": [{
+            "provider_id": "fixture-gateway", "daily_cny": 1, "monthly_cny": 10,
+        }]},
+    )
+    assert configured.is_success, configured.text
+    with get_session(db) as session:
+        connection = session.get_one(ProviderConnection, "first-gateway")
+        instance = session.get_one(CatalogInstance, instances[0]["instance_id"])
+        model = session.get_one(CatalogModel, instance.model_id)
+        quote = {
+            "model_id": instance.model_id, "instance_id": instance.instance_id,
+            "endpoint_variant": instance.endpoint_variant, "unit": CNY_TEXT_PRICE_UNIT,
+            "price_input": 2, "price_output": 8,
+            "expected_connection_updated_at": connection.updated_at.isoformat(),
+            "expected_model_revision": model.revision,
+        }
+    priced = mutate(client, "PUT", "/first-gateway/text-price", "title-cny-price", quote)
+    assert priced.is_success, priced.text
+
     def assert_title_run(idempotency_key: str) -> str:
         response = _execute(
             client, _payload(), idempotency_key=idempotency_key, trace_id=uuid4().hex,
@@ -217,8 +297,116 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         binding.candidate_instance_ids = []
         binding.revision = "runtime-profiles-admin-test-preserve"
         session.commit()
-    assert mutate(client, "POST", "/first-gateway/test", "resync").is_success
+    refreshed = mutate(client, "POST", "/first-gateway/test", "resync")
+    assert (
+        refreshed.status_code == 409
+        and refreshed.json()["error_code"] == "catalog.cost_evidence_protected"
+    )
     with get_session(db) as session:
         binding = session.get(RoutingBinding, SHORT_TEXT)
         assert binding is not None and binding.candidate_instance_ids == []
         assert binding.revision == "runtime-profiles-admin-test-preserve"
+
+
+@pytest.mark.parametrize("declaration", [
+    {"endpoint_variant": "responses"},
+    {"endpoint_variant": "unsupported", "source": "ops", "revision": "v1"},
+])
+def test_invalid_endpoint_rejected_before_fetch(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]], declaration: dict,
+) -> None:
+    _, client = _build_client(tmp_path, providers={})
+    response = mutate(client, "POST", "", "invalid-protocol", supplier(config={
+        "model_ids": ["zeta"], "model_metadata_overrides": {"zeta": declaration},
+    }))
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "provider_connection.endpoint_variant_invalid"
+    assert not upstream[1]
+
+
+def test_empty_connection_catalog_cannot_be_filled_from_saved_selection(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "new", supplier()).is_success
+    service = CatalogService(db, providers={})
+    before = service.get_revision()
+    empty = ProviderCatalogSnapshot("fixture-gateway", "Fixture", "openai", [])
+    monkeypatch.setattr(OpenAIProviderAdapter, "fetch_catalog", lambda self: empty)
+    result = mutate(client, "POST", "/first-gateway/test", "empty").json()
+    assert result["error_code"] == "provider_connection.catalog_empty"
+    assert result["data"]["stage"] == "catalog_fetch"
+    assert service.get_revision() == before
+
+
+@pytest.mark.parametrize("source", ["provider_connection_test", "provider_refresh"])
+def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
+    tmp_path: Path, source: str, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "new", supplier()).is_success
+    settings = _runtime_service_settings(db)
+    service = CatalogService(db, build_enabled_connection_provider_adapters(settings), settings)
+    for n, models in enumerate((["alpha", "zeta"], ["alpha"], ["alpha"], ["alpha", "zeta"])):
+        upstream[0]["fixture-key-a"] = models
+        upstream[1].clear()
+        if source == "provider_refresh":
+            revision = service.refresh_catalog(["fixture-gateway"])["revision"]
+        else:
+            result = mutate(client, "POST", "/first-gateway/test", f"sync-{n}")
+            catalog = result.json()["data"]["catalog"]
+            assert catalog["upstream_model_count"] == len(models)
+            assert catalog["model_count"] == catalog["sync"]["model_count"] == 2
+            revision = catalog["sync"]["revision"]
+        assert upstream[1] == [("fixture-key-a", "catalog")]
+        with get_session(db) as session:
+            record = session.scalar(select(CatalogRevision).filter_by(revision=revision))
+            assert record is not None and record.source == source
+            if source == "provider_refresh":
+                assert record.provider_id is None and record.notes == "providers=fixture-gateway"
+            else:
+                assert record.provider_id == "fixture-gateway"
+                assert record.notes == "connection=first-gateway"
+            model = session.get(CatalogModel, "fixture-gateway/zeta")
+            assert model is not None and model.status == "available"
+            instance = session.get(CatalogInstance, "fixture-gateway-global-fixture-gateway-zeta")
+            assert instance is not None and instance.endpoint_variant == "chat_completions"
+            if "zeta" not in models:
+                assert instance.health_status == "unknown" and not instance.is_default
+                assert not model.fallback_candidate
+                assert "balanced" not in instance.capability_tags
+                assert model.raw_json["text_endpoint_source"] == "stored"
+            else:
+                assert instance.is_default and "balanced" in instance.capability_tags
+
+
+
+def test_partial_catalog_does_not_turn_a_declared_embedding_into_text(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    body = supplier(config={
+        "model_ids": ["zeta", "fixture-gateway/zeta"],
+        "model_metadata_overrides": {"zeta": {
+            "feature": "embedding", "source": "operator", "revision": "v1",
+        }},
+    })
+    assert mutate(client, "POST", "", "save-vector", body).is_success
+    for n, listed in enumerate((["alpha", "zeta"], ["alpha"], ["alpha", "zeta"])):
+        upstream[0]["fixture-key-a"] = listed
+        result = mutate(client, "POST", "/first-gateway/test", f"sync-vector-{n}")
+        assert result.json()["data"]["catalog"]["model_count"] == 2
+        with get_session(db) as session:
+            model = session.get(CatalogModel, "fixture-gateway/zeta")
+            assert model is not None and model.feature == "embedding"
+            instance = session.scalar(select(CatalogInstance).where(
+                CatalogInstance.model_id == model.model_id,
+            ))
+            assert instance is not None and instance.endpoint_variant == "embeddings"
+            for profile in ["embed.default", "text.balanced", SHORT_TEXT]:
+                binding = session.get(RoutingBinding, profile)
+                assert binding is not None
+                assert (instance.instance_id in binding.candidate_instance_ids) == (
+                    profile == "embed.default" and "zeta" in listed
+                )

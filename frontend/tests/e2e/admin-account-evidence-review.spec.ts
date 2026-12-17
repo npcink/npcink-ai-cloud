@@ -7,7 +7,7 @@ import { quotaFixture, ledgerFixture, ledgerEntryFixture } from '../fixtures/adm
 test.setTimeout(30_000);
 
 const creditTab = /Credits and usage|积分与用量/;
-const noteLabel = /Operator note|运营备注/;
+const noteLabel = /Internal note|内部备注/;
 const leaveName = /Leave with unsaved customer changes|放弃未保存的客户更改/;
 const siteLeave = /Leave with an unsaved unlock time|放弃未保存的解锁时间/;
 let unmatched: string[] = [];

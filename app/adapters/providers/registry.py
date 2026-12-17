@@ -11,29 +11,23 @@ from app.adapters.providers.base import ProviderAdapter
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.adapters.providers.openrouter import OpenRouterProviderAdapter
+from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.providers.tei import TEIProviderAdapter
-from app.adapters.providers.vllm import VLLMProviderAdapter
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ProviderConnection
 from app.core.secrets import decrypt_provider_connection_secret
+from app.domain.provider_connections.model_identity import (
+    OPENAI_COMPATIBLE_CONNECTION_KINDS,
+    connection_model_namespace,
+    connection_runtime_provider_id,
+)
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
 
 EXECUTION_PROVIDER_SOURCE_ROLES = frozenset({"execution_source", "dual_source"})
-PRODUCTION_LIKE_ENVIRONMENTS = frozenset({"production", "prod", "staging"})
-OPENAI_COMPATIBLE_CONNECTION_KINDS = frozenset(
-    {
-        "openai",
-        "openai_compatible",
-        "openai-compatible",
-        "text_provider",
-        "image_generation_provider",
-    }
-)
 _RUNTIME_CONFIG_CONNECTION_KINDS = frozenset(
     {
         "web_search_provider",
@@ -62,19 +56,6 @@ SUPPORTED_CONNECTION_KINDS = (
     )
 )
 ALLOWED_IMAGE_RESPONSE_FORMATS = frozenset({"url", "b64_json"})
-
-
-def build_provider_adapters(
-    settings: Settings,
-    *,
-    include_enabled_connections: bool = False,
-    connection_source_roles: Iterable[str] | None = EXECUTION_PROVIDER_SOURCE_ROLES,
-) -> dict[str, ProviderAdapter]:
-    return build_provider_adapters_with_overrides(
-        settings,
-        include_enabled_connections=include_enabled_connections,
-        connection_source_roles=connection_source_roles,
-    )
 
 
 def resolve_live_provider_adapters(
@@ -125,27 +106,20 @@ def resolve_execution_provider_adapters(
     return providers
 
 
-def build_provider_adapters_with_overrides(
+def build_provider_adapters(
     settings: Settings,
     *,
-    openai_sample_catalog_profile: str | None = None,
     include_enabled_connections: bool = False,
     connection_source_roles: Iterable[str] | None = EXECUTION_PROVIDER_SOURCE_ROLES,
 ) -> dict[str, ProviderAdapter]:
     providers: dict[str, ProviderAdapter] = {}
-    allow_sample_fallback = _allow_sample_provider_fallback(settings)
-
-    if allow_sample_fallback:
+    if _allow_sample_provider_fallback(settings):
         providers[OpenAIProviderAdapter.provider_id] = OpenAIProviderAdapter(
             base_url=settings.openai_base_url,
             api_key=None,
             organization=None,
             timeout_seconds=settings.openai_timeout_seconds,
-            sample_catalog_profile=(
-                settings.openai_sample_catalog_profile
-                if openai_sample_catalog_profile is None
-                else openai_sample_catalog_profile
-            ),
+            sample_catalog_profile=settings.openai_sample_catalog_profile,
             app_name=settings.project_name,
             allow_sample_catalog=True,
             allow_sample_execution=True,
@@ -195,6 +169,28 @@ def build_provider_adapter_from_connection(
     return _build_provider_adapter_from_connection(settings, connection)
 
 
+def execution_connections_by_provider(
+    connections: Iterable[ProviderConnection],
+) -> dict[str, list[ProviderConnection]]:
+    grouped: dict[str, list[ProviderConnection]] = {}
+    for connection in connections:
+        if not connection.enabled or connection.source_role not in EXECUTION_PROVIDER_SOURCE_ROLES:
+            continue
+        config = connection.config_json if isinstance(connection.config_json, dict) else {}
+        provider_id = connection_runtime_provider_id(connection.connection_id, config)
+        if provider_id:
+            grouped.setdefault(provider_id, []).append(connection)
+    return grouped
+
+
+def connection_can_supply_credential(connection: ProviderConnection) -> bool:
+    config = connection.config_json if isinstance(connection.config_json, dict) else {}
+    kind = _coerce_string(config.get("kind") or connection.provider_type).lower()
+    return bool(_coerce_string(connection.secret_ciphertext)) or _connection_kind_allows_secretless(
+        kind, secretless=bool(config.get("secretless")),
+    )
+
+
 def _allow_sample_provider_fallback(settings: Settings) -> bool:
     environment = str(settings.environment or "").strip().lower()
     return environment in {"development", "dev", "test"}
@@ -234,7 +230,7 @@ def _build_provider_adapter_from_connection(
     include_uncredentialed: bool = False,
 ) -> ProviderAdapter | None:
     config = connection.config_json if isinstance(connection.config_json, dict) else {}
-    provider_id = _coerce_string(config.get("provider_id") or connection.connection_id)
+    provider_id = connection_runtime_provider_id(connection.connection_id, config)
     if not provider_id:
         return None
 
@@ -265,6 +261,7 @@ def _build_provider_adapter_from_connection(
     )
     if adapter is not None:
         cast(Any, adapter).provider_connection_id = connection.connection_id
+        cast(Any, adapter).connection_route = provider_connection_route(connection)
     return adapter
 
 
@@ -313,7 +310,8 @@ def _instantiate_connection_adapter(
     if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS:
         return _with_connection_identity(
             OpenAIProviderAdapter(
-                base_url=base_url or settings.openai_base_url,
+                base_url=base_url,
+                environment_base_url=settings.openai_base_url,
                 api_key=credential or None,
                 organization=_coerce_string(config.get("organization")) or None,
                 timeout_seconds=timeout_seconds,
@@ -322,11 +320,7 @@ def _instantiate_connection_adapter(
                 allow_http_without_api_key=secretless,
                 allow_sample_catalog=allow_sample_fallback,
                 allow_sample_execution=allow_sample_fallback,
-                model_namespace_prefix=_connection_model_namespace_prefix(
-                    provider_id,
-                    config,
-                    default_provider_id="openai",
-                ),
+                model_namespace_prefix=connection_model_namespace(provider_id, config, kind),
                 provider_label=display_name,
                 image_output_hosts=image_output_hosts,
                 image_response_format=image_response_format or None,
@@ -392,16 +386,30 @@ def _instantiate_connection_adapter(
             display_name=display_name,
         )
 
-    if kind == "vllm" and base_url:
+    # Saved connections use the original protocol namespace, not their custom provider ID.
+    if kind in {"vllm", "openrouter"}:
+        headers = {}
+        if kind == "openrouter":
+            base_url = base_url or settings.openrouter_base_url
+            headers["X-Title"] = settings.project_name
+            site_url = _coerce_string(config.get("site_url")) or settings.openrouter_site_url
+            if site_url:
+                headers["HTTP-Referer"] = site_url
+        elif not base_url:
+            return None
+        adapter = OpenAIProviderAdapter(
+            base_url=base_url,
+            api_key=credential or None,
+            timeout_seconds=timeout_seconds,
+            app_name=settings.project_name,
+            allow_http_without_api_key=kind == "vllm",
+            model_namespace_prefix=kind,
+            extra_headers=headers,
+            prompt_cache_affinity_enabled=False,
+        )
+        adapter.adapter_type = kind
         return _with_connection_identity(
-            VLLMProviderAdapter(
-                base_url=base_url,
-                api_key=credential or None,
-                timeout_seconds=timeout_seconds,
-                app_name=settings.project_name,
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
+            adapter, provider_id=provider_id, display_name=display_name
         )
 
     if kind == "tei" and base_url:
@@ -419,19 +427,6 @@ def _instantiate_connection_adapter(
                     config.get("context_window"),
                     settings.tei_context_window,
                 ),
-                app_name=settings.project_name,
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
-        )
-
-    if kind == "openrouter":
-        return _with_connection_identity(
-            OpenRouterProviderAdapter(
-                base_url=base_url or settings.openrouter_base_url,
-                api_key=credential,
-                timeout_seconds=timeout_seconds,
-                site_url=_coerce_string(config.get("site_url")) or settings.openrouter_site_url,
                 app_name=settings.project_name,
             ),
             provider_id=provider_id,
@@ -478,20 +473,6 @@ def _with_connection_identity(
     return adapter
 
 
-def _connection_model_namespace_prefix(
-    provider_id: str,
-    config: dict[str, Any],
-    *,
-    default_provider_id: str,
-) -> str:
-    if "model_namespace_prefix" in config:
-        return _coerce_string(config.get("model_namespace_prefix"))
-    normalized_provider_id = _coerce_string(provider_id)
-    if normalized_provider_id == default_provider_id:
-        return ""
-    return normalized_provider_id
-
-
 def _default_timeout_seconds(settings: Settings, kind: str) -> float:
     if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS:
         return settings.openai_timeout_seconds
@@ -510,11 +491,6 @@ def _default_timeout_seconds(settings: Settings, kind: str) -> float:
     if kind == "siliconflow":
         return settings.siliconflow_timeout_seconds
     return 30.0
-
-
-def _is_production_like(settings: Settings) -> bool:
-    environment = str(settings.environment or "").strip().lower()
-    return environment in PRODUCTION_LIKE_ENVIRONMENTS
 
 
 def _coerce_string(value: object) -> str:

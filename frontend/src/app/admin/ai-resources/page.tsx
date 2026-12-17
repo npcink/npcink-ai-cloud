@@ -1,6 +1,6 @@
 'use client';
 
-import { formatUsdAmount } from '@/lib/format-usd';
+import { AdminProviderCostCny } from '@/components/admin/AdminProviderCostCny';
 
 import Link from 'next/link';
 import { modelIdentityKeys, upstreamModelId } from '@/features/admin/ai-resources/model-reference-identity';
@@ -45,6 +45,7 @@ import {
 import {
   buildProviderConnectionForm,
   EMPTY_PROVIDER_CONNECTION_FORM,
+  newProviderForm,
   hasProviderWorkbenchDraftChanges,
   INITIAL_PROVIDER_WORKBENCH_STATE,
   providerWorkbenchReducer,
@@ -62,6 +63,7 @@ import {
   type AsyncOperationState,
 } from '@/features/admin/ai-resources/async-operation-state';
 import {
+  NEW_PROVIDER_PRESETS,
   PROVIDER_PRESETS,
   canChooseReferenceProvider,
   connectionExternalLinkItems,
@@ -138,6 +140,12 @@ function supplierCategory(connection: Connection): SupplierCategory {
     return 'capability';
   }
   return 'ai';
+}
+
+function connectionNamespace(form: ProviderConnectionForm, config: Connection['config']): string {
+  if (config && 'model_namespace_prefix' in config) return String(config.model_namespace_prefix || '');
+  return ['openai', 'openai_compatible', 'openai-compatible'].includes(form.kind) && form.providerId !== 'openai'
+    ? form.providerId : '';
 }
 
 function splitList(value: string): string[] {
@@ -376,7 +384,7 @@ function ProviderModelHealthPanel({ health, connections, translate }: ProviderMo
                     {translate('provider_health_col_p95', 'P95')}
                   </th>
                   <th scope="col" className="border-b border-slate-200 px-2 py-2 text-right font-normal dark:border-slate-800">
-                    {translate('provider_health_col_cost', 'Cost')}
+                    {translate('provider_health_col_cost', 'Call estimate · CNY')}
                   </th>
                   <th scope="col" className="border-b border-slate-200 px-2 py-2 text-right font-normal dark:border-slate-800">
                     {translate('provider_health_col_fallback', 'Fallbacks')}
@@ -412,7 +420,7 @@ function ProviderModelHealthPanel({ health, connections, translate }: ProviderMo
                         {formatProviderModelLatency(row.p95_latency_ms)}
                       </td>
                       <td className="border-b border-slate-100 px-2 py-2 text-right dark:border-slate-800/60">
-                        {formatUsdAmount(row.cost)}
+                        <AdminProviderCostCny cost={row.provider_cost_cny} />
                       </td>
                       <td className="border-b border-slate-100 px-2 py-2 text-right dark:border-slate-800/60">{row.fallback_count}</td>
                       <td className="border-b border-slate-100 px-2 py-2 text-right text-xs dark:border-slate-800/60">
@@ -498,11 +506,12 @@ function AiResourcesContent() {
     modelReferencePage,
     confirmingModelBatch,
   } = providerWorkbench;
-  const savedProviderConnection = data?.connections.find((connection) => connection.connection_id === providerConnectionForm.connectionId);
-  const modelNamespacePrefix = providerCatalogPreview?.model_namespace_prefix ?? savedProviderConnection?.model_namespace_prefix ?? (savedProviderConnection?.config && 'model_namespace_prefix' in savedProviderConnection.config
-    ? String(savedProviderConnection.config.model_namespace_prefix || '')
-    : ['openai', 'openai_compatible', 'openai-compatible'].includes(providerConnectionForm.kind) && providerConnectionForm.providerId !== 'openai'
-      ? providerConnectionForm.providerId : '');
+  const savedProviderConnection = providerFormMode === 'edit'
+    ? data?.connections.find(connection => connection.connection_id === providerConnectionForm.connectionId)
+    : undefined;
+  const modelNamespacePrefix = String(providerCatalogPreview?.model_namespace_prefix
+    ?? savedProviderConnection?.model_namespace_prefix
+    ?? connectionNamespace(providerConnectionForm, savedProviderConnection?.config));
   const catalogCredential = providerConnectionForm.credential.trim() || undefined;
   // Never implicitly reuse a saved key for a different destination in this draft.
   const canReuseSavedCatalogCredential = providerFormMode === 'edit'
@@ -711,8 +720,8 @@ function AiResourcesContent() {
     dispatchProviderWorkbench({ type: 'set_reference_search', search: upstreamModelId(model, target.model_namespace_prefix || '') });
   }, [data, directoryStale, providerDraftDirty, providerFormOpen, searchParams]);
 
-  async function saveProviderConnection(confirmedProfileIds: string[] = []) {
-    if (saveInFlight.current || directoryStale) return;
+  function providerConnectionPayload(action: 'preview' | 'save') {
+    const saving = action === 'save';
     const normalizedConnectionId = providerConnectionForm.connectionId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.providerId);
     const normalizedProviderId = providerConnectionForm.providerId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.connectionId);
     const modelIds = uniqueList(splitList(providerConnectionForm.modelIds));
@@ -725,16 +734,51 @@ function AiResourcesContent() {
       return;
     }
     const modelConfig = {
-      ...data?.connections.find((item) => item.connection_id === providerConnectionForm.connectionId)?.config,
+      ...savedProviderConnection?.config,
       model_ids: modelIds, model_id: modelIds[0] || '',
       image_response_format: providerConnectionForm.imageResponseFormat,
       image_output_hosts: imageOutputHosts,
-      model_metadata_overrides: saveImageCapabilities(providerConnectionForm.modelMetadataOverrides, modelIds, providerCatalogPreview?.models || [], modelNamespacePrefix),
+      model_metadata_overrides: saving
+        ? saveImageCapabilities(providerConnectionForm.modelMetadataOverrides, modelIds, providerCatalogPreview?.models || [], modelNamespacePrefix)
+        : providerConnectionForm.modelMetadataOverrides,
     };
     const referenceLinks = providerReferenceLinksForForm(providerConnectionForm);
     const websiteUrl = externalUrlValue(referenceLinks.websiteUrl);
     const statusUrl = externalUrlValue(referenceLinks.statusUrl);
     const docsUrl = externalUrlValue(referenceLinks.docsUrl);
+    return {
+      connection_id: normalizedConnectionId,
+      provider_id: normalizedProviderId,
+      provider_type: providerConnectionForm.kind,
+      kind: providerConnectionForm.kind,
+      display_name: providerConnectionForm.displayName,
+      enabled: providerConnectionForm.enabled,
+      base_url: providerConnectionForm.baseUrl,
+      source_role: providerConnectionForm.sourceRole,
+      capability_ids: splitList(providerConnectionForm.capabilityIds),
+      runtime_profile_ids: splitList(providerConnectionForm.runtimeProfileIds),
+      config: modelConfig,
+      metadata: {
+        ui_source: saving ? 'ai_resources_channel_form' : 'ai_resources_catalog_preview',
+        provider_preset: providerConnectionForm.providerPreset,
+        website_url: websiteUrl || undefined,
+        status_url: statusUrl || undefined,
+        docs_url: docsUrl || undefined,
+        ...(saving ? {
+          model_ids: modelIds,
+          model_catalog_preview: catalogPreviewForMetadata(providerCatalogPreview),
+        } : {}),
+      },
+      // Omit an unchanged key; an empty string would clear it.
+      credential: saving ? providerConnectionForm.credential || undefined : catalogCredential,
+    };
+  }
+
+  async function saveProviderConnection(confirmedProfileIds: string[] = []) {
+    if (saveInFlight.current || directoryStale) return;
+    const payload = providerConnectionPayload('save');
+    if (!payload) return;
+    const { connection_id: normalizedConnectionId, provider_id: normalizedProviderId } = payload;
     saveInFlight.current = true;
     invalidateCatalogRequest();
     setPendingNavigationHref('');
@@ -749,27 +793,7 @@ function AiResourcesContent() {
       }>(providerFormMode === 'edit' ? `/api/admin/provider-connections/${encodeURIComponent(normalizedConnectionId)}` : '/api/admin/provider-connections', {
         method: providerFormMode === 'edit' ? 'PATCH' : 'POST',
         body: {
-          connection_id: normalizedConnectionId,
-          provider_id: normalizedProviderId,
-          provider_type: providerConnectionForm.kind,
-          kind: providerConnectionForm.kind,
-          display_name: providerConnectionForm.displayName,
-          enabled: providerConnectionForm.enabled,
-          base_url: providerConnectionForm.baseUrl,
-          source_role: providerConnectionForm.sourceRole,
-          capability_ids: splitList(providerConnectionForm.capabilityIds),
-          runtime_profile_ids: splitList(providerConnectionForm.runtimeProfileIds),
-          config: modelConfig,
-          metadata: {
-            ui_source: 'ai_resources_channel_form',
-            provider_preset: providerConnectionForm.providerPreset,
-            website_url: websiteUrl || undefined,
-            status_url: statusUrl || undefined,
-            docs_url: docsUrl || undefined,
-            model_ids: modelIds,
-            model_catalog_preview: catalogPreviewForMetadata(providerCatalogPreview),
-          },
-          credential: providerConnectionForm.credential || undefined,
+          ...payload,
           ...(confirmedProfileIds.length ? { confirm_interrupted_profile_ids: confirmedProfileIds } : {}),
         },
       });
@@ -798,7 +822,7 @@ function AiResourcesContent() {
       setSavedSupplier({
         connectionId: savedConnectionId,
         providerId: normalizedProviderId,
-        hasModels: modelIds.length > 0,
+        hasModels: payload.config.model_ids.length > 0,
         enabled: providerConnectionForm.enabled,
         awaitingConfirmation: !confirmed,
         directoryError: testFailed ? testErrorMessage : '',
@@ -1036,28 +1060,8 @@ function AiResourcesContent() {
 
   async function fetchProviderCatalogPreview() {
     if (saveInFlight.current || directoryStale) return;
-    const normalizedConnectionId = providerConnectionForm.connectionId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.providerId);
-    const normalizedProviderId = providerConnectionForm.providerId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.connectionId);
-    const modelIds = splitList(providerConnectionForm.modelIds);
-    const imageOutputHosts = splitList(providerConnectionForm.imageOutputHosts);
-    if (!imageOutputHostsAreExact(imageOutputHosts)) {
-      setError(aiText(
-        'error_image_output_hosts_invalid',
-        'Use exact host names only, without schemes, paths, ports, or wildcards.'
-      ));
-      return;
-    }
-    const modelConfig = {
-      ...data?.connections.find((item) => item.connection_id === providerConnectionForm.connectionId)?.config,
-      model_ids: modelIds, model_id: modelIds[0] || '',
-      image_response_format: providerConnectionForm.imageResponseFormat,
-      image_output_hosts: imageOutputHosts,
-      model_metadata_overrides: providerConnectionForm.modelMetadataOverrides,
-    };
-    const referenceLinks = providerReferenceLinksForForm(providerConnectionForm);
-    const websiteUrl = externalUrlValue(referenceLinks.websiteUrl);
-    const statusUrl = externalUrlValue(referenceLinks.statusUrl);
-    const docsUrl = externalUrlValue(referenceLinks.docsUrl);
+    const payload = providerConnectionPayload('preview');
+    if (!payload) return;
     if (catalogCredentialMissing) {
       setError(aiText('error_fetch_catalog_credential_required', 'Enter an API key before fetching upstream models. Existing saved credentials are not returned to the browser.'));
       return;
@@ -1070,28 +1074,7 @@ function AiResourcesContent() {
     try {
       const response = await aiResourcesClient.request<ProviderCatalogPreview>('/api/admin/provider-connections/preview-catalog', {
         method: 'POST',
-        body: {
-          connection_id: normalizedConnectionId,
-          provider_id: normalizedProviderId,
-          provider_type: providerConnectionForm.kind,
-          kind: providerConnectionForm.kind,
-          display_name: providerConnectionForm.displayName,
-          enabled: providerConnectionForm.enabled,
-          base_url: providerConnectionForm.baseUrl,
-          source_role: providerConnectionForm.sourceRole,
-          capability_ids: splitList(providerConnectionForm.capabilityIds),
-          runtime_profile_ids: splitList(providerConnectionForm.runtimeProfileIds),
-          config: modelConfig,
-          metadata: {
-            ui_source: 'ai_resources_catalog_preview',
-            provider_preset: providerConnectionForm.providerPreset,
-            website_url: websiteUrl || undefined,
-            status_url: statusUrl || undefined,
-            docs_url: docsUrl || undefined,
-          },
-          // Omission reuses the saved key; an empty string explicitly requests no key.
-          credential: catalogCredential,
-        },
+        body: payload,
       });
       if (requestRevision !== catalogRequestRevision.current) return;
       const preview = response.data;
@@ -1101,7 +1084,7 @@ function AiResourcesContent() {
         .map((model) => model.model_id);
       const referenceProviderId = inferReferenceProviderFromModelIds(
         verifiedModelIds.length ? verifiedModelIds : (preview.model_ids || []),
-        defaultReferenceProviderId(normalizedProviderId, providerConnectionForm.providerPreset)
+        defaultReferenceProviderId(payload.provider_id, providerConnectionForm.providerPreset)
       );
       if (referenceProviderId !== modelReferenceProviderId) {
         dispatchProviderWorkbench({
@@ -1332,26 +1315,10 @@ function AiResourcesContent() {
     if (saveInFlight.current) return;
     invalidateCatalogRequest();
     const preset = providerPresetById(presetId);
-    const displayName =
-      providerConnectionForm.displayName && providerConnectionForm.providerPreset === presetId
-        ? providerConnectionForm.displayName
-        : preset.displayName;
+    // Never carry a key, model overrides or an auto-generated ID to another endpoint.
     dispatchProviderWorkbench({
       type: 'apply_preset',
-      form: {
-        ...providerConnectionForm,
-        providerPreset: preset.id,
-        providerId: preset.providerId,
-        displayName,
-        kind: preset.kind,
-        baseUrl: preset.baseUrl,
-        capabilityIds: preset.capabilityIds,
-        runtimeProfileIds: preset.runtimeProfileIds,
-        modelIds: '',
-        connectionId:
-          providerConnectionForm.connectionId ||
-          slugifyProviderValue(displayName || preset.providerId),
-      },
+      form: { ...newProviderForm(preset), enabled: providerConnectionForm.enabled },
       referenceProviderId: defaultReferenceProviderId(preset.providerId, preset.id),
     });
   }
@@ -1427,6 +1394,7 @@ function AiResourcesContent() {
       case 'minimax':
       case 'minimax_audio':
         return aiText('kind_minimax', 'MiniMax');
+      case 'litellm':
       case 'litellm_gateway':
         return aiText('kind_litellm_gateway', 'LiteLLM gateway');
       case 'vllm':
@@ -1527,10 +1495,7 @@ function AiResourcesContent() {
   const providerUsesImageGeneration = splitList(
     providerConnectionForm.capabilityIds
   ).includes('image_generation');
-  const activeProviderConnection = data?.connections.find(
-    (connection) => connection.connection_id === providerConnectionForm.connectionId
-  );
-  const modelUsages = activeProviderConnection?.model_usage_references || [];
+  const modelUsages = savedProviderConnection?.model_usage_references || [];
   const usageLabelKeys: Record<string, string> = {
       'wp-ai.short-text': 'profile_short_text', 'wp-ai.editorial': 'profile_editorial',
       'wp-ai.classification': 'profile_classification', 'vision.ai': 'profile_vision_understanding',
@@ -1541,7 +1506,7 @@ function AiResourcesContent() {
     ? t('admin.runtime_profiles.' + usageLabelKeys[profileId]) : aiText('model_internal_route', 'Internal runtime route');
   const disabledModelUsages = modelUsages.filter((usage) => {
     const matches = (id: string) => [...modelIdentityKeys(id, modelNamespacePrefix)].some((key) => modelIdentityKeys(usage.model_id, modelNamespacePrefix).has(key));
-    return (activeProviderConnection?.model_ids || []).some(matches) && (!providerConnectionForm.enabled || !selectedProviderModelIds.some(matches));
+    return (savedProviderConnection?.model_ids || []).some(matches) && (!providerConnectionForm.enabled || !selectedProviderModelIds.some(matches));
   });
   const isSavingConnection = asyncOperationRunning(savingConnection);
   const isLoadingModelReferences = asyncOperationRunning(loadingModelReferences);
@@ -1910,9 +1875,13 @@ function AiResourcesContent() {
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_kind', 'Kind')}
-                      <select className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.kind} onChange={(event) => updateProviderConnectionForm({ kind: event.target.value })}>
-                        <option value="openai_compatible">openai_compatible</option><option value="anthropic">anthropic</option><option value="litellm_gateway">litellm_gateway</option><option value="vllm">vllm</option><option value="tei">tei</option><option value="openrouter">openrouter</option><option value="siliconflow">siliconflow</option><option value="minimax">minimax</option><option value="audio_provider">audio_provider</option><option value="web_search_provider">web_search_provider</option><option value="image_source_provider">image_source_provider</option><option value="embedding_provider">embedding_provider</option><option value="rerank_provider">rerank_provider</option><option value="vector_store_provider">vector_store_provider</option>
-                      </select>
+                      {providerFormMode === 'edit' ? <span>{providerConnectionForm.kind}</span> : (
+                        <select className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.kind} onChange={(event) => updateProviderConnectionForm({ kind: event.target.value })}>
+                          {['openai_compatible', 'anthropic', 'tei', 'siliconflow', 'minimax', 'audio_provider', 'web_search_provider', 'image_source_provider', 'embedding_provider', 'rerank_provider', 'vector_store_provider'].map(kind => (
+                            <option key={kind} value={kind}>{kind}</option>
+                          ))}
+                        </select>
+                      )}
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_source_role', 'Source role')}
@@ -1957,7 +1926,7 @@ function AiResourcesContent() {
                     label={aiText('field_provider_type', 'Provider type')}
                     value={providerFormMode === 'edit' ? (
                       <span className="font-medium text-slate-900 dark:text-white">
-                        {providerPresetById(providerConnectionForm.providerPreset)?.label || providerKindLabel(providerConnectionForm.kind)}
+                        {providerUsesCustomRuntimeFields ? providerKindLabel(providerConnectionForm.kind) : providerPresetById(providerConnectionForm.providerPreset).label}
                       </span>
                     ) : (
                       <select
@@ -1966,7 +1935,7 @@ function AiResourcesContent() {
                         onChange={(event) => applyProviderPreset(event.target.value)}
                         aria-label={aiText('field_provider_type', 'Provider type')}
                       >
-                        {PROVIDER_PRESETS.map((preset) => (
+                        {NEW_PROVIDER_PRESETS.map((preset) => (
                           <option key={preset.id} value={preset.id}>
                             {preset.label}
                           </option>
@@ -1991,7 +1960,7 @@ function AiResourcesContent() {
                             connectionId: providerFormMode === 'create' ? providerConnectionIdFromName(displayName) : providerConnectionForm.connectionId,
                           });
                         }}
-                        placeholder="GPT-5.5 via NewAPI"
+                        placeholder="DeepSeek"
                         aria-label={aiText('field_display_name', 'Display name')}
                         required
                       />
@@ -2290,7 +2259,7 @@ function AiResourcesContent() {
                                 const displayModelId = row.catalog?.upstream_model_id || upstreamModelId(row.modelId, row.sourceKind === 'reference' && !row.selected ? row.reference?.provider_id || '' : modelNamespacePrefix);
                                 const overrideKey = imageCapabilityOverrideKey(providerConnectionForm.modelMetadataOverrides, displayModelId, modelNamespacePrefix);
                                 const modelOverride = providerConnectionForm.modelMetadataOverrides[overrideKey];
-                                const savedOverrides = modelMetadataOverrides(activeProviderConnection?.config?.model_metadata_overrides);
+                                const savedOverrides = modelMetadataOverrides(savedProviderConnection?.config?.model_metadata_overrides);
                                 const savedOverride = savedOverrides[imageCapabilityOverrideKey(savedOverrides, displayModelId, modelNamespacePrefix)];
                                 const capabilityDraftDirty = modelOverride?.feature !== savedOverride?.feature
                                   || JSON.stringify(modelOverride?.image_capabilities) !== JSON.stringify(savedOverride?.image_capabilities);
@@ -2395,10 +2364,10 @@ function AiResourcesContent() {
                                               modelMetadataOverrides: updateImageCapabilities(providerConnectionForm.modelMetadataOverrides, displayModelId, overrideKey, capabilities),
                                             } })}
                                           /> : null}
-                                      {activeProviderConnection?.enabled && activeProviderConnection.configured && row.selected && row.catalog && ['text', 'vision'].includes(row.feature || '') && (activeProviderConnection.model_ids || []).some(id => [...modelIdentityKeys(id, modelNamespacePrefix)].some(key => modelIdentityKeys(row.modelId, modelNamespacePrefix).has(key))) ? <button
+                                      {savedProviderConnection?.enabled && savedProviderConnection.configured && row.selected && row.catalog && ['text', 'vision'].includes(row.feature || '') && (savedProviderConnection.model_ids || []).some(id => [...modelIdentityKeys(id, modelNamespacePrefix)].some(key => modelIdentityKeys(row.modelId, modelNamespacePrefix).has(key))) ? <button
                                         type="button" disabled={capabilityDraftDirty || directoryStale} className="mb-2 block text-xs font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300"
                                         aria-label={t('admin.model_test.named', { name: displayModelId })}
-                                        onClick={() => setModelTestTarget({ connectionId: activeProviderConnection.connection_id, supplierName: activeProviderConnection.display_name, modelId: row.catalog!.model_id, displayModelId, namespacePrefix: modelNamespacePrefix, capability: row.feature === 'vision' || row.catalog?.capability_tags?.includes('vision') ? 'vision' : 'text' })}
+                                        onClick={() => setModelTestTarget({ connectionId: savedProviderConnection.connection_id, supplierName: savedProviderConnection.display_name, modelId: row.catalog!.model_id, displayModelId, namespacePrefix: modelNamespacePrefix, capability: row.feature === 'vision' || row.catalog?.capability_tags?.includes('vision') ? 'vision' : 'text' })}
                                       >{t('admin.model_test.title')}</button> : null}
                                           <div className="mt-2 grid gap-1 border-l border-slate-200 pl-3 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
                                             {row.reference ? <p>{row.reference.source_label} · {aiText('reference_updated', 'Updated')}: {formatDate(row.reference.synced_at)}</p> : null}

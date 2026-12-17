@@ -145,6 +145,10 @@ def test_gitleaks_fixture_ignores_are_exact_reviewed_fingerprints() -> None:
         "tests/core/test_logging_redaction.py:jwt:56",
         "3fd4913a90948fba4e6d518172c036adeed59a40:"
         "tests/core/test_portal_totp_codec.py:generic-api-key:33",
+        "2a4feb3b9c2a60e6421aea8fca00c4170a4bff1f:"
+        "tests/domain/test_runtime_run_projection.py:generic-api-key:332",
+        "2a4feb3b9c2a60e6421aea8fca00c4170a4bff1f:"
+        "tests/api/test_runtime_request_mapping.py:generic-api-key:95",
     ]
 
 

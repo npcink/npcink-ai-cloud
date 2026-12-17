@@ -4,13 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-from sqlalchemy import Row
-
 from app.core.models import ProviderCallRecord, RunRecord
 
 
 def provider_failure_evidence(
-    rows: Iterable[Row[tuple[ProviderCallRecord, RunRecord]]], *, limit: int
+    rows: Iterable[tuple[ProviderCallRecord, RunRecord]], *, limit: int
 ) -> list[dict[str, str]]:
     failures = []
     for call, run in rows:

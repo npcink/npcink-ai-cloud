@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from time import monotonic
-from typing import Any, cast
 
 from app.adapters.providers.registry import resolve_execution_provider_adapters
 from app.adapters.queue.base import RuntimeQueue
@@ -12,6 +11,7 @@ from app.core.db import require_database_connection, worker_database_connection_
 from app.core.logging import configure_logging, get_logger
 from app.domain.runtime.service import RuntimeService
 from app.workers.heartbeat import WorkerHeartbeat
+from app.workers.support import close_if_supported, coerce_int, dict_items
 
 PROVIDER_REFRESH_SECONDS = 15.0
 AUTO_REPAIR_MAX_DEFER_SECONDS = 15.0
@@ -59,29 +59,6 @@ def _empty_auto_repair_result() -> dict[str, object]:
         "auto_failed_stale_running": [],
         "running_stale_operator_queue": [],
     }
-
-
-def _close_if_supported(resource: Any) -> None:
-    close = getattr(resource, "close", None)
-    if callable(close):
-        close()
-
-
-def _coerce_int(value: object, default: int = 0) -> int:
-    try:
-        return int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-
-
-def _dict_items(value: object) -> list[dict[str, object]]:
-    if not isinstance(value, list):
-        return []
-    return [
-        {str(key): item for key, item in candidate.items()}
-        for candidate in value
-        if isinstance(candidate, dict)
-    ]
 
 
 def _build_runtime_service(settings: Settings, runtime_queue: RuntimeQueue) -> RuntimeService:
@@ -174,9 +151,9 @@ def main() -> None:
                 if results
                 else "repairing"
                 if (
-                    _coerce_int(auto_repair.get("requeued_stale_queued_total")) > 0
-                    or _coerce_int(auto_repair.get("auto_failed_stale_running_total")) > 0
-                    or _coerce_int(auto_repair.get("running_stale_operator_queue_total")) > 0
+                    coerce_int(auto_repair.get("requeued_stale_queued_total")) > 0
+                    or coerce_int(auto_repair.get("auto_failed_stale_running_total")) > 0
+                    or coerce_int(auto_repair.get("running_stale_operator_queue_total")) > 0
                 )
                 else "idle"
             )
@@ -185,39 +162,39 @@ def main() -> None:
                 payload={
                     "processed_runs": len(results),
                     "execution_provider_ids": list(provider_ids),
-                    "requeued_stale_queued_total": _coerce_int(
+                    "requeued_stale_queued_total": coerce_int(
                         auto_repair.get("requeued_stale_queued_total")
                     ),
-                    "auto_failed_stale_running_total": _coerce_int(
+                    "auto_failed_stale_running_total": coerce_int(
                         auto_repair.get("auto_failed_stale_running_total")
                     ),
-                    "running_stale_operator_queue_total": _coerce_int(
+                    "running_stale_operator_queue_total": coerce_int(
                         auto_repair.get("running_stale_operator_queue_total")
                     ),
                 },
             )
-            auto_failed_total = _coerce_int(auto_repair.get("auto_failed_stale_running_total"))
+            auto_failed_total = coerce_int(auto_repair.get("auto_failed_stale_running_total"))
             if auto_failed_total > 0:
                 logger.warning(
                     "runtime queue auto-failed stale running runs: count=%s run_ids=%s",
                     auto_failed_total,
                     [
                         item.get("run_id")
-                        for item in _dict_items(auto_repair.get("auto_failed_stale_running"))
+                        for item in dict_items(auto_repair.get("auto_failed_stale_running"))
                     ],
                 )
             if not results:
-                requeued_total = _coerce_int(auto_repair.get("requeued_stale_queued_total"))
+                requeued_total = coerce_int(auto_repair.get("requeued_stale_queued_total"))
                 if requeued_total > 0:
                     logger.info(
                         "runtime queue auto-requeued stale queued runs: count=%s run_ids=%s",
                         requeued_total,
                         [
                             item.get("run_id")
-                            for item in _dict_items(auto_repair.get("requeued_stale_queued"))
+                            for item in dict_items(auto_repair.get("requeued_stale_queued"))
                         ],
                     )
-                running_stale_total = _coerce_int(
+                running_stale_total = coerce_int(
                     auto_repair.get("running_stale_operator_queue_total")
                 )
                 if running_stale_total > 0:
@@ -227,7 +204,7 @@ def main() -> None:
                         running_stale_total,
                         [
                             item.get("run_id")
-                            for item in _dict_items(auto_repair.get("running_stale_operator_queue"))
+                            for item in dict_items(auto_repair.get("running_stale_operator_queue"))
                         ],
                     )
                 continue
@@ -238,7 +215,7 @@ def main() -> None:
                     [result["run_id"] for result in results],
                 )
     finally:
-        _close_if_supported(runtime_queue)
+        close_if_supported(runtime_queue)
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import chain
 from typing import Any, cast
 from uuid import uuid4
 
@@ -91,6 +92,7 @@ from app.domain.commercial.mixins._billing_mixin import (
     SHADOW_PRICING_TARIFF_REGISTRY,
     SHADOW_PRICING_TARIFF_VERSION,
 )
+from app.domain.commercial.provider_cost import cny_cost_from_calls
 from app.domain.portal_sessions.service import lock_login_scope, lock_login_scopes
 from app.domain.runtime.provider_budget import ProviderBudgetService
 
@@ -580,7 +582,11 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             run_item = ensure_item(run.ability_name, run.ability_family)
             run_item["runs"] = self._coerce_int(run_item.get("runs")) + 1
 
-        for provider_call in provider_calls:
+        cny_samples_by_family: dict[str, list[tuple[int | None, float]]] = defaultdict(list)
+        for provider_call, cost_ticks, call_family in provider_calls:
+            # Keep the actual call owner even when this run started before the window.
+            family = (call_family or "").strip() or "unknown"
+            cny_samples_by_family[family].append((cost_ticks, provider_call.cost))
             matched_run = run_lookup.get(str(provider_call.run_id or ""))
             item = ensure_item(
                 getattr(matched_run, "ability_name", ""),
@@ -692,6 +698,16 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         attention_items = [
             item for item in ability_items if str(item.get("tariff_source") or "") != "ability"
         ][:resolved_limit]
+        # The old display order and simulated USD margins do not select a yuan family.
+        cny_by_family = [
+            (family, cny_cost_from_calls(samples))
+            for family, samples in sorted(cny_samples_by_family.items())
+        ]
+        highest_cny = max(
+            ((family, cost) for family, cost in cny_by_family if cost["amount"] is not None),
+            key=lambda row: row[1]["amount"] or 0.0,
+            default=None,
+        )
 
         return {
             "window": {
@@ -718,6 +734,9 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                     sum(self._coerce_float(item.get("provider_cost")) for item in ability_items),
                     6,
                 ),
+                "provider_cost_cny": cny_cost_from_calls(
+                    chain.from_iterable(cny_samples_by_family.values()),
+                ),
                 "shadow_revenue": round(
                     sum(self._coerce_float(item.get("shadow_revenue")) for item in ability_items),
                     6,
@@ -729,6 +748,10 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             },
             "top_abilities": ability_items[:resolved_limit],
             "top_families": family_items[:resolved_limit],
+            "highest_cost_cny_family": (
+                {"ability_family": highest_cny[0], "provider_cost_cny": highest_cny[1]}
+                if highest_cny is not None else None
+            ),
             "attention_items": attention_items,
         }
 
@@ -2186,26 +2209,13 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 primary_subscription,
                 now,
             )
-            meter_events = [
-                event
-                for event in usage_repository.list_usage_meter_events_for_admin(
-                    account_ids=[account_id],
-                    since=period_start_at,
-                    limit=None,
-                )
-                if (
-                    primary_subscription is None
-                    or str(getattr(event, "subscription_id", "") or "")
-                    == primary_subscription.subscription_id
-                )
-                and (
-                    period_end_at is None
-                    or (
-                        (event_created_at := getattr(event, "created_at", None)) is not None
-                        and cast(Any, self)._normalize_datetime(event_created_at) <= period_end_at
-                    )
-                )
-            ]
+            meter_events = cast(Any, self)._list_account_period_meter_events(
+                usage_repository,
+                account_id=account_id,
+                subscription=primary_subscription,
+                period_start_at=period_start_at,
+                period_end_at=period_end_at,
+            )
             credit_ledger_entries = credit_repository.list_credit_ledger_entries(
                 account_ids=[account_id],
                 subscription_id=(
@@ -2224,9 +2234,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 now=now,
             )
             totals = cast(Any, self)._aggregate_meter_events(meter_events)
-            totals.update(
-                cast(Any, self)._aggregate_accounting_costs(meter_events)
-            )
             budgets = cast(Any, self)._resolve_effective_subscription_budgets(
                 plan_version=plan_version,
                 subscription=primary_subscription,

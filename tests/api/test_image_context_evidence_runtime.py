@@ -23,6 +23,8 @@ from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
     AccountSubscription,
+    CatalogModel,
+    CreditLedgerEntry,
     MediaArtifact,
     PlanVersion,
     ProviderBudgetClaim,
@@ -35,6 +37,7 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.media_artifacts.input_loading import VISION_IMAGE_MAX_BYTES
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
@@ -558,6 +561,117 @@ def test_image_context_evidence_runtime_calls_vision_provider(tmp_path: Path) ->
         assert provider_calls[0].tokens_out == 45
 
 
+def _mark_image_context_price(session) -> None:
+    model = session.get_one(CatalogModel, "fake-vision-model")
+    model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: None}
+
+
+@pytest.mark.usefixtures("background_clock")
+@pytest.mark.parametrize("dispatch", ["inline", "background"])
+def test_image_context_text_quote_rejects_new_admission_before_retention(
+    tmp_path: Path, dispatch: str,
+) -> None:
+    url, client, provider = _build_client(tmp_path)
+    _seed_image_artifact(tmp_path, url)
+    if dispatch == "background":
+        _set_media_recognition_policy(url, enabled=True, window_start=_clock_offset(-3),
+                                      window_end=_clock_offset(3), daily_limit=100)
+    with get_session(url) as session:
+        expires_at = session.get_one(MediaArtifact, SOURCE_ARTIFACT_ID).expires_at
+        _mark_image_context_price(session)
+        session.commit()
+    payload = _payload({"items": [{
+        "attachment_id": "101", "source_artifact_id": SOURCE_ARTIFACT_ID, "mime_type": "image/png",
+        "attachment_url": "https://example.com/notebook.png", "media_fingerprint": "fixture",
+    }]})
+    payload["data_classification"] = "internal"
+    if dispatch == "background":
+        payload["input"]["dispatch_mode"] = "background_completion"
+    response = _execute(client, payload)
+    assert response.status_code == 503, response.json()
+    assert response.json()["error_code"] == "runtime.execute_failed"
+    assert not provider.requests
+    with get_session(url) as session:
+        assert session.get_one(MediaArtifact, SOURCE_ARTIFACT_ID).expires_at == expires_at
+        for table in (RunRecord, ProviderCallRecord, ProviderBudgetClaim, UsageMeterEvent,
+                      CreditLedgerEntry):
+            assert not list(session.scalars(select(table)))
+
+
+def test_image_context_keeps_original_replay_and_route_fingerprint(tmp_path: Path) -> None:
+    url, client, provider = _build_client(tmp_path)
+    payload = _payload()
+    initial = _execute(client, payload)
+    assert initial.status_code == 200 and initial.json()["data"]["status"] == "succeeded"
+    original = initial.json()["data"]
+    with get_session(url) as session:
+        run = session.get_one(RunRecord, original["run_id"])
+        fingerprint, policy = run.request_fingerprint, run.policy_json
+    replay = _execute(client, payload, nonce="original-replay")
+    assert replay.status_code == 200, replay.json()
+    replayed = replay.json()["data"]
+    assert replayed["run_id"] == original["run_id"] and replayed["idempotent_replay"]
+    assert replayed["result"] == original["result"]
+    with get_session(url) as session:
+        _mark_image_context_price(session)
+        session.commit()
+    conflict = _execute(client, payload, nonce="quote-marker-conflict")
+    assert (
+        conflict.status_code == 409
+        and conflict.json()["error_code"] == "runtime.idempotency_conflict"
+    )
+    assert len(provider.requests) == 1
+    with get_session(url) as session:
+        run = session.get_one(RunRecord, original["run_id"])
+        assert (run.request_fingerprint, run.policy_json) == (fingerprint, policy)
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
+
+
+@pytest.mark.usefixtures("background_clock")
+@pytest.mark.parametrize(
+    "snapshot", ["marked", "dropped-candidate", "damaged-container", "missing"]
+)
+def test_image_context_worker_refuses_native_quote_before_dispatch(
+    tmp_path: Path,
+    snapshot: str,
+) -> None:
+    url, client, provider = _build_client(tmp_path)
+    _set_media_recognition_policy(url, enabled=True, window_start=_clock_offset(-3),
+                                  window_end=_clock_offset(3), daily_limit=100)
+    queued = _execute(client, _payload({"dispatch_mode": "background_completion"}))
+    assert queued.status_code == 200 and queued.json()["data"]["status"] == "queued"
+    run_id = queued.json()["data"]["run_id"]
+    with get_session(url) as session:
+        run = session.get_one(RunRecord, run_id)
+        policy = dict(run.policy_json)
+        candidate = {**policy["routing_candidates"][0], TEXT_PRICE_CNY: None}
+        if snapshot == "missing":
+            policy.pop("routing_candidates")
+            _mark_image_context_price(session)
+        elif snapshot == "damaged-container":
+            policy["routing_candidates"] = candidate
+        else:
+            if snapshot == "dropped-candidate":
+                candidate.pop("provider_id")
+            policy["routing_candidates"] = [candidate]
+        run.policy_json = policy
+        session.commit()
+    worker = RuntimeService(
+        url, settings=_settings(tmp_path, url), providers={provider.provider_id: provider}
+    )
+    processed = worker.process_next_queued_run(timeout_seconds=0)
+    assert processed and processed["status"] == "failed"
+    assert worker.process_next_queued_run(timeout_seconds=0) is None
+    assert not provider.requests
+    with get_session(url) as session:
+        assert session.get_one(RunRecord, run_id).error_code == "runtime.execute_failed"
+        assert not list(session.scalars(select(ProviderCallRecord)))
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert not list(session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+        )))
+
+
 def test_image_context_evidence_budget_blocks_provider_call(
     tmp_path: Path,
 ) -> None:
@@ -655,7 +769,7 @@ def test_image_context_evidence_budget_claim_reconciles_after_provider_call(
         )
         assert len(claims) == 2
         assert {claim.status for claim in claims} == {"reconciled"}
-        assert {round(float(claim.actual_cost_usd or 0.0), 6) for claim in claims} == {0.001}
+        assert {round(float(claim.actual_cost or 0.0), 6) for claim in claims} == {0.001}
         counters = list(
             session.scalars(
                 select(ProviderBudgetCounter).where(
@@ -665,7 +779,7 @@ def test_image_context_evidence_budget_claim_reconciles_after_provider_call(
         )
         assert len(counters) == 2
         assert all(
-            round(float(counter.reserved_cost_usd or 0.0), 6) == 0.001
+            round(float(counter.reserved_cost or 0.0), 6) == 0.001
             for counter in counters
         )
 
@@ -821,6 +935,7 @@ def test_background_media_recognition_queues_outside_window(tmp_path: Path) -> N
     assert response.status_code == 200, response.json()
     data = response.json()["data"]
     assert data["status"] == "queued"
+    assert data["task_backend"]["polling_interval_sec"] == 10
     assert data["provider_call_count"] == 0
     assert provider.requests == []
     with get_session(database_url) as session:

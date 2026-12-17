@@ -1,17 +1,22 @@
 import { z } from 'zod';
 
+const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
+const DEFAULT_PUBLIC_BASE_URL = 'http://127.0.0.1:8010';
+const DEFAULT_DEV_PORTAL_EMAIL = 'portal-demo@example.com';
+const DEFAULT_DEV_PORTAL_SITE_ID = 'site_smoke';
+
 /**
  * Frontend environment schema
  * Validated on server-side only - never expose these to client components
  */
 const envSchema = z.object({
-  CLOUD_API_BASE_URL: z.string().url().default('http://127.0.0.1:8000'),
-  CLOUD_PUBLIC_BASE_URL: z.string().url().default('http://127.0.0.1:8010'),
+  CLOUD_API_BASE_URL: z.string().url().default(DEFAULT_API_BASE_URL),
+  CLOUD_PUBLIC_BASE_URL: z.string().url().default(DEFAULT_PUBLIC_BASE_URL),
   NPCINK_CLOUD_INTERNAL_AUTH_TOKEN: z.string().optional().default(''),
   NPCINK_CLOUD_INTERNAL_AUTH_TOKEN_FILE: z.string().default('/run/npcink-frontend-config/internal-auth-token'),
   NPCINK_CLOUD_DEV_ADMIN_KEY: z.string().optional().default(''),
-  NPCINK_CLOUD_DEV_PORTAL_EMAIL: z.string().optional().default('portal-demo@example.com'),
-  NPCINK_CLOUD_DEV_PORTAL_SITE_ID: z.string().optional().default('site_smoke'),
+  NPCINK_CLOUD_DEV_PORTAL_EMAIL: z.string().optional().default(DEFAULT_DEV_PORTAL_EMAIL),
+  NPCINK_CLOUD_DEV_PORTAL_SITE_ID: z.string().optional().default(DEFAULT_DEV_PORTAL_SITE_ID),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -19,8 +24,6 @@ export type Env = z.infer<typeof envSchema>;
 let cachedEnv: Env | undefined;
 
 const DEFAULT_MINI_DEV_HOST_ALLOWLIST = ['127.0.0.1', 'localhost', '0.0.0.0'] as const;
-const DEFAULT_API_BASE_URL = 'http://127.0.0.1:8000';
-const DEFAULT_PUBLIC_BASE_URL = 'http://127.0.0.1:8010';
 const NON_DEVELOPMENT_ENVS = new Set(['production', 'staging']);
 
 function getRuntimeEnvironment(): string {
@@ -215,9 +218,9 @@ export function getPublicBaseUrl(): string {
 }
 
 export function getDevPortalEmail(): string {
-  return getEnv().NPCINK_CLOUD_DEV_PORTAL_EMAIL.trim().toLowerCase() || 'portal-demo@example.com';
+  return getEnv().NPCINK_CLOUD_DEV_PORTAL_EMAIL.trim().toLowerCase() || DEFAULT_DEV_PORTAL_EMAIL;
 }
 
 export function getDevPortalSiteId(): string {
-  return getEnv().NPCINK_CLOUD_DEV_PORTAL_SITE_ID.trim() || 'site_smoke';
+  return getEnv().NPCINK_CLOUD_DEV_PORTAL_SITE_ID.trim() || DEFAULT_DEV_PORTAL_SITE_ID;
 }

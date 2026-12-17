@@ -6,7 +6,9 @@ import pytest
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderConnection
-from app.domain.provider_connections.model_allowlist import build_provider_model_allowlist
+from app.domain.provider_connections.model_allowlist import (
+    provider_model_allowlist_from_connections,
+)
 from app.domain.provider_connections.projection import public_config, public_image_evidence
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 
@@ -102,7 +104,7 @@ def test_connection_model_ids_projection_and_allowlist(
             session.commit()
             assert service._serialize(row)["model_ids"] == projected
 
-        allowlist = build_provider_model_allowlist(database_url, settings=settings)
+        allowlist = provider_model_allowlist_from_connections([row])
         assert allowlist.enforced is True
         assert allowlist.allowed_model_ids_by_provider == {"openai": set(expected)}
     finally:
@@ -110,19 +112,18 @@ def test_connection_model_ids_projection_and_allowlist(
 
 
 def test_model_identity_only_removes_configured_namespace() -> None:
-    from app.domain.provider_connections.service import _provider_model_identity_keys
-
-    first = _provider_model_identity_keys("gateway/vendorA/foo", "gateway")
-    second = _provider_model_identity_keys("gateway/vendorB/foo", "gateway")
-    assert not first.intersection(second)
-    assert _provider_model_identity_keys("Qwen/Qwen3", "") == {"Qwen/Qwen3"}
-    assert _provider_model_identity_keys("gateway/Qwen/Qwen3", "gateway") == {
-        "Qwen/Qwen3",
-        "gateway/Qwen/Qwen3",
-    }
-    assert not _provider_model_identity_keys("Foo", "gateway").intersection(
-        _provider_model_identity_keys("foo", "gateway")
+    from app.domain.provider_connections.model_identity import (
+        resolve_catalog_model_id,
+        resolve_runtime_model_id,
     )
+
+    for raw in ("vendorA/foo", "vendorB/foo", "Qwen/Qwen3", "Foo", "foo", "Gateway/foo"):
+        catalog_id = f"gateway/{raw}"
+        assert resolve_catalog_model_id(raw, "gateway") == catalog_id
+        assert resolve_catalog_model_id(catalog_id, "gateway") == catalog_id
+        assert resolve_runtime_model_id(catalog_id, "gateway") == raw
+        assert resolve_runtime_model_id(raw, "") == raw
+    assert resolve_runtime_model_id("gateway/gateway/foo", "gateway") == "gateway/foo"
 
 
 def test_account_preview_excludes_sample_and_configured_model_seeds(

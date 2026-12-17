@@ -1,8 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildAdminApiEnvelope, buildAdminApiErrorEnvelope, installAdminMocks } from './helpers/admin-operator-fixture';
-const usage = { families: { text: { runs: 3, tokens_total: 3000, provider_call_count: 4, provider_call_cost_usd: 0.25 }, knowledge: { runs: 1, tokens_total: 1000, provider_call_count: 1, provider_call_cost_usd: 0 } } };
+const usage = { families: { text: { runs: 3, tokens_total: 3000, provider_call_count: 4, provider_cost_cny: { amount: 0.00182, status: 'complete', known_count: 4, unknown_count: 0, legacy_missing_snapshot_count: 0 } }, knowledge: { runs: 1, tokens_total: 1000, provider_call_count: 1, provider_cost_cny: { amount: 0, status: 'complete', known_count: 1, unknown_count: 0, legacy_missing_snapshot_count: 0 } } } };
 const revenue = { net_revenue_cny: 200, subscription_revenue_cny: 160, credit_pack_revenue_cny: 60, refunds_cny: 20, active_paid_accounts: 2, trialing_accounts: 1, account_counts_scope: 'current_snapshot' };
-async function setup(page: Page, options: { empty?: boolean; error?: boolean | 'usage' | 'revenue'; locale?: string } = {}) {
+async function setup(page: Page, options: { empty?: boolean; error?: boolean | 'usage' | 'revenue'; locale?: string; usageMonth?: string; revenueMonth?: string; omitUsageMonth?: boolean; omitRevenueMonth?: boolean } = {}) {
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.addInitScript((locale) => { localStorage.setItem('locale', locale); }, options.locale || 'en');
   await installAdminMocks(page);
@@ -12,7 +12,12 @@ async function setup(page: Page, options: { empty?: boolean; error?: boolean | '
     expect(Array.from(url.searchParams.keys())).toEqual(['month']);
     const isUsage = url.pathname.endsWith('/usage-by-family');
     const failed = options.error === true || options.error === (isUsage ? 'usage' : 'revenue');
-    await route.fulfill({ status: failed ? 503 : 200, contentType: 'application/json', body: JSON.stringify(failed ? buildAdminApiErrorEnvelope('fixture unavailable') : buildAdminApiEnvelope(isUsage ? options.empty ? { families: {} } : usage : revenue)) });
+    const payload = isUsage ? options.empty ? { families: {} } : usage : revenue;
+    const responseMonth = isUsage ? options.usageMonth : options.revenueMonth;
+    const omitMonth = isUsage ? options.omitUsageMonth : options.omitRevenueMonth;
+    const requestedMonth = url.searchParams.get('month') || '';
+    const response = omitMonth ? payload : { ...payload, month: responseMonth || requestedMonth };
+    await route.fulfill({ status: failed ? 503 : 200, contentType: 'application/json', body: JSON.stringify(failed ? buildAdminApiErrorEnvelope('fixture unavailable') : buildAdminApiEnvelope(response)) });
   });
 }
 
@@ -70,6 +75,32 @@ test(`API failure (${failedSource}) preserves local bills and recovers`, async (
   await expect(page.getByRole('textbox', { name: 'Provider name 1', exact: true })).toHaveValue('local only');
 });
 
+}
+
+
+
+test('missing month rejects only the usage source', async ({ page }) => {
+  await setup(page, { omitUsageMonth: true });
+  await page.goto('/admin/economics?month=2026-10');
+  await expect(page.getByText('Usage unavailable.', { exact: false })).toBeVisible();
+  await expect(page.getByText('Revenue unavailable.', { exact: false })).toHaveCount(0);
+  await expect(page.getByText('Current paid / trial accounts')).toBeVisible();
+});
+
+for (const mismatchedSource of ['usage', 'revenue'] as const) {
+test(`explicit wrong month rejects only the ${mismatchedSource} source`, async ({ page }) => {
+  await setup(page, mismatchedSource === 'usage' ? { usageMonth: '2026-12' } : { revenueMonth: '2026-12' });
+  await page.goto('/admin/economics?month=2026-10');
+  if (mismatchedSource === 'usage') {
+    await expect(page.getByText('Usage unavailable.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Revenue unavailable.', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('Current paid / trial accounts')).toBeVisible();
+  } else {
+    await expect(page.getByText('Revenue unavailable.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Usage unavailable.', { exact: false })).toHaveCount(0);
+    await expect(page.locator('[data-ui="economics-usage"] tbody tr')).toHaveCount(2);
+  }
+});
 }
 
 test('empty usage and invalid local storage remain usable in Chinese dark mode', async ({ page }, info) => {

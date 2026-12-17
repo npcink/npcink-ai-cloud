@@ -1,5 +1,7 @@
 'use client';
 
+import { downloadAttachmentFile, downloadSupportBlob } from '@/lib/support-download';
+
 import { useParams } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
@@ -68,31 +70,6 @@ function readFileAsBase64(file: File): Promise<string> {
     reader.onerror = () => reject(reader.error || new Error('failed to read file'));
     reader.readAsDataURL(file);
   });
-}
-
-function downloadAttachmentFile(attachment: PortalSupportRequestAttachment): void {
-  if (!attachment.content_base64) return;
-  const binary = atob(attachment.content_base64);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  const url = URL.createObjectURL(new Blob([bytes], { type: attachment.content_type || 'application/octet-stream' }));
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = attachment.filename || 'support-attachment';
-  anchor.click();
-  URL.revokeObjectURL(url);
-}
-
-function downloadLocalDraftFile(draft: ComposerDraft): void {
-  if (!draft.file) return;
-  const url = URL.createObjectURL(draft.file);
-  const anchor = document.createElement('a');
-  anchor.href = url;
-  anchor.download = draft.filename || 'support-attachment';
-  anchor.click();
-  URL.revokeObjectURL(url);
 }
 
 function inferSupportAttachmentContentType(file: File): string {
@@ -449,7 +426,7 @@ export default function PortalSupportRequestDetailPage() {
 
   const handleDraftChipOpen = async (draft: ComposerDraft) => {
     if (draft.file) {
-      downloadLocalDraftFile(draft);
+      downloadSupportBlob(draft.file, draft.filename);
       return;
     }
     const requestContextSiteId = contextSiteIdRef.current;

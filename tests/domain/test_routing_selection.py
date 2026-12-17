@@ -238,7 +238,6 @@ def test_routing_service_rejects_allowlisted_model_without_execution_adapter(
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
-    settings = _settings(database_url)
     CatalogService(database_url).refresh_catalog()
     with get_session(database_url) as session:
         session.add(
@@ -264,7 +263,7 @@ def test_routing_service_rejects_allowlisted_model_without_execution_adapter(
         session.commit()
 
     with pytest.raises(RoutingNoCandidatesError):
-        RoutingService(database_url, settings=settings).resolve(
+        RoutingService(database_url).resolve(
             profile_id="text.balanced",
             execution_kind="text",
         )
@@ -277,9 +276,8 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
-    settings = _settings(database_url)
     CatalogService(database_url).refresh_catalog()
-    ProviderConnectionAdminService(database_url, settings).save_connection(
+    ProviderConnectionAdminService(database_url, _settings(database_url)).save_connection(
         {
             "connection_id": "openai_primary",
             "provider_id": "openai",
@@ -295,7 +293,7 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
         }
     )
 
-    resolution = RoutingService(database_url, settings=settings).resolve(
+    resolution = RoutingService(database_url).resolve(
         profile_id="text.balanced",
         execution_kind="text",
     )

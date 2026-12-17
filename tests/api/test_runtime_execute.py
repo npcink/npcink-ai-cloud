@@ -34,10 +34,13 @@ from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     SITE_API_KEY_STATUS_REVOKED,
     AccountSubscription,
+    CatalogInstance,
+    CatalogModel,
     CreditLedgerEntry,
     MediaArtifact,
     PlanVersion,
     ProviderCallRecord,
+    RoutingBinding,
     RunRecord,
     RuntimeGuardEvent,
     Site,
@@ -51,6 +54,7 @@ from app.core.security import (
     build_hmac_signature,
 )
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
@@ -74,16 +78,18 @@ from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.web_search.service import (
     WebSearchExecutionResult,
-    WebSearchProviderError,
-    WebSearchProviderUsage,
     WebSearchService,
 )
+from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+from tests.api.web_search_support import seed_search
 from tests.conftest import (
+    bind_fixture_provider_route,
     build_auth_headers,
     merge_json_headers,
     seed_openai_model_allowlist,
     seed_provider_model_allowlist,
     seed_site_auth,
+    seed_text_pricing,
     seed_verified_capability_evidence_for_catalog,
     seed_verified_text_model_evidence,
 )
@@ -242,6 +248,30 @@ class RecordingProviderAdapter(OpenAIProviderAdapter):
         )
 
 
+def _mock_search_wire(settings: Settings, monkeypatch: Any, *, failure: bool = False) -> None:
+    seed_search(settings, "legacy-parent")
+
+    def send(self: httpx.HTTPTransport, request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.deepseek.com/v1/tools/search"
+        if failure:
+            return httpx.Response(503)
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Evidence",
+                        "url": "https://example.com/source",
+                        "snippet": "Example",
+                        "rerank_score": 3,
+                    }
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+
+
 def test_runtime_auto_web_search_enriches_provider_input(
     tmp_path: Path,
     monkeypatch: Any,
@@ -260,62 +290,9 @@ def test_runtime_auto_web_search_enriches_provider_input(
         environment="test",
         database_url=database_url,
         redis_url="redis://localhost:6379/0",
-        web_search_provider="tavily",
-        web_search_tavily_api_key="redacted-placeholder",
     )
 
-    def fake_search(
-        self: WebSearchService,
-        *,
-        site_id: str,
-        ability_name: str,
-        contract_version: str,
-        input_payload: dict[str, Any],
-        run_id: str,
-        **kwargs: Any,
-    ) -> WebSearchExecutionResult:
-        del kwargs
-        assert input_payload["query"] == "latest WordPress AI search trends"
-        assert input_payload["intent"] == "news"
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "tavily",
-                "intent": "news",
-                "query_hash": "hash-only",
-                "query_chars": len(input_payload["query"]),
-                "evidence_gate": {
-                    "status": "passed",
-                    "source_count": 1,
-                    "allows_web_grounded_assertion": True,
-                },
-                "results": [
-                    {
-                        "title": "Search source",
-                        "url": "https://example.com/source",
-                        "snippet": "External source.",
-                        "score": 1.0,
-                        "source": "tavily",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=12,
-                cost=0.002,
-            ),
-        )
-
-    monkeypatch.setattr(WebSearchService, "execute", fake_search)
+    _mock_search_wire(settings, monkeypatch)
 
     response = RuntimeService(
         database_url,
@@ -373,7 +350,20 @@ def test_runtime_auto_web_search_enriches_provider_input(
     assert search_credits[0].ai_credit_delta == -5.0
 
 
-def test_runtime_auto_web_search_preserves_zhihu_deepsearch_credit_lane(
+@pytest.mark.parametrize(
+    "selectors",
+    [
+        {"intent": "zhida_deepsearch", "provider": "zhihu"},
+        {
+            "intent": "source_extraction_preview",
+            "query": "https://example.org/a",
+            "source_url": "https://example.org/a",
+            "max_results": 1,
+        },
+    ],
+)
+def test_runtime_auto_web_search_rejects_retired_or_preview_source(
+    selectors: dict[str, Any],
     tmp_path: Path,
     monkeypatch: Any,
 ) -> None:
@@ -387,50 +377,9 @@ def test_runtime_auto_web_search_preserves_zhihu_deepsearch_credit_lane(
         site_id="site_alpha",
         scopes=["runtime:execute", "runtime:read", "runtime:resolve"],
     )
-    captured_input: dict[str, Any] = {}
-
-    def fake_search(
-        self: WebSearchService,
-        *,
-        site_id: str,
-        ability_name: str,
-        contract_version: str,
-        input_payload: dict[str, Any],
-        run_id: str,
-        **kwargs: Any,
-    ) -> WebSearchExecutionResult:
-        del kwargs
-        captured_input.update(input_payload)
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "zhihu",
-                "intent": "zhida_deepsearch",
-                "query_hash": "hash-only",
-                "query_chars": len(input_payload["query"]),
-                "evidence_gate": {
-                    "status": "passed",
-                    "source_count": 1,
-                    "allows_web_grounded_assertion": True,
-                },
-                "results": [],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="zhihu",
-                model_id="zhida-agent",
-                instance_id="cloud-managed",
-                region="cn",
-                latency_ms=20,
-                cost=0.01,
-            ),
-        )
-
-    monkeypatch.setattr(WebSearchService, "execute", fake_search)
-
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP")
+    )
     response = RuntimeService(
         database_url,
         settings=Settings(environment="test", database_url=database_url),
@@ -448,37 +397,18 @@ def test_runtime_auto_web_search_preserves_zhihu_deepsearch_credit_lane(
                 "topic": "latest WordPress AI search trends",
                 "search_policy": {
                     "mode": "required",
-                    "intent": "zhida_deepsearch",
-                    "provider": "zhihu",
+                    **selectors,
                 },
             },
         )
     )
 
-    assert response.status == "succeeded"
-    assert captured_input["intent"] == "zhida_deepsearch"
+    assert response.status == "failed" and response.error_code == "web_search.unsupported_source"
+    assert not provider.requests and response.provider_call_count == 0
     with get_session(database_url) as session:
-        search_events = session.execute(
-            select(UsageMeterEvent).where(
-                UsageMeterEvent.run_id == response.run_id,
-                UsageMeterEvent.meter_key == "provider_calls",
-            )
-        ).scalars().all()
-        search_event = next(
-            event
-            for event in search_events
-            if event.payload_json.get("managed_source") == "web_search"
-        )
-        search_credit = session.execute(
-            select(CreditLedgerEntry).where(
-                CreditLedgerEntry.run_id == response.run_id,
-                CreditLedgerEntry.source_type == "zhihu_direct_answer_deepsearch",
-            )
-        ).scalar_one()
-    assert search_event.payload_json["provider"] == "zhihu"
-    assert search_event.payload_json["source_type"] == "zhida_deepsearch"
-    assert search_event.payload_json["intent"] == "zhida_deepsearch"
-    assert search_credit.ai_credit_delta == -10.0
+        assert session.scalar(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.run_id == response.run_id, CreditLedgerEntry.source_type != "runs",
+        )) is None
 
 
 def test_runtime_auto_web_search_is_included_in_budget_preflight(
@@ -527,9 +457,11 @@ def test_runtime_auto_web_search_is_included_in_budget_preflight(
     assert provider.requests == []
 
 
+@pytest.mark.parametrize("mode", ["auto", "required"])
 def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
     tmp_path: Path,
     monkeypatch: Any,
+    mode: str,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     provider = RecordingProviderAdapter()
@@ -542,22 +474,9 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
         scopes=["runtime:execute", "runtime:read", "runtime:resolve"],
     )
 
-    def failed_search(self: WebSearchService, **kwargs: Any) -> WebSearchExecutionResult:
-        raise WebSearchProviderError(
-            "web_search.upstream_error",
-            "search failed",
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=31,
-                cost=0.002,
-                error_code="web_search.upstream_error",
-            ),
-        )
-
-    monkeypatch.setattr(WebSearchService, "execute", failed_search)
+    _mock_search_wire(
+        Settings(environment="test", database_url=database_url), monkeypatch, failure=True
+    )
 
     response = RuntimeService(
         database_url,
@@ -574,14 +493,18 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
             contract_version="v1",
             input_payload={
                 "topic": "latest WordPress AI search trends",
-                "search_policy": {"mode": "auto", "intent": "news"},
+                "search_policy": {"mode": mode, "intent": "news"},
             },
         )
     )
 
-    assert response.status == "succeeded"
-    assert response.provider_call_count == 2
-    assert response.result["automatic_web_search"]["status"] == "failed"
+    assert response.status == ("failed" if mode == "required" else "succeeded")
+    assert response.provider_call_count == (1 if mode == "required" else 2)
+    if mode == "required":
+        assert response.error_code == "provider.unavailable"
+        assert not provider.requests
+    else:
+        assert response.result["automatic_web_search"]["status"] == "failed"
     with get_session(database_url) as session:
         usage_events = session.execute(
             select(UsageMeterEvent).where(
@@ -600,7 +523,7 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
         for event in usage_events
         if event.payload_json.get("managed_source") == "web_search"
     )
-    assert search_event.payload_json["error_code"] == "web_search.upstream_error"
+    assert search_event.payload_json["error_code"] == "provider.unavailable"
     assert search_credit.ai_credit_delta == -5.0
 
 
@@ -622,8 +545,6 @@ def test_runtime_auto_web_search_dry_run_does_not_call_search(
         environment="test",
         database_url=database_url,
         redis_url="redis://localhost:6379/0",
-        web_search_provider="tavily",
-        web_search_tavily_api_key="redacted-placeholder",
     )
 
     def unexpected_search(self: WebSearchService, **kwargs: Any) -> WebSearchExecutionResult:
@@ -661,9 +582,25 @@ def test_runtime_auto_web_search_dry_run_does_not_call_search(
     assert response.result["automatic_web_search"]["status"] == "would_search"
 
 
-def test_runtime_auto_web_search_uses_openclaw_external_evidence_hint(
+@pytest.mark.parametrize(
+    "topic,search_controls,expected_search",
+    [
+        ("Verify latest WordPress AI search claims", {"requires_external_evidence": True}, True),
+        ("WordPress resources", {}, False),
+        ("Concurrent editing", {}, False),
+        (
+            "WordPress resources",
+            {"requires_external_evidence": True, "search_policy": {"mode": "off"}},
+            False,
+        ),
+    ],
+)
+def test_runtime_auto_web_search_requires_openclaw_declaration(
     tmp_path: Path,
     monkeypatch: Any,
+    topic: str,
+    search_controls: dict[str, Any],
+    expected_search: bool,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     provider = RecordingProviderAdapter()
@@ -679,94 +616,65 @@ def test_runtime_auto_web_search_uses_openclaw_external_evidence_hint(
         environment="test",
         database_url=database_url,
         redis_url="redis://localhost:6379/0",
-        web_search_provider="tavily",
-        web_search_tavily_api_key="redacted-placeholder",
     )
     captured_input: dict[str, Any] = {}
 
-    def fake_search(
-        self: WebSearchService,
-        *,
-        site_id: str,
-        ability_name: str,
-        contract_version: str,
-        input_payload: dict[str, Any],
-        run_id: str,
-        **kwargs: Any,
-    ) -> WebSearchExecutionResult:
-        del kwargs
-        captured_input.update(input_payload)
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "tavily",
-                "intent": input_payload["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(input_payload["query"]),
-                "evidence_gate": {
-                    "status": "passed",
-                    "source_count": 1,
-                    "allows_web_grounded_assertion": True,
-                },
-                "results": [
-                    {
-                        "title": "Fact check source",
-                        "url": "https://example.com/fact-check",
-                        "snippet": "External source.",
-                        "score": 1.0,
-                        "source": "tavily",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=31,
-                cost=0.002,
-            ),
-        )
+    _mock_search_wire(settings, monkeypatch)
+    execute = WebSearchService.execute
 
-    monkeypatch.setattr(WebSearchService, "execute", fake_search)
+    def observe_search(self: WebSearchService, **kwargs: Any) -> WebSearchExecutionResult:
+        captured_input.update(kwargs["input_payload"])
+        return execute(self, **kwargs)
 
-    response = RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"openai": provider},
-    ).execute(
-        RuntimeRequest(
-            site_id="site_alpha",
-            ability_name="openclaw.site_audit",
-            ability_family="openclaw",
-            channel="openclaw",
-            execution_kind="text",
-            profile_id="text.balanced",
-            contract_version="v1",
-            input_payload={
-                "topic": "Verify latest WordPress AI search claims",
-                "intent": "fact_check",
-                "caller": {"caller_type": "openclaw_adapter"},
-            },
-            policy={"allow_fallback": True},
-        )
+    monkeypatch.setattr(WebSearchService, "execute", observe_search)
+
+    service = RuntimeService(database_url, settings=settings, providers={"openai": provider})
+    request = RuntimeRequest(
+        site_id="site_alpha",
+        ability_name="openclaw.site_audit",
+        ability_family="openclaw",
+        channel="openclaw",
+        execution_kind="text",
+        profile_id="text.balanced",
+        contract_version="v1",
+        input_payload={
+            "topic": topic,
+            "intent": "fact_check" if expected_search else "general_research",
+            "caller": {"caller_type": "openclaw_adapter"},
+            **search_controls,
+        },
+        policy={"allow_fallback": True},
     )
+    baseline_credits = service._estimate_runtime_request_ai_credits(
+        request, payload_json=request.input_payload,
+    )
+    assert service._estimate_runtime_request_ai_credits(request) == baseline_credits + (
+        5 if expected_search else 0
+    )
+    response = service.execute(request)
 
     assert response.status == "succeeded"
-    assert response.provider_call_count == 2
+    assert response.provider_call_count == (2 if expected_search else 1)
+    with get_session(database_url) as session:
+        search_credits = list(session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.run_id == response.run_id,
+            CreditLedgerEntry.source_type == "web_search",
+        )))
+    assert [entry.ai_credit_delta for entry in search_credits] == (
+        [-5.0] if expected_search else []
+    )
+    raw_result = response.result["_cloud_raw_result"]
+    if not expected_search:
+        assert captured_input == {}
+        assert "automatic_web_search" not in raw_result
+        assert "cloud_evidence" not in provider.requests[0].input_payload
+        return
     assert captured_input["max_results"] == 3
     assert captured_input["recency_days"] == 30
-    assert captured_input["enhance_with_reader"] is False
-    raw_result = response.result["_cloud_raw_result"]
-    assert raw_result["automatic_web_search"]["trigger"] == "channel_external_evidence_hint"
-    assert raw_result["automatic_web_search"]["usage_summary"]["provider_id"] == "tavily"
-    assert raw_result["automatic_web_search"]["usage_summary"]["latency_ms"] == 31
+    assert "enhance_with_reader" not in captured_input
+    assert raw_result["automatic_web_search"]["trigger"] == "requires_external_evidence"
+    assert raw_result["automatic_web_search"]["usage_summary"]["provider_id"] == "deepseek_search"
+    assert raw_result["automatic_web_search"]["usage_summary"]["latency_ms"] >= 0
     assert (
         provider.requests[0].input_payload["cloud_evidence"]["web_search"]["report"]["result_count"]
         == 1
@@ -1101,7 +1009,15 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     provider = RecordingProviderAdapter()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
     seed_openai_model_allowlist(database_url)
+    bind_fixture_provider_route(database_url, provider)
     seed_verified_text_model_evidence(database_url)
+    with get_session(database_url) as session:
+        primary = "openai-us-east-text-balanced"
+        session.get_one(
+            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        ).candidate_instance_ids = [primary]
+        seed_text_pricing(session, [primary])
+        session.commit()
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-abilities-toolkit/content-support",
@@ -4642,14 +4558,14 @@ def test_run_route_is_scoped_to_authenticated_site(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("toolbox_contract", "controls", "upstream_error", "expected_temperatures"),
+    ("toolbox_contract", "controls", "upstream_error"),
     [
-        (False, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400, [0.2, 1]),
-        (True, {"policy": {"allow_fallback": False}}, 400, [0.2, 1]),
-        (True, {"retry_max": 0}, 400, [0.2, 1]),
-        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400, [0.2]),
-        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 429, [0.2]),
-        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, None, [0.2]),
+        (False, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400),
+        (True, {"policy": {"allow_fallback": False}}, 400),
+        (True, {"retry_max": 0}, 400),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 400),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, 429),
+        (True, {"retry_max": 0, "policy": {"allow_fallback": False}}, None),
     ],
     ids=[
         "other-contract", "default-zero", "fallback-default",
@@ -4661,7 +4577,6 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
     toolbox_contract: bool,
     controls: dict[str, object],
     upstream_error: int | None,
-    expected_temperatures: list[float],
 ) -> None:
     seen_temperatures: list[object] = []
 
@@ -4748,8 +4663,9 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
 
     assert response.status_code == 200
     result = response.json()["data"]
-    assert seen_temperatures == expected_temperatures
-    if upstream_error is not None and len(expected_temperatures) == 1:
+    assert seen_temperatures == [0.2]
+    assert result["provider_call_count"] == 1
+    if upstream_error is not None:
         assert result["status"] == "failed"
     else:
         assert result["status"] == "succeeded"
@@ -5386,8 +5302,16 @@ def test_openclaw_write_like_analysis_returns_proposal_input_envelope(tmp_path: 
         dispose_engine(database_url)
 
 
+@pytest.mark.parametrize(("removed", "expected_profile", "cny_profile"), [
+    ((), FREE_GPT55_TEXT_PROFILE_ID, None),
+    ((FREE_GPT55_TEXT_PROFILE_ID,), "text.balanced", None),
+    ((FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"), None, None),
+    ((), None, FREE_GPT55_TEXT_PROFILE_ID),
+    ((FREE_GPT55_TEXT_PROFILE_ID,), None, "text.balanced"),
+])
 def test_image_generation_translates_reviewed_chinese_prompt_before_provider_call(
-    tmp_path: Path,
+    tmp_path: Path, removed: tuple[str, ...], expected_profile: str | None,
+    cny_profile: str | None,
 ) -> None:
     class TranslatingImageProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
@@ -5413,6 +5337,17 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
 
     provider = TranslatingImageProvider()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    with get_session(database_url) as session:
+        for profile_id in removed:
+            binding = session.get(RoutingBinding, profile_id)
+            assert binding is not None
+            session.delete(binding)
+        if cny_profile:
+            binding = session.get_one(RoutingBinding, cny_profile)
+            chosen = session.get_one(CatalogInstance, binding.candidate_instance_ids[0])
+            model = session.get_one(CatalogModel, chosen.model_id)
+            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {}}
+        session.commit()
     payload = {
         "site_id": "site_alpha",
         "ability_name": "npcink-cloud/generate-image",
@@ -5463,9 +5398,22 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
 
     assert response.status_code == 200, response.text
     assert replay.status_code == 200, replay.text
-    assert response.json()["data"]["status"] == "succeeded"
     assert replay.json()["data"]["idempotent_replay"] is True
+    if expected_profile is None:
+        data = response.json()["data"]
+        assert data["status"] == "failed"
+        assert data["error_code"] == "image_generation.prompt_translation_unavailable"
+        assert not provider.requests  # Neither the required translation nor actual generation ran.
+        with get_session(database_url) as session:
+            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert not list(session.scalars(select(UsageMeterEvent).where(
+                UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
+            )))
+        dispose_engine(database_url)
+        return
+    assert response.json()["data"]["status"] == "succeeded"
     assert [request.execution_kind for request in provider.requests] == ["text", "image_generation"]
+    assert provider.requests[0].profile_id == expected_profile
     translation_messages = provider.requests[0].input_payload["messages"]
     assert translation_messages[1]["content"] == payload["input"]["prompt"]
     generated_prompt = provider.requests[1].input_payload["prompt"]

@@ -53,8 +53,21 @@ describe('localized UI errors', () => {
   it('covers every public adapter test error in both languages', () => {
     const backend = readFileSync('../app/domain/provider_connections/service.py', 'utf8');
     const publicCodes = backend.split('_PUBLIC_PROVIDER_TEST_ERROR_CODES = {')[1].split('}')[0];
-    const codes = [...publicCodes.matchAll(/"([\w.]+)":/g)].map((match) => match[1]);
-    expect(codes.length).toBeGreaterThan(30);
+    const taxonomy = readFileSync('../app/core/error_taxonomy.py', 'utf8');
+    const constants = new Map([...taxonomy.matchAll(/^([A-Z_]+) = "([\w.]+)"/gm)]
+      .map((match) => [match[1], match[2]] as const));
+    const codes = publicCodes.trim().split('\n').map((line) => {
+      const value = line.split(':')[1].trim().replace(/,$/, '');
+      return constants.get(value) ?? JSON.parse(value);
+    });
+    expect(new Set(codes)).toEqual(new Set([
+      'provider.budget_exceeded', 'provider.budget_configuration_missing',
+      'provider.budget_dispatch_replayed', 'provider.auth_invalid', 'provider.error',
+      'provider.invalid_response', 'provider.network_error', 'provider.output_contract_invalid',
+      'provider.rate_limited', 'provider.response_too_large', 'provider.timeout',
+      'provider.unavailable', 'provider.quota_exhausted', 'web_search.unsupported_source',
+      'web_search.source_unavailable',
+    ]));
     for (const code of codes) {
       const zh = resolveUiErrorMessage(apiError(code), '兜底提示', translator('zh-CN'));
       const en = resolveUiErrorMessage(apiError(code), 'Fallback', translator('en'));

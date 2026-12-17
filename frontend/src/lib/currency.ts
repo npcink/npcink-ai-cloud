@@ -73,6 +73,12 @@ export function formatAdminCurrency(value: number, options: Intl.NumberFormatOpt
   return formatCurrencyValue(value, { from: ADMIN_CURRENCY, to: ADMIN_CURRENCY, options });
 }
 
+/** Display a recorded or estimated amount already denominated in yuan. No FX. */
+export function formatCnyCost(value: number | null | undefined): string {
+  if (value == null || !Number.isFinite(value) || value < 0) return '—';
+  return formatAdminCurrency(value, { currencyDisplay: 'narrowSymbol', maximumFractionDigits: 9 });
+}
+
 // ============================================
 // Portal-specific helpers (alias for backward compat)
 // ============================================

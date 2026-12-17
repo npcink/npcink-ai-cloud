@@ -19,6 +19,8 @@ import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { AdminAuditSummaryPanel } from '@/components/admin/AdminAuditSummaryPanel';
+import { AdminProviderCostCny } from '@/components/admin/AdminProviderCostCny';
+import { readSiteBillingEvidence } from '@/features/admin/sites/site-billing-evidence';
 import { AdminRouteSkeleton } from '@/components/admin/AdminRouteSkeleton';
 import { LoadingFallback } from '@/components/ui/LoadingFallback';
 import { ConfirmModal, Modal } from '@/components/ui/Modal';
@@ -33,11 +35,10 @@ import { localizeAdminCommercialCopy } from '@/lib/admin-commercial-copy';
 import { translateStatusLabel } from '@/lib/status-display';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
-import { formatAdminCurrency } from '@/lib/currency';
+import { formatCnyCost } from '@/lib/currency';
 import {
   cn,
   formatDate,
-  formatCurrency,
   formatNumber as formatInteger,
 } from '@/lib/utils';
 import {
@@ -63,24 +64,7 @@ interface SiteDetail {
     current_period_start: string;
     current_period_end: string;
   };
-  usage_summary?: {
-    requests_total: number;
-    tokens_total: number;
-    cost_estimate: number;
-    cost_usd: number;
-    accounting_fx?: {
-      usd_cny_rate?: string;
-      rate_version?: string;
-    };
-  };
-  billing_summary?: {
-    total_snapshots: number;
-    latest_snapshot?: {
-      snapshot_id: string;
-      status: string;
-      cost: number;
-    };
-  };
+  billing: ReturnType<typeof readSiteBillingEvidence>;
   runtime_summary?: {
     total_runs: number;
     failed_runs: number;
@@ -105,10 +89,6 @@ interface SiteDetail {
     grace_period_days?: number;
     grace_until_at?: string;
     runtime_policy_overrides?: Record<string, unknown>;
-  };
-  billing_reconciliation?: {
-    in_sync?: boolean;
-    delta_cost?: number;
   };
   related_surfaces?: {
     account_href?: string;
@@ -146,26 +126,9 @@ interface SiteDetailApiPayload {
     subscription_grace?: SiteDetail['subscription_grace'];
     policy?: Record<string, unknown>;
   };
-  billing_reconciliation?: {
-    reconciliation?: {
-      in_sync?: boolean;
-      deltas?: { cost?: number; cost_cny?: number };
-    };
-    snapshot?: Record<string, unknown> | null;
-  };
-  usage_meter?: {
-    totals?: {
-      requests?: number;
-      tokens?: number;
-      cost_usd?: number;
-      cost_cny?: number;
-    };
-    accounting_fx?: {
-      usd_cny_rate?: string;
-      rate_version?: string;
-    };
-  };
-  billing_snapshots?: { items?: Array<Record<string, unknown>> };
+  billing_reconciliation?: unknown;
+  usage_meter?: unknown;
+  billing_snapshots?: unknown;
   runtime_diagnostics?: {
     queue?: { queued_runs?: number; latest_run_at?: string };
     callback?: { failed?: number };
@@ -264,16 +227,6 @@ function SiteDetailContent() {
         const commercialPolicy = payload.commercial_policy || {};
         const policyBudgetState = commercialPolicy.budget_state || {};
         const subscriptionGrace = commercialPolicy.subscription_grace || {};
-        const billingReconciliation = payload.billing_reconciliation || {};
-        const usageTotals = payload.usage_meter?.totals || {};
-        const billingItems = Array.isArray(payload.billing_snapshots?.items)
-          ? payload.billing_snapshots.items
-          : [];
-        const latestSnapshot = billingItems[0] || payload.billing_reconciliation?.snapshot || null;
-        const latestSnapshotTotals =
-          latestSnapshot?.totals && typeof latestSnapshot.totals === 'object'
-            ? (latestSnapshot.totals as Record<string, unknown>)
-            : {};
         const normalizedSite: SiteDetail = {
           site_id: String(rawSite.site_id),
           account_id: String(rawSite.account_id || ''),
@@ -292,23 +245,7 @@ function SiteDetailContent() {
                 current_period_end: String(rawSubscription.current_period_end_at || ''),
               }
             : undefined,
-          usage_summary: {
-            requests_total: Number(usageTotals.requests || 0),
-            tokens_total: Number(usageTotals.tokens || 0),
-            cost_estimate: Number(usageTotals.cost_cny || 0),
-            cost_usd: Number(usageTotals.cost_usd || 0),
-            accounting_fx: payload.usage_meter?.accounting_fx,
-          },
-          billing_summary: {
-            total_snapshots: billingItems.length,
-            latest_snapshot: latestSnapshot
-              ? {
-                  snapshot_id: String(latestSnapshot.snapshot_id || ''),
-                  status: String(latestSnapshot.status || 'unknown'),
-                  cost: Number(latestSnapshotTotals.cost_cny || 0),
-                }
-              : undefined,
-          },
+          billing: readSiteBillingEvidence(siteId, payload),
           runtime_summary: {
             total_runs: Number(payload.runtime_diagnostics?.queue?.queued_runs || 0),
             failed_runs: Number(payload.runtime_diagnostics?.callback?.failed || 0),
@@ -322,14 +259,6 @@ function SiteDetailContent() {
             policyBudgetState && typeof policyBudgetState === 'object' ? policyBudgetState : {},
           subscription_grace:
             subscriptionGrace && typeof subscriptionGrace === 'object' ? subscriptionGrace : {},
-          billing_reconciliation: {
-            in_sync: Boolean(billingReconciliation?.reconciliation?.in_sync),
-            delta_cost: Number(
-              billingReconciliation?.reconciliation?.deltas?.cost_cny ||
-                billingReconciliation?.reconciliation?.deltas?.cost ||
-                0
-            ),
-          },
           related_surfaces:
             payload.related_surfaces && typeof payload.related_surfaces === 'object'
               ? payload.related_surfaces
@@ -424,7 +353,13 @@ function SiteDetailContent() {
   const tokenBudget = site.budget_state?.tokens || {};
   const costBudget = site.budget_state?.cost || {};
   const overBudget = [runBudget, tokenBudget, costBudget].some((item) => Boolean(item.over_limit));
-  const billingMismatch = Math.abs(Number(site.billing_reconciliation?.delta_cost || 0)) > 0;
+  const { billing } = site;
+  const billingNeedsReview = Boolean(site.subscription && billing.state !== 'matched');
+  const reconciliationLabel = billing.state === 'matched'
+    ? c('已存快照未报告差异', 'No difference reported in stored snapshot')
+    : billing.state === 'missing' ? c('当前账期快照缺失', 'Current-period snapshot missing')
+      : billing.state === 'mismatch' ? c('账单对账有差异', 'Billing reconciliation differs')
+        : c('账单对账证据不可用', 'Billing reconciliation evidence unavailable');
   const failedRuns = site.runtime_summary?.failed_runs || 0;
   const totalRuns = site.runtime_summary?.total_runs || 0;
   const hasRuntimeRisk = failedRuns > 0;
@@ -434,13 +369,13 @@ function SiteDetailContent() {
       !['active', 'trialing'].includes(site.subscription.status) ||
       overBudget ||
       graceActive ||
-      billingMismatch
+      billingNeedsReview
   );
   const commercialReasons = [
     !site.subscription ? t('admin.site_detail.subscription_missing_desc') : !['active', 'trialing'].includes(subscriptionStatus) ? `${c('订阅', 'Subscription')}: ${translateStatusLabel(subscriptionStatus, t)}` : '',
     overBudget ? c('预算超限', 'Budget exceeded') : '',
     graceActive ? c('处于宽限期', 'Grace period active') : '',
-    billingMismatch ? `${c('账单差额', 'Billing delta')}: ${formatAdminCurrency(Number(site.billing_reconciliation?.delta_cost || 0))}` : '',
+    billingNeedsReview ? reconciliationLabel : '',
   ].filter(Boolean).join(' · ');
   const isProvisioning = site.status === 'provisioning';
   const postureTone =
@@ -539,29 +474,23 @@ function SiteDetailContent() {
           : undefined,
     },
     {
-      label: t('common.cost'),
-      value: formatAdminCurrency(Number(costBudget.current_total || site.usage_summary?.cost_estimate || 0)),
-      detail: [
-        site.usage_summary?.cost_usd ? formatCurrency(site.usage_summary.cost_usd, 'USD') : '',
-        billingMismatch ? t('admin.site_detail.billing_delta_desc') : '',
-      ].filter(Boolean).join(' · '),
-      toneClassName: billingMismatch ? 'text-amber-700 dark:text-amber-300' : undefined,
+      label: t('admin.economics.recorded_cost'),
+      value: <AdminProviderCostCny cost={billing.cost} />,
+      detail: typeof costBudget.limit === 'number' && Number.isFinite(costBudget.limit) && costBudget.limit > 0
+        ? `${c('额度上限', 'Limit')}: ${formatCnyCost(costBudget.limit)}`
+        : typeof costBudget.limit === 'number' && Number.isFinite(costBudget.limit)
+          ? c('未配置费用额度', 'Cost limit not configured') : c('费用额度证据不可用', 'Cost limit evidence unavailable'),
     },
   ];
   const entitlementSummary = localizeAdminCommercialCopy(site.commercial_follow_up?.entitlement_summary, t);
   const budgetHeadroomSummary = localizeAdminCommercialCopy(site.commercial_follow_up?.budget_headroom_summary, t);
   const runtimeGatingSummary = localizeAdminCommercialCopy(site.commercial_follow_up?.runtime_gating_summary, t);
-  const formatUsageAgainstLimit = (
-    current: number,
-    limit: number,
-    formatter: (value: number) => string
-  ) => limit > 0
-    ? `${formatter(current)} / ${formatter(limit)}`
-    : t(
-        'admin.site_detail.usage_without_limit',
-        { used: formatter(current) },
-        `Used ${formatter(current)} · limit not configured`
-      );
+  const formatUsageAgainstLimit = (current: number | null, limit: number | undefined) => {
+    const used = current === null ? t('common.not_available', {}, 'N/A') : formatInteger(current);
+    return typeof limit === 'number' && Number.isFinite(limit) && limit > 0
+      ? `${used} / ${formatInteger(limit)}`
+      : t('admin.site_detail.usage_without_limit', { used }, `Used ${used} · limit not configured`);
+  };
 
   return (
     <BackofficePageStack>
@@ -876,43 +805,14 @@ function SiteDetailContent() {
                   },
                   {
                     label: t('admin.site_detail.coverage_reconciliation', undefined, 'Reconciliation'),
-                    value: site.billing_reconciliation?.in_sync
-                      ? translateStatusLabel('ok', t)
-                      : translateStatusLabel('warning', t),
-                    detail: site.billing_reconciliation?.delta_cost
-                      ? formatAdminCurrency(Math.abs(Number(site.billing_reconciliation.delta_cost || 0)))
-                      : undefined,
+                    value: reconciliationLabel,
+                    detail: billing.deltaCny === null ? undefined
+                      : `${c('已存人民币差额', 'Recorded CNY difference')}: ${formatCnyCost(billing.deltaCny)}`,
                   },
                 ]}
               />
               <BackofficeStackCard>
-                <div className="grid gap-3 md:grid-cols-3">
-                  <CoverageMetric
-                    label={t('billing.runs', {}, 'Runs')}
-                    value={formatUsageAgainstLimit(
-                      Number(runBudget.current_total || 0),
-                      Number(runBudget.limit || 0),
-                      formatInteger
-                    )}
-                  />
-                  <CoverageMetric
-                    label={t('common.tokens')}
-                    value={formatUsageAgainstLimit(
-                      Number(tokenBudget.current_total || 0),
-                      Number(tokenBudget.limit || 0),
-                      formatInteger
-                    )}
-                  />
-                  <CoverageMetric
-                    label={t('common.cost')}
-                    value={formatUsageAgainstLimit(
-                      Number(costBudget.current_total || 0),
-                      Number(costBudget.limit || 0),
-                      formatAdminCurrency
-                    )}
-                  />
-                </div>
-                <div className="mt-4 space-y-2 text-sm text-gray-600 dark:text-gray-300">
+                <div className="space-y-2 text-sm text-gray-600 dark:text-gray-300">
                   <p>
                     {graceActive
                       ? t('admin.site_detail.grace_active_desc', undefined, 'Grace is active for the current account subscription and should be treated as part of current site coverage.')
@@ -991,24 +891,14 @@ function SiteDetailContent() {
               {t('admin.site_detail.usage_window_title', undefined, 'Usage window')}
             </h2>
             <p className="mt-1 text-sm text-gray-600 dark:text-gray-400">
-              {t('admin.site_detail.usage_window_desc', undefined, 'Check current request volume and estimated cost before deciding whether a runtime issue is isolated or systemic.')
-              }
+              {site.subscription ? c('当前订阅账期内的运行次数和 Token 用量。', 'Runs and tokens in the current subscription period.') : c('无订阅：显示最近 30 天的用量。', 'No subscription: usage covers the last 30 days.')}
             </p>
           </div>
           <BackofficeMetricStrip
-            columnsClassName="md:grid-cols-3 xl:grid-cols-3"
+            columnsClassName="md:grid-cols-2"
             items={[
-              { label: t('common.requests'), value: formatInteger(site.usage_summary?.requests_total || 0) },
-              { label: t('common.tokens'), value: formatInteger(site.usage_summary?.tokens_total || 0) },
-              {
-                label: t('admin.est_cost'),
-                value: formatAdminCurrency(site.usage_summary?.cost_estimate || 0),
-                detail: site.usage_summary?.cost_usd
-                  ? `${formatCurrency(site.usage_summary.cost_usd, 'USD')} × ${
-                      site.usage_summary.accounting_fx?.usd_cny_rate || '—'
-                    } · ${site.usage_summary.accounting_fx?.rate_version || '—'}`
-                  : undefined,
-              },
+              { label: t('billing.runs'), value: formatUsageAgainstLimit(billing.runs, runBudget.limit) },
+              { label: t('common.tokens'), value: formatUsageAgainstLimit(billing.tokens, tokenBudget.limit) },
             ]}
           />
         </BackofficeSectionPanel>
@@ -1029,15 +919,12 @@ function SiteDetailContent() {
           <BackofficeMetricStrip
             columnsClassName="md:grid-cols-2 xl:grid-cols-2"
             items={[
-              { label: t('billing.total_snapshots'), value: formatInteger(site.billing_summary?.total_snapshots || 0) },
+              { label: t('billing.total_snapshots'), value: billing.snapshotCount === null ? t('common.unknown') : formatInteger(billing.snapshotCount) },
               {
                 label: t('billing.latest_snapshot'),
-                value: site.billing_summary?.latest_snapshot
-                  ? formatAdminCurrency(site.billing_summary.latest_snapshot.cost)
-                  : t('common.not_found'),
-                detail: site.billing_summary?.latest_snapshot
-                  ? translateStatusLabel(site.billing_summary.latest_snapshot.status, t)
-                  : undefined,
+                value: billing.latestSnapshotScope === 'current' ? c('当前订阅账期', 'Current subscription period')
+                  : billing.latestSnapshotScope === 'historical' ? c('其他订阅或账期', 'Another subscription or period')
+                    : billing.snapshotCount === 0 ? t('common.not_found') : t('common.unknown'),
               },
             ]}
           />
@@ -1126,17 +1013,6 @@ function SiteDetailContent() {
         </div>
       </Modal>
     </BackofficePageStack>
-  );
-}
-
-function CoverageMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-2xl border border-slate-200/80 px-4 py-3 dark:border-slate-800">
-      <p className="text-xs uppercase tracking-[0.18em] text-slate-500 dark:text-slate-400">
-        {label}
-      </p>
-      <p className="mt-2 text-sm font-semibold text-slate-950 dark:text-white">{value}</p>
-    </div>
   );
 }
 

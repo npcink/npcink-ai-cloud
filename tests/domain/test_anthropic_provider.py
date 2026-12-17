@@ -116,6 +116,27 @@ def test_anthropic_adapter_executes_messages_over_http() -> None:
     assert result.finish_reason == "end_turn"
 
 
+@pytest.mark.parametrize(("status", "error_type", "code", "retryable"), [
+    (408, "", "timeout", True),
+    (524, "", "timeout", True),
+    (529, "", "upstream_unavailable", True),
+    (503, "authentication_error", "auth_invalid", False),
+    (403, "overloaded_error", "upstream_unavailable", True),
+    (404, "", "endpoint_not_found", False),
+])
+def test_anthropic_type_precedes_http_status(
+    status: int, error_type: str, code: str, retryable: bool,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"type": error_type}, "message": "busy"})
+
+    adapter = AnthropicProviderAdapter(api_key="test", transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderExecutionError, match="busy") as exc:
+        adapter.execute(_build_request(model_id="claude", input_payload={"messages": []}))
+    assert (exc.value.error_code, exc.value.retryable) == (f"provider.{code}", retryable)
+    assert exc.value.usage_context is None
+
+
 def test_anthropic_adapter_maps_http_errors_to_runtime_taxonomy() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         del request

@@ -138,7 +138,12 @@ class AdminError(Exception):
 class Service:
     def __init__(self, *args): pass
     def list_connections(self):
-        return {"connections": [{"connection_id": "fixture", "provider_id": "fixture",
+        return {"connections": [{"connection_id": "old", "provider_id": "tavily",
+            "enabled": True, "configured": True, "capability_ids": ["obsolete"],
+            "kind": "web_search_provider", "runtime_selection_slot": ""},
+            {"connection_id": "fixture", "provider_id": "deepseek_search",
+            "kind": "web_search_provider", "runtime_selection_slot": "web_search_deepseek_search",
+            "runtime_effective_reason": "price_missing",
             "enabled": True, "configured": True, "capability_ids": ["text_generation"]}]}
     def test_connection(self, connection_id):
         assert connection_id == "fixture"
@@ -174,5 +179,6 @@ npcink_ai_cloud_compose() {
     assert payload["live_validation"] is True
     assert payload["provider_truth"] == "db_managed_provider_connections"
     assert payload["registered_provider_ids"] == ["fixture"]
+    assert "obsolete" not in payload["capability_matrix"]
     assert len(payload["connection_tests"]) == 1
     assert bool(payload["test_failures"]) is (exit_code != 0)

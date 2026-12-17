@@ -4,8 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any
 
-from app.domain.web_search.contracts import ALLOWED_WEB_SEARCH_INTENTS, WEB_SEARCH_CONTRACT
-from app.domain.web_search.service import WEB_SEARCH_PROVIDER_ORDER
+from app.domain.web_search.contracts import WEB_SEARCH_CONTRACT
 
 AUTO_SEARCH_TRIGGER_INTENTS = frozenset(
     {
@@ -18,32 +17,6 @@ AUTO_SEARCH_TRIGGER_INTENTS = frozenset(
     }
 )
 AUTO_SEARCH_MODES = frozenset({"off", "auto", "required", "dry_run"})
-AUTO_SEARCH_CHANNELS = frozenset(
-    {
-        "agent_gateway",
-        "agent_gateway_direct",
-        "openapi",
-        "openclaw",
-        "openclaw_adapter",
-    }
-)
-AUTO_SEARCH_HINT_TERMS = frozenset(
-    {
-        "breaking",
-        "citation",
-        "citations",
-        "competitor",
-        "current",
-        "fact check",
-        "fact-check",
-        "latest",
-        "news",
-        "recent",
-        "source",
-        "sources",
-        "verify",
-    }
-)
 MAX_AUTO_SEARCH_RESULTS = 5
 MAX_AUTO_SEARCH_RECENCY_DAYS = 30
 
@@ -59,7 +32,7 @@ class AutomaticWebSearchPlan:
     recency_days: int
     language: str
     region: str
-    enhance_with_reader: bool
+    source_fields: dict[str, Any]
     evidence_policy: dict[str, Any]
 
     @property
@@ -80,7 +53,7 @@ class AutomaticWebSearchPlan:
             "recency_days": self.recency_days,
             "language": self.language,
             "region": self.region,
-            "enhance_with_reader": self.enhance_with_reader,
+            **self.source_fields,
             "evidence_policy": self.evidence_policy,
             "write_posture": "suggestion_only",
         }
@@ -96,7 +69,6 @@ class AutomaticWebSearchPlan:
             "query_chars": len(self.query),
             "max_results": self.max_results,
             "recency_days": self.recency_days,
-            "enhance_with_reader": self.enhance_with_reader,
             "error_code": error_code,
             "message": message,
             "write_posture": "suggestion_only",
@@ -109,7 +81,6 @@ def build_automatic_web_search_plan(
     *,
     ability_name: str,
     workflow_id: str = "",
-    channel: str = "",
 ) -> AutomaticWebSearchPlan | None:
     if not isinstance(input_payload, dict):
         return None
@@ -123,23 +94,11 @@ def build_automatic_web_search_plan(
     )
     mode = _normalize_mode(policy.get("mode"))
     trigger = "search_policy"
-    channel = _normalize_channel(channel or input_payload.get("channel") or "")
-
     if not mode:
-        if requires_external_evidence:
-            mode = "auto"
-            trigger = "requires_external_evidence"
-        elif _has_channel_auto_search_hint(
-            input_payload,
-            ability_name=ability_name,
-            workflow_id=workflow_id,
-            channel=channel,
-        ):
-            mode = "auto"
-            requires_external_evidence = True
-            trigger = "channel_external_evidence_hint"
-        else:
+        if not requires_external_evidence:
             return None
+        mode = "auto"
+        trigger = "requires_external_evidence"
     if mode == "off":
         return None
 
@@ -191,7 +150,17 @@ def build_automatic_web_search_plan(
         ),
         language=_normalize_token(policy.get("language") or input_payload.get("language")),
         region=_normalize_token(policy.get("region") or input_payload.get("region")),
-        enhance_with_reader=_bool(policy.get("enhance_with_reader")),
+        source_fields={
+            name: policy.get(name, input_payload.get(name))
+            for name in (
+                "source_type",
+                "managed_source",
+                "source_url",
+                "allowed_domains",
+                "blocked_domains",
+            )
+            if name in policy or name in input_payload
+        },
         evidence_policy=_normalize_evidence_policy(policy.get("evidence_policy")),
     )
 
@@ -212,9 +181,6 @@ def build_automatic_web_search_success_report(
             "provider": str(result_json.get("provider") or plan.provider),
             "result_count": result_count,
             "evidence_gate": evidence_gate,
-            "reader_enhancement": result_json.get("reader_enhancement")
-            if isinstance(result_json.get("reader_enhancement"), dict)
-            else {},
             "usage_summary": _usage_summary(usage),
         }
     )
@@ -249,25 +215,19 @@ def _normalize_mode(value: Any) -> str:
 
 def _normalize_intent(value: Any) -> str:
     intent = str(value or "").strip().lower()
-    return intent if intent in ALLOWED_WEB_SEARCH_INTENTS else "general_research"
+    return intent or "general_research"
 
 
 def _normalize_provider(value: Any) -> str:
-    provider = str(value or "auto").strip().lower()
-    return provider if provider in {"auto", *WEB_SEARCH_PROVIDER_ORDER} else "auto"
-
-
-def _normalize_channel(value: Any) -> str:
-    return str(value or "").strip().lower().replace("-", "_")
+    return str(value or "auto").strip().lower()
 
 
 def _normalize_query(value: Any) -> str:
-    return " ".join(str(value or "").split())[:500].strip()
+    return value if isinstance(value, str) and value.strip() else ""
 
 
 def _fallback_query(*, ability_name: str, workflow_id: str) -> str:
-    query = " ".join(part for part in (workflow_id, ability_name) if part).strip()
-    return query[:500]
+    return " ".join(part for part in (workflow_id, ability_name) if part).strip()
 
 
 def _default_recency_days(intent: str) -> int:
@@ -276,49 +236,6 @@ def _default_recency_days(intent: str) -> int:
     if intent in {"competitor_research", "external_links", "fact_check", "source_discovery"}:
         return 30
     return 7
-
-
-def _has_channel_auto_search_hint(
-    input_payload: dict[str, Any],
-    *,
-    ability_name: str,
-    workflow_id: str,
-    channel: str,
-) -> bool:
-    detected_channel = channel
-    if detected_channel not in AUTO_SEARCH_CHANNELS:
-        caller = input_payload.get("caller")
-        caller = caller if isinstance(caller, dict) else {}
-        detected_channel = _normalize_channel(
-            caller.get("caller_type")
-            or caller.get("channel")
-            or input_payload.get("caller_type")
-            or input_payload.get("source_channel")
-        )
-    if detected_channel not in AUTO_SEARCH_CHANNELS:
-        return False
-
-    if str(ability_name or "").startswith("npcink-cloud/"):
-        return False
-
-    text = " ".join(
-        str(value or "")
-        for value in (
-            input_payload.get("search_intent"),
-            input_payload.get("intent"),
-            input_payload.get("topic"),
-            input_payload.get("title"),
-            input_payload.get("headline"),
-            input_payload.get("user_intent"),
-            input_payload.get("user_request"),
-            input_payload.get("request"),
-            workflow_id,
-            ability_name,
-        )
-    ).lower()
-    if not text.strip():
-        return False
-    return any(term in text for term in AUTO_SEARCH_HINT_TERMS)
 
 
 def _normalize_token(value: Any) -> str:
@@ -373,6 +290,5 @@ def _usage_summary(usage: Any) -> dict[str, Any]:
         "instance_id": str(getattr(usage, "instance_id", "") or ""),
         "region": str(getattr(usage, "region", "") or ""),
         "latency_ms": max(0, int(getattr(usage, "latency_ms", 0) or 0)),
-        "cost": max(0.0, float(getattr(usage, "cost", 0.0) or 0.0)),
         "error_code": str(getattr(usage, "error_code", "") or ""),
     }

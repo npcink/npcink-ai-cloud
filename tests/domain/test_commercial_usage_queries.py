@@ -262,7 +262,9 @@ def test_usage_queries_preserve_filters_order_limits_joins_and_summaries(
             run_ids=["run-usage-b"],
             limit=1,
         )
-        assert [row.provider_id for row in provider_rows] == ["provider-b"]
+        assert [(row.provider_id, ticks, family) for row, ticks, family in provider_rows] == [
+            ("provider-b", None, "knowledge"),
+        ]
 
         assert repository.summarize_usage_meter_by_site(site_ids=[]) == {}
         assert repository.summarize_usage_meter_by_site(
@@ -311,7 +313,7 @@ def test_usage_repository_preserves_record_dedupe_and_flush_semantics(
         session.flush()
         repository = repository_type(session)
 
-        event = repository.record_usage_meter_event(
+        event, inserted = repository.record_usage_meter_event(
             account_id="account-usage-record",
             site_id="site-usage-record",
             subscription_id="subscription-usage-record",
@@ -330,7 +332,7 @@ def test_usage_repository_preserves_record_dedupe_and_flush_semantics(
             dedupe_key="usage-record-dedupe",
             payload_json={"source": "first"},
         )
-        duplicate = repository.record_usage_meter_event(
+        duplicate, inserted_duplicate = repository.record_usage_meter_event(
             account_id="different-account",
             site_id="site-usage-record",
             subscription_id=None,
@@ -351,6 +353,7 @@ def test_usage_repository_preserves_record_dedupe_and_flush_semantics(
         )
 
         assert event.id is not None
+        assert inserted and not inserted_duplicate
         assert duplicate is event
         assert event.account_id == "account-usage-record"
         assert event.quantity == 2.5

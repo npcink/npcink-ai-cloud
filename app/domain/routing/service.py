@@ -1,33 +1,101 @@
 from __future__ import annotations
 
-import math
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 
-from app.adapters.repositories.catalog_repository import CatalogRepository
-from app.core.config import Settings
+from app.adapters.providers.base import ProviderAdapter
+from app.adapters.providers.registry import (
+    connection_can_supply_credential,
+    execution_connections_by_provider,
+)
+from app.adapters.providers.route_identity import ProviderRoute
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.core.db import get_session
+from app.domain.catalog.pricing import (
+    catalog_cache_price,
+    read_image_price_cny,
+    read_text_price_cny,
+)
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
-from app.domain.model_capabilities.evidence import capability_evidence_is_current
-from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
-    image_generation_probe_fingerprint,
-    text_model_probe_fingerprint,
-    vision_probe_fingerprint,
+from app.domain.model_capabilities.evidence import (
+    text_dispatch_fingerprint,
+    verified_route_instance_ids,
 )
 from app.domain.provider_connections.model_allowlist import (
     ProviderModelAllowlist,
-    build_provider_model_allowlist,
+    hosted_candidate_catalog_block,
+    provider_model_allowlist_from_connections,
 )
 from app.domain.routing.errors import (
     RoutingExecutionKindMismatchError,
     RoutingNoCandidatesError,
     RoutingProfileNotFoundError,
 )
-from app.domain.routing.models import RoutingCandidate, RoutingResolution
-from app.domain.wordpress_ai_connector.routing_profiles import TEXT_MODEL_PROFILE_IDS
+from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_PROFILE_IDS,
+    profile_uses_text_pricing,
+)
 
-ROUTER_VERSION = "hosted_router.v1"
+
+def text_adapter_matches(
+    candidate: RoutingCandidate, adapter: ProviderAdapter | None, expected: object,
+) -> bool:
+    route = getattr(adapter, "connection_route", None)
+    if expected is None:
+        return route is None  # Neither side may silently lose a configured binding.
+    return (
+        isinstance(route, ProviderRoute) and expected == text_dispatch_fingerprint(candidate, route)
+    )
+
+
+def frozen_text_routes_match(
+    repository: CatalogRepository,
+    *, policy: dict[str, object], candidates: Sequence[RoutingCandidate],
+    adapters: Mapping[str, ProviderAdapter],
+) -> bool:
+    if FROZEN_TEXT_ROUTES not in policy:
+        return True  # legacy queue snapshot
+    frozen = policy[FROZEN_TEXT_ROUTES]
+    serialized = policy.get("routing_candidates")
+    candidate_order = [candidate.instance_id for candidate in candidates]
+    evidence = policy.get("routing_explainability")
+    if (
+        not isinstance(frozen, dict) or not isinstance(serialized, list) or not candidates
+        or len(serialized) != len(candidates) or len(frozen) != len(candidates)
+        or frozen.keys() != set(candidate_order)
+        or not isinstance(evidence, dict) or evidence.get("candidate_order") != candidate_order
+    ):
+        return False
+
+    rows = repository.list_enabled_provider_connections()
+    by_provider = execution_connections_by_provider(rows)
+    unique = [sources[0] for sources in by_provider.values() if len(sources) == 1]
+    routes = provider_route_identities(unique)
+    allowlist = provider_model_allowlist_from_connections(unique)
+    for candidate in candidates:
+        provider_id = candidate.provider_id
+        expected = frozen[candidate.instance_id]
+        adapter = adapters.get(provider_id)
+        if not text_adapter_matches(candidate, adapter, expected):
+            return False
+        sources = by_provider.get(provider_id, [])
+        if expected is None and not sources:
+            continue  # deliberately unbound (environment adapter or injection with no saved source)
+        route = routes.get(provider_id)
+        base_url = sources[0].base_url.strip().rstrip("/") if route is not None else ""
+        if (
+            not isinstance(expected, str) or not expected or route is None
+            or not connection_can_supply_credential(sources[0])
+            or not base_url or str(getattr(adapter, "base_url", "")).rstrip("/") != base_url
+            or not allowlist.allows(provider_id=provider_id, model_id=candidate.model_id)
+            or expected != text_dispatch_fingerprint(candidate, route)
+        ):
+            return False
+    return True
 
 
 class RoutingService:
@@ -35,11 +103,9 @@ class RoutingService:
         self,
         database_url: str,
         *,
-        settings: Settings | None = None,
         execution_provider_ids: set[str] | None = None,
     ) -> None:
         self.database_url = database_url
-        self.settings = settings
         self.execution_provider_ids = execution_provider_ids or set()
 
     def resolve(
@@ -49,11 +115,6 @@ class RoutingService:
         execution_kind: str,
         proposed_allowlist: ProviderModelAllowlist | None = None,
     ) -> RoutingResolution:
-        provider_model_allowlist = proposed_allowlist or build_provider_model_allowlist(
-            self.database_url,
-            settings=self.settings,
-            execution_provider_ids=self.execution_provider_ids,
-        )
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
             profile = repository.get_routing_profile(profile_id)
@@ -72,57 +133,82 @@ class RoutingService:
                 raise RoutingNoCandidatesError(profile_id)
 
             instances = repository.list_instances_by_ids(binding.candidate_instance_ids)
-            models = repository.list_models_by_ids([instance.model_id for instance in instances])
-            models_by_id = {model.model_id: model for model in models}
+            models_by_id = repository.models_by_id({row.model_id for row in instances})
             # The full text qualification includes the same vision request path.
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
+            uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
             needs_evidence = uses_text_model or execution_kind in {
                 "vision", "image_generation", "audio_generation",
             }
-            evidence_by_instance = self._current_capability_evidence(
-                repository,
-                instances=instances,
+            connections = repository.list_enabled_provider_connections()
+            allowlist = proposed_allowlist or provider_model_allowlist_from_connections(
+                connections, execution_provider_ids=self.execution_provider_ids,
+            )
+            text_connections = (
+                execution_connections_by_provider(connections) if uses_text_pricing else {}
+            )
+            text_routes = provider_route_identities([
+                sources[0] for sources in text_connections.values() if len(sources) == 1
+            ])
+            verified = verified_route_instance_ids(
+                repository, instances=instances,
                 capability="text" if uses_text_model else execution_kind,
-            ) if needs_evidence else {}
+                route_identities=(
+                    text_routes if uses_text_model else provider_route_identities(connections)
+                ),
+                now=datetime.now(UTC),
+            ) if needs_evidence else set()
 
-        candidates = [
-            RoutingCandidate(
-                provider_id=instance.provider_id,
-                model_id=instance.model_id,
-                instance_id=instance.instance_id,
-                endpoint_variant=instance.endpoint_variant,
-                region=instance.region,
-                weight=instance.weight,
-                health_status=instance.health_status,
-                context_window=models_by_id[instance.model_id].context_window,
-                price_input=models_by_id[instance.model_id].price_input,
-                price_output=models_by_id[instance.model_id].price_output,
-                price_cache_read=self._runtime_cache_price(
-                    models_by_id[instance.model_id].raw_json,
-                    "cache_read",
-                ),
-                price_cache_write=self._runtime_cache_price(
-                    models_by_id[instance.model_id].raw_json,
-                    "cache_write",
-                ),
-                capability_tags=instance.capability_tags,
+        candidates = []
+        for instance in instances:
+            model = models_by_id.get(instance.model_id)
+            if model is None or hosted_candidate_catalog_block(instance, model, allowlist):
+                continue
+            if (
+                self.execution_provider_ids
+                and instance.provider_id not in self.execution_provider_ids
+            ):
+                continue
+            if len(text_connections.get(instance.provider_id, ())) > 1:
+                raise RoutingNoCandidatesError(profile_id)
+            text_route = text_routes.get(instance.provider_id)
+            fingerprint = text_dispatch_fingerprint(instance, text_route) if text_route else None
+            if text_route is not None and fingerprint is None:
+                continue
+            if needs_evidence and instance.instance_id not in verified:
+                continue
+            supports_text = model_supports_execution_kind(model.feature, "text")
+            if uses_text_model and not supports_text:
+                continue
+            text_price_cny = (
+                read_text_price_cny(model.raw_json)
+                if uses_text_pricing and supports_text else None
             )
-            for instance in instances
-            if instance.health_status != "unhealthy"
-            and instance.model_id in models_by_id
-            and models_by_id[instance.model_id].status == "available"
-            and not models_by_id[instance.model_id].is_deprecated
-            and provider_model_allowlist.allows(
-                provider_id=instance.provider_id,
-                model_id=instance.model_id,
+            candidates.append(
+                RoutingCandidate(
+                    provider_id=instance.provider_id,
+                    model_id=instance.model_id,
+                    instance_id=instance.instance_id,
+                    endpoint_variant=instance.endpoint_variant,
+                    region=instance.region,
+                    weight=instance.weight,
+                    health_status=instance.health_status,
+                    context_window=model.context_window,
+                    price_input=model.price_input,
+                    price_output=model.price_output,
+                    price_cache_read=catalog_cache_price(model, "cache_read"),
+                    price_cache_write=catalog_cache_price(model, "cache_write"),
+                    capability_tags=instance.capability_tags,
+                    text_dispatch_fingerprint=fingerprint,
+                    text_price_cny=text_price_cny,
+                    image_price_cny=(
+                        read_image_price_cny(model.raw_json)
+                        if execution_kind == "image_generation"
+                        and instance.endpoint_variant == "image_generations"
+                        else None
+                    ),
+                )
             )
-            and self._provider_is_executable(instance.provider_id)
-            and (not needs_evidence or evidence_by_instance.get(instance.instance_id, False))
-            and (
-                not uses_text_model
-                or model_supports_execution_kind(models_by_id[instance.model_id].feature, "text")
-            )
-        ]
 
         if not candidates:
             raise RoutingNoCandidatesError(profile_id)
@@ -134,72 +220,5 @@ class RoutingService:
             default_policy=profile.default_policy_json or {},
             selection_policy=binding.selection_policy_json or {},
             candidates=candidates,
-            router_version=ROUTER_VERSION,
             configured_candidate_ids=tuple(binding.candidate_instance_ids),
         )
-
-    @staticmethod
-    def _current_capability_evidence(
-        repository: CatalogRepository,
-        *,
-        instances: Sequence[object],
-        capability: str,
-    ) -> dict[str, bool]:
-        fingerprint_builder = {
-            "text": text_model_probe_fingerprint,
-            "vision": vision_probe_fingerprint,
-            "image_generation": image_generation_probe_fingerprint,
-            "audio_generation": audio_generation_probe_fingerprint,
-        }.get(capability)
-        if fingerprint_builder is None:
-            return {}
-        current: dict[str, bool] = {}
-        now = datetime.now(UTC)
-        connection_ids_by_provider = repository.provider_route_identities(
-            include_connection_config=capability == "text"
-        )
-        for raw_instance in instances:
-            instance = raw_instance
-            instance_id = str(getattr(instance, "instance_id", "") or "")
-            provider_id = str(getattr(instance, "provider_id", "") or "")
-            if capability == "text" and provider_id not in connection_ids_by_provider:
-                continue
-            fingerprint = fingerprint_builder(
-                provider_connection_id=connection_ids_by_provider.get(provider_id, provider_id),
-                model_id=str(getattr(instance, "model_id", "") or ""),
-                endpoint_variant=str(getattr(instance, "endpoint_variant", "") or ""),
-            )
-            evidence = repository.get_capability_evidence(
-                instance_id=instance_id,
-                capability=capability,
-                route_fingerprint=fingerprint,
-            )
-            current[instance_id] = capability_evidence_is_current(
-                evidence,
-                route_fingerprint=fingerprint,
-                now=now,
-            )
-        return current
-
-    def _provider_is_executable(self, provider_id: str) -> bool:
-        if not self.execution_provider_ids:
-            return True
-        return provider_id in self.execution_provider_ids
-
-    @staticmethod
-    def _runtime_cache_price(
-        raw_json: object,
-        price_key: str,
-    ) -> float | None:
-        if not isinstance(raw_json, dict):
-            return None
-        runtime_pricing = raw_json.get("runtime_pricing")
-        if not isinstance(runtime_pricing, dict):
-            return None
-        value = runtime_pricing.get(price_key)
-        if isinstance(value, bool) or not isinstance(value, int | float):
-            return None
-        normalized = float(value)
-        if not math.isfinite(normalized) or normalized < 0:
-            return None
-        return normalized

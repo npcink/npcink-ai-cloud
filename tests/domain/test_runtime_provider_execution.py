@@ -21,6 +21,7 @@ from app.adapters.providers.base import (
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import ProviderCallRecord, RunRecord, Site
+from app.domain.runtime.provider_budget import NativeTextBudgetSettlement
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     ProviderOutputDecision,
@@ -40,6 +41,7 @@ class RecordingUsageRecorder:
         run: RunRecord,
         provider_call: ProviderCallRecord,
         usage_context: dict[str, object] | None = None,
+        native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> None:
         self.calls.append(
             {
@@ -684,7 +686,9 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
                 error_message="empty output",
                 usage_context={"output_quality_reason": "test_rejected_shape"},
             )
-        return ProviderOutputDecision(accepted=True, output=output)
+        return ProviderOutputDecision(
+            accepted=True, output=output, usage_context={"not_a_rejection": True},
+        )
 
     service = execution_service(
         providers={"primary": primary, "fallback": fallback},
@@ -716,6 +720,11 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
             None,
         ]
         assert calls[1].fallback_used is True
+        assert [(call.tokens_in, call.tokens_out, call.cost) for call in calls] == [
+            (4, 3, 0.2), (4, 3, 0.2),
+        ]
+        assert len(usage_recorder.calls) == 2
+        assert usage_recorder.calls[1]["usage_context"] == {}
         assert usage_recorder.calls[0]["usage_context"] == {
             "output_quality_reason": "test_rejected_shape",
         }
@@ -893,11 +902,9 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
     direct_repository_calls = 0
     direct_commercial_calls = 0
     extracted_calls = 0
-    service_function_names: set[str] = set()
+    delegates_candidates = False
     service_provider_execute_calls = 0
     for node in ast.walk(service_tree):
-        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            service_function_names.add(node.name)
         if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
             continue
         if (
@@ -919,9 +926,11 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
             and isinstance(node.func.value.value, ast.Name)
             and node.func.value.value.id == "self"
             and node.func.value.attr == "provider_execution_service"
-            and node.func.attr == "record_provider_call"
         ):
-            extracted_calls += 1
+            if node.func.attr == "record_provider_call":
+                extracted_calls += 1
+            if node.func.attr == "execute_candidate_chain":
+                delegates_candidates = True
         if (
             isinstance(node.func.value, ast.Name)
             and node.func.value.id == "provider"
@@ -931,8 +940,31 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
 
     assert direct_repository_calls == 0
     assert direct_commercial_calls == 0
-    assert extracted_calls == 14
-    assert {"_execute_existing_run", "_execute_candidate_chain"} <= service_function_names
+    assert extracted_calls == 6
+    # Translation and keyword planning delegate both outcome branches to one metered call.
+    assert sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr == "execute_image_prompt" for n in ast.walk(service_tree)) == 2
+    search = next(node for node in ast.walk(service_tree) if isinstance(node, ast.FunctionDef)
+                  and node.name == "_execute_managed_web_search")
+    (search_call,) = [
+        node
+        for node in ast.walk(search)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "record_provider_call"
+    ]
+    assert any(arg.arg == "native_settlement" for arg in search_call.keywords)
+    # Source success and failure now share one metering call inside the live CNY settlement.
+    source_tree = ast.parse((repository_root / "app/domain/image_sources/service.py").read_text())
+    source_calls = [
+        node for node in ast.walk(source_tree) if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in {"record_provider_call", "record_provider_call_usage"}
+    ]
+    source_call, = source_calls
+    assert ast.unparse(source_call.func) == "execution.record_provider_call"
+    assert any(arg.arg == "native_settlement" for arg in source_call.keywords)
+    assert delegates_candidates
     assert service_provider_execute_calls == 0
     assert any(
         isinstance(node, ast.Call)
@@ -941,20 +973,6 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
         and node.func.value.id == "provider"
         and node.func.attr == "execute"
         for node in ast.walk(module_tree)
-    )
-    runtime_service = next(
-        node
-        for node in service_tree.body
-        if isinstance(node, ast.ClassDef) and node.name == "RuntimeService"
-    )
-    candidate_method = next(
-        node
-        for node in runtime_service.body
-        if isinstance(node, ast.FunctionDef) and node.name == "_execute_candidate_chain"
-    )
-    assert len(candidate_method.body) == 1
-    assert "provider_execution_service.execute_candidate_chain" in ast.unparse(
-        candidate_method.body[0]
     )
 
 
@@ -972,10 +990,9 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
     primary = SequenceProvider("primary", [outcome])
     fallback = SequenceProvider("fallback", [provider_success("must not run")])
     recorder = RecordingUsageRecorder()
-    from app.core.config import Settings
     from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
-    runtime = WordPressOperationRuntime(settings=Settings(environment="test"), providers={})
+    runtime = WordPressOperationRuntime()
     service = execution_service(
         providers={"primary": primary, "fallback": fallback},
         controller=RecordingRunController(),
@@ -1005,3 +1022,35 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
         calls = repository.list_provider_calls(run.run_id)
         assert len(calls) == 1
         assert calls[0].tokens_out == 50 and calls[0].cost == 0.25
+
+
+@pytest.mark.parametrize("terminal", ["provider.output_incomplete", "provider.output_too_large"])
+def test_terminal_output_rejection_keeps_the_actual_slot_without_resending(
+    database_url: str, terminal: str,
+) -> None:
+    backup = SequenceProvider("backup", [provider_success("rejected")])
+    service = execution_service(
+        providers={"backup": backup}, controller=RecordingRunController(),
+        output_preparer=lambda run, **kw: ProviderOutputDecision(
+            accepted=False, output={}, error_code=terminal, error_message="rejected",
+        ),
+    )
+    with get_session(database_url) as session:
+        repository = RuntimeRepository(session)
+        run = create_run(
+            repository, run_id="run_rejected_backup",
+            policy={"allow_fallback": True, "max_retries": 1},
+        )
+        service.execute_candidate_chain(
+            repository=repository, run=run, input_payload={},
+            candidates=[
+                Candidate("missing", "m1", "i1"), Candidate("backup", "m2", "i2"),
+                Candidate("unused", "m3", "i3"),
+            ],
+        )
+        assert run.status == "failed" and run.error_code == terminal
+        assert (run.selected_provider_id, run.selected_model_id, run.selected_instance_id) == (
+            "backup", "m2", "i2",
+        )
+        assert run.fallback_used is True and backup.attempts == [0]
+        assert [c.error_code for c in repository.list_provider_calls(run.run_id)] == [terminal]

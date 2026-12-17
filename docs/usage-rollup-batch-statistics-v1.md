@@ -200,3 +200,9 @@ clean-master promotion remain separate gates; production is not authorized.
 The batch-statistics source change can be reverted without data, secret, or
 scheduler changes. The latest-health index has its own migration downgrade
 described above; application correctness does not depend on removing it.
+
+## Interactive catalog readers (2026-12-15, simplification 06)
+
+`UsageService._hosted_catalog` now builds both discovery and recommendation profile rows. Previously two loops looked up each profile's binding and separately mapped instances to providers. Read `StatsRepository.list_routing_bindings()` once per request, resolve each consumer via `runtime_candidate_source_profile_id`, and never fall back to a historical consumer row for an absent/empty owner. Deduplicate only the instance query: retain order, duplicates and missing IDs in the profile, count only present instances, and sort distinct nonblank providers. Discovery also returns unbound instances; recommendation does not need those rows. No cross-request cache, billing change or new isolation guarantee.
+
+Local SQLite, 17 profiles, fixed clock: discovery SELECTs 18 → 3 and recommendation 20 → 8; missing canonical binding 19 → 3 and 24 → 8. Both complete responses matched the old implementation for default, repeated/missing slots, empty and missing owner. The regression test failed only its binding-read budget before the change (29 or 34 total → 2 across both calls); 66 usage, rollup, statistics API and contract tests plus Ruff/mypy passed, one Starlette deprecation warning. Revert this batch for rollback. Split projections only if ownership or visibility diverges, not to reintroduce per-profile SQL.

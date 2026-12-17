@@ -54,7 +54,7 @@ class AgentFeedbackService:
 
         with get_session(self.database_url) as session:
             repository = CommercialUsageRepository(session)
-            event = repository.record_usage_meter_event(
+            event, _ = repository.record_usage_meter_event(
                 account_id=None,
                 site_id=site_id,
                 subscription_id=None,

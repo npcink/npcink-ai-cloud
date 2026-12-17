@@ -5,14 +5,23 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.anthropic import AnthropicProviderAdapter
+from app.adapters.providers.base import (
+    ProviderCatalogRefreshError,
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+)
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
-from app.adapters.providers.openrouter import OpenRouterProviderAdapter
-from app.adapters.providers.registry import build_provider_adapters
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.registry import (
+    build_provider_adapter_from_connection,
+    build_provider_adapters,
+)
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.providers.tei import TEIProviderAdapter
-from app.adapters.providers.vllm import VLLMProviderAdapter
 from app.core.config import Settings
+from app.core.models import ProviderConnection
+from app.core.secrets import encrypt_provider_connection_secret
 
 
 def _build_request(
@@ -38,6 +47,42 @@ def _build_request(
         price_input=0.4,
         price_output=1.6,
     )
+
+
+@pytest.mark.parametrize(("adapter_type", "path"), [
+    (OpenAIProviderAdapter, "/models"),
+    (AnthropicProviderAdapter, "/v1/models"),
+    (LiteLLMGatewayProviderAdapter, "/model/info"),
+])
+@pytest.mark.parametrize(("status", "body", "failure", "detail"), [
+    (0, "", "timeout", "timed out"),
+    (-1, "", "network_error", "offline"),
+    (503, '{"error":{"message":"busy"}}', "http_503", "503: busy"),
+    (200, "not-json", "invalid_response", "not valid JSON"),
+    (200, "[]", "invalid_response", "missing data list"),
+    (200, '{"data":[null,{}]}', "invalid_response", "no usable models"),
+])
+def test_catalog_failure_is_not_a_sample_or_execution_retry(
+    adapter_type: type[OpenAIProviderAdapter], path: str, status: int, body: str,
+    failure: str, detail: str,
+) -> None:
+    calls = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, request.url.path))
+        if status == 0:
+            raise httpx.ReadTimeout("late")
+        if status < 0:
+            raise httpx.ConnectError("offline")
+        return httpx.Response(status, text=body)
+
+    adapter = adapter_type(
+        base_url="https://mock.invalid", api_key="test", transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(ProviderCatalogRefreshError, match=detail) as exc:
+        adapter.fetch_catalog()
+    assert (exc.value.provider_id, exc.value.failure_type) == (adapter.provider_id, failure)
+    assert calls == [("GET", path)]
 
 
 def test_litellm_provider_fetches_model_info_and_executes_with_raw_model_id() -> None:
@@ -126,12 +171,20 @@ def test_vllm_provider_works_without_api_key_and_namespaces_model_ids() -> None:
             },
         )
 
-    adapter = VLLMProviderAdapter(
-        base_url="http://vllm.local/v1",
-        transport=httpx.MockTransport(handler),
+    adapter = build_provider_adapter_from_connection(
+        Settings(_env_file=None, environment="test"),
+        ProviderConnection(
+            connection_id="local-qwen", provider_type="vllm", base_url="http://vllm.local/v1",
+            config_json={"secretless": True},
+        ),
     )
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert not adapter.prompt_cache_affinity_enabled
+    adapter.transport = httpx.MockTransport(handler)
 
     snapshot = adapter.fetch_catalog()
+    assert snapshot.provider_id == "local-qwen"
+    assert snapshot.adapter_type == "vllm"
     assert [model.model_id for model in snapshot.models] == ["vllm/Qwen/Qwen2.5-7B-Instruct"]
 
     result = adapter.execute(
@@ -308,35 +361,46 @@ def test_openrouter_provider_sets_router_headers_and_namespaces_model_ids() -> N
             json={"data": [{"id": "openai/gpt-4.1-mini"}]},
         )
 
-    adapter = OpenRouterProviderAdapter(
-        api_key="or-key",
-        site_url="https://magick.example.com",
-        transport=httpx.MockTransport(handler),
+    settings = Settings(_env_file=None, environment="test")
+    adapter = build_provider_adapter_from_connection(
+        settings,
+        ProviderConnection(
+            connection_id="router", provider_type="openrouter",
+            config_json={"site_url": "https://magick.example.com"},
+            secret_ciphertext=encrypt_provider_connection_secret("or-key", settings=settings),
+        ),
     )
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert not adapter.prompt_cache_affinity_enabled
+    adapter.transport = httpx.MockTransport(handler)
 
     snapshot = adapter.fetch_catalog()
+    assert snapshot.provider_id == "router"
+    assert snapshot.adapter_type == "openrouter"
     assert [model.model_id for model in snapshot.models] == ["openrouter/openai/gpt-4.1-mini"]
 
 
-def test_provider_registry_does_not_register_optional_upstreams_from_env_flags() -> None:
+def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Old deployments may still export these without an endpoint or a key.
+    for name in ("LITELLM", "VLLM", "OPENROUTER"):
+        monkeypatch.setenv(f"NPCINK_CLOUD_{name}_PROVIDER_ENABLED", "true")
     settings = Settings(
         _env_file=None,
         environment="development",
-        litellm_provider_enabled=True,
-        litellm_base_url="http://litellm.local",
-        vllm_provider_enabled=True,
-        vllm_base_url="http://vllm.local/v1",
+        openai_sample_catalog_profile="free-gpt55",
         tei_provider_enabled=True,
         tei_base_url="http://tei.local",
         tei_model_ids="BAAI/bge-m3, jinaai/jina-embeddings-v3",
-        openrouter_provider_enabled=True,
-        openrouter_api_key="or-key",
         siliconflow_provider_enabled=True,
         siliconflow_api_key="sf-key",
     )
 
     providers = build_provider_adapters(settings)
 
+    assert isinstance(providers["openai"], OpenAIProviderAdapter)
+    assert providers["openai"].sample_catalog_profile == "free-gpt55"
     assert "litellm" not in providers
     assert "vllm" not in providers
     assert "tei" not in providers

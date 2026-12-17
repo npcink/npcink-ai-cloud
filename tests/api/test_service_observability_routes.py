@@ -717,7 +717,12 @@ def test_admin_ai_resources_exposes_recent_runtime_evidence_without_content(
     usage = {item["feature_id"]: item for item in data["feature_model_usage"]}
     assert usage["content_support"]["last_run"]["run_id"] == "run_ai_resources_text_recent"
     assert usage["content_support"]["last_provider_call"]["latency_ms"] == 1234
-    assert usage["content_support"]["last_provider_call"]["cost"] == 0.0042
+    assert (
+        usage["content_support"]["last_provider_call"]["provider_cost_cny"][
+            "legacy_missing_snapshot_count"
+        ]
+        == 1
+    )
     assert usage["content_support"]["evidence"]["content_exposed"] is False
     assert usage["content_support"]["boundary"]["direct_wordpress_write"] is False
     health_rows = {
@@ -734,7 +739,10 @@ def test_admin_ai_resources_exposes_recent_runtime_evidence_without_content(
     assert health["p95_latency_ms"] == 1234
     assert health["tokens_in"] == 12
     assert health["tokens_out"] == 34
-    assert health["cost"] == 0.0042
+    assert health["provider_cost_cny"] == {
+        "amount": None, "status": "unknown", "known_count": 0, "unknown_count": 1,
+        "legacy_missing_snapshot_count": 1,
+    }
     assert health["evidence"]["content_exposed"] is False
     assert health["boundary"]["direct_wordpress_write"] is False
     windows = {item["window_id"]: item for item in data["provider_model_health"]["windows"]}

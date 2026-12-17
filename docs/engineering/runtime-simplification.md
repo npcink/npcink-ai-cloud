@@ -1,0 +1,284 @@
+# Runtime 简化决策与维护入口
+
+状态：开发维护记录。起点 `8f49b4b8`，2026-12-15。先查本页再补分支或恢复旧入口。
+每次改变规则归属时，在同一提交记录原因、替代入口、不可合并的差异与验证方法。
+需要撤销时按提交反向回退并重跑对应测试；本页不代表部署、生产或人工验收。
+
+## 后续 AI 先查这里
+
+WordPress 签名托管文本计价从 `provider_execution.requires_native_text_pricing` 查起：同一受控执行类型和候选绑定归属决定接纳、worker 和派发，缺价不改走 USD。按 `run_id` 找冻结候选、日月预占及 `cost_cny`；查看[供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)的 P2g–h 与未切换范围。
+
+本轮[集成收尾](system-simplification.md#集成收尾2026-12-15)只调整 Python 换行，不改变运行规则；切换和回退不要只看代码版本。
+
+- 跨仓请求顺序查[请求链路地图](../wordpress-ai-request-path-map-v1.md)，供应商、价格、型号身份与旧档位查[供应商简化决策](provider-simplification.md)。历史步骤是决策依据，不代表生产状态。
+- 改 HTTP 输入看 [RuntimePayload 与 _build_runtime_request](../../app/api/routes/runtime.py)，改公开控制字段看 [RuntimeRequest](../../app/domain/runtime/models.py)（第 2、3、10 节）。改执行上下文回显只看 [RuntimeRunProjector](../../app/domain/runtime/run_projection.py)。
+- [RuntimeService](../../app/domain/runtime/service.py) 中，策略覆盖看 `_apply_commercial_policy_overrides`（第 11 节）；入口与模型校验看 `_validate_runtime_ingress`、`_prepare_model_request`（第 12 节）；队列分派看 `_execute_existing_run`，制品处理看 [artifact_coordination.py](../../app/domain/runtime/artifact_coordination.py)（第 13 节）。
+- 改候选顺序、托管主备、超时与重试看第 14–15 节（第 8–9 节为原决策）；实际发请求查 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。不要把路由、幂等、商业授权和队列恢复合成一个入口。
+- 失败归属看 `execute_candidate_chain` 的 `fail_candidate`（第 16 节）；查重复执行看 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的指纹与重放（第 17 节）。
+- 托管画像来源、超时与重试的缺省值看第 18–19 节；不要把模型执行预算当作连接或健康检查超时。
+- 查询多或主备资格异常看第 20 节；同一尝试的费用/失败证据看第 21 节；后台换模型后旧任务为何仍用原模型看第 22 节。
+- 改 SiteKnowledge 的运行预算或 embedding 用量接线，只改 `RuntimeService._site_knowledge_for_run`（[CNY-06b4](provider-simplification.md#cny-06b4siteknowledge-运行接线只改一处2026-12-16仅本机)）。进度与账户额度仍由实际入口决定；WordPress 仅在事实取证时构造服务，不接管运行事务。
+- 查适配器 HTTP 单发、同实例重试和换槽差异看第 23 节。专项能力名校验看第 24 节；入队、领取、终态看第 25 节。API 装配、首次和重试响应看第 26 节。诊断汇总和精确运行看第 27 节。
+
+## 1. 执行契约的六个公共字段
+
+普通模型和八个专项路径各自拼装相同的能力名、契约版本、存储模式、超时、重试、保留时间，
+容易只改到一条路径。现在只改 [build_base_execution_contract](../../app/domain/runtime/contract_validation.py)，
+每次产生独立字典，后三项仍以零为下限。不要把它做成新的校验器或能力注册表。
+
+[专项策略](../../app/domain/runtime/service.py)仍负责各自的 profile 回退、执行模式、数据分类、
+队列和写入边界；普通模型保留回调校验、来源证据和单次调用约束。暂停入口仍暂停。
+本地对照：八条专项路径 768 组策略快照与改前相同（按 JSON 字段值比较）；
+`tests/domain/test_runtime_contract_validation.py` 及八个对应 `tests/api/test_*_runtime.py`
+文件合计 181 项通过。快照用于本次对照，不把整份输出固化成新契约。
+
+## 2. 请求归类只走一条分支
+
+以前四个解析器分别遍历相同的能力判断，改一种能力很容易漏掉另一列。现在 `resolve` 和
+`execute` 都经 [runtime.py 的 _resolve_runtime_fields](../../app/api/routes/runtime.py)，
+按能力一次给出 family、kind、profile 和数据分类。不要恢复逐字段分派或引入第二份路由表。
+
+显式 kind/profile 不一定有效，但普通路径应保留给后续校验；Connector 由服务端映射，
+托管生图只强制 profile，不因此扩大托管重试策略。保留 ALT、图片编辑、素材来源及敏感分类差异。
+`tests/api/test_runtime_request_mapping.py` 在改前和改后均通过，覆盖上述强制值与默认值差异。
+本地另对照 4,032 组请求映射（含未知能力、敏感分类、空值及畸形 operation），结果相同；
+请求映射、载荷边界、执行和 WordPress Connector 四个 API 测试文件合计 302 项通过。
+
+## 3. 队列轮询默认值
+
+HTTP 和内部调用原来各复制一次队列配置。改 [models.py 的 polling_queue_backend](../../app/domain/runtime/models.py)
+即可调整公共字段；站点知识库默认 5 秒和 Cloud 批处理默认 10 秒各有一个命名常量。
+后台图片识别强制使用 10 秒，不跟随批处理调参。每次返回新字典，不在请求间共享可变状态。
+
+不要把默认注入全部移到 API：内部调用可以绕过 HTTP；也不要全部后移，HTTP 校验前需要默认值。
+API 只给整批卸载和知识库同步补缺，显式非空配置（包括禁用）不覆盖。保留内部知识库原有适用范围。
+本地重复对照 4,800 组请求和策略快照相同；请求映射、知识库、批处理和图片证据 API 83 项通过，
+包括显式禁用、inline 和三条排队响应的间隔。暂停实现的测试夹具不代表恢复产品入口。
+
+## 4–5. 直达候选执行器，测试守住职责而不是转发函数
+
+`RuntimeService._execute_candidate_chain` 只把 `connector_envelope` 改名为 `finalization_context`，
+导致查找真实执行点多一次跳转。实时请求和队列恢复现在都直接进入
+[RuntimeProviderExecutionService.execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。
+输入准备、会话提交和失败恢复仍在各调用方；预算、重试、备用切换和 Provider 调用仍在执行器。
+
+三个测试文件原来要求该私有方法存在，甚至检查只有一条语句。删除这些形状要求，保留对
+委派、依赖方向、禁止直接 Provider 调用、用量和仓储边界的检查。不要为满足旧断言恢复空壳。
+本地 `test_runtime_{provider_execution,result_normalization,run_lifecycle}` 及同步幂等、队列完成、
+Connector 主备和用量行为回归合计 59 项通过。实现与对应测试必须一起回退。
+
+## 6–7. 供应商开关：只退役 MiniMax 的空开关
+
+2026-12-15 逐项核对 `app`、测试、脚本、Compose 和动态字段访问。`minimax_provider_enabled`
+仅有 Settings 声明和 13 处测试赋值。改前在 test 环境分别设 true/false，Settings 值不同，
+两次均未注册 MiniMax。已移除字段和无效夹具。旧 `NPCINK_CLOUD_MINIMAX_PROVIDER_ENABLED`
+按 Settings 的 extra=ignore 忽略（不再校验该旧值）；仓库外直接读取 Python 属性的调用方未核实。
+
+不要恢复环境开关来修复模型不可用。查 [registry.py](../../app/adapters/providers/registry.py)
+的启用连接、来源角色、凭据与类型映射；地址、超时、语音默认值与生产凭据限制仍有效。
+LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](provider-simplification.md)退役；TEI、SiliconFlow
+还有资源或知识库消费者，不在本次删除范围。不改生产配置，不恢复音频入口。
+
+本地 `test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter` 加入反例：
+旧开关为真不能凭空注册，旧开关为假不阻断已启用连接。注册、上游、音频、供应商 API、
+暂停及安全配置六个测试文件合计 290 项通过。
+
+## 8. 重试决策与真实调用次数
+
+`resolve` 和 `execute` 以前分别应用契约、托管配置和路由快照；快照构造还会将固定槽位重试清零。
+现在 [RuntimeService._build_model_policy](../../app/domain/runtime/service.py) 统一两条路径的策略顺序，
+不再让快照决定重试。商业覆盖仍在原授权位置执行并经 `enforce_policy_within_execution_contract`
+校验，不能把授权、幂等重放和提交顺序也合并。专项路径零次重试仍是有效的显式值。
+
+排障时区分契约上限 `execution_contract.retry_max`、策略对外字段 `retry_max` 和执行器消费的
+`max_retries`。固定槽位原先在商业覆盖前将后两者归零，第 15 节改为覆盖校验后归零，不篡改托管契约上限。单槽位不重试
+不等于不可切备用；Toolbox 显式单次调用还要阻止适配器内部重发，不能与省略重试参数等同。
+
+`test_connector_model_slots_bound_dispatch_and_usage` 现同时核对预解析不调模型、计划与落库策略、
+实际请求和用量。改前 13 个案例已通过；改后连同契约、事务、执行器及执行 API 回归 177 项通过，
+本批筛掉两个回调 worker 用例，已在第 9 步完整复验。
+
+## 9. 超时与备用模型
+
+旧实现先按开关过滤候选，之后再读一次开关写策略；二者可能各自演化。改固定槽位顺序与备用资格时只改
+`RuntimeService._select_connector_slots`：原地筛候选并返回对应的策略字段，无固定槽位返回空字典。
+仅布尔真允许第二个槽位；主模型不可用时仍以配置的第一槽标记主模型，不能把备用误记为主模型。
+过滤无候选仍报 `routing.no_candidates`。不得把固定槽位扩大到所有 Connector 任务。
+
+[WordPressOperationRuntime.apply_managed_policy](../../app/domain/wordpress_ai_connector/runtime.py)
+只构造一份共享的托管字段，同时投影到策略和执行契约。执行用原始毫秒，契约秒数向上取整，
+不把毫秒或备用开关写进契约。商业覆盖仍须单独校验；故障能否切换由执行器按错误类型判断，
+不能因有备用就重放超时请求。旧队列记录仍用已存快照，不按当前配置重写。
+
+本地 14 个主备案例改前通过，新增关闭备用遇 503、无可用槽的预解析对照。最终定向回归
+602 项通过（执行 API 含两个回调 worker、请求映射和边界、Connector API、托管操作、
+事务、契约、暂停及执行器），含 12,001 毫秒投影为 13 秒的测试；4,800 组原始对照仍一致。
+
+## 10. HTTP 请求不重复解析，公开上下文只有一份（2026-12-15）
+
+- `execution_pattern` 已由 `RuntimePayload` 的枚举和跨字段校验决定。删掉第二个逐值判断及仅供该判断使用的异常、无调用的公开模式常量。非法模式和非图片来源的 `step_offload` 仍在 HTTP 校验阶段拒绝（422）；仅两种图片来源允许该内部模式，公开仍显示 `inline`。不支持绕过验证构造 HTTP 对象。
+- `policy` 原来在 API、请求对象、默认策略合并处重复过滤。移除 API 的 `to_runtime_policy`，直接排除空值。`RuntimeRequest` 明确只接受 `allow_fallback`，保留显式 false 与未传的区别；任务后端只构造允许的四个字段，不再对构造结果重复过滤。删除两份重复字段集合。保留 HTTP 未知字段和治理字段拒绝、内部可变对象在合并和契约边界的防御性过滤。勿将客户端字典整包覆盖路由策略。
+- `resolve`、`execute` 原来各自拼八个字段，现在与结果查询和回调共用 `build_execution_context_payload`。预解析取请求值，执行和重放取记录（包括存储方式）；不要把当前请求值用来覆盖历史。合并同一接口内相同的异常映射，路由错误仍为 400，业务错误保留原状态码。认证范围、幂等要求和线程限流保持独立。
+- [请求映射对照](../../tests/api/test_runtime_request_mapping.py)改前改后 11 项通过；[上下文对照](../../tests/domain/test_runtime_run_projection.py)覆盖内部执行模式、存储差异和白名单输出。含执行、队列、事务与契约共六文件 196 项通过，Ruff 与 4 个应用文件 mypy 通过。回退本节一起恢复 API 与投影接口；只有对外契约确需分化时才拆字段，不恢复形同空转的解析器。
+
+## 11. 策略可收窄，不能改写用来校验的原始契约（2026-12-15）
+
+- 本地发现：`apply_execution_contract` 在策略和 `execution_contract` 中引用同一份 `task_backend`。原先 `_apply_commercial_policy_overrides` 浅拷贝顶层后对内层执行 `update`，同时改掉了校验依据。旧测试直接构造两份独立字典，没覆盖这条实际路径。没有检查生产配置，不推断生产影响。
+- [RuntimeService](../../app/domain/runtime/service.py) 现在用字典合并产生新的生效值，不就地修改请求、默认策略或原始契约。哪些覆盖允许生效仍只由 [enforce_policy_within_execution_contract](../../app/domain/runtime/contract_validation.py) 判断；不改变商业授权、额度、价格、回调登记与计费时序。旧队列快照不回填。
+- [事务反例](../../tests/domain/test_runtime_provider_transactions.py)：模拟授权返回打开已关闭的后端、替换队列模式、扩大回调模式，普通和 worker 会话的 `resolve`、`execute` 均须返回 `runtime.contract_override_out_of_range`，执行不创建 Run 或调用记录。合法关闭后端仍保留原始证据。改前 8 个用例均失败，改后含事务、队列、契约、执行器与执行 API 五文件 193 项通过，Ruff/mypy 通过。
+- 代价：曾依赖越界覆盖的配置将明确失败。发布前检查实际覆盖项，按原契约纠正配置；回退本提交会重新引入引用共享风险。只有明确修订契约时才允许扩大覆盖，不得通过修改原字典绕开校验。
+
+## 12. 预解析与执行共享校验，不共享副作用（2026-12-15）
+
+- [RuntimeService](../../app/domain/runtime/service.py) 原来两次维护暂停、文章审阅、敏感数据、图片制品存储和模型契约判断。现在通用入口只改 `_validate_runtime_ingress`；普通模型的音频、图片、Connector 输入只改 `_prepare_model_request`。校验细节仍由 [RuntimeContractValidator](../../app/domain/runtime/contract_validation.py) 负责。执行前先分流确定性格式化等专项任务，不让它们误进模型调用。
+- 新请求与已存 Run 的图片制品判断原来分别写了相同的编辑画像字符串。现在 `_requires_image_artifact` 共用正式画像常量，覆盖直接生图、Connector 编辑，不把所有 Connector 图片任务当成直接生图。输入存储检查、翻译和结果制品处理采用同一范围，不开启暂停入口。
+- 同步执行直接使用已经校验的 Connector 输入，不再重新按能力判型并以空字典兜底。`resolve` 的 `candidates` 和 `selected_candidate` 读刚生成的 `routing_candidates`，不再重新序列化一遍；内存中它们是同一份只读用途的数据，不得单独修改其中一路。对外 JSON 字段不删。
+- **不能合并**：执行先核对站点与幂等重放，再查新候选、校验制品并授权；预解析不创建 Run。Worker 恢复的是跨时间边界的持久化输入，必须重新核对暂停、站点、契约与制品，不得把它当成重复解析删掉。保留旧指纹重放和失败处理。若回退同步恢复两条入口与调用地图；只有新契约确需不同校验次序时才拆分。
+- 同步更正[请求链路地图](../wordpress-ai-request-path-map-v1.md)中已过期的客户端画像决定权、初始队列状态、站点证据顺序和适配器列表，保留原跨仓来源。未做跨仓实机验收。[Connector 双入口对照](../../tests/api/test_wordpress_ai_connector_runtime.py)含无效契约、主备与快照 27 项改前改后通过。执行、队列、重放、格式化、图片、暂停和契约等十文件 451 项通过，Ruff/mypy 通过。
+
+## 13. 分派直接查能力集合，制品处理直达协调服务（2026-12-15）
+
+- 原来要从请求和队列分别跳到 17 个私有方法，才能看到同一类能力归属。现在 `execute`、`_execute_existing_run` 和重试等路径直接查已有的 `*_ABILITIES`，改成员只改所属集合。不新增注册表，不改变分派顺序。保留需要结合画像或任务的图片制品、Connector 托管判断。
+- `_SKIP_AUTO_SEARCH_ESTIMATE` 取代轮询七个方法，仅决定是否跳过自动搜索的额度预估，不代表搜索权限或执行分派。保留原七组范围，不把媒体治理审计追加进去。
+- 保留[历史清单 RUN-04](../refactor-deletion-inventory-v1.md)作为提取前记录。删除三个只转发参数的私有方法：队列直接调用制品协调服务的 `execute_media_derivative_run`，`_finalize_provider_output` 直接调用图片、音频制品方法，各自转换错误。公开上传、入队和可用性检查不变。`_process_media_batch_item` 仍须延迟访问批处理对象，因为生命周期服务先构造，批处理对象反过来依赖它。
+- 本地对照 23 个能力名（含未知与空串），17 项判断共 391 次及 23 次预估分支判断均与改前一致，不是实际费用验证。[制品测试](../../tests/domain/test_runtime_artifact_coordination_characterization.py)改查真实处理和分派，不再要求保留空转发层。制品、队列、执行及专项 API 等 16 文件 280 项通过，Ruff/mypy 通过。
+- 回退时同步恢复调用点与测试。只有出现独立校验、数据转换或生命周期要求才重新提取方法，不因历史清单里的名字恢复包装层。
+
+## 14. 普通画像偏好与固定主备只排一次（2026-12-15）
+
+- 本地双候选反例：普通画像配置 `preferred_instance_id=backup` 时，`resolve` 显示 primary，`execute` 实际调用 backup。移除仅执行使用的 `_prefer_routing_candidate`，两者在各自原来的时点调用 [RuntimeService._resolve_model_route](../../app/domain/runtime/service.py)。先按连接、资格和健康筛选；固定槽位仍由 `_select_connector_slots` 决定，不受偏好影响。其他路径仅将画像指定且已有的候选稳定前移，未绑定或空偏好保持原序。策略合并移到 `_build_model_policy`，不读取客户端实例偏好。
+- 改变的是预解析展示，不切换实际模型。不保证两次请求之间配置或健康不变；不重排旧队列，也不为暂停的音频预览开放字段。只有明确改变画像契约才拆分排序，回退将恢复预解析偏差。
+- [双候选实测](../../tests/domain/test_runtime_provider_execution_characterization.py)三例改前一例失败，改后全过；[固定槽位](../../tests/api/test_wordpress_ai_connector_runtime.py)同时注入相反偏好。连同事务、队列和执行 API 五文件 372 项通过，Ruff/mypy 通过。未核实实际环境是否配置偏好。
+
+## 15. 秒级配置只换算一次，固定槽位不能被覆盖为重试（2026-12-15）
+
+- 普通模型与八类专项策略曾分别换算秒数、复制重试字段。现在只改 [policy_with_execution_limits](../../app/domain/runtime/contract_validation.py)，函数复制一份基础策略，去掉七处多余复制。零超时沿用默认，显式零重试关闭重试，缺失重试不覆盖默认。托管画像相反，从精确毫秒向上取整展示秒数（12,001 ms → 13 s），不能用展示值反算。执行器的共享截止时间、队列租约和过期回收不是同一超时，不合并。
+- [本地反例](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_commercial_override_cannot_reopen_connector_slot_retries`：托管画像上限 1，模拟授权回传重试 1，限流时改前同一实例调用两次。改后 `_select_connector_slots` 只确定槽位和备用资格；`enforce_policy_within_execution_contract` 先拒绝超契约覆盖，再把固定槽位的 `retry_max`、`max_retries` 同时归零。实际只调用一次，画像上限仍为 1。Toolbox 单次调用另禁备用，固定槽位仍允许约定错误切备用。未改商业配置或重新解释旧队列快照。
+- [契约测试](../../tests/domain/test_runtime_contract_validation.py)、主备、共享时间预算、八类专项等 13 文件 467 项通过，Ruff/mypy 通过。未核实线上是否有此组合，发布前核对覆盖项和存量队列。若回退，重试可被重新打开；要恢复同槽重试，须先明确重复费用和调用次数契约。
+
+## 16. 失败归属只写一处，错误处置保留差异（2026-12-15）
+
+- 同步与队列模型调用已共用 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)，不需要新状态机。缺适配器、预算拒绝、上游错误、输出拒绝、制品失败、候选耗尽六处各自拼接终态。现在由内部 `fail_candidate` 记录同一份厂商、型号、实例和备用标记；耗尽时取最后实际失败的候选。数据库状态和回调仍由原生命周期服务管理。
+- 输出被拒时，截断和过大只判断一次，两者均不重试、不换备用。不合并不同阶段的错误脱敏、是否产生用量、预算对账及取消检查。制品落地失败仍保留已经成功的模型调用证据。回退只还原失败写入点；除非字段语义不同，不要重建分支各自的归属逻辑。
+- [备用输出反例](../../tests/domain/test_runtime_provider_execution.py)：主适配器缺失、第二候选返回不完整或过大、仍有第三候选时，改前改后均只有一次调用，失败证据归第二候选。执行器、事务、生命周期、队列、投影、派发与执行 API 等八文件 213 项通过，Ruff/mypy 通过。
+
+## 17. 幂等指纹去掉冗余开关，保留有消费者的旧算法（2026-12-15）
+
+- 普通模型原来要传空策略再用 `client_identity=True` 表示忽略它。现在 [build_request_fingerprint](../../app/domain/runtime/run_lifecycle.py) 不传策略即取请求自身与控制字段；显式传策略（包括 `{}`）仍按策略快照计算。版本值只定义在 `CLIENT_REQUEST_IDENTITY_VERSION`，供生成、新记录标记、重放和升级共用。不要只改常量就升级版本，须先设计旧记录匹配与迁移。
+- 旧算法仍用于专项请求（含内容格式化）、旧模型重放校验。旧记录要核验原路由证据、画像和控制字段，匹配才升级；路由候选不可用不应阻断重放，控制字段不符也不能借机升级。媒体衍生指纹另含源文件校验和，保持独立。回退只还原调用签名与版本引用，不改持久化数据。移除条件见下方历史幂等条目，专项算法需要另查调用方。
+- [三份固定摘要](../../tests/domain/test_runtime_run_lifecycle.py)取自改前普通请求、非空与空策略；[旧记录事务测试](../../tests/domain/test_runtime_provider_transactions.py)先改超时触发冲突，确认原指纹未变，再禁止当前路由查询并重放原请求，只调用一次模型。三项改前改后通过；生命周期、事务、队列、制品、执行与专项 API 八文件 239 项通过；整理读取后含内容格式化三文件复跑 64 项通过，Ruff/mypy 通过。
+
+## 18. 托管画像从哪里来（2026-12-15）
+
+`WordPressOperationRuntime.apply_managed_policy` 只核验已标记的托管策略。目录、Admin 和执行共用同一份平台契约，仍拒绝缺字段或版本漂移，不把普通画像当作托管画像。人工保存的优先级、M4 脚本边界与验证见[供应商第 22 节](provider-simplification.md)。
+
+共享模型只维护一份初始化排序；编辑、分类、视觉和 `text.ai` 仍有独立策略，见[供应商第 25 节](provider-simplification.md)。路由只传数据库地址和实际执行供应商集合，不接收整份 Settings；模型许可与旧连接超时的区别见同文第 26–27 节。
+
+## 19. 读取模型预算和运行数字（2026-12-15）
+
+- 九处同体转换（含 Connector、诊断和后台读出）收回 [runtime_int](../../app/domain/runtime/models.py)。布尔转 0/1，浮点截断，字符串按整数读，无法识别时取调用方缺省值。不替换请求校验、金额或其他不同的解析器。每份原实现用 15 种输入 × 5 个缺省值对照，共 675 组一致。
+- `model_timeout_ms` 最低 1 ms，`model_max_retries` 最低 0；只负责读取，不决定是否允许重试。普通执行缺省见 `DEFAULT_MODEL_TIMEOUT_MS`。图片翻译与规划在 `_resolve_image_prompt_planner_candidate` 共用缺省 12 秒，仅在缺失或不可解析时采用，不截断已配预算。Connector 留存精确毫秒，派生秒数向上取整。固定主备仍按第 15 节限制。
+- 不改公开请求中零值的继承语义、工作租约、孤儿宽限、回调和探测超时。各层优先级见[供应商第 23 节](provider-simplification.md)。本地执行/诊断/队列等 15 文件 368 项通过，补充后台读出与预算边界后三文件 68 项通过（有重复），Ruff、12 个应用文件 mypy 通过。回退同步还原规划返回值与两处调用；除非需要不同解析语义，不再复制转换方法。
+
+## 20. 从绑定到可执行候选（2026-12-15）
+
+[RoutingService.resolve](../../app/domain/routing/service.py)按保存顺序读取实例，模型只按 ID 查。改目录查询与推荐排序先查[供应商第 28 节](provider-simplification.md)。不得将数据库返回顺序当作主备顺序。
+
+路由按顺序检查目录许可、实际执行适配器、精确能力证据和文本兼容性。删除单调用判断 `_provider_is_executable`，仍保留未提供执行集合时的原语义；`hosted_router.v1` 只从 `RoutingResolution` 默认值写入，不改旧快照。连接及证据读取的边界、反例、验证和回退见[供应商第 29 节](provider-simplification.md)。
+
+## 21. 每次模型尝试只组装一次调用证据（2026-12-15）
+
+- [ProviderCallEvidenceCommand](../../app/domain/runtime/provider_execution.py) 的 `from_result`、`from_error` 分别负责已返回的结果和执行异常。普通调用、图片翻译与规划不再重复填身份、用量、费用、重试、备用及超时延迟。删除两层私有记录方法；主链在决定是否重试或切换前调用 `record_provider_call`。输出被拒仍记录已发生的消耗，只有拒绝时才叠加拒绝信息；最终制品处理失败不是第二次调用。
+- [RuntimeService](../../app/domain/runtime/service.py) 的 `_source_call_evidence` 统一七处外部来源记录，身份来自实际来源，不用父运行的模型。图片识别传 token；独立搜索和图片识别显式传原预算凭据。自动搜索保留原记录方式，`source_type` 和 `intent` 都来自同一意图，不再传两次。嵌入的区域、异常延迟及确定性批处理身份不同，仍独立。未改定价、扣费、预算预留/核销、事务提交或失败分派。
+- 不把执行器改成直接依赖路由、图片或商业服务。`ProviderCandidate` 与回调协议在[提取边界测试](../../tests/domain/test_runtime_provider_execution.py)保护下隔离这些依赖；公共运行查询门面另有[生命周期契约](../../tests/domain/test_runtime_run_lifecycle.py)。去掉没有责任的转发，不为减行数删掉隔离边界。
+- `RuntimeService` 改写的 11 个构造点 × 24 组异常码、来源码、预算凭据与重试输入，共 264 组新旧命令一致。拒绝后切备用用例改前改后各记两条，费用与上下文一致。执行器、事务、队列、预算、搜索、图像与 Connector 等十文件 494 项，Ruff/mypy 通过。回退还原命令构造与所有调用方；只有证据语义不同才增加分支，不复制整条记录流程。
+
+## 22. 旧队列的候选只在读入时兼容（2026-12-15）
+
+- 新请求 `RuntimeService._resolve_model_route` 选路，`_apply_routing_snapshot` 明确写入公开候选字段，不把内部对象全部序列化。普通队列 `_execute_existing_run` 先读快照；`_deserialize_routing_candidates` 一次遍历保留有供应商、型号、实例身份的候选和原顺序，旧价格字符串仍转换，非正上下文窗口和缺失的缓存价仍为 `None`。执行器只读 `ProviderCandidate` 已声明字段，不再为同样三个字段重复做动态查找。图像识别另保留缺快照时按 `vision` 解析的差异。
+- **查调用先看 `run_id` 下的 `provider_call_records`**。本地普通文本任务中，快照缺失或无有效身份时会按当前路由补候选发出请求。最初假设补出的快照必定写回，六例中四例不成立：关闭 autoflush 的会话中，取消检查经 `refresh_run` 刷新了未落库的策略。实际发送的模型和记录一致。这里不是迁移保证；不通过提前提交、跳过取消检查或覆盖旧快照来“修复”。旧指纹还依赖历史证据，见第 17 节。未查线上存量。
+- [队列对照](../../tests/domain/test_runtime_provider_transactions.py) `test_worker_uses_saved_candidates_before_legacy_resolution` 在普通/worker 会话各覆盖三种快照，改前改后均验证发送请求与单条持久调用记录；有效旧槽禁止重新选路。864 组历史解析结果一致；执行器、事务、队列、生命周期、图像识别和契约七文件 143 项及 Ruff/mypy 通过。回退还原读取和执行字段访问，不改历史数据。删除缺快照回退前须核查所有可领取、可重试记录和写入版本；若要持久修复，先定义历史幂等、取消和预算的一致性要求，单独验证。
+
+## 23. 一次 HTTP 派发、同实例重试和换实例是三个决定（2026-12-16，CNY-06c1）
+
+OpenAI 适配器只按原配置发一次首包，400 不改参数、不重发。[供应商 §33](provider-simplification.md#33-一次适配器执行只发一次模型请求2026-12-16cny-06c1) 记录已退役的参数兼容逻辑。签名 API 单发及内联／队列 Responses 用 Mock HTTP 验证；详见[供应商 §48](provider-simplification.md#cny-06c1openai-适配器不暗中重发2026-12-16仅本机)。
+
+同实例重试和换实例仍只改 [execute_candidate_chain](../../app/domain/runtime/provider_execution.py)。普通上游异常同时看剩余次数、异常标记和分类；固定槽上游失败仅 endpoint_not_found 或带 HTTP 503 证据的 upstream_unavailable 允许按配置换槽。Toolbox `execution_contract.single_provider_attempt` 仍禁止运行层重试和备用，删除的只是适配器字段透传。预算拒绝、未派发、输出拒绝和制品落地失败不等同于上游异常；保留已有费用证据、脱敏与不同处置。首次派发建立共享截止时间，后续尝试在预检前及事务提交后分别看剩余预算，后者还负责过期时释放预占，不能删除其一。原 04 批次的 471 项定向证据包含这两类运行层决策；06c1 不改事务或计费，也不补 HTTP 失败用量。改变重放边界前须证明不会重复扣费。
+
+[供应商 §48／CNY-06d1](provider-simplification.md#cny-06d1隔离-cny-文本共用一个输出上限2026-12-16) 在隔离 CNY 文本预占前规范化一次输出上限，供已有上下文检查和适配器共用。首次回执才交出该请求，重放不授权出站；不改上述实际执行、重试或换槽策略。
+
+[供应商 §48／CNY-06d2](provider-simplification.md#cny-06d2文本输入估算计入一次有效输出-schema2026-12-16) 让共享文本上下文和隔离 CNY 预占计入同一份有效输出 schema。以前漏算的超长 schema 现可在出站前被拒绝；隔离 CNY 预检拒绝不占额度，旧 USD 仍先预占后预检并保留原诊断。协议、旧 USD 金额和非文本预检不变。
+
+[供应商 §48／CNY-06e1](provider-simplification.md#cny-06e1同一次文本响应共用可信用量证据2026-12-16) 将适配器的可信用量放在结果和异常的独立内部字段。非 2xx 和无效终态都能携带用量，但旧调用记录、预算结算、重试和换槽不读它；下一批仅接隔离 CNY。
+
+[供应商 §48／CNY-06e2](provider-simplification.md#cny-06e2隔离原生结算仅用当次适配器的可信用量2026-12-16) 在既有隔离结算入口用候选、原回执和适配器的类型化用量生成调用及计量。首次结算需要匹配的规范请求，已结重放无需请求。旧执行链不读此字段，失败释放仍限确定未派发；不变更调用、重试或换槽策略。
+
+## 24. 能力名只由对应专项契约验证（2026-12-15，05）
+
+批处理、图源、音频、图像、媒体批次、媒体治理、站点分析、图像上下文和搜索的 `contracts.py` 首先按各自 `*_ABILITIES` 拒绝未知能力。[RuntimeContractValidator](../../app/domain/runtime/contract_validation.py) 调用同一契约后又查一次同一集合，第二个拒绝分支不可达。删除九处判断及对应导入；能力和报错改专项契约，Runtime 继续转译异常、判断执行模式和公共上限。任务分派与校验不是同一职责。
+
+保留 `RuntimeRequest` 构造与使用时的策略、后端白名单：对象可在构造后改动（见事务测试），进入商业覆盖前的原始契约还要独立保存；显式零、缺省与关闭不互换。九个新增反例同时给错能力、版本、载荷、执行模式和超时，验证错误码与消息优先级。改前契约文件 49 项通过；改后含上述专项、暂停、事务、输入边界的 15 文件 414 项通过，1 条 Starlette 弃用警告，Ruff/mypy 通过。按本批回退；只有专项改为接受开放能力而 Runtime 仍须限制时才另设判断。
+
+## 25. 入队、领取与终态是三个不同决定（2026-12-15，07）
+
+- **入队**只改 [uses_run_queue](../../app/domain/runtime/models.py)：整个任务卸载且后端启用。预解析、模型执行、站点知识、Cloud 批处理和状态投影原先各自判断；去掉后两种业务在授权前算完即被覆盖的结果。`public_cancel=false` 只禁止公开取消；后台图片识别仍按独立策略排队。
+- **领取**只改 [RuntimeRepository._claimable_run_filter](../../app/adapters/repositories/runtime_repository.py)：有信号与轮询均须 queued、到期且非媒体批次。轮询选择最早任务和原子 UPDATE 使用同一条件，保留两处 SQL 检查，避免并发重复领取。未动媒体站点限额、排除列表、锁、租约、信号仅唤醒、任务提交与取消刷新时机。旧快照恢复见第 22 节，不重写历史。
+- **成功、失败、取消后的公共字段**只改同仓储 `_finish_run`：正 TTL 从终态开始算，原先 full_store 与其他模式完全相同；用 `runtime_int` 替代同义解析器。统一清执行密文、处理输入留存、回调和 flush，不提交。只清 no_store/result_only 输入，不推断历史未知模式。各终态单独写结果、错误、归属和取消时间。可派发回调需有效地址（兼容顶层地址），不能等同投影里的回调对象是否存在。
+
+改前四个生命周期文件 58 项及补充批次排除断言通过。改前后 1,500 组终态字段、72 组入队/展示/取消一致。改后队列、回调、执行、事务、专项及 worker 等 12 文件 291 项通过，1 条 Starlette 弃用警告，Ruff/mypy 通过。仅本地，未证明 PG 并发与线上历史数据。按本批回退，无迁移；只有明确不同的领取条件或留存契约才分叉，不能增设提前提交来修复旧快照。
+
+## 26. 路由只保留自己的权限和外层协议（2026-12-15，10）
+
+- 原来三个路由文件四次组装服务。[runtime_service_for_request](../../app/api/runtime_route_support.py) 统一数据库、队列和回调参数。resolve、execute、媒体与手动重试显式解析执行适配器；查询、取消、repair 仍走构造器默认值，不引入动态连接读取。不要把请求期实例改成全局缓存。
+- 首次 execute 的 `data` 和手动重试的 `data.retry_run` 原来各列 21 个字段；现在只改 [RuntimeRunProjector.build_execution_response_payload](../../app/domain/runtime/run_projection.py)，使用已记录的八项上下文。禁止自动序列化整个内部对象。重试 m1 的来源和边界、执行 m2、各自的鉴权、幂等、线程池和 trace 不合并。
+- [runtime](../../app/api/routes/runtime.py) 区分站点不匹配和业务错误。 [runs](../../app/api/routes/runs.py) 只捕获各端点原有异常，HTTP 状态由领域错误提供；按幂等键未命中仍回空 ID，repair 审计错误不套通用模板。
+- 改前 5 项通过；静态对照两份旧字段与新投影，另验重试字段集、上下文一致但 run_id 不同。改后 API、媒体、投影、注册与暂停 619 项通过，Ruff/mypy 通过。Starlette 弃用及媒体测试故意打断关闭时析构告警各一条，后者已在总表 17 修复。回退须同时还原路由与投影；只在外部协议或装配依赖真正分化时拆开。
+- 20 复查补正：联合回归发现 `runtime_route_support.py` 没有登记 PR 影响范围，触发未知 API 模块全选和契约失败。现在 [API_IMPACT_SPECS](../../scripts/select-pr-backend-tests.py) 直接取 runtime、runs、media_derivatives 三个使用方的并集，不复制用例清单。[选择器契约](../../tests/contract/test_select_pr_backend_tests.py)同时约束商业、运行装配和未知模块兜底；新增调用方须核对覆盖。只有装配文件移除或调用方改变才撤销或调整映射，不能删全模块清点断言。修正前新增反例与清点各失败一项；修正后选择器与 CI 效率契约 119 项、选中的 16 个 API 文件 574 项通过。
+
+## 27. Web 与 CLI 引用同一组运行，不混用分母（2026-12-15，13）
+
+- [命令和取证步骤](../../cli/README.md) → [只读白名单](../../app/api/admin_cli_auth.py) → [service 路由](../../app/api/routes/service.py) → `RuntimeService.get_runtime_telemetry_diagnostics` / `get_runtime_run_evidence`。同站点、时间和能力（族/名称/画像）在 [telemetry_evidence](../../app/domain/runtime/telemetry_evidence.py) 改 `observed_runs`，计量关联改 `metered_runs`。精确 run_id 必须带 site_id，在限条前匹配。`since` 收紧而不放宽滚动窗。
+- 汇总原来九次 `setdefault` 即使命中也建空组；改为首次遇到该维度值才初始化。运行与调用共用三个维度，调用另有供应商/模型；计量只有族和执行种类，优先关联运行，原始键不额外修剪。删去分组内仅写入再丢弃的两套 ID；覆盖率仍按最多 5,000 次运行关联**所有**调用和计量，不用展示的各 10,000 条事件算覆盖。能力告警先全量分组再截展示。
+- 精确证据原来整批加载调用和计量对象，只为计数和判断存在。现在数据库按运行计数和取去重 ID。不返回正文或新增成本字段。固定时钟 SQLite 样本 30 份汇总和 150 份明细完整输出相同；空组构造 3,364→212，明细加载的调用/计量 ORM 对象 614/290→0/0（不是查询数或生产性能）。
+- 注意反例：失败调用数≠涉及的运行数。汇总按窗口内调用且错误码非空，异常明细按窗口内运行关联 `IS NOT NULL` 的调用，空串、跨窗调用和截断可能导致不同；计量事件展示也只有时间下限，不能以此断言覆盖错误。未知 `issue_code` 的直接 API 请求未施加异常筛选，CLI 有固定选项。改变这些行为需另审外部契约，见总表 19。
+- 本地改前新增站点隔离、三种能力匹配、10,002 次调用仍准确计数的断言通过。改后 180 份对照及 77 项 API/领域、50 项 CLI 通过，Ruff/mypy 通过。回退同批服务与查询函数，无持久化修改；仅在范围或分母确有变更时另建查询。
+
+- **P2b 诊断和结果读方：** `provider_cost_cny` 是唯一金额；缓存费率模式、上下文预检和计量／调用覆盖数保留。遥测在相同运行数和调用数下按组名排序，不以旧美元或未知价格分组，事件数仍包含金额事件。`runs/{id}/result` 不再重复返回 `provider_calls[].cost`，保留原授权和重试归属；CLI JSON 不加分支。旧金额仍只供既有缺快照和预检非零判断，不做新汇总，不改预算或写入。
+
+## 第三阶段：产品取舍清单，不是删除授权
+
+以下是 2026-12-15 依据代码的判断，不推断生产流量。没有明确消费方或替代证据之前，不因名字相似删除。
+
+| 候选 | 建议、依据与重新评估条件 |
+| --- | --- |
+| 低频自定义：音频预览指定实例 | 优先请操作者决定是否放弃。暂停的 [音频工作台](../../app/domain/audio_generation/workbench.py) 校验 `preview_instance_id` 并写入偏好，但 [RuntimeRequest](../../app/domain/runtime/models.py) 仅放行 `allow_fallback`。这不证明数据库默认策略没有偏好。先查已存 profile 和外部调用方；不为旧预览扩大公开策略白名单。 |
+| 长期暂停的音频、夜间巡检和批量媒体 | 继续[可逆暂停](../reversible-feature-pauses-v1.md)，不据此删除实现、历史查询、计费证据或单图另存例外。永久退役须另行确认调用方、历史记录读取和恢复方案；不新建开关。 |
+| Admin 运行观测与 CLI | [CLI](../../cli/README.md) 已有运行趋势、错误和 Agent 反馈聚合，不在 Web 重建。`/admin/editor-assist-quality` 不在 [CLI 只读白名单](../../app/api/admin_cli_auth.py)，有独立的待定会话和采纳分母；保留 Web。只有同范围、样本、精确 ID 的证据等价才另议删除，遵循[原台账](../admin-information-hierarchy-implementation-ledger.md)。 |
+| 历史幂等兼容 | 保留 [run_lifecycle.py](../../app/domain/runtime/run_lifecycle.py) 的旧指纹匹配。它可在当前候选失效后识别旧请求并升级记录，删掉会破坏重放。先证明保留窗口内无旧记录，核对[兼容约定](../compatibility-matrix.md)并重跑 `test_legacy_identity_can_replay_and_upgrade_without_current_candidates`。 |
+
+## 第 1–9 节本地复验入口
+
+应用改动截至 `f12c10d1`，`pnpm run check:changed` 通过（含发布策略检查、Ruff、六个应用文件的
+mypy 和 419 项测试）。另查网页搜索、图片来源、批量媒体、站点分析、文章审阅、内容格式、
+上游适配与安全配置共 158 项，以及可维护性和健康契约 15 项。各轮测试存在重叠，不相加；
+FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、共享环境验收或生产变更。
+
+## 第 10–13 节本地复验入口（2026-12-15）
+
+按节查 `git show`：`2a4feb3b` 请求与回显 → `eca22695` 契约覆盖修复 → `fc0a13ae` 入口校验 → `e1a26aa0` 分派与制品。第 11 节是独立的正确性修复，回退其他简化时不要一并撤销。
+
+截至 `e1a26aa0`，本分支 `pnpm run check:changed` 通过，包括先前供应商改动：888 项 Python 测试、Ruff、30 个应用文件 mypy、发布策略、前端类型与 ESLint、Admin 静态契约。分节测试与分支检查重叠，不累加。仍有一条 Starlette TestClient 弃用提示。本轮未改真实配置、未付费调用；未验证生产覆盖项，不代表 CI、M4 或人工验收。
+
+## 第 14–17 节本地复验入口（2026-12-15）
+
+`git show` 按节查：`4780e3d6` 普通画像预解析与执行排序 → `a7b1163d` 覆盖后限制同槽重试 → `a5a72d2f` 失败归属 → `195383cb` 指纹兼容。前两项分别修复本地反例，不因撤回后两项整理而一并回退。发布前只读核对普通画像实例偏好、固定主备的重试覆盖和存量队列，不凭测试推断实际配置或历史费用。
+
+截至 `195383cb`，分支 `pnpm run check:changed` 通过：938 项 Python 测试（分节结果有重叠，不累加），Ruff、32 个应用文件 mypy、发布策略、前端类型与 ESLint、Admin 静态契约均通过。保留一条 Starlette TestClient 弃用提示。仅本地模拟，未改真实模型配置，未做付费调用、CI、M4、生产或人工验收。
+
+[供应商 §48／CNY-06g1](provider-simplification.md#cny-06g1隔离原生文本只由活结算单写2026-12-16) 删除普通调用命令的 CNY 字段。隔离写入只使用原双期预算保存点内一次性消费的结算证据，父 run／可信 token 不匹配或未计量都回滚；重复结算只读回原调用，历史投影不变。
+
+[供应商 §48／CNY-06h1](provider-simplification.md#cny-06h1候选链接入隔离原生预算2026-12-16) 将隔离候选链的冻结顺序、协议和双期回执接入现有执行循环；普通 USD 候选不变，外部 RuntimeService 接纳拦截仍保留。
+
+[供应商 §48／CNY-06h2](provider-simplification.md#cny-06h2原生候选只携带人民币报价2026-12-16) 将 CNY／旧 USD 互斥收敛到 `RoutingCandidate` 值边界；快照和执行器不再各自清洗，原生预占保留冲突拒绝。
+
+[供应商 §48／CNY-06h3](provider-simplification.md#cny-06h3商业接纳前只读核对原生文本2026-12-16) 在商业接纳前复用冻结候选与预算配置的只读校验。原外部及 worker 停止条件仍有效；静态核对不占用、不估算、不承诺之后的额度。

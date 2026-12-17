@@ -3,15 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-ALLOWED_RUNTIME_REQUEST_POLICY_KEYS = frozenset({"allow_fallback"})
-ALLOWED_RUNTIME_TASK_BACKEND_KEYS = frozenset(
-    {
-        "enabled",
-        "mode",
-        "callback_mode",
-        "polling_interval_sec",
-    }
-)
+from app.domain.hosted_model_defaults import DEFAULT_MODEL_TIMEOUT_MS
+
 BLOCKED_RUNTIME_GOVERNANCE_POLICY_KEYS = frozenset(
     {
         "requires_confirm",
@@ -99,18 +92,58 @@ RUNTIME_MAX_TIMEOUT_SECONDS = 3600
 RUNTIME_MAX_RETRY_MAX = 5
 RUNTIME_MAX_RETENTION_TTL = 604800
 RUNTIME_CALLBACK_EVENT = "runtime.run.terminal"
-RUNTIME_PUBLIC_EXECUTION_PATTERNS = frozenset({"inline", "whole_run_offload"})
+
+
+def runtime_int(value: object, *, default: int = 0) -> int:
+    """Read runtime JSON with the historical numeric and integer-string semantics."""
+    if isinstance(value, bool):
+        return int(value)
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(value)
+        except ValueError:
+            return default
+    return default
+
+
+def model_timeout_ms(policy: dict[str, object], *, default: int = DEFAULT_MODEL_TIMEOUT_MS) -> int:
+    return max(1, runtime_int(policy.get("timeout_ms"), default=default))
+
+
+def model_max_retries(policy: dict[str, object]) -> int:
+    return max(0, runtime_int(policy.get("max_retries")))
 
 
 def normalize_runtime_request_policy(policy: dict[str, Any] | None) -> dict[str, object]:
-    raw_policy = policy if isinstance(policy, dict) else {}
-    normalized: dict[str, object] = {}
+    if isinstance(policy, dict) and "allow_fallback" in policy:
+        return {"allow_fallback": bool(policy["allow_fallback"])}
+    return {}
 
-    for key in ALLOWED_RUNTIME_REQUEST_POLICY_KEYS:
-        if key == "allow_fallback" and key in raw_policy:
-            normalized[key] = bool(raw_policy.get(key))
 
-    return normalized
+SITE_KNOWLEDGE_POLL_SECONDS = 5
+CLOUD_BATCH_POLL_SECONDS = 10
+
+
+def uses_run_queue(execution_pattern: str, policy: dict[str, object]) -> bool:
+    backend = policy.get("task_backend")
+    return (
+        execution_pattern == "whole_run_offload"
+        and isinstance(backend, dict)
+        and bool(backend.get("enabled"))
+    )
+
+
+def polling_queue_backend(interval_seconds: int) -> dict[str, object]:
+    return {
+        "enabled": True,
+        "mode": "queue",
+        "callback_mode": "polling_preferred",
+        "polling_interval_sec": interval_seconds,
+    }
 
 
 def normalize_runtime_task_backend(task_backend: dict[str, Any] | None) -> dict[str, object]:
@@ -130,9 +163,7 @@ def normalize_runtime_task_backend(task_backend: dict[str, Any] | None) -> dict[
         except (TypeError, ValueError):
             normalized["polling_interval_sec"] = 0
 
-    return {
-        key: value for key, value in normalized.items() if key in ALLOWED_RUNTIME_TASK_BACKEND_KEYS
-    }
+    return normalized
 
 
 @dataclass(slots=True)

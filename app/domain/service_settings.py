@@ -2,15 +2,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, time, timedelta
+from decimal import InvalidOperation
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
 
+from app.adapters.providers.registry import EXECUTION_PROVIDER_SOURCE_ROLES
 from app.core.config import Settings
 from app.core.db import get_session
-from app.core.models import ServiceSetting
+from app.core.models import ProviderConnection, ServiceSetting
 from app.core.secrets import (
     decrypt_service_setting_secret,
     encrypt_service_setting_secret,
@@ -25,14 +27,22 @@ from app.domain.portal_registration import (
     SERVICE_SETTING_PORTAL_REGISTRATION,
     normalize_registration_policy,
 )
+from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
+from app.domain.runtime.provider_budget_policy import (
+    CNY_BUDGET_LIMIT_KEYS,
+    cny_budget_policy_view,
+    invalid_native_budget_container,
+    native_budget_limit,
+)
 from app.domain.service_settings_projection import (
     _boundary,
+    provider_budget_revision,
     serialize,
     serialize_accounting_fx,
     serialize_media_recognition_policy,
@@ -43,10 +53,8 @@ from app.domain.service_settings_projection import (
 )
 from app.domain.service_settings_values import (
     ALIPAY_PAGE_PAY_GATEWAY_URL,
-    DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
     DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
     DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-    DEFAULT_PLATFORM_TIMEZONE,
     DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
     MAX_SITE_RELINK_COOLDOWN_DAYS,
     MIN_SITE_RELINK_COOLDOWN_DAYS,
@@ -71,6 +79,16 @@ from app.domain.service_settings_values import (
     _normalize_clock,
     _positive_int,
     _string,
+    media_recognition_config,
+    platform_timezone,
+)
+
+# Keep the existing service-module imports for settings consumers.
+from app.domain.service_settings_values import (
+    DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT as DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
+)
+from app.domain.service_settings_values import (
+    DEFAULT_PLATFORM_TIMEZONE as DEFAULT_PLATFORM_TIMEZONE,
 )
 
 
@@ -235,10 +253,7 @@ class ServiceSettingsAdminService:
             daily_limit = 0
         if enabled:
             try:
-                RoutingService(
-                    self.database_url,
-                    settings=self.settings,
-                ).resolve(
+                RoutingService(self.database_url).resolve(
                     profile_id=VISION_AI_PROFILE_ID,
                     execution_kind="vision",
                 )
@@ -295,105 +310,123 @@ class ServiceSettingsAdminService:
         self,
         payload: dict[str, Any],
     ) -> dict[str, Any]:
-        enabled = bool(payload.get("enabled", False))
-        try:
-            warning_ratio = float(payload.get("warning_ratio", 0.8))
-        except (TypeError, ValueError) as error:
-            raise ServiceSettingsAdminError(
-                "service_settings.provider_budget_warning_ratio_invalid",
-                "provider budget warning ratio must be a number between 0.01 and 1",
-            ) from error
-        if not 0.01 <= warning_ratio <= 1:
-            raise ServiceSettingsAdminError(
-                "service_settings.provider_budget_warning_ratio_invalid",
-                "provider budget warning ratio must be between 0.01 and 1",
-            )
-        try:
-            conservative_cost = float(
-                payload.get("conservative_unpriced_cost_usd", 0.05)
-            )
-        except (TypeError, ValueError) as error:
-            raise ServiceSettingsAdminError(
-                "service_settings.provider_budget_conservative_cost_invalid",
-                "conservative unpriced cost must be greater than zero",
-            ) from error
-        if not 0 < conservative_cost <= 1000:
-            raise ServiceSettingsAdminError(
-                "service_settings.provider_budget_conservative_cost_invalid",
-                "conservative unpriced cost must be greater than zero and no greater than 1000",
+        def invalid(code: str, message: str) -> ServiceSettingsAdminError:
+            return ServiceSettingsAdminError(
+                f"service_settings.provider_budget_{code}", message, status_code=422
             )
 
         raw_providers = payload.get("providers")
-        if not isinstance(raw_providers, list):
-            raw_providers = []
+        if (
+            payload.keys() - {"expected_revision", "warning_ratio", "providers"}
+            or "expected_revision" not in payload
+            or not isinstance(raw_providers, list) or not raw_providers
+        ):
+            raise invalid(
+                "provider_required",
+                "provide the current revision and at least one CNY provider budget",
+            )
         providers: dict[str, dict[str, Any]] = {}
-        for raw_provider in raw_providers:
-            if not isinstance(raw_provider, dict):
-                raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_provider_invalid",
-                    "each provider budget entry must be an object",
+        for entry in raw_providers:
+            if (
+                not isinstance(entry, dict)
+                or entry.keys() - {"provider_id", "unit", *CNY_BUDGET_LIMIT_KEYS}
+                or entry.get("unit", "CNY") != "CNY"
+            ):
+                raise invalid(
+                    "provider_invalid", "only CNY limits can be saved",
                 )
-            provider_id = _string(raw_provider.get("provider_id"))
-            if not provider_id or len(provider_id) > 64:
-                raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_provider_invalid",
-                    "provider ID is required and must be no longer than 64 characters",
+            provider_id = entry.get("provider_id")
+            if not isinstance(provider_id, str) or not provider_id or len(provider_id) > 64:
+                raise invalid(
+                    "provider_invalid", "an exact runtime provider ID is required",
                 )
             if provider_id in providers:
-                raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_provider_duplicate",
-                    f"provider budget is duplicated for {provider_id}",
-                )
-            account_class = _string(raw_provider.get("account_class")) or "paid"
-            if account_class not in {"paid", "test"}:
-                raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_account_class_invalid",
-                    "provider account class must be paid or test",
+                raise invalid(
+                    "provider_duplicate", "provider budgets cannot be duplicated",
                 )
             try:
-                daily_usd = float(raw_provider.get("daily_usd", 0))
-                monthly_usd = float(raw_provider.get("monthly_usd", 0))
-            except (TypeError, ValueError) as error:
-                raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_limit_invalid",
-                    "provider daily and monthly limits must be numbers",
+                providers[provider_id] = {
+                    "unit": "CNY",
+                    **{
+                        key: float(native_budget_limit(entry.get(key)))
+                        for key in CNY_BUDGET_LIMIT_KEYS
+                    },
+                }
+            except (InvalidOperation, ValueError) as error:
+                raise invalid(
+                    "limit_invalid",
+                    "both CNY limits must be positive, at most 1000000, "
+                    "and have at most nine decimal places",
                 ) from error
-            if not 0 <= daily_usd <= 1_000_000 or not 0 <= monthly_usd <= 1_000_000:
+
+        with get_session(self.database_url) as session:
+            row, created = ProviderBudgetService().lock_budget_settings_row(session)
+            if payload["expected_revision"] != provider_budget_revision(None if created else row):
                 raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_limit_invalid",
-                    "provider daily and monthly limits must be between 0 and 1000000 USD",
+                    "service_settings.provider_budget_revision_changed",
+                    "provider budget changed; reload settings before saving again",
+                    status_code=409,
                 )
-            if account_class == "paid" and (daily_usd <= 0 or monthly_usd <= 0):
-                raise ServiceSettingsAdminError(
-                    "service_settings.provider_budget_paid_limits_required",
-                    f"paid provider {provider_id} requires positive daily and monthly limits",
+            raw_config = row.config_json if row is not None else {}
+            if invalid_native_budget_container(raw_config):
+                raise invalid(
+                    "config_invalid", "existing provider budget settings could not be verified"
                 )
-            providers[provider_id] = {
-                "account_class": account_class,
-                "daily_usd": round(daily_usd, 6),
-                "monthly_usd": round(monthly_usd, 6),
+            current = _dict(raw_config)
+            saved = _dict(current.get("providers"))
+            if saved.keys() - providers.keys():
+                # Dropping an old scoped limit could expose a weaker connection fallback.
+                raise invalid(
+                    "provider_required",
+                    "every saved provider requires explicit CNY limits; "
+                    "budgets cannot be removed here",
+                )
+            connections = session.scalars(select(ProviderConnection).where(
+                ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
+            ).order_by(ProviderConnection.connection_id).with_for_update())
+            known_ids = {
+                connection_runtime_provider_id(c.connection_id, _dict(c.config_json))
+                for c in connections
             }
-        if enabled and not providers:
-            raise ServiceSettingsAdminError(
-                "service_settings.provider_budget_provider_required",
-                "add at least one provider budget before enabling the guard",
+            if providers.keys() - known_ids:
+                raise invalid(
+                    "provider_invalid", "select a configured execution provider ID",
+                )
+            for provider_id, policy in providers.items():
+                old = cny_budget_policy_view(saved.get(provider_id))
+                # Never let an edit move a CNY budget to a fresh counter scope.
+                policy["account_class"] = (
+                    "test" if old and old["account_class"] == "test" else "paid"
+                )
+            warning_ratio = payload.get(
+                "warning_ratio", ProviderBudgetService.warning_ratio(current)
             )
-        row = self._save(
-            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-            setting_kind=SERVICE_SETTING_KIND_RUNTIME,
-            config={
-                "warning_ratio": round(warning_ratio, 6),
-                "conservative_unpriced_cost_usd": round(conservative_cost, 6),
-                "require_provider_configuration": bool(
-                    payload.get("require_provider_configuration", True)
-                ),
+            if type(warning_ratio) not in {int, float} or not 0.01 <= warning_ratio <= 1:
+                raise invalid(
+                    "warning_ratio_invalid", "warning ratio must be between 0.01 and 1",
+                )
+            if row is None:
+                row = ServiceSetting(setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+                session.add(row)
+            row.setting_kind = SERVICE_SETTING_KIND_RUNTIME
+            # Unswitched legacy dispatch still uses a saved conservative reserve.
+            # Keep its original value, but never accept or expose it in this editor.
+            row.config_json = {
+                **{
+                    key: current[key]
+                    for key in ("conservative_unpriced_cost_usd",)
+                    if key in current
+                },
+                "warning_ratio": warning_ratio,
                 "providers": providers,
-            },
-            secrets={},
-            enabled=enabled,
-            required_secret_keys=[],
-        )
-        return serialize_provider_account_spend_budget(row)
+            }
+            row.enabled = True
+            row.status = STATUS_READY
+            row.updated_at = datetime.now(UTC)
+            session.flush()
+            saved_budget = serialize_provider_account_spend_budget(row)
+            session.commit()
+            return saved_budget
 
     def save_accounting_fx(self, payload: dict[str, Any]) -> dict[str, Any]:
         try:
@@ -975,25 +1008,16 @@ def resolve_site_relink_policy(database_url: str) -> dict[str, Any]:
 
 def resolve_media_recognition_policy(database_url: str) -> dict[str, Any]:
     row = _load_service_setting(database_url, SERVICE_SETTING_MEDIA_RECOGNITION_POLICY)
-    config = _dict(row.config_json) if row is not None else {}
     return {
         "enabled": bool(row is not None and row.enabled and row.status == STATUS_READY),
         "timezone": resolve_platform_timezone(database_url),
-        "window_start": _normalize_clock(config.get("window_start"))
-        or DEFAULT_MEDIA_RECOGNITION_WINDOW_START,
-        "window_end": _normalize_clock(config.get("window_end"))
-        or DEFAULT_MEDIA_RECOGNITION_WINDOW_END,
-        "daily_limit": _positive_int(
-            config.get("daily_limit"),
-            default=DEFAULT_MEDIA_RECOGNITION_DAILY_LIMIT,
-        ),
+        **media_recognition_config(row.config_json if row is not None else None),
     }
 
 
 def resolve_platform_timezone(database_url: str) -> str:
     row = _load_service_setting(database_url, SERVICE_SETTING_PLATFORM_PREFERENCES)
-    timezone_name = _string(_dict(row.config_json).get("timezone")) if row is not None else ""
-    return timezone_name or DEFAULT_PLATFORM_TIMEZONE
+    return platform_timezone(row.config_json if row is not None else None)
 
 
 def media_recognition_local_day_bounds(
@@ -1001,7 +1025,7 @@ def media_recognition_local_day_bounds(
     *,
     now: datetime,
 ) -> tuple[datetime, datetime]:
-    timezone = ZoneInfo(_string(policy.get("timezone")) or DEFAULT_PLATFORM_TIMEZONE)
+    timezone = ZoneInfo(platform_timezone(policy))
     local_now = now.astimezone(timezone)
     local_start = datetime.combine(local_now.date(), time.min, tzinfo=timezone)
     return local_start.astimezone(UTC), (local_start + timedelta(days=1)).astimezone(UTC)
@@ -1012,7 +1036,7 @@ def media_recognition_window_is_open(
     *,
     now: datetime,
 ) -> bool:
-    timezone = ZoneInfo(_string(policy.get("timezone")) or DEFAULT_PLATFORM_TIMEZONE)
+    timezone = ZoneInfo(platform_timezone(policy))
     local_now = now.astimezone(timezone)
     current_minutes = local_now.hour * 60 + local_now.minute
     start_minutes = _clock_minutes(
@@ -1031,7 +1055,7 @@ def media_recognition_next_window_start(
     *,
     now: datetime,
 ) -> datetime:
-    timezone = ZoneInfo(_string(policy.get("timezone")) or DEFAULT_PLATFORM_TIMEZONE)
+    timezone = ZoneInfo(platform_timezone(policy))
     local_now = now.astimezone(timezone)
     start_minutes = _clock_minutes(
         _normalize_clock(policy.get("window_start")) or DEFAULT_MEDIA_RECOGNITION_WINDOW_START
@@ -1140,16 +1164,6 @@ def _normalize_public_base_url(value: str) -> str:
     if parsed.scheme not in {"https", "http"} or not parsed.netloc:
         return ""
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), "", "", ""))
-
-
-def _normalize_url(value: str) -> str:
-    raw = _string(value)
-    if not raw:
-        return ""
-    parsed = urlsplit(raw)
-    if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        return ""
-    return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path or "", "", ""))
 
 
 def _clock_minutes(value: str) -> int:

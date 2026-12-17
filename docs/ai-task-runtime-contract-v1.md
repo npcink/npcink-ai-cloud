@@ -179,5 +179,8 @@ integers do not require conversion to float.
 These are bounded connector-side checks, not a full JSON Schema implementation
 or verified Provider-native constrained generation. `pattern`, combinators such
 as `oneOf`, and other unimplemented schema keywords are not new guarantees.
-The existing transport format-hint compatibility retry, runtime retry/fallback,
-usage accounting and WordPress review/write ownership remain unchanged.
+The OpenAI adapter sends one model request per attempt. An HTTP rejection does
+not cause a resend with a removed format hint or other rewritten parameters.
+Structured output validation still applies; separately configured runtime
+retry/fallback, usage accounting, and WordPress review/write ownership are
+unchanged.

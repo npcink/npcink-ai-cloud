@@ -6,6 +6,9 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from app.domain.catalog.pricing import NATIVE_TEXT_COST
+from app.domain.commercial.provider_cost import cny_cost_from_calls
+
 PROVIDER_EVIDENCE_METER_KEYS = frozenset(
     {
         "provider_calls",
@@ -15,9 +18,11 @@ PROVIDER_EVIDENCE_METER_KEYS = frozenset(
     }
 )
 _EXPLICIT_CACHE_COST_MODES = frozenset({"cache_rates", "provider_reported"})
-_MISSING_CACHE_COST_MODES = frozenset(
-    {"conservative_input_rate", "partial_rates", "unpriced", "unreported"}
-)
+_MISSING_CACHE_COST_MODES = frozenset({
+    "conservative_input_rate", "partial_rates", "unpriced", "unreported",
+    "usage_missing", "invalid_quote",
+})
+_NATIVE_ESTIMATE_MODES = _MISSING_CACHE_COST_MODES | {"standard_rates", "cache_rates"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +42,7 @@ class ProviderEvidenceRecord:
     fallback_used: bool
     error_code: str
     created_at: datetime
+    cost_cny_ticks: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +123,6 @@ def _summarize_records(
     fallback_records = sum(1 for record in records if record.fallback_used)
     tokens_in = sum(max(0, record.tokens_in) for record in records)
     tokens_out = sum(max(0, record.tokens_out) for record in records)
-    cost_total = round(sum(max(0.0, record.cost) for record in records), 6)
 
     meter_totals: dict[str, float] = defaultdict(float)
     provider_event_records = 0
@@ -129,6 +134,7 @@ def _summarize_records(
     accepted_preflight_records = 0
     rejected_preflight_records = 0
     rejected_zero_usage_records = 0
+    rejected_usage_unknown_records = 0
     rejected_usage_violation_records = 0
     calibration_ratios: list[float] = []
     calibration_absolute_errors: list[int] = []
@@ -144,7 +150,14 @@ def _summarize_records(
         payload = _provider_payload(events_by_call, record.call_id)
         if payload:
             provider_event_records += 1
-        cost_mode = str(payload.get("cost_estimate_mode") or "unreported")
+        native = NATIVE_TEXT_COST in payload
+        if native:
+            mode = _dict(payload[NATIVE_TEXT_COST]).get("estimate_mode")
+            cost_mode = (
+                mode if isinstance(mode, str) and mode in _NATIVE_ESTIMATE_MODES else "unreported"
+            )
+        else:
+            cost_mode = str(payload.get("cost_estimate_mode") or "unreported")
         cost_modes[cost_mode] += 1
 
         affinity_applied = payload.get("cache_affinity_applied")
@@ -160,7 +173,9 @@ def _summarize_records(
         if cache_write > 0:
             cache_write_records += 1
         if cache_read > 0 or cache_write > 0:
-            cache_cost_modes.append(cost_mode)
+            cache_cost_modes.append(
+                "unreported" if native and record.cost_cny_ticks is None else cost_mode
+            )
 
         preflight_state = str(payload.get("context_preflight") or "")
         if preflight_state == "accepted":
@@ -174,11 +189,13 @@ def _summarize_records(
                     calibration_underestimates.append(record.tokens_in - estimated_input)
         elif preflight_state == "rejected":
             rejected_preflight_records += 1
-            zero_usage = record.tokens_in == 0 and record.tokens_out == 0 and record.cost == 0
-            if zero_usage:
-                rejected_zero_usage_records += 1
-            else:
+            if (record.tokens_in or record.tokens_out or record.cost or record.cost_cny_ticks
+                    or cache_read or cache_write or quantities["input_tokens_uncached"]):
                 rejected_usage_violation_records += 1
+            elif native and record.cost_cny_ticks is None:
+                rejected_usage_unknown_records += 1
+            else:
+                rejected_zero_usage_records += 1
 
     cache_read_tokens = round(meter_totals["cache_read_tokens"], 6)
     cache_write_tokens = round(meter_totals["cache_write_tokens"], 6)
@@ -226,13 +243,8 @@ def _summarize_records(
             "write_records": cache_write_records,
             "read_ratio": cache_read_ratio,
         },
+        "provider_cost_cny": cny_cost_from_calls((r.cost_cny_ticks, r.cost) for r in records),
         "cost": {
-            "total_usd": cost_total,
-            "per_success_usd": (
-                round(cost_total / successful_records, 6)
-                if successful_records
-                else None
-            ),
             "estimate_modes": dict(sorted(cost_modes.items())),
             "cache_monetary_evidence_status": _cache_monetary_status(
                 cache_read_tokens=cache_read_tokens,
@@ -244,6 +256,7 @@ def _summarize_records(
             "accepted_records": accepted_preflight_records,
             "rejected_records": rejected_preflight_records,
             "rejected_zero_usage_records": rejected_zero_usage_records,
+            "rejected_usage_unknown_records": rejected_usage_unknown_records,
             "rejected_usage_violation_records": rejected_usage_violation_records,
             "false_rejects_observable": False,
             "calibration": {
@@ -330,6 +343,8 @@ def _build_decision_support(summary: dict[str, object]) -> dict[str, object]:
         reason_codes.append("provider_evidence.context_metadata_missing")
     if int(preflight.get("rejected_usage_violation_records") or 0) > 0:
         reason_codes.append("provider_evidence.preflight_usage_violation")
+    if int(preflight.get("rejected_usage_unknown_records") or 0) > 0:
+        reason_codes.append("provider_evidence.preflight_usage_unknown")
     return {
         "cache_runtime_evidence_status": (
             "observed" if int(cache.get("read_records") or 0) > 0 else "not_observed"

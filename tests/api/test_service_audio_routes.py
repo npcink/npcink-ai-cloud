@@ -18,6 +18,7 @@ from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_session
 from app.core.models import (
     SITE_STATUS_ARCHIVED,
+    ServiceSetting,
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
@@ -26,6 +27,7 @@ from app.domain.hosted_model_defaults import (
     TEXT_AI_PROFILE_ID,
 )
 from app.domain.provider_connections.service import ProviderConnectionAdminService
+from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -35,6 +37,7 @@ from tests.api.service_routes_test_support import (
     _seed_openai_text_model_allowlist,
 )
 from tests.conftest import (
+    bind_priced_text_fixture,
     build_internal_headers,
     seed_provider_model_allowlist,
     seed_site_auth,
@@ -118,6 +121,10 @@ class FixedAudioSummaryScriptProvider:
 
 def _bind_audio_summary_script_profile(database_url: str, *, revision: str) -> None:
     with get_session(database_url) as session:
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        setting.config_json = {"providers": {
+            **setting.config_json["providers"], "minimax": {"daily_usd": 1, "monthly_usd": 1},
+        }}
         CatalogRepository(session).upsert_routing_binding(
             profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
             candidate_instance_ids=["openai-global-hosted-free-next"],
@@ -205,7 +212,6 @@ def test_admin_ai_resources_reads_injected_runtime_provider_adapters(
         providers={"openai": script_provider, "minimax": audio_provider},
         settings_overrides={
             "openai_api_key": "",
-            "minimax_provider_enabled": False,
             "minimax_api_key": "",
         },
     )
@@ -235,7 +241,6 @@ def test_admin_audio_workbench_creates_narration_job_and_exposes_result(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -403,7 +408,6 @@ def test_admin_audio_workbench_without_site_uses_active_preview_site(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -451,7 +455,6 @@ def test_admin_audio_workbench_without_active_site_returns_friendly_error(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -494,7 +497,6 @@ def test_admin_audio_workbench_rejects_unknown_preview_instance(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -536,7 +538,6 @@ def test_admin_audio_workbench_recent_runs_are_lightweight_runtime_evidence(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
@@ -596,12 +597,12 @@ def test_admin_audio_workbench_builds_summary_script_before_audio_job(
         tmp_path,
         providers={"minimax": audio_provider, "openai": script_provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
     _seed_minimax_audio_model_allowlist(database_url)
     _seed_openai_text_model_allowlist(database_url, model_ids=["gpt-hosted-free-next"])
+    bind_priced_text_fixture(database_url, script_provider)
     seed_verified_text_model_evidence(database_url)
     seed_site_auth(
         database_url,
@@ -664,12 +665,12 @@ def test_admin_audio_workbench_retries_transient_summary_script_failure(
         tmp_path,
         providers={"minimax": audio_provider, "openai": script_provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
     _seed_minimax_audio_model_allowlist(database_url)
     _seed_openai_text_model_allowlist(database_url, model_ids=["gpt-hosted-free-next"])
+    bind_priced_text_fixture(database_url, script_provider)
     seed_verified_text_model_evidence(database_url)
     seed_site_auth(
         database_url,
@@ -717,12 +718,12 @@ def test_admin_audio_workbench_returns_friendly_empty_summary_script_error(
         tmp_path,
         providers={"minimax": audio_provider, "openai": script_provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )
     _seed_minimax_audio_model_allowlist(database_url)
     _seed_openai_text_model_allowlist(database_url, model_ids=["gpt-hosted-free-next"])
+    bind_priced_text_fixture(database_url, script_provider)
     seed_verified_text_model_evidence(database_url)
     seed_site_auth(
         database_url,
@@ -771,7 +772,6 @@ def test_admin_audio_workbench_uses_wordpress_audio_routing_profile(
         tmp_path,
         providers={"minimax": provider},
         settings_overrides={
-            "minimax_provider_enabled": True,
             "minimax_api_key": "minimax-test-secret",
         },
     )

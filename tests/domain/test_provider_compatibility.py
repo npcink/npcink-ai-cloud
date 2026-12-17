@@ -5,6 +5,7 @@ import pytest
 from app.adapters.providers.compatibility import (
     assess_context_budget,
     build_prompt_cache_key,
+    estimate_provider_input_tokens,
     estimate_text_tokens,
     estimate_token_cost,
     is_context_overflow_error,
@@ -115,6 +116,31 @@ def test_cache_cost_is_conservative_when_cache_rates_are_unknown() -> None:
 
     assert estimate.total_cost == 0.011
     assert estimate.mode == "conservative_input_rate"
+
+
+@pytest.mark.parametrize("exact", [False, True])
+@pytest.mark.parametrize(
+    ("price_input", "price_read", "price_write", "output", "mode", "cost"),
+    [
+        (2.0, None, 0.0, 2, "partial_rates", 0.000014),
+        (2.0, 0.0, None, 0, "conservative_input_rate", 0.000026),
+        (0.0, None, 0.0, 0, "conservative_input_rate", 0.0),
+        (2.0, 0.0, 0.0, 0, "cache_rates", 0.0),
+        (None, 0.0, 6.0, 0, "cache_rates", 0.000078),
+    ],
+)
+def test_cache_fallback_preserves_missing_rate_priority_and_explicit_zero(
+    exact, price_input, price_read, price_write, output, mode, cost,
+) -> None:
+    usage = normalize_anthropic_usage({
+        "cache_read_input_tokens": 7, "cache_creation_input_tokens": 13, "output_tokens": output,
+    })
+    estimate = estimate_token_cost(
+        usage,
+        price_input=price_input, price_output=None,
+        price_cache_read=price_read, price_cache_write=price_write, exact=exact,
+    )
+    assert (estimate.mode, estimate.total_cost) == (mode, cost)
 
 
 def test_observed_provider_cohort_repricing_uses_cache_rates_without_double_counting() -> (
@@ -288,3 +314,56 @@ def test_context_budget_counts_cjk_and_rejects_before_the_provider_limit() -> No
     assert rejected.fits is False
     assert accepted is not None
     assert accepted.fits is True
+
+
+@pytest.mark.parametrize("endpoint", ["chat_completions", "responses", "ollama_chat"])
+def test_text_estimate_counts_only_the_effective_structured_schema(endpoint: str) -> None:
+    def response_format(description: str) -> dict:
+        return {"type": "json_schema", "json_schema": {
+            "name": "answer", "schema": {"type": "object", "description": description},
+        }}
+
+    small = response_format("字")
+    large = response_format("字" * 600)
+    request = {"input": "字", "tools": [{"type": "function", "name": "lookup"}]}
+    baseline = estimate_provider_input_tokens(request, endpoint_variant=endpoint)
+    assert baseline > 1  # the existing tool estimate still contributes
+
+    def estimate(**options: object) -> int:
+        return estimate_provider_input_tokens({**request, **options}, endpoint_variant=endpoint)
+
+    # 34 ASCII JSON characters (9 estimated tokens), plus one token per Chinese character.
+    assert estimate(response_format=small) == baseline + 10
+    assert estimate(response_format=large) == baseline + 609
+    assert estimate(response_format=small, params={"response_format": large}) == baseline + 609
+    assert estimate(response_format=large, params={"response_format": small},
+                    metadata={"response_format": large}) == baseline + 10
+    assert estimate(metadata={"response_format": large}) == baseline
+    assert estimate(response_format=large, params={"response_format": None}) == baseline
+    assert estimate(response_format={"type": "json_object", "json_schema": large}) == baseline
+    assert estimate(response_format="json_object") == baseline
+
+
+def test_responses_estimate_recognizes_flat_schema_without_double_counting_wrapper() -> None:
+    schema = {"type": "object", "description": "字"}
+    flat = {"type": "json_schema", "name": "answer", "schema": schema}
+    assert estimate_provider_input_tokens({"input": "字", "response_format": flat},
+                                          endpoint_variant="responses") == 11
+    # The adapter flattens the wrapper instead of using its sibling schema.
+    both = {**flat, "json_schema": {"schema": {**schema, "description": "字" * 600}}}
+    assert estimate_provider_input_tokens({"input": "字", "response_format": both},
+                                          endpoint_variant="responses") == 610
+    assert estimate_provider_input_tokens({"input": "字", "response_format": flat},
+                                          endpoint_variant="ollama_chat") == 1
+
+
+@pytest.mark.parametrize(("kind", "endpoint"), [
+    ("vision", "responses"), ("embedding", "embeddings"), ("embedding", "ollama_embeddings"),
+])
+def test_text_schema_does_not_change_non_text_context_estimates(kind: str, endpoint: str) -> None:
+    input_payload = {"input": "字", "response_format": {"type": "json_schema", "json_schema": {
+        "schema": {"type": "object", "description": "字" * 600},
+    }}}
+    assessment = assess_context_budget(input_payload, context_window=4096,
+                                       execution_kind=kind, endpoint_variant=endpoint)
+    assert assessment is not None and assessment.estimated_input_tokens == 1

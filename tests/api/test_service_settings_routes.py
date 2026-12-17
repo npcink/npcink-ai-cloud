@@ -5,8 +5,6 @@ import json
 from pathlib import Path
 
 import pytest
-from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
 from sqlalchemy import select
 
 from app.api.routes import service as service_routes
@@ -16,6 +14,7 @@ from app.core.models import (
     CatalogInstance,
     CatalogModel,
     CatalogProvider,
+    ProviderConnection,
     RoutingBinding,
     ServiceAuditEvent,
     ServiceSetting,
@@ -26,6 +25,7 @@ from app.core.secrets import (
 )
 from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from app.setup.security import sha256_text
+from tests.alipay_test_support import alipay_test_keys
 from tests.api.service_routes_test_support import (
     _build_client,
     _runtime_service_settings,
@@ -44,24 +44,6 @@ MALICIOUS_EXCEPTION_DETAIL = (
     "database_password=super-secret-token"
 )
 TEST_ADMIN_KEY = "nca_admin_npcink-cloud-admin-key-test-32"
-
-
-def _alipay_test_keys() -> tuple[str, str]:
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    private_pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode("utf-8")
-    public_pem = (
-        private_key.public_key()
-        .public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-        .decode("utf-8")
-    )
-    return private_pem, public_pem
 
 
 def _seed_verified_multimodal_text_model(database_url: str) -> None:
@@ -360,7 +342,7 @@ def test_admin_operational_readiness_projection_is_bounded_and_fail_closed() -> 
 
 def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
-    alipay_private_key, alipay_public_key = _alipay_test_keys()
+    _, alipay_private_key, alipay_public_key = alipay_test_keys()
 
     initial_response = client.get(
         "/internal/service/admin/service-settings",
@@ -1132,145 +1114,53 @@ def test_admin_provider_account_spend_budget_save_and_runtime_projection(
     assert provider_budget["enabled"] is False
     assert provider_budget["configured"] is False
     assert provider_budget["status"] == "disabled"
-    assert provider_budget["config"] == {
-        "warning_ratio": 0.8,
-        "conservative_unpriced_cost_usd": 0.05,
-        "require_provider_configuration": True,
-        "providers": [],
-    }
+    assert provider_budget["revision"] is None
+    assert provider_budget["config"] == {"warning_ratio": 0.8, "providers": []}
     assert provider_budget["runtime"]["status"] == "disabled"
     assert provider_budget["runtime"]["items"] == []
     assert provider_budget["runtime"]["connections"] == []
     assert provider_budget["runtime"]["period_timezone"] == "UTC"
 
+    with get_session(database_url) as session:
+        session.add(ProviderConnection(
+            connection_id="openai", display_name="OpenAI", provider_type="openai_compatible",
+        ))
+        session.commit()
+    endpoint = "/internal/service/admin/service-settings/provider-account-spend-budget"
+    entry = {"provider_id": "openai", "daily_cny": 5, "monthly_cny": 100}
+    payload = {"expected_revision": None, "warning_ratio": 0.9, "providers": [entry]}
+    assert client.patch(endpoint, json=payload).status_code == 401
+    defaults = client.patch(
+        endpoint, json={}, headers=build_internal_headers(idempotency_key="budget-empty")
+    )
+    assert defaults.status_code == 422
     saved = client.patch(
-        "/internal/service/admin/service-settings/provider-account-spend-budget",
-        json={
-            "enabled": True,
-            "warning_ratio": 0.9,
-            "conservative_unpriced_cost_usd": 0.02,
-            "require_provider_configuration": False,
-            "providers": [
-                {
-                    "provider_id": "openai",
-                    "account_class": "paid",
-                    "daily_usd": 5,
-                    "monthly_usd": 100,
-                }
-            ],
-        },
-        headers=build_internal_headers(
-            idempotency_key="service-settings-provider-budget-001"
-        ),
+        endpoint, json=payload, headers=build_internal_headers(idempotency_key="budget-valid")
     )
     assert saved.status_code == 200, saved.text
-    assert saved.json()["data"]["enabled"] is True
-    assert saved.json()["data"]["status"] == "ready"
-    assert saved.json()["data"]["config"] == {
-        "warning_ratio": 0.9,
-        "conservative_unpriced_cost_usd": 0.02,
-        "require_provider_configuration": False,
-        "providers": [
-            {
-                "provider_id": "openai",
-                "account_class": "paid",
-                "daily_usd": 5.0,
-                "monthly_usd": 100.0,
-            }
-        ],
-    }
-
+    result = saved.json()["data"]
+    assert result["enabled"] is True and result["status"] == "ready"
+    assert result["config"] == {"warning_ratio": 0.9, "providers": [
+        {**entry, "unit": "CNY", "account_class": "paid", "status": "ready"},
+    ]}
     reloaded = client.get(
-        "/internal/service/admin/service-settings",
-        headers=build_internal_headers(),
+        "/internal/service/admin/service-settings", headers=build_internal_headers()
     )
     assert reloaded.status_code == 200, reloaded.text
-    runtime = reloaded.json()["data"]["settings"]["provider_budget"]["runtime"]
-    assert runtime["status"] == "ok"
-    assert runtime["warning_ratio"] == 0.9
-    assert runtime["configured_provider_count"] == 1
-    assert runtime["missing_provider_ids"] == []
-    assert {(item["provider_id"], item["period_kind"]) for item in runtime["items"]} == {
-        ("openai", "day"),
-        ("openai", "month"),
-    }
-    assert all(item["reserved_cost_usd"] == 0.0 for item in runtime["items"])
-
-    invalid_cases = (
-        (
-            "service-settings-provider-budget-ratio-invalid",
-            {"warning_ratio": 1.5},
-            None,
-        ),
-        (
-            "service-settings-provider-budget-paid-limits",
-            {"providers": [{"provider_id": "openai", "daily_usd": 0, "monthly_usd": 100}]},
-            "service_settings.provider_budget_paid_limits_required",
-        ),
-        (
-            "service-settings-provider-budget-duplicate",
-            {
-                "providers": [
-                    {"provider_id": "openai", "daily_usd": 1, "monthly_usd": 10},
-                    {"provider_id": "openai", "daily_usd": 2, "monthly_usd": 20},
-                ]
-            },
-            "service_settings.provider_budget_provider_duplicate",
-        ),
-        (
-            "service-settings-provider-budget-empty",
-            {"providers": []},
-            "service_settings.provider_budget_provider_required",
-        ),
-        (
-            "service-settings-provider-budget-unknown-field",
-            {"timezone": "UTC"},
-            None,
-        ),
+    reloaded_budget = reloaded.json()["data"]["settings"]["provider_budget"]
+    assert reloaded_budget["revision"] == result["revision"]
+    runtime = reloaded_budget["runtime"]
+    assert runtime["status"] == "ok" and runtime["warning_ratio"] == 0.9
+    assert runtime["configured_provider_count"] == 1 and runtime["missing_provider_ids"] == []
+    assert [
+        (item["provider_id"], item["period_kind"], item["unit"], item["reserved_cost_cny"])
+        for item in runtime["items"]
+    ] == [("openai", "day", "CNY", 0), ("openai", "month", "CNY", 0)]
+    stale = client.patch(
+        endpoint, json=payload, headers=build_internal_headers(idempotency_key="budget-stale")
     )
-    valid_payload = {
-        "enabled": True,
-        "warning_ratio": 0.9,
-        "conservative_unpriced_cost_usd": 0.02,
-        "require_provider_configuration": False,
-        "providers": [
-            {"provider_id": "openai", "account_class": "paid", "daily_usd": 5, "monthly_usd": 100}
-        ],
-    }
-    for idempotency_key, override, error_code in invalid_cases:
-        response = client.patch(
-            "/internal/service/admin/service-settings/provider-account-spend-budget",
-            json={**valid_payload, **override},
-            headers=build_internal_headers(idempotency_key=idempotency_key),
-        )
-        if error_code is None:
-            assert response.status_code == 422, response.text
-        else:
-            assert response.status_code == 400, response.text
-            assert response.json()["error_code"] == error_code
-
-    disabled = client.patch(
-        "/internal/service/admin/service-settings/provider-account-spend-budget",
-        json={
-            "enabled": False,
-            "warning_ratio": 0.9,
-            "conservative_unpriced_cost_usd": 0.02,
-            "require_provider_configuration": False,
-            "providers": [
-                {
-                    "provider_id": "openai",
-                    "account_class": "paid",
-                    "daily_usd": 5,
-                    "monthly_usd": 100,
-                }
-            ],
-        },
-        headers=build_internal_headers(
-            idempotency_key="service-settings-provider-budget-disabled"
-        ),
-    )
-    assert disabled.status_code == 200, disabled.text
-    assert disabled.json()["data"]["enabled"] is False
+    assert stale.status_code == 409
+    assert stale.json()["error_code"] == "service_settings.provider_budget_revision_changed"
 
     with get_session(database_url) as session:
         events = list(

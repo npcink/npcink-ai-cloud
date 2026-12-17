@@ -3,11 +3,14 @@ from __future__ import annotations
 import base64
 import os
 import socket
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import jwt
 import pytest
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 os.environ.setdefault("NPCINK_CLOUD_ENVIRONMENT", "test")
 os.environ["NPCINK_CLOUD_INTERNAL_AUTH_TOKEN"] = "npcink-cloud-internal-test-token-32b"
@@ -29,22 +32,10 @@ for _provider_env_name in (
     "NPCINK_CLOUD_TEI_API_KEY",
     "NPCINK_CLOUD_OPENROUTER_API_KEY",
     "NPCINK_CLOUD_SILICONFLOW_API_KEY",
-    "NPCINK_CLOUD_WEB_SEARCH_TAVILY_API_KEY",
-    "NPCINK_CLOUD_WEB_SEARCH_TAVILY_API_KEYS",
-    "NPCINK_CLOUD_WEB_SEARCH_TAVILY_API_KEY_LABELS",
-    "NPCINK_CLOUD_WEB_SEARCH_BOCHA_API_KEY",
-    "NPCINK_CLOUD_WEB_SEARCH_JINA_READER_API_KEY",
-    "NPCINK_CLOUD_WEB_SEARCH_APIFY_API_TOKEN",
-    "NPCINK_CLOUD_WEB_SEARCH_ANYSEARCH_API_KEY",
 ):
     os.environ[_provider_env_name] = ""
-os.environ["NPCINK_CLOUD_WEB_SEARCH_PROVIDER"] = "disabled"
-os.environ["NPCINK_CLOUD_WEB_SEARCH_JINA_READER_ENABLED"] = "false"
 for _provider_flag_name in (
-    "NPCINK_CLOUD_LITELLM_PROVIDER_ENABLED",
-    "NPCINK_CLOUD_VLLM_PROVIDER_ENABLED",
     "NPCINK_CLOUD_TEI_PROVIDER_ENABLED",
-    "NPCINK_CLOUD_OPENROUTER_PROVIDER_ENABLED",
     "NPCINK_CLOUD_SILICONFLOW_PROVIDER_ENABLED",
 ):
     os.environ[_provider_flag_name] = "false"
@@ -53,7 +44,13 @@ os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_EMBEDDING_PROVIDER"] = "deterministic"
 os.environ["NPCINK_CLOUD_SITE_KNOWLEDGE_VECTOR_BACKEND"] = "postgres_json"
 os.environ["NPCINK_CLOUD_OTEL_EXPORTER_OTLP_ENDPOINT"] = ""
 
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.providers.base import ProviderAdapter
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.api.auth import build_portal_session_token
 from app.core.config import Settings
 from app.core.db import get_session
@@ -65,9 +62,11 @@ from app.core.models import (
     AccountSubscription,
     CatalogCapabilityEvidence,
     CatalogInstance,
+    CatalogModel,
     Plan,
     PlanVersion,
     ProviderConnection,
+    ServiceSetting,
     Site,
     SiteApiKey,
 )
@@ -78,15 +77,13 @@ from app.core.security import (
     build_hmac_signature,
     build_secret_hash,
 )
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.commercial.service import CommercialService
-from app.domain.model_capabilities.contracts import build_provider_connection_route_identity
-from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
-    embedding_probe_fingerprint,
-    image_generation_probe_fingerprint,
-    text_model_probe_fingerprint,
-    vision_probe_fingerprint,
+from app.domain.model_capabilities.evidence import (
+    capability_route_fingerprint,
+    text_dispatch_fingerprint,
 )
+from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 
 TEST_SECRET = "npcink-cloud-test-secret-for-hmac-sha256-32b"
 TEST_KEY_ID = "key_default"
@@ -263,6 +260,75 @@ def seed_site_auth(
         session.commit()
 
 
+def bind_fixture_provider_route(
+    database_url: str, adapter: Any, *, connection_id: str = "openai",
+) -> None:
+    """Bind an explicitly chosen offline adapter to this fixture's saved connection."""
+    with get_session(database_url) as session:
+        row = session.get_one(ProviderConnection, connection_id)
+        adapter.base_url = row.base_url
+        adapter.connection_route = provider_connection_route(row)
+
+
+def bind_priced_text_fixture(database_url: str, adapter: Any) -> None:
+    """Give each sample slot its own model so one frozen quote cannot authorize another slot."""
+    with get_session(database_url) as session:
+        row = session.get_one(ProviderConnection, "openai")
+        if session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET) is None:
+            models = list(row.config_json["model_ids"])
+            instances = list(session.scalars(select(CatalogInstance).join(CatalogModel).where(
+                CatalogInstance.provider_id == "openai", CatalogModel.feature == "text",
+                CatalogModel.model_id.in_(models),
+            )))
+            for instance in instances:
+                if instance.model_id != "gpt-4.1-mini" or instance.instance_id.endswith(
+                    "-balanced"
+                ):
+                    continue
+                instance.model_id = f"fixture-{instance.instance_id}"
+                models.append(instance.model_id)
+                session.add(CatalogModel(model_id=instance.model_id, provider_id="openai",
+                    family="gpt-4.1", feature="text", status="available", revision="fixture"))
+            row.config_json = {**row.config_json, "model_ids": models}
+            session.flush()
+            seed_text_pricing(session, [instance.instance_id for instance in instances])
+            session.commit()
+    bind_fixture_provider_route(database_url, adapter)
+
+
+def bound_openai_fixture(
+    database_url: str, adapter: ProviderAdapter | None = None,
+) -> ProviderAdapter:
+    """Use offline execution under the same saved identity as these contract fixtures."""
+    chosen = OpenAIProviderAdapter(api_key=None) if adapter is None else adapter
+    bind_priced_text_fixture(database_url, chosen)
+    return chosen
+
+
+def seed_text_pricing(
+    session: Session, instance_ids: Sequence[str], *,
+    daily_cny: float = 10, input_rate: float = 2, output_rate: float = 8,
+) -> None:
+    """Store synthetic CNY rates on exact configured fixture routes, not on model aliases."""
+    routes = provider_route_identities(
+        CatalogRepository(session).list_enabled_provider_connections()
+    )
+    providers = {}
+    for instance_id in instance_ids:
+        instance = session.get_one(CatalogInstance, instance_id)
+        model = session.get_one(CatalogModel, instance.model_id)
+        model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture-cny",
+            "price_input": input_rate, "price_output": output_rate,
+            "route_fingerprint": text_dispatch_fingerprint(instance, routes[instance.provider_id]),
+        }}
+        providers[instance.provider_id] = {"daily_cny": daily_cny, "monthly_cny": 10}
+    session.add(ServiceSetting(
+        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+        enabled=True, status="ready", config_json={"providers": providers},
+    ))
+
+
 def seed_openai_model_allowlist(
     database_url: str,
     *,
@@ -334,43 +400,17 @@ def seed_provider_model_allowlist(
 def seed_verified_capability_evidence_for_catalog(database_url: str) -> None:
     """Seed current route evidence for tests exercising runtime execution."""
     seed_verified_text_model_evidence(database_url)
-    fingerprint_builders = {
-        "vision": vision_probe_fingerprint,
-        "embedding": embedding_probe_fingerprint,
-        "image_generation": image_generation_probe_fingerprint,
-        "audio_generation": audio_generation_probe_fingerprint,
-    }
     checked_at = datetime.now(UTC)
     with get_session(database_url) as session:
-        connection_ids_by_provider: dict[str, str] = {}
-        for connection in session.query(ProviderConnection).filter(
-            ProviderConnection.enabled.is_(True)
-        ):
-            config = connection.config_json if isinstance(connection.config_json, dict) else {}
-            provider_id = str(config.get("provider_id") or connection.connection_id or "").strip()
-            if provider_id:
-                identity = (
-                    build_provider_connection_route_identity(
-                        connection_id=connection.connection_id,
-                        base_url=str(connection.base_url or ""),
-                        config=config,
-                    )
-                    if connection.connection_id != provider_id
-                    else provider_id
-                )
-                connection_ids_by_provider.setdefault(
-                    provider_id,
-                    identity,
-                )
+        routes = provider_route_identities(
+            CatalogRepository(session).list_enabled_provider_connections()
+        )
         for instance in session.query(CatalogInstance).all():
-            for capability, build_fingerprint in fingerprint_builders.items():
-                route_fingerprint = build_fingerprint(
-                    provider_connection_id=connection_ids_by_provider.get(
-                        instance.provider_id, instance.provider_id
-                    ),
-                    model_id=instance.model_id,
-                    endpoint_variant=instance.endpoint_variant,
+            for capability in ("vision", "embedding", "image_generation", "audio_generation"):
+                route_fingerprint = capability_route_fingerprint(
+                    capability=capability, instance=instance, route_identities=routes,
                 )
+                assert route_fingerprint is not None
                 evidence = session.scalar(
                     select(CatalogCapabilityEvidence).where(
                         CatalogCapabilityEvidence.instance_id == instance.instance_id,
@@ -576,20 +616,18 @@ def seed_verified_text_model_evidence(database_url: str) -> None:
     """Explicit fake composite evidence for tests not exercising qualification itself."""
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        identities = repository.provider_route_identities(include_connection_config=True)
+        identities = provider_route_identities(repository.list_enabled_provider_connections())
         for instance in session.query(CatalogInstance).all():
-            identity = identities.get(instance.provider_id)
-            if not identity or not {"text", "vision"}.intersection(instance.capability_tags):
+            fingerprint = capability_route_fingerprint(
+                capability="text", instance=instance, route_identities=identities,
+            )
+            if not fingerprint or not {"text", "vision"}.intersection(instance.capability_tags):
                 continue
             repository.upsert_capability_evidence(
                 instance_id=instance.instance_id,
                 capability="text",
                 state="verified",
-                route_fingerprint=text_model_probe_fingerprint(
-                    provider_connection_id=identity,
-                    model_id=instance.model_id,
-                    endpoint_variant=instance.endpoint_variant,
-                ),
+                route_fingerprint=fingerprint,
                 source="test_fixture",
                 revision="test-fixture",
                 checked_at=datetime.now(UTC),

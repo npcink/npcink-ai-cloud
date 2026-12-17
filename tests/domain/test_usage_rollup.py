@@ -32,7 +32,7 @@ from app.domain.usage.rollup import (
     UsageRollupService,
 )
 from app.domain.usage.service import UsageService
-from tests.conftest import seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -457,7 +457,9 @@ def test_usage_rollup_service_writes_summary_profile_and_instance_snapshots(
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha")
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
+    runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -555,7 +557,9 @@ def test_usage_rollup_service_stores_router_performance_projection_batches(
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha")
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
+    runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -634,7 +638,9 @@ def test_usage_rollup_service_stores_router_diagnostics_projection_batches(
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
+    runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -700,7 +706,9 @@ def test_usage_rollup_service_stores_latency_probe_projection_batches(
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
+    runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -837,7 +845,9 @@ def test_usage_rollup_service_stores_alert_provider_degradation_batches(
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
+    runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",

@@ -3,10 +3,8 @@ import pytest
 from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.models import ProviderConnection
-from app.domain.provider_connections.service import (
-    _catalog_preview_model,
-    _merge_configured_catalog_candidates,
-)
+from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
+from app.domain.provider_connections.service import _catalog_preview_model
 
 MODEL = "gpt-image-2.5-flare"
 
@@ -104,6 +102,23 @@ def test_legacy_endpoint_declaration_without_provenance_is_ignored() -> None:
     assert [item.endpoint_variant for item in seed.instances] == ["image_generations"]
 
 
+def test_legacy_image_hints_do_not_expand_dedicated_missing_model_fallback() -> None:
+    models = ["gpt-image-demo", "Z-Image-Turbo", "ernie-image", "qwen-image-demo"]
+    row = ProviderConnection(
+        connection_id="legacy", provider_type="legacy", config_json={"model_ids": models},
+        metadata_json={"model_catalog_preview": {"models": [
+            {"model_id": "qwen-image-demo", "feature": "vision"},
+        ]}},
+    )
+    snapshot = ProviderCatalogSnapshot("legacy", "Legacy", "legacy", [])
+    dedicated = merge_configured_catalog_candidates(row, snapshot)
+    assert [seed.feature for seed in dedicated.models] == [
+        "image_generation", "text", "text", "vision",
+    ]
+    adapter = OpenAIProviderAdapter()
+    assert all(adapter._infer_catalog_feature(model, {}) == "image_generation" for model in models)
+
+
 def test_partial_catalog_retains_manual_endpoints_without_verification() -> None:
     overrides = {
         MODEL: {
@@ -131,8 +146,8 @@ def test_partial_catalog_retains_manual_endpoints_without_verification() -> None
         adapter_type="openai",
         models=[],
     )
-    first = _merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
-    second = _merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
+    first = merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
+    second = merge_configured_catalog_candidates(connection, snapshot, adapter=adapter)
     assert first == second
     assert connection.config_json["model_metadata_overrides"] == overrides
     seed = first.models[0]
@@ -188,7 +203,7 @@ def test_disabled_capability_rejects_stale_binding_before_upstream_dispatch() ->
 
 
 @pytest.mark.parametrize(("feature", "endpoint"), [
-    ("text", "chat_completions"), ("vision", "responses"), ("embedding", "embeddings"),
+    ("text", "chat_completions"), ("vision", "chat_completions"), ("embedding", "embeddings"),
 ])
 def test_unified_feature_correction_replaces_conflicting_catalog_capabilities(
     feature: str, endpoint: str,

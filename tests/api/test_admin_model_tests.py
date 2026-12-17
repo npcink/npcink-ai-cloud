@@ -110,6 +110,21 @@ def post(client: Any, key: str = "test-model", **overrides: Any) -> Any:
     )
 
 
+def test_saved_compatible_connection_without_kind_uses_provider_type(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "local")
+        assert connection is not None
+        connection.config_json = {"secretless": True, "model_ids": ["model"]}
+        session.commit()
+    assert post(client, "wrong-case", model_id="Local/model").status_code == 409
+    assert post(client, "wrong-vendor", model_id="other/model").status_code == 409
+    assert post(client, "raw").status_code == 200
+    assert [item.model_id for item in requests] == ["local/model"]
+
+
 def test_exact_model_dispatch_audit_and_duplicate_guard(tmp_path: Path, monkeypatch: Any) -> None:
     database_url, client, requests = setup_model(tmp_path, monkeypatch)
     response = post(client)
@@ -120,6 +135,7 @@ def test_exact_model_dispatch_audit_and_duplicate_guard(tmp_path: Path, monkeypa
     assert data["output_text"] == "private-output"
     assert data["fallback_count"] == 0
     assert data["test_id"].startswith("model_test_")
+    assert not {"cost", "amount_usd", "basis"}.intersection(data)
     assert len(requests) == 1
     assert requests[0].policy["allow_fallback"] is False
     assert requests[0].instance_id == "local-instance"
@@ -135,20 +151,11 @@ def test_exact_model_dispatch_audit_and_duplicate_guard(tmp_path: Path, monkeypa
         serialized = json.dumps(audit.payload_json)
         assert "private-input" not in serialized and "private-output" not in serialized
         assert data["test_id"] in serialized
+        assert not any(field in serialized for field in ("amount_usd", "basis", "models.dev"))
         assert session.scalar(select(RunRecord)) is None
 
 
-@pytest.mark.parametrize(
-    "mode,expected",
-    [("unpriced", 0.05), ("partial_rates", 0.05), ("", 0.05), ("standard_rates", 0)],
-)
-def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
-    tmp_path: Path,
-    monkeypatch: Any,
-    mode: str,
-    expected: float,
-) -> None:
-    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+def enable_test_budget(database_url: str) -> None:
     with get_session(database_url) as session:
         session.add(
             ServiceSetting(
@@ -165,6 +172,20 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
             )
         )
         session.commit()
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [("unpriced", 0.05), ("partial_rates", 0.05), ("", 0.05), ("standard_rates", 0)],
+)
+def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
+    tmp_path: Path,
+    monkeypatch: Any,
+    mode: str,
+    expected: float,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    enable_test_budget(database_url)
 
     class InspectingAdapter:
         def execute(self, request: Any) -> ProviderExecutionResult:
@@ -201,7 +222,7 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
     assert data["output_text"] == "" and data["reasoning_tokens"] == 2048
     with get_session(database_url) as session:
         assert all(
-            row.reserved_cost_usd == pytest.approx(expected)
+            row.reserved_cost == pytest.approx(expected)
             for row in session.scalars(select(ProviderBudgetCounter))
         )
     if expected:
@@ -209,7 +230,33 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
         assert len(requests) == 1
 
 
-@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat"])
+@pytest.mark.parametrize("endpoint", ["chat_completions", "responses"])
+def test_model_test_never_guesses_between_protocols(
+    tmp_path: Path, monkeypatch: Any, endpoint: str,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    enable_test_budget(database_url)
+    with get_session(database_url) as session:
+        session.add(CatalogInstance(
+            instance_id="other", provider_id="local", model_id="local/model",
+            endpoint_variant=endpoint, region="local", is_default=True,
+        ))
+        session.commit()
+    response = post(client)
+    if endpoint == "chat_completions":
+        assert response.status_code == 200
+        assert [request.instance_id for request in requests] == ["other"]
+        with get_session(database_url) as session:
+            assert len(session.scalars(select(ProviderBudgetClaim)).all()) == 2
+    else:
+        assert response.status_code == 409
+        assert response.json()["error_code"] == "model_test.catalog_unconfirmed"
+        assert not requests
+        with get_session(database_url) as session:
+            assert session.scalar(select(ProviderBudgetClaim)) is None
+
+
+@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat", "responses"])
 def test_vision_default_image_and_no_remote_fetch(
     tmp_path: Path,
     monkeypatch: Any,
@@ -221,8 +268,16 @@ def test_vision_default_image_and_no_remote_fetch(
         session.commit()
     assert post(client, capability="vision").status_code == 200
     assert requests[0].endpoint_variant == endpoint
-    content = requests[0].input_payload["messages"][0]["content"]
-    assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
+    payload = requests[0].input_payload
+    if endpoint == "responses":
+        assert "messages" not in payload
+        content = payload["input"][0]["content"]
+        assert [part["type"] for part in content] == ["input_text", "input_image"]
+        assert content[1]["image_url"].startswith("data:image/png;base64,")
+    else:
+        assert "input" not in payload
+        content = payload["messages"][0]["content"]
+        assert content[1]["image_url"]["url"].startswith("data:image/png;base64,")
     response = post(client, "invalid-image", capability="vision", image_data_url="http://internal/")
     assert response.status_code == 422
     assert len(requests) == 1
@@ -259,7 +314,7 @@ def test_auth_validation_budget_and_safe_failure(tmp_path: Path, monkeypatch: An
     def denied(*_: Any, **__: Any) -> None:
         raise ProviderExecutionError("provider.budget_exceeded", "secret upstream request")
 
-    monkeypatch.setattr(ProviderBudgetService, "claim_before_dispatch", denied)
+    monkeypatch.setattr(ProviderBudgetService, "reserve_legacy", denied)
     response = post(client, "budget-denied")
     assert response.status_code == 502
     assert response.json()["error_code"] == "provider.budget_exceeded"
@@ -333,124 +388,132 @@ def test_secretless_saved_connection_survives_redacted_preview_and_edit(
     )
     assert disabled["configured"] is False
 
-
 @pytest.mark.parametrize(
-    "rates,usage,reported,expected,basis,conservative",
+    "evidence",
     [
-        ({"input": 2, "output": 4}, {}, "", 0.000056, "catalog", False),
-        (
-            {"input": 2, "output": 4, "cache_read": 0.2},
-            {"cache_read_tokens": 10},
-            "",
-            0.000038,
-            "catalog",
-            False,
-        ),
-        ({"input": 2, "output": 4}, {"cache_read_tokens": 10}, "", 0.000056, "catalog", True),
-        ({"input": 2, "output": None}, {}, "", None, "unavailable", False),
-        ({"input": None, "output": None}, {}, "", None, "unavailable", False),
-        ({"input": 0, "output": 0}, {}, "", 0, "catalog", False),
-        ({"input": 0.000001, "output": 0.000001}, {}, "", 0.00000000002, "catalog", False),
-        ({"input": -2, "output": 4}, {}, "", None, "unavailable", False),
-        ({"input": 2, "output": float("nan")}, {}, "", None, "unavailable", False),
-        (
-            {"input": None, "output": None},
-            {},
-            "provider_reported",
-            0.003,
-            "provider_reported",
-            False,
-        ),
-        (
-            {"input": 2, "output": 4},
-            {"tokens_in": 0, "tokens_out": 0},
-            "",
-            None,
-            "unavailable",
-            False,
-        ),
+        {"model": {"raw_json": {"image_price_cny": None}}},
+        {"model": {"raw_json": {"text_price_cny": {"unit": "per_million_tokens_cny"}}}},
+        {"connection": {"config": {"model_metadata_overrides": {
+            " local/model ": {"text_price_cny": None},
+        }}}},
+        {"connection": {"metadata": {"model_metadata_overrides": {
+            "local/model": {"text_price_cny": {"unit": "bad"}},
+        }}}},
+        {"connection": {"config": {"daily_cny": 1}}},
+        {"connection": {"config": {"spend_budget": {"daily_usd": 1, "daily_cny": None}}}},
+        {"connection": {"metadata": {"spend_budget": {"unit": "CNY", "daily_cny": "bad"}}}},
+        {"setting": {"providers": {"local": {"daily_cny": 1, "monthly_cny": 2}}}},
+        {"other_connection": {"provider_id": "local", "config": {
+            "spend_budget": {"daily_cny": 1, "monthly_cny": 2},
+        }}},
     ],
 )
-def test_model_test_cost_is_truthful(
-    tmp_path: Path,
-    monkeypatch: Any,
-    rates: Any,
-    usage: Any,
-    reported: str,
-    expected: float | None,
-    basis: str,
-    conservative: bool,
+def test_native_or_mixed_pricing_never_enters_usd_model_test(
+    tmp_path: Path, monkeypatch: Any, evidence: dict[str, Any],
 ) -> None:
-    database_url, client, _ = setup_model(tmp_path, monkeypatch)
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
     with get_session(database_url) as session:
         model = session.get(CatalogModel, "local/model")
-        model.price_input, model.price_output = rates["input"], rates["output"]
-        model.raw_json = {"runtime_pricing": {"cache_read": rates.get("cache_read")}}
+        connection = session.get(ProviderConnection, "local")
+        if "model" in evidence:
+            model.raw_json = evidence["model"]["raw_json"]
+        if "connection" in evidence:
+            connection.config_json = {
+                **connection.config_json,
+                **evidence["connection"].get("config", {}),
+            }
+            connection.metadata_json = evidence["connection"].get("metadata", {})
+        if "setting" in evidence:
+            session.add(ServiceSetting(
+                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                setting_kind="runtime", enabled=True, status="ready",
+                config_json=evidence["setting"],
+            ))
+        if "other_connection" in evidence:
+            other = evidence["other_connection"]
+            session.add(ProviderConnection(
+                connection_id="local-secondary", provider_type="openai_compatible",
+                display_name="Local secondary", enabled=True, source_role="execution_source",
+                config_json={"provider_id": other["provider_id"], "kind": "openai_compatible",
+                             "secretless": True, **other["config"]},
+                metadata_json={},
+            ))
         session.commit()
+    response = post(client)
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "model_test.native_pricing_unavailable"
+    assert requests == []
+    with get_session(database_url) as session:
+        assert list(session.scalars(select(ProviderBudgetClaim))) == []
+        assert list(session.scalars(select(ProviderBudgetCounter))) == []
 
-    class Adapter:
-        def execute(self, _: Any) -> ProviderExecutionResult:
-            return ProviderExecutionResult(
-                output={"output_text": "answer"},
-                latency_ms=1,
-                cost=0.003 if reported else 0,
-                cost_estimate_mode=reported,
-                **{"tokens_in": 12, "tokens_out": 8, **usage},
-            )
 
-    monkeypatch.setattr(model_tests, "build_provider_adapter_from_connection", lambda *_: Adapter())
+def test_unrelated_native_budget_does_not_block_legacy_model_test(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"providers": {"other": {"daily_cny": 1, "monthly_cny": 2},
+                                       "local": {"daily_usd": 1, "monthly_usd": 2}}},
+        ))
+        session.commit()
     response = post(client)
     assert response.status_code == 200, response.text
-    cost = response.json()["data"]["cost"]
-    assert cost["basis"] == basis
-    if expected is None:
-        assert cost["amount_usd"] is None
-    else:
-        assert cost["amount_usd"] == pytest.approx(expected)
-    assert cost.get("conservative_cache_rate", False) is conservative
+    assert len(requests) == 1
 
 
 @pytest.mark.parametrize(
-    "case", ["current", "expired", "superseded", "failed", "future", "alias", "other-provider"]
+    "budget_config",
+    [
+        {"require_provider_configuration": False, "providers": None},
+        {
+            "require_provider_configuration": False,
+            "providers": {"local": {"daily_usd": 1, "monthly_usd": 9}},
+            "daily_cny": None,
+        },
+        {"providers": [{"local": {"daily_cny": 1}}]},
+        {"providers": {"local": "bad-budget"}},
+        {"daily_cny": 1},
+    ],
 )
-def test_test_cost_reference_freshness_and_exact_identity(
-    tmp_path: Path,
-    monkeypatch: Any,
-    case: str,
+def test_malformed_current_native_budget_never_falls_back_to_usd(
+    tmp_path: Path, monkeypatch: Any, budget_config: dict[str, Any],
 ) -> None:
-    from datetime import UTC, datetime, timedelta
-
-    from app.core.models import ModelReferenceModel, ModelReferenceSource
-
-    database_url, client, _ = setup_model(tmp_path, monkeypatch)
-    now = datetime.now(UTC)
-    checked = now - timedelta(hours=25) if case == "expired" else now
-    recorded = checked - timedelta(seconds=1) if case == "superseded" else checked
-    if case == "future":
-        recorded = checked = now + timedelta(hours=1)
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
     with get_session(database_url) as session:
-        session.add(
-            ModelReferenceSource(
-                source_id="models.dev",
-                display_name="models.dev",
-                status="failed" if case == "failed" else "active",
-                last_synced_at=checked,
-            )
-        )
-        session.add(
-            ModelReferenceModel(
-                source_id="models.dev",
-                provider_id="other" if case == "other-provider" else "local",
-                model_id="similar-model" if case == "alias" else "model",
-                synced_at=recorded,
-                price_input=2,
-                price_output=4,
-                price_unit="usd_per_1m_tokens",
-            )
-        )
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json=budget_config,
+        ))
         session.commit()
     response = post(client)
-    assert response.status_code == 200, response.text
-    cost = response.json()["data"]["cost"]
-    assert cost["basis"] == ("reference" if case == "current" else "unavailable")
-    assert cost["amount_usd"] == (pytest.approx(0.000056) if case == "current" else None)
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "model_test.native_pricing_unavailable"
+    assert requests == []
+
+
+def test_malformed_connection_budget_never_falls_back_to_usd_model_test(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    with get_session(database_url) as session:
+        connection = session.get(ProviderConnection, "local")
+        assert connection is not None
+        connection.config_json = {
+            **connection.config_json,
+            "spend_budget": ["oops"],
+        }
+        session.add(ServiceSetting(
+            setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+            setting_kind="runtime", enabled=True, status="ready",
+            config_json={"require_provider_configuration": False, "providers": {}},
+        ))
+        session.commit()
+    response = post(client)
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "model_test.native_pricing_unavailable"
+    assert requests == []

@@ -23,6 +23,16 @@ describe('browser-only bill allocation', () => {
     expect(result.totalBillCostCny).toBe(35);
     expect(result.rows.reduce((sum, row) => sum + row.billCostCny, result.unattributedBillCostCny)).toBeCloseTo(35);
   });
+  it('keeps recorded CNY evidence out of the browser-only bill and margin totals', () => {
+    const cost = { amount: 0.00182, status: 'complete', known_count: 1, unknown_count: 0,
+      legacy_missing_snapshot_count: 0 };
+    const text = { runs: 1, tokens_total: 6600, provider_call_count: 1,
+      provider_cost_cny: cost };
+    const result = allocateEconomicsBillCosts([bill(25, ['text'])], { families: { text } });
+    expect(result.rows[0]).toMatchObject({ providerCostCny: cost, billCostCny: 25 });
+    expect(result.rows[0]).not.toHaveProperty('providerCallCostUsd');
+    expect(buildEconomicsMargin({ net_revenue_cny: 50 }, result)).toMatchObject({ costCny: 25, grossMarginRatio: 0.5 });
+  });
   it('does not turn zero revenue into an invented margin or unknown account counts into division', () => {
     const allocation = allocateEconomicsBillCosts([bill(30, [])], null);
     expect(buildEconomicsMargin(null, allocation).grossMarginRatio).toBeNull();

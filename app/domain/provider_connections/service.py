@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import re
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from io import BytesIO
@@ -9,16 +8,12 @@ from typing import Any, Literal, cast
 from urllib.parse import urlsplit
 from uuid import uuid4
 
-import httpx
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
-    CatalogInstanceSeed,
-    CatalogModelSeed,
-    ProviderCatalogSnapshot,
     ProviderExecutionError,
     ProviderExecutionRequest,
     ProviderMediaCandidate,
@@ -26,18 +21,20 @@ from app.adapters.providers.base import (
 from app.adapters.providers.openai import (
     ALLOWED_PROVIDER_IMAGE_RESPONSE_FORMATS,
     MAX_MODEL_METADATA_OVERRIDES,
-    OpenAIProviderAdapter,
+    normalize_model_metadata_overrides,
     normalize_provider_image_output_hosts,
     normalize_provider_output_hosts,
 )
 from app.adapters.providers.registry import (
     _RUNTIME_CONFIG_CONNECTION_KINDS,
-    OPENAI_COMPATIBLE_CONNECTION_KINDS,
     SUPPORTED_CONNECTION_KINDS,
     build_provider_adapter_from_connection,
+    execution_connections_by_provider,
 )
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
-from app.core.db import build_postgres_advisory_lock_material, get_session
+from app.core.db import get_session
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
     CatalogInstance,
     CatalogModel,
@@ -47,7 +44,10 @@ from app.core.models import (
     RunRecord,
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
+from app.domain.catalog.pricing import IMAGE_PRICE_CNY, TEXT_PRICE_CNY, TEXT_PRICE_FIELDS
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
+from app.domain.commercial.currency import source_query_price
 from app.domain.image_generation.materialization import (
     ImageGenerationArtifactMaterializationError,
     clean_provider_image,
@@ -58,28 +58,42 @@ from app.domain.image_generation.provider_fetch import (
     fetch_provider_image_url,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
+from app.domain.model_capabilities.probes import execute_probe
+from app.domain.provider_connections.cost_evidence import (
+    has_connection_cost_evidence,
+    native_quote_overrides,
+)
 from app.domain.provider_connections.model_allowlist import (
+    PROJECTED_ID_LIMIT,
     connection_model_ids,
     hosted_candidate_catalog_block,
+    normalize_projected_ids,
     provider_model_allowlist_from_connections,
+)
+from app.domain.provider_connections.model_identity import (
+    catalog_model_namespace,
+    connection_runtime_provider_id,
+    resolve_catalog_model_id,
 )
 from app.domain.provider_connections.projection import (
     public_config,
     public_image_evidence,
     sanitize_config,
 )
-from app.domain.provider_connections.runtime_settings import (
-    apply_provider_connection_runtime_settings,
-)
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.availability import paused_runtime_feature
 from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget_policy import CONNECTION_SPEND_BUDGET
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS,
 )
-from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT
-from app.domain.web_search.service import WebSearchService
+from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTRACT, ZHIHU_SOURCES
+from app.domain.web_search.service import (
+    SEARCH_ORIGINS,
+    WebSearchService,
+    search_price,
+)
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_PROFILE_SPECS,
@@ -100,38 +114,20 @@ _SECRET_CONFIG_KEY_PARTS = (
     "apikey",
 )
 _PUBLIC_PROVIDER_TEST_ERROR_CODES = {
+    "provider.budget_exceeded": "provider.budget_exceeded",
+    "provider.budget_configuration_missing": "provider.budget_configuration_missing",
+    PROVIDER_BUDGET_DISPATCH_REPLAYED: PROVIDER_BUDGET_DISPATCH_REPLAYED,
     "provider.auth_invalid": "provider.auth_invalid",
     "provider.error": "provider.error",
     "provider.invalid_response": "provider.invalid_response",
     "provider.network_error": "provider.network_error",
     "provider.output_contract_invalid": "provider.output_contract_invalid",
     "provider.rate_limited": "provider.rate_limited",
-    "provider.reader_error": "provider.reader_error",
     "provider.response_too_large": "provider.response_too_large",
     "provider.timeout": "provider.timeout",
     "provider.unavailable": "provider.unavailable",
-    "web_search.apify_actor_missing": "web_search.apify_actor_missing",
-    "web_search.apify_api_token_missing": "web_search.apify_api_token_missing",
-    "web_search.apify_http_error": "web_search.apify_http_error",
-    "web_search.anysearch_api_key_missing": "web_search.anysearch_api_key_missing",
-    "web_search.anysearch_endpoint_missing": "web_search.anysearch_endpoint_missing",
-    "web_search.anysearch_filters_unsupported": "web_search.anysearch_filters_unsupported",
-    "web_search.anysearch_http_error": "web_search.anysearch_http_error",
-    "web_search.bocha_api_key_missing": "web_search.bocha_api_key_missing",
-    "web_search.bocha_http_error": "web_search.bocha_http_error",
-    "web_search.doubao_api_key_missing": "web_search.doubao_api_key_missing",
-    "web_search.doubao_endpoint_missing": "web_search.doubao_endpoint_missing",
-    "web_search.doubao_http_error": "web_search.doubao_http_error",
-    "web_search.provider_fallback_exhausted": "web_search.provider_fallback_exhausted",
-    "web_search.provider_not_configured": "web_search.provider_not_configured",
-    "web_search.provider_not_supported": "web_search.provider_not_supported",
-    "web_search.query_required": "web_search.query_required",
-    "web_search.reader_not_configured": "web_search.reader_not_configured",
-    "web_search.tavily_api_key_missing": "web_search.tavily_api_key_missing",
-    "web_search.tavily_http_error": "web_search.tavily_http_error",
-    "web_search.zhihu_access_secret_missing": "web_search.zhihu_access_secret_missing",
-    "web_search.zhihu_endpoint_missing": "web_search.zhihu_endpoint_missing",
-    "web_search.zhihu_http_error": "web_search.zhihu_http_error",
+    "web_search.unsupported_source": "web_search.unsupported_source",
+    "web_search.source_unavailable": "web_search.source_unavailable",
     "provider.quota_exhausted": "provider.quota_exhausted",
 }
 
@@ -266,10 +262,19 @@ class ProviderConnectionAdminService:
                     "provider connection was not found",
                     status_code=404,
                 )
+            _preserve_connection_cost_fields(row, payload, normalized)
             config = normalized["config_json"]
-            model_connection = (
-                config["kind"].lower() not in _RUNTIME_CONFIG_CONNECTION_KINDS
-            )
+            retired = _retired_search_id(row)
+            kind = config["kind"].lower()
+            search = "web_search_provider" in (kind, normalized["provider_type"])
+            if retired or (search and normalized["provider_id"] not in SEARCH_ORIGINS):
+                if (
+                    retired != normalized["provider_id"] or normalized["enabled"]
+                    or normalized["credential"] or kind != normalized["provider_type"]
+                    or kind != "web_search_provider"
+                ):
+                    raise _retired_search_error()
+            model_connection = kind not in _RUNTIME_CONFIG_CONNECTION_KINDS
             guarded_identity = model_connection and normalized["enabled"]
             if guarded_identity:
                 _reject_duplicate_model_provider(session, normalized)
@@ -281,14 +286,8 @@ class ProviderConnectionAdminService:
                 normalized["metadata_json"]["model_ids"] = selected
                 self._validate_account_model_additions(normalized, row)
             if guarded_identity and session.get_bind().dialect.name == "postgresql":
-                # Recheck under a transaction-scoped lock after the upstream I/O.
-                lock_material = build_postgres_advisory_lock_material(
-                    "provider-model-identity.v1", normalized["provider_id"],
-                )
-                session.execute(
-                    text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"),
-                    {"material": lock_material},
-                )
+                # Recheck under the same identity lock as controlled tariff publication.
+                CatalogRepository(session).lock_provider_model_identity(normalized["provider_id"])
                 _reject_duplicate_model_provider(session, normalized)
             if operation == "update" and row is not None:
                 self._guard_last_runtime_candidate(
@@ -362,7 +361,6 @@ class ProviderConnectionAdminService:
                 self.settings,
                 row,
                 config=normalized["config_json"],
-                provider_id=normalized["provider_id"],
             )
             row.status = _connection_status(
                 enabled=row.enabled,
@@ -406,14 +404,16 @@ class ProviderConnectionAdminService:
                     status_code=404,
                 )
             connection = self._serialize(row)
-            target_profiles = set(_normalize_id_list(connection.get("runtime_profile_ids")))
+            target_profiles = set(normalize_projected_ids(connection.get("runtime_profile_ids")))
             alternative_connections: list[dict[str, Any]] = []
             covered_profiles: set[str] = set()
             for candidate_row in session.scalars(
                 select(ProviderConnection).where(ProviderConnection.connection_id != normalized_id)
             ):
                 candidate = self._serialize(candidate_row)
-                candidate_profiles = set(_normalize_id_list(candidate.get("runtime_profile_ids")))
+                candidate_profiles = set(
+                    normalize_projected_ids(candidate.get("runtime_profile_ids"))
+                )
                 shared_profiles = sorted(target_profiles & candidate_profiles)
                 if (
                     not shared_profiles
@@ -431,8 +431,8 @@ class ProviderConnectionAdminService:
                 )
 
         uncovered_profiles = sorted(target_profiles - covered_profiles)
-        model_ids = _normalize_id_list(connection.get("model_ids"))
-        capability_ids = _normalize_id_list(connection.get("capability_ids"))
+        model_ids = normalize_projected_ids(connection.get("model_ids"))
+        capability_ids = normalize_projected_ids(connection.get("capability_ids"))
         enabled = bool(connection.get("enabled"))
         if enabled and uncovered_profiles:
             risk_level = "high"
@@ -470,7 +470,7 @@ class ProviderConnectionAdminService:
     ) -> dict[str, Any]:
         normalized_id = _normalize_identifier(connection_id, field="connection_id")
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, normalized_id)
+            row = session.get(ProviderConnection, normalized_id, with_for_update=True)
             if row is None:
                 raise ProviderConnectionAdminError(
                     "provider_connection.not_found",
@@ -481,6 +481,12 @@ class ProviderConnectionAdminService:
                 raise ProviderConnectionAdminError(
                     "provider_connection.delete_conflict",
                     "provider connection changed after deletion preflight",
+                    status_code=409,
+                )
+            if has_connection_cost_evidence(row.config_json, row.metadata_json):
+                raise ProviderConnectionAdminError(
+                    "provider_connection.cost_evidence_protected",
+                    "a connection with saved budget or pricing evidence cannot be deleted here",
                     status_code=409,
                 )
             serialized = self._serialize(row)
@@ -691,68 +697,58 @@ class ProviderConnectionAdminService:
                 policy={"allow_fallback": False},
                 timeout_ms=_image_delivery_probe_timeout_ms(adapter),
             )
-            budget_guard = ProviderBudgetService()
-            budget_run = RunRecord(
-                run_id=probe_id,
-                site_id="admin_provider_connection_probe",
-                ability_name="admin.provider_image_delivery_probe",
-                profile_id="admin.image_delivery_probe",
-                execution_kind="image_generation",
-                policy_json={"allow_fallback": False},
+
+        probe_error: (
+            ProviderExecutionError
+            | ImageGenerationArtifactMaterializationError
+            | ProviderImageFetchError
+            | None
+        ) = None
+        try:
+            execution_result = execute_probe(
+                adapter,
+                request,
+                budget_guard=ProviderBudgetService(),
+                budget_database_url=self.database_url,
+                budget_provider_id=provider_id,
             )
-            budget_claim_ids: tuple[str, ...] = ()
-            try:
-                budget_claim = budget_guard.claim_before_dispatch(
-                    session=session,
-                    run=budget_run,
-                    provider_id=provider_id,
-                    model_id=model.model_id,
-                    request=request,
-                )
-                if budget_claim is not None:
-                    budget_claim_ids = budget_claim.claim_ids
-                execution_result = adapter.execute(request)
-                if budget_claim_ids:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim_ids,
-                        actual_cost_usd=execution_result.budget_cost_usd(),
-                    )
-                probe_result = _inspect_image_delivery_probe_candidate(
-                    execution_result.media_candidates,
-                )
-            except (
-                ProviderExecutionError,
-                ImageGenerationArtifactMaterializationError,
-                ProviderImageFetchError,
-            ) as error:
-                if budget_claim_ids:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim_ids,
-                        actual_cost_usd=None,
-                    )
-                session.refresh(row)
-                if verification_inputs == _image_delivery_probe_verification_inputs(row):
+            probe_result = _inspect_image_delivery_probe_candidate(
+                execution_result.media_candidates
+            )
+        except (
+            ProviderExecutionError,
+            ImageGenerationArtifactMaterializationError,
+            ProviderImageFetchError,
+        ) as error:
+            probe_error = error
+
+        with get_session(self.database_url) as session:
+            row = session.get(ProviderConnection, normalized_id, with_for_update=True)
+            if row is not None and verification_inputs != _image_delivery_probe_verification_inputs(
+                row
+            ):
+                row = None
+            if probe_error is not None:
+                if row is not None:
                     now = datetime.now(UTC)
                     metadata = dict(_dict(row.metadata_json))
                     metadata["image_delivery_probe"] = {
                         "probe_id": probe_id,
                         "status": "failed",
                         "provider_id": provider_id,
-                        "model_id": model.model_id,
+                        "model_id": request.model_id,
                         "tested_at": now.isoformat(),
                     }
                     row.metadata_json = metadata
                     row.updated_at = now
-                session.commit()
-                if isinstance(error, ProviderExecutionError):
+                    session.commit()
+                if isinstance(probe_error, ProviderExecutionError):
                     raise ProviderConnectionAdminError(
-                        _map_test_error_code(error),
+                        _map_test_error_code(probe_error),
                         "provider image delivery probe failed",
                         status_code=502,
-                    ) from error
-                reason_code = _string(getattr(error, "reason_code", ""))
+                    ) from probe_error
+                reason_code = _string(getattr(probe_error, "reason_code", ""))
                 raise ProviderConnectionAdminError(
                     "provider_connection.image_delivery_probe_failed",
                     (
@@ -761,10 +757,8 @@ class ProviderConnectionAdminService:
                         else "provider image delivery validation failed"
                     ),
                     status_code=502,
-                ) from error
-
-            session.refresh(row)
-            if verification_inputs != _image_delivery_probe_verification_inputs(row):
+                ) from probe_error
+            if row is None:
                 raise ProviderConnectionAdminError(
                     "provider_connection.image_delivery_probe_stale",
                     (
@@ -779,7 +773,7 @@ class ProviderConnectionAdminService:
                 "probe_id": probe_id,
                 "status": probe_result["status"],
                 "provider_id": provider_id,
-                "model_id": model.model_id,
+                "model_id": request.model_id,
                 "delivery_format": probe_result["delivery_format"],
                 "detected_host": probe_result.get("detected_host", ""),
                 "tested_at": now.isoformat(),
@@ -793,7 +787,7 @@ class ProviderConnectionAdminService:
                     "evidence_kind": "admin_probe",
                     "probe_id": probe_id,
                     "provider_id": provider_id,
-                    "model_id": model.model_id,
+                    "model_id": request.model_id,
                     "observed_at": now.isoformat(),
                 }
             else:
@@ -834,8 +828,10 @@ class ProviderConnectionAdminService:
                     status_code=404,
                 )
 
+            if _retired_search_id(row):
+                raise _retired_search_error()
             serialized = self._serialize(row)
-            result = self._build_test_result(row, serialized, now=now)
+            result = self._build_test_result(row, serialized, now=now, session=session)
             row.last_tested_at = now
             if result["status"] == "ready":
                 row.status = "ready"
@@ -898,7 +894,7 @@ class ProviderConnectionAdminService:
         proposed_allowlist = provider_model_allowlist_from_connections([
             *other_connections, *([proposed] if proposed.enabled else []),
         ])
-        routing = RoutingService(self.database_url, settings=self.settings)
+        routing = RoutingService(self.database_url)
         interrupted: set[str] = set()
         for binding in bindings:
             profile = session.get(RoutingProfile, binding.profile_id)
@@ -966,6 +962,9 @@ class ProviderConnectionAdminService:
                 ))
             )
         )
+        namespace = catalog_model_namespace(
+            normalized["provider_id"], config, normalized["provider_type"],
+        )
         if existing is not None and (
             credential_changed
             or existing.base_url != normalized["base_url"]
@@ -973,18 +972,15 @@ class ProviderConnectionAdminService:
             != normalized["provider_id"]
             or _string(previous_config.get("kind") or existing.provider_type).lower()
             != config.get("kind", "").lower()
-            or _configured_model_namespace(previous_config, normalized["provider_id"])
-            != _configured_model_namespace(config, normalized["provider_id"])
+            or catalog_model_namespace(
+                normalized["provider_id"], previous_config, existing.provider_type,
+            ) != namespace
         ):
             previous = []
-        namespace = _configured_model_namespace(config, normalized["provider_id"])
-        previous_keys = {
-            key for model_id in previous
-            for key in _provider_model_identity_keys(model_id, namespace)
-        }
+        previous_keys = {resolve_catalog_model_id(model_id, namespace) for model_id in previous}
         added = [
             model_id for model_id in selected
-            if not _provider_model_identity_keys(model_id, namespace).intersection(previous_keys)
+            if resolve_catalog_model_id(model_id, namespace) not in previous_keys
         ]
         if not added:
             return
@@ -993,13 +989,12 @@ class ProviderConnectionAdminService:
             normalized, saved_ciphertext=_string(existing.secret_ciphertext) if existing else "",
         )
         returned_keys = {
-            key for model in preview["models"]
+            resolve_catalog_model_id(model["model_id"], namespace) for model in preview["models"]
             if not model["is_deprecated"] and model["status"] == "available"
-            for key in _provider_model_identity_keys(model["model_id"], namespace)
         }
         missing = [
             model_id for model_id in added
-            if not _provider_model_identity_keys(model_id, namespace).intersection(returned_keys)
+            if resolve_catalog_model_id(model_id, namespace) not in returned_keys
         ]
         if missing:
             raise ProviderConnectionAdminError(
@@ -1021,6 +1016,8 @@ class ProviderConnectionAdminService:
             return False
 
     def preview_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if native_quote_overrides(_dict(payload.get("config"))):
+            raise _unsupported_price_unit()
         normalized = self._normalize_payload(payload, connection_id=None)
         saved_ciphertext = ""
         if normalized["credential"] is None and not normalized["config_json"].get("secretless"):
@@ -1115,6 +1112,7 @@ class ProviderConnectionAdminService:
         serialized: dict[str, Any],
         *,
         now: datetime,
+        session: Session,
     ) -> dict[str, Any]:
         if not bool(row.enabled):
             return _test_result(
@@ -1172,7 +1170,7 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        upstream_models = list(snapshot.models or [])
+        upstream_models = snapshot.models
         if not upstream_models:
             return _test_result(
                 connection=serialized,
@@ -1183,19 +1181,31 @@ class ProviderConnectionAdminService:
                 now=now,
             )
 
-        snapshot = _merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
-        models = list(snapshot.models or [])
-        catalog_sync = self._store_model_provider_catalog(row, snapshot)
-        if catalog_sync.get("status") != "synced":
+        try:
+            snapshot = merge_configured_catalog_candidates(row, snapshot, adapter=adapter)
+            result = CatalogService(
+                self.database_url, providers={}, settings=self.settings,
+            ).store_provider_snapshot(
+                snapshot, notes=f"connection={row.connection_id}",
+                expected_provider_id=connection_runtime_provider_id(
+                    row.connection_id, _dict(row.config_json),
+                ),
+            )
+        except CatalogPublishConflict as error:
+            raise ProviderConnectionAdminError(
+                error.error_code, str(error), status_code=409,
+            ) from error
+        except Exception:
             return _test_result(
                 connection=serialized,
                 status="catalog_sync_failed",
                 stage="catalog_sync",
                 error_code="provider_connection.catalog_sync_failed",
-                message=str(catalog_sync.get("message") or "provider catalog sync failed"),
+                message="provider catalog sync failed",
                 now=now,
             )
 
+        models = snapshot.models
         return _test_result(
             connection=serialized,
             status="ready",
@@ -1210,36 +1220,14 @@ class ProviderConnectionAdminService:
                 "model_count": len(models),
                 "upstream_model_count": len(upstream_models),
                 "sample_model_ids": [str(model.model_id) for model in models[:5]],
-                "sync": catalog_sync,
+                "sync": {
+                    "status": "synced",
+                    "revision": result["revision"],
+                    "provider_id": str(snapshot.provider_id or ""),
+                    "model_count": len(models),
+                },
             },
         )
-
-    def _store_model_provider_catalog(
-        self,
-        row: ProviderConnection,
-        snapshot: ProviderCatalogSnapshot,
-    ) -> dict[str, Any]:
-        try:
-            result = CatalogService(
-                self.database_url,
-                providers={},
-                settings=self.settings,
-            ).store_provider_snapshot(
-                snapshot,
-                source="provider_connection_test",
-                notes=f"connection={row.connection_id}",
-            )
-        except Exception:
-            return {
-                "status": "error",
-                "message": "provider catalog sync failed",
-            }
-        return {
-            "status": "synced",
-            "revision": str(result.get("revision") or ""),
-            "provider_id": str(snapshot.provider_id or ""),
-            "model_count": len(list(snapshot.models or [])),
-        }
 
     def _build_web_search_test_result(
         self,
@@ -1249,12 +1237,6 @@ class ProviderConnectionAdminService:
         now: datetime,
     ) -> dict[str, Any]:
         provider_id = str(serialized.get("provider_id") or "").strip().lower()
-        if provider_id == "jina_reader":
-            return self._build_jina_reader_test_result(row, serialized, now=now)
-
-        test_settings = self.settings.model_copy(deep=True)
-        apply_provider_connection_runtime_settings(test_settings)
-        test_settings.web_search_provider = provider_id
         input_payload = {
             "contract_version": WEB_SEARCH_CONTRACT,
             "query": "WordPress AI provider connection smoke test",
@@ -1264,10 +1246,12 @@ class ProviderConnectionAdminService:
             "write_posture": "suggestion_only",
             "direct_wordpress_write": False,
         }
+        if provider_id == "zhihu":
+            input_payload.update(intent="zhihu_research", source_type="zhihu_search")
         try:
             with get_session(self.database_url) as session:
                 test_run = RunRecord(
-                    run_id=f"provider-connection-test-{row.connection_id}-{int(now.timestamp())}",
+                    run_id=f"provider-connection-test-{row.connection_id}-{uuid4().hex}",
                     site_id="admin_provider_connection_test",
                     ability_name=WEB_SEARCH_ABILITY,
                     profile_id="admin.web_search_probe",
@@ -1275,7 +1259,8 @@ class ProviderConnectionAdminService:
                     policy_json={"provider": provider_id},
                 )
                 try:
-                    result = WebSearchService(test_settings).execute(
+                    result = WebSearchService(self.settings).execute(
+                        probe_connection_id=row.connection_id,
                         site_id="admin_provider_connection_test",
                         ability_name=WEB_SEARCH_ABILITY,
                         contract_version=WEB_SEARCH_CONTRACT,
@@ -1321,77 +1306,6 @@ class ProviderConnectionAdminService:
             },
         )
 
-    def _build_jina_reader_test_result(
-        self,
-        row: ProviderConnection,
-        serialized: dict[str, Any],
-        *,
-        now: datetime,
-    ) -> dict[str, Any]:
-        test_settings = self.settings.model_copy(deep=True)
-        apply_provider_connection_runtime_settings(test_settings)
-        base_url = str(test_settings.web_search_jina_reader_base_url or "").strip().rstrip("/")
-        if not base_url:
-            return _test_result(
-                connection=serialized,
-                status="missing_base_url",
-                stage="web_search_reader_probe",
-                error_code="provider_connection.missing_base_url",
-                message="web search reader base URL is missing",
-                now=now,
-            )
-
-        headers = {"Accept": "text/plain"}
-        api_key = str(test_settings.web_search_jina_reader_api_key or "").strip()
-        if api_key:
-            headers["Authorization"] = f"Bearer {api_key}"
-
-        probe_url = "https://example.com/"
-        started = time.monotonic()
-        try:
-            timeout = float(test_settings.web_search_jina_reader_timeout_seconds)
-            with httpx.Client(timeout=timeout) as client:
-                response = client.get(f"{base_url}/{probe_url}", headers=headers)
-                response.raise_for_status()
-                readable_count = 1 if bytes(response.content[:4096]).strip() else 0
-        except Exception as error:
-            error_code = _map_test_error_code(error)
-            return _test_result(
-                connection=serialized,
-                status=error_code.rsplit(".", 1)[-1],
-                stage="web_search_reader_probe",
-                error_code=error_code,
-                message="web search reader probe failed",
-                now=now,
-            )
-
-        if readable_count < 1:
-            return _test_result(
-                connection=serialized,
-                status="reader_empty",
-                stage="web_search_reader_probe",
-                error_code="provider_connection.reader_empty",
-                message="web search reader returned no readable content",
-                now=now,
-            )
-
-        latency_ms = max(0, int((time.monotonic() - started) * 1000))
-        return _test_result(
-            connection=serialized,
-            status="ready",
-            stage="web_search_reader_probe",
-            error_code="",
-            message="web search reader returned 1 readable source candidates",
-            now=now,
-            probe={
-                "provider_id": "jina_reader",
-                "result_count": readable_count,
-                "latency_ms": latency_ms,
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-        )
-
     def _normalize_payload(
         self,
         payload: dict[str, Any],
@@ -1434,8 +1348,8 @@ class ProviderConnectionAdminService:
         config = _normalize_image_delivery_config(config)
         for key in SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS:
             config.pop(key, None)
-        capability_ids = _normalize_id_list(payload.get("capability_ids"))
-        runtime_profile_ids = _normalize_id_list(payload.get("runtime_profile_ids"))
+        capability_ids = normalize_projected_ids(payload.get("capability_ids"))
+        runtime_profile_ids = normalize_projected_ids(payload.get("runtime_profile_ids"))
         metadata = sanitize_config(_dict(payload.get("metadata")), _SECRET_CONFIG_KEY_PARTS)
         for key in _SERVER_OWNED_PROVIDER_METADATA_KEYS:
             metadata.pop(key, None)
@@ -1446,8 +1360,24 @@ class ProviderConnectionAdminService:
         # config. Editing/previewing a saved local connection must retain it.
         raw_config = _dict(payload.get("config"))
         overrides = _dict(raw_config.get("model_metadata_overrides"))
+        normalized_overrides = normalize_model_metadata_overrides(
+            config.get("model_metadata_overrides"),
+        )
         for model_id, override in overrides.items():
-            if not isinstance(override, dict) or "image_capabilities" not in override:
+            if not isinstance(override, dict):
+                continue
+            if (
+                ("unit" in override or "price_unit" in override or "currency" in override)
+                and any(key in override for key in TEXT_PRICE_FIELDS)
+            ):
+                raise _unsupported_price_unit()
+            validated = normalized_overrides.get(_string(model_id), {})
+            if "endpoint_variant" in override and "endpoint_variant" not in validated:
+                raise ProviderConnectionAdminError(
+                    "provider_connection.endpoint_variant_invalid",
+                    "model endpoint requires a supported protocol, source and revision",
+                )
+            if "image_capabilities" not in override:
                 continue
             choices = override["image_capabilities"]
             if (
@@ -1479,17 +1409,63 @@ class ProviderConnectionAdminService:
                     )
                     if same_provider:
                         secretless = bool(existing_config.get("secretless"))
-        if (
-            normalized_provider_type == "web_search_provider"
-            and normalized_provider_id == "jina_reader"
-        ):
-            secretless = True
         resolved_kind = _string(payload.get("kind") or normalized_provider_type)
         if resolved_kind.lower() not in SUPPORTED_CONNECTION_KINDS:
             raise ProviderConnectionAdminError(
                 "provider_connection.kind_unsupported",
                 f"unsupported provider kind: {resolved_kind!r}; "
                 f"allowed kinds: {', '.join(sorted(SUPPORTED_CONNECTION_KINDS))}",
+                status_code=400,
+            )
+        if (
+            resolved_kind.lower() == "web_search_provider"
+            and normalized_provider_id in SEARCH_ORIGINS
+        ):
+            if normalized_provider_id == "zhihu":
+                rates = raw_config.get("query_prices_cny", {})
+                invalid = (
+                    not isinstance(rates, dict)
+                    or "query_price_cny" in raw_config
+                    or "page_price_cny" in raw_config
+                    or any(
+                        search_price(raw_config, "zhihu", name, base_url) is None for name in rates
+                    )
+                )
+            else:
+                invalid = "query_prices_cny" in raw_config or any(
+                    field in raw_config
+                    and search_price(raw_config, normalized_provider_id, source, base_url) is None
+                    for field, source in (
+                        ("query_price_cny", "deepseek_search"),
+                        ("page_price_cny", "deepseek_fetch"),
+                    )
+                )
+            if (
+                invalid
+                or {
+                    "cost",
+                    "cost_per_query",
+                    "price_per_query_usd",
+                    "cost_per_page",
+                    "price_per_page_usd",
+                }
+                & raw_config.keys()
+            ):
+                raise ProviderConnectionAdminError(
+                    "provider_connection.invalid_query_price",
+                    "Invalid query or page CNY quote",
+                    status_code=400,
+                )
+        if resolved_kind.lower() == "image_source_provider" and (
+            {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys()
+            or (
+                "query_price_cny" in raw_config
+                and source_query_price(raw_config, normalized_provider_id, base_url) is None
+            )
+        ):
+            raise ProviderConnectionAdminError(
+                "provider_connection.invalid_query_price",
+                "Expected a nonnegative CNY/query price for this provider and base URL",
                 status_code=400,
             )
         config_json = {
@@ -1534,7 +1510,7 @@ class ProviderConnectionAdminService:
         config = _dict(row.config_json)
         kind = _string(config.get("kind") or row.provider_type)
         capability_ids = _effective_capability_ids(config, kind)
-        runtime_profile_ids = _normalize_id_list(config.get("runtime_profile_ids"))
+        runtime_profile_ids = normalize_projected_ids(config.get("runtime_profile_ids"))
         metadata = dict(_dict(row.metadata_json))
         image_delivery_repair = public_image_evidence(
             metadata,
@@ -1574,13 +1550,12 @@ class ProviderConnectionAdminService:
         metadata.pop("note", None)
         metadata.pop("operator_note", None)
         metadata.pop("priority", None)
-        model_ids = connection_model_ids(config, metadata, normalize_ids=_normalize_id_list)
+        model_ids = connection_model_ids(config, metadata, max_length=PROJECTED_ID_LIMIT)
         provider_id = _string(config.get("provider_id") or row.connection_id)
         configured, credential_error = _credential_readiness(
             self.settings,
             row,
             config=config,
-            provider_id=provider_id,
         )
         status = _connection_status(
             enabled=bool(row.enabled),
@@ -1616,7 +1591,7 @@ class ProviderConnectionAdminService:
             "capability_ids": capability_ids,
             "runtime_profile_ids": runtime_profile_ids,
             "model_ids": model_ids,
-            "model_namespace_prefix": _configured_model_namespace(config, provider_id),
+            "model_namespace_prefix": catalog_model_namespace(provider_id, config, kind),
             "secrets": {
                 "credential": {
                     "configured": configured,
@@ -1637,6 +1612,8 @@ class ProviderConnectionAdminService:
                 (runtime_projection or {}).get("reason") or "not_selected"
             ),
             "runtime_selection_slot": _string((runtime_projection or {}).get("slot")),
+            **({"priced_search_sources": (runtime_projection or {}).get("priced_sources", [])}
+               if kind == "web_search_provider" and runtime_projection is not None else {}),
             "detail_href": "/admin/ai-resources",
             "managed_by": "cloud_provider_connections",
             "boundary": _boundary(),
@@ -1654,16 +1631,11 @@ class ProviderConnectionAdminService:
         """
 
         projection: dict[str, dict[str, Any]] = {}
-        primary_seen = False
+        search_rows = execution_connections_by_provider(
+            row for row in rows if row.provider_type == "web_search_provider"
+        )
         singleton_slots_seen: set[str] = set()
-        primary_provider_ids = {
-            "tavily",
-            "bocha",
-            "doubao_search",
-            "apify",
-            "zhihu",
-            "anysearch",
-        }
+        image_mode: str | None = None
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
         singleton_kinds = {
             "embedding_provider",
@@ -1676,7 +1648,18 @@ class ProviderConnectionAdminService:
             kind = _string(config.get("kind") or row.provider_type).lower()
             provider_id = _string(config.get("provider_id") or row.connection_id).lower()
             slot = _runtime_selection_slot(kind=kind, provider_id=provider_id)
-            item = {"effective": False, "reason": "not_selected", "slot": slot}
+            item: dict[str, Any] = {"effective": False, "reason": "not_selected", "slot": slot}
+            if kind == "web_search_provider" and provider_id in SEARCH_ORIGINS:
+                sources = (
+                    ZHIHU_SOURCES.values()
+                    if provider_id == "zhihu"
+                    else (provider_id, "deepseek_fetch")
+                )
+                item["priced_sources"] = [
+                    source
+                    for source in sources
+                    if search_price(config, provider_id, source, row.base_url) is not None
+                ]
             projection[row.connection_id] = item
 
             if not row.enabled:
@@ -1686,28 +1669,33 @@ class ProviderConnectionAdminService:
                 self.settings,
                 row,
                 config=config,
-                provider_id=provider_id,
             )
             if not configured:
                 item["reason"] = credential_error or "unavailable"
                 continue
 
             if kind == "web_search_provider":
-                if provider_id == "jina_reader":
-                    item.update(effective=True, reason="enhancer", slot="web_search_reader")
-                elif provider_id in primary_provider_ids:
-                    if primary_seen:
-                        item["reason"] = "secondary"
+                if provider_id in SEARCH_ORIGINS:
+                    if search_rows.get(provider_id) != [row] or not row.secret_ciphertext:
+                        item["reason"] = "unavailable"
+                    elif item["priced_sources"]:
+                        item.update(effective=True, reason="primary")
                     else:
-                        item.update(effective=True, reason="primary", slot="web_search_primary")
-                        primary_seen = True
+                        item["reason"] = "price_missing"
                 else:
                     item["reason"] = "unsupported"
                 continue
 
             if kind == "image_source_provider":
                 if provider_id in supported_image_ids:
-                    item.update(effective=True, reason="parallel", slot="image_source")
+                    # Match the first configured image connection in runtime_settings.
+                    if image_mode is None:
+                        image_mode = _string(config.get("provider_mode") or "auto").lower()
+                    allowed = image_mode in {"auto", provider_id}
+                    item.update(
+                        effective=allowed, reason="selectable" if allowed else "restricted",
+                        slot="image_source",
+                    )
                 else:
                     item["reason"] = "unsupported"
                 continue
@@ -1729,6 +1717,7 @@ class ProviderConnectionAdminService:
 
 def _image_delivery_probe_verification_inputs(row: ProviderConnection) -> dict[str, Any]:
     return {
+        "created_at": row.created_at,
         "provider_type": _string(row.provider_type),
         "enabled": bool(row.enabled),
         "base_url": _string(row.base_url),
@@ -1797,7 +1786,7 @@ def _select_image_delivery_probe_target(
 ) -> tuple[CatalogModel, CatalogInstance]:
     config = _dict(row.config_json)
     selected_model_ids = connection_model_ids(
-        config, _dict(row.metadata_json), normalize_ids=_normalize_id_list
+        config, _dict(row.metadata_json), max_length=PROJECTED_ID_LIMIT
     )
     if not selected_model_ids:
         raise ProviderConnectionAdminError(
@@ -1806,7 +1795,7 @@ def _select_image_delivery_probe_target(
             status_code=409,
         )
     provider_id = _string(config.get("provider_id") or row.connection_id)
-    namespace_prefix = _configured_model_namespace(config, provider_id)
+    namespace_prefix = catalog_model_namespace(provider_id, config, row.provider_type)
     rows = session.execute(
         select(CatalogModel, CatalogInstance)
         .join(CatalogInstance, CatalogInstance.model_id == CatalogModel.model_id)
@@ -1821,12 +1810,11 @@ def _select_image_delivery_probe_target(
     ).all()
     targets_by_key: dict[str, list[tuple[CatalogModel, CatalogInstance]]] = {}
     for model, instance in rows:
-        for key in _provider_model_identity_keys(model.model_id, namespace_prefix):
-            targets_by_key.setdefault(key, []).append((model, instance))
+        key = resolve_catalog_model_id(model.model_id, namespace_prefix)
+        targets_by_key.setdefault(key, []).append((model, instance))
     for selected_model_id in selected_model_ids:
-        candidates: list[tuple[CatalogModel, CatalogInstance]] = []
-        for key in _provider_model_identity_keys(selected_model_id, namespace_prefix):
-            candidates.extend(targets_by_key.get(key, []))
+        key = resolve_catalog_model_id(selected_model_id, namespace_prefix)
+        candidates = targets_by_key.get(key, [])
         if candidates:
             candidates.sort(
                 key=lambda item: (
@@ -1841,197 +1829,6 @@ def _select_image_delivery_probe_target(
         "the saved model selection contains no verified image-generation model",
         status_code=409,
     )
-
-
-def _provider_model_identity_keys(model_id: str, namespace_prefix: str) -> set[str]:
-    model_id = _string(model_id)
-    prefix = _string(namespace_prefix).strip("/")
-    if not model_id:
-        return set()
-    raw_id = (
-        model_id[len(prefix) + 1 :] if prefix and model_id.startswith(f"{prefix}/") else model_id
-    )
-    return {raw_id, f"{prefix}/{raw_id}"} if prefix else {raw_id}
-
-
-def _configured_model_namespace(config: dict[str, Any], provider_id: str) -> str:
-    if "model_namespace_prefix" in config:
-        return _string(config.get("model_namespace_prefix")).strip("/")
-    kind = _string(config.get("kind")).lower()
-    if kind == "siliconflow":
-        return "siliconflow"
-    return (
-        provider_id
-        if kind in OPENAI_COMPATIBLE_CONNECTION_KINDS and provider_id != "openai"
-        else ""
-    )
-
-
-def _merge_configured_catalog_candidates(
-    row: ProviderConnection,
-    snapshot: ProviderCatalogSnapshot,
-    *,
-    adapter: object = None,
-) -> ProviderCatalogSnapshot:
-    """Keep enabled models visible when an upstream catalog response is partial."""
-
-    config = _dict(row.config_json)
-    metadata = _dict(row.metadata_json)
-    selected_model_ids = connection_model_ids(config, metadata, normalize_ids=_normalize_id_list)
-    if not selected_model_ids:
-        return snapshot
-
-    provider_id = _string(snapshot.provider_id or config.get("provider_id") or row.connection_id)
-    namespace_prefix = _configured_model_namespace(config, provider_id)
-    upstream_models = list(snapshot.models or [])
-    upstream_keys = {
-        key
-        for model in upstream_models
-        for key in _provider_model_identity_keys(model.model_id, namespace_prefix)
-    }
-    preview = _dict(metadata.get("model_catalog_preview"))
-    preview_models = (
-        {
-            _string(item.get("model_id")): item
-            for item in preview.get("models", [])
-            if isinstance(item, dict) and _string(item.get("model_id"))
-        }
-        if isinstance(preview.get("models"), list)
-        else {}
-    )
-
-    configured_candidates: list[CatalogModelSeed] = []
-    for selected_model_id in selected_model_ids:
-        identity_keys = _provider_model_identity_keys(selected_model_id, namespace_prefix)
-        if identity_keys.intersection(upstream_keys):
-            continue
-        catalog_model_id = _configured_catalog_model_id(
-            selected_model_id,
-            provider_id=provider_id,
-            config=config,
-        )
-        preview_model = next(
-            (
-                item
-                for preview_model_id, item in preview_models.items()
-                if _provider_model_identity_keys(preview_model_id, namespace_prefix).intersection(
-                    identity_keys
-                )
-            ),
-            {},
-        )
-        if isinstance(adapter, OpenAIProviderAdapter):
-            candidate = adapter.build_configured_catalog_candidate(selected_model_id)
-            if candidate is not None and candidate.feature == "image_generation":
-                configured_candidates.append(candidate)
-                continue
-        feature = _configured_candidate_feature(selected_model_id, preview_model)
-        configured_candidates.append(
-            CatalogModelSeed(
-                model_id=catalog_model_id,
-                family=_string(preview_model.get("family"))
-                or selected_model_id.split("/", 1)[-1].split("-", 1)[0],
-                feature=feature,
-                status="available",
-                context_window=_optional_int(preview_model.get("context_window")),
-                price_input=None,
-                price_output=None,
-                is_deprecated=bool(preview_model.get("is_deprecated")),
-                fallback_candidate=False,
-                raw_json={
-                    "catalog_source": "configured_selection",
-                    "upstream_status": "missing_from_latest_catalog",
-                    "upstream_model_id": (
-                        selected_model_id.removeprefix(f"{namespace_prefix}/")
-                        if namespace_prefix else selected_model_id
-                    ),
-                    "reference_source": "saved_provider_catalog_preview"
-                    if preview_model
-                    else "configured_model_id",
-                },
-                instances=[
-                    CatalogInstanceSeed(
-                        instance_id=(
-                            f"{_catalog_slug(provider_id)}-global-{_catalog_slug(catalog_model_id)}"
-                        ),
-                        endpoint_variant=_configured_candidate_endpoint(feature),
-                        region="global",
-                        capability_tags=[
-                            feature,
-                            "configured_candidate",
-                            "upstream_missing",
-                        ],
-                        health_status="unknown",
-                        is_default=False,
-                        weight=50,
-                    )
-                ],
-            )
-        )
-
-    if not configured_candidates:
-        return snapshot
-    return ProviderCatalogSnapshot(
-        provider_id=snapshot.provider_id,
-        display_name=snapshot.display_name,
-        adapter_type=snapshot.adapter_type,
-        models=[*upstream_models, *configured_candidates],
-    )
-
-
-def _configured_catalog_model_id(
-    model_id: str,
-    *,
-    provider_id: str,
-    config: dict[str, Any],
-) -> str:
-    prefix = _configured_model_namespace(config, provider_id)
-    return model_id if not prefix or model_id.startswith(f"{prefix}/") else f"{prefix}/{model_id}"
-
-
-def _configured_candidate_feature(model_id: str, preview_model: dict[str, Any]) -> str:
-    preview_feature = _string(preview_model.get("feature")).lower()
-    if preview_feature in {"text", "vision", "embedding", "image_generation", "audio_generation"}:
-        return preview_feature
-    model_key = model_id.lower()
-    if any(
-        keyword in model_key
-        for keyword in (
-            "grok-imagine",
-            "gpt-image",
-            "image-quality",
-            "kolors",
-            "qwen-image",
-            "image-generation",
-        )
-    ):
-        return "image_generation"
-    return "text"
-
-
-def _configured_candidate_endpoint(feature: str) -> str:
-    if feature == "image_generation":
-        return "image_generations"
-    if feature == "embedding":
-        return "embeddings"
-    if feature == "audio_generation":
-        return "audio_speech"
-    return "responses"
-
-
-def _catalog_slug(value: str) -> str:
-    normalized = re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")
-    return normalized or "model"
-
-
-def _optional_int(value: object) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float) and value.is_integer():
-        return int(value)
-    return None
 
 
 def _image_delivery_probe_input(provider_id: str) -> dict[str, Any]:
@@ -2222,7 +2019,7 @@ def _connection_attention_reasons(
         probe_status = _string((image_delivery_probe or {}).get("status"))
         if not image_response_format and probe_status != "ready":
             reasons.append("image_delivery_unconfirmed")
-        elif image_response_format == "url" and not _normalize_id_list(
+        elif image_response_format == "url" and not normalize_projected_ids(
             config.get("image_output_hosts")
         ):
             reasons.append("image_output_hosts_missing")
@@ -2234,9 +2031,9 @@ def _credential_readiness(
     row: ProviderConnection,
     *,
     config: dict[str, Any],
-    provider_id: str,
 ) -> tuple[bool, str]:
-    if bool(config.get("secretless")) or provider_id == "jina_reader":
+    kind = _string(config.get("kind") or row.provider_type).lower()
+    if kind != "image_source_provider" and config.get("secretless"):
         return True, ""
     ciphertext = str(row.secret_ciphertext or "").strip()
     if not ciphertext:
@@ -2314,23 +2111,8 @@ def _normalize_identifier(value: str, *, field: str) -> str:
     return normalized
 
 
-def _normalize_id_list(value: object) -> list[str]:
-    if isinstance(value, str):
-        values = [item.strip() for item in value.split(",")]
-    elif isinstance(value, list):
-        values = [_string(item) for item in value]
-    else:
-        values = []
-    normalized: list[str] = []
-    for item in values:
-        if not item or item in normalized:
-            continue
-        normalized.append(item[:128])
-    return normalized
-
-
 def _effective_capability_ids(config: dict[str, Any], kind: str) -> list[str]:
-    capability_ids = _normalize_id_list(config.get("capability_ids"))
+    capability_ids = normalize_projected_ids(config.get("capability_ids"))
     if _string(kind).lower() == "siliconflow" and "image_generation" not in capability_ids:
         capability_ids.append("image_generation")
     return capability_ids
@@ -2407,14 +2189,110 @@ def _normalize_image_delivery_config(config: dict[str, Any]) -> dict[str, Any]:
     return normalized
 
 
+def _unsupported_price_unit() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "provider_connection.price_unit_not_supported",
+        "native pricing is not enabled; do not attach units to legacy price fields",
+    )
+
+
+def _preserve_connection_cost_fields(
+    row: ProviderConnection | None, payload: dict[str, Any], normalized: dict[str, Any],
+) -> None:
+    """The connection form can echo these fields, but never owns their values."""
+    protected_budget = False
+    originals = {
+        "config": _dict(row.config_json) if row is not None else {},
+        "metadata": _dict(row.metadata_json) if row is not None else {},
+    }
+    saved_quotes = {key: native_quote_overrides(value) for key, value in originals.items()}
+    quoted_models = saved_quotes["config"].keys() | saved_quotes["metadata"].keys()
+    override_key = "model_metadata_overrides"
+    for key, original in originals.items():
+        incoming = _dict(payload.get(key))
+        target = normalized[f"{key}_json"]
+        if CONNECTION_SPEND_BUDGET in incoming and (
+            CONNECTION_SPEND_BUDGET not in original
+            or incoming[CONNECTION_SPEND_BUDGET] != original[CONNECTION_SPEND_BUDGET]
+        ):
+            raise ProviderConnectionAdminError(
+                "provider_connection.spend_budget_managed",
+                "provider spend limits are managed by the budget settings, not the connection form",
+                status_code=409,
+            )
+        if CONNECTION_SPEND_BUDGET in original:
+            protected_budget = True
+            target[CONNECTION_SPEND_BUDGET] = original[CONNECTION_SPEND_BUDGET]
+
+        for model, quote in native_quote_overrides(incoming).items():
+            if model not in saved_quotes[key] or any(
+                quote.get(field) != saved_quotes[key][model].get(field)
+                for field in (TEXT_PRICE_CNY, IMAGE_PRICE_CNY)
+            ):
+                raise _unsupported_price_unit()
+        if quoted_models:
+            # Freeze the raw table, not a single key. The adapter resolves aliases
+            # and considers only a bounded prefix, so other keys can change its meaning.
+            if (
+                override_key in incoming
+                and incoming[override_key] != original.get(override_key, {})
+            ):
+                raise _cost_identity_conflict()
+            if override_key in original:
+                target[override_key] = original[override_key]
+            else:
+                target.pop(override_key, None)
+
+    if row is None or not (protected_budget or quoted_models):
+        return
+    before, after = _dict(row.config_json), normalized["config_json"]
+    # group_id is not echoed by the public connection form. Omission must not
+    # move a saved budget to the adapter's default organization/group.
+    account_fields = ("organization", "group_id")
+    for key in account_fields:
+        if key in before and key not in after:
+            after[key] = before[key]
+    before_provider = connection_runtime_provider_id(row.connection_id, before)
+    namespace = catalog_model_namespace(before_provider, before, row.provider_type)
+    next_namespace = catalog_model_namespace(
+        normalized["provider_id"], after, normalized["provider_type"],
+    )
+    if (
+        before_provider != normalized["provider_id"]
+        or row.provider_type != normalized["provider_type"]
+        or _string(before.get("kind") or row.provider_type).lower() != after["kind"].lower()
+        or (row.base_url or "") != normalized["base_url"]
+        or row.source_role != normalized["source_role"]
+        or normalized["credential"] is not None
+        or bool(before.get("secretless")) != bool(after.get("secretless"))
+        or any(_string(before.get(key)) != _string(after.get(key)) for key in account_fields)
+        or namespace != next_namespace
+    ):
+        raise _cost_identity_conflict()
+    if quoted_models:
+        quoted = {resolve_catalog_model_id(model, namespace) for model in quoted_models}
+        old_selection = set(connection_model_ids(before, _dict(row.metadata_json)))
+        new_selection = set(connection_model_ids(after, normalized["metadata_json"]))
+        if any(
+            resolve_catalog_model_id(model, namespace) in quoted
+            for model in old_selection ^ new_selection
+        ):
+            raise _cost_identity_conflict()
+
+
+def _cost_identity_conflict() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "provider_connection.cost_identity_conflict",
+        "saved budget or pricing evidence cannot be moved to another connection or model identity",
+        status_code=409,
+    )
+
+
 def _reject_duplicate_model_provider(session: Session, normalized: dict[str, Any]) -> None:
     provider_id = normalized["provider_id"]
     for row in session.scalars(
         select(ProviderConnection)
-        .where(
-            ProviderConnection.enabled.is_(True),
-            ProviderConnection.connection_id != normalized["connection_id"],
-        )
+        .where(ProviderConnection.connection_id != normalized["connection_id"])
         .order_by(ProviderConnection.connection_id)
     ):
         config = _dict(row.config_json)
@@ -2422,7 +2300,11 @@ def _reject_duplicate_model_provider(session: Session, normalized: dict[str, Any
             _RUNTIME_CONFIG_CONNECTION_KINDS
         ):
             continue
-        if _string(config.get("provider_id") or row.connection_id) == provider_id:
+        if connection_runtime_provider_id(row.connection_id, config) != provider_id:
+            continue
+        if not row.enabled and has_connection_cost_evidence(row.config_json, row.metadata_json):
+            raise _cost_identity_conflict()
+        if row.enabled:
             raise ProviderConnectionAdminError(
                 "provider_connection.provider_id_conflict",
                 "provider ID is already used by another enabled model connection",
@@ -2463,11 +2345,32 @@ def _disable_competing_runtime_connections(
             row.status = "disabled"
 
 
+def _retired_search_id(row: ProviderConnection | None) -> str:
+    if row is None:
+        return ""
+    config = _dict(row.config_json)
+    if "web_search_provider" not in (_string(config.get("kind")).lower(), row.provider_type):
+        return ""
+    provider_id = _string(config.get("provider_id") or row.connection_id).lower()
+    return provider_id if provider_id not in SEARCH_ORIGINS else ""
+
+
+def _retired_search_error() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "web_search.unsupported_source", "Retired search sources can only be disabled or cleared.",
+        status_code=409,
+    )
+
+
 def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:
     normalized_kind = _string(kind).lower()
     normalized_provider_id = _string(provider_id).lower()
-    if normalized_kind == "web_search_provider" and normalized_provider_id != "jina_reader":
-        return "web_search_primary"
+    if normalized_kind == "web_search_provider":
+        return (
+            f"web_search_{normalized_provider_id}"
+            if normalized_provider_id in SEARCH_ORIGINS
+            else ""
+        )
     if normalized_kind in {"embedding_provider", "rerank_provider", "vector_store_provider"}:
         return normalized_kind
     return ""

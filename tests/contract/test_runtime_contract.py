@@ -13,7 +13,6 @@ from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     ProviderCallRecord,
-    ProviderConnection,
     ReplayReceipt,
     RunRecord,
     RuntimeGuardEvent,
@@ -24,40 +23,17 @@ from app.core.services import CloudServices
 from app.domain.catalog.service import CatalogService
 from tests.conftest import (
     TEST_INTERNAL_AUTH_TOKEN,
+    bound_openai_fixture,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
+    seed_openai_model_allowlist,
     seed_site_auth,
 )
 
 
 def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'runtime-contract.sqlite3'}"
-
-
-def _seed_openai_model_allowlist(database_url: str) -> None:
-    with get_session(database_url) as session:
-        session.add(
-            ProviderConnection(
-                connection_id="openai",
-                provider_type="openai_compatible",
-                display_name="OpenAI",
-                enabled=True,
-                base_url="https://api.openai.test/v1",
-                config_json={
-                    "provider_id": "openai",
-                    "kind": "openai_compatible",
-                    "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.balanced"],
-                    "model_ids": ["gpt-4.1-mini"],
-                },
-                secret_ciphertext="configured-in-test",
-                status="ready",
-                source_role="execution_source",
-                metadata_json={},
-            )
-        )
-        session.commit()
 
 
 def _build_client(
@@ -69,7 +45,7 @@ def _build_client(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     seed_site_auth(
         database_url,
         site_id="site_contract",
@@ -84,8 +60,12 @@ def _build_client(
         internal_auth_token=TEST_INTERNAL_AUTH_TOKEN,
         **(settings_overrides or {}),
     )
+    offline_providers = dict(providers or {})
+    offline_providers["openai"] = bound_openai_fixture(
+        database_url, offline_providers.get("openai")
+    )
     return database_url, TestClient(
-        create_app(CloudServices(settings=settings, providers=providers or {}))
+        create_app(CloudServices(settings=settings, providers=offline_providers))
     )
 
 
@@ -398,7 +378,7 @@ def test_runtime_execute_response_shape_is_stable(tmp_path: Path) -> None:
         "latency_ms",
         "tokens_in",
         "tokens_out",
-        "cost",
+        "provider_cost_cny",
         "retry_count",
         "fallback_used",
         "error_code",

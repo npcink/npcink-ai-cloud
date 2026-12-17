@@ -42,20 +42,14 @@ CLAIMED_DISPATCH_FILES: dict[str, str] = {
         "image context evidence execution claims before dispatch"
     ),
     "app/domain/model_capabilities/probes.py": (
-        "capability probes claim through _execute_probe before dispatch"
+        "capability probes claim through execute_probe before dispatch"
     ),
     "app/domain/provider_connections/model_tests.py": (
         "exact-model diagnostics commit budget claims before dispatch; "
         "API regression inspects durability"
     ),
-    "app/domain/provider_connections/service.py": (
-        "image delivery probe and web search connection test claim before dispatch"
-    ),
     "app/domain/site_knowledge/service.py": (
         "site knowledge embedding dispatch claims before provider execute"
-    ),
-    "app/domain/site_knowledge/vector_profile.py": (
-        "vector profile probe claims before adapter execute"
     ),
 }
 
@@ -72,11 +66,10 @@ class _RecordingBudgetGuard:
         self.calls: list[str] = []
         self.reconcile_costs: list[float | None] = []
 
-    def claim_before_dispatch(self, **_kwargs: object) -> ProviderBudgetClaimReceipt | None:
+    def claim_for_dispatch(self, **_kwargs: object) -> ProviderBudgetClaimReceipt | None:
         self.calls.append("claim")
         return ProviderBudgetClaimReceipt(
             claim_ids=self.claim_ids,
-            estimated_cost_usd=0.05,
             warning=False,
         )
 
@@ -186,6 +179,9 @@ def test_every_adapter_execute_call_site_is_a_claimed_dispatch_path() -> None:
         if relative.startswith(ADAPTER_INTERNAL_PREFIXES):
             continue
         text = path.read_text(encoding="utf-8")
+        assert ".reserve_legacy(" not in text or relative == (
+            "app/domain/runtime/provider_budget.py"
+        ), f"{relative}: dispatch must use claim_for_dispatch, not a replayable receipt"
         has_call_site = _EXECUTE_CALL_PATTERN.search(text) is not None
         if has_call_site and relative not in CLAIMED_DISPATCH_FILES:
             unclaimed.append(relative)

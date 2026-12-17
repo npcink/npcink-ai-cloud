@@ -12,8 +12,6 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, text, update
 from sqlalchemy.engine import make_url
@@ -70,6 +68,8 @@ from app.domain.commercial.mixins._portal_mixin import _hash_external_identity
 from app.domain.commercial.service import CommercialService
 from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID
 from app.domain.site_compliance import SiteComplianceAdminService
+from tests.alipay_test_support import alipay_test_keys, sign_alipay_payload
+from tests.api.portal_email_test_support import RecordingPortalEmailSender
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
@@ -148,38 +148,6 @@ STRICT_PORTAL_SUBSCRIPTION_FIELDS = {
     "scheduled_plan_version_id",
     "scheduled_change_at",
 }
-
-
-def _alipay_test_keys() -> tuple[Any, str, str]:
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    private_pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode("utf-8")
-    public_pem = (
-        private_key.public_key()
-        .public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo,
-        )
-        .decode("utf-8")
-    )
-    return private_key, private_pem, public_pem
-
-
-def _sign_alipay_payload(private_key: Any, payload: dict[str, str]) -> str:
-    canonical = "&".join(
-        f"{key}={value}"
-        for key, value in sorted(payload.items())
-        if key not in {"sign", "sign_type"} and value
-    )
-    signature = private_key.sign(
-        canonical.encode("utf-8"),
-        padding.PKCS1v15(),
-        hashes.SHA256(),
-    )
-    return base64.b64encode(signature).decode("ascii")
 
 
 def _normalize_test_email(value: str) -> str:
@@ -279,118 +247,10 @@ def _build_client(
     return database_url, client
 
 
-class FakePortalEmailSender(PortalEmailSender):
+class FakePortalEmailSender(RecordingPortalEmailSender):
     def __init__(self) -> None:
-        self.messages: list[dict[str, object]] = []
+        super().__init__()
         self.support_update_error = ""
-
-    def send_test_email(
-        self,
-        *,
-        recipient_email: str,
-        project_name: str,
-        portal_url: str,
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "test",
-                "recipient_email": recipient_email,
-                "project_name": project_name,
-                "portal_url": portal_url,
-            }
-        )
-
-    def send_login_code(
-        self,
-        *,
-        recipient_email: str,
-        principal_id: str,
-        code: str,
-        expires_in_seconds: int,
-        project_name: str,
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "login_code",
-                "recipient_email": recipient_email,
-                "principal_id": principal_id,
-                "code": code,
-                "expires_in_seconds": expires_in_seconds,
-                "project_name": project_name,
-                "locale": locale,
-            }
-        )
-
-    def send_registration_code(
-        self,
-        *,
-        recipient_email: str,
-        principal_id: str,
-        code: str,
-        expires_in_seconds: int,
-        project_name: str,
-        site_name: str = "",
-        site_url: str = "",
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "registration_code",
-                "recipient_email": recipient_email,
-                "principal_id": principal_id,
-                "code": code,
-                "expires_in_seconds": expires_in_seconds,
-                "project_name": project_name,
-                "site_name": site_name,
-                "site_url": site_url,
-                "locale": locale,
-            }
-        )
-
-    def send_email_change_code(
-        self,
-        *,
-        recipient_email: str,
-        old_email: str,
-        principal_id: str,
-        code: str,
-        expires_in_seconds: int,
-        project_name: str,
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "email_change_code",
-                "recipient_email": recipient_email,
-                "old_email": old_email,
-                "principal_id": principal_id,
-                "code": code,
-                "expires_in_seconds": expires_in_seconds,
-                "project_name": project_name,
-                "locale": locale,
-            }
-        )
-
-    def send_email_changed_notice(
-        self,
-        *,
-        recipient_email: str,
-        new_email: str,
-        principal_id: str,
-        project_name: str,
-        locale: str = "zh-CN",
-    ) -> None:
-        self.messages.append(
-            {
-                "kind": "email_changed_notice",
-                "recipient_email": recipient_email,
-                "new_email": new_email,
-                "principal_id": principal_id,
-                "project_name": project_name,
-                "locale": locale,
-            }
-        )
 
     def send_support_request_update(
         self,
@@ -6682,7 +6542,7 @@ def test_portal_shared_trial_and_admin_agency_quote_contract(tmp_path: Path) -> 
 def test_open_alipay_notify_marks_pro_monthly_order_paid(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(
         tmp_path,
         settings_overrides={
@@ -6799,7 +6659,7 @@ def test_open_alipay_notify_marks_pro_monthly_order_paid(
         "gmt_payment": "2026-07-04 10:20:30",
         "sign_type": "RSA2",
     }
-    callback["sign"] = _sign_alipay_payload(private_key, callback)
+    callback["sign"] = sign_alipay_payload(private_key, callback)
 
     notify_response = client.post("/open/payments/alipay/notify", data=callback)
 

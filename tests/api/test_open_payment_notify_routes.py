@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import pytest
-from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -51,6 +51,7 @@ from app.core.services import CloudServices
 from app.domain.commercial.errors import CommercialValidationError
 from app.domain.commercial.payment_gateways import AlipayPaymentGatewayProvider
 from app.domain.commercial.service import CommercialService
+from tests.alipay_test_support import alipay_test_keys, sign_alipay_payload
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
@@ -84,38 +85,9 @@ def _settings(database_url: str) -> Settings:
         portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
         openai_api_key="",
         anthropic_api_key="",
-        web_search_provider="disabled",
         site_knowledge_embedding_provider="deterministic",
         debug_local_origin_allowlist="http://127.0.0.1:8010,http://localhost:8010,http://testserver",
     )
-
-
-def _alipay_test_keys() -> tuple[rsa.RSAPrivateKey, str, str]:
-    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    private_pem = private_key.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.PKCS8,
-        encryption_algorithm=serialization.NoEncryption(),
-    ).decode("utf-8")
-    public_pem = private_key.public_key().public_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PublicFormat.SubjectPublicKeyInfo,
-    ).decode("utf-8")
-    return private_key, private_pem, public_pem
-
-
-def _sign_alipay_payload(private_key: rsa.RSAPrivateKey, payload: dict[str, str]) -> str:
-    canonical = "&".join(
-        f"{key}={value}"
-        for key, value in sorted(payload.items())
-        if key not in {"sign", "sign_type"} and value
-    )
-    signature = private_key.sign(
-        canonical.encode("utf-8"),
-        padding.PKCS1v15(),
-        hashes.SHA256(),
-    )
-    return base64.b64encode(signature).decode("ascii")
 
 
 def _shanghai_timestamp(moment: datetime) -> str:
@@ -234,7 +206,7 @@ def _signed_payment_notify(
         "sign_type": "RSA2",
     }
     payload.update(extra_fields or {})
-    payload["sign"] = _sign_alipay_payload(private_key, payload)
+    payload["sign"] = sign_alipay_payload(private_key, payload)
     return payload
 
 
@@ -386,7 +358,7 @@ def _request_refund(
 def test_signed_success_notify_marks_credit_pack_order_paid_and_grants_credits(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-success")
     order = _create_credit_pack_order(client, idem_prefix="notify-success")
@@ -431,7 +403,7 @@ def test_signed_success_notify_with_out_biz_no_still_settles_payment(
     """A payment TRADE_SUCCESS may also carry out_biz_no; that must not divert
     the notify onto the refund branch, ACK success, and leave the order unpaid.
     """
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-out-biz-no")
     order = _create_credit_pack_order(client, idem_prefix="notify-out-biz-no")
@@ -464,7 +436,7 @@ def test_signed_success_notify_with_out_biz_no_still_settles_payment(
 def test_wait_buyer_notify_is_acked_without_settling(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-wait-buyer")
     order = _create_credit_pack_order(client, idem_prefix="notify-wait-buyer")
@@ -495,7 +467,7 @@ def test_legacy_refund_metadata_with_trade_status_cannot_settle_payment(
     tmp_path: Path,
     legacy_field: str,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-legacy-refund")
     order = _create_credit_pack_order(client, idem_prefix="notify-legacy-refund")
@@ -525,7 +497,7 @@ def test_legacy_refund_metadata_with_trade_status_cannot_settle_payment(
 def test_duplicate_success_notify_replays_idempotently_without_double_grant(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-replay")
     order = _create_credit_pack_order(client, idem_prefix="notify-replay")
@@ -573,7 +545,7 @@ def test_duplicate_success_notify_replays_idempotently_without_double_grant(
 def test_signed_notify_with_mismatched_total_amount_is_rejected_without_state_change(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-tamper")
     order = _create_credit_pack_order(client, idem_prefix="notify-tamper")
@@ -601,7 +573,7 @@ def test_signed_notify_with_mismatched_total_amount_is_rejected_without_state_ch
 def test_signed_notify_for_unknown_external_order_no_is_rejected_without_state_change(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-unknown")
     order = _create_credit_pack_order(client, idem_prefix="notify-unknown")
@@ -631,19 +603,19 @@ def test_signed_notify_for_unknown_external_order_no_is_rejected_without_state_c
 def test_notify_with_forged_or_missing_signature_is_rejected_without_state_change(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-forged")
     order = _create_credit_pack_order(client, idem_prefix="notify-forged")
     order_id = str(order["order_id"])
 
-    forged_key, _, _ = _alipay_test_keys()
+    forged_key, _, _ = alipay_test_keys()
     forged = _signed_payment_notify(
         private_key,
         external_order_no=str(order["external_order_no"]),
         notify_id="notify-matrix-forged-signature-001",
     )
-    forged["sign"] = _sign_alipay_payload(forged_key, forged)
+    forged["sign"] = sign_alipay_payload(forged_key, forged)
     forged_response = client.post(NOTIFY_PATH, data=forged)
 
     unsigned = _signed_payment_notify(
@@ -677,7 +649,7 @@ def test_notify_with_forged_or_missing_signature_is_rejected_without_state_chang
 def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-expiry")
     order = _create_credit_pack_order(client, idem_prefix="notify-expiry")
@@ -740,7 +712,7 @@ def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
 def test_browser_return_before_notify_keeps_order_unpaid_until_notify_arrives(
     tmp_path: Path,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-return")
     order = _create_credit_pack_order(client, idem_prefix="notify-return")
@@ -782,7 +754,7 @@ def test_refund_confirmation_replay_deducts_paid_credits_only_once(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-refund-replay")
     order = _create_credit_pack_order(client, idem_prefix="notify-refund-replay")
@@ -864,7 +836,7 @@ def test_refund_success_notify_with_refund_status_settles_unknown_refund(
 
     monkeypatch.setattr(AlipayPaymentGatewayProvider, "create_refund", _raise_unknown)
 
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-refund-status")
     order = _create_credit_pack_order(client, idem_prefix="notify-refund-status")
@@ -899,7 +871,7 @@ def test_refund_success_notify_with_refund_status_settles_unknown_refund(
         "gmt_refund_pay": _now_shanghai_text(),
         "sign_type": "RSA2",
     }
-    refund_notify["sign"] = _sign_alipay_payload(private_key, refund_notify)
+    refund_notify["sign"] = sign_alipay_payload(private_key, refund_notify)
     response = client.post(NOTIFY_PATH, data=refund_notify)
 
     assert response.status_code == 200, response.text
@@ -918,7 +890,7 @@ def test_partial_refund_then_full_refund_settle_final_credit_balance(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    private_key, private_pem, public_pem = _alipay_test_keys()
+    private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-refund-partial")
     order = _create_credit_pack_order(client, idem_prefix="notify-refund-partial")

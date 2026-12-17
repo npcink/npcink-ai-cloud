@@ -4,17 +4,17 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, event, select
 
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.stats_repository import StatsRepository
-from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import HealthSnapshot, ProviderCallRecord, RunRecord
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
+from app.core.models import HealthSnapshot, ProviderCallRecord, RoutingBinding, RunRecord
 from app.domain.catalog.service import CatalogService
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.usage.service import UsageService
-from tests.conftest import seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -26,6 +26,7 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
     catalog_service = CatalogService(database_url, providers=providers)
     catalog_service.refresh_catalog()
     seed_openai_model_allowlist(database_url)
+    bind_priced_text_fixture(database_url, providers["openai"])
     catalog_service.scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha")
 
@@ -138,6 +139,54 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             health_snapshot.measured_at = now - timedelta(minutes=5)
 
         session.commit()
+
+
+@pytest.mark.parametrize("slots", [
+    None, [], ["openai-us-east-text-economy", "missing", "openai-us-east-text-economy"],
+])
+def test_discovery_and_recommendation_share_live_candidate_order(
+    tmp_path: Path, slots: list[str] | None,
+) -> None:
+    url = _sqlite_url(tmp_path)
+    init_schema(url)
+    CatalogService(url, providers={"openai": OpenAIProviderAdapter()}).refresh_catalog()
+    with get_session(url) as session:
+        owner = session.get(RoutingBinding, "wp-ai.short-text")
+        assert owner is not None
+        if slots is None:
+            session.delete(owner)
+        else:
+            owner.candidate_instance_ids = slots
+        session.merge(RoutingBinding(
+            profile_id="wp-ai.editorial", candidate_instance_ids=["legacy"], revision="old",
+        ))
+        session.commit()
+
+    reads = []
+
+    def count_binding_reads(conn, cursor, statement, *args):
+        if "FROM routing_bindings" in statement:
+            reads.append(statement)
+
+    engine = get_engine(url)
+    event.listen(engine, "before_cursor_execute", count_binding_reads)
+    try:
+        service = UsageService(url)
+        discovery = service.get_hosted_discovery()["profiles"]
+        summary = service.get_router_recommendation_summary(site_id="test")
+        matches = summary["evidence"]["profile_matches"]
+        assert [p["profile_id"] for p in discovery] == [p["profile_id"] for p in matches]
+        for item, match in zip(discovery, matches, strict=True):
+            assert item["candidate_instance_ids"] == match["candidate_instance_ids"]
+            assert item["provider_ids"] == match["candidate_provider_ids"]
+        editorial = next(p for p in discovery if p["profile_id"] == "wp-ai.editorial")
+        assert editorial["candidate_instance_ids"] == (slots or [])
+        assert editorial["candidate_total"] == (2 if slots else 0)
+        assert editorial["provider_ids"] == (["openai"] if slots else [])
+        assert len(reads) == 2
+    finally:
+        event.remove(engine, "before_cursor_execute", count_binding_reads)
+        dispose_engine(url)
 
 
 def test_usage_service_aggregates_instance_profile_and_summary_windows(tmp_path: Path) -> None:
@@ -359,7 +408,9 @@ def test_alert_provider_calls_are_site_scoped_and_sql_window_bounded(
     start_at = fixed_now - timedelta(minutes=30)
     _seed_runtime_activity(database_url, fixed_now)
     seed_site_auth(database_url, site_id="site_beta")
-    beta = RuntimeService(database_url).execute(
+    runtime = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
+    beta = runtime.execute(
         RuntimeRequest(
             site_id="site_beta",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",

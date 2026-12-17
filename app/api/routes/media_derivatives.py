@@ -9,7 +9,6 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from app.adapters.providers.registry import resolve_execution_provider_adapters
 from app.api.auth import authorize_public_request, get_cloud_services
 from app.api.envelope import build_envelope
 from app.api.media_ingress import (
@@ -17,6 +16,7 @@ from app.api.media_ingress import (
     SealedRequestBodyCapture,
     receive_media_ingress,
 )
+from app.api.runtime_route_support import runtime_service_for_request
 from app.core.db import get_session
 from app.core.logging import get_logger
 from app.core.security import PUBLIC_REPLAY_POLICY_MEDIA_PULL, extract_trace_id
@@ -42,28 +42,11 @@ from app.domain.media_derivatives.contracts import (
 )
 from app.domain.media_derivatives.errors import MediaDerivativeErrorBase
 from app.domain.runtime.errors import RuntimeErrorBase
-from app.domain.runtime.service import RuntimeService
 
 logger = get_logger(__name__)
 _MEDIA_ARTIFACT_ID_PATTERN = re.compile(r"^art_[0-9a-f]{32}$")
 
 router = APIRouter(prefix="/v1/runtime", tags=["media-runtime"])
-
-
-def _get_runtime_service(request: Request) -> RuntimeService:
-    services = get_cloud_services(request)
-    return RuntimeService(
-        services.settings.database_url,
-        settings=services.settings,
-        providers=resolve_execution_provider_adapters(
-            services.settings,
-            base_providers=services.providers,
-        ),
-        runtime_queue=services.runtime_queue,
-        callback_dispatcher=services.callback_dispatcher,
-        callback_max_attempts=services.settings.runtime_callback_max_attempts,
-        callback_retry_backoff_seconds=services.settings.runtime_callback_retry_backoff_seconds,
-    )
 
 
 def _media_error_response(
@@ -302,7 +285,7 @@ async def create_media_upload(request: Request) -> Any:
                 declared_content_type=ingress.file.content_type or "",
             )
             result = await run_in_threadpool(
-                _get_runtime_service(request).create_media_upload,
+                runtime_service_for_request(request, resolve_providers=True).create_media_upload,
                 site_id=ingress.auth.site_id,
                 request_payload=upload_request.model_dump(),
                 stream=ingress.file.file,
@@ -355,7 +338,7 @@ async def create_media_job(request: Request) -> Any:
             message="media job request is invalid",
             trace_id=auth.trace_id,
         )
-    service = _get_runtime_service(request)
+    service = runtime_service_for_request(request, resolve_providers=True)
     try:
         result = await run_in_threadpool(
             service.enqueue_media_job_run,
@@ -401,7 +384,7 @@ async def create_media_batch(request: Request) -> Any:
         )
         if isinstance(auth, JSONResponse):
             return auth
-        service = _get_runtime_service(request)
+        service = runtime_service_for_request(request, resolve_providers=True)
         if not service.media_batch_pilot_enabled:
             return _media_batch_paused(auth.trace_id)
         raw_manifest = await capture.read_once(max_manifest_bytes)
@@ -444,7 +427,7 @@ async def get_media_batch(request: Request, run_id: str) -> Any:
     )
     if isinstance(auth, JSONResponse):
         return auth
-    service = _get_runtime_service(request)
+    service = runtime_service_for_request(request, resolve_providers=True)
     if not service.media_batch_pilot_enabled:
         return _media_batch_paused(auth.trace_id)
     try:

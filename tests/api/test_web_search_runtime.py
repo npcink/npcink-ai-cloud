@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -15,12 +14,11 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
-    SITE_STATUS_INACTIVE,
-    AccountEntitlementSnapshot,
     CreditLedgerEntry,
+    ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     RunRecord,
-    Site,
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
@@ -28,22 +26,7 @@ from app.domain.web_search.contracts import (
     WebSearchContractViolation,
     validate_public_source_url,
 )
-from app.domain.web_search.service import (
-    _TAVILY_KEY_TOKENS,
-    _TAVILY_POOL_CURSOR,
-    _TAVILY_POOL_QUARANTINED_UNTIL,
-    _ZHIHU_HOT_LIST_CACHE,
-    AnySearchWebSearchProvider,
-    ApifyWebSearchProvider,
-    BochaWebSearchProvider,
-    DoubaoSearchWebSearchProvider,
-    TavilyWebSearchProvider,
-    WebSearchExecutionResult,
-    WebSearchProviderError,
-    WebSearchProviderUsage,
-    ZhihuWebSearchProvider,
-    _tavily_key_token,
-)
+from tests.api.web_search_support import seed_search
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_PORTAL_JWT_SECRET,
@@ -51,155 +34,6 @@ from tests.conftest import (
     merge_json_headers,
     seed_site_auth,
 )
-
-
-def test_anysearch_provider_maps_bearer_response_and_region(monkeypatch: Any) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured["timeout"] = timeout
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            headers: dict[str, str],
-            json: dict[str, Any],
-        ) -> httpx.Response:
-            captured.update({"endpoint": endpoint, "headers": headers, "json": json})
-            return httpx.Response(
-                200,
-                json={
-                    "code": 0,
-                    "message": "success",
-                    "data": {
-                        "results": [
-                            {
-                                "title": "AnySearch source",
-                                "url": "https://example.com/source",
-                                "snippet": "bounded source snippet",
-                                "content": "long source content should not win over snippet",
-                            }
-                        ]
-                    },
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    provider = AnySearchWebSearchProvider(
-        SimpleNamespace(
-            web_search_anysearch_api_key="anysearch-secret",
-            web_search_anysearch_base_url="https://api.anysearch.com",
-            web_search_anysearch_timeout_seconds=20.0,
-            web_search_anysearch_cost_per_query=0.01,
-            deployment_region="test-region",
-        )
-    )
-
-    result = provider.search(
-        query="AI 搜索",
-        options={
-            "intent": "general_research",
-            "max_results": 3,
-            "language": "zh-CN",
-            "region": "CN",
-        },
-        site_id="site-test",
-        run_id="run-test",
-    )
-
-    assert captured["endpoint"] == "https://api.anysearch.com/v1/search"
-    assert captured["headers"] == {"Authorization": "Bearer anysearch-secret"}
-    assert captured["json"] == {
-        "query": "AI 搜索",
-        "max_results": 3,
-        "format": "json",
-        "language": "zh-CN",
-        "zone": "cn",
-    }
-    assert result.result_json["provider"] == "anysearch"
-    assert result.result_json["results"][0]["snippet"] == "bounded source snippet"
-    assert result.usage.provider_id == "anysearch"
-    assert result.usage.cost == 0.01
-
-
-def test_anysearch_provider_rejects_unsupported_filters() -> None:
-    provider = AnySearchWebSearchProvider(
-        SimpleNamespace(
-            web_search_anysearch_api_key="anysearch-secret",
-            web_search_anysearch_base_url="https://api.anysearch.com",
-            web_search_anysearch_timeout_seconds=20.0,
-            web_search_anysearch_cost_per_query=0.0,
-            deployment_region="test-region",
-        )
-    )
-
-    with pytest.raises(WebSearchProviderError) as error:
-        provider.search(
-            query="latest AI news",
-            options={"intent": "news", "recency_days": 7},
-            site_id="site-test",
-            run_id="run-test",
-        )
-
-    assert error.value.error_code == "web_search.anysearch_filters_unsupported"
-
-
-def test_anysearch_provider_maps_quota_error(monkeypatch: Any) -> None:
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            del timeout
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            headers: dict[str, str],
-            json: dict[str, Any],
-        ) -> httpx.Response:
-            del headers, json
-            return httpx.Response(
-                402,
-                json={"code": 402, "message": "quota exhausted"},
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    provider = AnySearchWebSearchProvider(
-        SimpleNamespace(
-            web_search_anysearch_api_key="anysearch-secret",
-            web_search_anysearch_base_url="https://api.anysearch.com",
-            web_search_anysearch_timeout_seconds=20.0,
-            web_search_anysearch_cost_per_query=0.0,
-            deployment_region="test-region",
-        )
-    )
-
-    with pytest.raises(WebSearchProviderError) as error:
-        provider.search(
-            query="AI search",
-            options={"intent": "general_research"},
-            site_id="site-test",
-            run_id="run-test",
-        )
-
-    assert error.value.error_code == "provider.quota_exhausted"
-    assert error.value.usage is not None
-    assert error.value.usage.error_code == "provider.quota_exhausted"
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -225,12 +59,6 @@ def _build_client(
         "redis_url": "redis://localhost:6379/0",
         "admin_session_secret": TEST_ADMIN_SESSION_SECRET,
         "portal_jwt_secret": TEST_PORTAL_JWT_SECRET,
-        "web_search_provider": "tavily",
-        "web_search_tavily_api_key": "placeholder-tavily-key",
-        "web_search_bocha_api_key": "",
-        "web_search_jina_reader_api_key": "",
-        "web_search_apify_api_token": "",
-        "web_search_tavily_cost_per_query": 0.002,
     }
     settings_kwargs.update(settings_overrides or {})
     settings = Settings(_env_file=None, **settings_kwargs)
@@ -302,392 +130,16 @@ def _execute(
     return client.post("/v1/runtime/execute", content=body, headers=headers)
 
 
-def test_cloud_managed_web_search_executes_and_records_provider_usage(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(tmp_path)
-    provider_run_ids: list[str] = []
-
-    def fake_search(
-        self: TavilyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        provider_run_ids.append(run_id)
-        assert query == "latest WordPress AI search trends"
-        assert options["intent"] == "news"
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "tavily",
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "result_count": 1,
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "atomic_outputs": {
-                    "source_evidence": {
-                        "contract_version": "source_evidence.v1",
-                        "result_count": 1,
-                    },
-                    "topic_candidates": {
-                        "contract_version": "topic_candidate.v1",
-                        "status": "empty",
-                    },
-                    "grounded_answer": {
-                        "contract_version": "grounded_answer.v1",
-                        "status": "not_generated",
-                    },
-                },
-                "results": [
-                    {
-                        "title": "WordPress AI search roundup",
-                        "url": "https://example.com/wp-ai-search",
-                        "snippet": "A current external source.",
-                        "score": 0.91,
-                        "source": "tavily",
-                        "suggested_use": "time_sensitive_context",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "sources": [
-                    {
-                        "title": "WordPress AI search roundup",
-                        "url": "https://example.com/wp-ai-search",
-                        "source": "tavily",
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=12,
-                cost=0.002,
-            ),
-        )
-
-    monkeypatch.setattr(TavilyWebSearchProvider, "search", fake_search)
-
-    response = _execute(client, _payload())
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["idempotent_replay"] is False
-    assert data["provider_id"] == "web_search"
-    assert data["provider_call_count"] == 1
-    assert data["profile_id"] == "web-search.managed"
-    assert data["execution_context"]["ability_family"] == "knowledge"
-    assert data["execution_context"]["execution_pattern"] == "inline"
-    result = data["result"]
-    assert result["artifact_type"] == "web_search_results"
-    assert result["provider"] == "tavily"
-    assert result["provider_mode"] == "tavily"
-    assert result["result_count"] == 1
-    assert result["direct_wordpress_write"] is False
-    assert result["workflow_metadata"]["workflow_id"] == "external_web_evidence_preflight"
-    assert result["workflow_metadata"]["workflow_version"] == "web_search_evidence_workflow.v1"
-    assert result["workflow_metadata"]["workflow_kind"] == "fixed_evidence_workflow"
-    assert result["workflow_metadata"]["triggering_ability"] == "npcink-cloud/web-search"
-    assert result["workflow_metadata"]["triggering_contract"] == "web_search.v1"
-    assert result["workflow_metadata"]["intent"] == "news"
-    assert result["workflow_metadata"]["cloud_output"] == "external_web_evidence"
-    assert result["workflow_metadata"]["output_contract"] == "search_evidence_pack.v1"
-    assert result["workflow_metadata"]["handoff_owner"] == "wordpress_local"
-    assert result["workflow_metadata"]["write_posture"] == "suggestion_only"
-    assert result["workflow_metadata"]["direct_wordpress_write"] is False
-    assert "apply_evidence_gate" in result["workflow_metadata"]["steps"]
-    assert "insufficient_evidence" in result["workflow_metadata"]["stop_conditions"]
-    assert result["evidence_gate"]["allows_web_grounded_assertion"] is True
-    assert result["atomic_outputs"]["source_evidence"]["contract_version"] == "source_evidence.v1"
-    assert result["atomic_outputs"]["source_evidence"]["result_count"] == 1
-    assert result["atomic_outputs"]["topic_candidates"]["contract_version"] == "topic_candidate.v1"
-    assert result["atomic_outputs"]["topic_candidates"]["status"] == "empty"
-    assert result["atomic_outputs"]["grounded_answer"]["contract_version"] == "grounded_answer.v1"
-    assert result["atomic_outputs"]["grounded_answer"]["status"] == "not_generated"
-    assert result["results"][0]["url"] == "https://example.com/wp-ai-search"
-    assert "latest WordPress AI search trends" not in json.dumps(result)
-
-    # Use fresh signed nonces so these hit runtime idempotency, not auth replay protection.
-    replay = _execute(client, _payload(), nonce="nonce-managed-replay")
-    assert replay.status_code == 200
-    replay_data = replay.json()["data"]
-    assert replay_data["idempotent_replay"] is True
-    assert replay_data["run_id"] == data["run_id"]
-    assert replay_data["result"] == result
-
-    conflict = _execute(client, _payload({"query": "Different request"}), nonce="nonce-conflict")
-    assert conflict.status_code == 409
-    assert conflict.json()["error_code"] == "runtime.idempotency_conflict"
-
-    with get_session(database_url) as session:
-        site = session.get(Site, "site_alpha")
-        assert site is not None
-        site.status = SITE_STATUS_INACTIVE
-        session.commit()
-
-    inactive = _execute(client, _payload(), nonce="nonce-inactive")
-    assert inactive.status_code == 403
-    assert inactive.json()["error_code"] == "auth.site_inactive"
-    assert provider_run_ids == [data["run_id"]]
-
-    with get_session(database_url) as session:
-        run = session.get(RunRecord, data["run_id"])
-        assert run is not None
-        assert list(session.scalars(select(RunRecord.run_id))) == [run.run_id]
-        assert run.site_id == "site_alpha"
-        assert run.status == "succeeded"
-        assert run.input_json == {}
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == run.run_id)
-            )
-        )
-        assert [call.provider_id for call in provider_calls] == ["tavily"]
-        meter_events = list(
-            session.scalars(
-                select(UsageMeterEvent)
-                .where(UsageMeterEvent.run_id == run.run_id)
-                .order_by(UsageMeterEvent.id.asc())
-            )
-        )
-        assert [event.meter_key for event in meter_events] == [
-            "runs",
-            "provider_calls",
-            "cost",
-            "cost_cny",
-        ]
-        assert meter_events[0].dedupe_key == f"run:{run.run_id}:runs"
-        assert meter_events[0].payload_json["status"] == "running"
-        assert all(event.ability_family == "knowledge" for event in meter_events)
-
-
-def test_source_extraction_preview_reads_exact_url_without_search_provider(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={"web_search_provider": "disabled"},
-    )
-    captured: dict[str, Any] = {}
-
-    class FakeReaderClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured["timeout"] = timeout
-
-        def __enter__(self) -> FakeReaderClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, endpoint: str, *, headers: dict[str, str]) -> httpx.Response:
-            captured["endpoint"] = endpoint
-            captured["headers"] = headers
-            content = (
-                "Title: Reliable WordPress source\n"
-                "URL Source: https://example.com/guides/source\n"
-                "Published Time: 2026-07-12\n"
-                "Markdown Content:\n"
-                "This is the beginning of the extracted source.\n\n"
-                "It includes enough bounded content for a review preview.\n\n"
-                "This is the end of the extracted source."
-            )
-            return httpx.Response(
-                200,
-                text=content,
-                request=httpx.Request("GET", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeReaderClient)
-    source_url = "https://example.com/guides/source"
-    response = _execute(
-        client,
-        _payload(
-            {
-                "query": source_url,
-                "source_url": source_url,
-                "intent": "source_extraction_preview",
-                "max_results": 1,
-                "recency_days": 0,
-            }
-        ),
-        idempotency_key="source-extraction-preview",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
-    assert data["provider_call_count"] == 1
-    result = data["result"]
-    assert result["artifact_type"] == "source_extraction_preview"
-    assert result["contract_version"] == "source_extraction_preview.v1"
-    assert result["output_contract"] == "source_extraction_preview.v1"
-    assert result["status"] == "ready"
-    assert result["requested_url"] == source_url
-    assert result["resolved_url"] == source_url
-    assert result["url_match"] == "matched"
-    assert result["title"] == "Reliable WordPress source"
-    assert result["coverage"]["level"] == "partial"
-    assert result["coverage"]["reader_bounded"] is True
-    assert result["coverage"]["complete_capture_claimed"] is False
-    assert result["content_trust"] == "untrusted_external_source"
-    assert result["prompt_injection_review_required"] is True
-    assert result["preview_start"].startswith("This is the beginning")
-    assert result["preview_end"].endswith("end of the extracted source.")
-    assert result["content_hash"]
-    assert result["results"][0]["reader_provider"] == "jina_reader"
-    assert result["workflow_metadata"]["output_contract"] == (
-        "source_extraction_preview.v1"
-    )
-    assert result["write_posture"] == "suggestion_only"
-    assert result["direct_wordpress_write"] is False
-    assert captured["endpoint"] == f"https://r.jina.ai/{source_url}"
-    assert captured["headers"]["X-Return-Format"] == "markdown"
-
-    with get_session(database_url) as session:
-        run = session.get(RunRecord, data["run_id"])
-        assert run is not None
-        assert run.input_json == {}
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == run.run_id)
-            )
-        )
-        assert provider_calls[0].provider_id == "jina_reader"
-
-
-def test_source_extraction_preview_blocks_reader_url_mismatch(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    _, client = _build_client(
-        tmp_path,
-        settings_overrides={"web_search_provider": "disabled"},
-    )
-
-    class FakeReaderClient:
-        def __init__(self, *, timeout: float) -> None:
-            pass
-
-        def __enter__(self) -> FakeReaderClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, endpoint: str, *, headers: dict[str, str]) -> httpx.Response:
-            return httpx.Response(
-                200,
-                text=(
-                    "Title: Wrong article\n"
-                    "URL Source: https://example.com/guides/different\n"
-                    "Markdown Content:\nThis content must not be exposed."
-                ),
-                request=httpx.Request("GET", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeReaderClient)
-    source_url = "https://example.com/guides/source"
-    response = _execute(
-        client,
-        _payload(
-            {
-                "query": source_url,
-                "source_url": source_url,
-                "intent": "source_extraction_preview",
-                "max_results": 1,
-            }
-        ),
-        idempotency_key="source-extraction-mismatch",
-    )
-
-    assert response.status_code == 200
-    result = response.json()["data"]["result"]
-    assert result["status"] == "blocked"
-    assert result["url_match"] == "mismatched"
-    assert result["result_count"] == 0
-    assert result["results"] == []
-    assert result["preview_start"] == ""
-    assert result["content_hash"] == ""
-    assert result["title"] == ""
-    assert "This content must not be exposed" not in json.dumps(result)
-
-
-def test_source_extraction_preview_blocks_missing_reader_url_evidence(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    _, client = _build_client(
-        tmp_path,
-        settings_overrides={"web_search_provider": "disabled"},
-    )
-
-    class FakeReaderClient:
-        def __init__(self, *, timeout: float) -> None:
-            pass
-
-        def __enter__(self) -> FakeReaderClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(self, endpoint: str, *, headers: dict[str, str]) -> httpx.Response:
-            return httpx.Response(
-                200,
-                text=(
-                    "Title: Unverified article\n"
-                    "Markdown Content:\nUnverified reader content."
-                ),
-                request=httpx.Request("GET", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeReaderClient)
-    source_url = "https://example.com/guides/source"
-    response = _execute(
-        client,
-        _payload(
-            {
-                "query": source_url,
-                "source_url": source_url,
-                "intent": "source_extraction_preview",
-                "max_results": 1,
-            }
-        ),
-        idempotency_key="source-extraction-missing-url-evidence",
-    )
-
-    assert response.status_code == 200
-    result = response.json()["data"]["result"]
-    assert result["status"] == "blocked"
-    assert result["resolved_url"] == ""
-    assert result["results"] == []
-    assert result["title"] == ""
-    assert "Unverified reader content" not in json.dumps(result)
-
-
 @pytest.mark.parametrize(
     "source_url",
     [
         "http://127.0.0.1/private",
         "http://127.1/private",
+        "http://0x7f.0.0.1/private",
+        "http://%31%32%37.0.0.1/",
+        "http://example.org:invalid/",
+        "https://example.org/\nother",
+        "https://[::1]/private",
         "http://169.254.169.254/latest/meta-data",
         "http://localhost/article",
         "https://user:password@example.com/article",
@@ -747,1786 +199,6 @@ def test_source_extraction_contract_rejects_query_url_mismatch(tmp_path: Path) -
     assert response.json()["error_code"] == "web_search.source_query_mismatch"
 
 
-def test_zhihu_direct_answer_records_lane_credit_component(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "zhihu",
-            "web_search_zhihu_access_secret": "test-zhihu-secret",
-        },
-    )
-
-    def fake_search(
-        self: ZhihuWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        assert options["source_type"] == "zhida_deep"
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "grounded_answer_preview",
-                "status": "ready",
-                "provider": "zhihu",
-                "provider_mode": "zhihu",
-                "intent": "zhida_deep",
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "result_count": 1,
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "atomic_outputs": {
-                    "source_evidence": {"contract_version": "source_evidence.v1"},
-                    "topic_candidates": {"contract_version": "topic_candidate.v1"},
-                    "grounded_answer": {
-                        "contract_version": "grounded_answer.v1",
-                        "status": "ready",
-                    },
-                },
-                "results": [
-                    {
-                        "title": "Zhihu answer source",
-                        "url": "https://www.zhihu.com/question/1/answer/2",
-                        "snippet": "A reviewed Zhihu direct answer source.",
-                        "source": "zhihu",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "sources": [
-                    {
-                        "title": "Zhihu answer source",
-                        "url": "https://www.zhihu.com/question/1/answer/2",
-                        "source": "zhihu",
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="zhihu",
-                model_id="zhihu-openapi-content",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=16,
-                cost=0.0,
-            ),
-        )
-
-    monkeypatch.setattr(ZhihuWebSearchProvider, "search", fake_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {
-                "provider": "zhihu",
-                "intent": "zhida_deep",
-                "source_type": "zhida_deep",
-                "query": "AI 写作如何做热点选题？",
-                "max_results": 3,
-            }
-        ),
-        idempotency_key="zhihu-direct-answer-credit",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    result = data["result"]
-    assert result["usage_summary"]["quota_owner"] == "cloud_runtime_entitlement"
-    assert result["usage_summary"]["source_type"] == "zhihu_direct_answer_deep"
-    assert result["usage_summary"]["provider_call_credits"] == 5.0
-    assert result["usage_summary"]["estimated_total_ai_credits"] == 6.0
-
-    with get_session(database_url) as session:
-        run = session.get(RunRecord, data["run_id"])
-        assert run is not None
-        provider_event = session.scalar(
-            select(UsageMeterEvent).where(
-                UsageMeterEvent.run_id == run.run_id,
-                UsageMeterEvent.meter_key == "provider_calls",
-            )
-        )
-        assert provider_event is not None
-        assert provider_event.payload_json["provider"] == "zhihu"
-        assert provider_event.payload_json["source_type"] == "zhida_deep"
-        assert provider_event.payload_json["intent"] == "zhida_deep"
-
-        credit_entry = session.scalar(
-            select(CreditLedgerEntry).where(
-                CreditLedgerEntry.run_id == run.run_id,
-                CreditLedgerEntry.source_type == "zhihu_direct_answer_deep",
-            )
-        )
-        assert credit_entry is not None
-        assert credit_entry.ai_credit_delta == -5.0
-        assert credit_entry.metadata_json["credit_component"] == "zhihu_direct_answer_deep"
-        assert credit_entry.metadata_json["source_type"] == "zhida_deep"
-
-
-def test_zhihu_direct_answer_rejects_when_ai_credit_budget_would_be_exceeded(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "zhihu",
-            "web_search_zhihu_access_secret": "test-zhihu-secret",
-        },
-    )
-    with get_session(database_url) as session:
-        snapshot = session.scalar(select(AccountEntitlementSnapshot))
-        assert snapshot is not None
-        snapshot.budgets_json = {"max_ai_credits_per_period": 5}
-        session.commit()
-
-    def fake_search(*args: Any, **kwargs: Any) -> WebSearchExecutionResult:
-        raise AssertionError("provider must not be called after Cloud quota rejection")
-
-    monkeypatch.setattr(ZhihuWebSearchProvider, "search", fake_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {
-                "provider": "zhihu",
-                "intent": "zhida_deep",
-                "source_type": "zhida_deep",
-                "query": "AI 写作如何做热点选题？",
-            }
-        ),
-        idempotency_key="zhihu-direct-answer-credit-limit",
-    )
-
-    assert response.status_code == 429
-    body = response.json()
-    assert body["error_code"] == "commercial.quota_exceeded"
-    assert "ai_credits" in body["message"]
-
-
-def test_tavily_key_pool_rotates_without_exposing_keys(monkeypatch: Any) -> None:
-    _TAVILY_POOL_CURSOR.clear()
-    _TAVILY_POOL_QUARANTINED_UNTIL.clear()
-    seen_keys: list[str] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout == 15.0
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(self, endpoint: str, *, json: dict[str, Any]) -> httpx.Response:
-            seen_keys.append(str(json["api_key"]))
-            return httpx.Response(
-                200,
-                json={
-                    "results": [
-                        {
-                            "title": "Rotated Tavily source",
-                            "url": "https://example.com/rotated-tavily-source",
-                            "content": "A source returned through a Tavily key pool.",
-                        }
-                    ]
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    provider = TavilyWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="tavily",
-            web_search_tavily_api_key="",
-            web_search_tavily_api_keys="tvly-pool-a\ntvly-pool-b",
-            web_search_tavily_api_key_labels="account-a\naccount-b",
-        )
-    )
-
-    first = provider.search(
-        query="latest WordPress AI search trends",
-        options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pool_first",
-    )
-    second = provider.search(
-        query="latest WordPress AI search trends",
-        options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pool_second",
-    )
-
-    assert seen_keys == ["tvly-pool-a", "tvly-pool-b"]
-    assert first.result_json["provider_key_pool"]["key_count"] == 2
-    assert first.result_json["provider_key_pool"]["selected_key_index"] == 1
-    assert first.result_json["provider_key_pool"]["selected_key_label"] == "account-a"
-    assert second.result_json["provider_key_pool"]["selected_key_index"] == 2
-    assert second.result_json["provider_key_pool"]["selected_key_label"] == "account-b"
-    serialized_results = json.dumps([first.result_json, second.result_json])
-    assert "tvly-pool-a" not in serialized_results
-    assert "tvly-pool-b" not in serialized_results
-
-
-def test_tavily_key_tokens_are_opaque_stable_and_process_local() -> None:
-    first_key = "tvly-process-local-fingerprint-a"
-    second_key = "tvly-process-local-fingerprint-b"
-    _TAVILY_KEY_TOKENS.clear()
-
-    first_token = _tavily_key_token(first_key)
-
-    assert first_token == _tavily_key_token(first_key)
-    assert first_token != _tavily_key_token(second_key)
-    assert first_key not in first_token
-    assert second_key not in first_token
-
-    _TAVILY_KEY_TOKENS.clear()
-    assert first_token != _tavily_key_token(first_key)
-
-
-def test_tavily_rejects_oversized_provider_response(monkeypatch: Any) -> None:
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout == 15.0
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(self, endpoint: str, *, json: dict[str, Any]) -> httpx.Response:
-            return httpx.Response(
-                200,
-                headers={"content-length": "2000001"},
-                content=b"{}",
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    provider = TavilyWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="tavily",
-            web_search_tavily_api_key="tvly-test-key",
-        )
-    )
-
-    with pytest.raises(WebSearchProviderError) as error:
-        provider.search(
-            query="latest WordPress AI search trends",
-            options={"intent": "news", "max_results": 3},
-            site_id="site_alpha",
-            run_id="run_tavily_oversized_response",
-        )
-
-    assert error.value.error_code == "provider.response_too_large"
-
-
-def test_tavily_prefers_authoritative_sources_for_review_intents(monkeypatch: Any) -> None:
-    captured_queries: list[str] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout == 15.0
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(self, endpoint: str, *, json: dict[str, Any]) -> httpx.Response:
-            captured_queries.append(str(json["query"]))
-            return httpx.Response(
-                200,
-                json={
-                    "results": [
-                        {
-                            "title": "Official source",
-                            "url": "https://example.com/official-source",
-                            "content": "An official source returned through Tavily.",
-                        }
-                    ]
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    provider = TavilyWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="tavily",
-            web_search_tavily_api_key="tvly-test-key",
-        )
-    )
-
-    fact_check = provider.search(
-        query="WordPress 6.9 AI built in",
-        options={"intent": "fact_check", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_fact_check",
-    )
-    pricing = provider.search(
-        query="Tavily API costs",
-        options={"intent": "pricing_snapshot", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pricing",
-    )
-    provider.search(
-        query="latest WordPress AI search trends",
-        options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_news",
-    )
-
-    assert captured_queries[0] == (
-        "WordPress 6.9 AI built in official primary source documentation source of record"
-    )
-    assert captured_queries[1] == "Tavily API costs official pricing page pricing documentation"
-    assert captured_queries[2] == "latest WordPress AI search trends"
-    assert fact_check.result_json["source_priority"] == "official_or_primary_sources"
-    assert fact_check.result_json["evidence_pack"]["source_priority"] == (
-        "official_or_primary_sources"
-    )
-    assert "Prefer official" in fact_check.result_json["evidence_pack"]["source_requirements"][0]
-    assert pricing.result_json["source_priority"] == "official_pricing_or_docs"
-    assert pricing.result_json["evidence_pack"]["source_priority"] == "official_pricing_or_docs"
-
-
-def test_tavily_key_pool_fails_over_after_rate_limit(monkeypatch: Any) -> None:
-    _TAVILY_POOL_CURSOR.clear()
-    _TAVILY_POOL_QUARANTINED_UNTIL.clear()
-    seen_keys: list[str] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout == 15.0
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(self, endpoint: str, *, json: dict[str, Any]) -> httpx.Response:
-            seen_keys.append(str(json["api_key"]))
-            if json["api_key"] == "tvly-limited":
-                return httpx.Response(
-                    429,
-                    json={"message": "rate limited"},
-                    request=httpx.Request("POST", endpoint),
-                )
-            return httpx.Response(
-                200,
-                json={
-                    "results": [
-                        {
-                            "title": "Failover Tavily source",
-                            "url": "https://example.com/failover-tavily-source",
-                            "content": "A source returned after key failover.",
-                        }
-                    ]
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    result = TavilyWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="tavily",
-            web_search_tavily_api_keys="tvly-limited,tvly-healthy",
-            web_search_tavily_api_key_labels="limited-account,healthy-account",
-        )
-    ).search(
-        query="latest WordPress AI search trends",
-        options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_pool_failover",
-    )
-
-    assert seen_keys == ["tvly-limited", "tvly-healthy"]
-    key_pool = result.result_json["provider_key_pool"]
-    assert key_pool["key_count"] == 2
-    assert key_pool["selected_key_index"] == 2
-    assert key_pool["selected_key_label"] == "healthy-account"
-    assert key_pool["attempt_count"] == 2
-    assert key_pool["failover_count"] == 1
-    assert key_pool["errors"][0]["error_code"] == "provider.rate_limited"
-    assert "tvly-limited" not in json.dumps(result.result_json)
-    assert result.result_json["results"][0]["url"] == "https://example.com/failover-tavily-source"
-
-
-def test_tavily_key_pool_preserves_empty_label_alignment(monkeypatch: Any) -> None:
-    _TAVILY_POOL_CURSOR.clear()
-    _TAVILY_POOL_QUARANTINED_UNTIL.clear()
-    seen_keys: list[str] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            assert timeout == 15.0
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(self, endpoint: str, *, json: dict[str, Any]) -> httpx.Response:
-            seen_keys.append(str(json["api_key"]))
-            return httpx.Response(
-                200,
-                json={
-                    "results": [
-                        {
-                            "title": "Aligned Tavily source",
-                            "url": "https://example.com/aligned-tavily-source",
-                            "content": "A source returned through aligned labels.",
-                        }
-                    ]
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-    provider = TavilyWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="tavily",
-            web_search_tavily_api_keys="tvly-unlabeled,tvly-labeled",
-            web_search_tavily_api_key_labels=",npc@example.test",
-        )
-    )
-
-    first = provider.search(
-        query="latest WordPress AI search trends",
-        options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_label_alignment_first",
-    )
-    second = provider.search(
-        query="latest WordPress AI search trends",
-        options={"intent": "news", "max_results": 3},
-        site_id="site_alpha",
-        run_id="run_tavily_label_alignment_second",
-    )
-
-    assert seen_keys == ["tvly-unlabeled", "tvly-labeled"]
-    assert "selected_key_label" not in first.result_json["provider_key_pool"]
-    assert second.result_json["provider_key_pool"]["selected_key_label"] == "npc@example.test"
-
-
-def test_cloud_managed_web_search_accepts_npcink_ability_alias(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    _, client = _build_client(tmp_path)
-
-    def fake_search(
-        self: TavilyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "tavily",
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "results": [
-                    {
-                        "title": "Current source",
-                        "url": "https://example.com/source",
-                        "snippet": "A source returned by Cloud web search.",
-                        "score": 1.0,
-                        "source": "tavily",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="tavily",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=11,
-                cost=0.002,
-            ),
-        )
-
-    monkeypatch.setattr(TavilyWebSearchProvider, "search", fake_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {"intent": "article_background"},
-            ability_name="npcink-cloud/web-search",
-        ),
-        idempotency_key="web-search-npcink-alias",
-    )
-
-    assert response.status_code == 200
-    result = response.json()["data"]["result"]
-    assert result["workflow_metadata"]["triggering_ability"] == "npcink-cloud/web-search"
-    assert result["workflow_metadata"]["intent"] == "article_background"
-
-
-def test_cloud_managed_web_search_uses_bocha_provider(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "bocha",
-            "web_search_bocha_api_key": "placeholder-bocha-key",
-        },
-    )
-
-    def fake_search(
-        self: BochaWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "bocha",
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "results": [
-                    {
-                        "title": "Bocha source",
-                        "url": "https://example.cn/source",
-                        "snippet": "A source returned by Bocha.",
-                        "score": 0.9,
-                        "source": "bocha",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="bocha",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=9,
-                cost=0.0,
-            ),
-        )
-
-    monkeypatch.setattr(BochaWebSearchProvider, "search", fake_search)
-
-    response = _execute(client, _payload(), idempotency_key="web-search-bocha")
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["result"]["provider"] == "bocha"
-    with get_session(database_url) as session:
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == data["run_id"])
-            )
-        )
-        assert provider_calls[0].provider_id == "bocha"
-
-
-def test_cloud_managed_web_search_uses_apify_provider(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "apify",
-            "web_search_apify_api_token": "placeholder-apify-token",
-            "web_search_apify_actor_id": "apify/google-search-scraper",
-        },
-    )
-
-    def fake_search(
-        self: ApifyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "apify",
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "results": [
-                    {
-                        "title": "Apify source",
-                        "url": "https://example.com/apify-source",
-                        "snippet": "A source returned by Apify.",
-                        "score": 1.0,
-                        "source": "apify",
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="apify",
-                model_id="web-search",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=14,
-                cost=0.0,
-            ),
-        )
-
-    monkeypatch.setattr(ApifyWebSearchProvider, "search", fake_search)
-
-    response = _execute(client, _payload(), idempotency_key="web-search-apify")
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["result"]["provider"] == "apify"
-    with get_session(database_url) as session:
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == data["run_id"])
-            )
-        )
-        assert provider_calls[0].provider_id == "apify"
-
-
-def test_cloud_managed_web_search_uses_zhihu_provider(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "zhihu",
-            "web_search_zhihu_access_secret": "placeholder-zhihu-secret",
-        },
-    )
-
-    def fake_search(
-        self: ZhihuWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        assert options["intent"] == "zhihu_research"
-        assert options["source_type"] == "zhihu_research"
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "external_web_evidence",
-                "status": "ready",
-                "provider": "zhihu",
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "output_contract": "search_evidence_pack.v1",
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "evidence_pack": {
-                    "artifact_type": "search_evidence_pack",
-                    "contract_version": "search_evidence_pack.v1",
-                    "pack_type": "zhihu_writing_research",
-                    "source_cards": [],
-                    "write_posture": "suggestion_only",
-                    "direct_wordpress_write": False,
-                },
-                "results": [
-                    {
-                        "title": "Zhihu source",
-                        "url": "https://www.zhihu.com/question/123",
-                        "snippet": "A source returned by Zhihu.",
-                        "score": 0.98,
-                        "source": "zhihu",
-                        "content_type": "Question",
-                        "vote_up_count": 32,
-                        "comment_count": 8,
-                        "write_posture": "suggestion_only",
-                        "direct_wordpress_write": False,
-                    }
-                ],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="zhihu",
-                model_id="zhihu-openapi-content",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=16,
-                cost=0.0,
-            ),
-        )
-
-    monkeypatch.setattr(ZhihuWebSearchProvider, "search", fake_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {
-                "intent": "zhihu_research",
-                "source_type": "zhihu_research",
-                "include_hot_list": True,
-            }
-        ),
-        idempotency_key="web-search-zhihu",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    assert data["result"]["provider"] == "zhihu"
-    assert data["result"]["intent"] == "zhihu_research"
-    assert data["result"]["results"][0]["source"] == "zhihu"
-    assert data["result"]["direct_wordpress_write"] is False
-    with get_session(database_url) as session:
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == data["run_id"])
-            )
-        )
-        assert provider_calls[0].provider_id == "zhihu"
-
-
-def test_cloud_managed_web_search_requested_zhihu_overrides_default_provider(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "tavily",
-            "web_search_tavily_api_key": "placeholder-tavily-key",
-            "web_search_zhihu_access_secret": "placeholder-zhihu-secret",
-        },
-    )
-
-    def fail_tavily_search(
-        self: TavilyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        raise AssertionError("explicit provider=zhihu must not call Tavily")
-
-    def fake_zhihu_search(
-        self: ZhihuWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        assert query == "AI writing research"
-        assert options["provider"] == "zhihu"
-        assert options["provider_mode"] == "zhihu"
-        assert options["requested_provider"] == "zhihu"
-        assert options["intent"] == "zhida_deep"
-        assert options["source_type"] == "zhida_deep"
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "grounded_answer_preview",
-                "status": "ready",
-                "provider": "zhihu",
-                "provider_mode": options["provider_mode"],
-                "requested_provider": options["requested_provider"],
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "result_count": 1,
-                "source_priority": "zhihu_direct_answer_preview",
-                "output_contract": "grounded_answer.v1",
-                "evidence_gate": {
-                    "status": "passed",
-                    "allows_web_grounded_assertion": True,
-                    "source_count": 1,
-                },
-                "atomic_outputs": {
-                    "grounded_answer": {
-                        "contract_version": "grounded_answer.v1",
-                        "status": "ready",
-                        "answer_text": "先明确读者问题，再收集证据。",
-                        "direct_wordpress_write": False,
-                    },
-                    "source_evidence": {
-                        "contract_version": "source_evidence.v1",
-                        "status": "passed",
-                        "result_count": 1,
-                    },
-                    "topic_candidates": {
-                        "contract_version": "topic_candidate.v1",
-                        "status": "empty",
-                    },
-                },
-                "results": [],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="zhihu",
-                model_id="zhihu-openapi-content",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=15,
-                cost=0.0,
-            ),
-        )
-
-    monkeypatch.setattr(TavilyWebSearchProvider, "search", fail_tavily_search)
-    monkeypatch.setattr(ZhihuWebSearchProvider, "search", fake_zhihu_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {
-                "query": "AI writing research",
-                "intent": "zhida_deep",
-                "provider": "zhihu",
-                "source_type": "zhida_deep",
-                "max_results": 5,
-            }
-        ),
-        idempotency_key="web-search-requested-zhihu",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    result = data["result"]
-    assert result["provider"] == "zhihu"
-    assert result["provider_mode"] == "zhihu"
-    assert result["requested_provider"] == "zhihu"
-    assert result["intent"] == "zhida_deep"
-    assert result["output_contract"] == "grounded_answer.v1"
-    assert result["atomic_outputs"]["grounded_answer"]["contract_version"] == "grounded_answer.v1"
-    with get_session(database_url) as session:
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == data["run_id"])
-            )
-        )
-        assert provider_calls[0].provider_id == "zhihu"
-
-
-def test_cloud_managed_web_search_zhida_intent_implies_zhihu_direct_answer(
-    tmp_path: Path,
-    monkeypatch: Any,
-) -> None:
-    database_url, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "web_search_provider": "tavily",
-            "web_search_tavily_api_key": "placeholder-tavily-key",
-            "web_search_zhihu_access_secret": "placeholder-zhihu-secret",
-        },
-    )
-
-    def fail_tavily_search(
-        self: TavilyWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        raise AssertionError("zhida intent must not fall back to Tavily")
-
-    def fake_zhihu_search(
-        self: ZhihuWebSearchProvider,
-        *,
-        query: str,
-        options: dict[str, Any],
-        site_id: str,
-        run_id: str,
-    ) -> WebSearchExecutionResult:
-        assert options["provider"] == "zhihu"
-        assert options["provider_mode"] == "zhihu"
-        assert options["requested_provider"] == "zhihu"
-        assert options["intent"] == "zhida_deep"
-        assert options["source_type"] == "zhida_deep"
-        return WebSearchExecutionResult(
-            result_json={
-                "artifact_type": "web_search_results",
-                "composition_role": "grounded_answer_preview",
-                "status": "ready",
-                "provider": "zhihu",
-                "provider_mode": options["provider_mode"],
-                "requested_provider": options["requested_provider"],
-                "intent": options["intent"],
-                "query_hash": "hash-only",
-                "query_chars": len(query),
-                "result_count": 0,
-                "source_priority": "zhihu_direct_answer_preview",
-                "output_contract": "grounded_answer.v1",
-                "evidence_gate": {
-                    "status": "insufficient_evidence",
-                    "allows_web_grounded_assertion": False,
-                    "source_count": 0,
-                },
-                "atomic_outputs": {
-                    "grounded_answer": {
-                        "contract_version": "grounded_answer.v1",
-                        "status": "ready",
-                        "answer_text": "先明确问题。",
-                        "direct_wordpress_write": False,
-                    }
-                },
-                "results": [],
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            },
-            usage=WebSearchProviderUsage(
-                provider_id="zhihu",
-                model_id="zhihu-openapi-content",
-                instance_id="cloud-managed",
-                region="unspecified",
-                latency_ms=15,
-                cost=0.0,
-            ),
-        )
-
-    monkeypatch.setattr(TavilyWebSearchProvider, "search", fail_tavily_search)
-    monkeypatch.setattr(ZhihuWebSearchProvider, "search", fake_zhihu_search)
-
-    response = _execute(
-        client,
-        _payload(
-            {
-                "query": "AI writing research",
-                "intent": "zhida_deep",
-                "provider": "auto",
-                "max_results": 5,
-            }
-        ),
-        idempotency_key="web-search-zhida-intent",
-    )
-
-    assert response.status_code == 200
-    data = response.json()["data"]
-    result = data["result"]
-    assert result["provider"] == "zhihu"
-    assert result["provider_mode"] == "zhihu"
-    assert result["requested_provider"] == "zhihu"
-    assert result["intent"] == "zhida_deep"
-    assert result["output_contract"] == "grounded_answer.v1"
-    with get_session(database_url) as session:
-        provider_calls = list(
-            session.scalars(
-                select(ProviderCallRecord).where(ProviderCallRecord.run_id == data["run_id"])
-            )
-        )
-        assert provider_calls[0].provider_id == "zhihu"
-
-
-def test_zhihu_provider_uses_bearer_secret_and_merges_hot_list(monkeypatch: Any) -> None:
-    captured: list[dict[str, Any]] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured.append({"timeout": timeout})
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(
-            self,
-            endpoint: str,
-            *,
-            params: dict[str, str],
-            headers: dict[str, str],
-        ) -> httpx.Response:
-            captured.append({"endpoint": endpoint, "params": params, "headers": headers})
-            if endpoint.endswith("/zhihu_search"):
-                payload = {
-                    "Code": 0,
-                    "Message": "success",
-                    "Data": {
-                        "Items": [
-                            {
-                                "Title": "AI 写作应该如何准备资料？",
-                                "ContentType": "Answer",
-                                "ContentID": "answer-1",
-                                "ContentText": "先收集真实问题和反方观点。",
-                                "Url": "https://www.zhihu.com/answer/answer-1",
-                                "CommentCount": 2,
-                                "VoteUpCount": 9,
-                                "AuthorName": "知乎用户",
-                                "EditTime": 1750000000,
-                                "AuthorityLevel": "2",
-                                "RankingScore": 0.98,
-                            }
-                        ]
-                    },
-                }
-            else:
-                payload = {
-                    "Code": 0,
-                    "Message": "success",
-                    "Data": {
-                        "Items": [
-                            {
-                                "Title": "热榜上的 AI 写作讨论",
-                                "Url": "https://www.zhihu.com/question/456",
-                                "Summary": "关于写作准备的热点问题。",
-                                "ThumbnailUrl": "",
-                            }
-                        ]
-                    },
-                }
-            return httpx.Response(200, json=payload, request=httpx.Request("GET", endpoint))
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = ZhihuWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="zhihu",
-            web_search_zhihu_access_secret="zhihu-secret",
-            web_search_zhihu_search_path="/api/v1/content/zhihu_search",
-            web_search_zhihu_hot_list_path="/api/v1/content/hot_list",
-        )
-    ).search(
-        query="AI 写作准备",
-        options={
-            "intent": "zhihu_research",
-            "provider": "zhihu",
-            "max_results": 5,
-            "source_type": "zhihu_research",
-            "include_hot_list": True,
-            "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-        },
-        site_id="site_alpha",
-        run_id="run_zhihu_shape",
-    )
-
-    requests = [item for item in captured if "endpoint" in item]
-    assert len(requests) == 2
-    assert requests[0]["endpoint"].endswith("/api/v1/content/zhihu_search")
-    assert requests[0]["params"] == {"Query": "AI 写作准备", "Count": "5"}
-    assert requests[0]["headers"]["Authorization"] == "Bearer zhihu-secret"
-    assert "X-Request-Timestamp" in requests[0]["headers"]
-    assert requests[1]["endpoint"].endswith("/api/v1/content/hot_list")
-    assert result.result_json["provider"] == "zhihu"
-    assert result.result_json["evidence_pack"]["pack_type"] == "zhihu_writing_research"
-    assert result.result_json["result_count"] == 2
-    assert result.result_json["results"][0]["content_type"] == "Answer"
-    assert result.result_json["results"][0]["vote_up_count"] == 9
-    assert result.result_json["results"][1]["source"] == "zhihu_hot_list"
-    assert result.result_json["direct_wordpress_write"] is False
-
-
-def test_zhihu_research_does_not_mix_hot_list_by_default(monkeypatch: Any) -> None:
-    captured: list[dict[str, Any]] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured.append({"timeout": timeout})
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(
-            self,
-            endpoint: str,
-            *,
-            params: dict[str, str],
-            headers: dict[str, str],
-        ) -> httpx.Response:
-            captured.append({"endpoint": endpoint, "params": params, "headers": headers})
-            payload = {
-                "Code": 0,
-                "Message": "success",
-                "Data": {
-                    "Items": [
-                        {
-                            "Title": "AI 写作应该如何准备资料？",
-                            "ContentType": "Answer",
-                            "ContentText": "先收集真实问题和反方观点。",
-                            "Url": "https://www.zhihu.com/answer/answer-1",
-                            "RankingScore": 0.98,
-                        }
-                    ]
-                },
-            }
-            return httpx.Response(200, json=payload, request=httpx.Request("GET", endpoint))
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = ZhihuWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="zhihu",
-            web_search_zhihu_access_secret="zhihu-secret",
-            web_search_zhihu_search_path="/api/v1/content/zhihu_search",
-        )
-    ).search(
-        query="AI 写作准备",
-        options={
-            "intent": "zhihu_research",
-            "provider": "zhihu",
-            "max_results": 5,
-            "source_type": "zhihu_research",
-            "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-        },
-        site_id="site_alpha",
-        run_id="run_zhihu_no_hot_list",
-    )
-
-    requests = [item for item in captured if "endpoint" in item]
-    assert len(requests) == 1
-    assert requests[0]["endpoint"].endswith("/api/v1/content/zhihu_search")
-    assert result.result_json["result_count"] == 1
-    assert result.result_json["results"][0]["source"] == "zhihu"
-
-
-def test_zhihu_hot_topics_uses_cached_hot_list_without_search(monkeypatch: Any) -> None:
-    captured: list[dict[str, Any]] = []
-    _ZHIHU_HOT_LIST_CACHE.clear()
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured.append({"timeout": timeout})
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(
-            self,
-            endpoint: str,
-            *,
-            params: dict[str, str],
-            headers: dict[str, str],
-        ) -> httpx.Response:
-            captured.append({"endpoint": endpoint, "params": params, "headers": headers})
-            payload = {
-                "Code": 0,
-                "Message": "success",
-                "Data": {
-                    "Items": [
-                        {
-                            "Title": "今天的 AI 写作热议",
-                            "Url": "https://www.zhihu.com/question/hot-1",
-                            "Summary": "热榜上的写作选题信号。",
-                            "ThumbnailUrl": "",
-                        }
-                    ]
-                },
-            }
-            return httpx.Response(200, json=payload, request=httpx.Request("GET", endpoint))
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    settings = Settings(
-        _env_file=None,
-        environment="test",
-        web_search_provider="zhihu",
-        web_search_zhihu_access_secret="zhihu-secret",
-        web_search_zhihu_hot_list_path="/api/v1/content/hot_list",
-        web_search_zhihu_hot_list_cache_ttl_seconds=3600,
-    )
-    provider = ZhihuWebSearchProvider(settings)
-    options = {
-        "intent": "zhihu_hot_topics",
-        "provider": "zhihu",
-        "max_results": 5,
-        "source_type": "zhihu_hot_list",
-        "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-    }
-
-    first = provider.search(
-        query="知乎热榜",
-        options=options,
-        site_id="site_alpha",
-        run_id="run_zhihu_hot_topics_first",
-    )
-    second = provider.search(
-        query="知乎热榜",
-        options=options,
-        site_id="site_alpha",
-        run_id="run_zhihu_hot_topics_second",
-    )
-
-    requests = [item for item in captured if "endpoint" in item]
-    assert len(requests) == 1
-    assert requests[0]["endpoint"].endswith("/api/v1/content/hot_list")
-    assert "zhihu_search" not in requests[0]["endpoint"]
-    assert first.result_json["intent"] == "zhihu_hot_topics"
-    assert first.result_json["evidence_pack"]["pack_type"] == "zhihu_hot_topic_pool"
-    assert first.result_json["results"][0]["source"] == "zhihu_hot_list"
-    assert (
-        first.result_json["atomic_outputs"]["topic_candidates"]["contract_version"]
-        == "topic_candidate.v1"
-    )
-    assert first.result_json["atomic_outputs"]["topic_candidates"]["result_count"] == 1
-    assert (
-        first.result_json["atomic_outputs"]["topic_candidates"]["items"][0]["next_action"]
-        == "manual_topic_selection_then_focused_research"
-    )
-    assert first.result_json["atomic_outputs"]["grounded_answer"]["status"] == "not_generated"
-    assert second.result_json["results"][0]["title"] == "今天的 AI 写作热议"
-    _ZHIHU_HOT_LIST_CACHE.clear()
-
-
-def test_zhihu_global_search_uses_official_content_endpoint(monkeypatch: Any) -> None:
-    captured: list[dict[str, Any]] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured.append({"timeout": timeout})
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def get(
-            self,
-            endpoint: str,
-            *,
-            params: dict[str, str],
-            headers: dict[str, str],
-        ) -> httpx.Response:
-            captured.append({"endpoint": endpoint, "params": params, "headers": headers})
-            return httpx.Response(
-                200,
-                json={
-                    "Code": 0,
-                    "Message": "success",
-                    "Data": {
-                        "Items": [
-                            {
-                                "Title": "权威来源中的 AI 写作事实",
-                                "Url": "https://example.com/ai-writing-source",
-                                "Summary": "全网可信来源摘要。",
-                                "RankingScore": 0.96,
-                            }
-                        ]
-                    },
-                },
-                request=httpx.Request("GET", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = ZhihuWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="zhihu",
-            web_search_zhihu_access_secret="zhihu-secret",
-        )
-    ).search(
-        query="AI 写作事实核查",
-        options={
-            "intent": "zhihu_global_search",
-            "provider": "zhihu",
-            "max_results": 5,
-            "source_type": "zhihu_global_search",
-            "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-        },
-        site_id="site_alpha",
-        run_id="run_zhihu_global_search",
-    )
-
-    requests = [item for item in captured if "endpoint" in item]
-    assert requests[0]["endpoint"].endswith("/api/v1/content/global_search")
-    assert requests[0]["params"] == {"Query": "AI 写作事实核查", "Count": "5"}
-    assert requests[0]["headers"]["Authorization"] == "Bearer zhihu-secret"
-    assert "X-Request-Timestamp" in requests[0]["headers"]
-    assert result.result_json["intent"] == "zhihu_global_search"
-    assert result.result_json["results"][0]["source"] == "zhihu_global_search"
-    assert (
-        result.result_json["atomic_outputs"]["source_evidence"]["contract_version"]
-        == "source_evidence.v1"
-    )
-
-
-def test_zhihu_direct_answer_uses_chat_completions_contract(monkeypatch: Any) -> None:
-    captured: list[dict[str, Any]] = []
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured.append({"timeout": timeout})
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            json: dict[str, Any],
-            headers: dict[str, str],
-        ) -> httpx.Response:
-            captured.append({"endpoint": endpoint, "json": json, "headers": headers})
-            return httpx.Response(
-                200,
-                json={
-                    "id": "chatcmpl-test",
-                    "object": "chat.completion",
-                    "model": "zhida-thinking-1p5",
-                    "choices": [
-                        {
-                            "index": 0,
-                            "message": {
-                                "role": "assistant",
-                                "content": "先明确读者问题，再收集证据和反方观点。",
-                            },
-                            "finish_reason": "stop",
-                        }
-                    ],
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = ZhihuWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="zhihu",
-            web_search_zhihu_access_secret="zhihu-secret",
-        )
-    ).search(
-        query="AI 写作前应该准备什么？",
-        options={
-            "intent": "zhida_deep",
-            "provider": "zhihu",
-            "max_results": 5,
-            "source_type": "zhida_deep",
-            "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-        },
-        site_id="site_alpha",
-        run_id="run_zhihu_direct_answer",
-    )
-
-    requests = [item for item in captured if "endpoint" in item]
-    assert requests[0]["endpoint"].endswith("/v1/chat/completions")
-    assert requests[0]["json"] == {
-        "model": "zhida-thinking-1p5",
-        "messages": [{"role": "user", "content": "AI 写作前应该准备什么？"}],
-        "stream": False,
-    }
-    assert result.result_json["output_contract"] == "grounded_answer.v1"
-    assert result.result_json["composition_role"] == "grounded_answer_preview"
-    grounded_answer = result.result_json["atomic_outputs"]["grounded_answer"]
-    assert grounded_answer["contract_version"] == "grounded_answer.v1"
-    assert grounded_answer["status"] == "ready"
-    assert grounded_answer["mode"] == "deep"
-    assert "先明确读者问题" in grounded_answer["answer_text"]
-    assert "反方观点" in grounded_answer["answer_text"]
-    assert grounded_answer["direct_wordpress_write"] is False
-
-
-def test_zhihu_direct_answer_provider_unavailable_returns_degraded_atom(
-    monkeypatch: Any,
-) -> None:
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            pass
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            json: dict[str, Any],
-            headers: dict[str, str],
-        ) -> httpx.Response:
-            return httpx.Response(
-                554,
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = ZhihuWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="zhihu",
-            web_search_zhihu_access_secret="zhihu-secret",
-        )
-    ).search(
-        query="AI 写作前应该准备什么？",
-        options={
-            "intent": "zhida_deep",
-            "provider": "zhihu",
-            "max_results": 5,
-            "source_type": "zhida_deep",
-        },
-        site_id="site_alpha",
-        run_id="run_zhihu_direct_answer_degraded",
-    )
-
-    assert result.usage.error_code == "provider.unavailable"
-    assert result.result_json["output_contract"] == "grounded_answer.v1"
-    assert result.result_json["status"] == "provider_unavailable"
-    assert result.result_json["provider_error"]["provider"] == "zhihu"
-    assert (
-        "Zhihu web search failed with HTTP 554"
-        in result.result_json["provider_error"]["message"]
-    )
-    grounded_answer = result.result_json["atomic_outputs"]["grounded_answer"]
-    assert grounded_answer["contract_version"] == "grounded_answer.v1"
-    assert grounded_answer["status"] == "provider_unavailable"
-    assert grounded_answer["direct_wordpress_write"] is False
-    assert grounded_answer["answer_text"] == ""
-
-
-def test_zhihu_direct_answer_requires_configured_endpoint() -> None:
-    provider = ZhihuWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="zhihu",
-            web_search_zhihu_access_secret="zhihu-secret",
-            web_search_zhihu_direct_answer_path="",
-        )
-    )
-
-    with pytest.raises(WebSearchProviderError) as error:
-        provider.search(
-            query="AI 写作前应该准备什么？",
-            options={
-                "intent": "zhida_simple",
-                "provider": "zhihu",
-                "max_results": 5,
-                "source_type": "zhida_simple",
-            },
-            site_id="site_alpha",
-            run_id="run_zhihu_direct_answer_missing_endpoint",
-        )
-
-    assert error.value.error_code == "web_search.zhihu_endpoint_missing"
-
-
-def test_apify_provider_uses_actor_query_string_and_bearer_auth(monkeypatch: Any) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured["timeout"] = timeout
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            headers: dict[str, str],
-            json: dict[str, Any],
-        ) -> httpx.Response:
-            captured["endpoint"] = endpoint
-            captured["headers"] = headers
-            captured["json"] = json
-            return httpx.Response(
-                200,
-                json=[
-                    {
-                        "searchQuery": {
-                            "term": "latest WordPress AI search trends",
-                            "url": "https://www.google.com/search?q=latest+WordPress+AI+search+trends",
-                        },
-                        "url": "https://www.google.com/search?q=latest+WordPress+AI+search+trends",
-                        "organicResults": [
-                            {
-                                "title": "Apify source",
-                                "url": "https://example.com/apify-source",
-                                "description": "A source returned by Apify.",
-                            }
-                        ],
-                    }
-                ],
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = ApifyWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="apify",
-            web_search_apify_api_token="redacted-placeholder",
-            web_search_apify_actor_id="apify/google-search-scraper",
-        )
-    ).search(
-        query="latest WordPress AI search trends",
-        options={
-            "intent": "news",
-            "provider": "apify",
-            "max_results": 3,
-            "language": "en",
-            "region": "US",
-            "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-        },
-        site_id="site_alpha",
-        run_id="run_apify_shape",
-    )
-
-    assert captured["json"]["queries"] == "latest WordPress AI search trends"
-    assert captured["json"]["maxResults"] == 3
-    assert captured["json"]["resultsPerPage"] == 3
-    assert captured["json"]["maxPagesPerQuery"] == 1
-    assert captured["json"]["language"] == "en"
-    assert captured["json"]["countryCode"] == "US"
-    assert captured["headers"]["Authorization"] == "Bearer redacted-placeholder"
-    assert "token=" not in captured["endpoint"]
-    assert result.result_json["provider"] == "apify"
-    assert result.result_json["provider_mode"] == "apify"
-    assert result.result_json["output_contract"] == "search_evidence_pack.v1"
-    assert result.result_json["evidence_pack"]["artifact_type"] == "search_evidence_pack"
-    assert result.result_json["evidence_pack"]["contract_version"] == "search_evidence_pack.v1"
-    assert result.result_json["evidence_pack"]["pack_type"] == "external_research"
-    assert result.result_json["evidence_pack"]["citation_candidates"][0]["url"] == (
-        "https://example.com/apify-source"
-    )
-    assert len(result.result_json["results"]) == 1
-    assert result.result_json["evidence_gate"]["source_count"] == 1
-    assert result.result_json["results"][0]["url"] == "https://example.com/apify-source"
-
-
-def test_doubao_search_provider_uses_custom_web_contract(monkeypatch: Any) -> None:
-    captured: dict[str, Any] = {}
-
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            captured["timeout"] = timeout
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            headers: dict[str, str],
-            json: dict[str, Any],
-        ) -> httpx.Response:
-            captured["endpoint"] = endpoint
-            captured["headers"] = headers
-            captured["json"] = json
-            return httpx.Response(
-                200,
-                json={
-                    "ResponseMetadata": {"RequestId": "request-doubao"},
-                    "Result": {
-                        "ResultCount": 1,
-                        "WebResults": [
-                            {
-                                "Title": "Doubao Search source",
-                                "Url": "https://example.com/doubao-source",
-                                "Snippet": "Short source fragment.",
-                                "Summary": "A longer source summary returned by Doubao Search.",
-                            }
-                        ],
-                    },
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    result = DoubaoSearchWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="doubao_search",
-            web_search_doubao_api_key="redacted-placeholder",
-        )
-    ).search(
-        query="latest WordPress AI search trends",
-        options={
-            "intent": "news",
-            "provider": "doubao_search",
-            "max_results": 3,
-            "recency_days": 7,
-            "allowed_domains": ["wordpress.org"],
-            "blocked_domains": ["example.net"],
-            "evidence_policy": {"required_sources": 1, "no_hit_policy": "abstain"},
-        },
-        site_id="site_alpha",
-        run_id="run_doubao_shape",
-    )
-
-    assert captured["endpoint"] == "https://open.feedcoopapi.com/search_api/web_search"
-    assert captured["headers"] == {"Authorization": "Bearer redacted-placeholder"}
-    assert captured["json"] == {
-        "Query": "latest WordPress AI search trends",
-        "SearchType": "web",
-        "Count": 3,
-        "Filter": {
-            "NeedContent": False,
-            "NeedUrl": True,
-            "Sites": "wordpress.org",
-            "BlockHosts": "example.net",
-        },
-        "TimeRange": "OneWeek",
-    }
-    assert result.usage.provider_id == "doubao_search"
-    assert result.usage.cost == 0.02
-    assert result.result_json["provider"] == "doubao_search"
-    assert result.result_json["results"][0]["snippet"] == (
-        "A longer source summary returned by Doubao Search."
-    )
-    assert result.result_json["results"][0]["url"] == ("https://example.com/doubao-source")
-    assert result.result_json["write_posture"] == "suggestion_only"
-    assert result.result_json["direct_wordpress_write"] is False
-
-
-def test_doubao_search_provider_surfaces_success_http_error_payload(
-    monkeypatch: Any,
-) -> None:
-    class FakeClient:
-        def __init__(self, *, timeout: float) -> None:
-            pass
-
-        def __enter__(self) -> FakeClient:
-            return self
-
-        def __exit__(self, *args: object) -> None:
-            return None
-
-        def post(
-            self,
-            endpoint: str,
-            *,
-            headers: dict[str, str],
-            json: dict[str, Any],
-        ) -> httpx.Response:
-            return httpx.Response(
-                200,
-                json={
-                    "ResponseMetadata": {
-                        "RequestId": "request-error",
-                        "Error": {
-                            "Code": "10406",
-                            "Message": "Free quota exhausted",
-                        },
-                    },
-                    "Result": None,
-                },
-                request=httpx.Request("POST", endpoint),
-            )
-
-    monkeypatch.setattr("app.domain.web_search.service.httpx.Client", FakeClient)
-
-    provider = DoubaoSearchWebSearchProvider(
-        Settings(
-            _env_file=None,
-            environment="test",
-            web_search_provider="doubao_search",
-            web_search_doubao_api_key="redacted-placeholder",
-        )
-    )
-    with pytest.raises(WebSearchProviderError) as error:
-        provider.search(
-            query="latest WordPress AI search trends",
-            options={"intent": "news", "max_results": 3},
-            site_id="site_alpha",
-            run_id="run_doubao_error",
-        )
-
-    assert error.value.error_code == "web_search.doubao_http_error"
-    assert error.value.usage is not None
-    assert error.value.usage.error_code == "web_search.doubao_http_error"
-
-
 def test_web_search_rejects_provider_keys_in_runtime_input(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
 
@@ -2538,3 +210,340 @@ def test_web_search_rejects_provider_keys_in_runtime_input(tmp_path: Path) -> No
 
     assert response.status_code == 400
     assert response.json()["error_code"] == "runtime.secret_input_detected"
+
+
+@pytest.mark.parametrize(
+    "mode,expected",
+    [
+        ("ok", 0.003),
+        ("free", 0),
+        ("filtered", 0.003),
+        ("blocked", 0.003),
+        ("empty", 0),
+        ("timeout", None),
+        ("malformed", None),
+        ("oversize", None),
+        ("429", 0),
+        ("503", 0),
+        ("zhihu_search", 0.003),
+        ("zhihu_hot_list", 0.007),
+        ("zhihu_error", None),
+    ],
+)
+def test_signed_search_single_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, expected: float | None
+) -> None:
+    url, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, mode)
+    sent = []
+    zhihu = mode.startswith("zhihu")
+    hot = mode == "zhihu_hot_list"
+    provider = "zhihu" if zhihu else "deepseek_search"
+    query = "字" * 128
+    fields: dict[str, Any] = {
+        "query": query,
+        "enhance_with_reader": True,
+        "allow_fallback": mode != "ok" and not zhihu,
+    }
+    if zhihu:
+        intent = "zhihu_hot_topics" if hot else "zhihu_research"
+        fields.update(
+            provider=provider,
+            intent=intent,
+            managed_source=intent,
+            source_type="zhihu_hot_list" if hot else "zhihu_search",
+        )
+    if mode == "filtered":
+        fields["evidence_policy"] = {"min_score": 0.8}
+    if mode == "blocked":
+        fields["allowed_domains"] = ["not-example.org"]
+
+    def send(request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        with get_session(url) as other:
+            pair = list(other.scalars(select(ProviderBudgetClaim)))
+            assert len(pair) == 2 and all(c.status == "claimed" and c.unit == "CNY" for c in pair)
+        assert request.headers["Authorization"] == "Bearer synthetic-search-only"
+        if zhihu:
+            assert request.method == "GET" and request.url.host == "developer.zhihu.com"
+            assert request.url.path == "/api/v1/content/" + ("hot_list" if hot else "zhihu_search")
+            assert dict(request.url.params) == (
+                {"Limit": "3"} if hot else {"Query": query, "Count": "3"}
+            )
+            if mode == "zhihu_error":
+                return httpx.Response(200, json={"Code": 401, "Message": "hidden-error"})
+            return httpx.Response(
+                200,
+                json={
+                    "Code": 0,
+                    "Data": {
+                        "Items": [
+                            {
+                                "Title": "Topic",
+                                "Url": "https://example.org/article",
+                                "Summary": "Summary",
+                            },
+                        ]
+                    },
+                },
+            )
+        assert (
+            str(request.url) == "https://api.deepseek.com/v1/tools/search"
+            and request.method == "POST"
+        )
+        assert json.loads(request.content) == {"query": query, "count": 3}
+        if mode == "timeout":
+            raise httpx.ReadTimeout("hidden-error")
+        if mode.isdigit():
+            return httpx.Response(int(mode), json={"message": "hidden-error"})
+        if mode == "malformed":
+            return httpx.Response(200, json={"results": None})
+        if mode == "oversize":
+            return httpx.Response(200, headers={"Content-Length": "3000000"}, json={"results": []})
+        return httpx.Response(
+            200,
+            json={
+                "results": []
+                if mode == "empty"
+                else [
+                    {
+                        "title": "Evidence",
+                        "url": "https://example.org/a",
+                        "snippet": "test",
+                        "rerank_score": 2,
+                    },
+                ]
+            },
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: send(request))
+    payload = _payload(fields)
+    payload["policy"]["allow_fallback"] = fields["allow_fallback"]
+    response = _execute(client, payload)
+    assert response.status_code == 200, response.text
+    assert "hidden-error" not in response.text and "synthetic-search-only" not in response.text
+    data = response.json()["data"]
+    assert data["status"] == ("failed" if expected is None or mode.isdigit() else "succeeded"), data
+    if data["status"] == "succeeded":
+        result = data["result"]
+        assert result["provider"] == provider and "reader_enhancement" not in result
+        assert result["result_count"] == int(mode not in {"filtered", "blocked", "empty"})
+        assert result["evidence_gate"]["allows_web_grounded_assertion"] == bool(
+            result["result_count"]
+        )
+        assert result["write_posture"] == "suggestion_only" and not result["direct_wordpress_write"]
+    replay = _execute(client, payload, nonce="repeat-query").json()["data"]
+    assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
+    assert len(sent) == 1
+    with get_session(url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 and {c.period_kind for c in claims} == {"day", "month"}
+        assert all(
+            c.status == "reconciled" and c.actual_cost == expected and c.provider_id == provider
+            for c in claims
+        )
+        assert all(
+            session.get(ProviderBudgetCounter, c.scope_key).reserved_cost
+            == (c.reserved_cost if expected is None else expected)
+            for c in claims
+        )
+        (call,) = session.scalars(select(ProviderCallRecord))
+        assert call.cost == 0 and call.provider_id == provider
+        money = [
+            (e.meter_key, e.quantity, e.currency)
+            for e in session.scalars(select(UsageMeterEvent))
+            if e.meter_key.startswith("cost")
+        ]
+        assert money == ([] if expected is None else [("cost_cny", expected, "CNY")])
+        assert sorted(
+            row.ai_credit_delta for row in session.scalars(select(CreditLedgerEntry))
+        ) == [
+            (-1 if hot else -2) if zhihu else -5,
+            -1,
+        ]
+
+
+@pytest.mark.parametrize("mode", ["missing", "off", "usd", "day", "month", "disabled", "unpriced"])
+def test_search_never_borrows_a_price_or_provider(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    url, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, mode)
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP")
+    )
+    data = _execute(client, _payload({"query_price_cny": {"amount": 0}})).json()["data"]
+    assert data["status"] == "failed"
+    with get_session(url) as session:
+        assert not session.scalar(select(ProviderBudgetClaim)) and not session.scalar(
+            select(ProviderCallRecord)
+        )
+        assert [e.meter_key for e in session.scalars(select(UsageMeterEvent))] == ["runs"]
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"provider": "tavily"},
+        {"intent": "zhihu_global_search"},
+        {"intent": "zhida_simple"},
+        {"intent": "zhida_deep"},
+        {"intent": "zhida_deepsearch"},
+        {"managed_source": "zhihu_research"},
+        {"intent": "zhihu_research", "provider": "zhihu", "source_type": "zhihu_research"},
+        {"intent": "zhihu_hot_topics", "provider": "zhihu", "source_type": "zhihu_search"},
+        {
+            "intent": "zhihu_research",
+            "provider": "zhihu",
+            "source_type": "zhihu_search",
+            "managed_source": "zhihu_hot_topics",
+        },
+        {"provider": "deepseek_search", "source_type": "zhihu_search"},
+        {"query": "字" * 129},
+        {"source_url": "https://example.org/a"},
+        {"intent": "source_extraction_preview", "query": "https://example.org/a"},
+    ],
+)
+def test_reject_unsupported_source_before_acceptance(
+    tmp_path: Path, fields: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings)
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP")
+    )
+    assert _execute(client, _payload(fields)).status_code == 400
+    with get_session(url) as session:
+        assert not session.scalar(select(RunRecord)) and not session.scalar(
+            select(ProviderBudgetClaim)
+        )
+
+
+@pytest.mark.parametrize(
+    "mode,amount",
+    [
+        ("content", 0.006),
+        ("free", 0),
+        ("empty", 0),
+        ("403", 0),
+        ("timeout", None),
+        ("malformed", None),
+        ("oversize", None),
+    ],
+)
+def test_signed_explicit_fetch_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, amount: float | None
+) -> None:
+    db, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, "page_" + mode)
+    url = "https://example.org/" + "a" * 138
+    sent = []
+
+    def send(self: object, request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        assert str(request.url) == "https://api.deepseek.com/v1/tools/fetch"
+        assert json.loads(request.content) == {"url": url}
+        with get_session(db) as other:
+            claims = list(other.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2 and all(
+                c.status == "claimed" and c.reserved_cost == (0 if mode == "free" else 0.006)
+                for c in claims
+            )
+        if mode == "timeout":
+            raise httpx.ReadTimeout("sensitive-error")
+        if mode == "403":
+            return httpx.Response(403, text="sensitive-error")
+        if mode == "malformed":
+            return httpx.Response(200, json={"content": "sensitive-error"})
+        text = (
+            ""
+            if mode == "empty"
+            else "A" * (500001 if mode == "oversize" else 700) + "private-middle" + "Z" * 700
+        )
+        return httpx.Response(
+            200, json={"title": "Title", "content": text, "resolved_url": url, "matched": True}
+        )
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    payload = _payload(
+        {"query": url, "source_url": url, "intent": "source_extraction_preview", "max_results": 1}
+    )
+    response = _execute(client, payload)
+    assert response.status_code == 200, response.text
+    assert "sensitive-error" not in response.text and "private-middle" not in response.text
+    data = response.json()["data"]
+    assert data["status"] == ("succeeded" if mode in ("content", "free", "empty") else "failed")
+    if data["status"] == "succeeded":
+        result = data["result"]
+        assert result["output_contract"] == "source_extraction_preview.v1"
+        assert (
+            result["status"] == "blocked"
+            and result["url_match"] == "unverified"
+            and not result["resolved_url"]
+        )
+        assert result["result_count"] == 0 and result["sources"] == result["results"] == []
+        assert result["preview_start"] == ("" if mode == "empty" else "A" * 600)
+        assert not result["direct_wordpress_write"] and result["prompt_injection_review_required"]
+    assert _execute(client, payload, nonce="replay-fetch").json()["data"]["idempotent_replay"]
+    assert sent == ["POST"]
+    with get_session(db) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert {c.period_kind for c in claims} == {"day", "month"} and all(
+            c.actual_cost == amount and c.status == "reconciled" for c in claims
+        )
+        assert len(claims) == 2 and all(
+            session.get(ProviderBudgetCounter, c.scope_key).reserved_cost
+            == (c.reserved_cost if amount is None else amount)
+            for c in claims
+        )
+        assert len(list(session.scalars(select(CreditLedgerEntry)))) == 2
+        (call,) = session.scalars(select(ProviderCallRecord))
+        assert call.model_id == "deepseek_fetch" and call.provider_id == "deepseek_search"
+        assert [
+            (e.meter_key, e.quantity)
+            for e in session.scalars(select(UsageMeterEvent))
+            if e.meter_key.startswith("cost")
+        ] == ([] if amount is None else [("cost_cny", amount)])
+
+
+@pytest.mark.parametrize(
+    "mode,extra",
+    [
+        ("ok", {}),
+        ("page_day", {}),
+        ("page_month", {}),
+        ("page_missing", {}),
+        ("page", {"provider": "zhihu"}),
+        ("page", {"source_type": "web_search"}),
+        ("page", {"max_results": 2}),
+    ],
+)
+def test_fetch_cannot_borrow_search_quote_or_change_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, extra: dict[str, Any]
+) -> None:
+    db, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, mode)
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP")
+    )
+    url = "https://example.org/article"
+    response = _execute(
+        client,
+        _payload(
+            {
+                "query": url,
+                "source_url": url,
+                "intent": "source_extraction_preview",
+                "max_results": 1,
+                **extra,
+            }
+        ),
+    )
+    if extra:
+        assert response.status_code == 400
+    else:
+        assert response.json()["data"]["status"] == "failed"
+    with get_session(db) as session:
+        assert not session.scalar(select(ProviderBudgetClaim)) and not session.scalar(
+            select(ProviderCallRecord)
+        )

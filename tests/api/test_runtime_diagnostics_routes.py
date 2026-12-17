@@ -9,6 +9,7 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.callbacks.http import HttpRuntimeCallbackDispatcher
+from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.api.routes import service as service_routes
 from app.core.db import dispose_engine, get_session
 from app.core.models import (
@@ -28,6 +29,7 @@ from tests.api.service_routes_test_support import (
     _seed_openai_text_model_allowlist,
 )
 from tests.conftest import (
+    bind_priced_text_fixture,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
@@ -418,8 +420,10 @@ def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
     allow_example_callback_dns: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    provider = OpenAIProviderAdapter()
     database_url, client = _build_client(
         tmp_path,
+        providers={"openai": provider},
         settings_overrides={
             "public_post_rate_limit_window_seconds": 600,
             "public_post_max_requests_per_window": 10,
@@ -432,6 +436,7 @@ def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
         },
     )
     _seed_openai_text_model_allowlist(database_url)
+    bind_priced_text_fixture(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_diag",

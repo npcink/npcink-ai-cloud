@@ -49,7 +49,7 @@ type ProviderConnection = {
   metadata?: Record<string, unknown>;
   runtime_effective?: boolean;
   runtime_effective_reason?: string;
-  runtime_selection_slot?: string;
+  priced_search_sources?: string[];
 };
 
 type ServiceOption = {
@@ -62,10 +62,10 @@ type ServiceOption = {
   baseUrl: string;
   capabilityIds: string[];
   runtimeProfileIds: string[];
-  role: 'primary' | 'enhancer' | 'parallel';
+  role: 'primary' | 'retired' | 'selectable';
   credentialName?: string;
   credentialHelpUrl?: string;
-  secretless?: boolean;
+  retired?: ProviderConnection;
 };
 
 type RowFeedback = {
@@ -74,20 +74,15 @@ type RowFeedback = {
 };
 
 const SERVICE_OPTIONS: ServiceOption[] = [
-  { id: 'tavily', category: 'search', label: 'Tavily', description: 'Primary general web search.', descriptionZh: '通用网页搜索主服务。', kind: 'web_search_provider', baseUrl: 'https://api.tavily.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://app.tavily.com/home' },
-  { id: 'bocha', category: 'search', label: 'Bocha', description: 'Primary search service for Chinese and public sources.', descriptionZh: '面向中文和公开来源的主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://api.bochaai.com/v1', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://open.bochaai.com/dashboard' },
-  { id: 'doubao_search', category: 'search', label: 'Doubao Search', description: 'Primary Doubao Search Custom web search.', descriptionZh: '豆包搜索 Custom 版主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://open.feedcoopapi.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://console.volcengine.com/search-infinity/api-key' },
-  { id: 'apify', category: 'search', label: 'Apify', description: 'Primary actor-backed search service.', descriptionZh: '基于 Actor 的主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://api.apify.com/v2', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Token', credentialHelpUrl: 'https://console.apify.com/settings/integrations' },
-  { id: 'zhihu', category: 'search', label: 'Zhihu Search', description: 'Primary Zhihu Open Platform search.', descriptionZh: '知乎开放平台主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://developer.zhihu.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'Access Secret', credentialHelpUrl: 'https://developer.zhihu.com/docs' },
-  { id: 'anysearch', category: 'search', label: 'AnySearch', description: 'Unified AI search and vertical-source provider.', descriptionZh: '面向 AI 的统一搜索与垂直数据源服务。', kind: 'web_search_provider', baseUrl: 'https://api.anysearch.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://www.anysearch.com/docs' },
-  { id: 'jina_reader', category: 'search', label: 'Jina Reader', description: 'Optional result-page reader enhancement; it is not a primary search service.', descriptionZh: '可选的结果页读取增强，不作为主搜索服务。', kind: 'web_search_provider', baseUrl: 'https://r.jina.ai', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.reader'], role: 'enhancer', secretless: true },
-  { id: 'unsplash', category: 'image', label: 'Unsplash', description: 'Stock image source used in parallel with other enabled sources.', descriptionZh: '可与其他已启用来源并行使用的图库。', kind: 'image_source_provider', baseUrl: 'https://api.unsplash.com', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'parallel', credentialName: 'Access Key', credentialHelpUrl: 'https://unsplash.com/oauth/applications' },
-  { id: 'pixabay', category: 'image', label: 'Pixabay', description: 'Stock image source used in parallel with other enabled sources.', descriptionZh: '可与其他已启用来源并行使用的图库。', kind: 'image_source_provider', baseUrl: 'https://pixabay.com/api', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'parallel', credentialName: 'API Key', credentialHelpUrl: 'https://pixabay.com/api/docs/' },
-  { id: 'pexels', category: 'image', label: 'Pexels', description: 'Stock image source used in parallel with other enabled sources.', descriptionZh: '可与其他已启用来源并行使用的图库。', kind: 'image_source_provider', baseUrl: 'https://api.pexels.com/v1', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'parallel', credentialName: 'API Key', credentialHelpUrl: 'https://www.pexels.com/api/key/' },
+  { id: 'deepseek_search', category: 'search', label: 'DeepSeek Search', description: 'Test checks general search only, not page previews.', descriptionZh: '测试仅验证通搜，不验证单页预览。', kind: 'web_search_provider', baseUrl: 'https://api.deepseek.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://platform.deepseek.com/api_keys' },
+  { id: 'zhihu', category: 'search', label: 'Zhihu Search', description: 'Test checks content search only, not the manual hot list.', descriptionZh: '测试仅验证内容搜索，不验证手动热榜。', kind: 'web_search_provider', baseUrl: 'https://developer.zhihu.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'Access Secret', credentialHelpUrl: 'https://developer.zhihu.com/docs' },
+  { id: 'unsplash', category: 'image', label: 'Unsplash', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://api.unsplash.com', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'Access Key', credentialHelpUrl: 'https://unsplash.com/oauth/applications' },
+  { id: 'pixabay', category: 'image', label: 'Pixabay', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://pixabay.com/api', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'API Key', credentialHelpUrl: 'https://pixabay.com/api/docs/' },
+  { id: 'pexels', category: 'image', label: 'Pexels', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://api.pexels.com/v1', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'API Key', credentialHelpUrl: 'https://www.pexels.com/api/key/' },
 ];
 
 function connectionFor(option: ServiceOption, connections: ProviderConnection[]) {
-  return connections.find((connection) => connection.kind === option.kind && connection.provider_id === option.id);
+  return option.retired ?? connections.find((connection) => connection.kind === option.kind && connection.provider_id === option.id);
 }
 
 function isProviderConnection(value: unknown): value is ProviderConnection {
@@ -96,6 +91,7 @@ function isProviderConnection(value: unknown): value is ProviderConnection {
   return ['connection_id', 'provider_id', 'provider_type', 'kind', 'display_name', 'status', 'base_url', 'source_role']
     .every(key => typeof item[key] === 'string')
     && Boolean(item.connection_id && item.provider_id && item.kind)
+    && (item.priced_search_sources === undefined || Array.isArray(item.priced_search_sources))
     && typeof item.enabled === 'boolean' && typeof item.configured === 'boolean'
     && [item.capability_ids, item.runtime_profile_ids].every(ids => Array.isArray(ids) && ids.every(id => typeof id === 'string'))
     && [item.config, item.metadata].every(record => record === undefined || (record !== null && typeof record === 'object' && !Array.isArray(record)));
@@ -168,21 +164,38 @@ export default function ExternalServicesPage() {
 
   const actionsBlocked = !snapshotCurrent || refreshing || busy !== '';
 
-  const visibleOptions = useMemo(() => SERVICE_OPTIONS.filter((option) => option.category === category), [category]);
-  const editingOption = SERVICE_OPTIONS.find((option) => option.id === editingId);
+  const visibleOptions = useMemo(() => {
+    const options = SERVICE_OPTIONS.filter(option => option.category === category);
+    if (category === 'search') for (const row of connections) {
+      if (row.kind !== 'web_search_provider' || SERVICE_OPTIONS.some(o => o.kind === row.kind && o.id === row.provider_id)) continue;
+      options.push({
+        id: `retired:${row.connection_id}`, category, kind: row.kind, label: row.display_name,
+        role: 'retired', retired: row, baseUrl: row.base_url,
+        capabilityIds: row.capability_ids, runtimeProfileIds: row.runtime_profile_ids,
+        description: row.connection_id, descriptionZh: row.connection_id,
+      });
+    }
+    return options;
+  }, [category, connections]);
+  const editingOption = visibleOptions.find(option => option.id === editingId);
+  function roleLabel(option: ServiceOption) {
+    if (option.retired) return zh ? '已退役' : 'Retired';
+    if (option.category === 'image') return copy('admin.external_services.role_selectable', '单选来源', 'Single source');
+    return option.id === 'zhihu' ? (zh ? '内容与手动热榜' : 'Content & manual hot list') : (zh ? '通搜与单页预览' : 'Search & page preview');
+  }
+  function verified(row?: ProviderConnection) {
+    return row?.enabled && row.configured && row.verification_status === 'passed'
+      && !row.attention_required && row.status === 'ready';
+  }
   const editingConnection = editingOption ? connectionFor(editingOption, connections) : undefined;
   const editorDirty = Boolean(
     editingOption
-    && (draftEnabled !== Boolean(editingConnection?.enabled) || draftCredential)
+    && ((!editingOption.retired && draftEnabled !== Boolean(editingConnection?.enabled)) || draftCredential)
   );
   const { confirmNavigation, cancelNavigation } = useAdminNavigationGuard(
     editorDirty, setPendingNavigationHref, href => router.push(href),
   );
-  const readyCount = SERVICE_OPTIONS.filter((option) => {
-    const connection = connectionFor(option, connections);
-    return Boolean(connection?.enabled && (connection.configured || option.secretless)
-      && connection.verification_status === 'passed' && !connection.attention_required && connection.status === 'ready');
-  }).length;
+  const readyCount = SERVICE_OPTIONS.filter(option => verified(connectionFor(option, connections))).length;
 
   function setRowFeedback(optionId: string, next: RowFeedback) {
     setFeedback((current) => ({ ...current, [optionId]: next }));
@@ -192,7 +205,7 @@ export default function ExternalServicesPage() {
     if (actionsBlocked || mutationRunning.current) return;
     const connection = connectionFor(option, connections);
     setEditingId(option.id);
-    setDraftEnabled(Boolean(connection?.enabled));
+    setDraftEnabled(!option.retired && Boolean(connection?.enabled));
     setDraftCredential('');
     setCredentialRevealed(false);
     setDialogError('');
@@ -226,7 +239,7 @@ export default function ExternalServicesPage() {
       setDialogError(copy('admin.external_services.credential_blank', '凭据不能只有空白字符。请填写新凭据，或取消替换以保留原值。', 'Credentials cannot contain only whitespace. Enter a new credential or cancel replacement to keep the saved value.'));
       return;
     }
-    if (enabled && !option.secretless && !credential && !existing?.configured) {
+    if (enabled && !credential && !existing?.configured) {
       setDialogError(copy('admin.external_services.credential_required', '启用前请填写 API Key 或 Token。', 'Enter an API key or token before enabling this service.'));
       return;
     }
@@ -241,18 +254,17 @@ export default function ExternalServicesPage() {
           method: existing ? 'PATCH' : 'POST',
           body: {
             connection_id: existing?.connection_id || `external_${option.id}`,
-            provider_id: option.id,
+            provider_id: option.retired?.provider_id ?? option.id,
             provider_type: option.kind,
             kind: option.kind,
             display_name: option.label,
             enabled: clearCredential ? false : enabled,
             base_url: option.baseUrl,
-            source_role: 'execution_source',
+            source_role: existing?.source_role ?? 'execution_source',
             capability_ids: option.capabilityIds,
             runtime_profile_ids: option.runtimeProfileIds,
-            config: { ...(existing?.config || {}), secretless: Boolean(option.secretless) },
-            metadata: { ui_source: 'external_services', service_role: option.role },
-            secretless: Boolean(option.secretless),
+            config: existing?.config ?? {},
+            metadata: existing?.metadata ?? { ui_source: 'external_services', service_role: option.role },
             credential,
           },
         }
@@ -285,10 +297,11 @@ export default function ExternalServicesPage() {
     setBusy(`test:${option.id}`);
     setRowFeedback(option.id, { tone: 'success', message: copy('common.testing', '测试中…', 'Testing…') });
     try {
-      await externalServicesClient.request<unknown>(
+      const result = await externalServicesClient.request<{ ok: boolean }>(
         `/api/admin/provider-connections/${encodeURIComponent(connection.connection_id)}/test`,
         { method: 'POST' }
       );
+      if (result.data?.ok !== true) throw new Error(zh ? '连接测试未通过' : 'Connection test failed');
       setRowFeedback(option.id, {
         tone: 'success',
         message: copy('admin.external_services.test_passed', '连接测试通过。', 'Connection test passed.'),
@@ -316,8 +329,8 @@ export default function ExternalServicesPage() {
         secondaryAction={<Link href="/admin/troubleshooting" className="btn btn-secondary">{copy('admin.external_services.open_diagnostics', '查看运行诊断', 'Open runtime diagnostics')}</Link>}
         summaryItems={[
           { label: copy('admin.external_services.verified_services', '验证通过服务', 'Verified services'), value: snapshotCurrent ? `${readyCount}/${SERVICE_OPTIONS.length}` : '—' },
-          { label: copy('admin.external_services.search_rule', '搜索规则', 'Search rule'), value: copy('admin.external_services.search_rule_value', '主服务单选 + Reader 增强', 'One primary + Reader enhancement') },
-          { label: copy('admin.external_services.image_rule', '图片规则', 'Image rule'), value: copy('admin.external_services.image_rule_value', '已启用来源并行', 'Enabled sources in parallel') },
+          { label: copy('admin.external_services.search_rule', '搜索规则', 'Search rule'), value: copy('admin.external_services.search_rule_value', '按用途独立计价', 'Priced by use') },
+          { label: copy('admin.external_services.image_rule', '图片规则', 'Image rule'), value: copy('admin.external_services.image_rule_value', '每次只搜索一家', 'One source per search') },
         ]}
       />
 
@@ -377,9 +390,14 @@ export default function ExternalServicesPage() {
                 {visibleOptions.map((option) => {
                   const connection = connectionFor(option, connections);
                   const enabled = Boolean(connection?.enabled);
-                  const configured = Boolean(connection?.configured || option.secretless);
+                  const configured = Boolean(connection?.configured);
                   const failed = connection?.verification_status === 'failed' || connection?.status === 'error';
-                  const ready = enabled && configured && connection?.verification_status === 'passed' && !connection.attention_required && connection.status === 'ready';
+                  const ready = !option.retired && verified(connection);
+                  const actions = option.role !== 'primary' ? [] : option.id === 'zhihu'
+                    ? [['zhihu_search', zh ? '内容' : 'Content'], ['zhihu_hot_list', zh ? '热榜' : 'Hot list']]
+                    : [['deepseek_search', zh ? '通搜' : 'Search'], ['deepseek_fetch', zh ? '单页' : 'Page']];
+                  const missing = actions.filter(([key]) => !connection?.priced_search_sources?.includes(key));
+                  const canTest = enabled && !missing.includes(actions[0]);
                   const rowFeedback = feedback[option.id];
                   return (
                     <React.Fragment key={option.id}>
@@ -389,17 +407,13 @@ export default function ExternalServicesPage() {
                             {option.label}
                           </button>
                           <AdminHelpTip label={copy('admin.external_services.service_details', '服务详情', 'Service details')}>
-                            <span className="block break-all">{option.baseUrl}</span>
+                            {!option.retired && <span className="block break-all">{option.baseUrl}</span>}
                             <span className="mt-1 block">{zh ? option.descriptionZh : option.description}</span>
                           </AdminHelpTip>
                         </td>
                         <td className="px-3 py-3 align-top">
                           <span className="font-medium text-slate-800 dark:text-slate-200">
-                            {option.role === 'primary'
-                              ? copy('admin.external_services.role_primary', '主搜索', 'Primary search')
-                              : option.role === 'enhancer'
-                                ? copy('admin.external_services.role_enhancer', 'Reader 增强', 'Reader enhancement')
-                                : copy('admin.external_services.role_parallel', '并行来源', 'Parallel source')}
+                            {roleLabel(option)}
                           </span>
                         </td>
                         <td className="px-3 py-3 align-top">
@@ -416,32 +430,30 @@ export default function ExternalServicesPage() {
                           {failed && connection?.last_error_code ? <code className="mt-1 block break-all text-xs text-rose-700 dark:text-rose-300">{connection.last_error_code}</code> : null}
                         </td>
                         <td className="px-3 py-3 align-top text-slate-600 dark:text-slate-300">
-                          {option.secretless
-                            ? copy('admin.external_services.no_credential', '无需凭据', 'Not required')
-                            : connection?.configured
+                          {connection?.configured
                               ? copy('admin.external_services.credential_saved', '已保存', 'Saved')
                               : copy('admin.external_services.credential_missing', '未配置', 'Missing')}
                         </td>
                         <td className="px-3 py-3 align-top text-slate-600 dark:text-slate-300">
-                          {enabled && !connection?.runtime_effective && connection?.runtime_effective_reason !== 'secondary' ? <span>{copy('common.enabled', '已启用', 'Enabled')}</span> : null}
-                          {connection?.runtime_effective ? (
-                            <span className="mt-1 block text-xs font-medium text-emerald-700 dark:text-emerald-300">
-                              {connection.runtime_effective_reason === 'parallel'
-                                ? copy('admin.external_services.runtime_parallel', '实际运行：并行来源', 'Runtime: parallel source')
-                                : connection.runtime_effective_reason === 'enhancer'
-                                  ? copy('admin.external_services.runtime_enhancer', '实际运行：Reader 增强', 'Runtime: Reader enhancement')
-                                  : copy('admin.external_services.runtime_primary', '实际运行：当前生效', 'Runtime: effective')}
+                          {option.retired ? (zh ? '不可调用' : 'Unavailable') : connection?.runtime_effective && (option.category === 'image' || missing.length < actions.length) ? (
+                            <span className="block text-xs font-medium text-emerald-700 dark:text-emerald-300">
+                              {option.category === 'image'
+                                ? copy('admin.external_services.runtime_selectable', '可选用', 'Available for selection')
+                                : actions.filter(a => !missing.includes(a)).map(([, label]) => label).join(' / ') + (zh ? '可用' : ' available')}
                             </span>
+                          ) : connection?.runtime_effective_reason === 'restricted' ? (
+                            <span>{copy('admin.external_services.restricted', '受配置限制，不可选用', 'Restricted by configuration')}</span>
                           ) : connection?.runtime_effective_reason === 'secondary' ? (
                             <span className="mt-1 block text-xs text-slate-500 dark:text-slate-400">
                               {copy('admin.external_services.runtime_secondary', '已启用：备用', 'Enabled: secondary')}
                             </span>
-                          ) : null}
+                          ) : enabled ? (zh ? '不可调用' : 'Unavailable') : null}
+                          {missing.length > 0 && <span className="block text-xs text-amber-800 dark:text-amber-200">{missing.map(([, label]) => label).join(' / ')}{zh ? '缺有效报价，不可用' : ': missing price, unavailable'}</span>}
                         </td>
                         <td className="px-4 py-3 align-top">
                           <div className="flex flex-wrap justify-end gap-2">
-                            {connection?.configured || option.secretless ? (
-                              <button type="button" className="btn btn-secondary btn-sm" disabled={actionsBlocked || !connection || !enabled} title={!connection || !enabled ? copy('admin.external_services.save_before_test', '先启用并保存，再测试连接。', 'Enable and save before testing the connection.') : undefined} onClick={() => void testOption(option)}>
+                            {!option.retired && connection?.configured ? (
+                              <button type="button" className="btn btn-secondary btn-sm" disabled={actionsBlocked || !canTest} title={!enabled ? copy('admin.external_services.save_before_test', '先启用并保存，再测试连接。', 'Enable and save before testing the connection.') : undefined} onClick={() => void testOption(option)}>
                                 {busy === `test:${option.id}` ? copy('common.testing', '测试中…', 'Testing…') : copy('common.test_connection', '测试', 'Test')}
                               </button>
                             ) : null}
@@ -475,10 +487,10 @@ export default function ExternalServicesPage() {
         saving={busy.startsWith('save:') || busy.startsWith('clear:')}
         closeLabel={copy('common.close', '关闭', 'Close')}
         cancelLabel={copy('common.cancel', '取消', 'Cancel')}
-        saveLabel={copy('common.save', '保存设置', 'Save settings')}
+        saveLabel={editingOption?.retired ? (zh ? '停用' : 'Disable') : copy('common.save', '保存设置', 'Save settings')}
         savingLabel={copy('common.saving', '保存中…', 'Saving…')}
         footerNotice={copy('admin.external_services.footer_notice', '保存后仅更新当前服务；连接测试需单独执行。', 'Saving updates this service only; connection tests run separately.')}
-        hideFooterActions={confirmingClear}
+        hideFooterActions={confirmingClear || Boolean(editingOption?.retired && !editingConnection?.enabled)}
         width="compact"
         onClose={closeEditor}
         onSubmit={() => { if (editingOption) void saveOption(editingOption, draftEnabled); }}
@@ -494,17 +506,11 @@ export default function ExternalServicesPage() {
             <AdminConfigurationRow
               rowId="service-role"
               label={copy('admin.external_services.service_role', '服务角色', 'Service role')}
-              value={editingOption.role === 'primary'
-                ? copy('admin.external_services.role_primary', '主搜索', 'Primary search')
-                : editingOption.role === 'enhancer'
-                  ? copy('admin.external_services.role_enhancer', 'Reader 增强', 'Reader enhancement')
-                  : copy('admin.external_services.role_parallel', '并行来源', 'Parallel source')}
-              detail={editingOption.role === 'primary'
-                ? copy('admin.external_services.primary_role', '启用后替换其他主搜索服务。', 'Enabling it replaces the other primary search service.')
-                : editingOption.role === 'enhancer'
-                  ? copy('admin.external_services.enhancer_role', '可与主搜索服务同时启用。', 'Can run alongside the primary search service.')
-                  : copy('admin.external_services.parallel_role', '可与其他图库同时启用。', 'Can run alongside other image sources.')}
+              value={roleLabel(editingOption)}
+              detail={editingOption.category === 'search' ? (zh ? editingOption.descriptionZh : editingOption.description)
+                : copy('admin.external_services.selection_role', '未指定时默认 Pexels，固定后不可改选。', 'Defaults to Pexels unless pinned.')}
             />
+            {!editingOption.retired && <>
             <AdminConfigurationRow
               rowId="service-url"
               label={copy('admin.external_services.service_url', '服务地址', 'Service URL')}
@@ -514,7 +520,7 @@ export default function ExternalServicesPage() {
             <AdminConfigurationRow
               rowId="credential"
               label={copy('admin.external_services.credential', 'API Key / Token', 'API key / token')}
-              value={!editingOption.secretless ? (
+              value={(
                 <AdminCredentialField
                   mode={editingConnection?.configured ? 'edit' : 'create'}
                   revealed={credentialRevealed}
@@ -533,10 +539,8 @@ export default function ExternalServicesPage() {
                     setDraftCredential('');
                   }}
                 />
-              ) : copy('admin.external_services.no_credential', '无需凭据', 'Not required')}
-              detail={editingOption.secretless
-                ? copy('admin.external_services.secretless_notice', '可直接启用并保存。', 'Enable and save directly.')
-                : (
+              )}
+              detail={(
                   <div className="grid gap-1">
                     <span>
                       {editingConnection?.configured
@@ -571,7 +575,8 @@ export default function ExternalServicesPage() {
                 </label>
               )}
             />
-            {editingConnection?.configured && !editingOption.secretless ? (
+            </>}
+            {editingConnection?.configured || editingOption.retired ? (
               <AdminConfigurationRow
                 rowId="credential-clear"
                 label={copy('admin.external_services.credential_action', '凭据操作', 'Credential action')}

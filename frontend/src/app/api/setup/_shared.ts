@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getApiBaseUrl, getPublicBaseUrl } from '@/lib/env';
+import { copySessionCookie } from '@/lib/response-cookies';
 
 export const SETUP_SESSION_COOKIE = 'npcink_setup_session';
 const SETUP_STATE_TIMEOUT_MS = 5000;
@@ -74,24 +75,6 @@ function resolveSetupRule(method: string, pathSegments: string[]): SetupRouteRul
   );
 }
 
-function readSetCookieHeaders(response: Response): string[] {
-  const accessor = (response.headers as Headers & { getSetCookie?: () => string[] }).getSetCookie;
-  if (typeof accessor === 'function') {
-    return accessor.call(response.headers);
-  }
-  const value = response.headers.get('set-cookie');
-  return value ? [value] : [];
-}
-
-function copySetupCookie(source: Response, target: NextResponse): void {
-  for (const value of readSetCookieHeaders(source)) {
-    const cookieName = value.split(';', 1)[0]?.split('=', 1)[0]?.trim();
-    if (cookieName === SETUP_SESSION_COOKIE) {
-      target.headers.append('set-cookie', value);
-    }
-  }
-}
-
 async function forwardSetupResponse(response: Response): Promise<NextResponse> {
   const contentType = response.headers.get('content-type') || '';
   const body = await response.arrayBuffer();
@@ -102,7 +85,7 @@ async function forwardSetupResponse(response: Response): Promise<NextResponse> {
       'Cache-Control': 'no-store',
     },
   });
-  copySetupCookie(response, nextResponse);
+  copySessionCookie(response, nextResponse, SETUP_SESSION_COOKIE);
   return nextResponse;
 }
 

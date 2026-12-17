@@ -268,6 +268,8 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
         "cost_usd": 0.004,
         "cost_cny": 0.0284,
         "cost_cny_snapshot_missing_count": 0.0,
+        "cost_cny_known_count": 1,
+        "cost_cny_unknown_count": 0,
     }
     assert credit_source_types == {"tokens_total"}
     dispose_engine(database_url)
@@ -307,6 +309,8 @@ def test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots(
         "cost_usd": 3.75,
         "cost_cny": 8.75,
         "cost_cny_snapshot_missing_count": 2.0,
+        "cost_cny_known_count": 1,
+        "cost_cny_unknown_count": 2,
     }
     assert "legacy_cost_usd_converted" not in totals
 

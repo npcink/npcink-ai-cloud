@@ -8,7 +8,6 @@ import httpx
 from app.adapters.providers.base import (
     CatalogInstanceSeed,
     CatalogModelSeed,
-    ProviderCatalogRefreshError,
     ProviderCatalogSnapshot,
     ProviderExecutionError,
     ProviderExecutionRequest,
@@ -136,28 +135,7 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
 
         return self._execute_http(request)
 
-    def _build_catalog_client(self) -> httpx.Client:
-        return httpx.Client(
-            base_url=self.base_url,
-            headers=self._build_headers(),
-            timeout=max(self.timeout_seconds, 0.001),
-            transport=self.transport,
-        )
-
-    def _build_client(self, request_timeout_ms: int, endpoint_variant: str = "") -> httpx.Client:
-        del endpoint_variant
-        timeout_seconds = min(
-            max(request_timeout_ms / 1000, 0.001),
-            max(self.timeout_seconds, 0.001),
-        )
-        return httpx.Client(
-            base_url=self.base_url,
-            headers=self._build_headers(),
-            timeout=timeout_seconds,
-            transport=self.transport,
-        )
-
-    def _build_headers(self) -> dict[str, str]:
+    def _build_http_headers(self) -> dict[str, str]:
         headers = {
             "x-api-key": self.api_key or "",
             "anthropic-version": self.api_version,
@@ -167,66 +145,7 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
         return headers
 
     def _fetch_http_catalog(self) -> ProviderCatalogSnapshot:
-        try:
-            with self._build_catalog_client() as client:
-                response = client.get("/v1/models")
-                response.raise_for_status()
-        except httpx.TimeoutException as error:
-            raise ProviderCatalogRefreshError(
-                self.provider_id, "timeout", "provider catalog refresh timed out"
-            ) from error
-        except httpx.HTTPStatusError as error:
-            message = self._extract_http_error_message(error.response)
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                f"http_{error.response.status_code}",
-                f"provider catalog refresh failed with {error.response.status_code}: {message}",
-            ) from error
-        except httpx.RequestError as error:
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "network_error",
-                f"provider catalog refresh network error: {error}",
-            ) from error
-
-        try:
-            response_json = response.json()
-        except ValueError as error:
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "invalid_response",
-                "provider catalog response was not valid JSON",
-            ) from error
-        raw_models = response_json.get("data") if isinstance(response_json, dict) else None
-        if not isinstance(raw_models, list):
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "invalid_response",
-                "provider catalog response missing data list",
-            )
-
-        catalog_models: list[CatalogModelSeed] = []
-        for raw_model in raw_models:
-            model_seed = self._build_catalog_model_seed(raw_model)
-            if model_seed is None:
-                continue
-            catalog_models.append(model_seed)
-
-        if not catalog_models:
-            raise ProviderCatalogRefreshError(
-                self.provider_id,
-                "invalid_response",
-                "provider catalog refresh returned no usable models",
-            )
-
-        catalog_models.sort(key=self._catalog_sort_key)
-
-        return ProviderCatalogSnapshot(
-            provider_id=self.provider_id,
-            display_name=self.display_name,
-            adapter_type=self.adapter_type,
-            models=catalog_models,
-        )
+        return self._read_http_catalog("/v1/models", self._build_catalog_model_seed)
 
     def _execute_http(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
         payload = self._build_messages_request(request)
@@ -242,11 +161,11 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
                 f"provider call exceeded timeout budget for {request.instance_id}",
             ) from error
         except httpx.HTTPStatusError as error:
-            error_message = self._extract_http_error_message(error.response)
+            error_body, error_message, error_type = self._read_http_error(error.response)
             error_code = normalize_provider_error_code(
-                self._map_anthropic_error(error.response),
+                self._map_anthropic_error(error.response.status_code, error_body),
                 message=error_message,
-                error_type=self._extract_http_error_type(error.response),
+                error_type=error_type,
                 status_code=error.response.status_code,
             )
             raise ProviderExecutionError(
@@ -304,23 +223,11 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
             else None,
         }
         normalized_usage = normalize_anthropic_usage(usage)
-        cost_estimate = self._estimate_cost_details(
-            request,
-            normalized_usage,
-            usage=usage,
-        )
-        return ProviderExecutionResult(
-            output=output,
-            latency_ms=latency_ms,
-            tokens_in=normalized_usage.total_input_tokens,
-            tokens_out=normalized_usage.output_tokens,
-            cost=cost_estimate.total_cost,
+        cost_estimate = self._estimate_cost_details(request, normalized_usage)
+        return ProviderExecutionResult.from_usage(
+            output=output, latency_ms=latency_ms,
+            usage=normalized_usage, estimate=cost_estimate,
             finish_reason=self._resolve_finish_reason(response_json),
-            uncached_input_tokens=normalized_usage.uncached_input_tokens,
-            cache_read_tokens=normalized_usage.cache_read_tokens,
-            cache_write_tokens=normalized_usage.cache_write_tokens,
-            reasoning_tokens=normalized_usage.reasoning_tokens,
-            cost_estimate_mode=cost_estimate.mode,
         )
 
     def _build_catalog_model_seed(self, payload: Any) -> CatalogModelSeed | None:
@@ -419,23 +326,7 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
             return "claude-opus"
         return super()._infer_catalog_family(model_id)
 
-    def _extract_http_error_message(self, response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-        except ValueError:
-            return self._bounded_response_text(response) or f"http {response.status_code}"
-
-        error = payload.get("error")
-        if isinstance(error, dict) and isinstance(error.get("message"), str):
-            return self._bounded_error_message(error["message"])
-        return super()._extract_http_error_message(response)
-
-    def _map_anthropic_error(self, response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-        except ValueError:
-            return self._map_http_status_error(response.status_code)
-
+    def _map_anthropic_error(self, status_code: int, payload: dict[str, Any]) -> str:
         error = payload.get("error")
         error_type = error.get("type") if isinstance(error, dict) else None
         if error_type == "authentication_error":
@@ -451,26 +342,14 @@ class AnthropicProviderAdapter(OpenAIProviderAdapter):
         if error_type == "invalid_request_error":
             return "provider.invalid_request"
 
-        return self._map_http_status_error(response.status_code)
+        return self._map_http_status_error(status_code)
 
     def _map_http_status_error(self, status_code: int) -> str:
-        if status_code == 400:
-            return "provider.invalid_request"
-        if status_code == 401:
-            return "provider.auth_invalid"
-        if status_code == 403:
-            return "provider.access_denied"
-        if status_code == 404:
-            return "provider.endpoint_not_found"
-        if status_code in {408, 524}:
+        if status_code == 524:
             return "provider.timeout"
-        if status_code == 429:
-            return "provider.rate_limited"
-        if status_code in {502, 503, 504, 529}:
+        if status_code == 529:
             return "provider.upstream_unavailable"
-        if status_code >= 500:
-            return "provider.upstream_error"
-        return "provider.invalid_request"
+        return super()._map_http_status_error(status_code)
 
     def _normalize_messages_input(
         self,

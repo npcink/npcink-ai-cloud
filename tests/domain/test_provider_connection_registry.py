@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
+from sqlalchemy import select
+from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
     CatalogInstanceSeed,
@@ -22,13 +24,34 @@ from app.adapters.providers.registry import (
     build_provider_adapters,
     resolve_execution_provider_adapters,
 )
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
-from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import ProviderConnection, RunRecord, Site
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
+from app.core.models import (
+    CatalogInstance,
+    ProviderBudgetClaim,
+    ProviderConnection,
+    RunRecord,
+    ServiceSetting,
+    Site,
+)
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage
-from app.domain.provider_connections.model_allowlist import build_provider_model_allowlist
+from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.probes import (
+    text_model_probe_fingerprint,
+    vision_probe_fingerprint,
+)
+from app.domain.provider_connections import service as connection_service_module
+from app.domain.provider_connections.model_allowlist import (
+    PROJECTED_ID_LIMIT,
+    connection_model_ids,
+    provider_model_allowlist_from_connections,
+)
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
@@ -36,6 +59,7 @@ from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
     ProviderConnectionAdminService,
 )
+from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
     SITE_KNOWLEDGE_VECTOR_METRIC,
@@ -141,37 +165,15 @@ def _configure_image_probe_connection(
     return service
 
 
-def test_provider_model_allowlist_does_not_block_catalog_when_no_execution_connections(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
+def test_empty_model_allowlist_only_accepts_injected_execution_providers() -> None:
+    empty = provider_model_allowlist_from_connections([])
+    assert empty.enforced is False
+    assert not empty.allows(provider_id="openai", model_id="gpt-4.1-mini")
 
-    allowlist = build_provider_model_allowlist(database_url, settings=_settings(database_url))
-
-    assert allowlist.enforced is False
-    assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is False
-
-    dispose_engine(database_url)
-
-
-def test_provider_model_allowlist_allows_runtime_execution_provider_fallback(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-
-    allowlist = build_provider_model_allowlist(
-        database_url,
-        settings=_settings(database_url),
-        execution_provider_ids={"openai"},
-    )
-
-    assert allowlist.enforced is False
-    assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is True
-    assert allowlist.allows(provider_id="anthropic", model_id="claude-3-5-sonnet") is False
-
-    dispose_engine(database_url)
+    injected = provider_model_allowlist_from_connections([], execution_provider_ids={"openai"})
+    assert injected.enforced is False
+    assert injected.allows(provider_id="openai", model_id="gpt-4.1-mini")
+    assert not injected.allows(provider_id="anthropic", model_id="claude-3-5-sonnet")
 
 
 def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
@@ -196,7 +198,10 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
         }
     )
 
-    allowlist = build_provider_model_allowlist(database_url, settings=settings)
+    with get_session(database_url) as session:
+        allowlist = provider_model_allowlist_from_connections(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        )
 
     assert allowlist.enforced is True
     assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is True
@@ -231,7 +236,10 @@ def test_provider_model_allowlist_uses_declared_models_without_decrypting_secret
         )
         session.commit()
 
-    allowlist = build_provider_model_allowlist(database_url, settings=_settings(database_url))
+    with get_session(database_url) as session:
+        allowlist = provider_model_allowlist_from_connections(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        )
 
     assert allowlist.enforced is True
     assert (
@@ -244,6 +252,14 @@ def test_provider_model_allowlist_uses_declared_models_without_decrypting_secret
     assert allowlist.allows(provider_id="openai", model_id="gpt-4o") is False
 
     dispose_engine(database_url)
+
+
+def test_catalog_id_limit_does_not_shorten_execution_allowlist() -> None:
+    model = "a" * 128 + "-exact"
+    metadata = {"model_ids": f" {model}, ,old, old"}
+    assert connection_model_ids({}, metadata) == [model, "old"]
+    assert connection_model_ids({}, metadata, max_length=PROJECTED_ID_LIMIT) == ["a" * 128, "old"]
+    assert connection_model_ids({"model_ids": []}, metadata) == []
 
 
 def test_provider_model_allowlist_matches_custom_openai_catalog_namespace(
@@ -272,12 +288,99 @@ def test_provider_model_allowlist_matches_custom_openai_catalog_namespace(
         )
         session.commit()
 
-    allowlist = build_provider_model_allowlist(database_url, settings=_settings(database_url))
+    with get_session(database_url) as session:
+        allowlist = provider_model_allowlist_from_connections(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        )
 
     assert allowlist.allows(provider_id="kimi", model_id="kimi/kimi-k2.6") is True
     assert allowlist.allows(provider_id="kimi", model_id="kimi-k2.6") is False
 
     dispose_engine(database_url)
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({"timeout_seconds": 7, "timeout": 11}, 7),
+        ({"timeout": "11.5"}, 11.5),
+        ({}, 43),
+        ({"timeout_seconds": 0, "timeout": 11}, 11),
+        ({"timeout_seconds": "invalid", "timeout": 11}, 30),
+        ({"timeout_seconds": -1}, 0.001),
+    ],
+)
+def test_connection_timeout_precedence_and_identity(
+    config: dict[str, object], expected: float,
+) -> None:
+    settings = _settings("sqlite+pysqlite:///:memory:")
+    settings.openai_timeout_seconds = 43
+    connection = ProviderConnection(
+        connection_id="local",
+        provider_type="openai_compatible",
+        display_name="Local test",
+        base_url="http://127.0.0.1:11434/v1",
+        config_json={"secretless": True, "organization": "test-org", **config},
+    )
+    adapter = build_provider_adapter_from_connection(settings, connection)
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert adapter.timeout_seconds == expected
+    assert adapter.organization == "test-org"
+    assert adapter.display_name == "Local test"
+
+
+@pytest.mark.parametrize("url, model, endpoint, effort, changed", [
+    ("https://api.deepseek.com/v1/", "deepseek-flash", "responses", " NONE ", True),
+    ("https://api.deepseek.com", "deepseek-flash", "responses", None, False),
+    ("https://api.deepseek.com", "deepseek-flash", "responses", "high", False),
+    ("https://api.deepseek.com", "deepseek-flash", "chat_completions", "none", False),
+    ("https://api.deepseek.com", "deepseek-v4-flash", "responses", "none", False),
+    ("https://api.deepseek.com", "other/deepseek-flash", "responses", "none", False),
+    ("https://api.deepseek.com.example", "deepseek-flash", "responses", "none", False),
+    ("", "deepseek-flash", "responses", "none", False),
+])
+def test_flash_responses_default_only_expires_evidence_for_changed_requests(
+    url: str, model: str, endpoint: str, effort: str | None, changed: bool,
+) -> None:
+    settings = _settings("sqlite+pysqlite:///:memory:")
+    settings.openai_base_url = "https://api.deepseek.com"
+    connection = ProviderConnection(
+        connection_id="direct", provider_type="openai_compatible", base_url=url,
+        config_json={"secretless": True, "default_reasoning_effort": effort},
+    )
+    adapter = build_provider_adapter_from_connection(settings, connection)
+    assert isinstance(adapter, OpenAIProviderAdapter)
+    assert adapter.base_url == (url or settings.openai_base_url).rstrip("/")
+    routes = provider_route_identities([connection])
+    route = routes["direct"]
+    instance = CatalogInstance(
+        provider_id="direct", model_id=f"direct/{model}", endpoint_variant=endpoint,
+    )
+    for capability, builder, old_identity in (
+        ("text", text_model_probe_fingerprint, route.text_identity),
+        ("vision", vision_probe_fingerprint, route.identity),
+    ):
+        _, body = adapter._build_http_request(ProviderExecutionRequest(
+            run_id="probe", site_id="site", ability_name="probe", profile_id="text.probe",
+            execution_kind=capability, model_id=instance.model_id, instance_id="instance",
+            endpoint_variant=endpoint, trace_id="trace", input_payload={"input": "test"},
+            policy={}, timeout_ms=5000,
+        ))
+        assert body["model"] == model
+        if changed:
+            assert body["reasoning"] == {"effort": "none"}
+        else:
+            assert "reasoning" not in body
+        if endpoint == "chat_completions":
+            assert body["reasoning_effort"] == "none"
+        old = builder(
+            provider_connection_id=old_identity, model_id=instance.model_id,
+            endpoint_variant=endpoint,
+        )
+        current = capability_route_fingerprint(
+            capability=capability, instance=instance, route_identities=routes,
+        )
+        assert current and (current != old) is changed
 
 
 def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fallback(
@@ -445,10 +548,16 @@ def test_provider_connection_image_delivery_config_round_trips_and_stays_fail_cl
 
 
 def test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
+    # A legacy env flag must neither register a provider nor override a saved connection.
+    monkeypatch.setenv("NPCINK_CLOUD_MINIMAX_PROVIDER_ENABLED", "true")
+    assert "minimax" not in build_provider_adapters(
+        _settings(database_url), include_enabled_connections=True,
+    )
+    monkeypatch.setenv("NPCINK_CLOUD_MINIMAX_PROVIDER_ENABLED", "false")
     settings = _settings(database_url)
     service = ProviderConnectionAdminService(database_url, settings)
     payload = {
@@ -690,6 +799,117 @@ def test_failed_image_probe_replaces_passed_evidence_and_survives_reload(
     assert probe["model_id"] == "siliconflow/Kwai-Kolors/Kolors"
     assert probe["tested_at"]
     assert "private upstream details" not in str(probe)
+    dispose_engine(database_url)
+
+
+@pytest.mark.parametrize("outcome", ["invalid_image", "changed_connection", "deleted_connection"])
+def test_image_probe_settles_before_validation_and_stale_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str,
+) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    service = _configure_image_probe_connection(
+        database_url, _settings(database_url), image_response_format="b64_json",
+    )
+    with get_session(database_url) as session:
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"siliconflow": {
+                "daily_usd": 1, "monthly_usd": 1,
+            }}},
+        ))
+        session.commit()
+
+    costs: list[float | None] = []
+    reconcile = ProviderBudgetService.reconcile
+
+    def record_settlement(self, *, session, claim_ids, actual_cost_usd):
+        costs.append(actual_cost_usd)
+        return reconcile(
+            self, session=session, claim_ids=claim_ids, actual_cost_usd=actual_cost_usd
+        )
+
+    class ProbeAdapter:
+        provider_id = "adapter-alias"
+        timeout_seconds = 30.0
+
+        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
+            pool = get_engine(database_url).pool
+            assert isinstance(pool, QueuePool) and pool.checkedout() == 0
+            with get_session(database_url) as session:
+                claims = list(session.scalars(select(ProviderBudgetClaim)))
+                assert {claim.period_kind for claim in claims} == {"day", "month"}
+                assert {(claim.status, claim.provider_id) for claim in claims} == {
+                    ("claimed", "siliconflow")
+                }
+                assert {claim.dispatch_key for claim in claims} == {
+                    f"{request.run_id}:siliconflow:siliconflow/Kwai-Kolors/Kolors:0:{period}"
+                    for period in ("day", "month")
+                }
+                row = session.get_one(ProviderConnection, "siliconflow_primary")
+                if outcome == "changed_connection":
+                    row.enabled = False
+                elif outcome == "deleted_connection":
+                    session.delete(row)
+                session.commit()
+            return ProviderExecutionResult(
+                output={},
+                latency_ms=1,
+                tokens_in=0,
+                tokens_out=0,
+                cost=0.01,
+                media_candidates=(
+                    ProviderMediaCandidate(
+                        index=1,
+                        content_bytes=b"not an image"
+                        if outcome == "invalid_image"
+                        else _png_bytes(width=8, height=6),
+                        claimed_mime_type="image/png",
+                    ),
+                ),
+            )
+
+    inspect_media = connection_service_module._inspect_image_delivery_probe_candidate
+
+    def inspect_after_settlement(media):
+        assert costs == [0.01]
+        with get_session(database_url) as session:
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2
+            assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        return inspect_media(media)
+
+    monkeypatch.setattr(
+        connection_service_module,
+        "_inspect_image_delivery_probe_candidate",
+        inspect_after_settlement,
+    )
+    monkeypatch.setattr(ProviderBudgetService, "reconcile", record_settlement)
+    monkeypatch.setattr(
+        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
+        lambda settings, row: ProbeAdapter(),
+    )
+    with pytest.raises(ProviderConnectionAdminError) as error:
+        service.test_image_delivery("siliconflow_primary")
+    assert (error.value.error_code, error.value.status_code) == (
+        ("provider_connection.image_delivery_probe_failed", 502)
+        if outcome == "invalid_image" else ("provider_connection.image_delivery_probe_stale", 409)
+    )
+    assert costs == [0.01]
+    with get_session(database_url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2
+        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        row = session.get(ProviderConnection, "siliconflow_primary")
+        if outcome == "deleted_connection":
+            assert row is None
+        else:
+            assert row is not None
+            evidence = (row.metadata_json or {}).get("image_delivery_probe")
+            if outcome == "changed_connection":
+                assert not row.enabled and evidence is None
+            else:
+                assert evidence["status"] == "failed"
     dispose_engine(database_url)
 
 
@@ -998,7 +1218,6 @@ def test_runtime_settings_project_capability_provider_connections(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
     settings.image_source_provider = "disabled"
     settings.site_knowledge_embedding_provider = "deterministic"
     settings.site_knowledge_rerank_provider = "disabled"
@@ -1007,13 +1226,13 @@ def test_runtime_settings_project_capability_provider_connections(
 
     service.save_connection(
         {
-            "connection_id": "search_tavily",
-            "provider_id": "tavily",
+            "connection_id": "search_deepseek",
+            "provider_id": "deepseek_search",
             "provider_type": "web_search_provider",
             "kind": "web_search_provider",
-            "display_name": "Tavily",
+            "display_name": "DeepSeek Search",
             "enabled": True,
-            "base_url": "https://api.tavily.example",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
             "config": {
@@ -1021,7 +1240,7 @@ def test_runtime_settings_project_capability_provider_connections(
                 "timeout_seconds": 9,
                 "api_key_labels": "primary",
             },
-            "credential": "tavily-secret",
+            "credential": "deepseek-secret",
         }
     )
     service.save_connection(
@@ -1129,11 +1348,8 @@ def test_runtime_settings_project_capability_provider_connections(
 
     projection = apply_provider_connection_runtime_settings(settings)
 
-    assert projection.applied_count == 3
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_zhihu_base_url == "https://developer.zhihu.example"
-    assert settings.web_search_zhihu_access_secret == "zhihu-secret"
-    assert settings.web_search_zhihu_hot_list_cache_ttl_seconds == 120
+    assert projection.applied_count == 2
+    assert not hasattr(settings, "web_search_provider")
     assert settings.image_source_provider == "auto"
     assert settings.image_source_unsplash_access_key == "unsplash-secret"
     assert projection.embedding_count == 0
@@ -1145,18 +1361,18 @@ def test_runtime_settings_project_capability_provider_connections(
 
     serialized = service.list_connections()
     serialized_connections = {item["connection_id"]: item for item in serialized["connections"]}
-    assert serialized_connections["search_tavily"]["enabled"] is False
+    assert serialized_connections["search_deepseek"]["enabled"] is True
     assert serialized_connections["search_zhihu"]["enabled"] is True
-    assert serialized_connections["search_tavily"]["runtime_effective"] is False
-    assert serialized_connections["search_tavily"]["runtime_effective_reason"] == "disabled"
-    assert serialized_connections["search_zhihu"]["runtime_effective"] is True
-    assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "primary"
+    assert serialized_connections["search_deepseek"]["runtime_effective"] is False
+    assert serialized_connections["search_deepseek"]["runtime_effective_reason"] == "price_missing"
+    assert serialized_connections["search_zhihu"]["runtime_effective"] is False
+    assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "price_missing"
     assert serialized_connections["image_unsplash"]["runtime_effective"] is True
-    assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "parallel"
+    assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "selectable"
     assert serialized_connections["embedding_siliconflow"]["enabled"] is False
     assert serialized_connections["embedding_tei"]["enabled"] is True
     serialized_text = str(serialized)
-    assert "tavily-secret" not in serialized_text
+    assert "deepseek-secret" not in serialized_text
     assert "zhihu-secret" not in serialized_text
     assert "unsplash-secret" not in serialized_text
     assert "siliconflow-secret" not in serialized_text
@@ -1332,150 +1548,27 @@ def test_runtime_settings_reject_undeclared_site_knowledge_model(
     dispose_engine(database_url)
 
 
-def test_provider_connection_runtime_selection_uses_fixed_slots_without_priority(
+def test_runtime_search_slots_do_not_share_credentials_or_disable_each_other(
     tmp_path: Path,
 ) -> None:
+    from tests.api.web_search_support import seed_search
+
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
     service = ProviderConnectionAdminService(database_url, settings)
-
-    service.save_connection(
-        {
-            "connection_id": "search_tavily",
-            "provider_id": "tavily",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "Tavily",
-            "enabled": True,
-            "base_url": "https://api.tavily.com",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.managed"],
-            "credential": "tavily-key",
-        }
-    )
-    bocha_payload = {
-        "connection_id": "search_bocha",
-        "provider_id": "bocha",
-        "provider_type": "web_search_provider",
-        "kind": "web_search_provider",
-        "display_name": "Bocha",
-        "enabled": True,
-        "base_url": "https://api.bochaai.com/v1",
-        "capability_ids": ["web_search"],
-        "runtime_profile_ids": ["web-search.managed"],
-    }
-    service.save_connection(bocha_payload)
-
-    pending_connections = {
-        item["connection_id"]: item for item in service.list_connections()["connections"]
-    }
-    assert pending_connections["search_tavily"]["enabled"] is True
-    assert pending_connections["search_bocha"]["status"] == "missing_secret"
-
-    service.save_connection({**bocha_payload, "credential": "bocha-key"})
-
-    connections = {
-        item["connection_id"]: item for item in service.list_connections()["connections"]
-    }
-    assert connections["search_tavily"]["enabled"] is False
-    assert connections["search_bocha"]["enabled"] is True
-    assert "note" not in connections["search_bocha"]
-    assert "priority" not in connections["search_bocha"]
-
-    projection = apply_provider_connection_runtime_settings(settings)
-
-    assert projection.web_search_count == 1
-    assert settings.web_search_bocha_api_key == "bocha-key"
-
+    seed_search(settings)
+    rows = {item["provider_id"]: item for item in service.list_connections()["connections"]}
+    assert set(rows) == {"deepseek_search", "zhihu"}
+    assert all(row["enabled"] and row["runtime_effective"] for row in rows.values())
+    assert all("priority" not in row for row in rows.values())
+    assert "synthetic-search-only" not in str(rows)
+    assert apply_provider_connection_runtime_settings(settings).web_search_count == 0
+    assert not any(key.startswith("web_search_") for key in settings.model_dump())
     dispose_engine(database_url)
 
 
-def test_runtime_settings_project_doubao_search_custom_connection(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
-    service = ProviderConnectionAdminService(database_url, settings)
-
-    service.save_connection(
-        {
-            "connection_id": "search_doubao_search",
-            "provider_id": "doubao_search",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "Doubao Search",
-            "enabled": True,
-            "base_url": "https://open.feedcoopapi.com",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.managed"],
-            "config": {
-                "provider_mode": "auto",
-                "search_path": "/search_api/web_search",
-                "timeout_seconds": 12,
-                "cost_per_query": 0.02,
-            },
-            "credential": "doubao-search-key",
-        }
-    )
-
-    projection = apply_provider_connection_runtime_settings(settings)
-
-    assert projection.web_search_count == 1
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_doubao_base_url == "https://open.feedcoopapi.com"
-    assert settings.web_search_doubao_api_key == "doubao-search-key"
-    assert settings.web_search_doubao_search_path == "/search_api/web_search"
-    assert settings.web_search_doubao_timeout_seconds == 12
-    assert settings.web_search_doubao_cost_per_query == 0.02
-    assert "doubao-search-key" not in str(service.list_connections())
-
-    dispose_engine(database_url)
-
-
-def test_runtime_settings_project_anysearch_connection(tmp_path: Path) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
-    service = ProviderConnectionAdminService(database_url, settings)
-
-    service.save_connection(
-        {
-            "connection_id": "search_anysearch",
-            "provider_id": "anysearch",
-            "provider_type": "web_search_provider",
-            "kind": "web_search_provider",
-            "display_name": "AnySearch",
-            "enabled": True,
-            "base_url": "https://api.anysearch.com",
-            "capability_ids": ["web_search"],
-            "runtime_profile_ids": ["web-search.managed"],
-            "config": {
-                "provider_mode": "auto",
-                "timeout_seconds": 18,
-                "cost_per_query": 0.01,
-            },
-            "credential": "anysearch-key",
-        }
-    )
-
-    projection = apply_provider_connection_runtime_settings(settings)
-
-    assert projection.web_search_count == 1
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_anysearch_base_url == "https://api.anysearch.com"
-    assert settings.web_search_anysearch_api_key == "anysearch-key"
-    assert settings.web_search_anysearch_timeout_seconds == 18
-    assert settings.web_search_anysearch_cost_per_query == 0.01
-    assert "anysearch-key" not in str(service.list_connections())
-
-    dispose_engine(database_url)
-
-
-def test_image_source_connections_remain_parallel_without_priority(
+def test_image_source_connections_are_selectable_unless_pinned(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1515,11 +1608,43 @@ def test_image_source_connections_remain_parallel_without_priority(
     assert settings.image_source_provider == "auto"
     assert settings.image_source_unsplash_access_key == "unsplash-key"
     assert settings.image_source_pexels_api_key == "pexels-key"
+    assert all(connections[key]["runtime_effective_reason"] == "selectable"
+               for key in ("image_pexels", "image_unsplash"))
+    with get_session(database_url) as session:
+        first = session.get_one(ProviderConnection, "image_pexels")
+        first.config_json = {**first.config_json, "provider_mode": "unsplash"}
+        session.commit()
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_provider == "unsplash"
+    pinned = {item["connection_id"]: item for item in service.list_connections()["connections"]}
+    assert pinned["image_pexels"]["runtime_effective_reason"] == "restricted"
+    assert not pinned["image_pexels"]["runtime_effective"]
+    assert pinned["image_unsplash"]["runtime_effective"]
+    with get_session(database_url) as session:
+        session.get_one(ProviderConnection, "image_pexels").enabled = False
+        session.commit()
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_provider == "auto"
+    assert not settings.image_source_pexels_api_key
+    assert settings.image_source_unsplash_access_key == "unsplash-key"
+
+    with get_session(database_url) as session:
+        first = session.get_one(ProviderConnection, "image_pexels")
+        first.enabled = True
+        first.secret_ciphertext = None
+        first.config_json = {**first.config_json, "secretless": True, "provider_mode": "pexels"}
+        session.commit()
+    assert apply_provider_connection_runtime_settings(settings).image_source_count == 1
+    assert settings.image_source_provider == "auto"
+    assert not settings.image_source_pexels_api_key
+    states = {item["connection_id"]: item for item in service.list_connections()["connections"]}
+    assert not states["image_pexels"]["runtime_effective"]
+    assert states["image_unsplash"]["runtime_effective"]
 
     dispose_engine(database_url)
 
 
-def test_jina_reader_remains_independent_when_primary_search_changes(
+def test_retired_reader_cannot_become_an_execution_source(
     tmp_path: Path,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1527,58 +1652,28 @@ def test_jina_reader_remains_independent_when_primary_search_changes(
     settings = _settings(database_url)
     service = ProviderConnectionAdminService(database_url, settings)
 
-    for connection_id, provider_id, base_url, runtime_profile_ids, credential in (
-        (
-            "search_tavily",
-            "tavily",
-            "https://api.tavily.com",
-            ["web-search.managed"],
-            "tavily-key",
-        ),
-        (
-            "search_jina_reader",
-            "jina_reader",
-            "https://r.jina.ai",
-            ["web-search.reader"],
-            None,
-        ),
-        (
-            "search_bocha",
-            "bocha",
-            "https://api.bochaai.com/v1",
-            ["web-search.managed"],
-            "bocha-key",
-        ),
-    ):
-        service.save_connection(
-            {
-                "connection_id": connection_id,
-                "provider_id": provider_id,
-                "provider_type": "web_search_provider",
-                "kind": "web_search_provider",
-                "display_name": provider_id,
-                "enabled": True,
-                "base_url": base_url,
-                "capability_ids": ["web_search"],
-                "runtime_profile_ids": runtime_profile_ids,
-                "credential": credential,
-            }
-        )
+    with get_session(database_url) as session:
+        for source in ("tavily", "jina_reader", "bocha"):
+            session.add(ProviderConnection(
+                connection_id=f"search_{source}", display_name=source,
+                provider_type="web_search_provider", enabled=True,
+                config_json={"provider_id": source, "secretless": True},
+            ))
+        session.commit()
 
     connections = {
         item["connection_id"]: item for item in service.list_connections()["connections"]
     }
-    assert connections["search_tavily"]["enabled"] is False
+    assert connections["search_tavily"]["runtime_effective"] is False
     assert connections["search_bocha"]["enabled"] is True
     assert connections["search_jina_reader"]["enabled"] is True
     assert connections["search_jina_reader"]["configured"] is True
 
     projection = apply_provider_connection_runtime_settings(settings)
 
-    assert projection.web_search_count == 2
-    assert settings.web_search_provider == "auto"
-    assert settings.web_search_bocha_api_key == "bocha-key"
-    assert settings.web_search_jina_reader_enabled is True
+    assert projection.web_search_count == 0
+    assert not hasattr(settings, "web_search_provider")
+    assert connections["search_jina_reader"]["runtime_effective"] is False
 
     dispose_engine(database_url)
 
@@ -1617,6 +1712,10 @@ def test_clearing_external_service_credential_persists_disabled_runtime_state(
     assert stored["enabled"] is False
     assert stored["configured"] is False
     assert stored["status"] == "disabled"
+
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_provider == "disabled"
+    assert not settings.image_source_unsplash_access_key
 
     reloaded_settings = _settings(database_url)
     projection = apply_provider_connection_runtime_settings(reloaded_settings)
@@ -1686,6 +1785,7 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
+    settings.image_source_unsplash_access_key = "unmanaged-key"
     settings.image_source_provider = "unsplash"
     settings.site_knowledge_embedding_provider = "tei"
     settings.site_knowledge_embedding_model = "tei/BAAI/bge-m3"
@@ -1697,6 +1797,15 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     assert settings.site_knowledge_embedding_provider == "tei"
     assert settings.site_knowledge_embedding_model == "tei/BAAI/bge-m3"
 
+    with get_session(database_url) as session:
+        session.add(ProviderConnection(
+            connection_id="unrelated", provider_type="openai", display_name="Other",
+        ))
+        session.commit()
+    apply_provider_connection_runtime_settings(settings)
+    assert settings.image_source_unsplash_access_key == "unmanaged-key"
+    assert settings.image_source_provider == "disabled"  # Existing DB-owned selection policy.
+
     dispose_engine(database_url)
 
 
@@ -1706,7 +1815,6 @@ def test_runtime_projection_skips_unreadable_provider_connection_secret(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     settings = _settings(database_url)
-    settings.web_search_provider = "disabled"
     service = ProviderConnectionAdminService(database_url, settings)
 
     service.save_connection(
@@ -1733,8 +1841,7 @@ def test_runtime_projection_skips_unreadable_provider_connection_secret(
 
     assert projection.applied_count == 0
     assert projection.web_search_count == 0
-    assert settings.web_search_provider == "disabled"
-    assert not settings.web_search_zhihu_access_secret
+    assert not hasattr(settings, "web_search_provider")
 
     connections = {
         item["connection_id"]: item for item in service.list_connections()["connections"]
@@ -1797,7 +1904,7 @@ def test_save_connection_accepts_supported_runtime_and_compatible_kinds(
         service.save_connection(
             {
                 "connection_id": "supported_kind",
-                "provider_id": "custom_provider",
+                "provider_id": "zhihu" if kind == "web_search_provider" else "custom_provider",
                 "provider_type": kind,
                 "kind": kind,
                 "enabled": False,

@@ -16,6 +16,7 @@ from app.domain.runtime.diagnostics_projection import RuntimeDiagnosticsProjecto
 from app.domain.runtime.models import (
     ABUSE_GUARD_ATTENTION_RATIO,
     ABUSE_GUARD_CRITICAL_RATIO,
+    runtime_int,
 )
 from app.domain.runtime.provider_evidence import summarize_provider_runtime_evidence
 from app.domain.runtime.run_projection import RuntimeRunProjector
@@ -274,13 +275,13 @@ class RuntimeDiagnosticsQueryService:
         watchlist: list[dict[str, object]] = []
         for scope_kind in scope_kinds:
             scope_spec = scope_specs[scope_kind]
-            request_limit = max(0, self._coerce_int(scope_spec.get("request_limit"), default=0))
-            cooldown_limit = max(0, self._coerce_int(scope_spec.get("cooldown_limit"), default=0))
+            request_limit = max(0, runtime_int(scope_spec.get("request_limit")))
+            cooldown_limit = max(0, runtime_int(scope_spec.get("cooldown_limit")))
             request_items = [
                 self._decorate_abuse_guard_item(
                     scope_kind=scope_kind,
                     item=item,
-                    observed_count=max(0, self._coerce_int(item.get("request_count"), default=0)),
+                    observed_count=max(0, runtime_int(item.get("request_count"))),
                     limit=request_limit,
                     signal_kind="request_burst",
                     near_limit_reason="request_burst_near_limit",
@@ -296,7 +297,7 @@ class RuntimeDiagnosticsQueryService:
                     self._decorate_abuse_guard_item(
                         scope_kind=scope_kind,
                         item=item,
-                        observed_count=max(0, self._coerce_int(item.get("event_count"), default=0)),
+                        observed_count=max(0, runtime_int(item.get("event_count"))),
                         limit=cooldown_limit,
                         signal_kind="reject_storm",
                         near_limit_reason="reject_storm_near_limit",
@@ -322,7 +323,7 @@ class RuntimeDiagnosticsQueryService:
             key=lambda item: (
                 0 if item.get("severity") == "critical" else 1,
                 -(self._coerce_float(item.get("limit_ratio")) or 0.0),
-                -self._coerce_int(item.get("observed_count"), default=0),
+                -runtime_int(item.get("observed_count")),
                 str(item.get("scope_kind") or ""),
                 str(item.get("scope_id") or ""),
             ),
@@ -458,21 +459,6 @@ class RuntimeDiagnosticsQueryService:
             "payload": event.payload_json or {},
             "created_at": self.run_projector.serialize_timestamp(event.created_at),
         }
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
 
     @staticmethod
     def _coerce_float(value: object | None) -> float | None:

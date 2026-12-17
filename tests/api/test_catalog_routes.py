@@ -9,11 +9,14 @@ from fastapi.testclient import TestClient
 from pytest import MonkeyPatch
 
 from app.adapters.notifications.base import PortalEmailDeliveryError, PortalEmailSender
+from app.adapters.providers.base import CatalogModelSeed, ProviderCatalogSnapshot
 from app.api.main import create_app
 from app.api.routes import internal as internal_routes
 from app.core.config import Settings
-from app.core.db import dispose_engine, init_schema
+from app.core.db import dispose_engine, get_session, init_schema
+from app.core.models import CatalogModel
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from tests.conftest import (
     TEST_INTERNAL_AUTH_TOKEN,
@@ -146,7 +149,11 @@ def test_catalog_routes_return_seeded_models(tmp_path: Path) -> None:
     dispose_engine(database_url)
 
 
-def test_catalog_routes_support_recommended_profile_filter(tmp_path: Path) -> None:
+@pytest.mark.parametrize("route", ["models", "platform-models"])
+@pytest.mark.parametrize("profile", ["text.economy", "text.balanced", "text.quality"])
+def test_catalog_routes_support_recommended_profile_filter(
+    tmp_path: Path, route: str, profile: str,
+) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
@@ -161,22 +168,23 @@ def test_catalog_routes_support_recommended_profile_filter(tmp_path: Path) -> No
     )
     client = TestClient(create_app(CloudServices(settings=settings)))
 
+    path = f"/v1/catalog/{route}"
     response = client.get(
-        "/v1/catalog/models",
-        params={"recommended_for": "text.balanced"},
+        path,
+        params={"recommended_for": profile},
         headers=build_auth_headers(
             "GET",
-            "/v1/catalog/models",
+            path,
             site_id="site_catalog",
             trace_id="tracecatalog0020000000000000000",
-            query="recommended_for=text.balanced",
+            query=f"recommended_for={profile}",
         ),
     )
 
     assert response.status_code == 200
     payload = response.json()
-    assert payload["data"]["recommended_for"] == "text.balanced"
-    assert payload["data"]["platform_models"]["recommended_for"] == "text.balanced"
+    assert payload["data"]["recommended_for"] == profile
+    assert payload["data"]["platform_models"]["recommended_for"] == profile
     assert payload["data"]["total"] == 1
     assert payload["data"]["items"][0]["model_id"] == "gpt-4.1-mini"
     assert payload["data"]["items"][0]["recommended_rank"] == 1
@@ -184,10 +192,42 @@ def test_catalog_routes_support_recommended_profile_filter(tmp_path: Path) -> No
     dispose_engine(database_url)
 
 
+@pytest.mark.parametrize("route", ["models", "platform-models"])
+def test_catalog_detail_accepts_exact_namespaced_ids(tmp_path: Path, route: str) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    model_id = "qwen/Qwen/Max"
+    CatalogService(database_url).store_provider_snapshot(ProviderCatalogSnapshot(
+        provider_id="qwen", display_name="Fixture", adapter_type="openai",
+        models=[CatalogModelSeed(model_id, "fixture", "text", "available")],
+    ))
+    seed_site_auth(database_url, site_id="site_catalog", scopes=["catalog:read"])
+    client = TestClient(create_app(CloudServices(settings=Settings(
+        _env_file=None, environment="test", database_url=database_url,
+    ))))
+    root = f"/v1/catalog/{route}"
+    assert client.get(f"{root}/", follow_redirects=False).status_code == 307
+    for value, status in [(model_id, 200), ("qwen/qwen/Max", 404), ("Max", 404)]:
+        path = f"{root}/{value}"
+        headers = build_auth_headers("GET", path, site_id="site_catalog")
+        response = client.get(path, headers=headers)
+        assert response.status_code == status, response.text
+        assert response.json()["data"]["model_id"] == value
+    assert client.get(f"{root}/{model_id}").status_code == 401
+    dispose_engine(database_url)
+
+
 def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
+    CatalogService(database_url).store_provider_snapshot(ProviderCatalogSnapshot(
+        provider_id="fixture", display_name="Fixture", adapter_type="openai",
+        models=[CatalogModelSeed(
+            "fixture/cny", "fixture", "vision", "available", price_input=0.30,
+            price_output=1.20,
+        )],
+    ))
     seed_site_auth(database_url, site_id="site_catalog", scopes=["catalog:read"])
 
     settings = Settings(
@@ -196,6 +236,12 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
         database_url=database_url,
         redis_url="redis://localhost:6379/0",
     )
+    with get_session(database_url) as session:
+        session.get_one(CatalogModel, "fixture/cny").raw_json = {TEXT_PRICE_CNY: {
+            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+            "revision": "quote-private-marker", "price_input": 2.0, "price_output": 8.0,
+        }}
+        session.commit()
     client = TestClient(create_app(CloudServices(settings=settings)))
 
     list_response = client.get(
@@ -234,6 +280,25 @@ def test_catalog_platform_model_alias_routes_match_models_surface(tmp_path: Path
     assert revision_response.json()["message"] == "platform models revision loaded"
     assert list_response.json()["data"]["platform_models"]["surface"] == "platform_models"
     assert detail_response.json()["data"]["platform_model"]["surface"] == "platform_models"
+
+    for alias in ("models", "platform-models"):
+        path = f"/v1/catalog/{alias}"
+        detail = f"{path}/fixture/cny"
+        listed = client.get(path, headers=build_auth_headers("GET", path, site_id="site_catalog"))
+        loaded = client.get(
+            detail, headers=build_auth_headers("GET", detail, site_id="site_catalog"),
+        )
+        assert loaded.status_code == listed.status_code == 200
+        items = listed.json()["data"]["items"]
+        item = next(row for row in items if row["model_id"] == "fixture/cny")
+        assert "quote-private-marker" not in listed.text + loaded.text
+        assert item[TEXT_PRICE_CNY] == loaded.json()["data"][TEXT_PRICE_CNY] == {
+            "unit": "per_million_tokens_cny", "status": "ready", "is_free": False,
+            "rates": {"price_input": 2, "price_output": 8,
+                      "price_cache_read": None, "price_cache_write": None},
+        }
+        for model in (item, loaded.json()["data"]):
+            assert not {"price_input", "price_output"} & model.keys()
 
     dispose_engine(database_url)
 

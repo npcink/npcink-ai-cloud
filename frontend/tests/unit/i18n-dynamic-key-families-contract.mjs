@@ -26,6 +26,8 @@ import { frontendRoot } from './_paths.mjs';
 // dead-key analysis and the catalog in sync with one source of truth.
 
 export const FAMILY_SOURCES = {
+  'admin.package_fit.':
+    'src/lib/admin-plan-copy.ts; bounded budget dimensions, severities and cue title/detail keys with explicit unknown and unconfirmed currency fallbacks',
   'admin.readability.':
     'src/lib/admin-audit-display.ts; bounded own-property event/outcome/worker/task label maps with explicit unknown-code fallback',
   'portal.monitoring.guidance_':

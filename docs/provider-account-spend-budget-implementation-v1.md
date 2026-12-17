@@ -13,63 +13,54 @@ implemented under ADR-055; it does not authorize a live provider call.
 无法确认真实扣费，预算上限也不能保证厂商实际扣费不超过同样的金额。
 本设置不改变用户套餐价格、积分或 WordPress 的审批与写入。
 
-1. **先设置上限**：为付费服务商同时填写每日、每月估算上限，金额单位为美元。
-   点击“添加服务商”后，在弹窗中选择已连接的服务商、账户类型并填写上限。
-   确认添加只会加入当前页面草稿，还须点击“保存估算预算”才会应用；取消、
-   关闭或按 Esc 不添加空行，也不修改原有页面草稿。已有服务商继续在列表中编辑。
-   启用预算保护后，每次调用前先估算并占用额度；预计会超过任一上限就拦截。
-   日、月不是两份可以相加的余额，同一次调用同时计入两个周期。
-2. **看提醒与占用**：提醒比例只影响接近上限的提示。每日 $0.50、每月 $2.50、
-   比例 80% 时，今日占用到 $0.40 或本月到 $2.00 就提示；下一次估算仍在额度
-   内时可以继续调用。预算保护关闭后，这里的上限不再拦截新调用。
-3. **理解预算占用**：调用前预留，调用后有用量等费用依据时重新核算并替换预留，
-   不重复累计。Token 数乘单价仍是估算，不能称为厂商确认扣费。超时或缺少完整
-   费用依据时保留占用，不把未知当免费。当前投影只提供合计，不拆分成已完成、
-   执行中或待确认金额；剩余额度是上限减合计占用，不是厂商余额。
-4. **按需调整高级设置**：没有正数费用估算时，使用“无参考价格时，每次预留”。
-   “未设置预算的服务商禁止调用”打开后，未配预算的服务商会被拦截；关闭后
-   允许这些服务商绕过此预算检查，但已配置的付费服务商仍必须有完整日/月上限。
-   两项策略都在预算保护启用时生效。
-5. **核对周期**：按 UTC 日和自然月计算。北京时间每天 08:00 开始新的一天，
-   每月 1 日 08:00 开始新的一月；修改上限不会清空当前周期的占用。
-
-模型测试中只读的外部参考价格估算不因此变成运行时预算或用户计费依据；
-本次仅调整配置与说明呈现，不新增价格表、厂商账单同步或预算计算规则。
+1. **先设置上限**：在现有页面为执行服务商填写每日、每月人民币限额，两项须大于零、最多九位小数、各不超过 100 万元。新增弹窗先加入草稿，再点「保存估算预算」。可移除尚未保存的草稿行，不能删除已保存限额、关闭保护或把旧美元数字用作新草稿。连接 ID 不等于执行服务商 ID；无法核对原服务商时先处理配置归属，不删除旧限额。
+2. **看提醒与占用**：提醒比例仅影响提示。日/月分别约束同一次调用，不能相加。占用包含估算和未结预留；已结算用量替换预留，不重复记账。超时或无可靠用量不把占用释放为零。修改上限不清空历史和当前占用；周期按 UTC，换算北京时间为每天 08:00 和每月 1 日 08:00。
+3. **保存和生效是两件事**：收到新设置版本或保存冲突时，保留草稿，确认丢弃后才载入最新限额，不自动重试。配置保存不解除原生文本的接纳或 worker 派发硬停；原有旧运行口径及 USD／FX 退出另见[供应商 §48](engineering/provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)。
 
 ## Runtime contract
 
-The `provider_account_spend_budget` service setting is the single pre-dispatch
-fuse for hosted provider attempts. A paid provider must have both daily and
-monthly limits before dispatch is allowed. Claims are keyed by the run,
-provider, model, and retry count, and are stored separately for the UTC day and
-UTC month. Replaying the same dispatch key returns the existing claims without
-reserving spend twice. A provider timeout or unknown response retains the
-conservative reserved amount. This implementation does not provide automated supplier-bill queries
-or operator reconciliation of those unknown charges.
+The `provider_account_spend_budget` service setting is the single source of
+native CNY spend limits, with explicit daily and monthly limits per execution
+provider. The native runtime is not enabled. The pre-switch USD paths still
+have their existing behavior for absent, disabled or permissive legacy
+settings, but the new editor cannot write any of those states or enable a
+CNY-budgeted provider to dispatch on the old USD path. Claims use the existing
+attempt identity and separate UTC day/month scopes. Replay does not create
+another reservation or authorize another send. A provider timeout or unknown
+response retains the conservative reservation; this is not supplier billing
+or automated reconciliation.
 
-Example configuration:
+The existing `PATCH /internal/service/admin/service-settings/provider-account-spend-budget`
+accepts only explicit CNY limits and the `expected_revision` from GET (`null`
+only for initial creation). Example request:
 
 ```json
 {
+  "expected_revision": null,
   "warning_ratio": 0.8,
-  "conservative_unpriced_cost_usd": 0.05,
-  "require_provider_configuration": true,
-  "providers": {
-    "openai": {
-      "account_class": "paid",
-      "daily_usd": 5.0,
-      "monthly_usd": 100.0
-    }
-  }
+  "providers": [{"provider_id": "openai", "daily_cny": 5, "monthly_cny": 100}]
 }
 ```
+
+Saved entries are keyed by the exact execution provider ID. Revision checking
+and replacement happen under the same settings row lock; omitted saved
+providers, an unreadable saved provider map, mixed units, zero, disable requests,
+and stale revisions are rejected. Existing receipt and account scopes do not move. Old
+connections may still participate in legacy USD dispatch until it is retired;
+they supply neither CNY values nor a fallback to this editor. An existing USD
+unpriced reserve remains internal only for unswitched readers, never writable
+through this endpoint. Data cleanup and actual activation require separate approval.
+The change has no schema migration. Before any real CNY save, source rollback
+can revert the API, service and page as a unit. After a save, reverting source
+is not a data rollback: never feed CNY limits to the old USD writer. Any
+restoration of real settings must be authorized separately and based on a backup.
 
 The warning threshold is observable in logs and counter state. A new claim
 that would exceed either limit fails with `provider.budget_exceeded` before
 the provider adapter is called. The counters and claims are transactional and use row locks, so
 concurrent requests cannot reserve beyond either limit. Usage reconciliation
 replaces the reservation with the adapter's usable cost value. That value can be usage multiplied by configured model rates; the
-internal `actual_cost_usd` name is not evidence of a supplier-confirmed charge.
+internal settlement amount is not evidence of a supplier-confirmed charge.
 The replacement can raise or lower occupancy. An unknown provider outcome
 deliberately keeps the reservation. The pre-dispatch estimate is not a
 guarantee about the supplier's final bill or a strict post-reconciliation cap.
@@ -77,3 +68,17 @@ guarantee about the supplier's final bill or a strict post-reconciliation cap.
 Verification is local-only: SQLite claim/replay/exhaustion tests cover the
 state machine. No real payment, sandbox payment, provider budget, or production
 deployment is part of this evidence.
+
+## 历史：默认值的维护入口（2026-12-15，简化 09）
+
+以下为切换前验证；P2e 的保存契约和页面以文首为准。
+
+HTTP 空载荷、内部保存、后台读取和执行器原来分别写预警比例、无价预占金额及是否要求配置。后端只改 [provider_budget.py](../app/domain/runtime/provider_budget.py) 的 `DEFAULT_WARNING_RATIO`、`DEFAULT_CONSERVATIVE_UNPRICED_COST_USD`、`DEFAULT_REQUIRE_PROVIDER_CONFIGURATION`。未改既有值、显式 false、存量设置、实际扣费或阈值。输入拒绝、历史脏值投影、运行时保守处理不是一个动作。前端占位与旧响应兜底见下方 14，不让浏览器成为执行策略来源。
+
+空 PATCH 与未配置读取的默认值对照改前后通过，API schema 未变，验证范围见[全仓进度表](engineering/system-simplification.md) 09。回退同批 API、设置与预算实现，不写库。只有版本化契约明确不同才拆出独立缺省值。
+
+## 历史：前端表单（2026-12-15，简化 14）
+
+原来页面初始化、旧响应和字段缺省各写一份值，新增和保存再分别判断日/月上限。现在只改 [service-settings-model.ts](../frontend/src/features/admin/service-settings/service-settings-model.ts)：`BUDGET_FALLBACK` 和 `buildProviderBudgetForm` 给旧数据及初始占位；`newProviderBudgetRow` 每次创建独立草稿；`budgetLimitIssue` 只判断单个限额。新增仍先报任一格式错误，再报付费零值；页面保存仍逐字段反馈，允许测试账户显式零值，不接受空白。SMTP 端口、超时和站点重连天数的表单缺省同样在此维护。缺省不是校验上下界，也不是服务端授权。读取失败、运行统计不可用、显式 false 和保存后待回读绝不改成正常默认值。
+
+改前模型测试 22 项、改后 24 项；PC 证据见[台账](admin-information-hierarchy-implementation-ledger.md#服务设置等价简化2026-12-15)。回退本批仅还原浏览器实现；仅在新增与保存产品规则分化时拆开校验。不要为同步旧客户端常数增加配置 API。

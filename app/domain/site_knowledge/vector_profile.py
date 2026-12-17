@@ -16,12 +16,13 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import (
     ProviderConnection,
-    RunRecord,
     SiteKnowledgeChunk,
     SiteKnowledgeDocument,
     SiteKnowledgeSearchMetric,
 )
 from app.core.secrets import decrypt_provider_connection_secret, encrypt_provider_connection_secret
+from app.domain.model_capabilities.probes import execute_probe
+from app.domain.provider_connections.cost_evidence import has_connection_cost_evidence
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
@@ -56,6 +57,15 @@ class SiteKnowledgeVectorProfileAdminError(ValueError):
         self.error_code = error_code
         self.message = message
         self.status_code = status_code
+
+
+def _reject_cost_evidence(row: ProviderConnection | None) -> None:
+    if row is not None and has_connection_cost_evidence(row.config_json, row.metadata_json):
+        raise SiteKnowledgeVectorProfileAdminError(
+            "site_knowledge_vector_profile.cost_evidence_protected",
+            "a fixed vector slot with saved budget or pricing evidence cannot be replaced here",
+            status_code=409,
+        )
 
 
 @dataclass(slots=True)
@@ -168,6 +178,7 @@ class SiteKnowledgeVectorProfileAdminService:
 
     def save_and_verify(self, credential: str | None) -> dict[str, Any]:
         current = self._load_connection()
+        _reject_cost_evidence(current)
         resolved_credential = str(credential or "").strip()
         if not resolved_credential and current is not None:
             resolved_credential = self._decrypt_credential(current)
@@ -195,7 +206,10 @@ class SiteKnowledgeVectorProfileAdminService:
             "site_knowledge_probe_metric": SITE_KNOWLEDGE_VECTOR_METRIC,
         }
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
+            row = session.get(
+                ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID, with_for_update=True,
+            )
+            _reject_cost_evidence(row)
             if row is None:
                 row = ProviderConnection(
                     connection_id=SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
@@ -258,6 +272,7 @@ class SiteKnowledgeVectorProfileAdminService:
         token: str | None,
     ) -> dict[str, Any]:
         current = self._load_vector_store_connection()
+        _reject_cost_evidence(current)
         resolved_endpoint = _normalized_zilliz_endpoint(
             endpoint or (current.base_url if current is not None else "")
         )
@@ -296,7 +311,10 @@ class SiteKnowledgeVectorProfileAdminService:
             "site_knowledge_index_lifecycle": lifecycle,
         }
         with get_session(self.database_url) as session:
-            row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID)
+            row = session.get(
+                ProviderConnection, SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID, with_for_update=True,
+            )
+            _reject_cost_evidence(row)
             if row is None:
                 row = ProviderConnection(
                     connection_id=SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID,
@@ -645,8 +663,9 @@ class SiteKnowledgeVectorProfileAdminService:
             timeout_seconds=float(self.settings.siliconflow_timeout_seconds),
             app_name=self.settings.project_name,
         )
+        # Distinct authorized probes must not replay the same budget claim.
         request = ProviderExecutionRequest(
-            run_id="site-knowledge-vector-profile-probe",
+            run_id=f"site-knowledge-vector-profile-probe-{uuid4().hex}",
             site_id="admin_site_knowledge_vector_profile",
             ability_name="npcink-cloud/site-knowledge-vector-profile-probe",
             profile_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
@@ -659,45 +678,14 @@ class SiteKnowledgeVectorProfileAdminService:
             policy={"storage_mode": "no_store"},
             timeout_ms=max(1, int(float(self.settings.siliconflow_timeout_seconds) * 1000)),
         )
-        budget_guard = ProviderBudgetService()
-        budget_run = RunRecord(
-            run_id="site-knowledge-vector-profile-probe",
-            site_id="admin_site_knowledge_vector_profile",
-            ability_name="npcink-cloud/site-knowledge-vector-profile-probe",
-            profile_id=SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
-            execution_kind="embedding",
-            policy_json={"storage_mode": "no_store"},
-        )
-        budget_claim_ids: tuple[str, ...] = ()
         try:
-            with get_session(self.database_url) as session:
-                budget_claim = budget_guard.claim_before_dispatch(
-                    session=session,
-                    run=budget_run,
-                    provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
-                    model_id=SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-                    request=request,
-                )
-                if budget_claim is not None:
-                    budget_claim_ids = budget_claim.claim_ids
-                try:
-                    result = adapter.execute(request)
-                except ProviderExecutionError:
-                    if budget_claim_ids:
-                        budget_guard.reconcile(
-                            session=session,
-                            claim_ids=budget_claim_ids,
-                            actual_cost_usd=None,
-                        )
-                    session.commit()
-                    raise
-                if budget_claim_ids:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim_ids,
-                        actual_cost_usd=result.budget_cost_usd(),
-                    )
-                session.commit()
+            result = execute_probe(
+                adapter,
+                request,
+                budget_guard=ProviderBudgetService(),
+                budget_database_url=self.database_url,
+                budget_provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+            )
         except ProviderExecutionError as error:
             raise SiteKnowledgeVectorProfileAdminError(
                 error.error_code or "site_knowledge_vector_profile.probe_failed",

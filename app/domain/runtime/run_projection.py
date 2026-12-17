@@ -16,7 +16,12 @@ from app.domain.cloud_batch_runtime.contracts import CLOUD_BATCH_RUNTIME_ABILITI
 from app.domain.runtime.models import (
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
     RuntimeExecutionContext,
+    RuntimeExecutionResponse,
     RuntimeFailureDetails,
+    RuntimeRequest,
+    model_max_retries,
+    runtime_int,
+    uses_run_queue,
 )
 
 
@@ -30,7 +35,7 @@ class RuntimeRunProjector:
     ) -> RuntimeFailureDetails:
         error_taxonomy = get_error_taxonomy(run.error_code)
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(policy)
         last_provider_call = provider_calls[-1] if provider_calls else None
         retry_exhausted = False
         if (
@@ -54,8 +59,12 @@ class RuntimeRunProjector:
             return "whole_run_offload"
         return "inline"
 
-    def build_execution_context(self, run: RunRecord) -> RuntimeExecutionContext:
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+    def build_execution_context(self, run: RunRecord | RuntimeRequest) -> RuntimeExecutionContext:
+        if isinstance(run, RuntimeRequest):
+            storage_mode = run.storage_mode
+        else:
+            policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+            storage_mode = str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY)
         return RuntimeExecutionContext(
             skill_id=run.skill_id or "",
             workflow_id=run.workflow_id or "",
@@ -64,11 +73,16 @@ class RuntimeRunProjector:
             execution_tier=run.execution_tier,
             execution_pattern=self.public_execution_pattern(run.execution_pattern),
             data_classification=run.data_classification,
-            storage_mode=str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY),
+            storage_mode=storage_mode,
         )
 
-    def build_execution_context_payload(self, run: RunRecord) -> dict[str, str]:
-        context = self.build_execution_context(run)
+    def build_execution_context_payload(
+        self, run: RunRecord | RuntimeRequest | RuntimeExecutionContext,
+    ) -> dict[str, str]:
+        """Resolve uses the request; execute and replay report the recorded context."""
+        context = (
+            run if isinstance(run, RuntimeExecutionContext) else self.build_execution_context(run)
+        )
         return {
             "skill_id": context.skill_id,
             "workflow_id": context.workflow_id,
@@ -78,6 +92,33 @@ class RuntimeRunProjector:
             "execution_pattern": context.execution_pattern,
             "data_classification": context.data_classification,
             "storage_mode": context.storage_mode,
+        }
+
+    def build_execution_response_payload(
+        self, result: RuntimeExecutionResponse,
+    ) -> dict[str, object]:
+        return {
+            "run_id": result.run_id,
+            "canonical_run_id": result.canonical_run_id,
+            "status": result.status,
+            "trace_id": result.trace_id,
+            "profile_id": result.profile_id,
+            "provider_id": result.provider_id,
+            "model_id": result.model_id,
+            "instance_id": result.instance_id,
+            "fallback_used": result.fallback_used,
+            "idempotent_replay": result.idempotent_replay,
+            "error_code": result.error_code,
+            "error_message": result.error_message,
+            "error_stage": result.error_stage,
+            "retryable": result.retryable,
+            "retry_exhausted": result.retry_exhausted,
+            "provider_call_count": result.provider_call_count,
+            "execution_context": self.build_execution_context_payload(result.execution_context),
+            "task_backend": result.task_backend,
+            "run_lifecycle": result.run_lifecycle,
+            "run_state": result.run_state,
+            "result": result.result,
         }
 
     def build_task_backend_payload(self, run: RunRecord) -> dict[str, object]:
@@ -94,7 +135,7 @@ class RuntimeRunProjector:
             "canceled": "terminal",
         }
         callback_requested = self.has_callback_target(policy)
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
         terminal_status = run.status if run.status in {"succeeded", "failed", "canceled"} else ""
         cancel_supported = self.supports_public_cancel(run.execution_pattern, policy)
 
@@ -256,7 +297,7 @@ class RuntimeRunProjector:
         initial_phase: str,
     ) -> dict[str, object]:
         callback_requested = self.has_callback_target(policy)
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
         cancel_supported = self.supports_public_cancel(execution_pattern, policy)
         return {
             "phase": "requested",
@@ -295,9 +336,9 @@ class RuntimeRunProjector:
         raw_task_backend = raw_task_backend if isinstance(raw_task_backend, dict) else {}
         enabled = bool(raw_task_backend.get("enabled"))
         callback_target = self.get_callback_target(policy)
-        timeout_seconds = max(0, self._coerce_int(policy.get("timeout_seconds"), default=0))
-        retry_max = max(0, self._coerce_int(policy.get("retry_max"), default=0))
-        retention_ttl = max(0, self._coerce_int(policy.get("retention_ttl"), default=0))
+        timeout_seconds = max(0, runtime_int(policy.get("timeout_seconds")))
+        retry_max = max(0, runtime_int(policy.get("retry_max")))
+        retention_ttl = max(0, runtime_int(policy.get("retention_ttl")))
 
         if (
             not raw_task_backend
@@ -321,7 +362,7 @@ class RuntimeRunProjector:
             "callback_mode": str(raw_task_backend.get("callback_mode") or ""),
             "polling_interval_sec": max(
                 0,
-                self._coerce_int(raw_task_backend.get("polling_interval_sec"), default=0),
+                runtime_int(raw_task_backend.get("polling_interval_sec")),
             ),
             "callback_url": "",
             "timeout_seconds": timeout_seconds,
@@ -331,7 +372,7 @@ class RuntimeRunProjector:
         }
 
     def get_queue_mode(self, execution_pattern: str, policy: dict[str, object]) -> str:
-        if execution_pattern == "whole_run_offload" and self.is_task_backend_enabled(policy):
+        if uses_run_queue(execution_pattern, policy):
             return "queue_backed"
         return "inline"
 
@@ -366,7 +407,7 @@ class RuntimeRunProjector:
         contract = policy.get("execution_contract")
         if isinstance(contract, dict) and contract.get("public_cancel") is False:
             return False
-        return self.get_queue_mode(execution_pattern, policy) == "queue_backed"
+        return uses_run_queue(execution_pattern, policy)
 
     def resolve_cancel_state(self, run: RunRecord, *, supported: bool) -> str:
         if not supported:
@@ -407,10 +448,6 @@ class RuntimeRunProjector:
     def has_callback_target(self, policy: dict[str, object]) -> bool:
         return bool(self.get_callback_target(policy))
 
-    def is_task_backend_enabled(self, policy: dict[str, object]) -> bool:
-        task_backend = policy.get("task_backend")
-        return isinstance(task_backend, dict) and bool(task_backend.get("enabled"))
-
     def serialize_timestamp(self, value: datetime | None) -> str | None:
         if value is None:
             return None
@@ -420,18 +457,3 @@ class RuntimeRunProjector:
         if value.tzinfo is None:
             return value.replace(tzinfo=UTC)
         return value.astimezone(UTC)
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default

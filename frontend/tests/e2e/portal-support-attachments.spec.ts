@@ -202,11 +202,15 @@ test('Admin consumes sent customer and unlinked public/internal operator attachm
   const unexpected: string[] = [];
   const pageErrors: string[] = [];
   const downloads: string[] = [];
+  const owner = {
+    request_id: ticket.request_id, account_id: 'acct_fixture', site_id: site.site_id,
+    created_at: '2026-12-01T12:00:00Z',
+  };
   const items = [
     { attachment_id: 'sent_customer', uploader_kind: 'customer', message_id: 'sent', visibility: 'public' },
     { attachment_id: 'legacy_public', uploader_kind: 'operator', message_id: '', visibility: 'public' },
     { attachment_id: 'legacy_internal', uploader_kind: 'operator', message_id: '', visibility: 'internal' },
-  ].map((item) => ({ ...item, filename: `${item.attachment_id}.txt`, byte_size: 7, content_type: 'text/plain' }));
+  ].map((item) => ({ ...owner, ...item, filename: `${item.attachment_id}.txt`, byte_size: 7, content_type: 'text/plain' }));
   await context.addCookies([{ name: 'npcink_admin_session_token', value: 'attachment-admin-fixture', url: baseURL }]);
   await context.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
   page.on('pageerror', (error) => pageErrors.push(error.message));
@@ -214,12 +218,13 @@ test('Admin consumes sent customer and unlinked public/internal operator attachm
     const url = new URL(route.request().url());
     const path = url.pathname;
     if (url.origin === new URL(baseURL).origin && route.request().method() === 'GET') {
-      if (path === '/admin/session') return ok(route, { principal_id: 'platform:fixture', identity_type: 'platform_admin', role: 'platform_admin' });
+      if (path === '/admin/session') return ok(route, { principal_id: 'platform:fixture', identity_type: 'platform_admin', role: 'platform_admin', capabilities: { can_manage_accounts: true } });
       if (path === '/api/admin/support-requests/attachment_fixture') return ok(route, {
-        request: { ...ticket, account_id: 'acct_fixture', email: 'attachment@example.test', priority: 'normal', admin_note: '' },
-        messages: [{ message_id: 'sent', author_kind: 'customer', visibility: 'public', body: 'Sent customer note.' }], attachments: items, feedback: null,
+        request: { ...ticket, ...owner, updated_at: owner.created_at, principal_id: 'customer_fixture', email: 'attachment@example.test', priority: 'normal', admin_note: '' },
+        messages: [{ ...owner, message_id: 'sent', author_kind: 'customer', visibility: 'public', body: 'Sent customer note.' }], attachments: items, feedback: null,
       });
-      const prefetchPaths = new Set(['/admin', '/admin/accounts', '/admin/subscriptions', '/admin/usage-statistics', '/admin/troubleshooting', '/admin/ai-resources', '/admin/runtime-profiles', '/admin/service-settings', '/portal', '/admin/support-requests', '/admin/accounts/acct_fixture']);
+      const prefetchPaths = new Set(['/admin', '/admin/accounts', '/admin/subscriptions', '/admin/usage-statistics', '/admin/troubleshooting', '/admin/ai-resources', '/admin/runtime-profiles', '/admin/service-settings', '/portal', '/admin/support-requests', '/admin/accounts/acct_fixture',
+        '/admin/cli-tokens', `/admin/sites/${owner.site_id}`, '/admin/customer-notifications']);
       if (route.request().headers()['next-router-prefetch'] === '1' && prefetchPaths.has(path)) return route.fulfill({ status: 204, body: '' });
       const item = items.find((attachment) => path === `/api/admin/support-requests/attachment_fixture/attachments/${attachment.attachment_id}`);
       if (item) { downloads.push(item.attachment_id); return ok(route, { attachment: { ...item, content_base64: 'Zml4dHVyZQ==' } }); }
@@ -229,6 +234,7 @@ test('Admin consumes sent customer and unlinked public/internal operator attachm
     await route.abort('blockedbyclient');
   });
   await page.goto('/admin/support-requests/attachment_fixture');
+  await page.locator('summary').filter({ hasText: '附件 · 3' }).click();
   for (const item of items) {
     const filename = page.getByText(item.filename, { exact: true });
     await expect(filename).toBeVisible();

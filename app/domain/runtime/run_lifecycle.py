@@ -31,6 +31,8 @@ from app.domain.runtime.errors import (
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.run_projection import RuntimeRunProjector
 
+CLIENT_REQUEST_IDENTITY_VERSION = 2
+
 
 class ClaimedRunExecutor(Protocol):
     def __call__(
@@ -214,45 +216,39 @@ class RuntimeRunLifecycleService:
     def build_request_fingerprint(
         self,
         request: RuntimeRequest,
-        merged_policy: dict[str, object],
-        *,
-        client_identity: bool = False,
+        merged_policy: dict[str, object] | None = None,
     ) -> str:
-        identity_controls = (
-            {
-                "identity_version": 2,
-                "canonical_run_id": request.canonical_run_id,
-                "storage_mode": request.storage_mode,
-                "retention_ttl": request.retention_ttl,
-                "timeout_seconds": request.timeout_seconds,
-                "retry_max": request.retry_max,
-                "task_backend": request.task_backend,
-                "callback_url": request.callback_url,
-            }
-            if client_identity
-            else {}
-        )
-        canonical_payload = json.dumps(
-            {
-                "site_id": request.site_id,
-                "ability_name": request.ability_name,
-                "ability_family": request.ability_family,
-                "skill_id": request.skill_id,
-                "workflow_id": request.workflow_id,
-                "contract_version": request.contract_version,
-                "channel": request.channel,
-                "execution_kind": request.execution_kind,
-                "execution_tier": request.execution_tier,
-                "execution_pattern": request.execution_pattern,
-                "data_classification": request.data_classification,
-                "profile_id": request.profile_id,
-                "input": request.input_payload,
-                "policy": request.policy if client_identity else merged_policy,
-                **identity_controls,
-            },
-            sort_keys=True,
-            separators=(",", ":"),
-        )
+        """Model requests use client identity; specialized and pre-v2 hashes include policy."""
+        payload: dict[str, object] = {
+            "site_id": request.site_id,
+            "ability_name": request.ability_name,
+            "ability_family": request.ability_family,
+            "skill_id": request.skill_id,
+            "workflow_id": request.workflow_id,
+            "contract_version": request.contract_version,
+            "channel": request.channel,
+            "execution_kind": request.execution_kind,
+            "execution_tier": request.execution_tier,
+            "execution_pattern": request.execution_pattern,
+            "data_classification": request.data_classification,
+            "profile_id": request.profile_id,
+            "input": request.input_payload,
+        }
+        if merged_policy is None:
+            payload.update(
+                identity_version=CLIENT_REQUEST_IDENTITY_VERSION,
+                policy=request.policy,
+                canonical_run_id=request.canonical_run_id,
+                storage_mode=request.storage_mode,
+                retention_ttl=request.retention_ttl,
+                timeout_seconds=request.timeout_seconds,
+                retry_max=request.retry_max,
+                task_backend=request.task_backend,
+                callback_url=request.callback_url,
+            )
+        else:
+            payload["policy"] = merged_policy
+        canonical_payload = json.dumps(payload, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(canonical_payload.encode("utf-8")).hexdigest()
 
     def build_media_derivative_request_fingerprint(
@@ -290,14 +286,17 @@ class RuntimeRunLifecycleService:
         existing = repository.get_run_by_idempotency(site_id, idempotency_key)
         if existing is None:
             return None
+        policy = existing.policy_json or {}
         if (
             client_request is not None
-            and (existing.policy_json or {}).get("request_identity_version") != 2
+            and policy.get("request_identity_version") != CLIENT_REQUEST_IDENTITY_VERSION
         ):
             if not self._legacy_request_matches(repository, existing, client_request):
                 raise RuntimeIdempotencyConflictError(site_id, idempotency_key)
             existing.request_fingerprint = request_fingerprint
-            existing.policy_json = {**(existing.policy_json or {}), "request_identity_version": 2}
+            existing.policy_json = {
+                **policy, "request_identity_version": CLIENT_REQUEST_IDENTITY_VERSION,
+            }
         elif existing.request_fingerprint != request_fingerprint:
             raise RuntimeIdempotencyConflictError(site_id, idempotency_key)
         return existing
@@ -467,7 +466,7 @@ class RuntimeRunLifecycleService:
                 raise RuntimeResultExpiredError(run_id)
             if run.result_json is None:
                 raise RuntimeResultNotReadyError(run_id, run.status)
-            provider_calls = repository.list_provider_calls(run_id)
+            provider_calls = repository.list_provider_calls_with_cny(run_id)
             projected_result = self.result_projector(
                 run.result_json if isinstance(run.result_json, dict) else {},
                 session=repository.session,
@@ -498,14 +497,14 @@ class RuntimeRunLifecycleService:
                     "latency_ms": call.latency_ms,
                     "tokens_in": call.tokens_in,
                     "tokens_out": call.tokens_out,
-                    "cost": call.cost,
+                    "provider_cost_cny": cost_cny,
                     "retry_count": call.retry_count,
                     "fallback_used": call.fallback_used,
                     "error_code": call.error_code,
                     "error_stage": get_error_taxonomy(call.error_code).error_stage,
                     "retryable": get_error_taxonomy(call.error_code).retryable,
                 }
-                for call in provider_calls
+                for call, cost_cny in provider_calls
             ],
         }
 

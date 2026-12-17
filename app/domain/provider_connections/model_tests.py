@@ -14,21 +14,37 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.compatibility import single_user_input
 from app.adapters.providers.registry import (
-    EXECUTION_PROVIDER_SOURCE_ROLES,
     build_provider_adapter_from_connection,
 )
 from app.core.config import Settings
 from app.core.db import get_session
-from app.core.models import CatalogInstance, CatalogModel, ProviderConnection, RunRecord
-from app.domain.provider_connections.model_allowlist import (
-    _effective_connection_model_ids,
-    build_provider_model_allowlist,
-    connection_model_ids,
+from app.core.models import (
+    CatalogInstance,
+    CatalogModel,
+    ProviderConnection,
+    RunRecord,
+    ServiceSetting,
 )
-from app.domain.provider_connections.model_test_cost import model_test_cost
+from app.domain.catalog.pricing import catalog_cache_price, has_native_price
+from app.domain.provider_connections.cost_evidence import native_quote_overrides
+from app.domain.provider_connections.model_allowlist import (
+    provider_model_allowlist_from_connections,
+)
+from app.domain.provider_connections.model_identity import (
+    connection_model_namespace,
+    resolve_catalog_model_id,
+)
 from app.domain.provider_connections.service import ProviderConnectionAdminError
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import (
+    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    ProviderBudgetService,
+)
+from app.domain.runtime.provider_budget_policy import (
+    has_cny_budget_marker,
+    invalid_native_budget_container,
+)
 
 MODEL_TEST_MAX_OUTPUT_TOKENS = 2048
 
@@ -99,7 +115,6 @@ def execute_model_test(
     image_url = (
         test_image_data_url(payload.image_data_url) if payload.capability == "vision" else None
     )
-    allowlist = build_provider_model_allowlist(settings.database_url, settings=settings)
     with get_session(settings.database_url) as session:
         connection = session.get(ProviderConnection, connection_id)
         if connection is None:
@@ -108,25 +123,15 @@ def execute_model_test(
                 "Supplier not found.",
                 status_code=404,
             )
-        config = connection.config_json or {}
-        provider_id = str(config.get("provider_id") or connection_id)
-        allowed = set(
-            _effective_connection_model_ids(
-                provider_id=provider_id,
-                config=config,
-                model_ids=connection_model_ids(config, connection.metadata_json or {}),
-            )
-        ) & allowlist.allowed_model_ids_by_provider.get(provider_id, set())
-        # The browser may use an upstream ID for display. Resolve only within this
-        # connection's saved allowlist, never choose a different model or provider.
-        prefix = str(config.get("model_namespace_prefix", provider_id)).strip("/")
-        model_id = payload.model_id
-        if model_id not in allowed and prefix:
-            model_id = f"{prefix}/{model_id}"
-        if (
-            not connection.enabled
-            or connection.source_role not in EXECUTION_PROVIDER_SOURCE_ROLES
-            or model_id not in allowed
+        config = connection.config_json if isinstance(connection.config_json, dict) else {}
+        metadata = connection.metadata_json if isinstance(connection.metadata_json, dict) else {}
+        provider_id = str(config.get("provider_id") or connection_id).strip()
+        # Test exactly the saved connection, not the union of all suppliers' choices.
+        allowlist = provider_model_allowlist_from_connections([connection])
+        prefix = connection_model_namespace(provider_id, config, connection.provider_type)
+        model_id = resolve_catalog_model_id(payload.model_id, prefix)
+        if not connection.enabled or not allowlist.allows(
+            provider_id=provider_id, model_id=model_id,
         ):
             raise ProviderConnectionAdminError(
                 "model_test.model_not_enabled",
@@ -134,25 +139,79 @@ def execute_model_test(
                 status_code=409,
             )
         model = session.get(CatalogModel, model_id)
-        instance = session.scalar(
+        instances = session.scalars(
             select(CatalogInstance)
             .where(
                 CatalogInstance.provider_id == provider_id,
                 CatalogInstance.model_id == model_id,
             )
             .order_by(CatalogInstance.is_default.desc(), CatalogInstance.instance_id)
-        )
+        ).all()
         if (
             model is None
             or model.provider_id != provider_id
             or model.status != "available"
             or model.is_deprecated
             or model.feature not in {"text", "vision"}
-            or instance is None
+            or len({row.endpoint_variant for row in instances}) != 1
         ):
             raise ProviderConnectionAdminError(
                 "model_test.catalog_unconfirmed",
                 "Fetch the account catalog before testing.",
+                status_code=409,
+            )
+        instance = instances[0]
+        budget_setting = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        same_provider_connections = [
+            row for row in session.scalars(select(ProviderConnection))
+            if (
+                row.connection_id == provider_id
+                or (
+                    isinstance(row.config_json, dict)
+                    and str(row.config_json.get("provider_id") or row.connection_id).strip()
+                    == provider_id
+                )
+            )
+        ]
+        cost_containers = [config, metadata]
+        cost_containers.extend(
+            container
+            for row in same_provider_connections
+            for container in (row.config_json, row.metadata_json)
+            if isinstance(container, dict)
+        )
+        setting_config = budget_setting.config_json if budget_setting is not None else {}
+        has_native_budget = False
+        if invalid_native_budget_container(setting_config):
+            # A malformed native-shaped root is not a missing USD policy; fail
+            # closed for this attempted provider.
+            has_native_budget = True
+        else:
+            assert isinstance(setting_config, dict)
+            setting_providers = setting_config.get("providers", {})
+            if provider_id in setting_providers:
+                current_setting_budget = setting_providers[provider_id]
+                has_native_budget = (
+                    not isinstance(current_setting_budget, dict)
+                    or has_cny_budget_marker(current_setting_budget)
+                )
+        has_native_budget = has_native_budget or any(
+            has_cny_budget_marker(container)
+            or (
+                "spend_budget" in container
+                and not isinstance(container["spend_budget"], dict)
+            )
+            for container in cost_containers
+            if isinstance(container, dict)
+        )
+        has_native_quote = (
+            has_native_price(model.raw_json)
+            or any(bool(native_quote_overrides(container)) for container in cost_containers)
+        )
+        if has_native_budget or has_native_quote:
+            raise ProviderConnectionAdminError(
+                "model_test.native_pricing_unavailable",
+                "Model tests do not estimate or dispatch native-priced calls yet.",
                 status_code=409,
             )
         adapter = build_provider_adapter_from_connection(settings, connection)
@@ -161,20 +220,6 @@ def execute_model_test(
                 "model_test.provider_unavailable",
                 "Supplier is unavailable.",
                 status_code=409,
-            )
-        responses = instance.endpoint_variant == "responses"
-        content: Any = payload.prompt
-        if image_url:
-            content = (
-                [
-                    {"type": "input_text", "text": payload.prompt},
-                    {"type": "input_image", "image_url": image_url},
-                ]
-                if responses
-                else [
-                    {"type": "text", "text": payload.prompt},
-                    {"type": "image_url", "image_url": {"url": image_url}},
-                ]
             )
         request = ProviderExecutionRequest(
             run_id=test_id,
@@ -187,7 +232,7 @@ def execute_model_test(
             endpoint_variant=instance.endpoint_variant,
             trace_id=uuid4().hex,
             input_payload={
-                "input" if responses else "messages": [{"role": "user", "content": content}],
+                **single_user_input(instance.endpoint_variant, payload.prompt, image_url),
                 "params": {"max_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS},
             },
             policy={
@@ -199,6 +244,8 @@ def execute_model_test(
             context_window=model.context_window,
             price_input=model.price_input,
             price_output=model.price_output,
+            price_cache_read=catalog_cache_price(model, "cache_read"),
+            price_cache_write=catalog_cache_price(model, "cache_write"),
         )
         budget = ProviderBudgetService()
         run = RunRecord(
@@ -209,7 +256,7 @@ def execute_model_test(
             execution_kind=payload.capability,
             policy_json=request.policy,
         )
-        claim = budget.claim_before_dispatch(
+        claim = budget.claim_for_dispatch(
             session=session,
             run=run,
             provider_id=provider_id,
@@ -236,7 +283,6 @@ def execute_model_test(
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if not output and result.finish_reason != "length":
             raise ProviderExecutionError("model_test.empty_output", "No text was returned.")
-        upstream_model_id = model_id.removeprefix(f"{prefix}/") if prefix else model_id
         reported_model = result.output.get("reported_model_id")
         reported_model = reported_model.strip()[:191] if isinstance(reported_model, str) else None
         return {
@@ -255,5 +301,4 @@ def execute_model_test(
             "max_output_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS,
             "finish_reason": result.finish_reason,
             "fallback_count": 0,
-            "cost": model_test_cost(settings.database_url, model, upstream_model_id, result),
         }

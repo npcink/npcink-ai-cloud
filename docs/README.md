@@ -293,6 +293,10 @@ deleting the old decision history.
 - [Engineering Command Inventory Standard](engineering-command-inventory-standard-v1.md)
 - [Engineering Command Inventory M4 Source Bundle Closeout and Retrospective](history/engineering/2026/engineering-command-inventory-m4-source-bundle-closeout-and-retrospective-2026-08-04.md)
 - [Structural Remediation Delivery Standard](structural-remediation-delivery-standard-v1.md)
+- [系统简化决策与禁止重复建设清单](engineering/simplification-decisions.md)
+- [Cloud 全仓简化进度与场景验收](engineering/system-simplification.md) — P0–P7; current implementation order and historical evidence.
+- [文本供应商简化决策与变更记录](engineering/provider-simplification.md) — 模型接入、定价、选模、退役前先查。
+- [Runtime 简化决策与维护入口](engineering/runtime-simplification.md) — 修改执行规则、恢复旧入口前先查原因与替代实现。
 - [Repository Hygiene and Documentation Lifecycle Standard](repository-hygiene-and-documentation-lifecycle-standard-v1.md)
 - [Systematic Remediation Delivery Standard](systematic-remediation-delivery-standard-v1.md)
 - [Systematic Remediation Closeout and Retrospective — 2026-08-14](history/engineering/2026/systematic-remediation-closeout-and-retrospective-2026-08-14.md) — dated evidence for the staged remediation sequence, validation chain, runtime observations, and development lessons

@@ -190,7 +190,9 @@ assert.doesNotMatch(
   'Portal site search must not encourage internal site or account ID lookup'
 );
 assert.match(sitesSource, /portal\.sites\.table_status/);
-assert.match(sitesSource, /portal\.sites\.table_ready/);
+const siteDisplaySource = readFileSync(resolve(root, 'src/lib/portal-site-display.ts'), 'utf8');
+assert.match(sitesSource, /siteConnectionLabel\(site, t\)/);
+assert.match(siteDisplaySource, /function siteConnectionLabel\([\s\S]*?if \(site\.status === 'active'\) \{\s*return t\('portal\.sites\.table_ready'/);
 assert.match(sitesSource, /PortalStatusInline|PortalRowActions/);
 assert.match(i18nSource, /'portal\.sites\.table_status': '接入状态'[\s\S]*'portal\.sites\.table_ready': '已接入'/);
 assert.doesNotMatch(

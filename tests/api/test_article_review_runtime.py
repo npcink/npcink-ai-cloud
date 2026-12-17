@@ -11,16 +11,19 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.core.db import dispose_engine, get_session
-from app.core.models import ProviderCallRecord, RunRecord, UsageMeterEvent
+from app.core.models import ProviderCallRecord, RoutingBinding, RunRecord, UsageMeterEvent
 from app.domain.article_review.contract import ABILITY, PROFILE, REQUEST_CONTRACT
-from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
+from app.domain.wordpress_ai_connector.routing_profiles import WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 from tests.api.test_runtime_execute import _build_client
 from tests.conftest import (
+    bind_fixture_provider_route,
     build_auth_headers,
     merge_json_headers,
     seed_openai_model_allowlist,
+    seed_text_pricing,
     seed_verified_text_model_evidence,
 )
 from tests.domain.test_article_review_contract import finding, snapshot
@@ -47,6 +50,10 @@ class ReviewProvider(OpenAIProviderAdapter):
             tokens_in=10,
             tokens_out=10,
             cost=0,
+            reported_usage=NormalizedProviderUsage(
+                total_input_tokens=10, output_tokens=10, uncached_input_tokens=10,
+                cache_read_tokens=0, cache_write_tokens=0,
+            ),
         )
 
 
@@ -73,15 +80,7 @@ def review_payload() -> dict:
 def test_signed_review_returns_verified_hints_without_durable_text(
     tmp_path: Path,
     mode: str,
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    if mode == "provider_error":
-        # Error privacy must apply after merging all usage sources, too.
-        monkeypatch.setattr(
-            RuntimeProviderExecutionService,
-            "enforce_context_budget",
-            staticmethod(lambda request: {"preflight": "original-article-canary"}),
-        )
     item = finding()
     if mode == "invalid":
         item["replacement"] = "untrusted correction"
@@ -100,7 +99,15 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     provider = ReviewProvider("provider_error" if mode == "provider_error" else json.dumps(output))
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
     seed_openai_model_allowlist(database_url)
+    bind_fixture_provider_route(database_url, provider)
     seed_verified_text_model_evidence(database_url)
+    with get_session(database_url) as session:
+        primary = "openai-us-east-text-balanced"
+        session.get_one(
+            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        ).candidate_instance_ids = [primary]
+        seed_text_pricing(session, [primary])
+        session.commit()
     body = json.dumps(payload).encode()
     path = "/v1/runtime/execute"
     response = client.post(
@@ -123,7 +130,9 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     assert provider.calls[0].policy["allow_fallback"] is False
     assert provider.calls[0].policy["max_retries"] == 0
     assert provider.calls[0].input_payload["messages"][1]["role"] == "user"
-    assert set(provider.calls[0].input_payload) == {"messages", "params"}
+    provider_input = provider.calls[0].input_payload
+    assert set(provider_input) == {"messages", "params", "max_tokens"}
+    assert provider_input["max_tokens"] == 2400 and "max_tokens" not in provider_input["params"]
     if mode == "provider_error":
         assert data["status"] == "failed"
         assert data["error_code"] == "provider.timeout"
@@ -201,6 +210,10 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     "change",
     [
         {"storage_mode": "result_only"},
+        {
+            "execution_pattern": "whole_run_offload",
+            "task_backend": {"enabled": True, "mode": "queue"},
+        },
         {"policy": {"allow_fallback": True}},
         {"input": {**snapshot(), "snapshot_sha256": "0" * 64}},
         {"input": {**snapshot(), "checks": ["logic"]}},

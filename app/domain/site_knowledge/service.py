@@ -7,9 +7,11 @@ import math
 import re
 from collections.abc import Callable
 from datetime import UTC, datetime
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy.orm import Session
+from sqlalchemy import select
+from sqlalchemy.orm import Session, defer
 
 from app.adapters.providers.base import (
     ProviderAdapter,
@@ -17,11 +19,19 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.registry import execution_connections_by_provider
+from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
+from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL
 from app.core.config import Settings, get_settings
+from app.core.db import begin_sqlite_write
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
+from app.core.models import ProviderConnection, Site
 from app.domain.agent_workflow_metadata import (
     SITE_KNOWLEDGE_SUGGESTION_AGENT_ID,
     get_agent_handoff_metadata,
 )
+from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
@@ -76,13 +86,21 @@ from app.domain.site_knowledge.related_content_search_quality import (
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID,
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
+    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
 )
 
 if TYPE_CHECKING:
     from app.core.models import RunRecord
-    from app.domain.runtime.provider_execution import ProviderBudgetGuard
+    from app.domain.runtime.provider_execution import (
+        ProviderBudgetGuard,
+        RuntimeProviderExecutionService,
+    )
 from app.domain.site_knowledge.rerankers import (
     SiteKnowledgeReranker,
     SiteKnowledgeRerankError,
@@ -156,6 +174,7 @@ class SiteKnowledgeService:
         account_media_image_limit: int | None = None,
         budget_guard: ProviderBudgetGuard | None = None,
         budget_run: RunRecord | None = None,
+        remote_execution: RuntimeProviderExecutionService | None = None,
     ) -> None:
         self.settings = settings or get_settings()
         self.providers = providers or {}
@@ -166,8 +185,8 @@ class SiteKnowledgeService:
         self.account_media_image_limit = account_media_image_limit
         self.budget_guard = budget_guard
         self.budget_run = budget_run
+        self.remote_execution = remote_execution
         self.repository = SiteKnowledgeRepository(session)
-        self.vector_backend = build_vector_backend(self.settings)
         self.reranker = build_site_knowledge_reranker(self.settings)
         self.embedding_provider_id = str(
             self.settings.site_knowledge_embedding_provider or "deterministic"
@@ -182,6 +201,11 @@ class SiteKnowledgeService:
             self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
             and self.embedding_model == SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
         )
+        self._reset_embedding_attempts("")
+
+    @cached_property
+    def vector_backend(self) -> SiteKnowledgeVectorBackend | None:
+        return build_vector_backend(self.settings)
 
     def execute(
         self,
@@ -215,12 +239,30 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
+        self._reset_embedding_attempts(run_id)
         sync_mode = str(input_payload.get("sync_mode") or "refresh").strip().lower()
         if sync_mode not in ALLOWED_SYNC_MODES:
             raise SiteKnowledgeContractViolation(
                 "site_knowledge.invalid_sync_mode",
                 "site knowledge sync_mode must be refresh, rebuild, or delete",
             )
+        # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
+        pending: list[dict[str, Any]] | None = None
+        if (
+            sync_mode != "delete"
+            and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        ):
+            self._require_embedding_pricing()
+            if (
+                sync_mode != "refresh" or input_payload.get("maintenance") is not None
+                or any(input_payload.get(key) for key in (
+                    "media_items", "withdrawn_post_ids", "withdrawn_comment_ids",
+                ))
+            ):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.unsupported_refresh", "remote text refresh only"
+                )
+            pending = []
         source_items = normalize_source_items(
             input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
         )
@@ -256,6 +298,13 @@ class SiteKnowledgeService:
         comments = comments if isinstance(comments, list) else []
         media_items = input_payload.get("media_items")
         media_items = media_items if isinstance(media_items, list) else []
+        if pending is not None and any(
+            isinstance(item, dict) and _looks_like_media_document(item)
+            for item in [*documents, *comments]
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.unsupported_refresh", "remote text refresh only"
+            )
         withdrawn_post_ids = _refresh_withdrawal_ids(input_payload, "withdrawn_post_ids", sync_mode)
         withdrawn_comment_ids = _refresh_withdrawal_ids(
             input_payload, "withdrawn_comment_ids", sync_mode
@@ -433,6 +482,9 @@ class SiteKnowledgeService:
         site_chunk_count = self.repository.count_chunks(site_id)
         remaining_run_documents = int(self.settings.site_knowledge_max_sync_documents_per_run)
         remaining_run_chunks = int(self.settings.site_knowledge_max_sync_chunks_per_run)
+        if pending is not None:
+            # Bound in-memory staging and reject oversized refreshes instead of publishing a prefix.
+            remaining_run_chunks = min(remaining_run_chunks, MAX_CHUNKS_PER_DOCUMENT)
         quota_limited = False
 
         for raw_document in [*documents, *comments, *media_items]:
@@ -527,10 +579,10 @@ class SiteKnowledgeService:
                 and account_document_count is not None
                 and account_document_limit > 0
             ):
-                account_document_count = self.repository.lock_account_and_count_documents(
-                    self.account_id,
-                    exclude_source_type="media",
-                )
+                if pending is None:
+                    account_document_count = self.repository.lock_account_and_count_documents(
+                        self.account_id, exclude_source_type="media",
+                    )
                 if account_document_count >= account_document_limit:
                     skipped_documents += 1
                     skipped_due_to_quota += 1
@@ -605,7 +657,7 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
-            if not existing_document and source_type != "media" and (
+            if pending is None and not existing_document and source_type != "media" and (
                 account_document_count is not None and account_document_limit > 0
             ):
                 account_document_count = self.repository.lock_account_and_count_documents(
@@ -666,7 +718,7 @@ class SiteKnowledgeService:
                         for chunk in chunks
                     ],
                 )
-            self.repository.upsert_document_with_chunks(
+            publication: dict[str, Any] = dict(
                 site_id=site_id,
                 post_id=_coerce_int(normalized.get("post_id"), default=0),
                 source_type=str(normalized["source_type"]),
@@ -711,6 +763,10 @@ class SiteKnowledgeService:
                 },
                 chunks=chunks,
             )
+            if pending is None:
+                self.repository.upsert_document_with_chunks(**publication)
+            else:
+                pending.append(publication)
             indexed_documents += 1
             indexed_chunks += len(chunks)
             remaining_run_documents -= 1
@@ -738,6 +794,13 @@ class SiteKnowledgeService:
                 skipped_due_to_quota=skipped_due_to_quota,
                 deleted_entries=deleted_entries,
             )
+
+        if pending is not None:
+            if failed_documents or skipped_documents or quota_limited:
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.refresh_incomplete", "incomplete remote refresh"
+                )
+            self._publish_remote_refresh(site_id, pending)
 
         if maintenance is not None:
             merge_maintenance_manifest_sources(
@@ -971,6 +1034,7 @@ class SiteKnowledgeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> dict[str, Any]:
+        self._reset_embedding_attempts(run_id)
         query = _normalize_search_query(input_payload.get("query"))
         if not query:
             raise SiteKnowledgeContractViolation(
@@ -1055,6 +1119,12 @@ class SiteKnowledgeService:
                 "direct_wordpress_write": False,
             }
 
+        if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
+            if intent == "media_library_search" or "media" in source_types:
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.unsupported_search", "remote text search only"
+                )
+            self._require_embedding_pricing()
         query_embedding = self._embed_text(
             query,
             site_id=site_id,
@@ -1299,6 +1369,146 @@ class SiteKnowledgeService:
             ability_name=ability_name,
         )
 
+    def _reset_embedding_attempts(self, run_id: str) -> None:
+        self._embedding_attempt_run_id = str(run_id or "")
+        self._embedding_attempt_index = 0
+        self._local_embedding_route: ProviderRoute | None = None
+
+    def _embedding_source(self) -> ProviderConnection | None:
+        # Resolve uniqueness once per operation. Only the dedicated slot needs a secret check.
+        rows = self.repository.session.scalars(
+            select(ProviderConnection)
+            .where(ProviderConnection.enabled.is_(True))
+            .options(defer(ProviderConnection.secret_ciphertext))
+            .execution_options(populate_existing=True)
+        )
+        sources = execution_connections_by_provider(rows).get(self.embedding_provider_id, [])
+        return sources[0] if len(sources) == 1 else None
+
+    def _local_embedding_binding(self) -> ProviderRoute | None:
+        row = self._embedding_source()
+        if row is None or not is_local_preview_embedding_connection(self.settings, row):
+            return None
+        config = row.config_json or {}
+        if (
+            row.connection_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID
+            and row.source_role == "execution_source"
+            and row.provider_type == config.get("kind", row.provider_type) == "openai_compatible"
+            and not row.secret_ciphertext
+            and config.get("secretless") is True
+            and config.get("site_knowledge_model_id") == self.embedding_model
+            and all(
+                isinstance(config.get(key), list) and value in config[key]
+                for key, value in (
+                    ("capability_ids", "embedding"),
+                    ("runtime_profile_ids", "embed.default"),
+                    ("model_ids", self.embedding_model),
+                )
+            )
+        ):
+            return provider_connection_route(row)
+        return None
+
+    def _verified_local_embedding(self, provider: ProviderAdapter) -> ProviderRoute | None:
+        route = self._local_embedding_route or self._local_embedding_binding()
+        if (
+            route is not None
+            and self.local_multimodal_embedding
+            and self.embedding_dimensions == SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
+            and type(provider) is OpenAIProviderAdapter
+            and getattr(provider, "provider_connection_id", None)
+            == SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID
+            and getattr(provider, "connection_route", None) == route
+            and provider.provider_id == self.embedding_provider_id
+            and provider.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+            and provider.allow_http_without_api_key
+            and not provider.api_key
+            and not provider.extra_headers
+            and provider.transport is None
+        ):
+            return route
+        return None
+
+    def _publish_remote_refresh(self, site_id: str, pending: list[dict[str, Any]]) -> None:
+        session = self.repository.session
+        begin_sqlite_write(session)
+        run = self.budget_run
+        assert run is not None and run.policy_json is not None
+        quote = run.policy_json["embedding_price_cny"]
+        session.refresh(run, with_for_update=True)
+        if (
+            run.cancel_requested_at
+            or run.status != "running"
+            or not isinstance(run.policy_json, dict)
+            or run.policy_json.get("embedding_price_cny") != quote
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.refresh_incomplete", "parent run changed"
+            )
+        site = session.get(Site, site_id, with_for_update=True, populate_existing=True)
+        if not site or not self.account_id or site.account_id != self.account_id:
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.site_changed", "site assignment changed"
+            )
+        self.repository.lock_account_and_count_documents(
+            self.account_id, exclude_source_type="media"
+        )
+        self._require_embedding_pricing()
+        for document in pending:
+            self.repository.upsert_document_with_chunks(**document)
+        if (
+            self.repository.count_documents(site_id)
+            > self.settings.site_knowledge_max_indexed_documents_per_site
+            or self.repository.count_chunks(site_id)
+            > self.settings.site_knowledge_max_indexed_chunks_per_site
+            or (
+                self.account_vector_document_limit
+                and self.repository.count_documents_for_account(
+                    self.account_id,
+                    exclude_source_type="media",
+                )
+                > self.account_vector_document_limit
+            )
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.refresh_incomplete", "index quota changed"
+            )
+
+    def _require_embedding_pricing(self) -> None:
+        run = self.budget_run
+        if (
+            self.remote_execution is None
+            or run is None
+            or self.settings.site_knowledge_vector_backend != "postgres_json"
+            or self.vector_backend is not None
+            or self.embedding_model != VL_MODEL
+            or self.embedding_dimensions != VL_DIMENSIONS
+            or self.settings.site_knowledge_vector_metric_type != "COSINE"
+            or not isinstance(run.policy_json, dict)
+            or not isinstance(run.policy_json.get("embedding_price_cny"), dict)
+        ):
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing",
+                "remote embedding requires a frozen text price",
+            )
+        source = self._embedding_source()
+        if (
+            source is None
+            or source.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
+            or provider_connection_route(source).identity
+            != run.policy_json["embedding_price_cny"].get("route")
+        ):
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing", "ambiguous vector source"
+            )
+        if any(
+            model != self.embedding_space_id
+            for model in self.repository.list_embedding_models(run.site_id)
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.embedding_space_mismatch", "different index space"
+            )
+
     def _embed_text_with_provider(
         self,
         text: str,
@@ -1332,7 +1542,24 @@ class SiteKnowledgeService:
             input_payload={"image_base64": image_base64} if image_base64 else {"text": text},
             policy={"storage_mode": "result_only"},
             timeout_ms=max(1, int(self._embedding_timeout_seconds() * 1000)),
+            budget_attempt_id=self._next_embedding_attempt_id(run_id),
         )
+        if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
+            if (self.remote_execution is None or self.budget_run is None
+                    or self.budget_run.policy_json is None):
+                raise SiteKnowledgeBackendError(
+                    "provider.budget_configuration_missing", "standalone run required"
+                )
+            try:
+                result = self.remote_execution.execute_embedding_segment(
+                    database_url=self.settings.database_url, request=provider_request,
+                    frozen_quote=self.budget_run.policy_json["embedding_price_cny"],
+                )
+            except ProviderExecutionError as error:
+                raise SiteKnowledgeBackendError(
+                    error.error_code, "remote embedding failed"
+                ) from error
+            return list(result.output["embedding"])
         budget_claim_ids: tuple[str, ...] = ()
         if self.budget_guard is not None:
             if self.budget_run is None:
@@ -1341,14 +1568,34 @@ class SiteKnowledgeService:
                     "site knowledge embedding budget context is not configured",
                 )
             try:
-                budget_claim = self.budget_guard.claim_before_dispatch(
-                    session=self.repository.session,
-                    run=self.budget_run,
-                    provider_id=self.embedding_provider_id,
-                    model_id=model_id,
-                    request=provider_request,
-                )
+                if self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
+                    route = self._verified_local_embedding(provider)
+                    if route is None:
+                        raise SiteKnowledgeBackendError(
+                            "provider.budget_configuration_missing",
+                            "local embedding connection is not verified",
+                        )
+                    if self._local_embedding_route is None:
+                        self.budget_guard.require_fresh_source_group(
+                            session=self.repository.session, run=self.budget_run,
+                            provider_ids=(self.embedding_provider_id,),
+                        )
+                        self._local_embedding_route = route
+                    budget_claim = None
+                else:
+                    budget_claim = self.budget_guard.claim_for_dispatch(
+                        session=self.repository.session,
+                        run=self.budget_run,
+                        provider_id=self.embedding_provider_id,
+                        model_id=model_id,
+                        request=provider_request,
+                    )
             except ProviderExecutionError as error:
+                if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
+                    raise SiteKnowledgeBackendError(
+                        "site_knowledge.embedding_budget_replayed",
+                        "site knowledge embedding budget replayed; dispatch is not retried",
+                    ) from error
                 raise SiteKnowledgeBackendError(error.error_code, error.message) from error
             if budget_claim is not None:
                 budget_claim_ids = budget_claim.claim_ids
@@ -1396,6 +1643,20 @@ class SiteKnowledgeService:
                 "site_knowledge.embedding_invalid", "Embedding must be finite and nonzero"
             )
         return vector
+
+    def _next_embedding_attempt_id(self, run_id: str) -> str:
+        normalized_run_id = str(run_id or "")
+        if normalized_run_id != self._embedding_attempt_run_id:
+            self._reset_embedding_attempts(normalized_run_id)
+        self._embedding_attempt_index += 1
+        if self._embedding_attempt_index == 1:
+            # Keep the first slot compatible with an existing receipt for this run.
+            return ""
+        # Keep the persisted dispatch key short even when a caller's run_id is at
+        # the 191-character storage limit. The ordinal is not a retry count and
+        # no content is included in this identity.
+        material = f"{normalized_run_id}:site-knowledge-embedding:{self._embedding_attempt_index}"
+        return f"sk-embedding-{hashlib.sha256(material.encode('utf-8')).hexdigest()[:24]}"
 
     def _record_embedding_usage(
         self,

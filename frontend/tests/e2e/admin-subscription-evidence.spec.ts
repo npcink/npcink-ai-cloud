@@ -94,15 +94,21 @@ async function capture(page: Page, name: string, info: TestInfo) {
   await writeFile(`${root}/${name}.geometry.json`, JSON.stringify(geometry));
 }
 
-test('subscription queue legal empty retains pre-risk summary and GET recovery', async ({ page }) => {
+test('subscription queue legal empty reports zero current matches and recovers with one GET', async ({ page }) => {
   const state = await harness(page); state.queueMode = 'empty';
   await page.goto('/admin/subscriptions');
   await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(0);
   await expect(page.getByText(/No subscriptions need follow-up|没有需要跟进的订阅/)).toBeVisible();
-  await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText('8');
+  const header = page.locator('[data-ui="backoffice-page-header"]');
+  await expect(header.getByRole('heading', { level: 1 })).toHaveText(/ · 0$/);
+  // The parser still preserves pre-risk summary.stable=8 (data contract), not a header metric.
+  await expect(header).not.toContainText(/Service normal|服务正常|8/);
+  expect(state.reads).toHaveLength(1);
+  const [scope] = state.reads;
   state.queueMode = 'normal';
   await page.getByRole('button', { name: /Refresh subscriptions|刷新订阅/ }).click();
   await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(2);
+  expect(state.reads).toEqual([scope, scope]);
   expect(state.writes).toEqual([]); expect(state.unhandled).toEqual([]);
 });
 for (const mode of ['missing', 'null-items', 'bad-items', 'summary', 'scope']) {
@@ -261,25 +267,35 @@ test('verified account scopes both audit summary and opened trail without adding
 for (const mode of ['short-page', 'zero-total']) {
   test(`review R1 retains rows range and successful timestamp on ${mode}`, async ({ page }, info) => {
     const state = await harness(page);
-    await page.clock.install({ time: new Date('2026-11-02T04:00:00Z') });
+    await page.clock.setFixedTime(new Date('2026-11-02T04:00:00Z'));
     await page.goto('/admin/subscriptions');
     const rows = page.locator('[data-ui="subscription-queue-item"]');
     await expect(rows).toHaveCount(2);
     const header = page.locator('[data-ui="backoffice-page-header"]');
     const before = await header.innerText();
-    const range = await page.locator('[data-ui="subscription-queue-range"]').innerText();
-    await page.clock.fastForward(120000);
+    const queueRange = page.locator('[data-ui="subscription-queue-range"]');
+    const range = await queueRange.innerText();
+    const freshness = page.getByText(/^(Updated|更新时间) /);
+    await expect(freshness).toBeVisible();
+    await expect(header.getByText(/^(Updated|更新时间) /)).toHaveCount(0);
+    const lastSuccess = await freshness.innerText();
+    await page.clock.setFixedTime(new Date('2026-11-02T04:02:00Z'));
     state.queueMode = mode;
     await page.getByRole('button', { name: /Refresh subscriptions|刷新订阅/ }).click();
     await expect(page.getByRole('alert').filter({ hasText: /last successfully loaded|最近一次成功/ })).toBeVisible();
     await expect(rows).toHaveCount(2);
-    expect(await header.innerText()).toBe(before);
-    expect(await page.locator('[data-ui="subscription-queue-range"]').innerText()).toBe(range);
-    state.timeline.push({ at: Date.now(), event: `rejected ${mode}; retained header timestamp and range: ${range}` });
+    await expect(header).toHaveText(before, { useInnerText: true });
+    await expect(queueRange).toHaveText(range);
+    await expect(freshness).toHaveText(lastSuccess);
+    state.timeline.push({ at: Date.now(), event: `rejected ${mode}; retained footer timestamp: ${lastSuccess}; range: ${range}` });
     if (mode === 'short-page') await capture(page, 'pc-1440-r1-retained-tuple', info);
     state.queueMode = 'normal'; await retry(page).click();
     await expect(page.getByRole('alert').filter({ hasText: /evidence is incomplete|订阅证据不完整/ })).toHaveCount(0);
-    expect(await header.innerText()).not.toBe(before);
+    await expect(rows).toHaveCount(2);
+    await expect(header).toHaveText(before, { useInnerText: true });
+    await expect(queueRange).toHaveText(range);
+    await expect(freshness).toBeVisible();
+    await expect(freshness).not.toHaveText(lastSuccess);
     expect(state.writes).toEqual([]); expect(state.unhandled).toEqual([]);
   });
 }
@@ -302,7 +318,7 @@ for (const mode of ['status', 'counts', 'null-item', 'foreign-snapshot']) {
     expect(state.reads).toHaveLength(reads + 1); expect(state.writes).toEqual([]); expect(state.unhandled).toEqual([]);
   });
 }
-test('review R3 actual isolated serializer inspector distinguishes unknown cost and explicit zero', async ({ page }, info) => {
+test('review R3 actual isolated serializer inspector preserves snapshot posture and links without pricing it', async ({ page }, info) => {
   const state = await harness(page);
   // Unchanged first queue response from the isolated synthetic SQLite serializer.
   const authentic = serializerQueue; state.queuePayload = authentic.data;
@@ -311,9 +327,11 @@ test('review R3 actual isolated serializer inspector distinguishes unknown cost 
   await expect(row).toHaveCount(1);
   await row.getByRole('button', { name: /^Inspect$|^检查$/ }).click();
   const drawer = page.locator('[data-ui="admin-inspector-drawer"]');
-  const cost = drawer.locator('dl > div').filter({ hasText: /Estimated Cost|预估成本/ }).locator('dd');
-  await expect(cost).toHaveText(/Unknown|未知/);
-  await capture(page, 'pc-1440-r3-authentic-unknown', info);
+  const facts = drawer.locator('dl').first();
+  await expect(facts).toContainText(/Missing|缺失/i);
+  await expect(facts).not.toContainText(/Estimated Cost|预估成本|[¥￥$]/);
+  await expect(drawer.locator('a[href^="/admin/subscriptions/sub_serializer"]')).toBeVisible();
+  await capture(page, 'pc-1440-r3-authentic-snapshot-posture', info);
   await drawer.getByRole('button', { name: /^Close$|^关闭$/ }).click();
   const params = new URLSearchParams(authentic.requestKey);
   const zero = subscriptionFixture({ subscription: { status: 'past_due' }, latest_billing_snapshots: [{ snapshot_id: 'zero', totals: { cost: 0 } }] });
@@ -321,7 +339,33 @@ test('review R3 actual isolated serializer inspector distinguishes unknown cost 
   await page.getByRole('button', { name: /Refresh subscriptions|刷新订阅/ }).click();
   await expect(page.locator('[data-ui="subscription-queue-item"]')).toHaveCount(1);
   await page.locator('[data-ui="subscription-queue-item"]').getByRole('button', { name: /^Inspect$|^检查$/ }).click();
-  await expect(cost).toHaveText(/¥0(?:\.00)?/);
+  await expect(facts).toContainText(/Current|当前有效/i);
+  await expect(facts).not.toContainText(/Estimated Cost|预估成本|[¥￥$]/);
+  await expect(drawer.locator('a[href^="/admin/subscriptions/sub_mvp"]')).toBeVisible();
+  expect(state.reads.every(path => path.startsWith('/api/admin/subscriptions?'))).toBe(true);
+  expect(state.writes).toEqual([]); expect(state.unhandled).toEqual([]);
+});
+
+test('detail uses recorded CNY and distinguishes a known zero subtotal from missing evidence', async ({ page }) => {
+  const state = await harness(page);
+  const path = '/admin/subscriptions/sub_mvp';
+  const cost = page.locator('[data-ui="cost-snapshot-completeness"]');
+  for (const [totals, label, coverage] of [
+    [{ cost_cny: 1e-9, cost_cny_known_count: 1, cost_cny_unknown_count: 0, cost_cny_snapshot_missing_count: 0 }, /¥0\.000000001/, null],
+    [{ cost_cny: 0, cost_cny_known_count: 1, cost_cny_unknown_count: 1, cost_cny_snapshot_missing_count: 1 }, /¥0\.00.*(?:known subtotal|已知小计)/, /1\/2.*(?:missing legacy snapshots|旧账缺快照)/],
+    [{ cost_cny: 0, cost_cny_known_count: 0, cost_cny_unknown_count: 1, cost_cny_snapshot_missing_count: 1 }, /Cost unknown|费用未知/, /0\/1/],
+    [{ cost_cny: 0, cost_cny_snapshot_missing_count: 0 }, /Cost evidence unavailable|费用证据不可用/, null],
+  ] as const) {
+    const value = subscriptionFixture({ usage_totals: totals });
+    value.budget_state.cost.current_total = 123;
+    state.detail = value;
+    await inventories.get(page)!.beforeReload();
+    await page.goto(path);
+    await expect(cost).toBeVisible();
+    await expect(cost).toContainText(label);
+    if (coverage) await expect(cost).toContainText(coverage);
+    await expect(cost).not.toContainText('123');
+  }
   expect(state.writes).toEqual([]); expect(state.unhandled).toEqual([]);
 });
 

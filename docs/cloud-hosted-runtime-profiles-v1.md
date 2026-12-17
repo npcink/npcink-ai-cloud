@@ -78,7 +78,7 @@ The only browser page is:
 /admin/runtime-profiles
 ```
 
-The only internal service endpoints are:
+The profile read/write endpoints are (capability probes are separate):
 
 ```text
 GET /internal/service/admin/runtime-profiles
@@ -130,8 +130,20 @@ failure retains input. Cancel, Escape, and close discard that draft. No page
 second save exists. Ordinary saves never trigger capability probes, including
 for the edited media usage: explicit **Verify capability** supplies existing
 required evidence before saving. Media recognition policy saves independently.
-`read_only_profiles` is never accepted by the write interface; the six-profile
-whitelist remain unchanged. `text.ai` follows the canonical Text model chain (`wp-ai.short-text`).
+`read_only_profiles` is never accepted by the write interface. The writable
+profile IDs come from [WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID](../app/domain/wordpress_ai_connector/routing_profiles.py),
+including `vision.ai`. `text.ai` is read-only. Neither the presence of a
+profile nor a saved policy enables a paused feature.
+
+`PATCH` selects **profiles**, not individual fields inside each included profile.
+Send the full intended configuration for each. Omitted candidates default to an
+empty list; omitted timeout, retry and fallback fields default to 30 seconds,
+zero retries and fallback allowed, subject to validation and execution limits.
+Do not copy those defaults over profile-specific bootstrap values. For the shared
+Text model, only `wp-ai.short-text` ranks candidates on bootstrap. Editorial,
+classification, `vision.ai` and `text.ai` keep their own execution policies.
+See [configuration decisions 22–27](engineering/provider-simplification.md) and
+[runtime decisions 18–19](engineering/runtime-simplification.md).
 
 For the development M4 Ollama connection, the configured **Text model**
 persists `endpoint_variant: ollama_chat` in the existing per-model operator
@@ -178,10 +190,11 @@ its own filters independently of the supplier directory. The link and filters
 only read evidence and never send a provider test. The existing media
 verification gate still applies.
 
-## Direct Cutover
+## Direct Cutover (historical)
 
-The project has no production users and no compatibility requirement. The
-following surfaces are deleted rather than aliased:
+The original cutover assumed no production users or compatibility requirement.
+This is not a statement about current usage or permission for further removals.
+The following surfaces were removed rather than aliased:
 
 - `/admin/ability-models`;
 - `GET /internal/service/admin/ability-models/runtime-projection`;
@@ -195,9 +208,9 @@ a supported runtime execution kind, but audio preview is removed from the
 profile configuration page; provider/runtime diagnostics may gain a separate
 bounded test surface only after a new contract review.
 
-The browser proxy no longer exposes audio-job creation or polling. The internal
-audio runtime API remains available to non-browser runtime consumers and is not
-silently repurposed as an Admin diagnostic surface.
+The browser proxy removed audio-job creation and polling. The internal audio
+runtime API was retained, not repurposed as an Admin diagnostic surface.
+Current execution remains subject to the [reversible audio pause](reversible-feature-pauses-v1.md).
 
 The superseded combined WordPress connector contract and its former identity
 field are removed atomically from active code, persisted hosted-profile

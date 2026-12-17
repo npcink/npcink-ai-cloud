@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from collections import defaultdict
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
@@ -9,7 +10,7 @@ from time import perf_counter
 from typing import Any, Protocol, cast
 from uuid import uuid4
 
-from sqlalchemy import and_, exists, or_, select
+from sqlalchemy import and_, exists, func, or_, select
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters.callbacks.base import RuntimeCallbackDispatcher
@@ -22,10 +23,12 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.registry import build_provider_adapters
 from app.adapters.queue.base import RuntimeQueue
+from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.error_taxonomy import get_error_taxonomy
+from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.logging import get_logger
 from app.core.models import (
     RUN_CALLBACK_STATUS_FAILED,
@@ -50,6 +53,12 @@ from app.domain.audio_generation.artifacts import (
 from app.domain.audio_generation.contracts import (
     AUDIO_GENERATION_ABILITIES,
 )
+from app.domain.catalog.pricing import (
+    IMAGE_PRICE_CNY,
+    TEXT_PRICE_CNY,
+    read_image_price_cny,
+    read_text_price_cny,
+)
 from app.domain.cloud_batch_runtime.contracts import (
     CLOUD_BATCH_RUNTIME_ABILITIES,
     CLOUD_BATCH_RUNTIME_EXECUTION_KIND,
@@ -62,6 +71,7 @@ from app.domain.commercial.credits import (
     classify_provider_credit_component,
     estimate_runtime_request_ai_credits,
 )
+from app.domain.commercial.provider_cost import CNY_COST_METER, cny_cost_from_calls
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.connector_runtime.contracts import (
     CONNECTOR_RUNTIME_ABILITIES,
@@ -71,7 +81,9 @@ from app.domain.content_formatting.runtime import ABILITY as CONTENT_FORMAT_ABIL
 from app.domain.content_formatting.runtime import execute_formatting
 from app.domain.hosted_model_defaults import (
     FREE_GPT55_TEXT_PROFILE_ID,
+    LEGACY_BALANCED_TEXT_PROFILE_ID,
     VISION_AI_PROFILE_ID,
+    requires_native_image_pricing,
 )
 from app.domain.image_context_evidence.contracts import (
     IMAGE_CONTEXT_EVIDENCE_ABILITIES,
@@ -85,6 +97,7 @@ from app.domain.image_context_evidence.contracts import (
 )
 from app.domain.image_context_evidence.service import (
     ImageContextEvidenceProviderError,
+    ImageContextEvidenceProviderUsage,
     ImageContextEvidenceService,
 )
 from app.domain.image_generation.contracts import IMAGE_GENERATION_ABILITIES
@@ -96,7 +109,10 @@ from app.domain.image_sources.contracts import (
     IMAGE_SOURCE_PROFILE_ID,
     ImageSourceContractViolation,
 )
-from app.domain.image_sources.service import ImageSourceProviderError, ImageSourceService
+from app.domain.image_sources.service import (
+    ImageSourceProviderError,
+    ImageSourceService,
+)
 from app.domain.media_artifacts import ArtifactStore, build_artifact_store
 from app.domain.media_artifacts.input_loading import (
     ArtifactInputError,
@@ -121,8 +137,12 @@ from app.domain.media_governance.contracts import (
 )
 from app.domain.media_governance.service import MediaGovernanceAuditService
 from app.domain.routing.errors import RoutingError, RoutingNoCandidatesError
-from app.domain.routing.models import RoutingCandidate, RoutingResolution
-from app.domain.routing.service import RoutingService
+from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, RoutingResolution
+from app.domain.routing.service import (
+    RoutingService,
+    frozen_text_routes_match,
+    text_adapter_matches,
+)
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.artifact_coordination import (
     RuntimeArtifactCoordinationConfig,
@@ -136,7 +156,11 @@ from app.domain.runtime.availability import (
     require_runtime_available,
 )
 from app.domain.runtime.callback_delivery import RuntimeCallbackDeliveryService
-from app.domain.runtime.contract_validation import RuntimeContractValidator
+from app.domain.runtime.contract_validation import (
+    RuntimeContractValidator,
+    build_base_execution_contract,
+    policy_with_execution_limits,
+)
 from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.errors import (
     RuntimeBatchLimitExceededError,
@@ -151,6 +175,7 @@ from app.domain.runtime.errors import (
 )
 from app.domain.runtime.failure_evidence import provider_failure_evidence
 from app.domain.runtime.models import (
+    CLOUD_BATCH_POLL_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_ERROR_CODE,
     RUNTIME_DIAGNOSTIC_CALLBACK_OVERDUE_AFTER_SECONDS,
@@ -161,12 +186,23 @@ from app.domain.runtime.models import (
     RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL,
     RUNTIME_STORAGE_MODE_NO_STORE,
     RUNTIME_STORAGE_MODE_RESULT_ONLY,
+    SITE_KNOWLEDGE_POLL_SECONDS,
     RuntimeExecutionResponse,
     RuntimeRequest,
+    model_max_retries,
+    model_timeout_ms,
     normalize_runtime_request_policy,
     normalize_runtime_task_backend,
+    polling_queue_backend,
+    runtime_int,
+    uses_run_queue,
 )
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import (
+    IMAGE_PROMPT_ROUTE,
+    NativeTextBudgetSettlement,
+    ProviderBudgetService,
+    has_saved_text_price_cny,
+)
 from app.domain.runtime.provider_execution import (
     ProviderCallEvidenceCommand,
     ProviderOutputDecision,
@@ -180,6 +216,7 @@ from app.domain.runtime.result_normalization import (
     set_transient_runtime_result,
 )
 from app.domain.runtime.run_lifecycle import (
+    CLIENT_REQUEST_IDENTITY_VERSION,
     RuntimeRunCreationCommand,
     RuntimeRunLifecycleService,
 )
@@ -187,8 +224,11 @@ from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.telemetry_evidence import (
     PENDING_PROVIDER_EVIDENCE_STATUSES,
     ai_evidence_condition,
+    capability_condition,
     confirmed_index_cleanup_condition,
+    metered_runs,
     observation_since,
+    observed_runs,
     provider_evidence_state,
     requires_ai_evidence,
 )
@@ -214,7 +254,8 @@ from app.domain.site_knowledge.metrics import (
     record_site_knowledge_run_metric,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
-from app.domain.site_knowledge.service import SiteKnowledgeService
+from app.domain.site_knowledge.service import ProgressCallback, SiteKnowledgeService
+from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 from app.domain.site_ops_analysis.contracts import (
     SITE_OPS_ANALYSIS_ABILITIES,
     SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
@@ -234,7 +275,16 @@ from app.domain.web_search.contracts import (
     WEB_SEARCH_CONTRACT,
     WebSearchContractViolation,
 )
-from app.domain.web_search.service import WebSearchProviderError, WebSearchService
+from app.domain.web_search.service import (
+    WebSearchExecutionResult,
+    WebSearchProviderError,
+    WebSearchProviderUsage,
+    WebSearchService,
+)
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
+    profile_uses_text_pricing,
+)
 from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
 __all__ = [
@@ -248,6 +298,35 @@ logger = get_logger(__name__)
 OPERATOR_REPAIR_REASON_MIN_LENGTH = 12
 OPERATOR_REPAIR_EVIDENCE_MIN_LENGTH = 24
 
+# Credit estimation only. This is not a runtime dispatch or availability list.
+_SKIP_AUTO_SEARCH_ESTIMATE = (
+    CLOUD_BATCH_RUNTIME_ABILITIES
+    | SITE_OPS_ANALYSIS_ABILITIES
+    | MEDIA_BATCH_PLAN_ABILITIES
+    | IMAGE_CONTEXT_EVIDENCE_ABILITIES
+    | IMAGE_SOURCE_ABILITIES
+    | SITE_KNOWLEDGE_ABILITIES
+    | WEB_SEARCH_ABILITIES
+)
+
+
+def _source_call_evidence(
+    usage: WebSearchProviderUsage | ImageContextEvidenceProviderUsage,
+    *,
+    error_code: str | None,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    budget_claim_ids: tuple[str, ...] = (),
+) -> ProviderCallEvidenceCommand:
+    """Managed sources report their own identity, not the parent run's model."""
+    return ProviderCallEvidenceCommand(
+        provider_id=usage.provider_id, model_id=usage.model_id,
+        instance_id=usage.instance_id, region=usage.region, latency_ms=usage.latency_ms,
+        tokens_in=tokens_in, tokens_out=tokens_out, cost=usage.cost,
+        retry_count=0, fallback_used=False, error_code=error_code,
+        budget_claim_ids=budget_claim_ids,
+    )
+
 
 class _ManagedLookupExecutor(Protocol):
     def __call__(
@@ -257,6 +336,13 @@ class _ManagedLookupExecutor(Protocol):
         repository: RuntimeRepository,
         input_payload: dict[str, Any],
     ) -> None: ...
+
+
+_TEXT_ROUTE_CHANGED = "The configured text route changed; no model request was sent."
+_CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
+_IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE = (
+    "image context evidence is unavailable with native text pricing"
+)
 
 
 class RuntimeService:
@@ -279,10 +365,7 @@ class RuntimeService:
         self.providers = (
             providers if providers is not None else build_provider_adapters(self.settings)
         )
-        self.wordpress_operation_runtime = WordPressOperationRuntime(
-            settings=self.settings,
-            providers=self.providers,
-        )
+        self.wordpress_operation_runtime = WordPressOperationRuntime()
         self.run_projector = RuntimeRunProjector()
         self.diagnostics_query_service = RuntimeDiagnosticsQueryService(
             database_url=self.database_url,
@@ -302,7 +385,6 @@ class RuntimeService:
         )
         self.routing_service = RoutingService(
             database_url,
-            settings=self.settings,
             execution_provider_ids=set(self.providers),
         )
         self.runtime_queue = runtime_queue
@@ -370,7 +452,7 @@ class RuntimeService:
             budget_guard=ProviderBudgetService(),
         )
 
-    def resolve(self, request: RuntimeRequest) -> dict[str, object]:
+    def _validate_runtime_ingress(self, request: RuntimeRequest) -> None:
         require_runtime_available(
             ability_name=request.ability_name, execution_kind=request.execution_kind,
             contract_version=request.contract_version, profile_id=request.profile_id,
@@ -381,25 +463,30 @@ class RuntimeService:
         ):
             article_review.validate_request(request)
         self.contract_validator.validate_runtime_data_handling_contract(request)
-        self._validate_image_generation_artifact_storage(request)
-        connector_envelope: dict[str, Any] | None = None
-        if self._is_audio_generation_request(request):
-            self.contract_validator.validate_audio_generation_contract(request)
-        if self._is_image_generation_request(request):
-            self.contract_validator.validate_image_generation_contract(request)
-        if self._is_wordpress_ai_connector_request(request):
-            connector_envelope = self.contract_validator.validate_connector_runtime_contract(
-                request
+        if (
+            self._requires_image_artifact(request)
+            and str(request.storage_mode or "").strip() == RUNTIME_STORAGE_MODE_NO_STORE
+        ):
+            raise RuntimeExecutionContractError(
+                "image_generation.artifact_storage_required",
+                "image generation requires result_only or full_store_with_ttl storage",
             )
-            request.input_payload = connector_envelope
 
-        resolution = self.routing_service.resolve(
-            profile_id=request.profile_id,
-            execution_kind=request.execution_kind,
-        )
-        fixed_slots = self._uses_connector_model_slots(request, connector_envelope)
-        if fixed_slots:
-            self._limit_connector_model_slots(resolution)
+    def _prepare_model_request(self, request: RuntimeRequest) -> dict[str, Any] | None:
+        """Normalize the Connector envelope before fingerprinting, never on replayed output."""
+        if request.ability_name in AUDIO_GENERATION_ABILITIES:
+            self.contract_validator.validate_audio_generation_contract(request)
+        if request.ability_name in IMAGE_GENERATION_ABILITIES:
+            self.contract_validator.validate_image_generation_contract(request)
+        if request.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
+            return None
+        request.input_payload = self.contract_validator.validate_connector_runtime_contract(request)
+        return request.input_payload
+
+    def resolve(self, request: RuntimeRequest) -> dict[str, object]:
+        self._validate_runtime_ingress(request)
+        connector_envelope = self._prepare_model_request(request)
+        resolution, slot_policy = self._resolve_model_route(request, connector_envelope)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -438,29 +525,22 @@ class RuntimeService:
             )
             session.commit()
 
-        merged_policy = self._merge_policy(resolution.default_policy, request.policy)
-        merged_policy = self.contract_validator.apply_execution_contract(
-            merged_policy,
-            execution_contract=execution_contract,
-        )
-        if self._is_wordpress_ai_connector_managed_request(request):
-            merged_policy = self.wordpress_operation_runtime.apply_managed_policy(
-                merged_policy,
-                default_policy=resolution.default_policy,
-                profile_id=resolution.profile_id,
-            )
-        merged_policy = self._apply_routing_snapshot(
-            merged_policy, resolution, fixed_slots=fixed_slots,
+        merged_policy = self._build_model_policy(
+            request, resolution, execution_contract, slot_policy=slot_policy,
         )
         merged_policy = self._apply_commercial_policy_overrides(
             merged_policy,
             commercial_decision=commercial_decision,
         )
-        should_enqueue = self._should_enqueue(request, merged_policy)
+        should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
 
-        candidates = [
-            self._serialize_routing_candidate(candidate) for candidate in resolution.candidates
-        ]
+        merged_policy.pop(FROZEN_TEXT_ROUTES, None)
+        # The routing snapshot already contains the public candidates in dispatch order.
+        candidates = cast(list[dict[str, object]], merged_policy["routing_candidates"])
+        for candidate in candidates:
+            # Internal prices and route proofs are not part of a public plan.
+            candidate.pop(IMAGE_PRICE_CNY, None)
+            candidate.pop(TEXT_PRICE_CNY, None)
         task_backend_status = "queued" if should_enqueue else "running"
 
         return {
@@ -482,55 +562,30 @@ class RuntimeService:
         }
 
     def execute(self, request: RuntimeRequest) -> RuntimeExecutionResponse:
-        require_runtime_available(
-            ability_name=request.ability_name,
-            execution_kind=request.execution_kind,
-            contract_version=request.contract_version,
-            profile_id=request.profile_id,
-        )
-        if (
-            request.ability_name == article_review.ABILITY
-            or request.contract_version == article_review.REQUEST_CONTRACT
-        ):
-            article_review.validate_request(request)
-        self.contract_validator.validate_runtime_data_handling_contract(request)
+        self._validate_runtime_ingress(request)
         if request.ability_name == CONTENT_FORMAT_ABILITY:
             return execute_formatting(self, request)
-        self._validate_image_generation_artifact_storage(request)
-        connector_envelope: dict[str, Any] | None = None
-        if self._is_cloud_batch_runtime_request(request):
+        if request.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
             return self._execute_cloud_batch_runtime_request(request)
-        if self._is_site_ops_analysis_request(request):
+        if request.ability_name in SITE_OPS_ANALYSIS_ABILITIES:
             return self._execute_site_ops_analysis_request(request)
-        if self._is_media_batch_plan_request(request):
+        if request.ability_name in MEDIA_BATCH_PLAN_ABILITIES:
             return self._execute_media_batch_plan_request(request)
-        if self._is_media_governance_audit_request(request):
+        if request.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
             return self._execute_media_governance_audit_request(request)
-        if self._is_image_context_evidence_request(request):
+        if request.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
             return self._execute_image_context_evidence_request(request)
-        if self._is_image_source_request(request):
+        if request.ability_name in IMAGE_SOURCE_ABILITIES:
             return self._execute_image_source_request(request)
-        if self._is_site_knowledge_request(request):
+        if request.ability_name in SITE_KNOWLEDGE_ABILITIES:
             return self._execute_site_knowledge_request(request)
-        if self._is_web_search_request(request):
+        if request.ability_name in WEB_SEARCH_ABILITIES:
             return self._execute_web_search_request(request)
-        if self._is_audio_generation_request(request):
-            self.contract_validator.validate_audio_generation_contract(request)
-        if self._is_image_generation_request(request):
-            self.contract_validator.validate_image_generation_contract(request)
-        if self._is_wordpress_ai_connector_request(request):
-            connector_envelope = self.contract_validator.validate_connector_runtime_contract(
-                request
-            )
-            request.input_payload = connector_envelope
 
+        connector_envelope = self._prepare_model_request(request)
         trace_id = request.trace_id or uuid4().hex
         run_id = f"run_{uuid4().hex}"
-        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(
-            request,
-            {},
-            client_identity=True,
-        )
+        request_fingerprint = self.run_lifecycle_service.build_request_fingerprint(request)
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
             site = self._require_active_site(repository, request.site_id)
@@ -554,35 +609,40 @@ class RuntimeService:
                     idempotent_replay=True,
                 )
             # Routing evidence belongs to the execution snapshot, not client identity.
-            resolution = self.routing_service.resolve(
-                profile_id=request.profile_id,
-                execution_kind=request.execution_kind,
-            )
-            merged_policy = self._merge_policy(resolution.default_policy, request.policy)
-            fixed_slots = self._uses_connector_model_slots(request, connector_envelope)
-            if fixed_slots:
-                self._limit_connector_model_slots(resolution)
-            else:
-                resolution = self._prefer_routing_candidate(resolution, merged_policy)
+            resolution, slot_policy = self._resolve_model_route(request, connector_envelope)
             execution_contract = self.contract_validator.build_execution_contract(
                 request=request,
                 resolution=resolution,
                 site=site,
             )
-            merged_policy = self.contract_validator.apply_execution_contract(
-                merged_policy,
-                execution_contract=execution_contract,
+            merged_policy = self._build_model_policy(
+                request, resolution, execution_contract, slot_policy=slot_policy,
             )
-            if self._is_wordpress_ai_connector_managed_request(request):
-                merged_policy = self.wordpress_operation_runtime.apply_managed_policy(
-                    merged_policy,
-                    default_policy=resolution.default_policy,
-                    profile_id=resolution.profile_id,
+            merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
+            native_text = self.provider_execution_service.needs_text_budget(
+                request.profile_id, request.execution_kind, resolution.candidates,
+            )
+            if native_text and not frozen_text_routes_match(
+                CatalogRepository(session), policy=merged_policy,
+                candidates=resolution.candidates, adapters=self.providers,
+            ):
+                raise RuntimeErrorBase(
+                    503, "routing.text_route_changed", _TEXT_ROUTE_CHANGED,
                 )
-            merged_policy = self._apply_routing_snapshot(
-                merged_policy, resolution, fixed_slots=fixed_slots,
+            self._validate_model_pricing(
+                repository,
+                request.execution_kind,
+                merged_policy,
+                resolution.candidates,
+                native_text=native_text,
+                profile_id=request.profile_id,
+                count=request.input_payload.get("n", 1),
             )
-            merged_policy["request_identity_version"] = 2
+            merged_policy.pop(IMAGE_PROMPT_ROUTE, None)
+            if self._requires_image_artifact(request) and self._dict_or_empty(
+                request.input_payload.get("review"),
+            ).get("prompt_translation_mode") == "required":
+                merged_policy[IMAGE_PROMPT_ROUTE] = self._image_prompt_snapshot()
             selected_candidate = resolution.selected_candidate
 
             if connector_envelope is not None:
@@ -615,7 +675,7 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
-            should_enqueue = self._should_enqueue(request, merged_policy)
+            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             prepared_input = self._prepare_input_for_storage(
                 request.input_payload,
@@ -672,13 +732,19 @@ class RuntimeService:
                 self.run_lifecycle_service.publish_queue_signal(run.run_id)
                 return response
 
+            if not self._check_frozen_text_routes(run, repository, resolution.candidates):
+                session.commit()
+                return self._build_execution_response(
+                    run, repository=repository, idempotent_replay=False,
+                )
+
             provider_input_payload = request.input_payload
-            if self._is_wordpress_ai_connector_request(request):
+            if connector_envelope is not None:
                 try:
                     provider_input_payload = self._prepare_wordpress_operation_execution_input(
                         run,
                         repository=repository,
-                        connector_envelope=connector_envelope or {},
+                        connector_envelope=connector_envelope,
                     )
                 except RuntimeErrorBase as error:
                     if not error.error_code.startswith("grounded_answer."):
@@ -691,12 +757,12 @@ class RuntimeService:
                         run, repository=repository, idempotent_replay=False,
                     )
 
-            self._execute_candidate_chain(
-                run,
+            self.provider_execution_service.execute_candidate_chain(
+                run=run,
                 repository=repository,
                 candidates=resolution.candidates,
                 input_payload=provider_input_payload,
-                connector_envelope=connector_envelope,
+                finalization_context=connector_envelope,
             )
             session.commit()
             return self._build_execution_response(
@@ -717,7 +783,6 @@ class RuntimeService:
             request,
             merged_policy,
         )
-        should_enqueue = self._should_enqueue(request, merged_policy)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -762,7 +827,7 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
-            should_enqueue = self._should_enqueue(request, merged_policy)
+            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             execution_input_ciphertext = None
             if should_enqueue:
@@ -842,7 +907,6 @@ class RuntimeService:
             request,
             merged_policy,
         )
-        should_enqueue = self._should_enqueue(request, merged_policy)
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
@@ -885,7 +949,7 @@ class RuntimeService:
                 merged_policy,
                 commercial_decision=commercial_decision,
             )
-            should_enqueue = self._should_enqueue(request, merged_policy)
+            should_enqueue = uses_run_queue(request.execution_pattern, merged_policy)
             storage_mode = self._get_storage_mode(merged_policy)
             execution_input_ciphertext = None
             if should_enqueue:
@@ -1039,17 +1103,6 @@ class RuntimeService:
             "recommended_chunk_size": max(1, min(default_chunk_size, queue_remaining or 1)),
         }
 
-    def _execute_media_derivative_run(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-    ) -> None:
-        self.artifact_coordination_service.execute_media_derivative_run(
-            run,
-            repository=repository,
-        )
-
     def _process_media_batch_item(self) -> dict[str, object] | None:
         return self.media_derivative_batch.process_one()
 
@@ -1166,7 +1219,7 @@ class RuntimeService:
             run = repository.get_run(run_id)
             if run is None or run.site_id != site_id:
                 raise RuntimeRunNotFoundError(run_id)
-            if not self._is_cloud_batch_runtime_run(run):
+            if run.ability_name not in CLOUD_BATCH_RUNTIME_ABILITIES:
                 raise RuntimeExecutionContractError(
                     "runtime.retry_not_supported",
                     "retry is only supported for nightly inspection cloud batch runs",
@@ -1217,9 +1270,9 @@ class RuntimeService:
             execution_pattern=str(retry_run_context["execution_pattern"]),
             data_classification=str(retry_run_context["data_classification"]),
             storage_mode=str(policy.get("storage_mode") or RUNTIME_STORAGE_MODE_RESULT_ONLY),
-            timeout_seconds=self._coerce_int(policy.get("timeout_seconds"), default=0),
-            retry_max=self._coerce_int(policy.get("retry_max"), default=0),
-            retention_ttl=self._coerce_int(policy.get("retention_ttl"), default=0),
+            timeout_seconds=runtime_int(policy.get("timeout_seconds")),
+            retry_max=runtime_int(policy.get("retry_max")),
+            retention_ttl=runtime_int(policy.get("retention_ttl")),
             task_backend=self._dict_or_empty(policy.get("task_backend")),
             profile_id=str(retry_run_context["profile_id"]),
             input_payload=retry_input,
@@ -1421,19 +1474,11 @@ class RuntimeService:
         current_time = datetime.now(UTC)
         recent_since = observation_since(current_time, recent_minutes, since)
         max_items = max(1, min(100, limit))
-        capability_condition = or_(
-            RunRecord.ability_family == capability,
-            RunRecord.ability_name == capability,
-            RunRecord.profile_id == capability,
+        run_scope = observed_runs(
+            since=recent_since, until=current_time, site_id=site_id, capability=capability,
         )
         with get_session(self.database_url) as session:
-            run_statement = select(RunRecord, confirmed_index_cleanup_condition()).where(
-                RunRecord.started_at >= recent_since, RunRecord.started_at <= current_time
-            )
-            if site_id:
-                run_statement = run_statement.where(RunRecord.site_id == site_id)
-            if capability:
-                run_statement = run_statement.where(capability_condition)
+            run_statement = select(RunRecord, confirmed_index_cleanup_condition()).where(run_scope)
             run_rows = session.execute(
                 run_statement.order_by(
                     RunRecord.started_at.desc(),
@@ -1457,23 +1502,18 @@ class RuntimeService:
                 )
             } if display_site_ids else {}
 
-            call_statement = (
+            call_statement, cost_ticks = with_provider_cost_cny(
                 select(ProviderCallRecord, RunRecord)
                 .join(RunRecord, ProviderCallRecord.run_id == RunRecord.run_id)
                 .where(
                     ProviderCallRecord.created_at >= recent_since,
                     ProviderCallRecord.created_at <= current_time,
-                    RunRecord.started_at >= recent_since,
-                    RunRecord.started_at <= current_time,
+                    run_scope,
                 )
             )
-            if site_id:
-                call_statement = call_statement.where(RunRecord.site_id == site_id)
-            if capability:
-                call_statement = call_statement.where(capability_condition)
             provider_call_rows = list(
                 session.execute(
-                    call_statement.order_by(
+                    call_statement.add_columns(cost_ticks).order_by(
                         ProviderCallRecord.created_at.desc(),
                         ProviderCallRecord.id.desc(),
                     ).limit(10000)
@@ -1490,7 +1530,7 @@ class RuntimeService:
                 meter_statement = meter_statement.where(
                     exists(select(RunRecord.run_id).where(
                         RunRecord.run_id == UsageMeterEvent.run_id,
-                        capability_condition,
+                        capability_condition(capability),
                     ))
                 )
             meter_events = list(
@@ -1501,29 +1541,23 @@ class RuntimeService:
                     ).limit(10000)
                 )
             )
-            provider_cohort_run_ids = set(
+            cohort_runs = {run.run_id: run for run in runs}
+            # Coverage is by run, independent of the two 10,000-event display limits.
+            cohort_ids = list(cohort_runs)
+            provider_call_run_ids = set(
                 session.scalars(
                     select(ProviderCallRecord.run_id)
-                    .where(ProviderCallRecord.run_id.in_([run.run_id for run in runs]))
+                    .where(ProviderCallRecord.run_id.in_(cohort_ids))
                     .distinct()
                 )
             )
-            # Coverage belongs to the bounded run cohort, not the latest 10,000
-            # event rows. Multiple meters per run must not hide older associations.
-            metered_cohort_run_ids = set(
-                session.scalars(
-                    select(UsageMeterEvent.run_id)
-                    .where(UsageMeterEvent.run_id.in_([run.run_id for run in runs]))
-                    .distinct()
-                )
-            )
+            meter_run_ids = metered_runs(session, cohort_ids)
 
         ai_evidence_required_run_ids = {
             run.run_id
             for run in runs
             if requires_ai_evidence(run)
         }
-        provider_call_run_ids = {str(run_id) for run_id in provider_cohort_run_ids}
         provider_evidence_pending_run_ids = {
             run.run_id for run in runs
             if run.run_id in ai_evidence_required_run_ids
@@ -1535,155 +1569,62 @@ class RuntimeService:
             - provider_evidence_pending_run_ids
             - provider_evidence_exempt_run_ids
         )
-        meter_run_ids = {str(run_id) for run_id in metered_cohort_run_ids if run_id}
-        run_groups: dict[str, dict[str, object]] = {}
-        profile_groups: dict[str, dict[str, object]] = {}
-        execution_kind_groups: dict[str, dict[str, object]] = {}
-        provider_model_groups: dict[str, dict[str, object]] = {}
+        groups: dict[str, dict[str, dict[str, object]]] = defaultdict(dict)
+
+        def group_for(kind: str, key: str) -> dict[str, object]:
+            bucket = groups[kind]
+            if key not in bucket:
+                bucket[key] = self._empty_hosted_governance_group(group_kind=kind, group_id=key)
+            return bucket[key]
+
+        def run_dimensions(run: RunRecord) -> tuple[dict[str, object], ...]:
+            return (
+                group_for("ability_family", str(run.ability_family or "").strip() or "unknown"),
+                group_for("profile_id", str(run.profile_id or "").strip() or "unknown"),
+                group_for("execution_kind", str(run.execution_kind or "").strip() or "unknown"),
+            )
 
         for run in runs:
-            family = str(run.ability_family or "unknown").strip() or "unknown"
-            profile_id = str(run.profile_id or "unknown").strip() or "unknown"
-            execution_kind = str(run.execution_kind or "unknown").strip() or "unknown"
-            self._update_hosted_governance_run_group(
-                run_groups.setdefault(
-                    family,
-                    self._empty_hosted_governance_group(
-                        group_kind="ability_family",
-                        group_id=family,
-                    ),
-                ),
-                run,
-            )
-            self._update_hosted_governance_run_group(
-                profile_groups.setdefault(
-                    profile_id,
-                    self._empty_hosted_governance_group(
-                        group_kind="profile_id",
-                        group_id=profile_id,
-                    ),
-                ),
-                run,
-            )
-            self._update_hosted_governance_run_group(
-                execution_kind_groups.setdefault(
-                    execution_kind,
-                    self._empty_hosted_governance_group(
-                        group_kind="execution_kind",
-                        group_id=execution_kind,
-                    ),
-                ),
-                run,
-            )
+            for group in run_dimensions(run):
+                self._update_hosted_governance_run_group(group, run)
 
-        for call, run in provider_call_rows:
-            family = str(run.ability_family or "unknown").strip() or "unknown"
-            profile_id = str(run.profile_id or "unknown").strip() or "unknown"
-            execution_kind = str(run.execution_kind or "unknown").strip() or "unknown"
+        for call, run, amount_ticks in provider_call_rows:
             provider_model_key = f"{call.provider_id or 'unknown'}::{call.model_id or 'unknown'}"
-            for group in (
-                run_groups.setdefault(
-                    family,
-                    self._empty_hosted_governance_group(
-                        group_kind="ability_family",
-                        group_id=family,
-                    ),
-                ),
-                profile_groups.setdefault(
-                    profile_id,
-                    self._empty_hosted_governance_group(
-                        group_kind="profile_id",
-                        group_id=profile_id,
-                    ),
-                ),
-                execution_kind_groups.setdefault(
-                    execution_kind,
-                    self._empty_hosted_governance_group(
-                        group_kind="execution_kind",
-                        group_id=execution_kind,
-                    ),
-                ),
-                provider_model_groups.setdefault(
-                    provider_model_key,
-                    self._empty_hosted_governance_group(
-                        group_kind="provider_model",
-                        group_id=provider_model_key,
-                    ),
-                ),
-            ):
-                self._update_hosted_governance_provider_call_group(group, call)
+            for group in (*run_dimensions(run), group_for("provider_model", provider_model_key)):
+                self._update_hosted_governance_provider_call_group(group, call, amount_ticks)
 
-        cohort_runs = {run.run_id: run for run in runs}
         for event in meter_events:
             owner = cohort_runs.get(str(event.run_id or ""))
             family = str(owner.ability_family if owner else event.ability_family or "unknown")
             execution_kind = str(
                 owner.execution_kind if owner else event.execution_kind or "unknown"
             )
-            for group in (
-                run_groups.setdefault(
-                    family,
-                    self._empty_hosted_governance_group(
-                        group_kind="ability_family",
-                        group_id=family,
-                    ),
-                ),
-                execution_kind_groups.setdefault(
-                    execution_kind,
-                    self._empty_hosted_governance_group(
-                        group_kind="execution_kind",
-                        group_id=execution_kind,
-                    ),
-                ),
-            ):
-                self._update_hosted_governance_meter_group(group, event)
+            self._update_hosted_governance_meter_group(group_for("ability_family", family), event)
+            self._update_hosted_governance_meter_group(
+                group_for("execution_kind", execution_kind), event,
+            )
 
-        capability_items = self._finalize_hosted_governance_groups(
-            run_groups.values(),
-            limit=max(1, len(run_groups)),
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
-        profile_items = self._finalize_hosted_governance_groups(
-            profile_groups.values(),
-            limit=max_items,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
-        execution_kind_items = self._finalize_hosted_governance_groups(
-            execution_kind_groups.values(),
-            limit=max_items,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
-        provider_model_items = self._finalize_hosted_governance_groups(
-            provider_model_groups.values(),
-            limit=max_items,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-        )
+        coverage = {
+            "provider_call_run_ids": provider_call_run_ids,
+            "meter_run_ids": meter_run_ids,
+            "ai_evidence_required_run_ids": ai_evidence_required_run_ids,
+            "provider_evidence_required_run_ids": provider_evidence_required_run_ids,
+        }
+
+        def finalize(kind: str, limit: int = max_items) -> list[dict[str, object]]:
+            return self._finalize_hosted_governance_groups(
+                groups[kind].values(), limit=limit, **coverage,
+            )
+
+        # Alerts need every capability, even if the display limit hides a rare failure.
+        capability_items = finalize("ability_family", len(groups["ability_family"]))
         governance_gaps = self._build_hosted_governance_gap_summary(
-            capability_items=capability_items,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
+            capability_items=capability_items, **coverage,
         )
         issue_daily_counts = self._build_hosted_governance_issue_daily_counts(
             runs=runs,
             provider_call_rows=provider_call_pairs,
-            ai_evidence_required_run_ids=ai_evidence_required_run_ids,
-            provider_evidence_required_run_ids=provider_evidence_required_run_ids,
-            provider_call_run_ids=provider_call_run_ids,
-            meter_run_ids=meter_run_ids,
+            **coverage,
             since=recent_since,
             until=current_time,
         )
@@ -1718,7 +1659,7 @@ class RuntimeService:
                     len(ai_evidence_required_run_ids),
                 ),
             },
-            "provider_failures": provider_failure_evidence(provider_call_rows, limit=max_items),
+            "provider_failures": provider_failure_evidence(provider_call_pairs, limit=max_items),
             "evidence_limits": {
                 "runs_truncated": len(runs) >= 5000,
                 "provider_calls_truncated": len(provider_call_rows) >= 10000,
@@ -1730,9 +1671,9 @@ class RuntimeService:
                 runs, since=recent_since, until=current_time
             ),
             "capability_groups": capability_items[:max_items],
-            "profile_groups": profile_items,
-            "execution_kind_groups": execution_kind_items,
-            "provider_model_groups": provider_model_items,
+            "profile_groups": finalize("profile_id"),
+            "execution_kind_groups": finalize("execution_kind"),
+            "provider_model_groups": finalize("provider_model"),
             "governance_gaps": governance_gaps,
             "issue_daily_counts": issue_daily_counts,
             "boundary": {
@@ -1769,20 +1710,12 @@ class RuntimeService:
         with get_session(self.database_url) as session:
             is_index_cleanup = confirmed_index_cleanup_condition()
             statement = select(RunRecord, is_index_cleanup).where(
-                RunRecord.started_at >= recent_since, RunRecord.started_at <= current_time
+                observed_runs(
+                    since=recent_since, until=current_time, site_id=site_id, capability=capability,
+                )
             )
-            if site_id:
-                statement = statement.where(RunRecord.site_id == site_id)
             if run_id:
                 statement = statement.where(RunRecord.run_id == run_id)
-            if capability:
-                statement = statement.where(
-                    or_(
-                        RunRecord.ability_family == capability,
-                        RunRecord.ability_name == capability,
-                        RunRecord.profile_id == capability,
-                    )
-                )
             if issue_code == "hosted_model.failed_runs":
                 statement = statement.where(RunRecord.status == "failed")
             elif issue_code == "hosted_model.provider_errors":
@@ -1824,32 +1757,16 @@ class RuntimeService:
             has_more = len(run_rows) > max_items
             run_rows = run_rows[:max_items]
             run_ids = [run.run_id for run, _ in run_rows]
-            provider_calls = (
-                list(
-                    session.scalars(
-                        select(ProviderCallRecord).where(
-                            ProviderCallRecord.run_id.in_(run_ids)
-                        )
-                    )
-                )
-                if run_ids
-                else []
-            )
-            meter_events = (
-                list(
-                    session.scalars(
-                        select(UsageMeterEvent).where(
-                            UsageMeterEvent.run_id.in_(run_ids)
-                        )
-                    )
-                )
-                if run_ids
-                else []
-            )
-        calls_by_run: dict[str, int] = {}
-        for call in provider_calls:
-            calls_by_run[call.run_id] = calls_by_run.get(call.run_id, 0) + 1
-        metered_run_ids = {str(event.run_id) for event in meter_events if event.run_id}
+            calls_by_run: dict[str, int] = {}
+            metered_run_ids: set[str] = set()
+            if run_ids:
+                for key, count in session.execute(
+                    select(ProviderCallRecord.run_id, func.count())
+                    .where(ProviderCallRecord.run_id.in_(run_ids))
+                    .group_by(ProviderCallRecord.run_id)
+                ):
+                    calls_by_run[key] = count
+                metered_run_ids = metered_runs(session, run_ids)
 
         def timestamp(value: datetime | None) -> str | None:
             return value.astimezone(UTC).isoformat() if value else None
@@ -1927,8 +1844,6 @@ class RuntimeService:
             "group_kind": group_kind,
             "group_id": group_id,
             "run_ids": set(),
-            "provider_call_run_ids": set(),
-            "meter_run_ids": set(),
             "runs_total": 0,
             "succeeded": 0,
             "failed": 0,
@@ -1940,7 +1855,7 @@ class RuntimeService:
             "latency_ms_total": 0,
             "tokens_in": 0,
             "tokens_out": 0,
-            "cost": 0.0,
+            "cny_samples": [],
             "meter_events": 0,
             "meter_totals": {},
             "profile_ids": set(),
@@ -1957,18 +1872,18 @@ class RuntimeService:
         run: RunRecord,
     ) -> None:
         cast(set[str], group["run_ids"]).add(run.run_id)
-        group["runs_total"] = self._coerce_int(group.get("runs_total"), default=0) + 1
+        group["runs_total"] = runtime_int(group.get("runs_total")) + 1
         status = str(run.status or "unknown")
         if status == "succeeded":
-            group["succeeded"] = self._coerce_int(group.get("succeeded"), default=0) + 1
+            group["succeeded"] = runtime_int(group.get("succeeded")) + 1
         elif status == "failed":
-            group["failed"] = self._coerce_int(group.get("failed"), default=0) + 1
+            group["failed"] = runtime_int(group.get("failed")) + 1
         elif status == "queued":
-            group["queued"] = self._coerce_int(group.get("queued"), default=0) + 1
+            group["queued"] = runtime_int(group.get("queued")) + 1
         elif status == "running":
-            group["running"] = self._coerce_int(group.get("running"), default=0) + 1
+            group["running"] = runtime_int(group.get("running")) + 1
         elif status == "canceled":
-            group["canceled"] = self._coerce_int(group.get("canceled"), default=0) + 1
+            group["canceled"] = runtime_int(group.get("canceled")) + 1
 
         self._add_nonempty(cast(set[str], group["profile_ids"]), run.profile_id)
         self._add_nonempty(cast(set[str], group["execution_kinds"]), run.execution_kind)
@@ -1981,23 +1896,18 @@ class RuntimeService:
         self,
         group: dict[str, object],
         call: ProviderCallRecord,
+        cost_ticks: int | None,
     ) -> None:
         cast(set[str], group["run_ids"]).add(call.run_id)
-        cast(set[str], group["provider_call_run_ids"]).add(call.run_id)
-        group["provider_calls"] = self._coerce_int(group.get("provider_calls"), default=0) + 1
+        group["provider_calls"] = runtime_int(group.get("provider_calls")) + 1
         if call.error_code:
-            group["provider_errors"] = self._coerce_int(group.get("provider_errors"), default=0) + 1
-        group["latency_ms_total"] = self._coerce_int(
-            group.get("latency_ms_total"), default=0
-        ) + self._coerce_int(call.latency_ms, default=0)
-        group["tokens_in"] = self._coerce_int(group.get("tokens_in"), default=0) + self._coerce_int(
-            call.tokens_in, default=0
+            group["provider_errors"] = runtime_int(group.get("provider_errors")) + 1
+        group["latency_ms_total"] = (
+            runtime_int(group.get("latency_ms_total")) + runtime_int(call.latency_ms)
         )
-        group["tokens_out"] = self._coerce_int(
-            group.get("tokens_out"), default=0
-        ) + self._coerce_int(call.tokens_out, default=0)
-        cost = self._coerce_float(group.get("cost")) or 0.0
-        group["cost"] = round(cost + float(call.cost or 0.0), 8)
+        group["tokens_in"] = runtime_int(group.get("tokens_in")) + runtime_int(call.tokens_in)
+        group["tokens_out"] = runtime_int(group.get("tokens_out")) + runtime_int(call.tokens_out)
+        cast(list[tuple[int | None, float]], group["cny_samples"]).append((cost_ticks, call.cost))
         self._add_nonempty(cast(set[str], group["provider_ids"]), call.provider_id)
         self._add_nonempty(cast(set[str], group["model_ids"]), call.model_id)
         self._add_nonempty(cast(set[str], group["instance_ids"]), call.instance_id)
@@ -2007,11 +1917,10 @@ class RuntimeService:
         group: dict[str, object],
         event: UsageMeterEvent,
     ) -> None:
-        run_id = str(event.run_id or "").strip()
-        if run_id:
-            cast(set[str], group["meter_run_ids"]).add(run_id)
-        group["meter_events"] = self._coerce_int(group.get("meter_events"), default=0) + 1
+        group["meter_events"] = runtime_int(group.get("meter_events")) + 1
         meter_key = str(event.meter_key or "unknown").strip() or "unknown"
+        if meter_key in {"cost", CNY_COST_METER}:
+            return  # Amount instead comes from the owned call join; keep the event count.
         meter_totals = cast(dict[str, float], group["meter_totals"])
         meter_totals[meter_key] = round(
             float(meter_totals.get(meter_key, 0.0)) + float(event.quantity or 0.0),
@@ -2032,18 +1941,19 @@ class RuntimeService:
         for raw_group in groups:
             group = dict(raw_group)
             run_ids = cast(set[str], group.pop("run_ids", set()))
-            group.pop("provider_call_run_ids", set())
-            group.pop("meter_run_ids", set())
             runs_total = max(
-                self._coerce_int(group.get("runs_total"), default=0),
+                runtime_int(group.get("runs_total")),
                 len(run_ids),
             )
-            provider_calls = self._coerce_int(group.get("provider_calls"), default=0)
-            provider_errors = self._coerce_int(group.get("provider_errors"), default=0)
-            latency_total = self._coerce_int(group.pop("latency_ms_total", 0), default=0)
-            tokens_in = self._coerce_int(group.get("tokens_in"), default=0)
-            tokens_out = self._coerce_int(group.get("tokens_out"), default=0)
+            provider_calls = runtime_int(group.get("provider_calls"))
+            provider_errors = runtime_int(group.get("provider_errors"))
+            latency_total = runtime_int(group.pop("latency_ms_total", 0))
+            tokens_in = runtime_int(group.get("tokens_in"))
+            tokens_out = runtime_int(group.get("tokens_out"))
             group["runs_total"] = runs_total
+            group["provider_cost_cny"] = cny_cost_from_calls(
+                cast(list[tuple[int | None, float]], group.pop("cny_samples")),
+            )
             group_ai_evidence_required_run_ids = run_ids & ai_evidence_required_run_ids
             group["ai_evidence_required_runs"] = len(group_ai_evidence_required_run_ids)
             group_provider_evidence_ids = run_ids & provider_evidence_required_run_ids
@@ -2076,9 +1986,8 @@ class RuntimeService:
 
         items.sort(
             key=lambda item: (
-                -self._coerce_int(item.get("runs_total"), default=0),
-                -self._coerce_int(item.get("provider_calls"), default=0),
-                -(self._coerce_float(item.get("cost")) or 0.0),
+                -runtime_int(item.get("runs_total")),
+                -runtime_int(item.get("provider_calls")),
                 str(item.get("group_id") or ""),
             )
         )
@@ -2096,13 +2005,13 @@ class RuntimeService:
         unmetered_capabilities = [
             str(item.get("group_id") or "")
             for item in capability_items
-            if self._coerce_int(item.get("ai_evidence_required_runs"), default=0) > 0
+            if runtime_int(item.get("ai_evidence_required_runs")) > 0
             and (self._coerce_float(item.get("metered_run_coverage_rate")) or 0.0) < 1.0
         ]
         missing_provider_call_capabilities = [
             str(item.get("group_id") or "")
             for item in capability_items
-            if self._coerce_int(item.get("provider_call_gap_runs"), default=0) > 0
+            if runtime_int(item.get("provider_call_gap_runs")) > 0
         ]
         ai_runs_total = len(ai_evidence_required_run_ids)
         return {
@@ -2202,24 +2111,18 @@ class RuntimeService:
         capability_items = [
             self._dict_or_empty(item) for item in raw_capability_items if isinstance(item, dict)
         ]
-        runs_total = self._coerce_int(totals.get("runs"), default=0)
-        ai_evidence_required_runs = self._coerce_int(
+        runs_total = runtime_int(totals.get("runs"))
+        ai_evidence_required_runs = runtime_int(
             totals.get("ai_evidence_required_runs"),
             default=runs_total,
         )
-        non_ai_zero_credit_runs = self._coerce_int(
-            totals.get("non_ai_zero_credit_runs"),
-            default=0,
-        )
-        provider_calls = self._coerce_int(totals.get("provider_calls"), default=0)
-        meter_events = self._coerce_int(totals.get("usage_meter_events"), default=0)
+        non_ai_zero_credit_runs = runtime_int(totals.get("non_ai_zero_credit_runs"))
+        provider_calls = runtime_int(totals.get("provider_calls"))
+        meter_events = runtime_int(totals.get("usage_meter_events"))
         metered_rate = self._coerce_float(totals.get("metered_run_coverage_rate")) or 0.0
         provider_rate = self._coerce_float(totals.get("provider_call_run_coverage_rate")) or 0.0
-        unmetered_run_count = self._coerce_int(gaps.get("unmetered_run_count"), default=0)
-        runs_without_provider_call_count = self._coerce_int(
-            gaps.get("runs_without_provider_call_count"),
-            default=0,
-        )
+        unmetered_run_count = runtime_int(gaps.get("unmetered_run_count"))
+        runs_without_provider_call_count = runtime_int(gaps.get("runs_without_provider_call_count"))
         raw_issue_daily = diagnostics.get("issue_daily_counts")
         issue_daily: dict[str, list[dict[str, object]]] = {
             str(code): [
@@ -2277,7 +2180,7 @@ class RuntimeService:
             str(item.get("group_id") or "")
             for item in capability_items
             if isinstance(item, dict)
-            and self._coerce_int(item.get("provider_call_gap_runs"), default=0) > 0
+            and runtime_int(item.get("provider_call_gap_runs")) > 0
         ]
         if runs_without_provider_call_count > 0 or provider_gap_capabilities:
             add_alert(
@@ -2294,10 +2197,10 @@ class RuntimeService:
             str(item.get("group_id") or "")
             for item in capability_items
             if isinstance(item, dict)
-            and self._coerce_int(item.get("provider_errors"), default=0) > 0
+            and runtime_int(item.get("provider_errors")) > 0
         ]
         provider_errors = sum(
-            self._coerce_int(item.get("provider_errors"), default=0)
+            runtime_int(item.get("provider_errors"))
             for item in capability_items
             if isinstance(item, dict)
         )
@@ -2315,10 +2218,10 @@ class RuntimeService:
         failed_groups = [
             str(item.get("group_id") or "")
             for item in capability_items
-            if isinstance(item, dict) and self._coerce_int(item.get("failed"), default=0) > 0
+            if isinstance(item, dict) and runtime_int(item.get("failed")) > 0
         ]
         failed_runs = sum(
-            self._coerce_int(item.get("failed"), default=0)
+            runtime_int(item.get("failed"))
             for item in capability_items
             if isinstance(item, dict)
         )
@@ -2336,7 +2239,7 @@ class RuntimeService:
         alerts.sort(
             key=lambda item: (
                 0 if item["severity"] == "error" else 1,
-                -self._coerce_int(item.get("count"), default=0),
+                -runtime_int(item.get("count")),
                 str(item.get("code") or ""),
             )
         )
@@ -2810,10 +2713,10 @@ class RuntimeService:
 
     def _stale_running_auto_fail_after_seconds(self, run: RunRecord) -> int:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        timeout_seconds = max(0, self._coerce_int(policy.get("timeout_ms"), default=0)) // 1000
+        timeout_seconds = max(0, runtime_int(policy.get("timeout_ms"))) // 1000
         retry_max = max(
-            self._coerce_int(policy.get("retry_max"), default=0),
-            self._coerce_int(policy.get("max_retries"), default=0),
+            runtime_int(policy.get("retry_max")),
+            runtime_int(policy.get("max_retries")),
         )
         attempts_per_candidate = max(1, retry_max + 1)
         # A run may legitimately consume its timeout across two candidate chains.
@@ -2917,46 +2820,80 @@ class RuntimeService:
                 error_message=f"{feature} is temporarily paused",
             )
             return
-        if self._is_cloud_batch_runtime_run(run):
+        if run.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES:
             self._execute_cloud_batch_runtime_run(run, repository=repository)
             return
         if run.execution_kind == "media_derivative":
-            self._execute_media_derivative_run(run, repository=repository)
+            self.artifact_coordination_service.execute_media_derivative_run(
+                run, repository=repository,
+            )
             return
-        if self._is_media_batch_plan_run(run):
+        if run.ability_name in MEDIA_BATCH_PLAN_ABILITIES:
             self._execute_media_batch_plan_run(run, repository=repository)
             return
-        if self._is_media_governance_audit_run(run):
+        if run.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES:
             self._execute_media_governance_audit_run(run, repository=repository)
             return
-        if self._is_image_context_evidence_run(run):
+        if run.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES:
             self._execute_image_context_evidence_run(run, repository=repository)
             return
-        if self._is_image_source_run(run):
+        if run.ability_name in IMAGE_SOURCE_ABILITIES:
             self._execute_image_source_run(run, repository=repository)
             return
-        if self._is_site_knowledge_run(run):
+        if run.ability_name in SITE_KNOWLEDGE_ABILITIES:
             self._execute_site_knowledge_run(run, repository=repository)
             return
-        if self._is_web_search_run(run):
+        if run.ability_name in WEB_SEARCH_ABILITIES:
             self._execute_web_search_run(run, repository=repository)
             return
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
-        if not candidates:
+        native_text = self.provider_execution_service.needs_text_budget(
+            run.profile_id, run.execution_kind, candidates,
+        )
+        if (
+            not native_text
+            and not requires_native_image_pricing(run.profile_id, run.execution_kind)
+            and not candidates
+            and FROZEN_TEXT_ROUTES not in policy
+            and not has_saved_text_price_cny(policy)
+        ):
+            # Missing snapshots may only be reconstructed for other execution paths.
             resolution = self.routing_service.resolve(
                 profile_id=run.profile_id,
                 execution_kind=run.execution_kind,
             )
-            policy = self._apply_routing_snapshot(policy, resolution)
-            run.policy_json = policy
             candidates = resolution.candidates
+            native_text = self.provider_execution_service.needs_text_budget(
+                run.profile_id, run.execution_kind, candidates,
+            )
+            if not native_text:
+                policy = self._apply_routing_snapshot(policy, resolution)
+        if run.policy_json is not policy:
+            run.policy_json = policy
+
+        if not self._check_frozen_text_routes(run, repository, candidates):
+            return
+        try:
+            self._validate_model_pricing(
+                repository,
+                run.execution_kind,
+                policy,
+                candidates,
+                native_text=native_text,
+                profile_id=run.profile_id,
+            )
+        except RuntimeErrorBase as error:
+            self.run_lifecycle_service.fail_run(
+                repository, run, error_code=error.error_code, error_message=error.message,
+            )
+            return
 
         try:
             input_payload = self._get_execution_input_payload(run)
         except RuntimeError:
-            if not self._is_wordpress_ai_connector_run(run):
+            if run.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
                 raise
             self.run_lifecycle_service.fail_run(
                 repository,
@@ -2966,7 +2903,7 @@ class RuntimeService:
             )
             return
         connector_envelope: dict[str, Any] | None = None
-        if self._is_wordpress_ai_connector_run(run):
+        if run.ability_name in CONNECTOR_RUNTIME_ABILITIES:
             try:
                 connector_envelope = self.contract_validator.normalize_connector_runtime_envelope(
                     ability_name=str(run.ability_name or ""),
@@ -2993,30 +2930,69 @@ class RuntimeService:
                 )
                 return
 
-        self._execute_candidate_chain(
-            run,
-            repository=repository,
-            candidates=candidates,
-            input_payload=input_payload,
-            connector_envelope=connector_envelope,
-        )
-
-    def _execute_candidate_chain(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        candidates: list[RoutingCandidate],
-        input_payload: dict[str, Any],
-        connector_envelope: dict[str, Any] | None = None,
-    ) -> None:
         self.provider_execution_service.execute_candidate_chain(
-            repository=repository,
             run=run,
+            repository=repository,
             candidates=candidates,
             input_payload=input_payload,
             finalization_context=connector_envelope,
         )
+
+    def _validate_model_pricing(
+        self,
+        repository: RuntimeRepository,
+        execution_kind: str,
+        policy: dict[str, object],
+        candidates: list[RoutingCandidate],
+        *,
+        native_text: bool,
+        profile_id: str,
+        count: object = 1,
+    ) -> None:
+        if native_text:
+            # Check every frozen quote and configured cap before accepting work or grounding.
+            # Live capacity is still checked atomically at each dispatch.
+            try:
+                self.provider_execution_service.validate_native_text_admission(
+                    session=repository.session, execution_kind=execution_kind,
+                    policy=policy, candidates=candidates,
+                )
+            except ProviderExecutionError as error:
+                raise RuntimeErrorBase(
+                    503, "runtime.execute_failed",
+                    "A verified CNY text quote and daily and monthly provider limits are required.",
+                ) from error
+        elif requires_native_image_pricing(profile_id, execution_kind):
+            try:
+                self.provider_execution_service.validate_native_image_admission(
+                    session=repository.session, policy=policy, candidates=candidates, count=count,
+                )
+            except ProviderExecutionError as error:
+                raise RuntimeErrorBase(
+                    503,
+                    "runtime.execute_failed",
+                    "Single-image generation requires a verified CNY price and "
+                    "daily and monthly limits.",
+                ) from error
+        elif has_saved_text_price_cny(policy) or any(
+            c.image_price_cny is not None for c in candidates
+        ):
+            raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
+
+    def _check_frozen_text_routes(
+        self, run: RunRecord, repository: RuntimeRepository, candidates: list[RoutingCandidate],
+    ) -> bool:
+        if frozen_text_routes_match(
+            CatalogRepository(repository.session),
+            policy=run.policy_json if isinstance(run.policy_json, dict) else {},
+            candidates=candidates, adapters=self.providers,
+        ):
+            return True
+        self.run_lifecycle_service.fail_run(
+            repository, run, error_code="routing.text_route_changed",
+            error_message=_TEXT_ROUTE_CHANGED,
+        )
+        return False
 
     def _preprocess_provider_input(
         self,
@@ -3050,7 +3026,7 @@ class RuntimeService:
         repository: RuntimeRepository,
         input_payload: dict[str, Any],
     ) -> dict[str, Any]:
-        if not self._is_image_generation_run(run):
+        if not self._requires_image_artifact(run):
             return input_payload
         review = self._dict_or_empty(input_payload.get("review"))
         if str(review.get("prompt_translation_mode") or "") != "required":
@@ -3068,16 +3044,11 @@ class RuntimeService:
             return input_payload
 
         try:
-            candidate, profile_id, default_policy = self._resolve_image_prompt_planner_candidate()
-        except RoutingError:
-            self.run_lifecycle_service.fail_run(
-                repository,
-                run,
-                error_code="image_generation.prompt_translation_unavailable",
-                error_message="image prompt translation is unavailable",
+            candidate, provider, profile_id, timeout_ms = (
+                self._resolve_image_prompt_planner_candidate(run, repository)
             )
-            return input_payload
-        provider = self.providers.get(candidate.provider_id)
+        except RoutingError:
+            provider = None
         if provider is None:
             self.run_lifecycle_service.fail_run(
                 repository,
@@ -3087,17 +3058,9 @@ class RuntimeService:
             )
             return input_payload
 
-        timeout_ms = max(1, self._coerce_int(default_policy.get("timeout_ms"), default=12_000))
-        request = ProviderExecutionRequest(
-            run_id=run.run_id,
-            site_id=run.site_id,
+        request = self._image_prompt_text_request(
+            run, candidate, profile_id, timeout_ms,
             ability_name="npcink-cloud/image-prompt-translation",
-            profile_id=profile_id,
-            execution_kind="text",
-            model_id=candidate.model_id,
-            instance_id=candidate.instance_id,
-            endpoint_variant=candidate.endpoint_variant,
-            trace_id=run.trace_id or run.run_id,
             input_payload={
                 "messages": [
                     {
@@ -3113,47 +3076,18 @@ class RuntimeService:
                 ],
                 "params": {"temperature": 0.0, "max_tokens": 700, "max_output_tokens": 700},
             },
-            policy={"storage_mode": "result_only"},
-            timeout_ms=timeout_ms,
-            price_input=candidate.price_input,
-            price_output=candidate.price_output,
         )
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        max_retries = max(0, self._coerce_int(policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(policy)
         result: ProviderExecutionResult | None = None
-        successful_retry_count = 0
         for retry_count in range(max_retries + 1):
             try:
-                result = self.provider_execution_service.execute_provider(
-                    provider,
-                    replace(request, retry_count=retry_count),
-                    session=repository.session,
-                    run=run,
-                    provider_id=candidate.provider_id,
+                result = self.provider_execution_service.execute_image_prompt(
+                    repository=repository, run=run, candidate=candidate, provider=provider,
+                    request=replace(request, retry_count=retry_count),
                 )
-                successful_retry_count = retry_count
                 break
             except ProviderExecutionError as error:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=candidate.provider_id,
-                        model_id=candidate.model_id,
-                        instance_id=candidate.instance_id,
-                        region=candidate.region,
-                        latency_ms=(
-                            timeout_ms if error.error_code == "provider.timeout" else 0
-                        ),
-                        tokens_in=max(0, int(getattr(error, "tokens_in", 0) or 0)),
-                        tokens_out=max(0, int(getattr(error, "tokens_out", 0) or 0)),
-                        cost=max(0.0, float(getattr(error, "cost", 0.0) or 0.0)),
-                        retry_count=retry_count,
-                        fallback_used=False,
-                        error_code=error.error_code,
-                    ),
-                    usage_context={"source_type": "image_prompt_translation"},
-                )
                 taxonomy = get_error_taxonomy(error.error_code)
                 if retry_count < max_retries and error.retryable and taxonomy.retryable:
                     continue
@@ -3168,24 +3102,6 @@ class RuntimeService:
         if result is None:
             return input_payload
 
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
-                instance_id=candidate.instance_id,
-                region=candidate.region,
-                latency_ms=result.latency_ms,
-                tokens_in=result.tokens_in,
-                tokens_out=result.tokens_out,
-                cost=result.cost,
-                retry_count=successful_retry_count,
-                fallback_used=False,
-                error_code=None,
-            ),
-            usage_context={"source_type": "image_prompt_translation"},
-        )
         translated_prompt = " ".join(str(result.output.get("output_text") or "").split())[:4000]
         if not translated_prompt or self._contains_cjk(translated_prompt):
             self.run_lifecycle_service.fail_run(
@@ -3229,7 +3145,7 @@ class RuntimeService:
                     accepted=False, output={},
                     error_code=error.error_code, error_message=error.message,
                 )
-        if not self._is_wordpress_ai_connector_run(run):
+        if run.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
             return ProviderOutputDecision(accepted=True, output=provider_output)
         grounded_context = getattr(run, "_wordpress_grounded_context", None)
         decision = self.wordpress_operation_runtime.prepare_provider_output(
@@ -3285,9 +3201,10 @@ class RuntimeService:
         policy: dict[str, object],
         finalization_context: object | None,
     ) -> dict[str, Any]:
-        if self._is_image_generation_run(run):
+        artifacts = self.artifact_coordination_service
+        if self._requires_image_artifact(run):
             try:
-                provider_output = self._materialize_image_generation_output(
+                provider_output = artifacts.materialize_image_generation_output(
                     run,
                     repository=repository,
                     provider_output=provider_output,
@@ -3298,9 +3215,9 @@ class RuntimeService:
                     error.error_code,
                     error.message,
                 ) from error
-        if self._is_audio_generation_run(run):
+        if run.ability_name in AUDIO_GENERATION_ABILITIES:
             try:
-                provider_output = self._materialize_audio_generation_output(
+                provider_output = artifacts.materialize_audio_generation_output(
                     run,
                     repository=repository,
                     provider_output=provider_output,
@@ -3341,6 +3258,40 @@ class RuntimeService:
             set_transient_runtime_result(run, normalized_result.transient_result)
         return normalized_result.durable_result
 
+    def _execute_managed_web_search(
+        self,
+        run: RunRecord,
+        *,
+        repository: RuntimeRepository,
+        ability_name: str,
+        contract_version: str,
+        input_payload: dict[str, Any],
+        run_id: str,
+    ) -> WebSearchExecutionResult:
+        def record(
+            usage: WebSearchProviderUsage, proof: NativeTextBudgetSettlement, result: dict[str, Any]
+        ) -> None:
+            context = self._build_web_search_usage_context(input_payload, result_json=result)
+            if run.execution_kind != "web_search":
+                context.update(managed_source="web_search", source_type=input_payload.get("intent"))
+            self.provider_execution_service.record_provider_call(
+                repository=repository, run=run, native_settlement=proof,
+                command=_source_call_evidence(usage, error_code=usage.error_code),
+                usage_context={**context, "provider": usage.provider_id},
+            )
+
+        return WebSearchService(self.settings).execute(
+            record=record,
+            site_id=run.site_id,
+            ability_name=ability_name,
+            contract_version=contract_version,
+            input_payload=input_payload,
+            run_id=run_id,
+            budget_guard=self.provider_execution_service.budget_guard,
+            budget_session=repository.session,
+            budget_run=run,
+        )
+
     def _apply_automatic_web_search(
         self,
         run: RunRecord,
@@ -3353,7 +3304,6 @@ class RuntimeService:
             input_payload,
             ability_name=run.ability_name or "",
             workflow_id=run.workflow_id or "",
-            channel=run.channel or "",
         )
         if plan is None:
             return input_payload
@@ -3367,25 +3317,15 @@ class RuntimeService:
             return input_payload
 
         try:
-            search_result = WebSearchService(self.settings).execute(
-                site_id=run.site_id,
+            search_result = self._execute_managed_web_search(
+                run,
+                repository=repository,
                 ability_name=WEB_SEARCH_ABILITY,
                 contract_version=WEB_SEARCH_CONTRACT,
                 input_payload=plan.to_web_search_input(),
                 run_id=f"{run.run_id}:automatic-web-search",
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_session=repository.session,
-                budget_run=run,
             )
         except WebSearchProviderError as error:
-            if error.usage is not None:
-                self._record_automatic_web_search_provider_call(
-                    run,
-                    repository=repository,
-                    usage=error.usage,
-                    source_type=plan.intent,
-                    intent=plan.intent,
-                )
             report = plan.to_report(
                 status="failed",
                 error_code=error.error_code,
@@ -3398,11 +3338,10 @@ class RuntimeService:
                     "instance_id": str(getattr(error.usage, "instance_id", "") or ""),
                     "region": str(getattr(error.usage, "region", "") or ""),
                     "latency_ms": max(0, int(getattr(error.usage, "latency_ms", 0) or 0)),
-                    "cost": max(0.0, float(getattr(error.usage, "cost", 0.0) or 0.0)),
                     "error_code": str(getattr(error.usage, "error_code", "") or ""),
                 }
             self._record_automatic_web_search_report(run, policy=policy, report=report)
-            if plan.is_required:
+            if plan.is_required or error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
                 self.run_lifecycle_service.fail_run(
                     repository,
                     run,
@@ -3434,13 +3373,6 @@ class RuntimeService:
                 )
             return input_payload
 
-        self._record_automatic_web_search_provider_call(
-            run,
-            repository=repository,
-            usage=search_result.usage,
-            source_type=plan.intent,
-            intent=plan.intent,
-        )
         report = build_automatic_web_search_success_report(
             plan,
             search_result.result_json,
@@ -3451,39 +3383,6 @@ class RuntimeService:
             input_payload,
             result_json=search_result.result_json,
             report=report,
-        )
-
-    def _record_automatic_web_search_provider_call(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        usage: Any,
-        source_type: str,
-        intent: str,
-    ) -> None:
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=usage.provider_id,
-                model_id=usage.model_id,
-                instance_id=usage.instance_id,
-                region=usage.region,
-                latency_ms=usage.latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=usage.error_code,
-            ),
-            usage_context={
-                "managed_source": "web_search",
-                "source_type": source_type,
-                "intent": intent,
-                "provider": str(getattr(usage, "provider_id", "") or ""),
-            },
         )
 
     def _record_automatic_web_search_report(
@@ -3507,6 +3406,13 @@ class RuntimeService:
         repository: RuntimeRepository,
         input_payload: dict[str, Any] | None = None,
     ) -> None:
+        # Commit only the standalone admission / worker claim, never index progress.
+        remote = (
+            run.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
+            and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        )
+        if remote:
+            repository.session.commit()
         if self.run_lifecycle_service.cancel_if_requested(
             repository=repository,
             run=run,
@@ -3519,18 +3425,11 @@ class RuntimeService:
             else self._get_execution_input_payload(run)
         )
         execution_started_at = datetime.now(UTC)
-        site_account_id = ""
-        account_vector_document_limit: int | None = None
-        account_media_image_limit: int | None = None
-        if run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
-            (
-                site_account_id,
-                account_vector_document_limit,
-                account_media_image_limit,
-            ) = self._resolve_site_knowledge_account_limit(
-                repository=repository,
-                site_id=run.site_id,
-            )
+        is_sync = run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+        account_limits = (
+            self._resolve_site_knowledge_account_limit(repository=repository, site_id=run.site_id)
+            if is_sync else ("", None, None)
+        )
 
         def record_progress(progress: dict[str, Any]) -> None:
             run.result_json = {
@@ -3546,35 +3445,13 @@ class RuntimeService:
             repository.session.flush()
             repository.session.commit()
 
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
+        try:
+            result_json = self._site_knowledge_for_run(
                 run,
                 repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
-        try:
-            result_json = SiteKnowledgeService(
-                repository.session,
-                settings=self.settings,
-                providers=self.providers,
-                progress_callback=record_progress
-                if run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
-                else None,
-                embedding_usage_callback=record_embedding_usage,
-                account_id=site_account_id,
-                account_vector_document_limit=account_vector_document_limit,
-                account_media_image_limit=account_media_image_limit,
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_run=run,
+                progress_callback=record_progress if is_sync and not remote else None,
+                remote_execution=self.provider_execution_service if remote else None,
+                account_limits=account_limits,
             ).execute(
                 site_id=run.site_id,
                 ability_name=run.ability_name,
@@ -3583,6 +3460,14 @@ class RuntimeService:
                 run_id=run.run_id,
             )
         except (SiteKnowledgeContractViolation, SiteKnowledgeBackendError) as error:
+            if remote:
+                # Only standalone runs own this transaction. Never publish part of an index.
+                repository.session.rollback()
+                if (
+                    self.run_lifecycle_service.cancel_if_requested(repository=repository, run=run)
+                    or run.status != "running"
+                ):
+                    return
             self.run_lifecycle_service.fail_run(
                 repository,
                 run,
@@ -3619,6 +3504,45 @@ class RuntimeService:
             result_json=result_json,
             execution_started_at=execution_started_at,
             settings=self.settings,
+        )
+
+    def _site_knowledge_for_run(
+        self,
+        run: RunRecord,
+        *,
+        repository: RuntimeRepository,
+        progress_callback: ProgressCallback | None = None,
+        remote_execution: RuntimeProviderExecutionService | None = None,
+        account_limits: tuple[str, int | None, int | None] = ("", None, None),
+    ) -> SiteKnowledgeService:
+        def record_embedding_usage(
+            provider_id: str,
+            provider_request: ProviderExecutionRequest,
+            provider_result: ProviderExecutionResult | None,
+            provider_error: ProviderExecutionError | None,
+        ) -> None:
+            self._record_site_knowledge_embedding_provider_call(
+                run,
+                repository=repository,
+                provider_id=provider_id,
+                provider_request=provider_request,
+                provider_result=provider_result,
+                provider_error=provider_error,
+            )
+
+        account_id, vector_document_limit, media_image_limit = account_limits
+        return SiteKnowledgeService(
+            repository.session,
+            settings=self.settings,
+            providers=self.providers,
+            progress_callback=progress_callback,
+            embedding_usage_callback=record_embedding_usage,
+            remote_execution=remote_execution,
+            account_id=account_id,
+            account_vector_document_limit=vector_document_limit,
+            account_media_image_limit=media_image_limit,
+            budget_guard=self.provider_execution_service.budget_guard,
+            budget_run=run,
         )
 
     def _resolve_site_knowledge_account_limit(
@@ -3741,6 +3665,12 @@ class RuntimeService:
                     idempotent_replay=True,
                 )
 
+            merged_policy.pop(IMAGE_PROMPT_ROUTE, None)
+            if (request.ability_name in IMAGE_SOURCE_ABILITIES
+                    and not self._image_source_fast_first(request.input_payload)
+                    and self._image_source_manual_keyword_generation(request.input_payload)):
+                merged_policy[IMAGE_PROMPT_ROUTE] = self._image_prompt_snapshot()
+
             commercial_decision = self.commercial_service.authorize_runtime_request(
                 session=session,
                 site_id=request.site_id,
@@ -3832,8 +3762,9 @@ class RuntimeService:
             else self._get_execution_input_payload(run)
         )
         try:
-            execution = WebSearchService(self.settings).execute(
-                site_id=run.site_id,
+            execution = self._execute_managed_web_search(
+                run,
+                repository=repository,
                 ability_name=run.ability_name,
                 contract_version=run.contract_version or "",
                 input_payload=payload,
@@ -3852,25 +3783,6 @@ class RuntimeService:
             )
             return
         except WebSearchProviderError as error:
-            if error.usage is not None:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=error.usage.provider_id,
-                        model_id=error.usage.model_id,
-                        instance_id=error.usage.instance_id,
-                        region=error.usage.region,
-                        latency_ms=error.usage.latency_ms,
-                        tokens_in=0,
-                        tokens_out=0,
-                        cost=error.usage.cost,
-                        retry_count=0,
-                        fallback_used=False,
-                        error_code=error.usage.error_code or error.error_code,
-                        budget_claim_ids=error.usage.budget_claim_ids,
-                    ),
-                )
             self.run_lifecycle_service.fail_run(
                 repository,
                 run,
@@ -3887,25 +3799,6 @@ class RuntimeService:
         usage_context = self._build_web_search_usage_context(payload, result_json=result_json)
         result_json["usage_summary"] = self._build_web_search_usage_summary(
             run,
-            usage_context=usage_context,
-        )
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=execution.usage.provider_id,
-                model_id=execution.usage.model_id,
-                instance_id=execution.usage.instance_id,
-                region=execution.usage.region,
-                latency_ms=execution.usage.latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=execution.usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=execution.usage.error_code,
-                budget_claim_ids=execution.usage.budget_claim_ids,
-            ),
             usage_context=usage_context,
         )
         self.run_lifecycle_service.succeed_run(
@@ -3936,12 +3829,11 @@ class RuntimeService:
             execution_kind=request.execution_kind,
             payload_json=payload_json if payload_json is not None else request.input_payload,
         )
-        if payload_json is None and self._supports_automatic_web_search(request):
+        if payload_json is None and request.ability_name not in _SKIP_AUTO_SEARCH_ESTIMATE:
             plan = build_automatic_web_search_plan(
                 request.input_payload,
                 ability_name=request.ability_name,
                 workflow_id=request.workflow_id or "",
-                channel=request.channel or "",
             )
             if plan is not None and not plan.is_dry_run:
                 explicit_provider = plan.provider if plan.provider != "auto" else ""
@@ -3960,20 +3852,6 @@ class RuntimeService:
                     float(self._coerce_float(search_component.get("rate")) or 0.0),
                 )
         return round(max(0.0, estimate), 6)
-
-    def _supports_automatic_web_search(self, request: RuntimeRequest) -> bool:
-        return not any(
-            predicate(request)
-            for predicate in (
-                self._is_cloud_batch_runtime_request,
-                self._is_site_ops_analysis_request,
-                self._is_media_batch_plan_request,
-                self._is_image_context_evidence_request,
-                self._is_image_source_request,
-                self._is_site_knowledge_request,
-                self._is_web_search_request,
-            )
-        )
 
     def _build_web_search_usage_context(
         self,
@@ -4427,6 +4305,11 @@ class RuntimeService:
                     idempotent_replay=True,
                 )
 
+            if has_saved_text_price_cny(merged_policy):
+                raise RuntimeErrorBase(
+                    503, "runtime.execute_failed", _IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE
+                )
+
             worker_eligible_at: datetime | None = None
             if background_policy:
                 worker_eligible_at = self._media_recognition_worker_eligible_at(
@@ -4823,10 +4706,23 @@ class RuntimeService:
             run=run,
         ):
             return
-        if self._defer_background_image_context_evidence_run(
-            run,
-            repository=repository,
+        saved_policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+        # Inspect the saved marker before deserialization can discard a damaged candidate.
+        marked_snapshot = has_saved_text_price_cny(saved_policy) or (
+            read_text_price_cny(saved_policy.get("routing_candidates")) is not None
+        )
+        if not marked_snapshot and self._defer_background_image_context_evidence_run(
+            run, repository=repository,
         ):
+            return
+        selected_candidate = None if marked_snapshot else (
+            candidate or self._resolve_image_context_evidence_candidate(run, saved_policy)
+        )
+        if selected_candidate is None or selected_candidate.text_price_cny is not None:
+            self.run_lifecycle_service.fail_run(
+                repository, run, error_code="runtime.execute_failed",
+                error_message=_IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE,
+            )
             return
 
         payload = (
@@ -4834,7 +4730,6 @@ class RuntimeService:
             if isinstance(input_payload, dict)
             else self._get_execution_input_payload(run)
         )
-        selected_candidate = candidate or self._resolve_run_routing_candidate(run)
         provider = self.providers.get(selected_candidate.provider_id)
         if provider is None:
             self.run_lifecycle_service.fail_run(
@@ -4852,7 +4747,7 @@ class RuntimeService:
             return
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        timeout_ms = max(1, self._coerce_int(policy.get("timeout_ms"), default=30_000))
+        timeout_ms = model_timeout_ms(policy)
         requested_count = self._image_context_evidence_item_count(payload)
         progress_started_at = datetime.now(UTC)
         progress_estimate = self._media_recognition_progress_estimate(
@@ -4927,6 +4822,8 @@ class RuntimeService:
                 timeout_ms=timeout_ms,
                 price_input=selected_candidate.price_input,
                 price_output=selected_candidate.price_output,
+                price_cache_read=selected_candidate.price_cache_read,
+                price_cache_write=selected_candidate.price_cache_write,
                 artifact_inputs=artifact_inputs,
                 budget_guard=self.provider_execution_service.budget_guard,
                 budget_session=repository.session,
@@ -4949,18 +4846,9 @@ class RuntimeService:
                 self.provider_execution_service.record_provider_call(
                     repository=repository,
                     run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=error.usage.provider_id,
-                        model_id=error.usage.model_id,
-                        instance_id=error.usage.instance_id,
-                        region=error.usage.region,
-                        latency_ms=error.usage.latency_ms,
-                        tokens_in=error.usage.tokens_in,
-                        tokens_out=error.usage.tokens_out,
-                        cost=error.usage.cost,
-                        retry_count=0,
-                        fallback_used=False,
-                        error_code=error.usage.error_code or error.error_code,
+                    command=_source_call_evidence(
+                        error.usage, error_code=error.usage.error_code or error.error_code,
+                        tokens_in=error.usage.tokens_in, tokens_out=error.usage.tokens_out,
                         budget_claim_ids=error.usage.budget_claim_ids,
                     ),
                 )
@@ -4979,18 +4867,9 @@ class RuntimeService:
         self.provider_execution_service.record_provider_call(
             repository=repository,
             run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=execution.usage.provider_id,
-                model_id=execution.usage.model_id,
-                instance_id=execution.usage.instance_id,
-                region=execution.usage.region,
-                latency_ms=execution.usage.latency_ms,
-                tokens_in=execution.usage.tokens_in,
-                tokens_out=execution.usage.tokens_out,
-                cost=execution.usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=execution.usage.error_code,
+            command=_source_call_evidence(
+                execution.usage, error_code=execution.usage.error_code,
+                tokens_in=execution.usage.tokens_in, tokens_out=execution.usage.tokens_out,
                 budget_claim_ids=execution.usage.budget_claim_ids,
             ),
         )
@@ -5084,7 +4963,7 @@ class RuntimeService:
         for raw_item in items:
             if not isinstance(raw_item, dict):
                 continue
-            attachment_id = self._coerce_int(raw_item.get("attachment_id"), default=0)
+            attachment_id = runtime_int(raw_item.get("attachment_id"))
             is_refresh = attachment_id > 0 and knowledge_repository.document_exists(
                 site_id=site_id,
                 source_type="media",
@@ -5222,39 +5101,12 @@ class RuntimeService:
                 "background media recognition produced no projectable evidence",
             )
 
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
-                run,
-                repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
-        (
-            account_id,
-            account_vector_document_limit,
-            account_media_image_limit,
-        ) = self._resolve_site_knowledge_account_limit(
+        projection = self._site_knowledge_for_run(
+            run,
             repository=repository,
-            site_id=run.site_id,
-        )
-        projection = SiteKnowledgeService(
-            repository.session,
-            settings=self.settings,
-            providers=self.providers,
-            embedding_usage_callback=record_embedding_usage,
-            account_id=account_id,
-            account_vector_document_limit=account_vector_document_limit,
-            account_media_image_limit=account_media_image_limit,
-            budget_guard=self.provider_execution_service.budget_guard,
-            budget_run=run,
+            account_limits=self._resolve_site_knowledge_account_limit(
+                repository=repository, site_id=run.site_id,
+            ),
         ).sync(
             site_id=run.site_id,
             input_payload={
@@ -5560,11 +5412,10 @@ class RuntimeService:
                 )
         try:
             execution = ImageSourceService(self.settings).execute(
-                site_id=run.site_id,
-                ability_name=run.ability_name,
-                contract_version=run.contract_version or "",
+                repository=repository,
+                run=run,
+                execution=self.provider_execution_service,
                 input_payload=payload,
-                run_id=run.run_id,
                 site_knowledge_context=site_knowledge_context,
                 llm_prompt_plan=llm_prompt_plan,
             )
@@ -5581,24 +5432,6 @@ class RuntimeService:
             )
             return
         except ImageSourceProviderError as error:
-            if error.usage is not None:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=ProviderCallEvidenceCommand(
-                        provider_id=error.usage.provider_id,
-                        model_id=error.usage.model_id,
-                        instance_id=error.usage.instance_id,
-                        region=error.usage.region,
-                        latency_ms=error.usage.latency_ms,
-                        tokens_in=0,
-                        tokens_out=0,
-                        cost=error.usage.cost,
-                        retry_count=0,
-                        fallback_used=False,
-                        error_code=error.usage.error_code or error.error_code,
-                    ),
-                )
             self.run_lifecycle_service.fail_run(
                 repository,
                 run,
@@ -5611,23 +5444,6 @@ class RuntimeService:
             )
             return
 
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=execution.usage.provider_id,
-                model_id=execution.usage.model_id,
-                instance_id=execution.usage.instance_id,
-                region=execution.usage.region,
-                latency_ms=execution.usage.latency_ms,
-                tokens_in=0,
-                tokens_out=0,
-                cost=execution.usage.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=execution.usage.error_code,
-            ),
-        )
         self.run_lifecycle_service.succeed_run(
             repository,
             run,
@@ -5706,46 +5522,21 @@ class RuntimeService:
             }
 
         visual_context = self._dict_or_empty(input_payload.get("visual_context"))
-        current_post_id = self._coerce_int(
-            visual_context.get("post_id") or input_payload.get("post_id"),
-            default=0,
-        )
+        current_post_id = runtime_int(visual_context.get("post_id") or input_payload.get("post_id"))
         candidate_limits = self._dict_or_empty(visual_context.get("candidate_limits"))
         max_results = min(
             4,
             max(
                 1,
-                self._coerce_int(
+                runtime_int(
                     candidate_limits.get("max_site_context_results"),
                     default=3,
                 ),
             ),
         )
 
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
-                run,
-                repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
         try:
-            result = SiteKnowledgeService(
-                repository.session,
-                settings=self.settings,
-                providers=self.providers,
-                embedding_usage_callback=record_embedding_usage,
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_run=run,
-            ).execute(
+            result = self._site_knowledge_for_run(run, repository=repository).execute(
                 site_id=run.site_id,
                 ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
                 contract_version=SITE_KNOWLEDGE_CONTRACTS[SITE_KNOWLEDGE_SEARCH_ABILITY],
@@ -5811,7 +5602,9 @@ class RuntimeService:
             }
 
         try:
-            candidate, profile_id, default_policy = self._resolve_image_prompt_planner_candidate()
+            candidate, provider, profile_id, timeout_ms = (
+                self._resolve_image_prompt_planner_candidate(run, repository)
+            )
         except RoutingError as error:
             return {
                 "status": "unavailable",
@@ -5820,7 +5613,6 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        provider = self.providers.get(candidate.provider_id)
         if provider is None:
             return {
                 "status": "unavailable",
@@ -5832,52 +5624,23 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        timeout_ms = max(1, self._coerce_int(default_policy.get("timeout_ms"), default=12_000))
-        request = ProviderExecutionRequest(
-            run_id=run.run_id,
-            site_id=run.site_id,
+        request = self._image_prompt_text_request(
+            run, candidate, profile_id, timeout_ms,
             ability_name="npcink-cloud/image-prompt-planner",
-            profile_id=profile_id,
-            execution_kind="text",
-            model_id=candidate.model_id,
-            instance_id=candidate.instance_id,
-            endpoint_variant=candidate.endpoint_variant,
-            trace_id=run.trace_id or run.run_id,
             input_payload=self._build_image_prompt_planner_input(
                 input_payload=input_payload,
                 site_knowledge_context=site_knowledge_context,
             ),
-            policy={"storage_mode": "result_only"},
-            timeout_ms=timeout_ms,
-            price_input=candidate.price_input,
-            price_output=candidate.price_output,
         )
         try:
-            provider_result = self.provider_execution_service.execute_provider(
-                provider,
-                request,
-                session=repository.session,
-                run=run,
-                provider_id=candidate.provider_id,
-            )
-        except ProviderExecutionError as error:
-            self.provider_execution_service.record_provider_call(
+            provider_result = self.provider_execution_service.execute_image_prompt(
                 repository=repository,
                 run=run,
-                command=ProviderCallEvidenceCommand(
-                    provider_id=candidate.provider_id,
-                    model_id=candidate.model_id,
-                    instance_id=candidate.instance_id,
-                    region=candidate.region,
-                    latency_ms=(timeout_ms if error.error_code == "provider.timeout" else 0),
-                    tokens_in=max(0, int(getattr(error, "tokens_in", 0) or 0)),
-                    tokens_out=max(0, int(getattr(error, "tokens_out", 0) or 0)),
-                    cost=max(0.0, float(getattr(error, "cost", 0.0) or 0.0)),
-                    retry_count=0,
-                    fallback_used=False,
-                    error_code=error.error_code,
-                ),
+                candidate=candidate,
+                provider=provider,
+                request=request,
             )
+        except ProviderExecutionError as error:
             return {
                 "status": "failed",
                 "error_code": error.error_code,
@@ -5888,23 +5651,6 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand(
-                provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
-                instance_id=candidate.instance_id,
-                region=candidate.region,
-                latency_ms=provider_result.latency_ms,
-                tokens_in=provider_result.tokens_in,
-                tokens_out=provider_result.tokens_out,
-                cost=provider_result.cost,
-                retry_count=0,
-                fallback_used=False,
-                error_code=None,
-            ),
-        )
         prompt_candidates = self._parse_image_prompt_planner_output(
             provider_result.output.get("output_text"),
         )
@@ -5926,28 +5672,74 @@ class RuntimeService:
             "prompt_candidates": prompt_candidates,
         }
 
-    def _resolve_image_prompt_planner_candidate(
-        self,
-    ) -> tuple[RoutingCandidate, str, dict[str, object]]:
-        last_error: RoutingError | None = None
-        for profile_id in (FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"):
+    def _image_prompt_snapshot(self) -> dict[str, object]:
+        for profile in (FREE_GPT55_TEXT_PROFILE_ID, LEGACY_BALANCED_TEXT_PROFILE_ID):
             try:
-                resolution = self.routing_service.resolve(
-                    profile_id=profile_id,
-                    execution_kind="text",
-                )
-                return (
-                    resolution.selected_candidate,
-                    resolution.profile_id,
-                    resolution.default_policy,
-                )
-            except RoutingError as error:
-                last_error = error
-        if last_error is not None:
-            raise last_error
-        raise RoutingError(
-            "routing.profile_not_found",
-            "image prompt planner text routing profile is not configured",
+                route = self.routing_service.resolve(profile_id=profile, execution_kind="text")
+            except RoutingError:
+                continue
+            # Only resolution failure may select another profile. No dispatch fallback.
+            return {
+                **self._apply_routing_snapshot(
+                    {}, replace(route, candidates=[route.selected_candidate])
+                ),
+                "profile_id": route.profile_id,
+                "timeout_ms": model_timeout_ms(route.default_policy, default=12_000),
+            }
+        return {}
+
+    def _resolve_image_prompt_planner_candidate(
+        self, run: RunRecord, repository: RuntimeRepository,
+    ) -> tuple[RoutingCandidate, ProviderAdapter | None, str, int]:
+        snapshot = self._dict_or_empty((run.policy_json or {}).get(IMAGE_PROMPT_ROUTE))
+        candidates = self._deserialize_routing_candidates(snapshot)
+        profile = str(snapshot.get("profile_id") or "")
+        if len(candidates) != 1 or profile not in (
+            FREE_GPT55_TEXT_PROFILE_ID,
+            LEGACY_BALANCED_TEXT_PROFILE_ID,
+        ):
+            raise RoutingNoCandidatesError(profile)
+        candidate, = candidates
+        provider = self.providers.get(candidate.provider_id)
+        if FROZEN_TEXT_ROUTES in snapshot:
+            if not self._dict_or_empty(snapshot[FROZEN_TEXT_ROUTES]).get(
+                candidate.instance_id
+            ) or not frozen_text_routes_match(
+                CatalogRepository(repository.session),
+                policy=snapshot,
+                candidates=candidates,
+                adapters=self.providers,
+            ):
+                raise RoutingNoCandidatesError(profile)
+        elif candidate.text_price_cny is not None or not text_adapter_matches(
+            candidate, provider, None
+        ):
+            raise RoutingNoCandidatesError(profile)
+        return candidate, provider, profile, model_timeout_ms(snapshot, default=12_000)
+
+    @staticmethod
+    def _image_prompt_text_request(
+        run: RunRecord, candidate: RoutingCandidate, profile_id: str, timeout_ms: int,
+        *, ability_name: str, input_payload: dict[str, Any],
+    ) -> ProviderExecutionRequest:
+        return ProviderExecutionRequest(
+            run_id=run.run_id,
+            site_id=run.site_id,
+            ability_name=ability_name,
+            profile_id=profile_id,
+            execution_kind="text",
+            model_id=candidate.model_id,
+            instance_id=candidate.instance_id,
+            endpoint_variant=candidate.endpoint_variant,
+            trace_id=run.trace_id or run.run_id,
+            input_payload=input_payload,
+            context_window=candidate.context_window,
+            policy={"storage_mode": "result_only"},
+            timeout_ms=timeout_ms,
+            price_input=candidate.price_input,
+            price_output=candidate.price_output,
+            price_cache_read=candidate.price_cache_read,
+            price_cache_write=candidate.price_cache_write,
         )
 
     def _build_image_prompt_planner_input(
@@ -6082,137 +5874,25 @@ class RuntimeService:
         text = " ".join(str(part or "").strip() for part in parts if str(part or "").strip())
         return " ".join(text.split())[:500]
 
-    def _is_image_source_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in IMAGE_SOURCE_ABILITIES
-
-    def _is_image_generation_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in IMAGE_GENERATION_ABILITIES
-
     @staticmethod
-    def _is_wordpress_ai_image_editing_request(request: RuntimeRequest) -> bool:
-        return (
-            request.ability_name in CONNECTOR_RUNTIME_ABILITIES
-            and request.execution_kind == "image_generation"
-            and request.profile_id == "wp-ai.image-editing"
+    def _requires_image_artifact(subject: RuntimeRequest | RunRecord) -> bool:
+        return subject.ability_name in IMAGE_GENERATION_ABILITIES or (
+            subject.ability_name in CONNECTOR_RUNTIME_ABILITIES
+            and subject.execution_kind == "image_generation"
+            and subject.profile_id == WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID
         )
 
-    def _validate_image_generation_artifact_storage(self, request: RuntimeRequest) -> None:
-        if (
-            (
-                self._is_image_generation_request(request)
-                or self._is_wordpress_ai_image_editing_request(request)
-            )
-            and str(request.storage_mode or RUNTIME_STORAGE_MODE_RESULT_ONLY).strip()
-            == RUNTIME_STORAGE_MODE_NO_STORE
-        ):
-            raise RuntimeExecutionContractError(
-                "image_generation.artifact_storage_required",
-                "image generation requires result_only or full_store_with_ttl storage",
-            )
-
-    def _is_audio_generation_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in AUDIO_GENERATION_ABILITIES
-
-    def _is_media_batch_plan_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in MEDIA_BATCH_PLAN_ABILITIES
-
-    def _is_media_governance_audit_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in MEDIA_GOVERNANCE_AUDIT_ABILITIES
-
-    def _is_site_ops_analysis_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in SITE_OPS_ANALYSIS_ABILITIES
-
-    def _is_image_context_evidence_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in IMAGE_CONTEXT_EVIDENCE_ABILITIES
-
-    def _is_cloud_batch_runtime_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in CLOUD_BATCH_RUNTIME_ABILITIES
-
-    def _is_site_knowledge_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in SITE_KNOWLEDGE_ABILITIES
-
-    def _is_web_search_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in WEB_SEARCH_ABILITIES
-
-    def _is_wordpress_ai_connector_request(self, request: RuntimeRequest) -> bool:
-        return request.ability_name in CONNECTOR_RUNTIME_ABILITIES
-
     def _is_wordpress_ai_connector_managed_request(self, request: RuntimeRequest) -> bool:
-        if self._is_wordpress_ai_connector_request(request):
+        if request.ability_name in CONNECTOR_RUNTIME_ABILITIES:
             return True
         input_payload = request.input_payload if isinstance(request.input_payload, dict) else {}
         return (
-            self._is_image_generation_request(request)
+            request.ability_name in IMAGE_GENERATION_ABILITIES
             and request.channel == "wordpress_ai_connector"
             and str(input_payload.get("source_surface") or "") == "wordpress_ai_connector"
             and str(input_payload.get("connector_id") or "") == "npcink-cloud"
             and str(input_payload.get("task") or "") == "image_generation"
         )
-
-    def _is_image_source_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in IMAGE_SOURCE_ABILITIES
-
-    def _is_image_generation_run(self, run: RunRecord) -> bool:
-        return (
-            str(run.ability_name or "") in IMAGE_GENERATION_ABILITIES
-            or (
-                str(run.ability_name or "") in CONNECTOR_RUNTIME_ABILITIES
-                and str(run.execution_kind or "") == "image_generation"
-                and str(run.profile_id or "") == "wp-ai.image-editing"
-            )
-        )
-
-    def _is_audio_generation_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in AUDIO_GENERATION_ABILITIES
-
-    def _materialize_audio_generation_output(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        provider_output: dict[str, Any],
-    ) -> dict[str, Any]:
-        return self.artifact_coordination_service.materialize_audio_generation_output(
-            run=run,
-            repository=repository,
-            provider_output=provider_output,
-        )
-
-    def _materialize_image_generation_output(
-        self,
-        run: RunRecord,
-        *,
-        repository: RuntimeRepository,
-        provider_output: dict[str, Any],
-        media_candidates: tuple[ProviderMediaCandidate, ...],
-    ) -> dict[str, Any]:
-        return self.artifact_coordination_service.materialize_image_generation_output(
-            run=run,
-            repository=repository,
-            provider_output=provider_output,
-            media_candidates=media_candidates,
-        )
-
-    def _is_media_batch_plan_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in MEDIA_BATCH_PLAN_ABILITIES
-
-    def _is_media_governance_audit_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in MEDIA_GOVERNANCE_AUDIT_ABILITIES
-
-    def _is_image_context_evidence_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in IMAGE_CONTEXT_EVIDENCE_ABILITIES
-
-    def _is_cloud_batch_runtime_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in CLOUD_BATCH_RUNTIME_ABILITIES
-
-    def _is_site_knowledge_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in SITE_KNOWLEDGE_ABILITIES
-
-    def _is_web_search_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in WEB_SEARCH_ABILITIES
-
-    def _is_wordpress_ai_connector_run(self, run: RunRecord) -> bool:
-        return str(run.ability_name or "") in CONNECTOR_RUNTIME_ABILITIES
 
     def _prepare_wordpress_operation_execution_input(
         self,
@@ -6221,21 +5901,6 @@ class RuntimeService:
         repository: RuntimeRepository,
         connector_envelope: dict[str, Any],
     ) -> dict[str, Any]:
-        def record_embedding_usage(
-            provider_id: str,
-            provider_request: ProviderExecutionRequest,
-            provider_result: ProviderExecutionResult | None,
-            provider_error: ProviderExecutionError | None,
-        ) -> None:
-            self._record_site_knowledge_embedding_provider_call(
-                run,
-                repository=repository,
-                provider_id=provider_id,
-                provider_request=provider_request,
-                provider_result=provider_result,
-                provider_error=provider_error,
-            )
-
         source_artifact = self._load_wordpress_operation_artifact_input(
             repository,
             site_id=run.site_id,
@@ -6248,10 +5913,9 @@ class RuntimeService:
         prepared_input = self.wordpress_operation_runtime.apply_site_knowledge_reference(
             site_id=run.site_id,
             run_id=run.run_id,
-            session=repository.session,
             input_payload=connector_envelope,
             provider_input=provider_input,
-            embedding_usage_callback=record_embedding_usage,
+            site_knowledge_for_run=lambda: self._site_knowledge_for_run(run, repository=repository),
         )
         # Grounding content is transient; providers cannot supply citation identities.
         setattr(  # noqa: B010 - per-execution evidence, never an ORM column.
@@ -6310,28 +5974,21 @@ class RuntimeService:
             ) from error
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
+        policy.pop(
+            "embedding_price_cny", None
+        )  # Only an admitted server snapshot can price segments.
         if request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
             policy.setdefault("allow_fallback", False)
         if request.execution_pattern == "whole_run_offload":
             task_backend = policy.get("task_backend")
             if not isinstance(task_backend, dict) or not task_backend:
-                policy["task_backend"] = {
-                    "enabled": True,
-                    "mode": "queue",
-                    "callback_mode": "polling_preferred",
-                    "polling_interval_sec": 5,
-                }
+                policy["task_backend"] = polling_queue_backend(SITE_KNOWLEDGE_POLL_SECONDS)
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "task_backend": (
                 policy.get("task_backend") if isinstance(policy.get("task_backend"), dict) else {}
             ),
@@ -6339,27 +5996,17 @@ class RuntimeService:
         return policy
 
     def _build_cloud_batch_runtime_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         if request.execution_pattern == "whole_run_offload":
             task_backend = policy.get("task_backend")
             if not isinstance(task_backend, dict) or not task_backend:
-                policy["task_backend"] = {
-                    "enabled": True,
-                    "mode": "queue",
-                    "callback_mode": "polling_preferred",
-                    "polling_interval_sec": 10,
-                }
+                policy["task_backend"] = polling_queue_backend(CLOUD_BATCH_POLL_SECONDS)
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or CLOUD_BATCH_RUNTIME_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": "cloud_batch_runtime_result.v1",
             "runtime_owner": "npcink-local-automation-runtime",
             "cloud_role": "runtime_detail",
@@ -6372,18 +6019,13 @@ class RuntimeService:
         return policy
 
     def _build_media_batch_plan_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or MEDIA_BATCH_PLAN_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "plan_contract": "media_derivative_batch_plan.v1",
             "final_writes": "core_proposal_required",
             "direct_wordpress_write": False,
@@ -6391,18 +6033,13 @@ class RuntimeService:
         return policy
 
     def _build_media_governance_audit_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or MEDIA_GOVERNANCE_AUDIT_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": MEDIA_GOVERNANCE_AUDIT_RESULT_CONTRACT,
             "cloud_role": "runtime_detail",
             "inventory_owner": "local_wordpress_host",
@@ -6414,18 +6051,13 @@ class RuntimeService:
         return policy
 
     def _build_site_ops_analysis_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or SITE_OPS_ANALYSIS_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": SITE_OPS_ANALYSIS_RESULT_CONTRACT,
             "cloud_role": "runtime_detail",
             "write_posture": "suggestion_only",
@@ -6448,22 +6080,12 @@ class RuntimeService:
         execution_pattern = request.execution_pattern
         if dispatch_mode == IMAGE_CONTEXT_EVIDENCE_DISPATCH_BACKGROUND:
             execution_pattern = "whole_run_offload"
-            policy["task_backend"] = {
-                "enabled": True,
-                "mode": "queue",
-                "callback_mode": "polling_preferred",
-                "polling_interval_sec": 10,
-            }
+            policy["task_backend"] = polling_queue_backend(10)
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or IMAGE_CONTEXT_EVIDENCE_PROFILE_ID,
             "execution_pattern": execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "result_contract": "image_context_evidence.v1",
             "provider_source": "cloud_vision_model",
             "final_writes": "core_proposal_required",
@@ -6478,18 +6100,13 @@ class RuntimeService:
         return policy
 
     def _build_image_source_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id or IMAGE_SOURCE_PROFILE_ID,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "provider_source": "cloud_managed",
             "candidate_contract": "image_candidate.v1",
             "final_writes": "core_proposal_required",
@@ -6498,18 +6115,13 @@ class RuntimeService:
         return policy
 
     def _build_web_search_policy(self, request: RuntimeRequest) -> dict[str, object]:
-        policy = self._apply_runtime_controls(dict(request.policy), request)
+        policy = self._apply_runtime_controls(request.policy, request)
         policy["allow_fallback"] = False
         policy["execution_contract"] = {
-            "ability_name": request.ability_name,
-            "contract_version": request.contract_version,
+            **build_base_execution_contract(request),
             "profile_id": request.profile_id,
             "execution_pattern": request.execution_pattern,
             "data_classification": request.data_classification,
-            "storage_mode": request.storage_mode,
-            "timeout_seconds": max(0, request.timeout_seconds),
-            "retry_max": max(0, request.retry_max),
-            "retention_ttl": max(0, request.retention_ttl),
             "provider_source": "cloud_managed",
         }
         return policy
@@ -6528,15 +6140,10 @@ class RuntimeService:
         policy: dict[str, object],
         request: RuntimeRequest,
     ) -> dict[str, object]:
-        updated = dict(policy)
-        if request.timeout_seconds > 0:
-            updated["timeout_seconds"] = max(0, int(request.timeout_seconds))
-            updated["timeout_ms"] = max(0, int(request.timeout_seconds)) * 1000
-        if request.retry_max > 0 or request.retry_max == 0:
-            updated["retry_max"] = max(0, int(request.retry_max))
-            updated["max_retries"] = max(0, int(request.retry_max))
-        if request.retention_ttl > 0:
-            updated["retention_ttl"] = max(0, int(request.retention_ttl))
+        updated = policy_with_execution_limits(
+            policy, timeout_seconds=request.timeout_seconds, retry_max=request.retry_max,
+            retention_ttl=request.retention_ttl,
+        )
         normalized_task_backend = normalize_runtime_task_backend(request.task_backend)
         if normalized_task_backend:
             updated["task_backend"] = normalized_task_backend
@@ -6565,7 +6172,7 @@ class RuntimeService:
     ) -> None:
         batch_limits = commercial_decision.get("batch_limits")
         batch_limits = batch_limits if isinstance(batch_limits, dict) else {}
-        max_batch_items = max(0, self._coerce_int(batch_limits.get("max_batch_items"), default=0))
+        max_batch_items = max(0, runtime_int(batch_limits.get("max_batch_items")))
         requested_items = self._resolve_batch_request_size(request)
         if requested_items <= 0:
             return
@@ -6590,7 +6197,7 @@ class RuntimeService:
             items = input_payload.get("items")
             if isinstance(items, list):
                 return len([item for item in items if isinstance(item, dict)])
-            return max(0, self._coerce_int(input_payload.get("per_page"), default=0))
+            return max(0, runtime_int(input_payload.get("per_page")))
         if feature_id == "nightly_site_inspection":
             items = input_payload.get("items")
             if isinstance(items, list):
@@ -6614,18 +6221,69 @@ class RuntimeService:
             return "media_nightly_image_optimize"
         return ""
 
+    def _resolve_model_route(
+        self,
+        request: RuntimeRequest,
+        connector_envelope: dict[str, Any] | None,
+    ) -> tuple[RoutingResolution, dict[str, object]]:
+        resolution = self.routing_service.resolve(
+            profile_id=request.profile_id, execution_kind=request.execution_kind,
+        )
+        if profile_uses_text_pricing(resolution.profile_id, resolution.execution_kind) and any(
+            not candidate.text_dispatch_fingerprint
+            and getattr(self.providers.get(candidate.provider_id), "connection_route", None)
+            is not None
+            for candidate in resolution.candidates
+        ):
+            # A previously configured adapter cannot become an unbound route at admission.
+            raise RoutingNoCandidatesError(resolution.profile_id)
+        slots = self._select_connector_slots(request, connector_envelope, resolution)
+        # Only a profile can prefer an eligible instance. Never reorder fixed slots.
+        if not slots:
+            preferred = str(resolution.default_policy.get("preferred_instance_id") or "").strip()
+            if preferred:
+                resolution.candidates.sort(key=lambda item: item.instance_id != preferred)
+        return resolution, slots
+
+    def _build_model_policy(
+        self,
+        request: RuntimeRequest,
+        resolution: RoutingResolution,
+        execution_contract: dict[str, object],
+        *,
+        slot_policy: dict[str, object],
+    ) -> dict[str, object]:
+        """Resolve and execute share policy precedence, not admission or commit order."""
+        policy = self.contract_validator.apply_execution_contract(
+            self._merge_policy(resolution.default_policy, request.policy),
+            execution_contract=execution_contract,
+        )
+        if self._is_wordpress_ai_connector_managed_request(request):
+            policy = self.wordpress_operation_runtime.apply_managed_policy(
+                policy, default_policy=resolution.default_policy, profile_id=resolution.profile_id,
+            )
+        policy = self._apply_routing_snapshot(policy, resolution)
+        # Final retry limits are enforced after commercial overrides.
+        policy.update(slot_policy)
+        return policy
+
     def _apply_routing_snapshot(
         self,
         merged_policy: dict[str, object],
         resolution: RoutingResolution,
-        *,
-        fixed_slots: bool = False,
     ) -> dict[str, object]:
         policy = dict(merged_policy)
         policy["routing_revision"] = resolution.revision
         policy["routing_candidates"] = [
             self._serialize_routing_candidate(candidate) for candidate in resolution.candidates
         ]
+        if any(candidate.text_dispatch_fingerprint for candidate in resolution.candidates):
+            policy[FROZEN_TEXT_ROUTES] = {
+                candidate.instance_id: candidate.text_dispatch_fingerprint
+                for candidate in resolution.candidates
+            }
+        else:
+            policy.pop(FROZEN_TEXT_ROUTES, None)
         policy["routing_explainability"] = {
             "router_version": resolution.router_version,
             "profile_id": resolution.profile_id,
@@ -6635,25 +6293,24 @@ class RuntimeService:
             "candidate_order": [candidate.instance_id for candidate in resolution.candidates],
             "selection_basis": "resolved_candidate_order",
         }
-        if fixed_slots:
-            policy["connector_primary_instance_id"] = resolution.configured_candidate_ids[0]
-            policy["allow_fallback"] = resolution.default_policy.get("allow_fallback") is True
-            policy["max_retries"] = 0
-            policy["retry_max"] = 0
-        else:
-            policy.pop("connector_primary_instance_id", None)
+        policy.pop("connector_primary_instance_id", None)
         return policy
 
-    def _uses_connector_model_slots(
-        self, request: RuntimeRequest, connector_envelope: dict[str, Any] | None,
-    ) -> bool:
+    def _select_connector_slots(
+        self,
+        request: RuntimeRequest,
+        connector_envelope: dict[str, Any] | None,
+        resolution: RoutingResolution,
+    ) -> dict[str, object]:
+        """Filter candidates in place and return the matching dispatch limits."""
         if connector_envelope is not None:
-            return connector_envelope["operation_contract"]["task"] == "text_generation"
-        return self._is_wordpress_ai_connector_managed_request(request)
+            if connector_envelope["operation_contract"]["task"] != "text_generation":
+                return {}
+        elif not self._is_wordpress_ai_connector_managed_request(request):
+            return {}
 
-    @staticmethod
-    def _limit_connector_model_slots(resolution: RoutingResolution) -> None:
-        limit = 2 if resolution.default_policy.get("allow_fallback") is True else 1
+        allow_fallback = resolution.default_policy.get("allow_fallback") is True
+        limit = 2 if allow_fallback else 1
         by_id = {candidate.instance_id: candidate for candidate in resolution.candidates}
         resolution.candidates = [
             by_id[instance_id]
@@ -6662,25 +6319,10 @@ class RuntimeService:
         ]
         if not resolution.candidates:
             raise RoutingNoCandidatesError(resolution.profile_id)
-
-    def _prefer_routing_candidate(
-        self,
-        resolution: RoutingResolution,
-        policy: dict[str, object],
-    ) -> RoutingResolution:
-        preferred_instance_id = str(policy.get("preferred_instance_id") or "").strip()
-        if not preferred_instance_id:
-            return resolution
-        candidates = list(resolution.candidates)
-        preferred = [
-            candidate for candidate in candidates if candidate.instance_id == preferred_instance_id
-        ]
-        if not preferred:
-            return resolution
-        resolution.candidates = preferred + [
-            candidate for candidate in candidates if candidate.instance_id != preferred_instance_id
-        ]
-        return resolution
+        return {
+            "connector_primary_instance_id": resolution.configured_candidate_ids[0],
+            "allow_fallback": allow_fallback,
+        }
 
     def _apply_commercial_policy_overrides(
         self,
@@ -6688,20 +6330,14 @@ class RuntimeService:
         *,
         commercial_decision: dict[str, object],
     ) -> dict[str, object]:
-        policy = dict(merged_policy)
         overrides = commercial_decision.get("runtime_policy_overrides")
         overrides = overrides if isinstance(overrides, dict) else {}
-        for key, value in overrides.items():
-            if (
-                key == "task_backend"
-                and isinstance(policy.get("task_backend"), dict)
-                and isinstance(value, dict)
-            ):
-                task_backend = self._dict_or_empty(policy.get("task_backend"))
-                task_backend.update(value)
-                policy["task_backend"] = task_backend
-                continue
-            policy[key] = value
+        policy = {**merged_policy, **overrides}
+        backend = merged_policy.get("task_backend")
+        backend_override = overrides.get("task_backend")
+        if isinstance(backend, dict) and isinstance(backend_override, dict):
+            # Never mutate the original backend: it also defines the contract ceiling.
+            policy["task_backend"] = {**backend, **backend_override}
         policy = self.contract_validator.enforce_policy_within_execution_contract(policy)
         execution_contract = policy.get("execution_contract")
         if (
@@ -6733,6 +6369,14 @@ class RuntimeService:
             "price_cache_read": candidate.price_cache_read,
             "price_cache_write": candidate.price_cache_write,
             "capability_tags": candidate.capability_tags,
+            **(
+                {IMAGE_PRICE_CNY: dict(candidate.image_price_cny)}
+                if candidate.image_price_cny is not None else {}
+            ),
+            **(
+                {TEXT_PRICE_CNY: dict(candidate.text_price_cny)}
+                if candidate.text_price_cny is not None else {}
+            ),
         }
 
     def _deserialize_routing_candidates(self, policy: dict[str, object]) -> list[RoutingCandidate]:
@@ -6744,54 +6388,40 @@ class RuntimeService:
         for item in raw_candidates:
             if not isinstance(item, dict):
                 continue
-            candidates.append(
-                RoutingCandidate(
-                    provider_id=str(item.get("provider_id") or ""),
-                    model_id=str(item.get("model_id") or ""),
-                    instance_id=str(item.get("instance_id") or ""),
-                    endpoint_variant=str(item.get("endpoint_variant") or ""),
-                    region=str(item.get("region") or ""),
-                    weight=max(0, self._coerce_int(item.get("weight"), default=0)),
-                    health_status=str(item.get("health_status") or "unknown"),
-                    context_window=self._coerce_optional_positive_int(
-                        item.get("context_window")
-                    ),
-                    price_input=self._coerce_float(item.get("price_input")),
-                    price_output=self._coerce_float(item.get("price_output")),
-                    price_cache_read=self._coerce_float(item.get("price_cache_read")),
-                    price_cache_write=self._coerce_float(item.get("price_cache_write")),
-                    capability_tags=[
-                        str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
-                    ],
-                )
+            window = runtime_int(item.get("context_window"))
+            text_price_cny = read_text_price_cny(item)
+            candidate = RoutingCandidate(
+                provider_id=str(item.get("provider_id") or ""),
+                model_id=str(item.get("model_id") or ""),
+                instance_id=str(item.get("instance_id") or ""),
+                endpoint_variant=str(item.get("endpoint_variant") or ""),
+                region=str(item.get("region") or ""),
+                weight=max(0, runtime_int(item.get("weight"))),
+                health_status=str(item.get("health_status") or "unknown"),
+                context_window=window if window > 0 else None,
+                price_input=self._coerce_float(item.get("price_input")),
+                price_output=self._coerce_float(item.get("price_output")),
+                price_cache_read=self._coerce_float(item.get("price_cache_read")),
+                price_cache_write=self._coerce_float(item.get("price_cache_write")),
+                text_price_cny=text_price_cny,
+                image_price_cny=read_image_price_cny(item),
+                capability_tags=[
+                    str(tag) for tag in item.get("capability_tags", []) if isinstance(tag, str)
+                ],
             )
-        return [
-            candidate
-            for candidate in candidates
-            if candidate.provider_id and candidate.model_id and candidate.instance_id
-        ]
+            if candidate.provider_id and candidate.model_id and candidate.instance_id:
+                candidates.append(candidate)
+        return candidates
 
-    def _resolve_run_routing_candidate(self, run: RunRecord) -> RoutingCandidate:
-        policy = run.policy_json if isinstance(run.policy_json, dict) else {}
+    def _resolve_image_context_evidence_candidate(
+        self, run: RunRecord, policy: dict[str, object],
+    ) -> RoutingCandidate:
         candidates = self._deserialize_routing_candidates(policy)
         if candidates:
             return candidates[0]
-        resolution = self.routing_service.resolve(
-            profile_id=run.profile_id,
-            execution_kind=(
-                "vision" if self._is_image_context_evidence_run(run) else run.execution_kind
-            ),
-        )
-        return resolution.selected_candidate
-
-    def _should_enqueue(
-        self,
-        request: RuntimeRequest,
-        merged_policy: dict[str, object],
-    ) -> bool:
-        if request.execution_pattern == "whole_run_offload":
-            return self.run_projector.is_task_backend_enabled(merged_policy)
-        return False
+        return self.routing_service.resolve(
+            profile_id=run.profile_id, execution_kind="vision",
+        ).selected_candidate
 
     def _build_execution_response(
         self,
@@ -6929,20 +6559,14 @@ class RuntimeService:
             "error_code": run.error_code or "",
             "error_message": run.error_message or "",
             "summary": {
-                "items_scanned": self._coerce_int(summary.get("items_scanned"), default=0),
-                "items_succeeded": self._coerce_int(
+                "items_scanned": runtime_int(summary.get("items_scanned")),
+                "items_succeeded": runtime_int(
                     summary.get("items_succeeded"),
-                    default=self._coerce_int(summary.get("items_scanned"), default=0),
+                    default=runtime_int(summary.get("items_scanned")),
                 ),
-                "items_failed": self._coerce_int(summary.get("items_failed"), default=0),
-                "reviewable_count": self._coerce_int(
-                    operator_summary.get("reviewable_count"),
-                    default=0,
-                ),
-                "blocked_count": self._coerce_int(
-                    operator_summary.get("blocked_count"),
-                    default=0,
-                ),
+                "items_failed": runtime_int(summary.get("items_failed")),
+                "reviewable_count": runtime_int(operator_summary.get("reviewable_count")),
+                "blocked_count": runtime_int(operator_summary.get("blocked_count")),
                 "average_score": self._coerce_float(summary.get("average_score")) or 0.0,
                 "score_version": str(summary.get("score_version") or ""),
             },
@@ -7132,24 +6756,6 @@ class RuntimeService:
         if storage_mode == RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL:
             return RUNTIME_STORAGE_MODE_FULL_STORE_WITH_TTL
         return RUNTIME_STORAGE_MODE_RESULT_ONLY
-
-    def _coerce_int(self, value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
-
-    def _coerce_optional_positive_int(self, value: object | None) -> int | None:
-        normalized = self._coerce_int(value, default=0)
-        return normalized if normalized > 0 else None
 
     def _coerce_float(self, value: object | None) -> float | None:
         if value is None:

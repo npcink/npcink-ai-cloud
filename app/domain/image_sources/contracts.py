@@ -12,6 +12,7 @@ IMAGE_SOURCE_ABILITY_FAMILY = "knowledge"
 IMAGE_SOURCE_DATA_CLASSIFICATION = "public_reference_media"
 IMAGE_CANDIDATE_CONTRACT = "image_candidate.v1"
 
+
 ALLOWED_IMAGE_SOURCE_PROVIDERS = frozenset({"auto", "cloud", "unsplash", "pixabay", "pexels"})
 ALLOWED_IMAGE_SOURCE_ORIENTATIONS = frozenset({"", "landscape", "portrait", "squarish", "square"})
 

@@ -10,7 +10,7 @@ import pytest
 from app.domain.routing.models import RoutingResolution
 from app.domain.runtime.contract_validation import RuntimeContractValidator
 from app.domain.runtime.errors import RuntimeExecutionContractError
-from app.domain.runtime.models import RuntimeRequest
+from app.domain.runtime.models import RuntimeRequest, model_max_retries, model_timeout_ms
 
 
 class RecordingCallbackDelivery:
@@ -205,11 +205,29 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
                 contract_version="web_search.v1",
                 input_payload={
                     "contract_version": "web_search.v1",
+                    "query": "WordPress editor",
                     "write_posture": "suggestion_only",
                 },
             ),
         ),
     ]
+
+
+@pytest.mark.parametrize("family", [
+    "cloud_batch_runtime", "image_source", "audio_generation", "image_generation",
+    "media_batch_plan", "media_governance_audit", "site_ops_analysis",
+    "image_context_evidence", "web_search",
+])
+def test_family_rejects_unknown_ability_before_payload_pattern_and_limits(family: str) -> None:
+    validator, _ = _validator()
+    request = _request(
+        ability_name="invalid", contract_version="invalid", input_payload={},
+        execution_pattern="invalid", timeout_seconds=3601,
+    )
+    with pytest.raises(RuntimeExecutionContractError) as caught:
+        getattr(validator, f"validate_{family}_contract")(request)
+    assert caught.value.error_code == f"{family}.unknown_ability"
+    assert caught.value.message == f"{family.replace('_', ' ')} ability_name is not supported"
 
 
 @pytest.mark.parametrize(("method_name", "runtime_request"), _family_requests())
@@ -701,3 +719,32 @@ def test_runtime_service_delegates_without_private_validation_wrappers() -> None
             "_enforce_policy_within_execution_contract",
         }
     )
+
+
+@pytest.mark.parametrize("limits, retries", [({}, 2), ({"retry_max": 0}, 0)])
+def test_zero_timeout_inherits_but_explicit_zero_retries_disables_retries(
+    limits: dict[str, int], retries: int,
+) -> None:
+    validator, _ = _validator()
+    defaults = {"timeout_ms": 12001, "max_retries": 2}
+    policy = validator.apply_execution_contract(
+        defaults, execution_contract={"timeout_seconds": 0, **limits},
+    )
+    assert policy["timeout_ms"] == 12001 and policy["max_retries"] == retries
+    assert defaults == {"timeout_ms": 12001, "max_retries": 2}
+
+
+@pytest.mark.parametrize(
+    ("raw", "timeout", "retries", "planner_timeout"),
+    [
+        (None, 30_000, 0, 12_000), ("bad", 30_000, 0, 12_000), (" 12 ", 12, 12, 12),
+        (0, 1, 0, 1), (-3, 1, 0, 1), (2.9, 2, 2, 2), (30_000, 30_000, 30_000, 30_000),
+    ],
+)
+def test_model_policy_reads_use_the_same_legacy_numbers_and_distinct_floors(
+    raw: object, timeout: int, retries: int, planner_timeout: int,
+) -> None:
+    policy = {"timeout_ms": raw, "max_retries": raw}
+    assert model_timeout_ms(policy) == timeout
+    assert model_max_retries(policy) == retries
+    assert model_timeout_ms(policy, default=12_000) == planner_timeout

@@ -3,30 +3,31 @@ import { buildAdminApiEnvelope, buildAdminApiErrorEnvelope, installAdminMocks } 
 
 const connections = [
   {
-    connection_id: 'external_tavily',
-    provider_id: 'tavily',
+    connection_id: 'search_deepseek',
+    provider_id: 'deepseek_search',
     provider_type: 'web_search_provider',
     kind: 'web_search_provider',
-    display_name: 'Tavily',
+    display_name: 'DeepSeek Search',
     enabled: true,
     configured: true,
     status: 'ready',
-    base_url: 'https://api.tavily.com',
+    base_url: 'https://api.deepseek.com',
     source_role: 'execution_source',
     capability_ids: ['web_search'],
     runtime_profile_ids: ['web-search.managed'],
-    config: {},
+    config: { query_price_cny: { unit: 'CNY/query', amount: 0, provider_id: 'deepseek_search', base_url: 'https://api.deepseek.com' } },
+    priced_search_sources: ['deepseek_search'],
     metadata: {},
     runtime_effective: true,
     runtime_effective_reason: 'primary',
-    runtime_selection_slot: 'web_search_primary',
+    runtime_selection_slot: 'web_search_deepseek_search',
   },
 ];
 
 async function installExternalServicesHarness(page: Page) {
   await installAdminMocks(page);
   const writes: Array<Record<string, unknown>> = [];
-  let currentConnections = connections.map((connection) => ({ ...connection }));
+  let currentConnections: Array<Record<string, unknown>> = connections.map((connection) => ({ ...connection }));
   await page.route('**/api/admin/provider-connections**', async (route) => {
     const request = route.request();
     const pathname = new URL(request.url()).pathname;
@@ -98,10 +99,11 @@ test('fixed service directory uses a table and one configuration workbench', asy
   });
 
   await expect(page.locator('[data-ui="external-service-table"]')).toBeVisible();
-  await expect(page.locator('[data-external-service-id="tavily"]')).toBeVisible();
-  await expect(page.locator('[data-external-service-id="tavily"]')).toContainText(/Runtime: effective|实际运行：当前生效/i);
-  await expect(page.locator('[data-external-service-id="doubao_search"]')).toBeVisible();
-  await expect(page.locator('[data-external-service-id="jina_reader"]')).toBeVisible();
+  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toBeVisible();
+  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toContainText(/Search available|通搜可用/i);
+  await expect(page.locator('[data-external-service-id="zhihu"]')).toBeVisible();
+  await expect(page.locator('[data-external-service-id]')).toHaveCount(2);
+  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toContainText(/Page: missing price|单页缺有效报价/);
   await expect(page.getByRole('button', { name: /Add|添加/i })).toHaveCount(0);
   await expect(page.locator('aside.admin-sidebar')).toHaveCSS('width', '208px');
   await expect(page.locator('[data-ui="external-service-directory"]')).toHaveScreenshot('admin-external-services-table-pc.png', {
@@ -120,7 +122,7 @@ test('fixed service directory uses a table and one configuration workbench', asy
   await page.setViewportSize({ width: 1056, height: 733 });
   const serviceTable = page.locator('[data-ui="external-service-table"]');
   expect(await serviceTable.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
-  const configure = page.locator('[data-external-service-id="tavily"]').getByRole('button', { name: /Configure|配置/i });
+  const configure = page.locator('[data-external-service-id="deepseek_search"]').getByRole('button', { name: /Configure|配置/i });
   const configureBox = await configure.boundingBox();
   expect(configureBox!.x + configureBox!.width).toBeLessThanOrEqual(1056);
   await configure.click();
@@ -185,12 +187,12 @@ test('stored credentials require explicit replacement and clearing needs confirm
   const writes = await installExternalServicesHarness(page);
   await page.goto('/admin/external-services');
 
-  const tavily = page.locator('[data-external-service-id="tavily"]');
-  await tavily.getByRole('button', { name: /Configure|配置/i }).click();
-  const dialog = page.getByRole('dialog', { name: /Configure Tavily|配置 Tavily/i });
+  const deepseek_search = page.locator('[data-external-service-id="deepseek_search"]');
+  await deepseek_search.getByRole('button', { name: /Configure|配置/i }).click();
+  const dialog = page.getByRole('dialog', { name: /Configure DeepSeek Search|配置 DeepSeek Search/i });
   await expect(dialog.getByText(/Current saved credential remains unchanged|保留当前已保存凭据/i)).toBeVisible();
-  await expect(dialog.locator('[data-external-credential-link="tavily"]')).toHaveText(/Manage API Key|管理 API Key/);
-  await expect(dialog.locator('[data-external-credential-link="tavily"]')).toHaveAttribute('href', 'https://app.tavily.com/home');
+  await expect(dialog.locator('[data-external-credential-link="deepseek_search"]')).toHaveText(/Manage API Key|管理 API Key/);
+  await expect(dialog.locator('[data-external-credential-link="deepseek_search"]')).toHaveAttribute('href', 'https://platform.deepseek.com/api_keys');
   await expect(dialog.getByLabel(/API key|API Key|Token/i)).toHaveCount(0);
   await dialog.getByRole('button', { name: /Replace credential|替换凭据/i }).click();
   await expect(dialog.getByLabel(/API key|API Key|Token/i)).toBeVisible();
@@ -203,58 +205,51 @@ test('stored credentials require explicit replacement and clearing needs confirm
   await expect(configurationTable).toHaveCSS('border-top-width', '0px');
   await expect(configurationTable.locator('[data-configuration-row="service-url"]')).toHaveCSS('border-top-width', '0px');
   await expect(dialog.locator('[data-ui="admin-workbench-close"]')).toHaveCSS('border-top-width', '0px');
-  await expect(dialog.locator('[data-configuration-row="service-url"]')).toContainText('https://api.tavily.com');
+  await expect(dialog.locator('[data-configuration-row="service-url"]')).toContainText('https://api.deepseek.com');
   await dialog.getByRole('button', { name: /Clear credential and disable|清除凭据并停用/i }).click();
-  await expect(dialog.getByText(/Clear the credential for Tavily|确认清除 Tavily/i)).toBeVisible();
+  await expect(dialog.getByText(/Clear the credential for DeepSeek Search|确认清除 DeepSeek Search/i)).toBeVisible();
   await expect(dialog.getByRole('button', { name: /^Save$|^保存$/i })).toHaveCount(0);
   await dialog.getByRole('button', { name: /Clear and disable|确认清除并停用/i }).click();
   await expect.poll(() => writes.length).toBe(1);
   expect(writes[0]).toMatchObject({
-    provider_id: 'tavily',
+    provider_id: 'deepseek_search',
+    connection_id: 'search_deepseek',
+    config: connections[0].config,
     enabled: false,
     credential: '',
   });
 
-  const reader = page.locator('[data-external-service-id="jina_reader"]');
-  await reader.getByRole('button', { name: /Configure|配置/i }).click();
-  const readerDialog = page.getByRole('dialog', { name: /Configure Jina Reader|配置 Jina Reader/i });
-  await expect(readerDialog.locator('[data-external-credential-link]')).toHaveCount(0);
-  await readerDialog.getByLabel(/Enable for runtime calls|启用于运行时调用/i).check();
-  await readerDialog.getByRole('button', { name: /Save settings|保存设置|^Save$|^保存$/i }).click();
+  await page.locator('[data-external-service-id="zhihu"]').getByRole('button', { name: /Configure|配置/i }).click();
+  const zhihu = page.getByRole('dialog');
+  await zhihu.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('synthetic');
+  await zhihu.getByRole('checkbox').check();
+  await zhihu.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect.poll(() => writes.length).toBe(2);
-  expect(writes[1]).toMatchObject({
-    provider_id: 'jina_reader',
-    enabled: true,
-    source_role: 'execution_source',
-    runtime_profile_ids: ['web-search.reader'],
-    metadata: {
-      ui_source: 'external_services',
-      service_role: 'enhancer',
-    },
-  });
+  expect(writes[1]).toMatchObject({ provider_id: 'zhihu', enabled: true, source_role: 'execution_source',
+    runtime_profile_ids: ['web-search.managed'], metadata: { ui_source: 'external_services', service_role: 'primary' } });
 });
 
 test('connection test feedback stays with the affected service row', async ({ page }) => {
   await installExternalServicesHarness(page);
   await page.goto('/admin/external-services');
 
-  const tavily = page.locator('[data-external-service-id="tavily"]');
-  await tavily.getByRole('button', { name: /^Test$|^测试$/i }).click();
-  await expect(page.locator('[data-external-service-feedback="tavily"]')).toContainText(/Connection test passed|连接测试通过/i);
+  const deepseek_search = page.locator('[data-external-service-id="deepseek_search"]');
+  await deepseek_search.getByRole('button', { name: /^Test$|^测试$/i }).click();
+  await expect(page.locator('[data-external-service-feedback="deepseek_search"]')).toContainText(/Connection test passed|连接测试通过/i);
 });
 
 
 test('external supplier test translates network failures in row feedback', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
   await installExternalServicesHarness(page);
-  await page.route('**/api/admin/provider-connections/external_tavily/test', async (route) => {
+  await page.route('**/api/admin/provider-connections/search_deepseek/test', async (route) => {
     await route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify(
       buildAdminApiErrorEnvelope('web search provider request failed', 'provider.network_error')
     ) });
   });
   await page.goto('/admin/external-services');
-  await page.locator('[data-external-service-id="tavily"]').getByRole('button', { name: '测试', exact: true }).click();
-  await expect(page.locator('[data-external-service-feedback="tavily"]')).toContainText('无法连接供应商');
+  await page.locator('[data-external-service-id="deepseek_search"]').getByRole('button', { name: '测试', exact: true }).click();
+  await expect(page.locator('[data-external-service-feedback="deepseek_search"]')).toContainText('无法连接供应商');
   await expect(page.getByText('web search provider request failed')).toHaveCount(0);
 });
 
@@ -270,11 +265,11 @@ for (const responseKind of ['unavailable', 'malformed'] as const) {
     await page.goto('/admin/external-services');
     await expect(page.getByRole('button', { name: /Retry|重试/ })).toBeVisible();
     await expect(page.locator('[data-ui="external-service-table"]')).toHaveCount(0);
-    await expect(page.locator('[data-ui="backoffice-page-header"]')).not.toContainText('0/10');
+    await expect(page.locator('[data-ui="backoffice-page-header"]')).not.toContainText('0/5');
     expect(writes).toHaveLength(0);
     fail = false;
     await page.getByRole('button', { name: /Retry|重试/ }).click();
-    await expect(page.locator('[data-external-service-id="tavily"]')).toBeVisible();
+    await expect(page.locator('[data-external-service-id="deepseek_search"]')).toBeVisible();
   });
 }
 
@@ -286,14 +281,14 @@ test('saved changes with failed readback freeze the stale snapshot and retry onl
     await route.fulfill({ status: 503, json: buildAdminApiErrorEnvelope('unavailable', 'provider.unavailable') });
   });
   await page.goto('/admin/external-services');
-  const row = page.locator('[data-external-service-id="tavily"]');
+  const row = page.locator('[data-external-service-id="deepseek_search"]');
   await row.getByRole('button', { name: /Configure|配置/ }).click();
   const dialog = page.getByRole('dialog');
   await dialog.getByRole('checkbox').uncheck();
   failRead = true;
   await dialog.getByRole('button', { name: /^Save$|^保存$/ }).click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.locator('[data-external-service-feedback="tavily"]')).toContainText(/do not save again|无需再次保存/);
+  await expect(page.locator('[data-external-service-feedback="deepseek_search"]')).toContainText(/do not save again|无需再次保存/);
   await expect(page.locator('[data-ui="external-stale-snapshot"]')).toBeVisible();
   await expect(row.getByRole('button', { name: /Configure|配置/ })).toBeDisabled();
   await expect(row.getByRole('button', { name: /^Test$|^测试$/ })).toBeDisabled();
@@ -313,14 +308,14 @@ test(`verification failures survive refresh and unobserved connections remain un
   await page.route('**/api/admin/provider-connections', async route => {
     await route.fulfill({ json: buildAdminApiEnvelope({ connections: [
       { ...connections[0], verification_status: 'failed', attention_required: true, last_error_code: 'provider.authentication_failed' },
-      { ...connections[0], connection_id: 'external_bocha', provider_id: 'bocha', verification_status: 'not_observed' },
+      { ...connections[0], connection_id: 'external_zhihu', provider_id: 'zhihu', verification_status: 'not_observed' },
     ] }) });
   });
   await page.goto('/admin/external-services');
-  const row = page.locator('[data-external-service-id="tavily"]');
+  const row = page.locator('[data-external-service-id="deepseek_search"]');
   await expect(row).toContainText(/Verification failed|验证失败/);
   await expect(row).toContainText('provider.authentication_failed');
-  await expect(page.locator('[data-external-service-id="bocha"]')).toContainText(/Not verified|未验证/);
+  await expect(page.locator('[data-external-service-id="zhihu"]')).toContainText(/Not verified|未验证/);
   await page.reload();
   await expect(row).toContainText(/Verification failed|验证失败/);
   await page.screenshot({ path: testInfo.outputPath(`external-verification-${theme}.png`), fullPage: true, animations: 'disabled' });
@@ -351,4 +346,63 @@ test('service categories support URL replay, browser history and keyboard tabs o
   await expect(images).toHaveAttribute('aria-selected', 'true');
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('external-categories-900.png'), fullPage: true });
+});
+
+for (const width of [1440, 900]) {
+  test(`single image source policy and pinned restrictions at ${width}px`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: 1000 });
+    const writes = await installExternalServicesHarness(page);
+    await page.route('**/api/admin/provider-connections', route => route.fulfill({ json: buildAdminApiEnvelope({
+      connections: ['pexels', 'unsplash'].map(id => ({
+        ...connections[0], connection_id: `external_${id}`, provider_id: id, display_name: id,
+        provider_type: 'image_source_provider', kind: 'image_source_provider',
+        capability_ids: ['image_source'], runtime_profile_ids: ['image-source.managed'],
+        runtime_effective: id === 'unsplash', runtime_selection_slot: 'image_source',
+        runtime_effective_reason: id === 'unsplash' ? 'selectable' : 'restricted',
+        config: id === 'pexels' ? { provider_mode: 'unsplash' } : {},
+      })),
+    }) }));
+    await page.goto('/admin/external-services?category=image');
+    const pinned = page.locator('[data-external-service-id="unsplash"]');
+    await expect(pinned).toContainText(/Available for selection|可选用/);
+    await expect(page.locator('[data-external-service-id="pexels"]')).toContainText(/Restricted by configuration|受配置限制/);
+    await expect(page.locator('[data-external-service-id="pixabay"]')).toContainText(/Disabled|停用/);
+    await expect(page.locator('body')).toContainText(/One source per search|每次只搜索一家/);
+    await expect(page.locator('body')).not.toContainText(/parallel|并行/i);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`single-${width}.png`), fullPage: true });
+    await pinned.getByRole('button', { name: /Configure|配置/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toContainText(/Defaults to Pexels|未指定时默认 Pexels/);
+    await page.screenshot({ path: testInfo.outputPath(`policy-${width}.png`) });
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    expect(writes).toHaveLength(0);
+  });
+}
+
+
+test('secondary prices never authorize a probe; retired rows allow disable and clear only', async ({ page }) => {
+  const writes = await installExternalServicesHarness(page);
+  await page.route('**/api/admin/provider-connections', route => route.fulfill({ json: buildAdminApiEnvelope({ connections: [
+    { ...connections[0], priced_search_sources: ['deepseek_fetch'] },
+    { ...connections[0], connection_id: 'z', provider_id: 'zhihu', priced_search_sources: ['zhihu_hot_list'] },
+    { ...connections[0], connection_id: 'old', provider_id: 'jina_reader', display_name: 'Jina Reader', runtime_effective: false },
+  ] }) }));
+  await page.goto('/admin/external-services');
+  for (const id of ['deepseek_search', 'zhihu']) await expect(page.locator(`[data-external-service-id="${id}"]`).getByRole('button', { name: /^(Test|测试)$/ })).toBeDisabled();
+  const row = page.locator('[data-external-service-id="retired:old"]');
+  await expect(row.getByRole('button', { name: /^(Test|测试)$/ })).toHaveCount(0);
+  await row.getByRole('button', { name: /Configure|配置/i }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('checkbox')).toHaveCount(0);
+  await dialog.getByRole('button', { name: /^(Disable|停用)$/ }).click();
+  await expect(dialog).toHaveCount(0);
+  await row.getByRole('button', { name: /Configure|配置/i }).click();
+  await dialog.getByRole('button', { name: /Clear credential and disable|清除凭据并停用/i }).click();
+  await dialog.getByRole('button', { name: /Clear and disable|确认清除并停用/i }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  for (const write of writes) expect(write).toMatchObject({ connection_id: 'old', provider_id: 'jina_reader', enabled: false });
+  expect(writes[0]).not.toHaveProperty('credential');
+  expect(writes[1].credential).toBe('');
 });

@@ -88,6 +88,13 @@ def test_gap_counts_records_and_review_share_the_same_cohort(
     context = read("/runs", issue_code=issue, evidence_scope="context")["items"]
     assert {r["run_id"] for r in context} == {"recorded-a", "recorded-b"}
     assert all(r["provider_call_count"] > 0 for r in context)
+    exact = read("/runs", run_id="recorded-a", limit=1)["items"]
+    assert [row["run_id"] for row in exact] == ["recorded-a"]
+    assert exact[0]["provider_call_count"] == (10002 if call_overflow else 1)
+    assert not read("/runs", run_id="recorded-a", site_id="other")["items"]
+    for capability in ("text", "text.ai", "test/closure"):
+        assert read(capability=capability)["totals"] == summary["totals"]
+        assert read("/runs", capability=capability, issue_code=issue)["items"] == affected
     bounded = read("/runs", issue_code=issue, limit=1)
     assert len(bounded["items"]) == 1 and bounded["truncated"]
     assert read("/runs", issue_code=issue, site_id="other")["items"][0]["run_id"] == "foreign-gap"

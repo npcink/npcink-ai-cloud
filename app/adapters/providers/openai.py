@@ -5,7 +5,7 @@ import binascii
 import math
 import re
 import time
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -24,43 +24,46 @@ from app.adapters.providers.base import (
     ProviderMediaCandidate,
 )
 from app.adapters.providers.compatibility import (
+    DEFAULT_TEXT_ENDPOINT,
+    TEXT_ENDPOINTS,
     NormalizedProviderUsage,
     TokenCostEstimate,
     build_prompt_cache_key,
     estimate_token_cost,
     normalize_openai_usage,
     normalize_provider_error_code,
+    read_openai_usage,
 )
 from app.adapters.providers.image_capabilities import (
     IMAGE_ENDPOINTS,
     image_capability_declarations,
 )
 from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
+from app.domain.provider_connections.model_identity import (
+    normalize_namespace,
+    resolve_catalog_model_id,
+    resolve_runtime_model_id,
+)
 from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
 )
 
-DEEPSEEK_MODEL_PRICING_PER_MILLION: dict[str, dict[str, float]] = {
-    "deepseek-v4-flash": {
-        "input_cache_hit": 0.0028,
-        "input_cache_miss": 0.14,
-        "output": 0.28,
-    },
-    "deepseek-chat": {
-        "input_cache_hit": 0.0028,
-        "input_cache_miss": 0.14,
-        "output": 0.28,
-    },
-    "deepseek-reasoner": {
-        "input_cache_hit": 0.0028,
-        "input_cache_miss": 0.14,
-        "output": 0.28,
-    },
-    "deepseek-v4-pro": {
-        "input_cache_hit": 0.003625,
-        "input_cache_miss": 0.435,
-        "output": 0.87,
-    },
+# Frozen ID-only fallback. Dedicated adapters without a preview recognize only
+# the shared subset; prefer a declared feature instead of extending either list.
+LEGACY_IMAGE_MODEL_HINTS = (
+    "grok-imagine", "image-quality", "gpt-image", "kolors", "qwen-image", "image-generation",
+)
+_OPENAI_IMAGE_MODEL_HINTS = (*LEGACY_IMAGE_MODEL_HINTS, "z-image", "ernie-image")
+
+# Frozen compatibility only for previously priced IDs without a complete catalog rate.
+# Do not add models here. See docs/engineering/provider-simplification.md.
+_LEGACY_FLASH_RATES = (0.14, 0.28, 0.0028)  # input, output, cached input per million
+_LEGACY_DEEPSEEK_RATES = {
+    "deepseek-v4-flash": _LEGACY_FLASH_RATES,
+    "deepseek-chat": _LEGACY_FLASH_RATES,
+    "deepseek-reasoner": _LEGACY_FLASH_RATES,
+    "deepseek-v4-pro": (0.435, 0.87, 0.003625),
 }
 MAX_UPSTREAM_ERROR_MESSAGE_CHARS = 4000
 MAX_REQUEST_METADATA_ENTRIES = 16
@@ -122,7 +125,7 @@ def _truncate_upstream_error_message(value: str) -> str:
     return f"{value[:MAX_UPSTREAM_ERROR_MESSAGE_CHARS]}...[truncated]"
 
 
-def _normalize_model_metadata_overrides(
+def normalize_model_metadata_overrides(
     value: object,
 ) -> dict[str, dict[str, object]]:
     if not isinstance(value, dict):
@@ -163,7 +166,7 @@ def _normalize_model_metadata_overrides(
                     override[key] = feature
                 continue
             if key == "endpoint_variant":
-                if raw_value in ("ollama_chat", "image_generations", "image_edits"):
+                if raw_value in (*TEXT_ENDPOINTS, *IMAGE_ENDPOINTS.values()):
                     override[key] = raw_value
                 continue
             if key == "endpoint_variants":
@@ -205,6 +208,30 @@ def _normalize_model_metadata_overrides(
     return normalized
 
 
+def model_metadata_override(
+    overrides: dict[str, dict[str, object]], upstream_id: str, catalog_id: str,
+) -> dict[str, object]:
+    # Select a whole record: never mix declarations from different revisions.
+    return overrides.get(upstream_id, overrides.get(catalog_id, {}))
+
+
+def text_endpoint_matches(endpoint: str, override: dict[str, object]) -> bool:
+    declared = override.get("endpoint_variant")
+    if declared in TEXT_ENDPOINTS:
+        return endpoint == declared
+    return endpoint != "ollama_chat"  # Native Ollama always needs an explicit declaration.
+
+
+def responses_nonthinking_model(base_url: str, default_effort: object) -> str | None:
+    """ADR-054: only map an explicit opt-out on the documented direct route."""
+    if (
+        str(default_effort or "").strip().lower() == "none"
+        and base_url.rstrip("/") in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+    ):
+        return "deepseek-flash"
+    return None
+
+
 def normalize_provider_output_hosts(value: Iterable[str]) -> tuple[str, ...]:
     """Normalize exact provider-owned hosts for private media fetch seams."""
 
@@ -235,6 +262,7 @@ def normalize_provider_image_output_hosts(value: Iterable[str]) -> tuple[str, ..
 
 
 class OpenAIProviderAdapter:
+    direct_image_origin: str | None = None
     provider_id = "openai"
     display_name = "OpenAI Compatible"
     adapter_type = "openai"
@@ -243,6 +271,7 @@ class OpenAIProviderAdapter:
         self,
         *,
         base_url: str = "https://api.openai.com/v1",
+        environment_base_url: str = "",
         api_key: str | None = None,
         organization: str | None = None,
         timeout_seconds: float = 30.0,
@@ -261,7 +290,11 @@ class OpenAIProviderAdapter:
         model_metadata_overrides: object = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        self.base_url = base_url.rstrip("/")
+        # Environment fallback is not part of the saved, verifiable connection.
+        self.base_url = (base_url or environment_base_url).rstrip("/")
+        self._responses_nonthinking_model = responses_nonthinking_model(
+            base_url, default_reasoning_effort,
+        )
         self.api_key = api_key
         self.organization = organization
         self.timeout_seconds = timeout_seconds
@@ -275,7 +308,7 @@ class OpenAIProviderAdapter:
             for key, value in (extra_headers or {}).items()
             if str(key).strip() and str(value).strip()
         }
-        self.model_namespace_prefix = str(model_namespace_prefix or "").strip().strip("/")
+        self.model_namespace_prefix = normalize_namespace(model_namespace_prefix)
         self.provider_label = str(provider_label or "").strip()
         self.image_output_hosts = normalize_provider_image_output_hosts(image_output_hosts)
         normalized_image_response_format = str(image_response_format or "").strip().lower()
@@ -299,8 +332,7 @@ class OpenAIProviderAdapter:
             if prompt_cache_affinity_enabled is None
             else bool(prompt_cache_affinity_enabled)
         )
-        self._prompt_cache_key_supported = self.prompt_cache_affinity_enabled
-        self.model_metadata_overrides = _normalize_model_metadata_overrides(
+        self.model_metadata_overrides = normalize_model_metadata_overrides(
             model_metadata_overrides
         )
         if self.provider_label:
@@ -474,16 +506,21 @@ class OpenAIProviderAdapter:
         )
 
     def _fetch_http_catalog(self) -> ProviderCatalogSnapshot:
+        return self._read_http_catalog("/models", self._build_catalog_model_seed)
+
+    def _read_http_catalog(
+        self, path: str, build_model: Callable[[Any], CatalogModelSeed | None],
+    ) -> ProviderCatalogSnapshot:
         try:
             with self._build_catalog_client() as client:
-                response = client.get("/models")
+                response = client.get(path)
                 response.raise_for_status()
         except httpx.TimeoutException as error:
             raise ProviderCatalogRefreshError(
                 self.provider_id, "timeout", "provider catalog refresh timed out"
             ) from error
         except httpx.HTTPStatusError as error:
-            message = self._extract_http_error_message(error.response)
+            _, message, _ = self._read_http_error(error.response)
             raise ProviderCatalogRefreshError(
                 self.provider_id,
                 f"http_{error.response.status_code}",
@@ -514,7 +551,7 @@ class OpenAIProviderAdapter:
 
         catalog_models: list[CatalogModelSeed] = []
         for raw_model in raw_models:
-            model_seed = self._build_catalog_model_seed(raw_model)
+            model_seed = build_model(raw_model)
             if model_seed is None:
                 continue
             catalog_models.append(model_seed)
@@ -540,11 +577,18 @@ class OpenAIProviderAdapter:
             name for name, endpoint in IMAGE_ENDPOINTS.items()
             if endpoint == request.endpoint_variant
         ), None)
-        if capability:
-            upstream_id = self._resolve_runtime_model_id(request.model_id)
-            override = self.model_metadata_overrides.get(
-                upstream_id, self.model_metadata_overrides.get(request.model_id, {}),
+        upstream_id = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
+        override = model_metadata_override(
+            self.model_metadata_overrides, upstream_id, request.model_id,
+        )
+        if request.endpoint_variant in TEXT_ENDPOINTS and not text_endpoint_matches(
+            request.endpoint_variant, override,
+        ):
+            raise ProviderExecutionError(
+                "provider.invalid_request", "text endpoint changed; refresh the model catalog",
+                retryable=False,
             )
+        if capability:
             choices = override.get("image_capabilities")
             if isinstance(choices, dict) and choices.get(capability) is False:
                 # A stale catalog/binding must not dispatch an operation the
@@ -590,22 +634,11 @@ class OpenAIProviderAdapter:
 
     def _execute_http(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
         endpoint_path, payload = self._build_http_request(request)
-        result_request = request
         started_at = time.monotonic()
 
         try:
             with self._build_client(request.timeout_ms, request.endpoint_variant) as client:
-                # A strict budget includes compatibility resends. The chat
-                # rewrites also do not apply to probes or multipart image edits.
-                response = (
-                    self._post_provider_request(client, endpoint_path, payload)
-                    if (
-                        request.single_provider_attempt
-                        or request.policy.get("capability_probe")
-                        or request.endpoint_variant == "image_edits"
-                    )
-                    else self._post_with_compatibility_retry(client, endpoint_path, payload)
-                )
+                response = self._post_provider_request(client, endpoint_path, payload)
                 response.raise_for_status()
         except httpx.TimeoutException as error:
             raise ProviderExecutionError(
@@ -613,27 +646,34 @@ class OpenAIProviderAdapter:
                 f"provider call exceeded timeout budget for {request.instance_id}",
             ) from error
         except httpx.HTTPStatusError as error:
-            upstream_error_message = self._extract_http_error_message(error.response)
-            error_code = normalize_provider_error_code(
-                self._map_http_status_error(error.response.status_code),
-                message=upstream_error_message,
-                error_type=self._extract_http_error_type(error.response),
-                status_code=error.response.status_code,
+            error_body, upstream_error_message, upstream_error_type = self._read_http_error(
+                error.response,
             )
+            status_code = error.response.status_code
+            error_code = normalize_provider_error_code(
+                self._map_http_status_error(status_code),
+                message=upstream_error_message,
+                error_type=upstream_error_type,
+                status_code=status_code,
+            )
+            reported_usage = None
+            if request.execution_kind == "text" and request.endpoint_variant in TEXT_ENDPOINTS:
+                _, _, reported_usage = self._read_text_usage(request, error_body)
             error_message = (
                 IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE
-                if result_request.endpoint_variant in {"image_generations", "image_edits"}
+                if request.endpoint_variant in {"image_generations", "image_edits"}
                 else (
                     VISION_PROVIDER_ERROR_MESSAGE
-                    if result_request.execution_kind == "vision"
+                    if request.execution_kind == "vision"
                     else upstream_error_message
                 )
             )
             raise ProviderExecutionError(
                 error_code,
                 error_message,
-                retryable=error.response.status_code >= 500 or error.response.status_code == 429,
-                usage_context={"upstream_http_status": error.response.status_code},
+                retryable=status_code >= 500 or status_code == 429,
+                usage_context={"upstream_http_status": status_code},
+                reported_usage=reported_usage,
             ) from error
         except httpx.RequestError as error:
             raise ProviderExecutionError(
@@ -654,104 +694,12 @@ class OpenAIProviderAdapter:
                 "provider response must be a JSON object",
             )
         latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
-        result = self._build_http_result(result_request, response_json, latency_ms)
-        if result_request.endpoint_variant in {"responses", "chat_completions", "ollama_chat"}:
-            result.cache_affinity_applied = bool(
-                payload.get("prompt_cache_key")
-                and self._prompt_cache_key_supported
-            )
-        if result_request.endpoint_variant == "responses" and result.output.get(
-            "response_status"
-        ) in {"incomplete", "failed", "cancelled"}:
-            raise ProviderExecutionError(
-                "provider.output_contract_invalid",
-                f"Responses response ended with {result.finish_reason}",
-                tokens_in=result.tokens_in,
-                tokens_out=result.tokens_out,
-                cost=result.cost,
-                usage_context={
-                    **result.usage_context(),
-                    "response_status": result.output.get("response_status", "unknown"),
-                },
-            )
-        if result_request.endpoint_variant == "chat_completions":
+        result = self._build_http_result(request, response_json, latency_ms, sent_payload=payload)
+        if request.endpoint_variant in {"chat_completions", "ollama_chat"}:
+            result.cache_affinity_applied = bool(payload.get("prompt_cache_key"))
+        if request.endpoint_variant == "chat_completions":
             self._validate_chat_completion_finish_reason(result)
         return result
-
-    def _post_with_compatibility_retry(
-        self,
-        client: httpx.Client,
-        endpoint_path: str,
-        payload: dict[str, Any],
-    ) -> httpx.Response:
-        response = self._post_provider_request(client, endpoint_path, payload)
-        for _compatibility_attempt in range(3):
-            if response.status_code != 400:
-                break
-            retry_payload = dict(payload)
-            if (
-                "prompt_cache_key" in payload
-                and self._response_reports_unsupported_parameter(
-                    response,
-                    "prompt_cache_key",
-                )
-            ):
-                retry_payload.pop("prompt_cache_key", None)
-                self._prompt_cache_key_supported = False
-            elif (
-                "metadata" in payload
-                and self._response_reports_unsupported_parameter(response, "metadata")
-            ):
-                retry_payload.pop("metadata", None)
-            elif (
-                "response_format" in payload
-                and self._response_reports_unavailable_parameter(response, "response_format")
-            ):
-                # Some OpenAI-compatible runtimes advertise JSON mode but
-                # reject the requested format at execution time. Retry once
-                # without the transport hint; the Cloud output contract still
-                # validates and normalizes the returned text.
-                retry_payload.pop("response_format", None)
-            elif (
-                payload.get("temperature") != 1
-                and self._response_requires_temperature_one(response)
-            ):
-                retry_payload["temperature"] = 1
-            else:
-                break
-            payload = retry_payload
-            response = self._post_provider_request(client, endpoint_path, payload)
-        return response
-
-    @staticmethod
-    def _response_reports_unavailable_parameter(
-        response: httpx.Response,
-        parameter: str,
-    ) -> bool:
-        try:
-            payload = response.json()
-        except ValueError:
-            return False
-        error_payload = payload.get("error") if isinstance(payload, dict) else None
-        values: list[object] = [error_payload]
-        if isinstance(error_payload, dict):
-            values.extend(
-                [
-                    error_payload.get("message"),
-                    error_payload.get("param"),
-                    error_payload.get("code"),
-                    error_payload.get("type"),
-                ]
-            )
-        needle = parameter.lower()
-        return any(
-            needle in str(value).lower()
-            and any(
-                marker in str(value).lower()
-                for marker in ("unavailable", "not available", "unsupported")
-            )
-            for value in values
-        )
 
     def _post_provider_request(
         self,
@@ -814,48 +762,6 @@ class OpenAIProviderAdapter:
         except ValueError:
             return False
 
-    @staticmethod
-    def _response_reports_unsupported_parameter(
-        response: httpx.Response,
-        parameter: str,
-    ) -> bool:
-        try:
-            payload = response.json()
-        except ValueError:
-            return False
-        error_payload = payload.get("error") if isinstance(payload, dict) else None
-        values: list[object] = [error_payload]
-        if isinstance(error_payload, dict):
-            values.extend(
-                [
-                    error_payload.get("message"),
-                    error_payload.get("param"),
-                    error_payload.get("code"),
-                    error_payload.get("type"),
-                ]
-            )
-        values.append(payload)
-        needle = parameter.lower()
-        return any(
-            needle in str(value).lower() and "unsupported" in str(value).lower()
-            for value in values
-        )
-
-    @staticmethod
-    def _response_requires_temperature_one(response: httpx.Response) -> bool:
-        try:
-            payload = response.json()
-        except ValueError:
-            return False
-        error_payload = payload.get("error") if isinstance(payload, dict) else None
-        message = (
-            error_payload.get("message")
-            if isinstance(error_payload, dict)
-            else error_payload
-        )
-        normalized = str(message or "").strip().lower()
-        return "temperature" in normalized and "only 1 is allowed" in normalized
-
     def _build_client(self, request_timeout_ms: int, endpoint_variant: str = "") -> httpx.Client:
         timeout_seconds = min(
             max(request_timeout_ms / 1000, 0.001),
@@ -876,6 +782,16 @@ class OpenAIProviderAdapter:
             headers=headers,
             timeout=timeout_seconds,
             transport=self.transport,
+            trust_env=not (
+                (
+                    endpoint_variant == "ollama_embeddings"
+                    and self.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+                )
+                or (
+                    endpoint_variant == "image_generations"
+                    and self.base_url == self.direct_image_origin
+                )
+            ),
         )
 
     def _build_http_request(
@@ -883,7 +799,7 @@ class OpenAIProviderAdapter:
         request: ProviderExecutionRequest,
     ) -> tuple[str, dict[str, Any]]:
         options = self._resolve_request_options(request.input_payload)
-        runtime_model_id = self._resolve_runtime_model_id(request.model_id)
+        runtime_model_id = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
         if request.endpoint_variant == "ollama_embeddings":
             image = request.input_payload.get("image_base64")
             return "/api/embed", {
@@ -973,54 +889,55 @@ class OpenAIProviderAdapter:
                         native_payload["format"] = schema["schema"]
             return "/api/chat", native_payload
 
-        if request.endpoint_variant == "responses":
-            responses_payload: dict[str, Any] = {
-                "model": runtime_model_id,
-                "input": self._resolve_responses_input(options),
-            }
-            # Ollama's Qwen-VL models emit reasoning until the output budget is
-            # exhausted unless thinking is explicitly disabled.  The OpenAI
-            # compatible endpoint accepts this provider extension and keeps the
-            # final text available to the WordPress vision contract.
-            if "qwen3-vl" in runtime_model_id.lower():
-                responses_payload["think"] = False
-                responses_payload.pop("reasoning_effort", None)
-                responses_payload.pop("reasoning", None)
-                responses_payload.pop("max_reasoning_tokens", None)
-            if isinstance(options.get("temperature"), (int, float)):
-                responses_payload["temperature"] = options["temperature"]
-            if isinstance(options.get("max_output_tokens"), int):
-                responses_payload["max_output_tokens"] = options["max_output_tokens"]
-            self._apply_responses_request_options(responses_payload, options)
-            self._apply_prompt_cache_affinity(responses_payload, request)
-            return "/responses", responses_payload
-
-        chat_payload: dict[str, Any] = {
-            "model": runtime_model_id,
-            "messages": self._resolve_chat_messages(options),
-        }
+        payload: dict[str, Any] = {"model": runtime_model_id}
+        # Preserve the legacy Ollama Qwen3-VL switch before merging extra options.
+        # This does not select the protocol or discard explicit reasoning options.
         if "qwen3-vl" in runtime_model_id.lower():
-            chat_payload["think"] = False
-            # Ollama's OpenAI-compatible Qwen-VL route uses `think` as the
-            # provider switch. Do not send the generic reasoning fields as
-            # they can re-enable hidden reasoning on older Ollama builds.
-            chat_payload.pop("reasoning_effort", None)
-            chat_payload.pop("reasoning", None)
-            chat_payload.pop("max_reasoning_tokens", None)
+            payload["think"] = False
         if isinstance(options.get("temperature"), (int, float)):
-            chat_payload["temperature"] = options["temperature"]
-        if isinstance(options.get("max_tokens"), int):
-            chat_payload["max_tokens"] = options["max_tokens"]
-        self._apply_chat_request_options(chat_payload, options)
-        self._apply_prompt_cache_affinity(chat_payload, request)
-        return "/chat/completions", chat_payload
+            payload["temperature"] = options["temperature"]
+
+        if request.endpoint_variant == "responses":
+            path = "/responses"
+            payload["input"] = self._resolve_responses_input(options)
+            if isinstance(options.get("max_output_tokens"), int):
+                payload["max_output_tokens"] = options["max_output_tokens"]
+            self._apply_responses_request_options(payload, options)
+            if (payload.keys() & {"previous_response_id", "conversation"}
+                    or payload.get("store", False) is not False):
+                items = payload["input"]
+                if payload.get("tools") or (
+                    isinstance(items, list)
+                    and any(
+                        isinstance(item, dict)
+                        and item.get("type") in ("function_call", "function_call_output")
+                        for item in items
+                    )
+                ):
+                    raise ProviderExecutionError(
+                        "provider.input_contract_invalid",
+                        "Responses function calls require stateless requests",
+                    )
+        elif request.endpoint_variant == "chat_completions":
+            path = "/chat/completions"
+            payload["messages"] = self._resolve_chat_messages(options)
+            if isinstance(options.get("max_tokens"), int):
+                payload["max_tokens"] = options["max_tokens"]
+            self._apply_chat_request_options(payload, options)
+        else:
+            raise ProviderExecutionError(
+                "provider.invalid_request", "unsupported text endpoint", retryable=False,
+            )
+
+        self._apply_prompt_cache_affinity(payload, request)
+        return path, payload
 
     def _apply_prompt_cache_affinity(
         self,
         payload: dict[str, Any],
         request: ProviderExecutionRequest,
     ) -> None:
-        if not self._prompt_cache_key_supported:
+        if not self.prompt_cache_affinity_enabled:
             return
         prompt_cache_key = build_prompt_cache_key(
             site_id=request.site_id,
@@ -1038,7 +955,10 @@ class OpenAIProviderAdapter:
         request: ProviderExecutionRequest,
         response_json: dict[str, Any],
         latency_ms: int,
+        *,
+        sent_payload: dict[str, Any],
     ) -> ProviderExecutionResult:
+        cost_estimate: TokenCostEstimate | None
         if request.endpoint_variant in {"embeddings", "ollama_embeddings"}:
             data = response_json.get("data")
             first_embedding = data[0] if isinstance(data, list) and data else {}
@@ -1058,11 +978,7 @@ class OpenAIProviderAdapter:
                 input_field="prompt_tokens",
                 output_field="completion_tokens",
             )
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage,
-            )
+            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             output = {
                 "embedding": embedding if isinstance(embedding, list) else [],
                 "dimensions": len(embedding) if isinstance(embedding, list) else 0,
@@ -1071,17 +987,9 @@ class OpenAIProviderAdapter:
                 "reported_model_id": self._optional_string(response_json.get("model")),
                 "usage": usage if isinstance(usage, dict) else {},
             }
-            return ProviderExecutionResult(
-                output=output,
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost,
-                uncached_input_tokens=normalized_usage.uncached_input_tokens,
-                cache_read_tokens=normalized_usage.cache_read_tokens,
-                cache_write_tokens=normalized_usage.cache_write_tokens,
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode,
+            return ProviderExecutionResult.from_usage(
+                output=output, latency_ms=latency_ms,
+                usage=normalized_usage, estimate=cost_estimate,
             )
 
         if request.endpoint_variant in {"image_generations", "image_edits"}:
@@ -1092,14 +1000,9 @@ class OpenAIProviderAdapter:
                 output_field="completion_tokens",
             )
             cost = self._extract_image_generation_cost(usage)
-            usage_for_cost = usage if isinstance(usage, dict) else {}
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage_for_cost,
-            )
-            resolved_cost = cost if cost > 0 else cost_estimate.total_cost
-            cost_estimate_mode = "provider_reported" if cost > 0 else cost_estimate.mode
+            cost_estimate = self._estimate_cost_details(request, normalized_usage)
+            if cost > 0:
+                cost_estimate = TokenCostEstimate(total_cost=cost, mode="provider_reported")
             try:
                 media_candidates = self._build_image_media_candidates(response_json)
             except ProviderExecutionError as error:
@@ -1108,10 +1011,10 @@ class OpenAIProviderAdapter:
                     error.message,
                     retryable=error.retryable,
                     tokens_in=normalized_usage.total_input_tokens,
-                    cost=resolved_cost,
+                    cost=cost_estimate.total_cost,
                     usage_context={
                         **self._usage_context(normalized_usage),
-                        "cost_estimate_mode": cost_estimate_mode,
+                        "cost_estimate_mode": cost_estimate.mode,
                     },
                 ) from error
             output = {
@@ -1121,37 +1024,45 @@ class OpenAIProviderAdapter:
             }
             if request.endpoint_variant == "image_edits":
                 output["operation"] = "image.edit.v1"
-            return ProviderExecutionResult(
-                output=output,
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=resolved_cost,
+            result = ProviderExecutionResult.from_usage(
+                output=output, latency_ms=latency_ms,
+                usage=normalized_usage, estimate=cost_estimate,
                 media_candidates=media_candidates,
-                uncached_input_tokens=normalized_usage.uncached_input_tokens,
-                cache_read_tokens=normalized_usage.cache_read_tokens,
-                cache_write_tokens=normalized_usage.cache_write_tokens,
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate_mode,
             )
 
+            # The display model_id above may be a local fallback, never billing evidence.
+            model = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
+            if (
+                request.endpoint_variant == "image_generations"
+                and len(media_candidates) == 1
+                and sent_payload.get("model") == model
+                and isinstance(usage, dict)
+                and not ("data" in response_json and "images" in response_json)
+                and all(
+                    type(info.get("image_count", 1)) is int
+                    and info.get("image_count", 1) == 1
+                    and info.get("model_id", model) == model
+                    and info.get("model", model) == model
+                    for info in (response_json, usage)
+                )
+                and not {"cost", "cost_in_usd", "cost_usd", "cost_in_usd_ticks"}.intersection(
+                    usage.keys() | response_json.keys()
+                )
+            ):
+                if response_json.get("model") == model:
+                    result.image_model_evidence = "reported"
+                elif "model" not in response_json and self.base_url == self.direct_image_origin:
+                    result.image_model_evidence = "direct_request"
+            return result
+
+        usage, normalized_usage, reported_usage = self._read_text_usage(request, response_json)
+        cost_estimate = (
+            None if request.skip_legacy_text_cost
+            else self._estimate_cost_details(request, normalized_usage)
+        )
         if request.endpoint_variant == "ollama_chat":
             message = response_json.get("message")
             output_text = self._extract_message_content(message)
-            usage = {
-                "prompt_tokens": response_json.get("prompt_eval_count", 0),
-                "completion_tokens": response_json.get("eval_count", 0),
-            }
-            normalized_usage = normalize_openai_usage(
-                usage,
-                input_field="prompt_tokens",
-                output_field="completion_tokens",
-            )
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage,
-            )
             return ProviderExecutionResult(
                 output={
                     "output_text": output_text,
@@ -1159,78 +1070,73 @@ class OpenAIProviderAdapter:
                     "model_id": response_json.get("model", request.model_id),
                     "requested_model_id": request.model_id,
                     "reported_model_id": self._optional_string(response_json.get("model")),
-                    "usage": usage,
+                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, **usage},
                 },
                 latency_ms=latency_ms,
                 tokens_in=normalized_usage.total_input_tokens,
                 tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost,
+                cost=cost_estimate.total_cost if cost_estimate is not None else 0.0,
                 finish_reason=str(
                     response_json.get("done_reason")
                     or ("stop" if response_json.get("done") is True else "unknown")
                 ),
                 reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode,
+                cost_estimate_mode=cost_estimate.mode if cost_estimate is not None else "",
+                reported_usage=reported_usage,
             )
 
         if request.endpoint_variant == "responses":
-            usage = response_json.get("usage", {})
-            output_text = self._extract_responses_output_text(response_json)
-            response_output = response_json.get("output")
             response_status = self._extract_responses_status(response_json)
             reported_model_id = self._optional_string(response_json.get("model"))
-            output = {
-                "output_text": output_text,
-                "messages": [{"role": "assistant", "content": output_text}],
-                # Keep the legacy model_id projection for existing callers, but
-                # expose the two evidence values separately. A gateway's
-                # reported model is not proof of the physical model used.
+            result = ProviderExecutionResult.from_usage(
+                output={}, latency_ms=latency_ms, usage=normalized_usage,
+                estimate=cost_estimate, reported_usage=reported_usage,
+            )
+            result.cache_affinity_applied = bool(sent_payload.get("prompt_cache_key"))
+            try:
+                if response_status not in {"completed", "unknown"}:
+                    details = response_json.get("incomplete_details")
+                    reason = details.get("reason") if isinstance(details, dict) else None
+                    label = reason if response_status == "incomplete" and reason in (
+                        "max_output_tokens", "content_filter",
+                    ) else response_status
+                    raise ValueError(f"Responses response ended with {label}")
+                response_output = response_json.get("output")
+                safe_output = self._sanitize_responses_output(response_output)
+                tool_calls = self._extract_responses_tool_calls(
+                    safe_output, sent_payload.get("input")
+                )
+                output_text = self._extract_responses_output_text(response_json, safe_output)
+                if response_status == "completed" and not (tool_calls or output_text.strip()):
+                    raise ValueError("Completed Responses reply has no usable assistant output")
+            except ValueError as error:
+                raise ProviderExecutionError(
+                    "provider.output_contract_invalid", str(error), retryable=False,
+                    tokens_in=result.tokens_in, tokens_out=result.tokens_out, cost=result.cost,
+                    usage_context={**result.usage_context(), "response_status": response_status},
+                    reported_usage=reported_usage,
+                ) from error
+            assistant: dict[str, Any] = {"role": "assistant", "content": output_text}
+            result.output = {
+                "output_text": output_text, "messages": [assistant],
                 "model_id": reported_model_id or request.model_id,
                 "requested_model_id": request.model_id,
                 "reported_model_id": reported_model_id,
                 "response_status": response_status,
-                "usage": usage if isinstance(usage, dict) else {},
+                "usage": self._sanitize_responses_usage(usage),
             }
             if isinstance(response_output, list):
-                output["output"] = self._sanitize_responses_output(response_output)
-                tool_calls = self._extract_responses_tool_calls(response_output)
-                if tool_calls:
-                    output["tool_calls"] = tool_calls
-                    output["messages"] = [
-                        {
-                            "role": "assistant",
-                            "content": output_text,
-                            "tool_calls": tool_calls,
-                        }
-                    ]
-            normalized_usage = normalize_openai_usage(
-                usage,
-                input_field="input_tokens",
-                output_field="output_tokens",
+                result.output["output"] = safe_output
+            if tool_calls:
+                result.output["tool_calls"] = assistant["tool_calls"] = tool_calls
+            result.finish_reason = (
+                "tool_calls" if tool_calls else "stop" if output_text else "unknown"
             )
-            cost_estimate = self._estimate_cost_details(
-                request,
-                normalized_usage,
-                usage=usage,
-            )
-            return ProviderExecutionResult(
-                output=output,
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost,
-                finish_reason=self._extract_responses_finish_reason(response_json),
-                uncached_input_tokens=normalized_usage.uncached_input_tokens,
-                cache_read_tokens=normalized_usage.cache_read_tokens,
-                cache_write_tokens=normalized_usage.cache_write_tokens,
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode,
-            )
+            return result
 
         choices = response_json.get("choices")
         first_choice = choices[0] if isinstance(choices, list) and choices else {}
         message = first_choice.get("message") if isinstance(first_choice, dict) else {}
-        usage = response_json.get("usage", {})
         output_text = self._extract_message_content(message)
         output = {
             "output_text": output_text,
@@ -1238,31 +1144,38 @@ class OpenAIProviderAdapter:
             "model_id": response_json.get("model", request.model_id),
             "requested_model_id": request.model_id,
             "reported_model_id": self._optional_string(response_json.get("model")),
-            "usage": usage if isinstance(usage, dict) else {},
+            "usage": usage,
         }
-        normalized_usage = normalize_openai_usage(
-            usage,
-            input_field="prompt_tokens",
-            output_field="completion_tokens",
-        )
-        cost_estimate = self._estimate_cost_details(
-            request,
-            normalized_usage,
-            usage=usage,
-        )
-        return ProviderExecutionResult(
-            output=output,
-            latency_ms=latency_ms,
-            tokens_in=normalized_usage.total_input_tokens,
-            tokens_out=normalized_usage.output_tokens,
-            cost=cost_estimate.total_cost,
+        return ProviderExecutionResult.from_usage(
+            output=output, latency_ms=latency_ms,
+            usage=normalized_usage, estimate=cost_estimate,
             finish_reason=self._extract_chat_completion_finish_reason(first_choice),
-            uncached_input_tokens=normalized_usage.uncached_input_tokens,
-            cache_read_tokens=normalized_usage.cache_read_tokens,
-            cache_write_tokens=normalized_usage.cache_write_tokens,
-            reasoning_tokens=normalized_usage.reasoning_tokens,
-            cost_estimate_mode=cost_estimate.mode,
+            reported_usage=reported_usage,
         )
+
+    @staticmethod
+    def _read_text_usage(
+        request: ProviderExecutionRequest, response_json: dict[str, Any],
+    ) -> tuple[dict[str, Any], NormalizedProviderUsage, NormalizedProviderUsage | None]:
+        endpoint = request.endpoint_variant
+        if endpoint == "ollama_chat":
+            usage = {
+                key: response_json[source] for key, source in (
+                    ("prompt_tokens", "prompt_eval_count"), ("completion_tokens", "eval_count"),
+                ) if source in response_json
+            }
+        else:
+            reported = response_json.get("usage")
+            usage = reported if isinstance(reported, dict) else {}
+        input_field, output_field = (
+            ("input_tokens", "output_tokens") if endpoint == "responses"
+            else ("prompt_tokens", "completion_tokens")
+        )
+        normalized, evidence = read_openai_usage(
+            usage, input_field=input_field, output_field=output_field,
+            verify_reported=request.execution_kind == "text" and endpoint in TEXT_ENDPOINTS,
+        )
+        return usage, normalized, evidence
 
     def _build_image_media_candidates(
         self,
@@ -1504,7 +1417,16 @@ class OpenAIProviderAdapter:
             latency_ms=latency_ms,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
-            cost=self._estimate_cost(request, tokens_in, tokens_out),
+            cost=(0.0 if request.skip_legacy_text_cost else self._estimate_cost_details(
+                request,
+                NormalizedProviderUsage(
+                    total_input_tokens=tokens_in,
+                    output_tokens=tokens_out,
+                    uncached_input_tokens=tokens_in,
+                    cache_read_tokens=0,
+                    cache_write_tokens=0,
+                ),
+            ).total_cost),
             media_candidates=media_candidates,
         )
 
@@ -1579,6 +1501,14 @@ class OpenAIProviderAdapter:
         options: dict[str, Any],
     ) -> None:
         self._apply_common_request_options(payload, options)
+        if (
+            payload["model"] == self._responses_nonthinking_model
+            and options.get("thinking") is None
+            and not payload.keys() & {
+                "reasoning", "reasoning_effort", "thinking", "think", "max_reasoning_tokens",
+            }
+        ):
+            payload["reasoning"] = {"effort": "none"}
         response_format = self._normalize_responses_text_format(options.get("response_format"))
         if response_format is not None:
             payload["text"] = {"format": response_format}
@@ -1668,9 +1598,8 @@ class OpenAIProviderAdapter:
             if isinstance(value, str) and value.strip():
                 payload[key] = value.strip()
         model_id = str(payload["model"])
-        model_override = self.model_metadata_overrides.get(
-            model_id,
-            self.model_metadata_overrides.get(self._namespace_catalog_model_id(model_id), {}),
+        model_override = model_metadata_override(
+            self.model_metadata_overrides, model_id, self._namespace_catalog_model_id(model_id),
         )
         response_format = model_override.get("image_response_format", self.image_response_format)
         if response_format and response_format != "provider_default":
@@ -1831,26 +1760,38 @@ class OpenAIProviderAdapter:
             return {"type": value.strip()}
         return None
 
-    def _extract_responses_tool_calls(self, output: list[Any]) -> list[dict[str, Any]]:
+    @staticmethod
+    def _extract_responses_tool_calls(
+        output: list[dict[str, Any]], sent_input: object,
+    ) -> list[dict[str, Any]]:
         tool_calls: list[dict[str, Any]] = []
+        seen_call_ids = {
+            item["call_id"] for item in sent_input
+            if isinstance(item, dict) and item.get("type") == "function_call"
+            and isinstance(item.get("call_id"), str)
+        } if isinstance(sent_input, list) else set()
         for item in output:
-            if not isinstance(item, dict):
+            if item["type"] not in {"function_call", "custom_tool_call"}:
                 continue
-            item_type = str(item.get("type") or "").strip()
-            if item_type not in {"function_call", "custom_tool_call"}:
-                continue
-            tool_call = {
-                "id": item.get("id") or item.get("call_id") or "",
-                "type": "function",
-                "function": {
-                    "name": item.get("name") or "",
-                    "arguments": item.get("arguments")
-                    or item.get("input")
-                    or item.get("arguments_json")
-                    or "",
-                },
-            }
-            tool_calls.append(tool_call)
+            call_id = item.get("call_id")
+            name = item.get("name")
+            arguments = item.get("arguments")
+            if arguments is None:
+                arguments = item.get("input", item.get("arguments_json"))
+            # Arguments are opaque text here: the authorized tool host validates
+            # them and may return a correction without this adapter inventing one.
+            if (not isinstance(call_id, str) or not call_id.strip() or call_id in seen_call_ids
+                    or not isinstance(name, str) or not name.strip()
+                    or not isinstance(arguments, str)):
+                raise ValueError("Responses function call is invalid or duplicated")
+            seen_call_ids.add(call_id)
+            tool_calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments},
+                }
+            )
         return tool_calls
 
     def _build_catalog_model_seed(
@@ -1864,9 +1805,8 @@ class OpenAIProviderAdapter:
         if not isinstance(model_id, str) or not model_id:
             return None
         catalog_model_id = self._namespace_catalog_model_id(model_id)
-        metadata_override = self.model_metadata_overrides.get(
-            model_id,
-            self.model_metadata_overrides.get(catalog_model_id, {}),
+        metadata_override = model_metadata_override(
+            self.model_metadata_overrides, model_id, catalog_model_id,
         )
         effective_payload = {
             **payload,
@@ -1887,21 +1827,22 @@ class OpenAIProviderAdapter:
         region = self._infer_catalog_region(effective_payload)
         status = self._infer_catalog_status(effective_payload)
         is_deprecated = self._infer_catalog_deprecated(status, effective_payload)
-        endpoint_variant = self._select_catalog_endpoint_variant(feature, tier)
-        if feature == "vision" and "qwen3-vl" in model_id.lower():
-            endpoint_variant = "chat_completions"
-        # Native Ollama transport is an explicit operator declaration, never
-        # inferred from a model name or an untrusted upstream catalog field.
-        if feature in {"text", "vision"} and metadata_override.get(
-            "endpoint_variant"
-        ) == "ollama_chat":
-            endpoint_variant = "ollama_chat"
-        endpoint_variants = [endpoint_variant]
+        # Only validated operator metadata may choose a text transport. Upstream
+        # catalog fields and quality labels are not protocol declarations.
+        endpoint_source = ""
         if feature == "image_generation":
             endpoint_variants = [
                 variant for capability, variant in IMAGE_ENDPOINTS.items()
                 if image_declarations[capability]["supported"]
             ]
+        elif feature == "embedding":
+            endpoint_variants = ["embeddings"]
+        else:
+            declared = metadata_override.get("endpoint_variant")
+            if isinstance(declared, str) and declared in TEXT_ENDPOINTS:
+                endpoint_source, endpoint_variants = "operator", [declared]
+            else:
+                endpoint_source, endpoint_variants = "default", [DEFAULT_TEXT_ENDPOINT]
         runtime_pricing = self._runtime_cache_pricing(effective_payload)
         override_evidence = {
             key: metadata_override[key]
@@ -1951,6 +1892,7 @@ class OpenAIProviderAdapter:
             ),
             raw_json={
                 "catalog_source": "provider_api",
+                **({"text_endpoint_source": endpoint_source} if endpoint_source else {}),
                 "tier": tier,
                 "owned_by": payload.get("owned_by"),
                 "upstream_model_id": model_id,
@@ -1982,6 +1924,7 @@ class OpenAIProviderAdapter:
                         feature,
                         tier,
                         effective_payload,
+                        feature_overridden="feature" in metadata_override,
                     ),
                     is_default=True,
                     weight=self._catalog_weight_for_tier(tier),
@@ -1990,10 +1933,18 @@ class OpenAIProviderAdapter:
             ],
         )
 
-    def build_configured_catalog_candidate(self, model_id: str) -> CatalogModelSeed | None:
+    def build_configured_catalog_candidate(
+        self, model_id: str, *, preview: dict[str, Any] | None = None,
+    ) -> CatalogModelSeed | None:
         """Reuse declarations for enabled models missing from a partial list."""
-        upstream_id = self._resolve_runtime_model_id(model_id)
-        seed = self._build_catalog_model_seed({"id": upstream_id})
+        payload: dict[str, Any] = {
+            "id": resolve_runtime_model_id(model_id, self.model_namespace_prefix),
+        }
+        if preview and preview.get("feature") in ("text", "vision", "embedding"):
+            payload["feature"] = preview["feature"]
+            payload["context_window"] = preview.get("context_window")
+            payload["deprecated"] = bool(preview.get("is_deprecated"))
+        seed = self._build_catalog_model_seed(payload)
         if seed is None:
             return None
         seed.raw_json = {
@@ -2002,6 +1953,11 @@ class OpenAIProviderAdapter:
             "upstream_status": "missing_from_latest_catalog",
         }
         for instance in seed.instances:
+            if seed.feature in {"text", "vision"}:
+                # A missing entry must not win a fresh automatic tier selection.
+                seed.fallback_candidate = False
+                instance.capability_tags = [seed.feature]
+                instance.weight = 50
             instance.health_status = "unknown"
             instance.is_default = False
             instance.capability_tags = [
@@ -2053,69 +2009,55 @@ class OpenAIProviderAdapter:
         )
         return (feature_rank, tier_rank, model_seed.model_id)
 
+    @staticmethod
+    def _catalog_values(payload: dict[str, Any], *keys: str) -> set[str]:
+        values: set[str] = set()
+        for source in (payload, payload.get("metadata")):
+            if not isinstance(source, dict):
+                continue
+            for key in keys:
+                items = source.get(key)
+                if isinstance(items, list):
+                    values.update(item.strip().lower() for item in items if isinstance(item, str))
+        return values
+
     def _infer_catalog_feature(self, model_id: str, payload: dict[str, Any]) -> str:
-        model_key = model_id.lower()
-        explicit_feature = self._lookup_nested(
-            payload,
-            ("feature",),
-            ("type",),
-            ("metadata", "feature"),
-        )
-        if isinstance(explicit_feature, str):
-            normalized_feature = explicit_feature.strip().lower()
-            if normalized_feature in {"embedding", "text", "vision", "image_generation"}:
-                return normalized_feature
-            if normalized_feature in {"image", "images"}:
+        # A validated operator feature has already replaced payload["feature"].
+        for value in (
+            payload.get("feature"), payload.get("type"),
+            self._lookup_nested(payload, ("metadata", "feature")),
+            payload.get("mode"), self._lookup_nested(payload, ("metadata", "mode")),
+        ):
+            if not isinstance(value, str):
+                continue
+            feature = value.strip().lower()
+            if feature in {"embedding", "text", "vision", "image_generation"}:
+                return feature
+            if feature in {"image", "images"}:
                 return "image_generation"
 
-        mode = self._lookup_nested(payload, ("mode",), ("metadata", "mode"))
-        if isinstance(mode, str) and mode.strip().lower() in {
-            "image",
-            "image_generation",
-        }:
+        outputs = self._catalog_values(payload, "output_modalities")
+        if "image" in outputs:
             return "image_generation"
-
-        image_generation_keywords = (
-            "grok-imagine",
-            "image-quality",
-            "gpt-image",
-            "kolors",
-            "qwen-image",
-            "z-image",
-            "ernie-image",
-            "image-generation",
-        )
-        if any(keyword in model_key for keyword in image_generation_keywords):
-            return "image_generation"
-
-        output_modalities = set(self._collect_catalog_output_modalities(payload))
-        if "image" in output_modalities:
-            return "image_generation"
-
-        capability_values = set(self._collect_catalog_capability_values(payload))
-        if capability_values.intersection({"embedding", "embeddings"}):
+        capabilities = self._catalog_values(payload, "capabilities", "capability_tags")
+        if capabilities.intersection({"embedding", "embeddings"}):
             return "embedding"
-        if "image_generation" in capability_values:
+        if "image_generation" in capabilities:
             return "image_generation"
 
-        if "embedding" in model_key or self._looks_like_embedding_model(model_key):
+        # Legacy ID-only catalogs. Image input alone cannot distinguish a generator
+        # or an embedding model from a vision chat model.
+        model_key = model_id.lower()
+        if any(keyword in model_key for keyword in _OPENAI_IMAGE_MODEL_HINTS):
+            return "image_generation"
+        if "embedding" in model_key or "bge" in re.split(r"[^a-z0-9]+", model_key):
             return "embedding"
-
-        modalities = set(self._collect_catalog_modalities(payload))
-        if "image" in modalities or "vision" in modalities:
-            return "vision"
-
-        if any(
-            keyword in model_key
-            for keyword in ("vision", "multimodal", "omni", "qwen3-vl", "-vl", ":vl")
+        modalities = outputs | self._catalog_values(payload, "modalities", "input_modalities")
+        if modalities.intersection({"image", "vision"}) or any(
+            keyword in model_key for keyword in ("vision", "multimodal", "omni", "-vl", ":vl")
         ):
             return "vision"
-
         return "text"
-
-    def _looks_like_embedding_model(self, model_key: str) -> bool:
-        tokens = [token for token in re.split(r"[^a-z0-9]+", model_key) if token]
-        return "bge" in tokens
 
     def _infer_catalog_tier(
         self,
@@ -2183,22 +2125,7 @@ class OpenAIProviderAdapter:
         return model_id
 
     def _namespace_catalog_model_id(self, model_id: str) -> str:
-        normalized = str(model_id or "").strip()
-        if not normalized or not self.model_namespace_prefix:
-            return normalized
-        prefix = f"{self.model_namespace_prefix}/"
-        if normalized.lower().startswith(prefix.lower()):
-            return normalized
-        return f"{self.model_namespace_prefix}/{normalized}"
-
-    def _resolve_runtime_model_id(self, model_id: str) -> str:
-        normalized = str(model_id or "").strip()
-        if not normalized or not self.model_namespace_prefix:
-            return normalized
-        prefix = f"{self.model_namespace_prefix}/"
-        if normalized.lower().startswith(prefix.lower()):
-            return normalized[len(prefix) :]
-        return normalized
+        return resolve_catalog_model_id(model_id, self.model_namespace_prefix)
 
     def _infer_catalog_region(self, payload: dict[str, Any]) -> str:
         region = self._lookup_nested(
@@ -2240,28 +2167,19 @@ class OpenAIProviderAdapter:
         )
         return deprecated is True
 
-    def _select_catalog_endpoint_variant(self, feature: str, tier: str) -> str:
-        if feature == "embedding":
-            return "embeddings"
-        if feature == "image_generation":
-            return "image_generations"
-        if feature == "vision" or tier == "quality":
-            return "responses"
-        return "chat_completions"
-
     def _build_catalog_capability_tags(
         self,
         model_id: str,
         feature: str,
         tier: str,
         payload: dict[str, Any],
+        *,
+        feature_overridden: bool = False,
     ) -> list[str]:
         tags: list[str] = [feature]
         if feature == "embedding":
             tags.append("default")
-        elif feature == "image_generation":
-            tags.extend(["default", "quality"])
-        elif feature == "vision":
+        elif feature in {"image_generation", "vision"}:
             tags.extend(["default", "quality"])
         else:
             tags.append(tier)
@@ -2271,16 +2189,12 @@ class OpenAIProviderAdapter:
             ("capability_tags",),
             ("metadata", "capability_tags"),
         )
-        feature_override = self.model_metadata_overrides.get(
-            model_id,
-            self.model_metadata_overrides.get(self._namespace_catalog_model_id(model_id), {}),
-        ).get("feature")
         if isinstance(explicit_tags, list):
             for tag in explicit_tags:
                 if not isinstance(tag, str) or not tag or tag in tags:
                     continue
                 if (
-                    feature_override
+                    feature_overridden
                     and tag in {"text", "vision", "embedding", "image_generation"}
                     and tag != feature
                 ):
@@ -2305,30 +2219,6 @@ class OpenAIProviderAdapter:
 
         return tags
 
-    def _collect_catalog_output_modalities(self, payload: dict[str, Any]) -> list[str]:
-        values: list[str] = []
-        raw = payload.get("output_modalities")
-        if isinstance(raw, list):
-            values.extend(str(item).strip().lower() for item in raw if str(item).strip())
-        metadata = payload.get("metadata")
-        if isinstance(metadata, dict):
-            raw = metadata.get("output_modalities")
-            if isinstance(raw, list):
-                values.extend(str(item).strip().lower() for item in raw if str(item).strip())
-        return values
-
-    def _collect_catalog_capability_values(self, payload: dict[str, Any]) -> list[str]:
-        values: list[str] = []
-        for raw in (
-            payload.get("capabilities"),
-            payload.get("capability_tags"),
-            self._lookup_nested(payload, ("metadata", "capabilities")),
-            self._lookup_nested(payload, ("metadata", "capability_tags")),
-        ):
-            if isinstance(raw, list):
-                values.extend(str(item).strip().lower() for item in raw if str(item).strip())
-        return values
-
     def _catalog_weight_for_tier(self, tier: str) -> int:
         return {
             "economy": 80,
@@ -2349,62 +2239,37 @@ class OpenAIProviderAdapter:
             return round(ticks / 100_000_000, 6)
         return 0.0
 
-    def _estimate_cost(
-        self,
-        request: ProviderExecutionRequest,
-        tokens_in: int,
-        tokens_out: int,
-        *,
-        usage: dict[str, Any] | None = None,
-    ) -> float:
-        normalized_usage = NormalizedProviderUsage(
-            total_input_tokens=max(0, int(tokens_in or 0)),
-            output_tokens=max(0, int(tokens_out or 0)),
-            uncached_input_tokens=max(0, int(tokens_in or 0)),
-            cache_read_tokens=0,
-            cache_write_tokens=0,
-        )
-        return self._estimate_cost_details(
-            request,
-            normalized_usage,
-            usage=usage or {},
-        ).total_cost
-
     def _estimate_cost_details(
         self,
         request: ProviderExecutionRequest,
         normalized_usage: NormalizedProviderUsage,
-        *,
-        usage: object = None,
     ) -> TokenCostEstimate:
-        raw_usage = usage if isinstance(usage, dict) else {}
-        deepseek_cost = self._estimate_deepseek_cost(
-            request=request,
-            tokens_in=normalized_usage.total_input_tokens,
-            tokens_out=normalized_usage.output_tokens,
-            usage=raw_usage,
-        )
-        if deepseek_cost is not None:
-            cache_aware = (
-                normalized_usage.cache_read_tokens > 0
-                or normalized_usage.cache_write_tokens > 0
-            )
-            return TokenCostEstimate(
-                total_cost=deepseek_cost,
-                mode=(
-                    "provider_model_cache_rates"
-                    if cache_aware
-                    else "provider_model_rates"
-                ),
-            )
+        input_rate, output_rate = request.price_input, request.price_output
+        read_rate, write_rate = request.price_cache_read, request.price_cache_write
+        legacy = None
+        if not all(
+            rate is not None and math.isfinite(rate) and rate >= 0
+            for rate in (input_rate, output_rate)
+        ):
+            legacy = _LEGACY_DEEPSEEK_RATES.get(self._normalize_deepseek_model_id(request.model_id))
+            if legacy:
+                input_rate, output_rate, read_rate = legacy
+                write_rate = None
 
-        return estimate_token_cost(
+        estimate = estimate_token_cost(
             normalized_usage,
-            price_input=request.price_input,
-            price_output=request.price_output,
-            price_cache_read=request.price_cache_read,
-            price_cache_write=request.price_cache_write,
+            price_input=input_rate,
+            price_output=output_rate,
+            price_cache_read=read_rate,
+            price_cache_write=write_rate,
         )
+        if legacy:
+            cached = normalized_usage.cache_read_tokens or normalized_usage.cache_write_tokens
+            return TokenCostEstimate(
+                total_cost=estimate.total_cost,
+                mode="provider_model_cache_rates" if cached else "provider_model_rates",
+            )
+        return estimate
 
     @staticmethod
     def _usage_context(usage: NormalizedProviderUsage) -> dict[str, object]:
@@ -2427,38 +2292,6 @@ class OpenAIProviderAdapter:
                 6,
             )
         return context
-
-    def _estimate_deepseek_cost(
-        self,
-        *,
-        request: ProviderExecutionRequest,
-        tokens_in: int,
-        tokens_out: int,
-        usage: dict[str, Any],
-    ) -> float | None:
-        pricing = DEEPSEEK_MODEL_PRICING_PER_MILLION.get(
-            self._normalize_deepseek_model_id(request.model_id)
-        )
-        if pricing is None:
-            return None
-
-        cache_hit_tokens = self._coerce_int(
-            usage.get("prompt_cache_hit_tokens")
-            or usage.get("cache_hit_tokens")
-            or usage.get("input_cache_hit_tokens")
-        )
-        cache_miss_tokens = self._coerce_int(
-            usage.get("prompt_cache_miss_tokens")
-            or usage.get("cache_miss_tokens")
-            or usage.get("input_cache_miss_tokens")
-        )
-        if cache_hit_tokens == 0 and cache_miss_tokens == 0:
-            cache_miss_tokens = max(0, int(tokens_in or 0))
-
-        input_hit_cost = (pricing["input_cache_hit"] * max(0, cache_hit_tokens)) / 1_000_000
-        input_miss_cost = (pricing["input_cache_miss"] * max(0, cache_miss_tokens)) / 1_000_000
-        output_cost = (pricing["output"] * max(0, int(tokens_out or 0))) / 1_000_000
-        return round(input_hit_cost + input_miss_cost + output_cost, 6)
 
     def _normalize_deepseek_model_id(self, model_id: str) -> str:
         normalized = str(model_id or "").strip().lower()
@@ -2551,15 +2384,109 @@ class OpenAIProviderAdapter:
         return native
 
     def _resolve_responses_input(self, payload: dict[str, Any]) -> Any:
-        if "input" in payload:
-            return payload["input"]
+        items = payload.get("input", payload.get("messages"))
+        if "input" not in payload and not (isinstance(items, list) and items):
+            return self._collect_source_text(payload) or payload
+        if not isinstance(items, list):
+            return items
 
-        messages = payload.get("messages")
-        if isinstance(messages, list) and messages:
-            return messages
+        # Native items and ordinary messages stay intact. Only the Chat tool
+        # envelope is projected; both native and projected functions are paired
+        # by their opaque call_id within this complete, stateless history.
+        return self._normalize_responses_history(items)
 
-        source_text = self._collect_source_text(payload)
-        return source_text or payload
+    @staticmethod
+    def _responses_input_items(item: Any) -> list[Any]:
+        if not isinstance(item, dict):
+            return [item]
+        if item.get("role") == "tool":
+            if not isinstance(item.get("content"), str):
+                raise ProviderExecutionError(
+                    "provider.input_contract_invalid",
+                    "Responses tool result requires text content",
+                )
+            return [{
+                "type": "function_call_output", "call_id": item.get("tool_call_id"),
+                "output": item["content"],
+            }]
+        if "tool_calls" not in item:
+            return [item]
+        calls = item["tool_calls"]
+        if item.get("role") != "assistant" or not isinstance(calls, list) or not calls:
+            raise ProviderExecutionError(
+                "provider.input_contract_invalid",
+                "Responses tool calls require an assistant message",
+            )
+        content = item.get("content")
+        if content is not None and not isinstance(content, str):
+            raise ProviderExecutionError(
+                "provider.input_contract_invalid",
+                "Responses assistant tool history requires text content",
+            )
+        converted: list[Any] = [{"role": "assistant", "content": content}] if content else []
+        for call in calls:
+            function = call.get("function") if isinstance(call, dict) else None
+            if not isinstance(function, dict) or call.get("type", "function") != "function":
+                raise ProviderExecutionError(
+                    "provider.input_contract_invalid",
+                    "Responses tool history requires function calls",
+                )
+            converted.append({
+                "type": "function_call", "call_id": call.get("id"),
+                "name": function.get("name"), "arguments": function.get("arguments"),
+            })
+        return converted
+
+    def _normalize_responses_history(self, items: list[Any]) -> list[Any]:
+        converted: list[Any] = []
+        seen: set[str] = set()
+        pending: set[str] = set()
+        returning = False
+        for source in items:
+            if pending and isinstance(source, dict) and "tool_calls" in source:
+                raise ProviderExecutionError(
+                    "provider.input_contract_invalid",
+                    "Responses function call results are missing",
+                )
+            for item in self._responses_input_items(source):
+                kind = item.get("type") if isinstance(item, dict) else None
+                if kind == "function_call":
+                    call_id = item.get("call_id")
+                    name = item.get("name")
+                    if (
+                        (pending and returning) or not isinstance(call_id, str)
+                        or not call_id.strip() or call_id in seen
+                        or not isinstance(name, str) or not name.strip()
+                        or not isinstance(item.get("arguments"), str)
+                    ):
+                        raise ProviderExecutionError(
+                            "provider.input_contract_invalid",
+                            "Responses function call is invalid or duplicated",
+                        )
+                    seen.add(call_id)
+                    pending.add(call_id)
+                    returning = False
+                elif kind == "function_call_output":
+                    call_id = item.get("call_id")
+                    if (not isinstance(call_id, str) or call_id not in pending
+                            or not isinstance(item.get("output"), (str, list))):
+                        raise ProviderExecutionError(
+                            "provider.input_contract_invalid",
+                            "Responses function result does not match a pending call",
+                        )
+                    pending.remove(call_id)
+                    returning = True
+                elif pending:
+                    raise ProviderExecutionError(
+                        "provider.input_contract_invalid",
+                        "Responses function call results are missing",
+                    )
+                converted.append(item)
+        if pending:
+            raise ProviderExecutionError(
+                "provider.input_contract_invalid", "Responses function call results are missing",
+            )
+        return converted
 
     def _resolve_embedding_input(self, payload: dict[str, Any]) -> Any:
         if "input" in payload:
@@ -2614,122 +2541,118 @@ class OpenAIProviderAdapter:
                 **result.usage_context(),
                 "finish_reason": reason_label,
             },
+            reported_usage=result.reported_usage,
         )
 
-    def _extract_responses_output_text(self, payload: dict[str, Any]) -> str:
-        response_status = self._extract_responses_status(payload)
-        if response_status in {"incomplete", "failed", "cancelled"}:
-            return ""
-
-        output_text = payload.get("output_text")
-        if isinstance(output_text, str) and output_text:
-            return output_text
-
-        output = payload.get("output")
-        fragments: list[str] = []
-        if isinstance(output, list):
-            for item in output:
-                if not isinstance(item, dict):
-                    continue
-                if item.get("type") != "message":
-                    continue
-                item_status = item.get("status")
-                if isinstance(item_status, str) and item_status != "completed":
-                    continue
-                content = item.get("content")
-                if isinstance(content, dict):
-                    content = [content]
-                if not isinstance(content, list):
-                    continue
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    if block.get("type") != "output_text":
-                        continue
-                    text = block.get("text")
-                    if isinstance(text, str) and text:
-                        fragments.append(text)
-
-        return " ".join(fragment for fragment in fragments if fragment).strip()
+    @staticmethod
+    def _extract_responses_output_text(
+        payload: dict[str, Any], output: list[dict[str, Any]],
+    ) -> str:
+        # A top-level convenience string is only a fallback for gateways that
+        # return no typed output; it cannot override or stand in for typed items.
+        if "output" not in payload:
+            text = payload.get("output_text")
+            return text if isinstance(text, str) else ""
+        return " ".join(
+            block["text"] for item in output if item["type"] == "message"
+            for block in item["content"] if block["text"]
+        ).strip()
 
     @staticmethod
     def _extract_responses_status(payload: dict[str, Any]) -> str:
-        status = payload.get("status")
-        if isinstance(status, str) and status.strip():
-            return status.strip().lower()
         output = payload.get("output")
-        if not isinstance(output, list):
-            return "unknown"
         statuses = {
             str(item.get("status") or "").strip().lower()
-            for item in output
-            if isinstance(item, dict) and item.get("status")
-        }
-        if "failed" in statuses:
-            return "failed"
-        if "incomplete" in statuses:
-            return "incomplete"
-        if "cancelled" in statuses:
-            return "cancelled"
-        if "completed" in statuses:
-            return "completed"
-        return "unknown"
+            for item in output if isinstance(item, dict)
+            and item.get("type") in ("message", "function_call", "custom_tool_call")
+        } if isinstance(output, list) else set()
+        top_status = str(payload.get("status") or "").strip().lower()
+        statuses.add(top_status)
+        for status in ("failed", "incomplete", "cancelled", "in_progress", "queued"):
+            if status in statuses:
+                return status
+        if "status" in payload and top_status != "completed":
+            return "invalid"
+        return "completed" if "completed" in statuses else "unknown"
 
     @staticmethod
-    def _sanitize_responses_output(output: list[Any]) -> list[dict[str, Any]]:
-        """Keep final message and tool-call fields while dropping reasoning text."""
+    def _sanitize_responses_output(output: object) -> list[dict[str, Any]]:
+        """Expose assistant text and tool fields only, never a reasoning item."""
+        if not isinstance(output, list):
+            return []
         safe_items: list[dict[str, Any]] = []
-        allowed_types = {"message", "function_call", "custom_tool_call"}
         for item in output:
-            if not isinstance(item, dict) or item.get("type") not in allowed_types:
+            if not isinstance(item, dict) or item.get("status", "completed") != "completed":
                 continue
-            item_type = item["type"]
-            if item_type == "message":
+            kind = item.get("type")
+            if kind == "message" and item.get("role", "assistant") == "assistant":
                 content = item.get("content")
-                safe_content: list[dict[str, str]] = []
-                if isinstance(content, list):
-                    for block in content:
-                        if (
-                            isinstance(block, dict)
-                            and block.get("type") == "output_text"
-                            and isinstance(block.get("text"), str)
-                        ):
-                            safe_content.append({"type": "output_text", "text": block["text"]})
-                safe_item = {
-                    "type": "message",
-                    "status": item.get("status", "completed"),
-                    "role": item.get("role", "assistant"),
-                    "content": safe_content,
-                }
-            else:
-                safe_item = {
-                    key: item[key]
-                    for key in ("type", "id", "call_id", "name", "arguments", "status")
-                    if key in item
-                }
-            safe_items.append(safe_item)
+                blocks = content if isinstance(content, list) else [content]
+                safe_items.append({
+                    "type": "message", "status": "completed", "role": "assistant",
+                    "content": [
+                        {"type": "output_text", "text": block["text"]} for block in blocks
+                        if isinstance(block, dict) and block.get("type") == "output_text"
+                        and isinstance(block.get("text"), str)
+                    ],
+                })
+            elif kind in ("function_call", "custom_tool_call"):
+                safe_items.append(
+                    {
+                        key: item[key]
+                        for key in (
+                            "type",
+                            "id",
+                            "call_id",
+                            "name",
+                            "arguments",
+                            "input",
+                            "arguments_json",
+                            "status",
+                        )
+                        if isinstance(item.get(key), str)
+                    }
+                )
         return safe_items
 
-    def _extract_responses_finish_reason(self, payload: dict[str, Any]) -> str:
-        status = self._extract_responses_status(payload)
-        if status == "completed":
-            output = payload.get("output")
-            if isinstance(output, list) and any(
-                isinstance(item, dict) and item.get("type") in {"function_call", "custom_tool_call"}
-                for item in output
-            ):
-                return "tool_calls"
-            return "stop"
-        if status == "incomplete":
-            details = payload.get("incomplete_details")
-            if isinstance(details, dict) and isinstance(details.get("reason"), str):
-                return details["reason"]
-            return "incomplete"
-        if status == "failed":
-            return "error"
-        if status == "cancelled":
-            return "cancelled"
-        return "unknown"
+    @staticmethod
+    def _sanitize_responses_usage(usage: dict[str, Any]) -> dict[str, Any]:
+        # This is a display projection only; accounting uses the validated usage.
+        safe: dict[str, Any] = {
+            key: value
+            for key, value in usage.items()
+            if type(value) is int
+            and value >= 0
+            and key
+            in {
+                "input_tokens",
+                "output_tokens",
+                "total_tokens",
+                "prompt_tokens",
+                "completion_tokens",
+                "prompt_cache_hit_tokens",
+                "cache_hit_tokens",
+                "input_cache_hit_tokens",
+                "prompt_cache_miss_tokens",
+                "cache_miss_tokens",
+                "input_cache_miss_tokens",
+                "cache_write_tokens",
+                "cache_creation_input_tokens",
+            }
+        }
+        for field, allowed in (
+            ("input_tokens_details", {"cached_tokens", "cache_write_tokens"}),
+            ("prompt_tokens_details", {"cached_tokens", "cache_write_tokens"}),
+            ("output_tokens_details", {"reasoning_tokens"}),
+            ("completion_tokens_details", {"reasoning_tokens"}),
+        ):
+            details = usage.get(field)
+            if isinstance(details, dict):
+                safe[field] = {
+                    key: value for key, value in details.items()
+                    if key in allowed and type(value) is int and value >= 0
+                }
+        return safe
 
     def _map_http_status_error(self, status_code: int) -> str:
         if status_code == 401:
@@ -2740,8 +2663,6 @@ class OpenAIProviderAdapter:
             return "provider.endpoint_not_found"
         if status_code == 408:
             return "provider.timeout"
-        if status_code == 422:
-            return "provider.invalid_request"
         if status_code == 429:
             return "provider.rate_limited"
         if status_code in {502, 503, 504}:
@@ -2750,62 +2671,27 @@ class OpenAIProviderAdapter:
             return "provider.upstream_error"
         return "provider.invalid_request"
 
-    def _extract_http_error_message(self, response: httpx.Response) -> str:
+    def _read_http_error(self, response: httpx.Response) -> tuple[dict[str, Any], str, str]:
+        status_message = f"http {response.status_code}"
         try:
-            payload = response.json()
+            decoded = response.json()
         except ValueError:
-            return self._bounded_response_text(response) or f"http {response.status_code}"
+            # Preserve bounded plain-text errors, not an entire decoded JSON response.
+            return {}, self._bounded_error_message(response.text) or status_message, ""
 
+        payload = decoded if isinstance(decoded, dict) else {}
         error = payload.get("error")
-        if isinstance(error, dict) and isinstance(error.get("message"), str):
-            return self._bounded_error_message(error["message"])
-
-        if isinstance(payload.get("message"), str):
-            return self._bounded_error_message(payload["message"])
-
-        return self._bounded_response_text(response) or f"http {response.status_code}"
-
-    @staticmethod
-    def _extract_http_error_type(response: httpx.Response) -> str:
-        try:
-            payload = response.json()
-        except ValueError:
-            return ""
-        error = payload.get("error") if isinstance(payload, dict) else None
-        if not isinstance(error, dict):
-            return ""
-        for key in ("type", "code"):
-            value = error.get(key)
-            if isinstance(value, str) and value.strip():
-                return value.strip()
-        return ""
-
-    def _bounded_response_text(self, response: httpx.Response) -> str:
-        return self._bounded_error_message(response.text)
+        details = error if isinstance(error, dict) else {}
+        message = details.get("message")
+        if not isinstance(message, str):
+            message = payload.get("message")
+        error_type = next((value.strip() for key in ("type", "code")
+                           if isinstance(value := details.get(key), str) and value.strip()), "")
+        return (payload, self._bounded_error_message(message) if isinstance(message, str)
+                else status_message, error_type)
 
     def _bounded_error_message(self, message: str) -> str:
         return _truncate_upstream_error_message(message)
-
-    def _collect_catalog_modalities(self, payload: dict[str, Any]) -> list[str]:
-        values: list[str] = []
-        for key in ("modalities", "input_modalities", "output_modalities"):
-            raw_value = payload.get(key)
-            if isinstance(raw_value, list):
-                values.extend(
-                    value.strip().lower()
-                    for value in raw_value
-                    if isinstance(value, str) and value.strip()
-                )
-
-        metadata_modalities = self._lookup_nested(payload, ("metadata", "modalities"))
-        if isinstance(metadata_modalities, list):
-            values.extend(
-                value.strip().lower()
-                for value in metadata_modalities
-                if isinstance(value, str) and value.strip()
-            )
-
-        return values
 
     def _lookup_nested(
         self,

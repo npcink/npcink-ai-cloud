@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import parse_qs, urlsplit
 
 from fastapi.testclient import TestClient
@@ -69,12 +69,8 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, AlphaProviderAdapter
         portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
         openai_api_key="",
         anthropic_api_key="",
-        litellm_provider_enabled=False,
-        vllm_provider_enabled=False,
         tei_provider_enabled=False,
-        openrouter_provider_enabled=False,
         siliconflow_provider_enabled=False,
-        web_search_provider="disabled",
         image_source_provider="disabled",
         site_knowledge_embedding_provider="deterministic",
     )
@@ -98,16 +94,24 @@ def _internal_headers(idempotency_key: str = "") -> dict[str, str]:
     return build_internal_headers(idempotency_key=idempotency_key)
 
 
-def _decode_customer_api_key(cloud_api_key: str) -> dict[str, str]:
+class _CustomerApiKey(NamedTuple):
+    site_id: str
+    key_id: str
+    secret: str
+
+
+def _decode_customer_api_key(cloud_api_key: str) -> _CustomerApiKey:
     assert cloud_api_key.startswith("mak1_")
     encoded = cloud_api_key[len("mak1_") :]
     padded = encoded + ("=" * (-len(encoded) % 4))
     payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
-    return {
-        "site_id": str(payload.get("site_id") or ""),
-        "key_id": str(payload.get("key_id") or ""),
-        "secret": str(payload.get("secret") or ""),
-    }
+    site_id = payload["site_id"]
+    key_id = payload["key_id"]
+    secret = payload["secret"]
+    assert isinstance(site_id, str) and site_id.strip()
+    assert isinstance(key_id, str) and key_id.strip()
+    assert isinstance(secret, str) and secret.strip()
+    return _CustomerApiKey(site_id=site_id, key_id=key_id, secret=secret)
 
 
 def _post_internal(
@@ -268,9 +272,7 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
     assert exchange_response.status_code == 200, exchange_response.text
     key_data = exchange_response.json()["data"]
     decoded_key = _decode_customer_api_key(str(key_data["cloud_api_key"]))
-    assert decoded_key["site_id"] == site_id
-    key_id = decoded_key["key_id"]
-    secret = decoded_key["secret"]
+    assert decoded_key.site_id == site_id
 
     execute_payload = {
         "site_id": site_id,
@@ -294,8 +296,8 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
                 "POST",
                 "/v1/runtime/execute",
                 site_id=site_id,
-                key_id=key_id,
-                secret=secret,
+                key_id=decoded_key.key_id,
+                secret=decoded_key.secret,
                 idempotency_key="alpha-runtime-execute-001",
                 nonce="alpha-runtime-execute-nonce-001",
                 trace_id="alphaexecute00100000000000000",

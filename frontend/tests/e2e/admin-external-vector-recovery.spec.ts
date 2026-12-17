@@ -23,7 +23,7 @@ function vectorProfile() {
     },
   };
 }
-function connection(provider = 'tavily') {
+function connection(provider = 'deepseek_search') {
   return { connection_id: `external_${provider}`, provider_id: provider, provider_type: 'web_search_provider', kind: 'web_search_provider', display_name: provider, enabled: true, configured: true, status: 'ready', base_url: 'https://example.test', source_role: 'execution_source', capability_ids: ['web_search'], runtime_profile_ids: ['web-search.managed'], config: {}, metadata: {} };
 }
 async function capture(page: Page, path: string, fullPage = true) {
@@ -32,7 +32,7 @@ async function capture(page: Page, path: string, fullPage = true) {
 }
 const save = (page: Page) => page.getByRole('button', { name: /^(Save configuration|保存配置)$/ }).click();
 const receipt = (page: Page) => page.locator('[data-ui="vector-configuration-save-receipt"]');
-const configure = async (page: Page, provider = 'tavily') => {
+const configure = async (page: Page, provider = 'deepseek_search') => {
   await page.locator(`[data-external-service-id="${provider}"]`).getByRole('button', { name: /^(Configure|配置)$/ }).click();
   return page.getByRole('dialog');
 };
@@ -57,6 +57,13 @@ async function vectorHarness(page: Page, fault?: (route: Route, state: VectorSta
 }
 type VectorState = { profile: ReturnType<typeof vectorProfile>; reads: number; writes: { path: string; body: Record<string, unknown> }[]; failRead: boolean };
 
+async function openVectorForRecovery(page: Page, state: VectorState) {
+  await page.goto('/admin/vector-settings');
+  // Count recovery GETs from the first editable snapshot, not from mount effects.
+  await expect(page.getByRole('button', { name: /^(Save configuration|保存配置)$/ })).toBeEnabled();
+  return state.reads;
+}
+
 async function externalHarness(page: Page) {
   await installOnce(page);
   const state = { connections: [connection()] as unknown, writes: [] as Record<string, unknown>[] };
@@ -70,19 +77,20 @@ async function externalHarness(page: Page) {
   return state;
 }
 
-test('S01 Reader submits a legal connection role and retains its independent enhancement contract', async ({ page }) => {
+test('S01 Zhihu keeps its independent search role', async ({ page }) => {
   const state = await externalHarness(page);
   await page.goto('/admin/external-services');
-  let dialog = await configure(page, 'jina_reader');
+  let dialog = await configure(page, 'zhihu');
+  await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('synthetic');
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog).toHaveCount(0);
-  dialog = await configure(page, 'jina_reader');
+  dialog = await configure(page, 'zhihu');
   await dialog.getByRole('checkbox').uncheck();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(state.writes.map(body => body.enabled)).toEqual([true, false]);
-  for (const body of state.writes) expect(body).toMatchObject({ source_role: 'execution_source', capability_ids: ['web_search'], runtime_profile_ids: ['web-search.reader'], secretless: true, metadata: { service_role: 'enhancer' } });
+  for (const body of state.writes) expect(body).toMatchObject({ source_role: 'execution_source', capability_ids: ['web_search'], runtime_profile_ids: ['web-search.managed'], metadata: { service_role: 'primary' } });
 });
 
 test('S02 service draft survives cancelled refresh, history and link navigation', async ({ page }, testInfo) => {
@@ -115,11 +123,11 @@ test('S02 service draft survives cancelled refresh, history and link navigation'
   expect(state.writes).toEqual([]);
 });
 
-for (const provider of ['bocha', 'tavily']) test(`S03 ${provider} rejects blank new or replacement credentials before any write`, async ({ page }) => {
+for (const provider of ['zhihu', 'deepseek_search']) test(`S03 ${provider} rejects blank new or replacement credentials before any write`, async ({ page }) => {
   const state = await externalHarness(page);
   await page.goto('/admin/external-services');
   const dialog = await configure(page, provider);
-  if (provider === 'tavily') await dialog.getByRole('button', { name: /Replace credential|替换凭据/ }).click();
+  if (provider === 'deepseek_search') await dialog.getByRole('button', { name: /Replace credential|替换凭据/ }).click();
   await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('   ');
   await dialog.getByRole('checkbox').check();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
@@ -136,7 +144,7 @@ for (const record of [null, { ...connection(), configured: undefined }]) test(`S
   await expect(page.locator('[data-ui="external-service-table"]')).toHaveCount(0);
   state.connections = [connection()];
   await page.getByRole('button', { name: /Retry|重试/ }).click();
-  await expect(page.locator('[data-external-service-id="tavily"]')).toBeVisible();
+  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toBeVisible();
   expect(state.writes).toEqual([]);
 });
 
@@ -206,7 +214,7 @@ for (const operation of ['store', 'embedding', 'rebuild'] as const) test(`V03 lo
     await route.abort('failed');
     return true;
   });
-  await page.goto('/admin/vector-settings');
+  const initialReads = await openVectorForRecovery(page, state);
   if (operation === 'rebuild') await page.getByRole('button', { name: /Rebuild vector index|重建向量索引/ }).click();
   else {
     await page.getByLabel('Zilliz Endpoint', { exact: true }).fill('https://draft.example.zilliz.com');
@@ -216,17 +224,18 @@ for (const operation of ['store', 'embedding', 'rebuild'] as const) test(`V03 lo
     }
     await save(page);
   }
-  await expect.poll(() => state.reads).toBe(2);
+  await expect.poll(() => state.reads).toBe(initialReads + 1);
   await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toBeVisible();
   await expect(page.getByRole('button', { name: /^(Save configuration|保存配置)$/ })).toBeDisabled();
   await expect(page.getByRole('button', { name: /^(Rebuild vector index|重建向量索引)$/ })).toBeDisabled();
   const writes = state.writes.length;
   await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
-  await expect.poll(() => state.reads).toBe(3);
+  await expect.poll(() => state.reads).toBe(initialReads + 2);
   expect(state.writes).toHaveLength(writes);
   state.failRead = false;
   await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
   await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toHaveCount(0);
+  expect(state.reads).toBe(initialReads + 3);
   expect(state.writes).toHaveLength(writes);
   if (operation === 'rebuild') await expect(page.getByRole('button', { name: /Start automatic refresh|启动自动更新/ })).toBeDisabled();
   else await expect(receipt(page)).not.toContainText(/Configuration saved|配置已保存/);
@@ -263,7 +272,7 @@ for (const target of ['embedding', 'store', 'rebuild'] as const) test(`V05 malfo
     await route.fulfill({ json: ok({}) });
     return true;
   });
-  await page.goto('/admin/vector-settings');
+  const initialReads = await openVectorForRecovery(page, state);
   await page.getByLabel('Zilliz Endpoint', { exact: true }).fill('https://draft.example.zilliz.com');
   if (target === 'embedding') {
     await page.getByRole('button', { name: /Replace key|替换密钥/ }).click();
@@ -271,14 +280,16 @@ for (const target of ['embedding', 'store', 'rebuild'] as const) test(`V05 malfo
   }
   if (target === 'rebuild') await page.getByRole('button', { name: /Rebuild vector index|重建向量索引/ }).click();
   else await save(page);
-  await expect.poll(() => state.reads).toBe(2);
+  await expect.poll(() => state.reads).toBe(initialReads + 1);
   await expect(page.getByLabel('Zilliz Endpoint', { exact: true })).toHaveValue('https://draft.example.zilliz.com');
   if (target === 'embedding') await expect(page.getByLabel('SiliconFlow API Key', { exact: true })).toHaveValue('test-retained-key');
   await expect(page.locator('[data-vector-section="configuration"]')).toBeVisible();
+  await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toBeVisible();
   const count = state.writes.length;
   state.failRead = false;
   await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
-  await expect.poll(() => state.reads).toBe(3);
+  await expect.poll(() => state.reads).toBe(initialReads + 2);
+  await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toHaveCount(0);
   expect(state.writes).toHaveLength(count);
   expect(errors).toEqual([]);
 });
@@ -333,16 +344,16 @@ test('V03 a write deadline releases busy state into GET-only confirmation', asyn
     return true;
   });
   try {
-    await page.goto('/admin/vector-settings');
+    const initialReads = await openVectorForRecovery(page, state);
     await page.getByLabel('Zilliz Endpoint', { exact: true }).fill('https://pending.example.zilliz.com');
     await save(page);
     await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toBeVisible({ timeout: 17000 });
-    await expect.poll(() => state.reads).toBe(2);
+    await expect.poll(() => state.reads).toBe(initialReads + 1);
     await expect(receipt(page)).toContainText(/Result unconfirmed|结果待确认/);
     await expect(page.getByLabel('Zilliz Endpoint', { exact: true })).toBeEnabled();
     await expect(page.getByRole('button', { name: /^(Save configuration|保存配置)$/ })).toBeDisabled();
     await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
-    await expect.poll(() => state.reads).toBe(3);
+    await expect.poll(() => state.reads).toBe(initialReads + 2);
     expect(state.writes).toHaveLength(2);
   } finally { release(); }
 });

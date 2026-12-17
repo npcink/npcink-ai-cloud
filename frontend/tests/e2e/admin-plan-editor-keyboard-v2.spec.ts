@@ -45,6 +45,10 @@ test('package management workbench contains PC keyboard focus and restores the i
   expect(firstUnitBox?.height).toBe(firstInputBox?.height);
 
   await page.keyboard.press('Escape');
+  const leave = page.getByRole('dialog', { name: /Leave package editor|离开套餐编辑/ });
+  await expect(leave).toBeVisible();
+  await expect(editor).toBeAttached();
+  await leave.getByRole('button', { name: /Discard draft and leave|放弃草稿并离开/ }).click();
   await expect(editor).toHaveCount(0);
   await expect(manageButton).toBeFocused();
 });

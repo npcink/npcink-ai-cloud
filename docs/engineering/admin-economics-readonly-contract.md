@@ -13,15 +13,25 @@ internal authentication. No bill-writing endpoint exists. Invalid or missing
 `month` is rejected; months use UTC half-open `[start, next-month)` bounds.
 Supported years are 0001–9998. Browser month input is restricted to 1000–9998.
 
-Both routes use the existing envelope with `data.month`. Usage returns
-`generated_at`, `families`, `provider_call_total_usd` and `note`. Each family has
-`runs`, `tokens_total`, `provider_call_count`, `provider_call_cost_usd`.
-Meter events supply runs/tokens by their creation time; provider-call records
-supply calls/cost by their creation time, joined to their retained run's family.
-Search/image/audio execution kinds and Zhihu provider calls use explicit buckets.
-These are different denominators. Zero recorded cost is not proof of free usage;
-retention, missing calls and incomplete configured prices limit the projection.
-Historical paused families are readable evidence only.
+Both routes return the requested month in `data.month`. If the echo is missing
+or mismatched, the Admin page puts only that source into its existing error
+state. The other source and browser-local bills remain usable.
+
+Usage returns `generated_at`, `families`, `provider_cost_cny` and `note` (plus
+the request `month`). Each family returns `runs`, `tokens_total`,
+`provider_call_count` and `provider_cost_cny`.
+`provider_cost_cny` is the recorded CNY evidence for the whole call cohort or
+that family, with `amount`, `status`, `known_count`, `unknown_count`, and
+`legacy_missing_snapshot_count`. The UI distinguishes a recorded zero, unknown,
+no calls, and a known subtotal of incomplete evidence. It does not derive
+missing amounts from current rates or FX. Old positive USD-only calls count as
+missing snapshots; neither the platform nor family totals expose a USD sum.
+
+Retained meter events supply runs and tokens by their creation time. Provider
+call cohorts use call creation time and join to the retained run's family;
+search/image/audio and Zhihu use explicit buckets. These are different
+denominators: a family may have tokens without any retained call samples.
+Historical paused families remain readable evidence only.
 
 Revenue returns `generated_at`, `subscription_revenue_cny`,
 `credit_pack_revenue_cny`, `refunds_cny`, `net_revenue_cny`,
@@ -53,7 +63,8 @@ mappings or zero total weight leave the bill unallocated. No token/run conversio
 constant is invented. Amounts must be finite and nonnegative. Empty bills do not
 imply zero provider cost. Estimated margin uses entered CNY bills against net CNY
 receipts; missing revenue or bills displays unknown, and zero/nonpositive revenue
-has no margin ratio. USD provider-cost evidence is never added to CNY bills.
+has no margin ratio. Recorded call estimates are never added to or used in place
+of local bills.
 
 Both API sources have independent loading/error states. Refresh retains local
 bills; month changes never reuse previous-month API values. Bill changes trigger
@@ -66,7 +77,7 @@ secondary; all actions affect reads or this browser's draft only.
 Route authentication, UTC bounds, invalid input and GET-only behavior are API
 tested. Allocation tests cover unit consistency, conservation, unknown weights,
 invalid amounts and zero-revenue semantics. PC browser tests cover persistence,
-month isolation, no bill egress, partial failure, retry, invalid storage, bilingual
-copy and overflow. The opt-in PostgreSQL proof uses the existing guarded
+month isolation (including missing and wrong echoes), no bill egress, partial
+failure, retry, invalid storage, bilingual copy and overflow. The opt-in PostgreSQL proof uses the existing guarded
 random-schema fixture and seed-only synthetic data, then reads back unchanged
 commercial state. An unconfigured local skip is not PostgreSQL evidence.

@@ -10,58 +10,43 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
+    CatalogModel,
     HealthSnapshot,
     ProviderCallRecord,
-    ProviderConnection,
     RunRecord,
     RuntimeGuardEvent,
 )
 from app.core.services import CloudServices
+from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.usage.rollup import UsageRollupService
-from tests.conftest import build_auth_headers, seed_site_auth
+from tests.conftest import (
+    bound_openai_fixture,
+    build_auth_headers,
+    seed_openai_model_allowlist,
+    seed_site_auth,
+)
 
 
 def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'stats-contract.sqlite3'}"
 
 
-def _seed_openai_model_allowlist(database_url: str) -> None:
-    with get_session(database_url) as session:
-        session.add(
-            ProviderConnection(
-                connection_id="openai",
-                provider_type="openai_compatible",
-                display_name="OpenAI",
-                enabled=True,
-                base_url="https://api.openai.test/v1",
-                config_json={
-                    "provider_id": "openai",
-                    "kind": "openai_compatible",
-                    "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.balanced"],
-                    "model_ids": ["gpt-4.1-mini"],
-                },
-                secret_ciphertext="configured-in-test",
-                status="ready",
-                source_role="execution_source",
-                metadata_json={},
-            )
-        )
-        session.commit()
+def _contract_runtime(database_url: str) -> RuntimeService:
+    return RuntimeService(database_url, providers={"openai": bound_openai_fixture(database_url)})
 
 
 def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_contract", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime_result = _contract_runtime(database_url).execute(
         RuntimeRequest(
             site_id="site_contract",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -98,6 +83,12 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         for health_snapshot in health_snapshots:
             health_snapshot.measured_at = now - timedelta(minutes=5)
 
+        model = session.get(CatalogModel, "gpt-4.1-mini")
+        assert model is not None
+        model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
+            "revision": "quote-private-marker", "price_input": 2.0, "price_output": 8.0,
+        }}
         session.commit()
 
     probe_end = now.replace(second=0, microsecond=0)
@@ -402,16 +393,8 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "candidate_instance_ids",
         "provider_ids",
         "capability_tags",
-        "pricing",
+        "pricing_cny",
         "candidates",
-    }
-    assert set(hosted_profile_metadata_payload["data"]["pricing"].keys()) == {
-        "source",
-        "unit",
-        "input_min",
-        "input_max",
-        "output_min",
-        "output_max",
     }
     if hosted_profile_metadata_payload["data"]["candidates"]:
         assert set(hosted_profile_metadata_payload["data"]["candidates"][0].keys()) == {
@@ -422,8 +405,8 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
             "endpoint_variant",
             "health_status",
             "capability_tags",
-            "price_input",
-            "price_output",
+            TEXT_PRICE_CNY,
+            "image_price_cny",
             "revision",
             "updated_at",
         }
@@ -441,11 +424,21 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "endpoint_variant",
         "health_status",
         "capability_tags",
-        "price_input",
-        "price_output",
+        TEXT_PRICE_CNY,
+        "image_price_cny",
         "revision",
         "updated_at",
     }
+    assert "quote-private-marker" not in (
+        hosted_instance_metadata_response.text + hosted_profile_metadata_response.text
+    )
+    pricing = hosted_profile_metadata_payload["data"]["pricing_cny"]
+    assert set(pricing) == {"unit", "status", "counts", "ranges"}
+    assert pricing["unit"] == "per_million_tokens_cny"
+    assert pricing["ranges"]["price_output"] == {"min": 8, "max": 8}
+    quote = hosted_instance_metadata_payload["data"][TEXT_PRICE_CNY]
+    assert set(quote) == {"unit", "status", "is_free", "rates"}
+    assert quote["rates"]["price_input"] == 2
 
     usage_payload = usage_response.json()
     assert set(usage_payload["data"].keys()) == {
@@ -482,7 +475,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "fallback_rate",
         "tokens_in_total",
         "tokens_out_total",
-        "cost_total",
+        "provider_cost_cny",
         "active_sites_total",
         "last_seen_at",
     }
@@ -769,11 +762,11 @@ def test_instance_stats_contract_exposes_latency_probe_delivery_buffer_metadata(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_contract", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime_result = _contract_runtime(database_url).execute(
         RuntimeRequest(
             site_id="site_contract",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -858,11 +851,11 @@ def test_alert_provider_degradation_contract_exposes_delivery_buffer_metadata(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_contract", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime_result = _contract_runtime(database_url).execute(
         RuntimeRequest(
             site_id="site_contract",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
@@ -952,11 +945,11 @@ def test_router_diagnostics_contract_exposes_case_detail_shape(tmp_path: Path) -
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = _contract_runtime(database_url)
     run_a = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -1115,11 +1108,11 @@ def test_router_diagnostics_contract_exposes_delivery_buffer_metadata(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = _contract_runtime(database_url)
     run = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -1201,11 +1194,11 @@ def test_router_performance_snapshot_contract_exposes_first_tranche_dimensions(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = _contract_runtime(database_url)
     run_a = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -1348,11 +1341,11 @@ def test_router_performance_projection_contract_exposes_delivery_buffer_metadata
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    _seed_openai_model_allowlist(database_url)
+    seed_openai_model_allowlist(database_url)
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_contract", scopes=["stats:read"])
 
-    runtime_result = RuntimeService(database_url).execute(
+    runtime_result = _contract_runtime(database_url).execute(
         RuntimeRequest(
             site_id="site_contract",
             ability_name="npcink-abilities-toolkit/build-article-block-plan",

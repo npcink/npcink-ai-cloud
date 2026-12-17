@@ -258,3 +258,10 @@ A provider integration is development-complete when:
   separate pending states unless independently completed;
 - a dated closeout records corrections, evidence, residual risk, and the next
   smallest rollout action.
+
+## Maintenance note (2026-12-15, simplification 11a)
+
+- Six adapters built the same usage record and repeated their IDs in the factory. In [service.py](../app/domain/web_search/service.py), change `_BaseWebSearchProvider._usage` for common evidence and each adapter's `_cost_per_query` for its explicit setting. Keep the settings read at usage time. `_build_provider` matches the adapter ID; it does not decide fallback, key rotation, retries, request semantics or budget settlement.
+- Common HTTP failures use `_map_provider_http_error` directly. AnySearch keeps its 402 and default; the existing default `web_search.tavily_http_error` also appears on other adapters. Renaming this observable code needs a separate compatibility decision, not a silent correction.
+- [provider_response.py](../app/domain/provider_response.py) checks **buffered** bytes (declared and actual) for image sources, search and rerank, with each caller's limit. Image/search result URL shape is not fetch permission. Do not replace streaming, DNS, delivery, public-source or request checks with these functions.
+- Before/after local comparison: 288 usage cases, one unsupported ID, 500 paired HTTP mappings, 63 size inputs and nine URL inputs matched. A regression test assigns six different prices. See [the evidence log](engineering/system-simplification.md) for suites. Revert this batch together; split only for distinct accounting or response rules. No provider was added, enabled or called live.

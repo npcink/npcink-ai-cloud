@@ -1,7 +1,15 @@
+import { readProviderCostCny, type ProviderCostCny } from '../provider-cost-cny';
+
+/** A monthly economics response must echo the requested UTC month. */
+export function acceptEconomicsMonth<T extends object>(value: T, requestedMonth: string): T | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return (value as Record<string, unknown>).month === requestedMonth ? value : null;
+}
+
 export type EconomicsUsageFamilyInput = {
   runs?: number;
   tokens_total?: number;
-  provider_call_cost_usd?: number;
+  provider_cost_cny?: unknown;
   provider_call_count?: number;
 };
 
@@ -24,13 +32,12 @@ export type EconomicsFamilyAllocation = {
   runs: number;
   tokensTotal: number;
   providerCallCount: number;
-  providerCallCostUsd: number;
+  providerCostCny: ProviderCostCny | null;
   weightBasis: EconomicsWeightBasis;
   weight: number;
   billCostCny: number;
   unitRateCny: number;
   unitRatePer: EconomicsUnitRatePer;
-  zeroCostWithCalls: boolean;
 };
 
 export type EconomicsAllocationResult = {
@@ -71,12 +78,11 @@ function readNumber(value: unknown): number {
 function usageFamily(
   usage: EconomicsUsageInput | null,
   family: string,
-): Required<EconomicsUsageFamilyInput> {
+): Required<Omit<EconomicsUsageFamilyInput, 'provider_cost_cny'>> {
   const entry = usage?.families?.[family];
   return {
     runs: readNumber(entry?.runs),
     tokens_total: readNumber(entry?.tokens_total),
-    provider_call_cost_usd: readNumber(entry?.provider_call_cost_usd),
     provider_call_count: readNumber(entry?.provider_call_count),
   };
 }
@@ -149,18 +155,18 @@ export function allocateEconomicsBillCosts(
       }
     }
 
+    const recorded = usage?.families?.[family];
     return {
       family,
       runs: entry.runs,
       tokensTotal: entry.tokens_total,
       providerCallCount: entry.provider_call_count,
-      providerCallCostUsd: entry.provider_call_cost_usd,
+      providerCostCny: readProviderCostCny(recorded?.provider_cost_cny, recorded?.provider_call_count),
       weightBasis: basis,
       weight,
       billCostCny,
       unitRateCny,
       unitRatePer,
-      zeroCostWithCalls: entry.provider_call_count > 0 && entry.provider_call_cost_usd === 0,
     };
   });
 

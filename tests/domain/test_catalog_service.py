@@ -4,7 +4,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import httpx
-from sqlalchemy import select
+import pytest
+from sqlalchemy import event, select
 
 import app.domain.catalog.service as catalog_service_module
 from app.adapters.providers.base import (
@@ -17,8 +18,9 @@ from app.adapters.providers.minimax import (
     MiniMaxProviderAdapter,
 )
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import CatalogRevision, ProviderConnection, RoutingBinding
+from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.core.db import dispose_engine, get_engine, get_session, init_schema
+from app.core.models import CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
@@ -30,7 +32,11 @@ from app.domain.hosted_model_defaults import (
 )
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
-from tests.conftest import seed_openai_model_allowlist, seed_site_auth
+from app.domain.wordpress_ai_connector.routing_profiles import (
+    TEXT_MODEL_CONSUMER_PROFILE_IDS,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+)
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -68,7 +74,7 @@ def test_refresh_catalog_creates_revision_and_models(tmp_path: Path) -> None:
 
 
 def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -127,7 +133,19 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
         },
     )
 
+    reads = 0
+    load = CatalogRepository.list_provider_connections
+
+    def count_reads(
+        repository: CatalogRepository, *, enabled_only: bool,
+    ) -> list[ProviderConnection]:
+        nonlocal reads
+        reads += 1
+        return load(repository, enabled_only=enabled_only)
+
+    monkeypatch.setattr(CatalogRepository, "list_provider_connections", count_reads)
     refresh_result = service.refresh_catalog(provider_ids=["openai", "tei"])
+    assert reads == 1
 
     assert refresh_result["refreshed_count"] == 2
     assert refresh_result["revision"].startswith("catalog-")
@@ -138,6 +156,34 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
     assert revisions[0].provider_id is None
     assert revisions[0].notes == "providers=openai,tei"
 
+    dispose_engine(database_url)
+
+
+def test_batch_rolls_back_models_and_revision_on_second_write_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    service = CatalogService(database_url, providers={
+        "openai": OpenAIProviderAdapter(),
+        "other": SequenceCatalogProvider([ProviderCatalogSnapshot("other", "Other", "tei", [])]),
+    })
+    write = CatalogRepository.upsert_provider_snapshot
+
+    def fail_second(repository: CatalogRepository, snapshot: ProviderCatalogSnapshot,
+                    revision: str) -> None:
+        if snapshot.provider_id == "other":
+            assert repository.session.scalar(select(CatalogModel)) is not None
+            raise RuntimeError("second write failed")
+        write(repository, snapshot, revision)
+
+    monkeypatch.setattr(CatalogRepository, "upsert_provider_snapshot", fail_second)
+    with pytest.raises(RuntimeError, match="second write failed"):
+        service.refresh_catalog()
+    with get_session(database_url) as session:
+        assert session.scalar(select(CatalogModel)) is None
+        assert session.scalar(select(CatalogRevision)) is None
+        assert session.scalar(select(RoutingBinding)) is None
     dispose_engine(database_url)
 
 
@@ -180,6 +226,26 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
         "text.quality",
         "vision.ai",
     ]
+    # Public legacy recommendations and persisted selection order must stay aligned.
+    with get_session(database_url) as session:
+        repository = CatalogRepository(session)
+        source = repository.get_routing_binding(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        assert source is not None and source.candidate_instance_ids
+        for consumer in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+            assert repository.get_routing_profile(consumer) is not None
+            assert repository.get_routing_binding(consumer) is None
+            assert repository.get_runtime_routing_binding(consumer) is source
+        for profile_id, tiers in {
+            "text.economy": ["economy", "balanced"],
+            "text.balanced": ["balanced", "economy", "quality"],
+            "text.quality": ["quality", "balanced"],
+        }.items():
+            binding = session.get(RoutingBinding, profile_id)
+            assert binding is not None
+            assert binding.selection_policy_json["ordered_tiers"] == tiers
+            assert binding.candidate_instance_ids == (
+                all_models["recommended_sets"][profile_id]["instance_ids"]
+            )
     assert balanced_models["items"][0]["recommended_rank"] == 1
     assert all_models["recommended_sets"][GROK_IMAGINE_IMAGE_PROFILE_ID]["model_ids"] == [
         GROK_IMAGINE_IMAGE_MODEL_ID
@@ -190,6 +256,39 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     }
 
     dispose_engine(database_url)
+
+
+def test_recommendations_read_bindings_and_instances_once_in_saved_order(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    service = CatalogService(database_url, providers={"openai": OpenAIProviderAdapter()})
+    service.refresh_catalog()
+    ids = ["openai-us-east-text-economy", "missing", "openai-us-east-text-balanced"]
+    with get_session(database_url) as session:
+        binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        assert binding is not None
+        binding.candidate_instance_ids = ids + ids[:1]
+        session.commit()
+
+    statements: list[str] = []
+    engine = get_engine(database_url)
+
+    def capture(conn: object, cursor: object, statement: str, *args: object) -> None:
+        statements.append(statement.lower())
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        result = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
+        for profile_id in (TEXT_AI_PROFILE_ID, VISION_AI_PROFILE_ID):
+            recommended = result["recommended_sets"][profile_id]
+            assert recommended["instance_ids"] == ids + ids[:1]
+            assert recommended["model_ids"] == ["gpt-4.1-mini"]
+        assert [item["model_id"] for item in result["items"]] == ["gpt-4.1-mini"]
+        for table in ("routing_bindings", "catalog_instances"):
+            assert sum(f"from {table}" in sql for sql in statements) == 1
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+        dispose_engine(database_url)
 
 
 def test_free_gpt55_profile_filters_to_free_hosted_model(tmp_path: Path) -> None:
@@ -450,6 +549,44 @@ def test_grok_image_quality_profile_filters_to_exact_image_model(
     dispose_engine(database_url)
 
 
+def test_hosted_image_prefers_exact_model_before_endpoint_filter(tmp_path: Path) -> None:
+    db = _sqlite_url(tmp_path)
+    init_schema(db)
+    exact = CatalogModelSeed(
+        model_id=GROK_IMAGINE_IMAGE_MODEL_ID, family="image", feature="image_generation",
+        status="available", instances=[
+            CatalogInstanceSeed(
+                f"edit-{n}", "image_edits", "global", ["image_generation", "quality"],
+            )
+            for n in range(2)
+        ],
+    )
+    other = CatalogModelSeed(
+        model_id="other", family="image", feature="image_generation", status="available",
+        instances=[CatalogInstanceSeed(
+            "other-gen", "image_generations", "global", ["image_generation", "quality"],
+        )],
+    )
+    snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [exact, other])
+    service = CatalogService(db, providers={"openai": SequenceCatalogProvider([snapshot])})
+
+    def check_bindings(expected: list[str]) -> None:
+        service.refresh_catalog()
+        with get_session(db) as session:
+            generation = session.get(RoutingBinding, "wp-ai.image-generation")
+            editing = session.get(RoutingBinding, "wp-ai.image-editing")
+            assert generation is not None and generation.candidate_instance_ids == expected
+            assert editing is not None and editing.candidate_instance_ids == ["edit-0", "edit-1"]
+
+    check_bindings([])
+    # A compatible route below two higher-ranked edits must still be selected.
+    exact.instances.append(CatalogInstanceSeed(
+        "exact-gen", "image_generations", "global", ["image_generation", "quality"], weight=50,
+    ))
+    check_bindings(["exact-gen"])
+    dispose_engine(db)
+
+
 def test_audio_narration_profile_filters_to_minimax_audio_model(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -600,6 +737,7 @@ def test_scan_provider_health_degrades_instance_after_failures(tmp_path: Path) -
     seed_openai_model_allowlist(database_url)
     seed_site_auth(database_url, site_id="site_alpha")
     runtime_service = RuntimeService(database_url)
+    bind_priced_text_fixture(database_url, runtime_service.providers["openai"])
     runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -759,3 +897,21 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
     assert "gpt-4.1-mini" not in balanced_models["recommended_sets"]["text.balanced"]["model_ids"]
 
     dispose_engine(database_url)
+
+
+def test_existing_responses_route_changes_only_for_explicit_chat(tmp_path: Path) -> None:
+    db = _sqlite_url(tmp_path)
+    init_schema(db)
+    service = CatalogService(db, providers={})
+    for declaration, expected in [
+        ("responses", "responses"), (None, "responses"), ("chat_completions", "chat_completions"),
+    ]:
+        adapter = OpenAIProviderAdapter(model_metadata_overrides={"example-pro": {
+            "endpoint_variant": declaration, "source": "operator", "revision": "v1",
+        }})
+        seed = adapter._build_catalog_model_seed({"id": "example-pro"})
+        assert seed is not None
+        snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [seed])
+        service.store_provider_snapshot(snapshot)
+        assert service.get_model(seed.model_id)["instances"][0]["endpoint_variant"] == expected
+    dispose_engine(db)

@@ -1,3 +1,4 @@
+import { NEW_PROVIDER_PRESETS, type ProviderPreset } from './provider-presets';
 import type { SupplierConnection } from './types';
 import { modelIdentityKeys } from './model-reference-identity';
 import { modelMetadataOverrides, type ModelMetadataOverrides, type ImageCapabilityDeclarations } from './model-capabilities';
@@ -94,23 +95,27 @@ export type ProviderConnectionForm = {
   enabled: boolean;
 };
 
-export const EMPTY_PROVIDER_CONNECTION_FORM: ProviderConnectionForm = {
-  providerPreset: 'openai_compatible',
-  connectionId: '',
-  providerId: 'openai',
-  displayName: 'OpenAI Compatible',
-  kind: 'openai_compatible',
-  baseUrl: 'https://api.openai.com/v1',
-  sourceRole: 'execution_source',
-  capabilityIds: 'text_generation, image_generation',
-  runtimeProfileIds: 'text.ai, text.free-gpt55, grok-imagine-image-quality',
-  modelIds: '',
-  modelMetadataOverrides: {},
-  imageResponseFormat: '',
-  imageOutputHosts: '',
-  credential: '',
-  enabled: true,
-};
+export function newProviderForm(preset: ProviderPreset): ProviderConnectionForm {
+  return {
+    providerPreset: preset.id,
+    connectionId: '',
+    providerId: preset.providerId,
+    displayName: preset.displayName,
+    kind: preset.kind,
+    baseUrl: preset.baseUrl,
+    sourceRole: 'execution_source',
+    capabilityIds: preset.capabilityIds,
+    runtimeProfileIds: preset.runtimeProfileIds,
+    modelIds: '',
+    modelMetadataOverrides: {},
+    imageResponseFormat: '',
+    imageOutputHosts: '',
+    credential: '',
+    enabled: true,
+  };
+}
+
+export const EMPTY_PROVIDER_CONNECTION_FORM = newProviderForm(NEW_PROVIDER_PRESETS[0]);
 
 export type ProviderWorkbenchState = {
   providerFormOpen: boolean;
@@ -137,7 +142,7 @@ export const INITIAL_PROVIDER_WORKBENCH_STATE: ProviderWorkbenchState = {
   providerConnectionForm: EMPTY_PROVIDER_CONNECTION_FORM,
   initialProviderConnectionForm: EMPTY_PROVIDER_CONNECTION_FORM,
   providerCatalogPreview: null,
-  modelReferenceProviderId: 'openai',
+  modelReferenceProviderId: EMPTY_PROVIDER_CONNECTION_FORM.providerId,
   modelReferenceSearch: '',
   modelReferenceFeatureFilter: 'all',
   modelReferenceVisibilityFilter: 'all',
@@ -357,7 +362,7 @@ export function buildProviderConnectionForm(
     displayName: connection.display_name,
     kind: connection.kind,
     baseUrl: connection.base_url || '',
-    sourceRole: 'execution_source',
+    sourceRole: connection.source_role || 'execution_source',
     capabilityIds: connection.capability_ids.join(', '),
     runtimeProfileIds: connection.runtime_profile_ids.join(', '),
     modelIds: (connection.model_ids || []).join(', '),

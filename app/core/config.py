@@ -219,26 +219,18 @@ class Settings(BaseSettings):
     audit_retention_days_default: int = Field(default=90)
     openai_base_url: str = Field(default="https://api.openai.com/v1")
     openai_api_key: str | None = Field(default=None)
-    openai_organization: str | None = Field(default=None)
     openai_timeout_seconds: float = Field(default=60.0)
     openai_sample_catalog_profile: str = Field(default="")
-    openai_provider_label: str = Field(default="")
-    minimax_provider_enabled: bool = Field(default=False)
     minimax_base_url: str = Field(default="https://api.minimaxi.com")
     minimax_api_key: str | None = Field(default=None)
     minimax_group_id: str | None = Field(default=None)
     minimax_timeout_seconds: float = Field(default=30.0)
     minimax_default_voice_id: str = Field(default="male-qn-qingse")
-    minimax_admin_env_path: str = Field(default=".env.local")
     audio_generation_artifact_ttl_minutes: int = Field(default=60)
     audio_generation_artifact_max_bytes: int = Field(default=24 * 1024 * 1024)
     audio_generation_artifact_download_timeout_seconds: float = Field(default=20.0)
-    litellm_provider_enabled: bool = Field(default=False)
-    litellm_base_url: str | None = Field(default=None)
     litellm_api_key: str | None = Field(default=None)
     litellm_timeout_seconds: float = Field(default=30.0)
-    vllm_provider_enabled: bool = Field(default=False)
-    vllm_base_url: str | None = Field(default=None)
     vllm_api_key: str | None = Field(default=None)
     vllm_timeout_seconds: float = Field(default=30.0)
     tei_provider_enabled: bool = Field(default=False)
@@ -272,49 +264,7 @@ class Settings(BaseSettings):
     site_knowledge_zilliz_database: str | None = Field(default=None)
     site_knowledge_zilliz_collection: str = Field(default="npcink_site_knowledge_chunks")
     site_knowledge_zilliz_timeout_seconds: float = Field(default=10.0)
-    web_search_provider: str = Field(default="disabled")
-    web_search_tavily_base_url: str = Field(default="https://api.tavily.com")
-    web_search_tavily_api_key: str | None = Field(default=None)
-    web_search_tavily_api_keys: str | None = Field(default=None)
-    web_search_tavily_api_key_labels: str | None = Field(default=None)
-    web_search_tavily_timeout_seconds: float = Field(default=15.0)
-    web_search_tavily_cost_per_query: float = Field(default=0.0)
-    web_search_bocha_base_url: str = Field(default="https://api.bochaai.com/v1")
-    web_search_bocha_api_key: str | None = Field(default=None)
-    web_search_bocha_timeout_seconds: float = Field(default=15.0)
-    web_search_bocha_cost_per_query: float = Field(default=0.0)
-    web_search_doubao_base_url: str = Field(default="https://open.feedcoopapi.com")
-    web_search_doubao_api_key: str | None = Field(default=None)
-    web_search_doubao_search_path: str = Field(default="/search_api/web_search")
-    web_search_doubao_timeout_seconds: float = Field(default=15.0)
-    web_search_doubao_cost_per_query: float = Field(default=0.02)
-    web_search_jina_reader_enabled: bool = Field(default=False)
-    web_search_jina_reader_base_url: str = Field(default="https://r.jina.ai")
-    web_search_jina_reader_api_key: str | None = Field(default=None)
-    web_search_jina_reader_timeout_seconds: float = Field(default=15.0)
-    web_search_jina_reader_max_pages: int = Field(default=2)
-    web_search_jina_reader_cost_per_page: float = Field(default=0.0)
-    web_search_apify_base_url: str = Field(default="https://api.apify.com/v2")
-    web_search_apify_api_token: str | None = Field(default=None)
-    web_search_apify_actor_id: str = Field(default="apify/google-search-scraper")
-    web_search_apify_timeout_seconds: float = Field(default=30.0)
-    web_search_apify_cost_per_query: float = Field(default=0.0)
-    web_search_zhihu_base_url: str = Field(default="https://developer.zhihu.com")
-    web_search_zhihu_access_secret: str | None = Field(default=None)
-    web_search_zhihu_search_path: str = Field(default="/api/v1/content/zhihu_search")
-    web_search_zhihu_global_search_path: str = Field(default="/api/v1/content/global_search")
-    web_search_zhihu_hot_list_path: str = Field(default="/api/v1/content/hot_list")
-    web_search_zhihu_direct_answer_path: str = Field(default="/v1/chat/completions")
-    web_search_zhihu_timeout_seconds: float = Field(default=15.0)
-    web_search_zhihu_cost_per_query: float = Field(default=0.0)
-    web_search_zhihu_hot_list_cache_ttl_seconds: int = Field(default=3600)
-    web_search_anysearch_base_url: str = Field(default="https://api.anysearch.com")
-    web_search_anysearch_api_key: str | None = Field(default=None)
-    web_search_anysearch_timeout_seconds: float = Field(default=20.0)
-    web_search_anysearch_cost_per_query: float = Field(default=0.0)
-    web_search_admin_env_path: str = Field(default=".env.local")
     image_source_provider: str = Field(default="disabled")
-    image_source_auto_strategy: str = Field(default="fast_first")
     image_source_unsplash_base_url: str = Field(default="https://api.unsplash.com")
     image_source_unsplash_access_key: str | None = Field(default=None)
     image_source_pixabay_base_url: str = Field(default="https://pixabay.com/api/")
@@ -322,9 +272,6 @@ class Settings(BaseSettings):
     image_source_pexels_base_url: str = Field(default="https://api.pexels.com/v1")
     image_source_pexels_api_key: str | None = Field(default=None)
     image_source_timeout_seconds: float = Field(default=15.0)
-    image_source_cost_per_query: float = Field(default=0.0)
-    image_source_admin_env_path: str = Field(default=".env.local")
-    openrouter_provider_enabled: bool = Field(default=False)
     openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1")
     openrouter_api_key: str | None = Field(default=None)
     openrouter_timeout_seconds: float = Field(default=30.0)
@@ -332,18 +279,10 @@ class Settings(BaseSettings):
     siliconflow_provider_enabled: bool = Field(default=False)
     siliconflow_base_url: str = Field(default="https://api.siliconflow.cn/v1")
     siliconflow_api_key: str | None = Field(default=None)
-    siliconflow_pricing_url: str = Field(default="https://www2.siliconflow.cn/pricing")
     siliconflow_timeout_seconds: float = Field(default=30.0)
-    huggingface_base_url: str = Field(default="https://huggingface.co")
     huggingface_api_token: str | None = Field(default=None)
-    huggingface_timeout_seconds: float = Field(default=30.0)
-    huggingface_model_allowlist: str = Field(default="")
-    ollama_base_url: str | None = Field(default=None)
     ollama_api_key: str | None = Field(default=None)
     ollama_timeout_seconds: float = Field(default=30.0)
-    ollama_model_allowlist: str = Field(default="")
-    ollama_catalog_enabled: bool = Field(default=False)
-    ollama_catalog_limit: int = Field(default=250)
     anthropic_base_url: str = Field(default="https://api.anthropic.com")
     anthropic_api_key: str | None = Field(default=None)
     anthropic_version: str = Field(default="2023-06-01")
@@ -676,158 +615,14 @@ class Settings(BaseSettings):
             raise ValueError("site_knowledge_quota_warning_ratio must be between 0 and 1")
         if self.site_knowledge_zilliz_timeout_seconds <= 0:
             raise ValueError("site_knowledge_zilliz_timeout_seconds must be greater than 0")
-        web_search_provider = str(self.web_search_provider or "disabled").strip().lower()
-        allowed_web_search_providers = {
-            "disabled",
-            "auto",
-            "tavily",
-            "bocha",
-            "doubao_search",
-            "apify",
-            "zhihu",
-            "anysearch",
-        }
-        if web_search_provider not in allowed_web_search_providers:
-            raise ValueError(
-                "web_search_provider must be disabled, auto, tavily, bocha, doubao_search, "
-                "apify, zhihu, or anysearch"
-            )
-        self.web_search_provider = web_search_provider
-        if self.web_search_tavily_timeout_seconds <= 0:
-            raise ValueError("web_search_tavily_timeout_seconds must be greater than 0")
-        if self.web_search_tavily_cost_per_query < 0:
-            raise ValueError("web_search_tavily_cost_per_query must be zero or greater")
-        if self.web_search_bocha_timeout_seconds <= 0:
-            raise ValueError("web_search_bocha_timeout_seconds must be greater than 0")
-        if self.web_search_bocha_cost_per_query < 0:
-            raise ValueError("web_search_bocha_cost_per_query must be zero or greater")
-        if self.web_search_doubao_timeout_seconds <= 0:
-            raise ValueError("web_search_doubao_timeout_seconds must be greater than 0")
-        if self.web_search_doubao_cost_per_query < 0:
-            raise ValueError("web_search_doubao_cost_per_query must be zero or greater")
-        doubao_search_path = str(self.web_search_doubao_search_path or "").strip()
-        if doubao_search_path and not doubao_search_path.startswith("/"):
-            raise ValueError("web_search_doubao_search_path must be empty or start with /")
-        if self.web_search_jina_reader_timeout_seconds <= 0:
-            raise ValueError("web_search_jina_reader_timeout_seconds must be greater than 0")
-        if self.web_search_jina_reader_max_pages <= 0:
-            raise ValueError("web_search_jina_reader_max_pages must be greater than 0")
-        if self.web_search_jina_reader_cost_per_page < 0:
-            raise ValueError("web_search_jina_reader_cost_per_page must be zero or greater")
-        if self.web_search_apify_timeout_seconds <= 0:
-            raise ValueError("web_search_apify_timeout_seconds must be greater than 0")
-        if self.web_search_apify_cost_per_query < 0:
-            raise ValueError("web_search_apify_cost_per_query must be zero or greater")
-        if self.web_search_zhihu_timeout_seconds <= 0:
-            raise ValueError("web_search_zhihu_timeout_seconds must be greater than 0")
-        if self.web_search_zhihu_cost_per_query < 0:
-            raise ValueError("web_search_zhihu_cost_per_query must be zero or greater")
-        if self.web_search_anysearch_timeout_seconds <= 0:
-            raise ValueError("web_search_anysearch_timeout_seconds must be greater than 0")
-        if self.web_search_anysearch_cost_per_query < 0:
-            raise ValueError("web_search_anysearch_cost_per_query must be zero or greater")
-        if self.web_search_zhihu_hot_list_cache_ttl_seconds <= 0:
-            raise ValueError("web_search_zhihu_hot_list_cache_ttl_seconds must be greater than 0")
-        for zhihu_path_name in (
-            "web_search_zhihu_search_path",
-            "web_search_zhihu_global_search_path",
-            "web_search_zhihu_hot_list_path",
-            "web_search_zhihu_direct_answer_path",
-        ):
-            zhihu_path_value = str(getattr(self, zhihu_path_name) or "").strip()
-            if zhihu_path_value and not zhihu_path_value.startswith("/"):
-                raise ValueError(f"{zhihu_path_name} must be empty or start with /")
-        if web_search_provider == "tavily":
-            if not str(self.web_search_tavily_base_url or "").strip():
-                raise ValueError(
-                    "web_search_tavily_base_url is required when web_search_provider=tavily"
-                )
-            if (
-                not str(self.web_search_tavily_api_key or "").strip()
-                and not str(self.web_search_tavily_api_keys or "").strip()
-            ):
-                raise ValueError(
-                    "web_search_tavily_api_key or web_search_tavily_api_keys is required "
-                    "when web_search_provider=tavily"
-                )
-        if web_search_provider == "bocha":
-            if not str(self.web_search_bocha_base_url or "").strip():
-                raise ValueError(
-                    "web_search_bocha_base_url is required when web_search_provider=bocha"
-                )
-            if not str(self.web_search_bocha_api_key or "").strip():
-                raise ValueError(
-                    "web_search_bocha_api_key is required when web_search_provider=bocha"
-                )
-        if web_search_provider == "doubao_search":
-            if not str(self.web_search_doubao_base_url or "").strip():
-                raise ValueError(
-                    "web_search_doubao_base_url is required when web_search_provider=doubao_search"
-                )
-            if not str(self.web_search_doubao_api_key or "").strip():
-                raise ValueError(
-                    "web_search_doubao_api_key is required when web_search_provider=doubao_search"
-                )
-            if not doubao_search_path:
-                raise ValueError(
-                    "web_search_doubao_search_path is required when "
-                    "web_search_provider=doubao_search"
-                )
-        if web_search_provider == "apify":
-            if not str(self.web_search_apify_base_url or "").strip():
-                raise ValueError(
-                    "web_search_apify_base_url is required when web_search_provider=apify"
-                )
-            if not str(self.web_search_apify_api_token or "").strip():
-                raise ValueError(
-                    "web_search_apify_api_token is required when web_search_provider=apify"
-                )
-            if not str(self.web_search_apify_actor_id or "").strip():
-                raise ValueError(
-                    "web_search_apify_actor_id is required when web_search_provider=apify"
-                )
-        if web_search_provider == "zhihu":
-            if not str(self.web_search_zhihu_base_url or "").strip():
-                raise ValueError(
-                    "web_search_zhihu_base_url is required when web_search_provider=zhihu"
-                )
-            if not str(self.web_search_zhihu_access_secret or "").strip():
-                raise ValueError(
-                    "web_search_zhihu_access_secret is required when web_search_provider=zhihu"
-                )
-        if web_search_provider == "anysearch":
-            if not str(self.web_search_anysearch_base_url or "").strip():
-                raise ValueError(
-                    "web_search_anysearch_base_url is required when web_search_provider=anysearch"
-                )
-            if not str(self.web_search_anysearch_api_key or "").strip():
-                raise ValueError(
-                    "web_search_anysearch_api_key is required when web_search_provider=anysearch"
-                )
         image_source_provider = str(self.image_source_provider or "disabled").strip().lower()
         if image_source_provider not in {"disabled", "auto", "unsplash", "pixabay", "pexels"}:
             raise ValueError(
                 "image_source_provider must be disabled, auto, unsplash, pixabay, or pexels"
             )
         self.image_source_provider = image_source_provider
-        image_source_auto_strategy = (
-            str(self.image_source_auto_strategy or "fast_first").strip().lower()
-        )
-        if image_source_auto_strategy not in {
-            "first_available",
-            "random",
-            "parallel",
-            "fast_first",
-        }:
-            raise ValueError(
-                "image_source_auto_strategy must be first_available, random, "
-                "parallel, or fast_first"
-            )
-        self.image_source_auto_strategy = image_source_auto_strategy
         if self.image_source_timeout_seconds <= 0:
             raise ValueError("image_source_timeout_seconds must be greater than 0")
-        if self.image_source_cost_per_query < 0:
-            raise ValueError("image_source_cost_per_query must be zero or greater")
         if (
             image_source_provider == "unsplash"
             and not str(self.image_source_unsplash_access_key or "").strip()
@@ -959,24 +754,12 @@ class Settings(BaseSettings):
             raise ValueError(
                 "siliconflow_api_key is required when siliconflow_provider_enabled is true"
             )
-        if self.huggingface_timeout_seconds <= 0:
-            raise ValueError("huggingface_timeout_seconds must be greater than 0")
         if self.ollama_timeout_seconds <= 0:
             raise ValueError("ollama_timeout_seconds must be greater than 0")
-        if self.ollama_catalog_limit <= 0:
-            raise ValueError("ollama_catalog_limit must be greater than 0")
-        if self.litellm_provider_enabled and not str(self.litellm_base_url or "").strip():
-            raise ValueError("litellm_base_url is required when litellm_provider_enabled is true")
-        if self.vllm_provider_enabled and not str(self.vllm_base_url or "").strip():
-            raise ValueError("vllm_base_url is required when vllm_provider_enabled is true")
         if self.tei_provider_enabled and not str(self.tei_base_url or "").strip():
             raise ValueError("tei_base_url is required when tei_provider_enabled is true")
         if self.tei_provider_enabled and not str(self.tei_model_ids or "").strip():
             raise ValueError("tei_model_ids is required when tei_provider_enabled is true")
-        if self.openrouter_provider_enabled and not str(self.openrouter_api_key or "").strip():
-            raise ValueError(
-                "openrouter_api_key is required when openrouter_provider_enabled is true"
-            )
         return self
 
 

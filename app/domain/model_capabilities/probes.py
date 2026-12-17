@@ -19,6 +19,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.compatibility import single_user_input
 from app.adapters.providers.openai import normalize_provider_image_output_hosts
 from app.core.db import get_session
 from app.core.models import RunRecord
@@ -61,49 +62,59 @@ class CapabilityProbeResult:
     detected_image_host: str = ""
 
 
-def _execute_probe(
+def execute_probe(
     provider: ProviderAdapter,
     request: ProviderExecutionRequest,
     *,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_run: RunRecord | None = None,
+    budget_provider_id: str | None = None,
 ) -> ProviderExecutionResult:
+    """Reserve, send once outside the DB session, then settle the adapter result."""
     if budget_guard is None:
         return provider.execute(request)
-    if budget_database_url is None or budget_run is None:
-        raise ValueError("budget database URL and run are required for capability probes")
+    if budget_database_url is None:
+        raise ValueError("budget database URL is required for provider probes")
+    run = RunRecord(
+        run_id=request.run_id,
+        site_id=request.site_id,
+        ability_name=request.ability_name,
+        profile_id=request.profile_id,
+        execution_kind=request.execution_kind,
+        policy_json=request.policy,
+    )
     with get_session(budget_database_url) as session:
-        claim_ids: tuple[str, ...] = ()
-        claim = budget_guard.claim_before_dispatch(
+        claim = budget_guard.claim_for_dispatch(
             session=session,
-            run=budget_run,
-            provider_id=str(getattr(provider, "provider_id", "")),
+            run=run,
+            provider_id=(
+                str(getattr(provider, "provider_id", ""))
+                if budget_provider_id is None
+                else budget_provider_id
+            ),
             model_id=request.model_id,
             request=request,
         )
-        if claim is not None:
-            claim_ids = claim.claim_ids
         session.commit()
-        try:
-            result = provider.execute(request)
-        except ProviderExecutionError:
-            if claim_ids:
-                budget_guard.reconcile(
-                    session=session,
-                    claim_ids=claim_ids,
-                    actual_cost_usd=None,
-                )
-                session.commit()
-            raise
-        if claim_ids:
+
+    adapter_error: ProviderExecutionError | None = None
+    try:
+        result = provider.execute(request)
+    except ProviderExecutionError as error:
+        adapter_error = error
+        result = None
+    if claim is not None and claim.claim_ids:
+        with get_session(budget_database_url) as session:
             budget_guard.reconcile(
                 session=session,
-                claim_ids=claim_ids,
-                actual_cost_usd=result.budget_cost_usd(),
+                claim_ids=claim.claim_ids,
+                actual_cost_usd=result.budget_cost_usd() if result is not None else None,
             )
             session.commit()
-        return result
+    if adapter_error is not None:
+        raise adapter_error
+    assert result is not None
+    return result
 
 
 def probe_vision(
@@ -118,23 +129,11 @@ def probe_vision(
     timeout_ms: int = 30_000,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_run: RunRecord | None = None,
 ) -> CapabilityProbeResult:
     """Check image input on one exact route without writing any product data."""
 
     encoded = base64.b64encode(_PROBE_IMAGE).decode("ascii")
     image_url = f"data:image/png;base64,{encoded}"
-    content = (
-        [
-            {"type": "input_text", "text": "Reply with the word OK."},
-            {"type": "input_image", "image_url": image_url},
-        ]
-        if endpoint_variant == "responses"
-        else [
-            {"type": "text", "text": "Reply with the word OK."},
-            {"type": "image_url", "image_url": {"url": image_url}},
-        ]
-    )
     request = ProviderExecutionRequest(
         run_id=run_id,
         site_id=site_id,
@@ -145,23 +144,20 @@ def probe_vision(
         instance_id=instance_id,
         endpoint_variant=endpoint_variant,
         trace_id=trace_id,
-        input_payload=(
-            # Some local vision models spend a bounded prefix on reasoning;
-            # leave enough output budget to reach the probe's short answer.
-            {"input": [{"role": "user", "content": content}], "params": {"max_tokens": 512}}
-            if endpoint_variant == "responses"
-            else {"messages": [{"role": "user", "content": content}], "params": {"max_tokens": 512}}
-        ),
+        input_payload={
+            **single_user_input(endpoint_variant, "Reply with the word OK.", image_url),
+            # Leave room for local vision models' reasoning prefix.
+            "params": {"max_tokens": 512},
+        },
         policy={"capability_probe": True},
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
             budget_database_url=budget_database_url,
-            budget_run=budget_run,
         )
     except ProviderExecutionError as error:
         error_text = f"{error.error_code} {error.message}"
@@ -220,7 +216,6 @@ def probe_text_model(
     timeout_ms: int = 30_000,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_run: RunRecord | None = None,
 ) -> CapabilityProbeResult:
     """Qualify one exact route for plain text, structured text and image input."""
     vision_prompt = (
@@ -237,19 +232,9 @@ def probe_text_model(
         remaining_ms = int((deadline - monotonic()) * 1000)
         if remaining_ms <= 0:
             return CapabilityProbeResult("verification_failed", "capability_probe.timeout")
-        content: Any = prompt
-        if kind == "vision":
-            image_url = _text_probe_image(expected)
-            content = (
-                [{"type": "input_text", "text": prompt},
-                 {"type": "input_image", "image_url": image_url}]
-                if endpoint_variant == "responses"
-                else [{"type": "text", "text": prompt},
-                      {"type": "image_url", "image_url": {"url": image_url}}]
-            )
-        message = [{"role": "user", "content": content}]
+        image_url = _text_probe_image(expected) if kind == "vision" else None
         payload: dict[str, Any] = {
-            "input" if endpoint_variant == "responses" else "messages": message,
+            **single_user_input(endpoint_variant, prompt, image_url),
             "max_tokens": 512,
             "max_output_tokens": 512,
             "temperature": 0,
@@ -268,6 +253,7 @@ def probe_text_model(
                     "strict": False,
                 },
             }
+        # One Admin qualification can send four separately budgeted requests.
         attempt_id = f"{run_id}_{index}"
         execution_kind = "vision" if kind == "vision" else "text"
         request = ProviderExecutionRequest(
@@ -283,28 +269,13 @@ def probe_text_model(
             input_payload=payload,
             policy={"capability_probe": True},
             timeout_ms=remaining_ms,
-            single_provider_attempt=True,
-        )
-        # The budget service keys reservations by run ID. Each actual dispatch
-        # needs its own reservation, even though the admin sees one probe.
-        budget_attempt = (
-            RunRecord(
-                run_id=attempt_id,
-                site_id=budget_run.site_id,
-                ability_name=budget_run.ability_name,
-                profile_id=budget_run.profile_id,
-                execution_kind=execution_kind,
-                policy_json=budget_run.policy_json,
-            )
-            if budget_run is not None else None
         )
         try:
-            result = _execute_probe(
+            result = execute_probe(
                 provider,
                 request,
                 budget_guard=budget_guard,
                 budget_database_url=budget_database_url,
-                budget_run=budget_attempt,
             )
         except ProviderExecutionError as error:
             return CapabilityProbeResult("verification_failed", error.error_code)
@@ -347,7 +318,6 @@ def probe_embedding(
     timeout_ms: int = 30_000,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_run: RunRecord | None = None,
 ) -> CapabilityProbeResult:
     """Check that an embeddings route returns a finite, stable-dimension vector."""
 
@@ -366,12 +336,11 @@ def probe_embedding(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
             budget_database_url=budget_database_url,
-            budget_run=budget_run,
         )
     except ProviderExecutionError as error:
         return CapabilityProbeResult(
@@ -425,7 +394,6 @@ def probe_image_generation(
     timeout_ms: int = 90_000,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_run: RunRecord | None = None,
 ) -> CapabilityProbeResult:
     """Check one low-cost image route and decode its transient artifact."""
 
@@ -456,12 +424,11 @@ def probe_image_generation(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
             budget_database_url=budget_database_url,
-            budget_run=budget_run,
         )
     except ProviderExecutionError as error:
         return CapabilityProbeResult(
@@ -568,7 +535,6 @@ def probe_audio_generation(
     timeout_ms: int = 90_000,
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_run: RunRecord | None = None,
 ) -> CapabilityProbeResult:
     """Check one short audio route and validate its transient bytes."""
 
@@ -591,12 +557,11 @@ def probe_audio_generation(
         timeout_ms=timeout_ms,
     )
     try:
-        result = _execute_probe(
+        result = execute_probe(
             provider,
             request,
             budget_guard=budget_guard,
             budget_database_url=budget_database_url,
-            budget_run=budget_run,
         )
     except ProviderExecutionError as error:
         return CapabilityProbeResult(

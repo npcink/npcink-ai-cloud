@@ -1,7 +1,21 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from typing import Protocol
+from hashlib import sha256
+from typing import TYPE_CHECKING, Protocol
+
+from app.domain.model_capabilities.probes import (
+    audio_generation_probe_fingerprint,
+    embedding_probe_fingerprint,
+    image_generation_probe_fingerprint,
+    text_model_probe_fingerprint,
+    vision_probe_fingerprint,
+)
+
+if TYPE_CHECKING:
+    from app.adapters.providers.route_identity import ProviderRoute, ProviderRouteTarget
+    from app.adapters.repositories.catalog_repository import CatalogRepository
+    from app.core.models import CatalogInstance
 
 CAPABILITY_EVIDENCE_MAX_AGE = timedelta(days=30)
 
@@ -45,3 +59,77 @@ def capability_evidence_is_fresh(
         evidence.route_fingerprint == route_fingerprint
         and checked_at >= resolved_now - CAPABILITY_EVIDENCE_MAX_AGE
     )
+
+
+_PROBE_FINGERPRINTS = {
+    "text": text_model_probe_fingerprint,
+    "vision": vision_probe_fingerprint,
+    "embedding": embedding_probe_fingerprint,
+    "image_generation": image_generation_probe_fingerprint,
+    "audio_generation": audio_generation_probe_fingerprint,
+}
+
+
+def capability_route_fingerprint(
+    *, capability: str, instance: ProviderRouteTarget, route_identities: dict[str, ProviderRoute],
+) -> str | None:
+    builder = _PROBE_FINGERPRINTS.get(capability)
+    if builder is None:
+        return None
+    route = route_identities.get(instance.provider_id)
+    if route is None and capability == "text":
+        return None
+    identity = route.identity_for(instance, capability) if route else instance.provider_id
+    if not identity:
+        return None
+    return builder(
+        provider_connection_id=identity,
+        model_id=instance.model_id,
+        endpoint_variant=instance.endpoint_variant,
+    )
+
+
+def text_dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute) -> str | None:
+    return _dispatch_fingerprint(instance, route, "text")
+
+
+def image_dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute) -> str | None:
+    if instance.endpoint_variant != "image_generations":
+        return None
+    return _dispatch_fingerprint(instance, route, "image_generation")
+
+
+def _dispatch_fingerprint(
+    instance: ProviderRouteTarget, route: ProviderRoute, capability: str
+) -> str | None:
+    fingerprint = capability_route_fingerprint(
+        capability=capability, instance=instance, route_identities={instance.provider_id: route},
+    )
+    if fingerprint is None:
+        return None
+    # Capability evidence is also keyed by instance in its table; the frozen proof is standalone.
+    return sha256(f"{instance.instance_id}\0{fingerprint}".encode()).hexdigest()
+
+
+def verified_route_instance_ids(
+    repository: CatalogRepository,
+    *,
+    instances: list[CatalogInstance],
+    capability: str,
+    route_identities: dict[str, ProviderRoute],
+    now: datetime | None = None,
+) -> set[str]:
+    """Admission needs the exact current route, not the latest attempt on another route."""
+    fingerprints: dict[str, str] = {}
+    for instance in instances:
+        fingerprint = capability_route_fingerprint(
+            capability=capability, instance=instance, route_identities=route_identities,
+        )
+        if fingerprint:
+            fingerprints[instance.instance_id] = fingerprint
+    return {
+        row.instance_id for row in repository.route_evidence(capability, fingerprints)
+        if capability_evidence_is_current(
+            row, route_fingerprint=fingerprints[row.instance_id], now=now,
+        )
+    }

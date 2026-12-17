@@ -11,6 +11,9 @@ class ErrorTaxonomyEntry:
     fallback_eligible: bool
 
 
+PROVIDER_BUDGET_DISPATCH_REPLAYED = "provider.budget_dispatch_replayed"
+
+
 _ERROR_TAXONOMY: dict[str, ErrorTaxonomyEntry] = {
     "provider.timeout": ErrorTaxonomyEntry(
         error_code="provider.timeout",
@@ -53,6 +56,12 @@ _ERROR_TAXONOMY: dict[str, ErrorTaxonomyEntry] = {
         error_stage="provider_budget",
         retryable=False,
         fallback_eligible=True,
+    ),
+    PROVIDER_BUDGET_DISPATCH_REPLAYED: ErrorTaxonomyEntry(
+        error_code=PROVIDER_BUDGET_DISPATCH_REPLAYED,
+        error_stage="provider_budget",
+        retryable=False,
+        fallback_eligible=False,
     ),
     "provider.budget_configuration_missing": ErrorTaxonomyEntry(
         error_code="provider.budget_configuration_missing",

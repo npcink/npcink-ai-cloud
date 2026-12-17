@@ -2,15 +2,43 @@
 
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, exists
+from sqlalchemy import and_, exists, or_, select
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from app.core.models import RunRecord, SiteKnowledgeIndexJobMetric
+from app.core.models import RunRecord, SiteKnowledgeIndexJobMetric, UsageMeterEvent
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_SYNC_ABILITY
 
 NON_AI_ZERO_CREDIT_EXECUTION_KINDS = frozenset({"media_upload"})
 NON_AI_ABILITY_NAMES = frozenset({"npcink-cloud/site-knowledge-status"})
 PENDING_PROVIDER_EVIDENCE_STATUSES = frozenset({"queued", "running"})
+
+
+def capability_condition(capability: str) -> ColumnElement[bool]:
+    return or_(
+        RunRecord.ability_family == capability,
+        RunRecord.ability_name == capability,
+        RunRecord.profile_id == capability,
+    )
+
+
+def observed_runs(
+    *, since: datetime, until: datetime, site_id: str | None, capability: str | None,
+) -> ColumnElement[bool]:
+    conditions = [RunRecord.started_at >= since, RunRecord.started_at <= until]
+    if site_id:
+        conditions.append(RunRecord.site_id == site_id)
+    if capability:
+        conditions.append(capability_condition(capability))
+    return and_(*conditions)
+
+
+def metered_runs(session: Session, run_ids: list[str]) -> set[str]:
+    """All matched associations count, regardless of the event display window."""
+    ids = session.scalars(
+        select(UsageMeterEvent.run_id).where(UsageMeterEvent.run_id.in_(run_ids)).distinct()
+    )
+    return {run_id for run_id in ids if run_id}
 
 
 def requires_ai_evidence(run: RunRecord) -> bool:

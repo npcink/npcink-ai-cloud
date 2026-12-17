@@ -150,12 +150,18 @@ def test_economics_aggregates_read_only_on_postgres(portal_database):
             )
         session.commit()
     usage = _load_usage_by_family(url, month_start=START, month_end=END)
+    cny = {
+        "amount": None, "status": "unknown", "known_count": 0, "unknown_count": 1,
+        "legacy_missing_snapshot_count": 1,
+    }
+    assert usage["provider_cost_cny"] == cny
+    assert "provider_call_total_usd" not in usage
     assert usage["families"] == {
         "vision": {
             "runs": 2,
             "tokens_total": 1000.0,
             "provider_call_count": 1,
-            "provider_call_cost_usd": 0.25,
+            "provider_cost_cny": cny,
         }
     }
     revenue = _load_revenue(url, month_start=START, month_end=END)

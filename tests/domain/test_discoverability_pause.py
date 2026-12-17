@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-from app.core.config import Settings
 from app.domain.cloud_batch_runtime.service import _score_item
 from app.domain.wordpress_ai_connector.contracts import (
     PAUSED_DISCOVERABILITY_TASKS,
@@ -51,7 +50,7 @@ def test_mixed_editorial_review_keeps_general_types_and_removes_specialist_outpu
         }
     )
     assert operation["request"]["review_types"] == ["grammar"]
-    runtime = WordPressOperationRuntime(settings=Settings(_env_file=None), providers={})
+    runtime = WordPressOperationRuntime()
     output = runtime.normalize_provider_output(
         {
             "output_text": json.dumps(

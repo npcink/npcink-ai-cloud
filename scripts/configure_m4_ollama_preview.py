@@ -9,7 +9,10 @@ from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionRequest
 from app.adapters.providers.registry import build_provider_adapter_from_connection
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import (
@@ -18,7 +21,8 @@ from app.core.models import (
     RoutingProfile,
 )
 from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
-from app.domain.model_capabilities.probes import probe_text_model, text_model_probe_fingerprint
+from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.probes import probe_text_model
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.routing.service import RoutingService
 from app.domain.site_knowledge.vector_profile_contract import (
@@ -33,6 +37,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_NAME,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    ADMIN_PROFILE_REVISION_PREFIX,
     WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
     WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
@@ -196,11 +201,14 @@ def _probe_text_chain(settings: Settings, instance: CatalogInstance) -> None:
         connection = session.get(ProviderConnection, CONNECTION_ID)
         if connection is None:
             raise RuntimeError("M4 Ollama text model connection is missing")
-        route_identity = CatalogRepository(session).provider_route_identities(
-            include_connection_config=True
-        ).get(PROVIDER_ID)
+        fingerprint = capability_route_fingerprint(
+            capability="text", instance=instance,
+            route_identities=provider_route_identities(
+                CatalogRepository(session).list_enabled_provider_connections(),
+            ),
+        )
         adapter = build_provider_adapter_from_connection(settings, connection)
-    if adapter is None or not route_identity:
+    if adapter is None or not fingerprint:
         raise RuntimeError("M4 Ollama text model adapter is unavailable")
     result = probe_text_model(
         provider=adapter,
@@ -211,11 +219,6 @@ def _probe_text_chain(settings: Settings, instance: CatalogInstance) -> None:
         endpoint_variant=instance.endpoint_variant,
         trace_id="m4-preview-ollama-text-probe",
         timeout_ms=120_000,
-    )
-    fingerprint = text_model_probe_fingerprint(
-        provider_connection_id=route_identity,
-        model_id=instance.model_id,
-        endpoint_variant=instance.endpoint_variant,
     )
     with get_session(settings.database_url) as session:
         repository = CatalogRepository(session)
@@ -295,7 +298,7 @@ def configure(settings: Settings) -> dict[str, object]:
     if embedding_test_result.get("status") != "ready":
         raise RuntimeError("M4 Ollama embedding catalog test did not become ready")
 
-    revision = f"runtime-profiles-admin-m4-ollama-{datetime.now(UTC).strftime('%Y%m%d%H%M%S')}"
+    revision = f"{ADMIN_PROFILE_REVISION_PREFIX}m4-ollama-{datetime.now(UTC):%Y%m%d%H%M%S}"
     with get_session(settings.database_url) as session:
         text_instance = session.scalar(select(CatalogInstance).where(
             CatalogInstance.provider_id == PROVIDER_ID,
@@ -322,7 +325,7 @@ def configure(settings: Settings) -> dict[str, object]:
         session.commit()
 
     resolution = RoutingService(
-        settings.database_url, settings=settings, execution_provider_ids={PROVIDER_ID},
+        settings.database_url, execution_provider_ids={PROVIDER_ID},
     ).resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
 
     return {

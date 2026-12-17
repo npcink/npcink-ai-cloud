@@ -91,6 +91,8 @@ class ImageContextEvidenceService:
         timeout_ms: int,
         price_input: float | None = None,
         price_output: float | None = None,
+        price_cache_read: float | None = None,
+        price_cache_write: float | None = None,
         artifact_inputs: dict[str, LoadedArtifactInput] | None = None,
         budget_guard: ProviderBudgetGuard | None = None,
         budget_session: Session | None = None,
@@ -121,6 +123,8 @@ class ImageContextEvidenceService:
             timeout_ms=timeout_ms,
             price_input=price_input,
             price_output=price_output,
+            price_cache_read=price_cache_read,
+            price_cache_write=price_cache_write,
             retry_count=0,
         )
         budget_claim_ids: tuple[str, ...] = ()
@@ -130,7 +134,7 @@ class ImageContextEvidenceService:
                     "budget session and run are required when a budget guard is configured"
                 )
             try:
-                budget_claim = budget_guard.claim_before_dispatch(
+                budget_claim = budget_guard.claim_for_dispatch(
                     session=budget_session,
                     run=budget_run,
                     provider_id=provider_id,

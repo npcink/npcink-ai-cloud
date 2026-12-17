@@ -74,7 +74,7 @@ test('operator profile draft blocks navigation, cancellation preserves it, and c
   await page.goto(`/admin/accounts/${LONG_ACCOUNT_ID}`);
   const editor = page.locator('[data-ui="operator-profile-editor"]');
   await editor.locator('summary').click();
-  const note = editor.getByLabel(/Operator note|运营备注/i);
+  const note = editor.getByLabel(/Internal note|内部备注/i);
   await note.fill('unsaved draft for navigation');
 
   await page.getByRole('link', { name: /Back to customers|Back to accounts|返回客户列表|返回客戶列表/i }).click();

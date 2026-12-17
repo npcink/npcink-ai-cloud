@@ -8,7 +8,6 @@ from typing import Any, cast
 
 import pytest
 
-from app.core.config import Settings
 from app.domain.media_artifacts.input_loading import LoadedArtifactInput
 from app.domain.runtime.errors import RuntimeExecutionContractError
 from app.domain.wordpress_ai_connector.contracts import (
@@ -22,14 +21,7 @@ from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 
 
 def _runtime() -> WordPressOperationRuntime:
-    settings = Settings(
-        environment="test",
-        database_url="sqlite+pysqlite:///:memory:",
-        redis_url="redis://localhost:6379/0",
-        admin_session_secret="test-admin-session-secret-at-least-32-bytes",
-        portal_jwt_secret="test-portal-jwt-secret-at-least-32-bytes",
-    )
-    return WordPressOperationRuntime(settings=settings, providers={})
+    return WordPressOperationRuntime()
 
 
 def _operation_payload(

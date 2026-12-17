@@ -206,7 +206,7 @@ assert.match(
 
 assert.match(
   source,
-  /AdminWorkbenchDialog[\s\S]*open=\{providerBudgetAddOpen\}[\s\S]*titleId="provider-budget-add-dialog-title"[\s\S]*onSubmit=\{submitProviderBudgetAdd\}/,
+  /AdminWorkbenchDialog[\s\S]*open=\{providerBudgetAddOpen && !budgetDraftStale && !providerBudgetRuntimeUnavailable\}[\s\S]*titleId="provider-budget-add-dialog-title"[\s\S]*onSubmit=\{submitProviderBudgetAdd\}/,
   'supplier budget creation must use the shared dialog and submit only after the modal form is complete'
 );
 
@@ -215,6 +215,12 @@ assert.match(
   /function submitProviderBudgetAdd\(_formData: FormData\)[\s\S]*setProviderBudgetAddError[\s\S]*providerBudgetForm\.providers\.some[\s\S]*setProviderBudgetForm[\s\S]*closeProviderBudgetAdd/,
   'supplier budget dialog validation must stay local and append only a valid row'
 );
+
+const budgetSave = source.slice(source.indexOf('  function saveProviderBudget()'), source.indexOf('  function submitQq('));
+assert.match(budgetSave, /expected_revision:[\s\S]*daily_cny:[\s\S]*monthly_cny:/,
+  'budget writes must carry a revision and both explicit CNY limits');
+assert.doesNotMatch(budgetSave, /daily_usd|monthly_usd|conservative_unpriced_cost_usd|require_provider_configuration|enabled:/,
+  'the budget editor must not save legacy fallback values or disable protection');
 
 for (const providerBudgetDialogCopy of [
   "'admin.service_settings.provider_budget_add_title': '添加服务商预算'",

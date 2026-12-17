@@ -175,6 +175,7 @@ def test_cloud_batch_runtime_queues_and_worker_returns_review_only_result(tmp_pa
     assert execute_body["data"]["execution_context"]["ability_family"] == "automation"
     assert execute_body["data"]["execution_context"]["execution_pattern"] == "whole_run_offload"
     assert execute_body["data"]["task_backend"]["status"] == "queued"
+    assert execute_body["data"]["task_backend"]["polling_interval_sec"] == 10
     run_id = execute_body["data"]["run_id"]
 
     worker_result = RuntimeService(
@@ -599,6 +600,10 @@ def test_cloud_batch_runtime_exposes_partial_success_retry_guidance(tmp_path: Pa
     retry_data = retry_response.json()["data"]
     assert retry_data["source_run_id"] == run_id
     assert retry_data["retry_run"]["status"] == "queued"
+    executed = execute_response.json()["data"]
+    assert retry_data["retry_run"].keys() == executed.keys()
+    assert retry_data["retry_run"]["execution_context"] == executed["execution_context"]
+    assert retry_data["retry_run"]["run_id"] != run_id
     assert retry_data["retry_run"]["run_state"]["idempotency"]["idempotency_key"] == (
         "cloud-batch-partial-retry"
     )

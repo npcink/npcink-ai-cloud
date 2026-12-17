@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,10 @@ from app.core.models import (
 )
 from app.core.secrets import encrypt_site_api_signing_secret
 from app.core.security import build_secret_hash
+from app.domain.catalog.pricing import (
+    NATIVE_BUDGET_DAY_CLAIM_ID,
+    NATIVE_TEXT_COST,
+)
 from app.domain.commercial.credits import (
     SITE_KNOWLEDGE_INDEX_METERING_CLASS,
     package_credit_net_delta,
@@ -41,7 +45,9 @@ from app.domain.commercial.credits import (
 from app.domain.commercial.currency import (
     ACCOUNTING_CURRENCY,
     PROVIDER_COST_CURRENCY,
+    QUERY_COST_MODES,
     SERVICE_SETTING_ACCOUNTING_FX,
+    cny_amount,
     cost_snapshot,
     resolve_accounting_fx_rate,
 )
@@ -70,6 +76,9 @@ from app.domain.runtime.errors import (
 )
 from app.domain.runtime.models import RUNTIME_INLINE_RUN_LEASE_SECONDS
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_SYNC_ABILITY
+
+if TYPE_CHECKING:
+    from app.domain.runtime.provider_budget import NativeTextBudgetSettlement
 
 
 class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
@@ -729,7 +738,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         quantity: float = 1.0,
     ) -> None:
         repository = CommercialRepository(session)
-        event = repository.record_usage_meter_event(
+        event, _ = repository.record_usage_meter_event(
             account_id=run.account_id,
             site_id=run.site_id,
             subscription_id=run.subscription_id,
@@ -757,7 +766,19 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         run: RunRecord,
         provider_call: ProviderCallRecord,
         usage_context: dict[str, object] | None = None,
+        native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> None:
+        """Record meters for a new call; native evidence comes from its live settlement."""
+        native_estimate = None
+        native_amount = None
+        if native_settlement is not None:
+            if provider_call.cost != 0:
+                raise ValueError("native CNY metering cannot include USD cost")
+            if provider_call.run_id != run.run_id:
+                raise ValueError("native CNY metering requires the matching parent run")
+            native_estimate = native_settlement.consume(session, provider_call)
+            if native_estimate.amount_cny is not None:
+                native_amount = float(cny_amount(native_estimate.amount_cny))
         repository = CommercialRepository(session)
         base_payload = self._runtime_usage_meter_context(
             run,
@@ -769,102 +790,20 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 "error_code": provider_call.error_code,
             },
         )
-        if isinstance(usage_context, dict):
-            for key, value in usage_context.items():
-                if key in {"ability_name", "metering_class"}:
-                    continue
-                if value is None or value == "" or value == [] or value == {}:
-                    continue
-                if isinstance(value, str | int | float | bool):
-                    base_payload[str(key)] = value
-        event = repository.record_usage_meter_event(
-            account_id=run.account_id,
-            site_id=run.site_id,
-            subscription_id=run.subscription_id,
-            plan_version_id=run.plan_version_id,
-            run_id=run.run_id,
-            provider_call_id=provider_call.id,
-            event_kind="provider_call",
-            meter_key="provider_calls",
-            quantity=1.0,
-            ability_family=run.ability_family,
-            channel=run.channel,
-            execution_kind=run.execution_kind,
-            execution_tier=run.execution_tier,
-            data_classification=run.data_classification,
-            currency=None,
-            dedupe_key=f"provider_call:{provider_call.id}:provider_calls",
-            payload_json=base_payload,
-        )
-        self._record_credit_for_usage_meter_event(repository=repository, event=event)
         normalized_usage_context = usage_context if isinstance(usage_context, dict) else {}
-        provider_cost_usd = max(0.0, float(provider_call.cost))
-        fx_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
-        fx_rate = resolve_accounting_fx_rate(
-            fx_row.config_json if fx_row is not None and fx_row.enabled else None
-        )
-        provider_cost_snapshot = cost_snapshot(
-            cost_usd=provider_cost_usd,
-            rate=fx_rate,
-        )
-        cost_payload = {
-            **base_payload,
-            **provider_cost_snapshot,
-        }
-        metric_rows = (
-            ("tokens_in", float(provider_call.tokens_in), None, base_payload),
-            ("tokens_out", float(provider_call.tokens_out), None, base_payload),
-            (
-                "tokens_total",
-                float(provider_call.tokens_in + provider_call.tokens_out),
-                None,
-                base_payload,
-            ),
-            ("cost", provider_cost_usd, PROVIDER_COST_CURRENCY, cost_payload),
-            (
-                "cost_cny",
-                float(provider_cost_snapshot["cost_cny"]),
-                ACCOUNTING_CURRENCY,
-                cost_payload,
-            ),
-            (
-                "input_tokens_uncached",
-                max(
-                    0.0,
-                    self._coerce_float(
-                        normalized_usage_context.get("input_tokens_uncached")
-                    ),
-                ),
-                None,
-                base_payload,
-            ),
-            (
-                "cache_read_tokens",
-                max(
-                    0.0,
-                    self._coerce_float(
-                        normalized_usage_context.get("cache_read_tokens")
-                    ),
-                ),
-                None,
-                base_payload,
-            ),
-            (
-                "cache_write_tokens",
-                max(
-                    0.0,
-                    self._coerce_float(
-                        normalized_usage_context.get("cache_write_tokens")
-                    ),
-                ),
-                None,
-                base_payload,
-            ),
-        )
-        for meter_key, quantity, currency, event_payload in metric_rows:
-            if quantity <= 0:
+        reserved_fields = {"ability_name", "metering_class", NATIVE_TEXT_COST}
+        if native_estimate is not None:
+            reserved_fields.update({"cost_estimate_mode", "cost_usd", "cost_cny", "accounting_fx"})
+        for key, value in normalized_usage_context.items():
+            if key in reserved_fields or value is None or value == "" or value == [] or value == {}:
                 continue
-            event = repository.record_usage_meter_event(
+            if isinstance(value, str | int | float | bool):
+                base_payload[str(key)] = value
+
+        def record_metric(
+            meter_key: str, quantity: float, currency: str | None, payload: dict[str, object],
+        ) -> bool:
+            event, inserted = repository.record_usage_meter_event(
                 account_id=run.account_id,
                 site_id=run.site_id,
                 subscription_id=run.subscription_id,
@@ -881,9 +820,60 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 data_classification=run.data_classification,
                 currency=currency,
                 dedupe_key=f"provider_call:{provider_call.id}:{meter_key}",
-                payload_json=event_payload,
+                payload_json=payload,
             )
-            self._record_credit_for_usage_meter_event(repository=repository, event=event)
+            # Source search is charged once per sent query, independent of upstream cost evidence.
+            unknown_native_call = (
+                meter_key == "provider_calls" and native_settlement is not None
+                and native_estimate is not None
+                and native_estimate.mode not in QUERY_COST_MODES
+                and (native_amount is None if run.execution_kind == "image_generation"
+                     else provider_call.tokens_in == provider_call.tokens_out == 0)
+            )
+            if inserted and not unknown_native_call:
+                self._record_credit_for_usage_meter_event(repository=repository, event=event)
+            return inserted
+
+        call_payload = base_payload
+        if native_settlement is not None and native_estimate is not None:
+            call_payload = {**base_payload, NATIVE_TEXT_COST: {
+                "estimate_mode": native_estimate.mode,
+                NATIVE_BUDGET_DAY_CLAIM_ID: native_settlement.day_claim_id,
+            }}
+        if not record_metric("provider_calls", 1.0, None, call_payload):
+            # Call, meters and credits commit together. Do not retry pricing (or
+            # backfill a missing historical CNY snapshot) for an already metered ID.
+            return
+
+        for meter_key, quantity in (
+            ("tokens_in", provider_call.tokens_in),
+            ("tokens_out", provider_call.tokens_out),
+            ("tokens_total", provider_call.tokens_in + provider_call.tokens_out),
+        ):
+            if quantity > 0:
+                record_metric(meter_key, float(quantity), None, base_payload)
+
+        if native_estimate is not None:
+            if native_amount is not None:
+                # Zero is a known amount; unknown costs have no monetary event.
+                record_metric("cost_cny", native_amount, ACCOUNTING_CURRENCY, base_payload)
+        elif (provider_cost_usd := max(0.0, float(provider_call.cost))) > 0:
+            # A legacy zero is a placeholder for missing cost, not a CNY snapshot.
+            fx_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
+            fx_rate = resolve_accounting_fx_rate(
+                fx_row.config_json if fx_row is not None and fx_row.enabled else None
+            )
+            provider_cost_snapshot = cost_snapshot(cost_usd=provider_cost_usd, rate=fx_rate)
+            cost_payload = {**base_payload, **provider_cost_snapshot}
+            record_metric("cost", provider_cost_usd, PROVIDER_COST_CURRENCY, cost_payload)
+            snapshot_cny = float(provider_cost_snapshot["cost_cny"])
+            if snapshot_cny > 0:
+                record_metric("cost_cny", snapshot_cny, ACCOUNTING_CURRENCY, cost_payload)
+
+        for meter_key in ("input_tokens_uncached", "cache_read_tokens", "cache_write_tokens"):
+            token_quantity = self._coerce_float(normalized_usage_context.get(meter_key))
+            if token_quantity > 0:
+                record_metric(meter_key, token_quantity, None, base_payload)
 
     @staticmethod
     def _runtime_usage_meter_context(

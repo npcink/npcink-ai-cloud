@@ -21,6 +21,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, load_only
 
+from app.adapters.repositories.provider_cost_query import (
+    provider_cost_cny_aggregates,
+    with_provider_cost_cny,
+)
 from app.core.models import (
     CatalogInstance,
     CatalogModel,
@@ -32,6 +36,7 @@ from app.core.models import (
     Site,
     UsageRollup,
 )
+from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.wordpress_ai_connector.routing_profiles import runtime_candidate_source_profile_id
 
 
@@ -356,8 +361,8 @@ class StatsRepository:
         joins_run_record = bool(site_id) or normalized_site_ids is not None or constrain_run_started
         statement = self._provider_call_metrics_statement()
         if joins_run_record:
-            statement = statement.select_from(ProviderCallRecord).join(
-                RunRecord,
+            statement = statement.join_from(
+                ProviderCallRecord, RunRecord,
                 RunRecord.run_id == ProviderCallRecord.run_id,
             )
         if normalized_site_ids is not None:
@@ -385,16 +390,16 @@ class StatsRepository:
         return self._provider_call_metrics_from_row(row)
 
     def _provider_call_metrics_statement(self) -> Select:
-        return select(
+        statement, ticks = with_provider_cost_cny(select(
             func.count(ProviderCallRecord.id),
             func.sum(case((ProviderCallRecord.error_code.is_(None), 1), else_=0)),
             func.sum(case((ProviderCallRecord.fallback_used.is_(True), 1), else_=0)),
             func.avg(ProviderCallRecord.latency_ms),
             func.sum(ProviderCallRecord.tokens_in),
             func.sum(ProviderCallRecord.tokens_out),
-            func.sum(ProviderCallRecord.cost),
             func.max(ProviderCallRecord.created_at),
-        )
+        ))
+        return statement.add_columns(*provider_cost_cny_aggregates(ticks))
 
     def _provider_call_metrics_from_row(self, row: Any) -> dict[str, object]:
         return {
@@ -404,8 +409,11 @@ class StatsRepository:
             "avg_latency_ms": int(round(float(row[3] or 0))),
             "tokens_in_total": int(row[4] or 0),
             "tokens_out_total": int(row[5] or 0),
-            "cost_total": round(float(row[6] or 0.0), 6),
-            "last_seen_at": row[7],
+            "last_seen_at": row[6],
+            "provider_cost_cny": provider_cost_cny(
+                int(row[7] or 0), known=int(row[8] or 0), samples=int(row[0] or 0),
+                legacy_missing=int(row[9] or 0),
+            ),
         }
 
     def list_provider_call_latency_values_window(
@@ -762,6 +770,6 @@ class StatsRepository:
             "avg_latency_ms": 0,
             "tokens_in_total": 0,
             "tokens_out_total": 0,
-            "cost_total": 0.0,
             "last_seen_at": None,
+            "provider_cost_cny": provider_cost_cny(0, known=0, samples=0),
         }

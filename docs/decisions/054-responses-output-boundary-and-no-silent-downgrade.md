@@ -46,10 +46,12 @@ ownership, and must not expose provider reasoning or raw diagnostic output.
    Responses reasoning options are passed only when the request explicitly
    supplies the supported Responses option, or a documented, model-scoped
    runtime policy provides a verified endpoint-specific mapping. The
-   [DeepSeek title policy](../deepseek-title-output-compatibility-v1.md)
-   is limited to WordPress connector title generation on its listed DeepSeek
-   models: default non-thinking, explicit request mode first, then explicit
-   Provider effort. This is not a gateway-wide default or endpoint downgrade.
+   [October DeepSeek title policy](../deepseek-title-output-compatibility-v1.md)
+   is historical, not a task selector for current WordPress requests.
+   **2026-12-15 amendment (local):** [Provider decision §38](../engineering/provider-simplification.md)
+   maps an explicit connection opt-out only for direct `deepseek-flash`
+   Responses. Request choices win. Earlier probes did not send that option
+   and cannot qualify the changed request. No gateway-wide default or retry.
 
 5. **Separate model evidence.** The response keeps the requested model ID and
    the gateway-reported model ID as separate fields. The reported ID is

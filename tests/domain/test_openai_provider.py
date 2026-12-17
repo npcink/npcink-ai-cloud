@@ -9,8 +9,35 @@ import pytest
 
 from app.adapters.providers import openai as openai_provider
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
+
+
+@pytest.mark.parametrize("endpoint", ["responses", "chat_completions"])
+@pytest.mark.parametrize("model", ["Qwen3-VL:2b", "qwen4-max"])
+def test_legacy_think_switch_is_specific_to_the_runtime_model(endpoint: str, model: str) -> None:
+    adapter = OpenAIProviderAdapter(model_namespace_prefix="qwen3-vl-gateway")
+    path, payload = adapter._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant=endpoint, model_id=f"qwen3-vl-gateway/{model}",
+        input_payload={
+            "input": "Describe", "temperature": 0, "max_tokens": 41, "max_output_tokens": 42,
+            "extra": {"reasoning_effort": "low"},
+        },
+    ))
+    assert payload["model"] == model and payload["temperature"] == 0
+    assert payload["reasoning_effort"] == "low"
+    if model == "Qwen3-VL:2b":
+        assert payload["think"] is False
+    else:
+        assert "think" not in payload
+    if endpoint == "responses":
+        assert path == "/responses" and payload["max_output_tokens"] == 42
+        assert "max_tokens" not in payload and "messages" not in payload
+    else:
+        assert path == "/chat/completions" and payload["max_tokens"] == 41
+        assert "max_output_tokens" not in payload and "input" not in payload
 
 
 @pytest.mark.parametrize("effort", ["none", "high"])
@@ -139,6 +166,58 @@ def test_chat_completions_complete_finish_reason_returns_result() -> None:
     assert result.output["output_text"] == "complete"
 
 
+def test_flash_responses_default_keeps_output_limit_and_rejects_incomplete() -> None:
+    sent: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://api.deepseek.com/responses"
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={
+            "status": "incomplete",
+            "incomplete_details": {"reason": "max_output_tokens"},
+            "usage": {"input_tokens": 539, "output_tokens": 663},
+        })
+
+    adapter = OpenAIProviderAdapter(
+        base_url="https://api.deepseek.com/", api_key="mock-key",
+        default_reasoning_effort="none", transport=httpx.MockTransport(handler),
+    )
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses", model_id="deepseek-flash",
+            input_payload={"input": "摘要", "max_output_tokens": 663},
+        ))
+    assert error.value.error_code == "provider.output_contract_invalid"
+    assert error.value.tokens_out == 663
+    assert len(sent) == 1
+    assert sent[0]["reasoning"] == {"effort": "none"}
+    assert sent[0]["max_output_tokens"] == 663
+    assert not {"thinking", "reasoning_effort", "max_tokens"}.intersection(sent[0])
+
+
+@pytest.mark.parametrize("options, expected", [
+    ({"params": {"thinking": {"budget": "high"}}}, {"reasoning": {"effort": "high"}}),
+    ({"thinking": {}}, {}),
+    ({"extra": {"reasoning": {"effort": "max"}}}, {"reasoning": {"effort": "max"}}),
+    ({"extra": {"reasoning": None}}, {"reasoning": None}),
+    ({"extra": {"thinking": {"type": "enabled"}}}, {"thinking": {"type": "enabled"}}),
+    ({"extra": {"reasoning_effort": "low"}}, {"reasoning_effort": "low"}),
+    ({"extra": {"think": True}}, {"think": True}),
+    ({"extra": {"max_reasoning_tokens": 50}}, {"max_reasoning_tokens": 50}),
+])
+def test_flash_responses_default_never_overwrites_explicit_options(
+    options: dict[str, object], expected: dict[str, object],
+) -> None:
+    adapter = OpenAIProviderAdapter(
+        base_url="https://api.deepseek.com", default_reasoning_effort="none",
+    )
+    _, payload = adapter._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="deepseek-flash",
+        input_payload={"input": "test", **options},
+    ))
+    assert payload == {"model": "deepseek-flash", "input": "test", **expected}
+
+
 @pytest.mark.parametrize("budget", [48, 140])
 def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int) -> None:
     adapter = OpenAIProviderAdapter(
@@ -177,6 +256,7 @@ def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int)
     assert error.value.tokens_in == 925
     assert error.value.tokens_out == budget
     assert error.value.usage_context["reasoning_tokens"] == budget
+    assert error.value.reported_usage == NormalizedProviderUsage(925, budget, 925, 0, 0, budget)
     assert error.value.usage_context["response_status"] == "incomplete"
     assert error.value.cost > 0
 
@@ -252,11 +332,66 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
         "cache_write": 0.4,
     }
     assert snapshot.models[1].feature == "vision"
-    assert snapshot.models[1].instances[0].endpoint_variant == "responses"
+    assert snapshot.models[1].instances[0].endpoint_variant == "chat_completions"
     assert snapshot.models[2].feature == "image_generation"
     assert snapshot.models[2].instances[0].endpoint_variant == "image_generations"
     assert snapshot.models[3].feature == "embedding"
     assert snapshot.models[3].instances[0].endpoint_variant == "embeddings"
+
+
+@pytest.mark.parametrize("model_id,tier", [
+    ("sample-pro", "quality"), ("sample-flash", "balanced"), ("sample-mini", "quality"),
+])
+def test_text_protocol_ignores_tier_name_and_upstream_endpoint(model_id: str, tier: str) -> None:
+    payload = {"id": model_id, "tier": tier, "endpoint_variant": "responses"}
+    for declaration, expected in [
+        ({}, "chat_completions"),
+        ({"endpoint_variant": "responses"}, "chat_completions"),
+        ({"endpoint_variant": "responses", "source": "operator", "revision": "1"}, "responses"),
+    ]:
+        adapter = OpenAIProviderAdapter(
+            model_namespace_prefix="custom", model_metadata_overrides={model_id: declaration},
+        )
+        seed = adapter._build_catalog_model_seed(payload)
+        assert seed is not None and seed.instances[0].endpoint_variant == expected
+        assert tier in seed.instances[0].capability_tags
+        path, body = adapter._build_http_request(_build_request(
+            execution_kind="text", endpoint_variant=seed.instances[0].endpoint_variant,
+            model_id=seed.model_id, input_payload={"input": "example"},
+        ))
+        assert path.endswith("responses" if expected == "responses" else "chat/completions")
+        assert body["model"] == model_id
+
+
+@pytest.mark.parametrize("endpoint", ["responses", "ollama_chat"])
+def test_stale_text_protocol_rejected_without_dispatch(endpoint: str) -> None:
+    overrides = {"custom/model": {
+        "endpoint_variant": "chat_completions", "source": "ops", "revision": "1",
+    }} if endpoint == "responses" else {}
+    adapter = OpenAIProviderAdapter(
+        model_namespace_prefix="custom", model_metadata_overrides=overrides,
+    )
+    with pytest.raises(ProviderExecutionError, match="endpoint") as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant=endpoint, model_id="custom/model",
+            input_payload={"input": "example"},
+        ))
+    assert not error.value.retryable
+
+
+@pytest.mark.parametrize(("payload", "feature"), [
+    ({"id": "vendor-vl", "mode": "text"}, "text"),
+    ({"id": "private-name", "metadata": {"mode": "embedding"}}, "embedding"),
+    ({"id": "gpt-image-encoder", "capabilities": ["embeddings"]}, "embedding"),
+    ({"id": "private-name", "metadata": {"input_modalities": ["text", "image"]}}, "vision"),
+    ({"id": "model-embedding", "metadata": {"output_modalities": ["image"]}}, "image_generation"),
+    ({"id": "vendor-vl", "feature": "text", "mode": "vision"}, "text"),
+    ({"id": "vendor-vl", "mode": "unknown", "capability_tags": None}, "vision"),
+])
+def test_catalog_declarations_precede_model_name_hints(payload: dict, feature: str) -> None:
+    seed = OpenAIProviderAdapter()._build_catalog_model_seed(payload)
+    assert seed is not None and seed.feature == feature
+    assert seed.instances[0].capability_tags[0] == feature
 
 
 def test_openai_adapter_classifies_qwen_vl_catalog_models_as_vision() -> None:
@@ -321,6 +456,9 @@ def test_ollama_native_text_disables_thinking_and_preserves_structured_output(
         })
     adapter = OpenAIProviderAdapter(
         base_url="http://ollama.example/v1", api_key="test-api-key",
+        model_metadata_overrides={"qwen3.5:9b": {
+            "endpoint_variant": "ollama_chat", "source": "operator", "revision": "v1",
+        }},
         default_reasoning_effort="none", transport=httpx.MockTransport(handler),
     )
     result = adapter.execute(ProviderExecutionRequest(
@@ -333,6 +471,8 @@ def test_ollama_native_text_disables_thinking_and_preserves_structured_output(
     ))
     assert result.output["output_text"] == '{"title":"clear"}'
     assert result.tokens_in == 20 and result.tokens_out == 8
+    assert "input_tokens_uncached" not in result.usage_context()
+    assert result.budget_cost_usd() is None
     assert result.finish_reason == "stop"
 
 
@@ -347,6 +487,7 @@ def test_openai_adapter_applies_bounded_operator_model_metadata_overrides() -> N
             "gateway-model": {
                 "context_window": 64000,
                 "feature": "vision",
+                "endpoint_variant": "responses",
                 "price_input": 1.25,
                 "price_output": 5,
                 "price_cache_read": 0.125,
@@ -376,6 +517,32 @@ def test_openai_adapter_applies_bounded_operator_model_metadata_overrides() -> N
         "revision": "2026-07-25",
     }
     assert "ignored_nested" not in model.raw_json
+
+
+@pytest.mark.parametrize("raw_override", [False, True])
+def test_model_override_prefers_whole_upstream_record_before_catalog_id(raw_override: bool) -> None:
+    overrides: dict[str, dict[str, object]] = {
+        "gateway/model": {
+            "feature": "vision", "source": "saved", "revision": "v1", "context_window": 4096,
+        },
+    }
+    if raw_override:
+        overrides["model"] = {"feature": "text", "source": "current", "revision": "v2"}
+    adapter = OpenAIProviderAdapter(
+        model_namespace_prefix="gateway", model_metadata_overrides=overrides,
+    )
+    model = adapter._build_catalog_model_seed({
+        "id": "model", "context_window": 1024, "capability_tags": ["vision", "text", "custom"],
+    })
+    assert model is not None
+    assert model.model_id == "gateway/model"
+    assert model.context_window == (1024 if raw_override else 4096)
+    evidence = model.raw_json["operator_metadata_override"]
+    assert evidence["revision"] == ("v2" if raw_override else "v1")
+    assert model.instances[0].capability_tags == (
+        ["text", "balanced", "custom"]
+        if raw_override else ["vision", "default", "quality", "custom"]
+    )
 
 
 def test_openai_adapter_requires_evidence_for_feature_override() -> None:
@@ -945,13 +1112,31 @@ def test_openai_adapter_classifies_malformed_text_success_responses(body: bytes)
     assert error.value.message == "provider response must be a JSON object"
 
 
-def test_openai_adapter_estimates_deepseek_cache_aware_pricing() -> None:
+@pytest.mark.parametrize(
+    "model_id, rates, cost, mode",
+    [
+        ("deepseek-v4-flash", (None, None, None), 0.001123, "provider_model_cache_rates"),
+        ("gateway/deepseek-chat", (2.0, None, None), 0.001123, "provider_model_cache_rates"),
+        ("deepseek-v4-pro", (None, None, None), 0.003484, "provider_model_cache_rates"),
+        ("gateway/deepseek-v4-flash", (2.0, 3.0, 0.5), 0.0135, "cache_rates"),
+        ("deepseek-reasoner", (2.0, 3.0, None), 0.015, "conservative_input_rate"),
+        ("deepseek-chat", (-1.0, 3.0, None), 0.001123, "provider_model_cache_rates"),
+        ("deepseek-v4-flash", (0.0, 0.0, 0.0), 0.0, "cache_rates"),
+        ("unlisted", (None, None, None), 0.0, "unpriced"),
+    ],
+)
+def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
+    model_id: str,
+    rates: tuple[float | None, float | None, float | None],
+    cost: float,
+    mode: str,
+) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/chat/completions")
         return httpx.Response(
             200,
             json={
-                "model": "deepseek-v4-flash",
+                "model": model_id,
                 "choices": [
                     {
                         "finish_reason": "stop",
@@ -978,17 +1163,36 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing() -> None:
     request = _build_request(
         execution_kind="text",
         endpoint_variant="chat_completions",
-        model_id="deepseek-v4-flash",
+        model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "ops summary"}]},
     )
-    request.price_input = None
-    request.price_output = None
+    request.price_input, request.price_output, request.price_cache_read = rates
     result = adapter.execute(request)
 
     assert result.tokens_in == 3000
     assert result.tokens_out == 3000
-    assert result.cost == 0.001123
+    assert result.cost == cost
+    assert result.cost_estimate_mode == mode
+    assert result.budget_cost_usd() == (None if mode == "unpriced" else cost)
     assert result.output["usage"]["prompt_cache_hit_tokens"] == 1000
+
+
+def test_legacy_rates_count_uncached_remainder_when_only_cache_hits_are_reported() -> None:
+    adapter = OpenAIProviderAdapter(
+        api_key="test-api-key",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
+            "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+            "usage": {"prompt_tokens": 3000, "prompt_cache_hit_tokens": 1000},
+        })),
+    )
+    request = _build_request(
+        execution_kind="text", endpoint_variant="chat_completions", model_id="deepseek-chat",
+        input_payload={"messages": [{"role": "user", "content": "test"}]},
+    )
+    request.price_input = request.price_output = None
+    result = adapter.execute(request)
+    assert result.uncached_input_tokens == 2000
+    assert result.cost == 0.000283
 
 
 def test_openai_adapter_executes_responses_over_http() -> None:
@@ -1204,60 +1408,34 @@ def test_openai_adapter_prefers_responses_message_over_reasoning_output() -> Non
     assert "internal plan" not in json.dumps(result.output)
 
 
-def test_openai_adapter_retries_responses_without_unsupported_metadata() -> None:
-    seen_payloads: list[dict[str, object]] = []
+@pytest.mark.parametrize(("status", "message", "error_code"), [
+    (400, "Unsupported parameter: metadata", "provider.invalid_request"),
+    (400, "Temperature: only 1 is allowed", "provider.invalid_request"),
+    (503, "Unsupported parameter: metadata", "provider.upstream_unavailable"),
+])
+def test_responses_rejection_does_not_rewrite_or_resend_payload(
+    status: int, message: str, error_code: str,
+) -> None:
+    sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path.endswith("/responses")
-        payload = json.loads(request.content.decode("utf-8"))
-        seen_payloads.append(payload)
-        if len(seen_payloads) == 1:
-            assert payload["metadata"] == {"source_surface": "wordpress_ai_connector"}
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "message": "Unsupported parameter: metadata",
-                        "param": "metadata",
-                        "type": "invalid_request_error",
-                    }
-                },
-            )
-        assert "metadata" not in payload
-        return httpx.Response(
-            200,
-            json={
-                "model": "gpt-5.5",
-                "output": [
-                    {
-                        "type": "message",
-                        "status": "completed",
-                        "content": [{"type": "output_text", "text": "routed title"}],
-                    }
-                ],
-                "usage": {"input_tokens": 12, "output_tokens": 3},
-            },
-        )
+        sent.append(json.loads(request.content))
+        return httpx.Response(status, json={"error": {"message": message}})
 
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(handler))
+    request = _build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="compatible",
+        input_payload={"input": "title", "metadata": {"task": "title"}, "temperature": 0.2},
     )
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="responses",
-            model_id="gpt-5.5",
-            input_payload={
-                "input": "Generate exactly one concise title.",
-                "metadata": {"source_surface": "wordpress_ai_connector"},
-            },
-        )
-    )
-
-    assert result.output["output_text"] == "routed title"
-    assert len(seen_payloads) == 2
+    with pytest.raises(ProviderExecutionError) as exc:
+        adapter.execute(request)
+    payload, = sent
+    assert payload["metadata"] == {"task": "title"}
+    assert payload["temperature"] == 0.2
+    assert exc.value.error_code == error_code
+    assert exc.value.retryable is (status == 503)
+    assert exc.value.usage_context == {"upstream_http_status": status}
 
 
 def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -> None:
@@ -1307,56 +1485,17 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
     assert result.output["output_text"] == "normalized"
 
 
-def test_openai_adapter_retries_when_compatible_provider_requires_temperature_one() -> None:
-    seen_temperatures: list[object] = []
-
-    def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        seen_temperatures.append(payload.get("temperature"))
-        if len(seen_temperatures) == 1:
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "message": "invalid temperature: only 1 is allowed for this model",
-                        "type": "invalid_request_error",
-                    }
-                },
-            )
-        assert payload["temperature"] == 1
-        return httpx.Response(
-            200,
-            json={
-                "model": "kimi-k2.6",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "compatible"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 2},
-            },
-        )
-
+def test_unknown_protocol_does_not_default_to_chat() -> None:
     adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
+        api_key="test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP")),
     )
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="kimi-k2.6",
-            input_payload={
-                "messages": [{"role": "user", "content": "hello"}],
-                "temperature": 0.2,
-            },
-        )
-    )
-
-    assert result.output["output_text"] == "compatible"
-    assert seen_temperatures == [0.2, 1]
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses_typo", model_id="model",
+            input_payload={"input": "hello"},
+        ))
+    assert error.value.error_code == "provider.invalid_request"
+    assert not error.value.retryable
 
 
 def test_openai_adapter_does_not_downgrade_responses_404_to_chat_completions() -> None:
@@ -1427,6 +1566,7 @@ def test_openai_adapter_executes_embeddings_over_http() -> None:
 
     assert result.output["embedding"] == [0.1, 0.2, 0.3, 0.4]
     assert result.output["dimensions"] == 4
+    assert result.usage_context()["input_tokens_uncached"] == 4
     assert result.tokens_in == 4
     assert result.tokens_out == 0
 
@@ -1581,7 +1721,7 @@ def test_image_edit_route_requires_valid_operator_declaration(override: dict[str
 @pytest.mark.parametrize(("endpoint_variant", "probe"), [
     ("image_edits", True), ("image_generations", True), ("image_edits", False),
 ])
-def test_paid_image_probe_or_edit_does_not_make_compatibility_retry(
+def test_paid_image_probe_or_edit_sends_rejected_request_once(
     endpoint_variant: str, probe: bool,
 ) -> None:
     attempts = []
@@ -1785,6 +1925,8 @@ def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
 
     assert result.tokens_in == 11
     assert result.cost == 0.004321
+    assert result.cost_estimate_mode == "provider_reported"
+    assert result.budget_cost_usd() == result.cost
     assert result.output["usage"] == {
         "prompt_tokens": 11,
         "cost_in_usd": 0.004321,
@@ -2294,7 +2436,7 @@ def test_openai_adapter_executes_responses_with_hosted_params_tools_and_text_for
 
     assert result.output["tool_calls"] == [
         {
-            "id": "fc_123",
+            "id": "call_123",
             "type": "function",
             "function": {
                 "name": "lookup_docs",
@@ -2456,108 +2598,63 @@ def test_openai_adapter_applies_cache_affinity_and_normalizes_cached_usage() -> 
     }
 
 
-def test_openai_adapter_disables_unsupported_prompt_cache_key_after_one_retry() -> None:
-    prompt_cache_presence: list[bool] = []
+def test_prompt_cache_key_rejection_does_not_change_later_executions() -> None:
+    cache_keys: list[str] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        prompt_cache_presence.append("prompt_cache_key" in payload)
-        if "prompt_cache_key" in payload:
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "param": "prompt_cache_key",
-                        "message": "unsupported parameter prompt_cache_key",
-                    }
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "model": "compatible-model",
-                "output": [],
-                "usage": {"input_tokens": 10, "output_tokens": 2},
-            },
-        )
+        payload = json.loads(request.content)
+        cache_keys.append(payload.get("prompt_cache_key", ""))
+        if len(cache_keys) == 1:
+            return httpx.Response(400, json={"error": {
+                "type": "invalid_request_error", "param": "prompt_cache_key",
+                "message": "unsupported parameter prompt_cache_key",
+            }})
+        return httpx.Response(200, json={
+            "model": "compatible-model", "output": [],
+            "usage": {"input_tokens": 10, "output_tokens": 2},
+        })
 
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
-    )
+    adapter = OpenAIProviderAdapter(api_key="test-api-key", transport=httpx.MockTransport(handler))
+    stable_prefix = "Use this stable instruction and return only the final value.\n\nScene input:\n"
     request = _build_request(
-        execution_kind="text",
-        endpoint_variant="responses",
-        model_id="compatible-model",
-        input_payload={
-            "input": (
-                "Use this stable instruction and return only the final value."
-                "\n\nScene input:\nfirst"
-            )
-        },
+        execution_kind="text", endpoint_variant="responses", model_id="compatible-model",
+        input_payload={"input": stable_prefix + "first"},
     )
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(request)
+    assert error.value.error_code == "provider.invalid_request"
+    first_key, = cache_keys
+    assert first_key
 
-    first_result = adapter.execute(request)
-    request.input_payload["input"] = (
-        "Use this stable instruction and return only the final value."
-        "\n\nScene input:\nsecond"
-    )
-    second_result = adapter.execute(request)
-
-    assert prompt_cache_presence == [True, False, False]
-    assert first_result.cache_affinity_applied is False
-    assert second_result.cache_affinity_applied is False
+    request.input_payload["input"] = stable_prefix + "second"
+    result = adapter.execute(request)
+    assert cache_keys == [first_key, first_key]
+    assert result.cache_affinity_applied is True
 
 
-def test_openai_adapter_retries_when_response_format_is_unavailable() -> None:
-    seen_response_format: list[bool] = []
+def test_response_format_rejection_does_not_drop_the_hint_and_resend() -> None:
+    sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        seen_response_format.append("response_format" in payload)
-        if "response_format" in payload:
-            return httpx.Response(
-                400,
-                json={
-                    "error": {
-                        "type": "invalid_request_error",
-                        "message": "This response_format type is unavailable now",
-                    }
-                },
-            )
-        return httpx.Response(
-            200,
-            json={
-                "model": "compatible-model",
-                "choices": [
-                    {
-                        "message": {"role": "assistant", "content": '{"title":"ok"}'},
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {"prompt_tokens": 3, "completion_tokens": 2},
-            },
-        )
+        assert request.url.path.endswith("/chat/completions")
+        sent.append(json.loads(request.content))
+        return httpx.Response(400, json={"error": {
+            "type": "invalid_request_error",
+            "message": "This response_format type is unavailable now",
+        }})
 
-    adapter = OpenAIProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
-    )
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="compatible-model",
+    adapter = OpenAIProviderAdapter(api_key="test-api-key", transport=httpx.MockTransport(handler))
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="chat_completions", model_id="compatible-model",
             input_payload={
                 "messages": [{"role": "user", "content": "return JSON"}],
                 "params": {"response_format": {"type": "json_object"}},
             },
-        )
-    )
-
-    assert seen_response_format == [True, False]
-    assert result.output["output_text"] == '{"title":"ok"}'
+        ))
+    payload, = sent
+    assert payload["response_format"] == {"type": "json_object"}
+    assert error.value.error_code == "provider.invalid_request"
 
 
 def test_openai_adapter_maps_context_overflow_separately_from_invalid_request() -> None:
@@ -2588,3 +2685,334 @@ def test_openai_adapter_maps_context_overflow_separately_from_invalid_request() 
 
     assert error.value.error_code == "provider.context_overflow"
     assert error.value.retryable is False
+
+
+@pytest.mark.parametrize(("endpoint", "provider_cls"), [
+    ("responses", OpenAIProviderAdapter),
+    ("chat_completions", OpenAIProviderAdapter),
+    ("ollama_chat", OpenAIProviderAdapter),
+    ("chat_completions", SiliconFlowProviderAdapter),
+])
+@pytest.mark.parametrize("status", [200, 400, 429, 503])
+def test_http_text_reported_usage_is_independent_of_legacy_error_cost(
+    endpoint: str, provider_cls: type[OpenAIProviderAdapter], status: int,
+) -> None:
+    body: dict[str, Any] = {
+        "status": "completed", "output_text": "ok", "done": True,
+        "message": {"role": "assistant", "content": "ok"},
+        "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+    }
+    if endpoint == "ollama_chat":
+        body.update(prompt_eval_count=1000, eval_count=0)
+        expected = NormalizedProviderUsage(1000, 0, 1000, 0, 0)
+    else:
+        input_key, output_key = (("input_tokens", "output_tokens") if endpoint == "responses"
+                                 else ("prompt_tokens", "completion_tokens"))
+        body["usage"] = {input_key: 1000, output_key: 0, "total_tokens": 1000,
+                         f"{input_key}_details": {"cached_tokens": 500, "cache_write_tokens": 100},
+                         "prompt_cache_hit_tokens": 500, "prompt_cache_miss_tokens": 400,
+                         "cost": 9876, "untrusted": "do-not-project"}
+        expected = NormalizedProviderUsage(1000, 0, 400, 500, 100)
+    if status != 200:
+        body["error"] = {"message": "upstream rejected", "metadata": "do-not-project"}
+    body_count = 0
+
+    class FixtureResponse(httpx.Response):
+        def json(self, **kwargs: Any) -> Any:
+            nonlocal body_count
+            body_count += 1
+            assert body_count == 1
+            return super().json(**kwargs)
+
+    adapter = provider_cls(api_key="test", transport=httpx.MockTransport(
+        lambda _: FixtureResponse(status, json=body),
+    ))
+    if endpoint == "ollama_chat":
+        adapter.model_metadata_overrides = {"gpt-4.1": {
+            "endpoint_variant": endpoint, "source": "operator", "revision": "fixture",
+        }}
+    request = _build_request(execution_kind="text", endpoint_variant=endpoint,
+                             model_id="gpt-4.1", input_payload={"input": "test"})
+    if status == 200:
+        result = adapter.execute(request)
+        assert result.reported_usage == expected
+        assert (result.tokens_in, result.tokens_out, result.cost) == (1000, 0, 0.0004)
+        assert "do-not-project" not in str(result.usage_context())
+    else:
+        with pytest.raises(ProviderExecutionError, match="^upstream rejected$") as raised:
+            adapter.execute(request)
+        error = raised.value
+        assert error.reported_usage == expected
+        assert error.usage_context == {"upstream_http_status": status}
+        assert error.tokens_in == error.tokens_out == error.cost == 0
+        assert error.retryable == (status in {429, 503})
+        assert error.error_code == {
+            400: "provider.invalid_request", 429: "provider.rate_limited",
+            503: "provider.upstream_unavailable",
+        }[status]
+    assert body_count == 1
+
+
+@pytest.mark.parametrize(("payload", "code"), [
+    ([], "provider.invalid_request"), (None, "provider.invalid_request"),
+    ("do-not-project", "provider.invalid_request"),
+    ({"usage": {"arbitrary": "do-not-project"}}, "provider.invalid_request"),
+    ({"error": {"code": "context_length_exceeded", "metadata": "do-not-project"}},
+     "provider.context_overflow"),
+])
+def test_http_error_without_message_does_not_echo_json(payload: object, code: str) -> None:
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(400, json=payload) if payload is not None
+        else httpx.Response(400, content="null"),
+    ))
+    with pytest.raises(ProviderExecutionError, match="^http 400$") as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+                                       model_id="gpt-4.1", input_payload={"input": "test"}))
+    assert raised.value.reported_usage is None
+    assert raised.value.usage_context == {"upstream_http_status": 400}
+    assert raised.value.error_code == code
+
+
+@pytest.mark.parametrize("usage", [
+    [100, 50], {}, {"input_tokens": 100}, {"output_tokens": 50},
+    {"input_tokens": 0, "output_tokens": 0},
+    *({"input_tokens": 100, "output_tokens": count} for count in (
+        -1, False, None, 1.25, "10", 2**31, 2**31 - 1,
+    )),
+    {"input_tokens": 100, "prompt_tokens": 101, "output_tokens": 50},
+    {"input_tokens": 100, "output_tokens": 50, "total_tokens": 151},
+    {"input_tokens": 100, "output_tokens": 50, "prompt_cache_miss_tokens": 20},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": ["bad details"]},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 120}},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 0},
+     "prompt_cache_hit_tokens": 20},
+    {"input_tokens": 100, "output_tokens": 50, "input_tokens_details": {"cached_tokens": 80},
+     "cache_write_tokens": 21},
+    {"input_tokens": 100, "output_tokens": 50, "output_tokens_details": {"reasoning_tokens": 51}},
+    {"input_tokens": 100, "output_tokens": 50, "output_tokens_details": {"reasoning_tokens": 3},
+     "completion_tokens_details": {"reasoning_tokens": 4}},
+])
+@pytest.mark.parametrize("status", [200, 503])
+def test_invalid_or_missing_usage_is_not_reported_text_evidence(usage: object, status: int) -> None:
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(status, json={"usage": usage, "status": "completed",
+                                               "output_text": "ok"}),
+    ))
+    request = _build_request(execution_kind="text", endpoint_variant="responses",
+                             model_id="gpt-4.1", input_payload={"input": "test"})
+    if status == 200:
+        assert adapter.execute(request).reported_usage is None
+    else:
+        with pytest.raises(ProviderExecutionError) as raised:
+            adapter.execute(request)
+        assert raised.value.reported_usage is None
+        assert raised.value.cost == 0
+
+
+@pytest.mark.parametrize(("kind", "endpoint"), [
+    ("vision", "responses"), ("embedding", "embeddings"),
+])
+def test_openai_non_text_does_not_create_text_evidence(kind: str, endpoint: str) -> None:
+    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json={
+            "usage": {"input_tokens": 100, "output_tokens": 50}, "status": "completed",
+            "output_text": "ok", "data": [{"embedding": [0.1]}],
+        }),
+    ))
+    result = adapter.execute(_build_request(execution_kind=kind, endpoint_variant=endpoint,
+                                            model_id="gpt-4.1", input_payload={"input": "test"}))
+    assert result.reported_usage is None
+
+
+def _responses_chat_call(call_id: str) -> dict[str, Any]:
+    return {"id": call_id, "type": "function", "function": {"name": "lookup", "arguments": "{}"}}
+
+
+@pytest.mark.parametrize("field", ["messages", "input"])
+def test_responses_tools_convert_only_chat_envelopes(field: str) -> None:
+    body = "原始正文  \n" * 1700
+    history = [
+        {"role": "user", "content": "Question"},
+        {
+            "role": "assistant",
+            "content": "  Visible text\n",
+            "reasoning": "not returned",
+            "tool_calls": [_responses_chat_call("a"), _responses_chat_call("b")],
+        },
+        {"role": "tool", "tool_call_id": "b", "content": ""},
+        {"role": "tool", "tool_call_id": "a", "content": body},
+        {
+            "type": "function_call",
+            "id": "item-3",
+            "call_id": "c",
+            "name": "lookup",
+            "arguments": "{}",
+        },
+        {"type": "function_call_output", "call_id": "c", "output": '{"status":"unavailable"}'},
+    ]
+    adapter = OpenAIProviderAdapter()
+    endpoint, wire = adapter._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="gpt-4.1",
+        input_payload={field: history},
+    ))
+    assert endpoint == "/responses"
+    assert wire["input"] == [
+        history[0], {"role": "assistant", "content": "  Visible text\n"},
+        {"type": "function_call", "call_id": "a", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call", "call_id": "b", "name": "lookup", "arguments": "{}"},
+        {"type": "function_call_output", "call_id": "b", "output": ""},
+        {"type": "function_call_output", "call_id": "a", "output": body}, *history[-2:],
+    ]
+    assert history[1]["reasoning"] == "not returned" and history[2]["role"] == "tool"
+    assert not {"tools", "store", "previous_response_id", "conversation"} & wire.keys()
+
+
+@pytest.mark.parametrize("case", [
+    "missing-result", "wrong-id", "duplicate-result", "duplicate-call", "later-duplicate-call",
+    "native-orphan", "missing-content", "null-content", "list-content", "missing-call-id",
+    "interrupted-batch", "new-call-before-results-complete", "two-chat-batches-before-results",
+    "invalid-assistant-content",
+])
+def test_responses_rejects_unpaired_history_before_transport(case: str) -> None:
+    a = {"role": "assistant", "tool_calls": [_responses_chat_call("a")]}
+    b = {"role": "assistant", "tool_calls": [_responses_chat_call("b")]}
+    oa = {"role": "tool", "tool_call_id": "a", "content": ""}
+    ob = {**oa, "tool_call_id": "b"}
+    double = {"role": "assistant", "tool_calls": a["tool_calls"] + b["tool_calls"]}
+    history = {
+        "missing-result": [double, oa], "wrong-id": [a, {**oa, "tool_call_id": "never-echo"}],
+        "duplicate-result": [a, oa, oa], "duplicate-call": [
+            {"role": "assistant", "tool_calls": a["tool_calls"] * 2}, oa,
+        ], "later-duplicate-call": [a, oa, a, oa],
+        "native-orphan": [{"type": "function_call_output", "call_id": "a", "output": ""}],
+        "missing-content": [a, {"role": "tool", "tool_call_id": "a"}],
+        "null-content": [a, {**oa, "content": None}], "list-content": [a, {**oa, "content": ["x"]}],
+        "missing-call-id": [a, {"role": "tool", "content": ""}],
+        "interrupted-batch": [a, {"role": "user", "content": "next"}, oa],
+        "new-call-before-results-complete": [double, oa, a, ob],
+        "two-chat-batches-before-results": [a, b, ob, oa],
+        "invalid-assistant-content": [{**a, "content": {"reasoning": "private"}}, oa],
+    }[case]
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: pytest.fail("invalid tool history was sent"),
+    ))
+    with pytest.raises(ProviderExecutionError) as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+                                       model_id="gpt-4.1", input_payload={"messages": history}))
+    assert raised.value.error_code == "provider.input_contract_invalid"
+    assert "never-echo" not in raised.value.message
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing-call-id",
+        "same-call-id",
+        "already-used-call-id",
+        "child-incomplete",
+        "child-in-progress",
+        "queued",
+        "failed",
+        "cancelled",
+        "incomplete",
+        "unexpected",
+        "empty",
+        "empty-with-text",
+    ],
+)
+def test_responses_rejects_bad_tool_or_incomplete_end_with_usage(case: str) -> None:
+    valid = {"type": "function_call", "id": "fc_new", "call_id": "new",
+             "name": "lookup", "arguments": "{}"}
+    body: dict[str, Any] = {
+        "status": "completed", "usage": {"input_tokens": 30, "output_tokens": 4},
+        "output_text": "never echo", "output": [valid],
+    }
+    if case == "missing-call-id":
+        body["output"] = [{k: v for k, v in valid.items() if k != "call_id"}]
+    elif case == "same-call-id":
+        body["output"].append({**valid, "id": "fc_duplicate"})
+    elif case == "already-used-call-id":
+        body["output"] = [{**valid, "call_id": "a"}]
+    elif case in {"empty", "empty-with-text"}:
+        if case == "empty":
+            body.pop("output_text")
+        body["output"] = []
+    elif case.startswith("child-"):
+        body["output"] = [{**valid, "status": case.removeprefix("child-").replace("-", "_")}]
+    else:
+        body["status"] = case
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=body),
+    ))
+    with pytest.raises(ProviderExecutionError) as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+            model_id="gpt-4.1", input_payload={"messages": [
+                {"role": "assistant", "tool_calls": [_responses_chat_call("a")]},
+                {"role": "tool", "tool_call_id": "a", "content": ""},
+            ]},
+        ))
+    assert raised.value.error_code == "provider.output_contract_invalid"
+    assert raised.value.reported_usage is not None
+    assert (raised.value.tokens_in, raised.value.tokens_out) == (30, 4)
+    assert "never echo" not in raised.value.message
+
+
+@pytest.mark.parametrize("with_assistant", [True, False])
+def test_responses_projects_only_typed_assistant_output_and_usage(with_assistant: bool) -> None:
+    body = {
+        "status": "completed",
+        "output_text": "never echo top level",
+        "output": [
+            {"type": "reasoning", "summary": [{"type": "summary_text", "text": "never echo plan"}]},
+            {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "output_text", "text": "never echo user"}],
+            },
+        ],
+        "usage": {
+            "input_tokens": 100,
+            "output_tokens": 12,
+            "cost": 9000,
+            "output_tokens_details": {"reasoning_tokens": 2, "private": "never echo usage"},
+        },
+    }
+    if with_assistant:
+        body["output"].append({"type": "message", "role": "assistant", "content": [
+            {"type": "reasoning_text", "text": "never echo content"},
+            {"type": "output_text", "text": "Visible answer"},
+        ]})
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: httpx.Response(200, json=body),
+    ))
+    request = _build_request(execution_kind="text", endpoint_variant="responses",
+                             model_id="gpt-4.1", input_payload={"input": "Question"})
+    if not with_assistant:
+        with pytest.raises(ProviderExecutionError, match="no usable assistant output") as raised:
+            adapter.execute(request)
+        assert raised.value.reported_usage is not None
+        return
+    result = adapter.execute(request)
+    assert result.output["output_text"] == "Visible answer"
+    assert result.finish_reason == "stop"
+    assert "never echo" not in json.dumps(result.output)
+    assert result.output["usage"] == {
+        "input_tokens": 100, "output_tokens": 12, "output_tokens_details": {"reasoning_tokens": 2},
+    }
+
+
+@pytest.mark.parametrize(
+    "state", [{"store": True}, {"previous_response_id": "previous"}, {"conversation": "thread"}]
+)
+def test_responses_tool_history_cannot_use_gateway_state(state: dict[str, Any]) -> None:
+    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+        lambda _: pytest.fail("stateful tool history was sent"),
+    ))
+    with pytest.raises(ProviderExecutionError, match="require stateless requests") as raised:
+        adapter.execute(_build_request(execution_kind="text", endpoint_variant="responses",
+            model_id="gpt-4.1", input_payload={"messages": [
+                {"role": "assistant", "tool_calls": [_responses_chat_call("a")]},
+                {"role": "tool", "tool_call_id": "a", "content": ""},
+            ], "extra": state},
+        ))
+    assert raised.value.error_code == "provider.input_contract_invalid"

@@ -3,10 +3,21 @@
 Status: current implementation boundary check; verify runtime and connector
 evidence before treating it as acceptance proof.
 
-下一阶段使用[标题生成真实使用与质量观察记录](title-quality-observation-2026-09.md)
-复用已有基线并记录正常编辑中的人工判断；新增样本尚待积累。
+## 标准文本反馈复核（2026-12-15）
 
-## 当前状态（2026-09-09，优先于下方历史状态）
+**Addon `6406492` 已在隔离开发分支接通标题与正文摘要；已在一次性站点加载，不等于常用站点已更新、上线或人工采用。** 原 `5fdbf93` 把 `text_generation` 同时交给远程操作和本地跟踪，旅程与质量均不认该键。开启模拟监测，用 `tests/behavior-wordpress-ai-standard-text.php` 的模型入口分别执行两种能力，均有 run ID 而两缓冲均为 0。直接给记录器传旧键各有 1 条，掩盖了断点。下方 9 月验收只是历史，不能据此补记采用或拒绝。
+
+- **维护入口**：Addon `docs/editor-assist-quality-correlation-v1.md` 和[请求地图 ③、④、⑬](wordpress-ai-request-path-map-v1.md)。远程一直是 `text_generation`。本地只从已验证的 Ability 上下文选观察类别；同一调用返回时取 WordPress 清理后的标题或摘要，不解析模型 JSON 外壳。只在连接已验证且同意监测时记录。不能用本地 UUID 冒充 Cloud 运行号，也不把摘录、未知能力或 Content Resizing 塞进这两类。
+- **分层复验**：Addon 两层行为测试覆盖监测关闭、非目标能力、错误、回执恢复、重复生成、跨作者保存、未匹配和分段摘要。独立 Playground（WP 7.1.4 / AI 1.5.0 / PHP 8.4）用官方 Ability 类替换生成方法，真实钩子和区块解析器对复制的文章对象匹配 2/2，未写文章。标准兼容通道第一次未到达探针，重跑通过；激活冒烟 WP 7.0.4 / PHP 8.2 通过。不是一次真实浏览器端到端操作。
+- **跨仓签名联调**：一次性进程桥复用上述 PHP 测试的模型、模拟 WordPress 结果及保存，把 `wp_remote_request` 回调的原方法、路径、签名头和正文原样交给 `tests/api/test_wordpress_ai_connector_runtime.py::_build_client` 的 TestClient。仅用配对的合成站点、测试凭据和临时 SQLite，观测与旅程需 `stats:read`。分别把假 Provider 主模型标识设为 `deepseek-v4-flash` / `qwen4-max`，每组各一标题、一正文摘要，均走 `wp-ai.short-text`。**每组** 2 个 run、2 次模拟执行；首次反馈已入库但模拟 Addon 收到 503，重投后 4 次请求、2 个幂等键、2 条 `agent.feedback`，动作分别为 `title_generation`、`content_summary`。插件观测含监测状态 5/5、旅程 8/8 接收并存储。不是厂商协议、效果、速度、费用或授权实测。
+- **单主 WordPress 草稿联调**（Cloud `7d724ada` / Addon `6406492`）：一次性 WP 7.1.4、AI 1.5.0、PHP 8.4、SQLite，注册前注入测试站点和监测同意；不替换官方 Ability 或生成方法。以同一篇新写的图片迁移草稿为 `content`，文章 ID 字符串为 `context`，摘要用 `length=short`。WordPress 内部 REST → Addon 签名 → 进程桥 → Cloud TestClient → 真实兼容适配器，目录、能力证据和 Responses 回包为测试数据。权益读取、标题、摘要均 200。两个 `text_generation` 各只传 `source_text`、`system_instruction`；**本次标题没有请求 JSON schema**，标题对象由 WordPress 包装，不据此新增协议分支。
+- **单轮核对**：两次生成后原文、标题和草稿状态不变。用 WordPress 文章 REST 一次保存标题和带 `aiGeneratedSummary` 的组块，清缓存回读仍是草稿。两条待匹配记录归零；显式调用测试站点的发送方法后，Cloud 按 `site_id + run_id` 在 `usage_meter_events` 查到 2 条 `agent.feedback`，动作与运行逐一对应；`plugin_observability_events` 5 条含 2 条 `saved_exact_output`，另有 8 条旅程。不是浏览器、自然 Cron、人工采纳或真实模型质量证明。初次在 `init` 后注入设置导致 `unsupported_model`，改在 `plugins_loaded` 初始化；AI 插件激活时 SQLite 不支持旧元数据迁移的 `UPDATE … LEFT JOIN`，旧键行数为 0，未验证旧库迁移。
+- **两次隔离实测与模拟保存分开**：M4 首轮 WordPress 返回标题，摘要未完成。第二轮 Cloud `dc2584c0` / Addon `6406492` 只在隔离副本显式关闭官方 Flash Responses 推理，重新验证后用同稿和相同输出上限调用官方摘要一次，WordPress 收到 106 字符，原文、标题和草稿状态不变。本轮未重跑标题。两轮均未启用监测、写回建议或提交反馈；不能把模拟保存归到真实调用。详见[供应商记录第 37–39 节](engineering/provider-simplification.md#39-关闭推理后同稿摘要返回2026-12-15隔离实测)，[两批额度均已关闭](engineering/system-simplification.md#真实编辑证据与下一步)。
+- **下一次自然使用**：先确认实际加载版本、站点、同意状态和批准的调用预算；核编辑器候选 → 人工判断与保存 → 同一 `run_id` 的本地匹配、自然 Cron、Cloud 接收和观测。哈希相同不是人工满意证明；未匹配只记未知。不要为补样本调用模型。回退只撤 Addon 该提交，不回放历史事件、不恢复旧远程任务。
+
+## 历史基线（2026-09-09）
+
+保留[标题生成真实使用与质量观察记录](title-quality-observation-2026-09.md)，新增样本须按上方复核重新确认链路。
 
 日志兼容修复已随 Addon #142 合并；#143–#147 保存真实验收、规范和可复用的
 自然 Cron 检查工具。标题生成、原样采用、草稿保存、正常批次恢复，以及图片生成

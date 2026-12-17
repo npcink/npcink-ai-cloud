@@ -5,27 +5,17 @@ import json
 import math
 import re
 from collections.abc import Callable
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy.orm import Session
-
-from app.adapters.providers.base import (
-    ProviderAdapter,
-    ProviderExecutionError,
-    ProviderExecutionRequest,
-    ProviderExecutionResult,
-)
 from app.adapters.providers.compatibility import estimate_text_tokens
-from app.core.config import Settings
 from app.domain.media_artifacts.input_loading import LoadedArtifactInput
 from app.domain.runtime.errors import RuntimeExecutionContractError
+from app.domain.runtime.models import model_max_retries, model_timeout_ms, runtime_int
 from app.domain.runtime.provider_execution import ProviderOutputDecision
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_CONTRACTS,
     SITE_KNOWLEDGE_SEARCH_ABILITY,
 )
-from app.domain.site_knowledge.repository import SiteKnowledgeRepository
-from app.domain.site_knowledge.service import SiteKnowledgeService
 from app.domain.wordpress_ai_connector.contracts import (
     WORDPRESS_OPERATION_CONTRACT,
     WP_AI_STANDARD_TEXT_MAX_TOKENS,
@@ -38,13 +28,14 @@ from app.domain.wordpress_ai_connector.grounded_context import (
     requires_evidence,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
-    resolve_wordpress_ai_connector_profile_spec,
+    HOSTED_PROFILE_CONTRACT,
+    HOSTED_PROFILE_SURFACE,
+    WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
 )
 
-EmbeddingUsageCallback = Callable[
-    [str, ProviderExecutionRequest, ProviderExecutionResult | None, ProviderExecutionError | None],
-    None,
-]
+if TYPE_CHECKING:
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+
 
 def _reject_non_json_constant(value: str) -> None:
     raise ValueError(f"Invalid JSON constant: {value}")
@@ -52,15 +43,6 @@ def _reject_non_json_constant(value: str) -> None:
 
 class WordPressOperationRuntime:
     """Adapts bounded WordPress capabilities and registered evidence requests."""
-
-    def __init__(
-        self,
-        *,
-        settings: Settings,
-        providers: dict[str, ProviderAdapter],
-    ) -> None:
-        self.settings = settings
-        self.providers = providers
 
     def source_artifact_id(self, input_payload: dict[str, Any]) -> str:
         operation_contract = self._dict_or_empty(input_payload.get("operation_contract"))
@@ -183,7 +165,7 @@ class WordPressOperationRuntime:
             fragments.append(str(request["system_instruction"]).strip())
         if prompt:
             fragments.append(f"Scene input:\n{prompt}")
-        tokens = self._coerce_int(request.get("max_tokens"), default=0)
+        tokens = runtime_int(request.get("max_tokens"))
         if tokens <= 0:
             tokens = {"classification": 220, "transformation": 512, "analysis": 220}.get(
                 family, 160
@@ -271,26 +253,25 @@ class WordPressOperationRuntime:
         *,
         site_id: str,
         run_id: str,
-        session: Session,
         input_payload: dict[str, Any],
         provider_input: dict[str, Any],
-        embedding_usage_callback: EmbeddingUsageCallback,
+        site_knowledge_for_run: Callable[[], SiteKnowledgeService],
     ) -> dict[str, Any]:
         operation_contract = self._dict_or_empty(input_payload.get("operation_contract"))
         scene_request = self._dict_or_empty(operation_contract.get("request"))
         task_contract = self._dict_or_empty(scene_request.get("task_contract"))
         if requires_evidence(task_contract):
             return self._apply_factual_evidence(
-                site_id=site_id, run_id=run_id, session=session,
+                site_id=site_id, run_id=run_id,
                 scene_request=scene_request, provider_input=provider_input,
-                embedding_usage_callback=embedding_usage_callback,
+                site_knowledge_for_run=site_knowledge_for_run,
             )
         return provider_input
 
     def _apply_factual_evidence(
-        self, *, site_id: str, run_id: str, session: Session,
+        self, *, site_id: str, run_id: str,
         scene_request: dict[str, Any], provider_input: dict[str, Any],
-        embedding_usage_callback: EmbeddingUsageCallback,
+        site_knowledge_for_run: Callable[[], SiteKnowledgeService],
     ) -> dict[str, Any]:
         reference = self._dict_or_empty(scene_request.get("site_knowledge_reference"))
         if reference.get("enabled") is not True or reference.get("mode") != "site_factual_evidence":
@@ -298,10 +279,8 @@ class WordPressOperationRuntime:
                 "grounded_answer.reference_required", "Factual evidence must be enabled"
             )
         try:
-            result = SiteKnowledgeService(
-                session, settings=self.settings, providers=self.providers,
-                embedding_usage_callback=embedding_usage_callback,
-            ).execute(
+            site_knowledge = site_knowledge_for_run()
+            result = site_knowledge.execute(
                 site_id=site_id, run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
                 contract_version=SITE_KNOWLEDGE_CONTRACTS[SITE_KNOWLEDGE_SEARCH_ABILITY],
@@ -319,7 +298,7 @@ class WordPressOperationRuntime:
             post_ids = [
                 item["post_id"] for item in result.get("results", []) if isinstance(item, dict)
             ]
-            metadata = SiteKnowledgeRepository(session).grounding_metadata_for_post_ids(
+            metadata = site_knowledge.repository.grounding_metadata_for_post_ids(
                 site_id=site_id, post_ids=post_ids,
             )
         except Exception as error:
@@ -595,13 +574,9 @@ class WordPressOperationRuntime:
         default_policy: dict[str, object],
         profile_id: str,
     ) -> dict[str, object]:
-        if default_policy.get("managed_surface") != "hosted_runtime_profiles":
+        if default_policy.get("managed_surface") != HOSTED_PROFILE_SURFACE:
             return merged_policy
-        if (
-            default_policy.get("platform_kind") != "wordpress"
-            or default_policy.get("connector_id") != "wordpress_ai_connector"
-            or default_policy.get("operation_contract_version") != WORDPRESS_OPERATION_CONTRACT
-        ):
+        if any(default_policy.get(k) != v for k, v in HOSTED_PROFILE_CONTRACT.items()):
             raise RuntimeExecutionContractError(
                 "runtime_profiles.managed_contract_invalid",
                 (
@@ -612,47 +587,33 @@ class WordPressOperationRuntime:
             )
 
         policy = dict(merged_policy)
-        spec = resolve_wordpress_ai_connector_profile_spec(profile_id)
-        timeout_ms = max(1, self._coerce_int(default_policy.get("timeout_ms"), default=30_000))
+        spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
+        timeout_ms = model_timeout_ms(default_policy)
         timeout_seconds = max(1, int((timeout_ms + 999) / 1000))
-        max_retries = max(0, self._coerce_int(default_policy.get("max_retries"), default=0))
+        max_retries = model_max_retries(default_policy)
         task_group = str(default_policy.get("task_group") or (spec.group_id if spec else ""))
         routing_intent = str(
             default_policy.get("routing_intent") or (spec.routing_intent if spec else "")
         )
-        platform_kind = "wordpress"
-        connector_id = "wordpress_ai_connector"
-        operation_contract_version = WORDPRESS_OPERATION_CONTRACT
-        policy["timeout_ms"] = timeout_ms
-        policy["timeout_seconds"] = timeout_seconds
-        policy["max_retries"] = max_retries
-        policy["retry_max"] = max_retries
-        policy["allow_fallback"] = bool(default_policy.get("allow_fallback", True))
-        policy["managed_surface"] = "hosted_runtime_profiles"
-        policy["platform_kind"] = platform_kind
-        policy["connector_id"] = connector_id
-        policy["operation_contract_version"] = operation_contract_version
+        # Both views describe the same limits; execution keeps millisecond precision.
+        managed: dict[str, object] = {
+            "timeout_seconds": timeout_seconds,
+            "retry_max": max_retries,
+            "managed_surface": HOSTED_PROFILE_SURFACE,
+            **HOSTED_PROFILE_CONTRACT,
+        }
         if task_group:
-            policy["task_group"] = task_group
+            managed["task_group"] = task_group
         if routing_intent:
-            policy["routing_intent"] = routing_intent
-
+            managed["routing_intent"] = routing_intent
+        policy.update(managed)
+        policy["timeout_ms"] = timeout_ms
+        policy["max_retries"] = max_retries
+        policy["allow_fallback"] = bool(default_policy.get("allow_fallback", True))
         execution_contract = policy.get("execution_contract")
         if isinstance(execution_contract, dict):
-            execution_contract = dict(execution_contract)
-            execution_contract["timeout_seconds"] = timeout_seconds
-            execution_contract["retry_max"] = max_retries
-            execution_contract["managed_surface"] = "hosted_runtime_profiles"
-            execution_contract["platform_kind"] = platform_kind
-            execution_contract["connector_id"] = connector_id
-            execution_contract["operation_contract_version"] = operation_contract_version
-            if task_group:
-                execution_contract["task_group"] = task_group
-            if routing_intent:
-                execution_contract["routing_intent"] = routing_intent
-            policy["execution_contract"] = execution_contract
+            policy["execution_contract"] = {**execution_contract, **managed}
         return policy
-
 
     def _build_alt_text_provider_input(
         self,
@@ -836,22 +797,6 @@ class WordPressOperationRuntime:
         if punctuation_index >= 80:
             return candidate[: punctuation_index + 1].strip()
         return candidate[: max(0, limit - 3)].rstrip("，,；;：:、 ") + "..."
-
-
-    @staticmethod
-    def _coerce_int(value: object | None, *, default: int) -> int:
-        if isinstance(value, bool):
-            return int(value)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return int(value)
-        if isinstance(value, str):
-            try:
-                return int(value)
-            except ValueError:
-                return default
-        return default
 
 
     @staticmethod

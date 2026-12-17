@@ -1,49 +1,85 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from decimal import InvalidOperation
 from typing import Any
 from uuid import uuid4
 
 from app.adapters.providers.base import ProviderAdapter, ProviderCatalogSnapshot
+from app.adapters.providers.compatibility import TEXT_ENDPOINTS
 from app.adapters.providers.registry import (
     EXECUTION_PROVIDER_SOURCE_ROLES,
     build_provider_adapters,
+    connection_can_supply_credential,
+    execution_connections_by_provider,
 )
+from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.models import ProviderCallRecord
+from app.core.models import ProviderCallRecord, ProviderConnection
+from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
+from app.domain.catalog.pricing import (
+    IMAGE_PRICE_CNY,
+    IMAGE_PRICE_SOURCE,
+    TEXT_PRICE_CNY,
+    TEXT_PRICE_FIELDS,
+    cny_image_rate,
+    cny_text_rates,
+    has_native_price,
+    project_image_price_cny,
+    project_text_price_cny,
+)
 from app.domain.health.scoring import assess_instance_health
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
     AUDIO_NARRATION_PROFILE_ID,
     AUDIO_NARRATION_QUALITY_MODEL_ID,
     AUDIO_NARRATION_QUALITY_PROFILE_ID,
+    DEFAULT_MODEL_TIMEOUT_MS,
     FREE_GPT55_TEXT_PROFILE_ID,
     GROK_IMAGINE_IMAGE_MODEL_ID,
     GROK_IMAGINE_IMAGE_PROFILE_ID,
+    LEGACY_BALANCED_TEXT_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
+from app.domain.model_capabilities.contracts import model_supports_execution_kind
+from app.domain.model_capabilities.evidence import (
+    capability_evidence_is_current,
+    capability_route_fingerprint,
+    image_dispatch_fingerprint,
+    text_dispatch_fingerprint,
+)
+from app.domain.provider_connections.cost_evidence import native_quote_overrides
 from app.domain.provider_connections.model_allowlist import (
+    hosted_candidate_catalog_block,
     provider_model_allowlist_from_connections,
 )
-from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
+from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    ADMIN_PROFILE_REVISION_PREFIX,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-    WP_AI_CONNECTOR_PROFILE_SPECS,
+    WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
+
+# Existing catalog clients still consume these tiers. Do not use them for protocol
+# selection or the WordPress text chain. See docs/engineering/provider-simplification.md.
+_LEGACY_TEXT_TIERS = {
+    "text.economy": ("economy", "balanced"),
+    LEGACY_BALANCED_TEXT_PROFILE_ID: ("balanced", "economy", "quality"),
+    "text.quality": ("quality", "balanced"),
+}
 
 DEFAULT_RECOMMENDED_PROFILE_IDS = (
     TEXT_AI_PROFILE_ID,
     FREE_GPT55_TEXT_PROFILE_ID,
-    "text.economy",
-    "text.balanced",
-    "text.quality",
+    *_LEGACY_TEXT_TIERS,
     VISION_AI_PROFILE_ID,
     "vision.default",
     AUDIO_NARRATION_PROFILE_ID,
@@ -52,6 +88,14 @@ DEFAULT_RECOMMENDED_PROFILE_IDS = (
     "embed.default",
 )
 
+_PREFERRED_MODEL_BY_PROFILE = {
+    GROK_IMAGINE_IMAGE_PROFILE_ID: GROK_IMAGINE_IMAGE_MODEL_ID,
+    WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID: GROK_IMAGINE_IMAGE_MODEL_ID,
+    AUDIO_NARRATION_PROFILE_ID: AUDIO_NARRATION_MODEL_ID,
+    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID: AUDIO_NARRATION_MODEL_ID,
+    AUDIO_NARRATION_QUALITY_PROFILE_ID: AUDIO_NARRATION_QUALITY_MODEL_ID,
+}
+
 WP_AI_EXECUTION_CAPABILITY_BY_KIND = {
     "text": "text_generation",
     "vision": "vision",
@@ -59,18 +103,13 @@ WP_AI_EXECUTION_CAPABILITY_BY_KIND = {
     "audio_generation": "audio_generation",
 }
 
-ALLOWED_MODEL_COST_TIERS = {"budget", "balanced", "premium"}
-ALLOWED_MODEL_VISIBILITY = {"default", "advanced", "hidden"}
-ALLOWED_ADMIN_MODEL_SORT_FIELDS = {
-    "provider_id",
-    "model_id",
-    "confidence",
-    "updated_at",
-    "recommended",
-    "cost_tier",
-    "visibility",
-}
-ALLOWED_ADMIN_MODEL_SORT_DIRECTIONS = {"asc", "desc"}
+
+class CatalogPublishConflict(RuntimeError):
+    """The prepared batch cannot be published without crossing the pricing boundary."""
+
+    def __init__(self, error_code: str, message: str) -> None:
+        super().__init__(message)
+        self.error_code = error_code
 
 
 class CatalogService:
@@ -119,16 +158,10 @@ class CatalogService:
             revision = repository.get_latest_revision()
 
             if recommended_for:
-                recommended_profile = recommended_sets.get(
-                    recommended_for,
-                    {
-                        "profile_id": recommended_for,
-                        "model_ids": [],
-                        "instance_ids": [],
-                    },
-                )
+                model_ids = recommended_sets.get(recommended_for, {}).get("model_ids", [])
+                by_id = repository.models_by_id(model_ids)
                 models = self._filter_models(
-                    repository.list_models_by_ids(recommended_profile["model_ids"]),
+                    [by_id[key] for key in model_ids if key in by_id],
                     provider_id=provider_id,
                     feature=feature,
                     status=status,
@@ -220,57 +253,13 @@ class CatalogService:
 
     def refresh_catalog(self, provider_ids: list[str] | None = None) -> dict[str, Any]:
         selected_ids = provider_ids or list(self.providers.keys())
-        refreshed: list[str] = []
-        revision = self._build_catalog_revision()
-
-        unknown_providers = sorted(set(selected_ids) - set(self.providers.keys()))
+        unknown_providers = sorted(set(selected_ids) - self.providers.keys())
         if unknown_providers:
             raise ValueError(f"unknown providers: {', '.join(unknown_providers)}")
 
-        with get_session(self.database_url) as session:
-            repository = CatalogRepository(session)
-
-            for provider_id in selected_ids:
-                adapter = self.providers[provider_id]
-                snapshot = adapter.fetch_catalog()
-                # Preserve explicitly configured models when an upstream catalog is partial.
-                # Keep the merger in provider-connections until it is extracted to a shared
-                # catalog utility; this local import avoids the module's existing import cycle.
-                from app.domain.provider_connections.service import (  # noqa: PLC0415
-                    _merge_configured_catalog_candidates,
-                )
-
-                for connection in repository.list_enabled_provider_connections():
-                    config = (
-                        connection.config_json
-                        if isinstance(connection.config_json, dict)
-                        else {}
-                    )
-                    configured_provider_id = str(
-                        config.get("provider_id") or connection.connection_id or ""
-                    ).strip()
-                    if configured_provider_id == provider_id:
-                        snapshot = _merge_configured_catalog_candidates(
-                            connection, snapshot, adapter=adapter,
-                        )
-                        break
-                repository.upsert_provider_snapshot(snapshot, revision)
-                refreshed.append(provider_id)
-
-            repository.create_revision(
-                revision,
-                None,
-                source="provider_refresh",
-                notes="providers=" + ",".join(refreshed),
-            )
-            self._sync_default_routing(repository, revision)
-            session.commit()
-
-        return {
-            "revision": revision,
-            "providers": refreshed,
-            "refreshed_count": len(refreshed),
-        }
+        # Fetch before opening the write transaction. A failed fetch publishes nothing.
+        snapshots = [(key, self.providers[key].fetch_catalog()) for key in selected_ids]
+        return self._store_snapshots(snapshots, source="provider_refresh")
 
     def store_provider_snapshot(
         self,
@@ -278,26 +267,235 @@ class CatalogService:
         *,
         source: str = "provider_connection_test",
         notes: str | None = None,
+        expected_provider_id: str | None = None,
     ) -> dict[str, Any]:
+        """Publish a prepared snapshot for its selected provider, without inferring a connection."""
+        provider_id = (
+            str(snapshot.provider_id or "").strip()
+            if expected_provider_id is None else expected_provider_id
+        )
+        return self._store_snapshots(
+            [(provider_id, snapshot)], source=source, notes=notes, single_provider_id=provider_id,
+        )
+
+    def write_model_price_cny(
+        self,
+        *,
+        capability: str,
+        connection_id: str,
+        model_id: str,
+        instance_id: str,
+        endpoint_variant: str,
+        expected_connection_updated_at: str,
+        expected_model_revision: str,
+        price: dict[str, object],
+    ) -> dict[str, Any]:
+        """One locked publication path for operator-verified catalog prices."""
         revision = self._build_catalog_revision()
-        provider_id = str(snapshot.provider_id or "").strip()
+        image = capability == "image_generation"
+        if capability not in {"text", "image_generation"}:
+            raise ValueError("unsupported pricing capability")
+        marker = IMAGE_PRICE_CNY if image else TEXT_PRICE_CNY
+        source = IMAGE_PRICE_SOURCE if image else "operator_text_price_cny"
+        kind = "image" if image else "text"
+        fields = {"price_per_image"} if image else set(TEXT_PRICE_FIELDS)
+        if price.keys() - {"unit", *fields}:
+            raise ValueError(f"only CNY {kind} rates may be supplied")
+        quote = {**price, "source": source, "revision": revision}
+        try:
+            if image:
+                rates: dict[str, float | None] = {"price_per_image": cny_image_rate(quote)}
+            else:
+                rates = cny_text_rates(quote)
+                if rates["price_input"] is None or rates["price_output"] is None:
+                    raise ValueError("incomplete text rates")
+        except (InvalidOperation, OverflowError, ValueError) as error:
+            message = (
+                "explicit CNY price per image required"
+                if image
+                else "explicit CNY input and output rates are required"
+            )
+            raise ValueError(message) from error
+
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
-            repository.upsert_provider_snapshot(snapshot, revision)
+            repository.begin_publication()
+            connection = session.get(ProviderConnection, connection_id, with_for_update=True)
+            if (
+                connection is None
+                or connection.updated_at.isoformat() != expected_connection_updated_at
+            ):
+                raise CatalogPublishConflict(
+                    f"catalog.{kind}_price_stale", "reload the connection and catalog model"
+                )
+            config = connection.config_json if isinstance(connection.config_json, dict) else {}
+            provider_id = connection_runtime_provider_id(connection_id, config)
+            repository.lock_provider_model_identity(provider_id)
+            sources = execution_connections_by_provider(
+                repository.list_enabled_provider_connections()
+            )
+            model = repository.get_model(model_id, for_update=True)
+            if model is not None and model.revision != expected_model_revision:
+                raise CatalogPublishConflict(
+                    f"catalog.{kind}_price_stale", "reload the connection and catalog model"
+                )
+
+            def unverified() -> CatalogPublishConflict:
+                return CatalogPublishConflict(
+                    f"catalog.{kind}_price_route_unverified",
+                    f"quote requires a unique verified {kind} route",
+                )
+
+            if (
+                sources.get(provider_id) != [connection] or not (connection.base_url or "").strip()
+                or not connection_can_supply_credential(connection)
+                or model is None or model.provider_id != provider_id
+                or not model_supports_execution_kind(model.feature, capability)
+                or (model.raw_json is not None and not isinstance(model.raw_json, dict))
+            ):
+                raise unverified()
+            # A catalog model has one tariff. Do not copy it to a second protocol or route.
+            endpoints = {"image_generations"} if image else TEXT_ENDPOINTS
+            targets = [row for row in repository.list_instances_for_model(model_id)
+                       if row.endpoint_variant in endpoints]
+            if len(targets) != 1:
+                raise unverified()
+            target = targets[0]
+            if (target.instance_id, target.provider_id, target.endpoint_variant) != (
+                instance_id,
+                provider_id,
+                endpoint_variant,
+            ) or hosted_candidate_catalog_block(
+                target, model, provider_model_allowlist_from_connections([connection])
+            ):
+                raise unverified()
+            route = provider_connection_route(connection)
+            fingerprint = capability_route_fingerprint(
+                capability=capability, instance=target, route_identities={provider_id: route},
+            )
+            binding = (image_dispatch_fingerprint if image else text_dispatch_fingerprint)(
+                target, route
+            )
+            if fingerprint is None or binding is None or not capability_evidence_is_current(
+                repository.get_capability_evidence(
+                    instance_id=instance_id, capability=capability, route_fingerprint=fingerprint,
+                    for_update=True,
+                ), route_fingerprint=fingerprint,
+            ):
+                raise unverified()
+
+            model.raw_json = {
+                **(model.raw_json or {}),
+                marker: {
+                    "unit": quote["unit"],
+                    "source": source,
+                    "revision": revision,
+                    "route_fingerprint": binding,
+                    **{key: rate for key, rate in rates.items() if rate is not None},
+                },
+            }
+            model.revision = revision
             repository.create_revision(
                 revision,
                 provider_id,
                 source=source,
-                notes=notes or f"providers={provider_id}",
+                notes=f"model={model_id};instance={instance_id}",
             )
-            self._sync_default_routing(repository, revision)
+            result = {
+                "connection_id": connection_id,
+                "provider_id": provider_id,
+                "model_id": model_id,
+                "instance_id": instance_id,
+                "endpoint_variant": endpoint_variant,
+                "revision": revision,
+                marker: project_image_price_cny(model) if image else project_text_price_cny(model),
+            }
+            session.commit()
+            return result
+
+    def _store_snapshots(
+        self,
+        snapshots: list[tuple[str, ProviderCatalogSnapshot]],
+        *,
+        source: str,
+        notes: str | None = None,
+        single_provider_id: str | None = None,
+    ) -> dict[str, Any]:
+        revision = self._build_catalog_revision()
+        refreshed = [key for key, _ in snapshots if key]
+        with get_session(self.database_url) as session:
+            repository = CatalogRepository(session)
+            repository.begin_publication()
+            # Disabled or diagnostic rows can still hold price evidence, but only
+            # enabled rows participated in routing before this publication guard.
+            all_connections = repository.list_provider_connections(enabled_only=False)
+            connections = [row for row in all_connections if row.enabled]
+            by_provider: dict[str, ProviderConnection] = {}
+            if single_provider_id is None:
+                # Refresh uses the first enabled connection in repository order.
+                for row in connections:
+                    config = row.config_json if isinstance(row.config_json, dict) else {}
+                    key = connection_runtime_provider_id(row.connection_id, config)
+                    by_provider.setdefault(key, row)
+
+            prepared = []
+            for key, snapshot in snapshots:
+                if not key or snapshot.provider_id != key:
+                    raise CatalogPublishConflict(
+                        "catalog.snapshot_identity_conflict",
+                        "catalog snapshot does not match the selected provider",
+                    )
+                if connection := by_provider.get(key):
+                    snapshot = merge_configured_catalog_candidates(
+                        connection, snapshot, adapter=self.providers[key],
+                    )
+                prepared.append(snapshot)
+
+            self._assert_publish_preserves_cost_evidence(repository, prepared, all_connections)
+            for snapshot in prepared:
+                repository.upsert_provider_snapshot(snapshot, revision)
+
+            repository.create_revision(
+                revision, single_provider_id, source=source,
+                notes=notes or "providers=" + ",".join(refreshed),
+            )
+            self._sync_default_routing(repository, revision, connections)
             session.commit()
 
-        return {
-            "revision": revision,
-            "providers": [provider_id] if provider_id else [],
-            "refreshed_count": 1 if provider_id else 0,
-        }
+        return {"revision": revision, "providers": refreshed, "refreshed_count": len(refreshed)}
+
+    @staticmethod
+    def _assert_publish_preserves_cost_evidence(
+        repository: CatalogRepository,
+        snapshots: list[ProviderCatalogSnapshot],
+        connections: list[ProviderConnection],
+    ) -> None:
+        if not snapshots:
+            return
+        models = [model for snapshot in snapshots for model in snapshot.models]
+        if any(has_native_price(model.raw_json) for model in models):
+            raise CatalogPublishConflict(
+                "catalog.untrusted_text_price",
+                "ordinary catalog publication cannot accept native pricing",
+            )
+
+        provider_ids, existing_models = repository.lock_publish_footprint(
+            {snapshot.provider_id for snapshot in snapshots},
+            {model.model_id for model in models},
+            {instance.instance_id for model in models for instance in model.instances},
+        )
+        provider_ids.update(owner for owner, _ in existing_models)
+        if any(has_native_price(raw) for _, raw in existing_models) or any(
+            (native_quote_overrides(row.config_json) or native_quote_overrides(row.metadata_json))
+            and connection_runtime_provider_id(
+                row.connection_id, row.config_json if isinstance(row.config_json, dict) else {},
+            ) in provider_ids
+            for row in connections
+        ):
+            raise CatalogPublishConflict(
+                "catalog.cost_evidence_protected",
+                "catalog publication would replace stored provider pricing evidence",
+            )
 
     def _build_catalog_revision(self) -> str:
         timestamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S%f")
@@ -380,8 +578,8 @@ class CatalogService:
             "feature": model.feature,
             "status": model.status,
             "context_window": model.context_window,
-            "price_input": model.price_input,
-            "price_output": model.price_output,
+            TEXT_PRICE_CNY: project_text_price_cny(model),
+            IMAGE_PRICE_CNY: project_image_price_cny(model),
             "is_deprecated": model.is_deprecated,
             "fallback_candidate": model.fallback_candidate,
             "revision": model.revision,
@@ -400,23 +598,27 @@ class CatalogService:
         self,
         repository: CatalogRepository,
     ) -> dict[str, dict[str, Any]]:
+        sources = {
+            profile_id: runtime_candidate_source_profile_id(profile_id)
+            for profile_id in DEFAULT_RECOMMENDED_PROFILE_IDS
+        }
+        bindings = repository.bindings_by_id(set(sources.values()))
+        model_by_instance = repository.model_ids_by_instance({
+            key for binding in bindings.values() for key in binding.candidate_instance_ids
+        })
         recommended_sets: dict[str, dict[str, Any]] = {}
-
-        for profile_id in DEFAULT_RECOMMENDED_PROFILE_IDS:
-            binding = repository.get_runtime_routing_binding(profile_id)
-            instance_ids = binding.candidate_instance_ids if binding is not None else []
-            instances = repository.list_instances_by_ids(instance_ids)
-            model_ids: list[str] = []
-            for instance in instances:
-                if instance.model_id not in model_ids:
-                    model_ids.append(instance.model_id)
-
+        for profile_id, source in sources.items():
+            binding = bindings.get(source)
+            instance_ids = list(binding.candidate_instance_ids) if binding else []
+            # Preserve saved slots, including missing instances, but rank each known model once.
+            model_ids = dict.fromkeys(
+                model_by_instance[key] for key in instance_ids if key in model_by_instance
+            )
             recommended_sets[profile_id] = {
                 "profile_id": profile_id,
-                "model_ids": model_ids,
+                "model_ids": list(model_ids),
                 "instance_ids": instance_ids,
             }
-
         return recommended_sets
 
     def _build_recommended_index(
@@ -461,57 +663,18 @@ class CatalogService:
             filtered = [model for model in filtered if model.is_deprecated]
         return filtered
 
-    def _normalize_admin_model_sort_by(self, value: str | None) -> str:
-        normalized = str(value or "").strip().lower() or "provider_id"
-        if normalized not in ALLOWED_ADMIN_MODEL_SORT_FIELDS:
-            raise ValueError(f"unsupported sort_by: {normalized}")
-        return normalized
-
-    def _normalize_admin_model_sort_dir(self, value: str | None) -> str:
-        normalized = str(value or "").strip().lower() or "asc"
-        if normalized not in ALLOWED_ADMIN_MODEL_SORT_DIRECTIONS:
-            raise ValueError(f"unsupported sort_dir: {normalized}")
-        return normalized
-
-    def _sort_admin_models(
-        self,
-        items: list[dict[str, Any]],
-        *,
-        sort_by: str,
-        sort_dir: str,
-    ) -> list[dict[str, Any]]:
-        reverse = sort_dir == "desc"
-
-        def key(item: dict[str, Any]) -> Any:
-            if sort_by == "model_id":
-                return str(item.get("model_id", "")).lower()
-            if sort_by == "updated_at":
-                return str(item.get("updated_at", "") or "")
-            return str(item.get("provider_id", "")).lower()
-
-        sorted_items = sorted(
-            items,
-            key=lambda item: (
-                key(item),
-                str(item.get("provider_id", "")).lower(),
-                str(item.get("model_id", "")).lower(),
-            ),
-            reverse=reverse,
-        )
-        return sorted_items
-
     def _sync_default_routing(
         self,
         repository: CatalogRepository,
         revision: str,
+        connections: list[ProviderConnection],
     ) -> None:
         repository.session.flush()
         instances = repository.list_instances_for_provider()
-        connections = repository.list_enabled_provider_connections()
         model_allowlist = provider_model_allowlist_from_connections(connections)
         available_model_ids = {
             model.model_id
-            for model in repository.list_models_by_ids(list({row.model_id for row in instances}))
+            for model in repository.models_by_id({row.model_id for row in instances}).values()
             if model.status == "available" and not model.is_deprecated
         }
         # Respect declared visibility before ranking and truncation. Undeclared
@@ -552,58 +715,11 @@ class CatalogService:
                 if str(capability_id or "").strip()
             )
 
-        def select_candidates(
-            execution_kind: str,
-            ordered_tiers: list[str],
-            *,
-            exact_model_id: str | None = None,
-            include_vision_models: bool = False,
-            required_provider_capability: str | None = None,
-            eligible_instance_ids: set[str] | None = None,
-        ) -> list[str]:
-            scored: list[tuple[int, int, str]] = []
-            instances_by_id = {instance.instance_id: instance for instance in instances}
-
-            for instance in instances:
-                if eligible_instance_ids is not None and instance.instance_id not in (
-                    eligible_instance_ids
-                ):
-                    continue
-                tags = set(instance.capability_tags)
-                if execution_kind not in tags and not (include_vision_models and "vision" in tags):
-                    continue
-                if required_provider_capability and required_provider_capability not in (
-                    provider_capabilities.get(instance.provider_id) or set()
-                ):
-                    continue
-
-                tier_rank = next(
-                    (rank for rank, tier in enumerate(ordered_tiers) if tier in tags),
-                    None,
-                )
-                if tier_rank is None:
-                    continue
-
-                scored.append((tier_rank, -instance.weight, instance.instance_id))
-
-            if exact_model_id:
-                exact_scored = [
-                    item for item in scored if instances_by_id[item[2]].model_id == exact_model_id
-                ]
-                if exact_scored:
-                    exact_scored.sort()
-                    return [instance_id for _, _, instance_id in exact_scored]
-
-            scored.sort()
-            return [instance_id for _, _, instance_id in scored]
-
+        instances_by_id = {instance.instance_id: instance for instance in instances}
         profile_specs: dict[str, tuple[str, list[str]]] = {
             TEXT_AI_PROFILE_ID: ("text", []),
             FREE_GPT55_TEXT_PROFILE_ID: ("text", ["free-gpt55"]),
-            "text.economy": ("text", ["economy", "balanced"]),
-            "text.balanced": ("text", ["balanced", "economy", "quality"]),
-            "text.quality": ("text", ["quality", "balanced"]),
-            VISION_AI_PROFILE_ID: ("vision", ["default", "quality"]),
+            **{key: ("text", list(tiers)) for key, tiers in _LEGACY_TEXT_TIERS.items()},
             "vision.default": ("vision", ["default", "quality"]),
             AUDIO_NARRATION_PROFILE_ID: (
                 "audio_generation",
@@ -622,115 +738,82 @@ class CatalogService:
         profile_specs.update(
             {
                 spec.profile_id: (spec.execution_kind, list(spec.ordered_tiers))
-                for spec in WP_AI_CONNECTOR_PROFILE_SPECS
+                for spec in WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.values()
             }
         )
 
         for profile_id, (execution_kind, ordered_tiers) in profile_specs.items():
-            wp_ai_spec = next(
-                (spec for spec in WP_AI_CONNECTOR_PROFILE_SPECS if spec.profile_id == profile_id),
-                None,
+            spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
+            if spec is not None:
+                binding = repository.get_routing_binding(profile_id)
+                if binding and str(binding.revision or "").startswith(
+                    ADMIN_PROFILE_REVISION_PREFIX
+                ):
+                    # An explicitly empty Admin chain is also a decision.
+                    continue
+
+            managed = spec.managed_policy_fields() if spec else {}
+            repository.upsert_routing_profile(
+                profile_id=profile_id,
+                execution_kind=execution_kind,
+                default_policy_json={
+                    "allow_fallback": spec.allow_fallback if spec else True,
+                    "max_retries": spec.max_retries if spec else 0,
+                    "timeout_ms": spec.timeout_ms if spec else DEFAULT_MODEL_TIMEOUT_MS,
+                    **managed,
+                    **({"tasks": list(spec.tasks)} if spec else {}),
+                },
             )
-            candidate_instance_ids = select_candidates(
-                execution_kind,
-                ordered_tiers,
-                include_vision_models=profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-                eligible_instance_ids=hosted_instance_ids if wp_ai_spec is not None else None,
-                exact_model_id=(
-                    GROK_IMAGINE_IMAGE_MODEL_ID
-                    if profile_id
-                    in {
-                        GROK_IMAGINE_IMAGE_PROFILE_ID,
-                        WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-                    }
-                    else AUDIO_NARRATION_MODEL_ID
-                    if profile_id
-                    in {
-                        AUDIO_NARRATION_PROFILE_ID,
-                        WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-                    }
-                    else AUDIO_NARRATION_QUALITY_MODEL_ID
-                    if profile_id == AUDIO_NARRATION_QUALITY_PROFILE_ID
-                    else None
-                ),
-                required_provider_capability=(
-                    WP_AI_EXECUTION_CAPABILITY_BY_KIND.get(execution_kind)
-                    if wp_ai_spec is not None and provider_capabilities
-                    else None
-                ),
+            # Consumers own technical policies only, never an independent candidate list.
+            if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+                continue
+
+            required_capability = (
+                WP_AI_EXECUTION_CAPABILITY_BY_KIND.get(execution_kind)
+                if spec and provider_capabilities else None
             )
-            if wp_ai_spec is not None:
-                # An image-generation route cannot satisfy the edit contract:
-                # it has no multipart reference-image field. Keep the hosted
-                # edit profile visibly unconfigured until an operator supplies
-                # a catalog instance explicitly marked endpoint_variant=image_edits.
-                candidate_instance_ids = [
-                    instance_id
-                    for instance_id in candidate_instance_ids
-                    if wordpress_ai_profile_supports_endpoint(
-                        profile_id,
-                        next(
-                            (
-                                instance.endpoint_variant
-                                for instance in instances
-                                if instance.instance_id == instance_id
-                            ),
-                            "",
-                        ),
-                    )
+            include_vision = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            scored: list[tuple[int, int, str]] = []
+            for instance in instances:
+                if spec and instance.instance_id not in hosted_instance_ids:
+                    continue
+                tags = set(instance.capability_tags)
+                # Unlike text, embed.default also ranks the bare feature tag.
+                if execution_kind == "embedding" and "upstream_missing" in tags:
+                    continue
+                if execution_kind not in tags and not (include_vision and "vision" in tags):
+                    continue
+                if required_capability and required_capability not in provider_capabilities.get(
+                    instance.provider_id, set(),
+                ):
+                    continue
+                tier_rank = next(
+                    (rank for rank, tier in enumerate(ordered_tiers) if tier in tags), None,
+                )
+                if tier_rank is not None:
+                    scored.append((tier_rank, -instance.weight, instance.instance_id))
+
+            candidates = [instance_id for _, _, instance_id in sorted(scored)]
+            preferred_model = _PREFERRED_MODEL_BY_PROFILE.get(profile_id)
+            if preferred_model:
+                exact = [
+                    key for key in candidates if instances_by_id[key].model_id == preferred_model
                 ]
-            if wp_ai_spec is not None:
-                candidate_instance_ids = candidate_instance_ids[:2]
-            default_policy_json: dict[str, object] = {
-                "allow_fallback": True,
-                "max_retries": 0,
-                "timeout_ms": 30000,
-            }
-            if wp_ai_spec is not None:
-                default_policy_json = {
-                    "allow_fallback": wp_ai_spec.allow_fallback,
-                    "max_retries": wp_ai_spec.max_retries,
-                    "timeout_ms": wp_ai_spec.timeout_ms,
-                    "managed_surface": "hosted_runtime_profiles",
-                    "platform_kind": "wordpress",
-                    "connector_id": "wordpress_ai_connector",
-                    "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
-                    "task_group": wp_ai_spec.group_id,
-                    "tasks": list(wp_ai_spec.tasks),
-                }
-            existing_binding = repository.get_routing_binding(profile_id)
-            preserve_hosted_admin_state = bool(
-                wp_ai_spec is not None
-                and existing_binding is not None
-                and str(existing_binding.revision or "").startswith("runtime-profiles-admin-")
+                candidates = exact or candidates
+            if spec:
+                # Keep exact-model preference before endpoint filtering, and cap only
+                # afterwards. An edit-only match must not promote another generator.
+                candidates = [
+                    key for key in candidates
+                    if wordpress_ai_profile_supports_endpoint(
+                        profile_id, instances_by_id[key].endpoint_variant,
+                    )
+                ][:2]
+            repository.upsert_routing_binding(
+                profile_id=profile_id,
+                candidate_instance_ids=candidates,
+                selection_policy_json={
+                    "strategy": "ordered", "ordered_tiers": ordered_tiers, **managed,
+                },
+                revision=revision,
             )
-            if not preserve_hosted_admin_state:
-                repository.upsert_routing_profile(
-                    profile_id=profile_id,
-                    execution_kind=execution_kind,
-                    default_policy_json=default_policy_json,
-                )
-            if (
-                not preserve_hosted_admin_state
-                and profile_id not in TEXT_MODEL_CONSUMER_PROFILE_IDS
-            ):
-                repository.upsert_routing_binding(
-                    profile_id=profile_id,
-                    candidate_instance_ids=candidate_instance_ids,
-                    selection_policy_json={
-                        "strategy": "ordered",
-                        "ordered_tiers": ordered_tiers,
-                        **(
-                            {
-                                "managed_surface": "hosted_runtime_profiles",
-                                "platform_kind": "wordpress",
-                                "connector_id": "wordpress_ai_connector",
-                                "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
-                                "task_group": wp_ai_spec.group_id,
-                            }
-                            if wp_ai_spec is not None
-                            else {}
-                        ),
-                    },
-                    revision=revision,
-                )

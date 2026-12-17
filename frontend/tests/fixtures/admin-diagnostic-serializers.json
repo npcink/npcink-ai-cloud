@@ -467,7 +467,6 @@
         "provider_errors": 0,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost": 0.0,
         "meter_events": 0,
         "meter_totals": {},
         "profile_ids": [
@@ -482,6 +481,13 @@
         "data_classifications": [
           "internal"
         ],
+        "provider_cost_cny": {
+          "amount": null,
+          "status": "no_samples",
+          "known_count": 0,
+          "unknown_count": 0,
+          "legacy_missing_snapshot_count": 0
+        },
         "ai_evidence_required_runs": 1,
         "provider_evidence_required_runs": 1,
         "provider_call_gap_runs": 1,
@@ -506,7 +512,6 @@
         "provider_errors": 0,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost": 0.0,
         "meter_events": 0,
         "meter_totals": {},
         "profile_ids": [
@@ -521,6 +526,13 @@
         "data_classifications": [
           "internal"
         ],
+        "provider_cost_cny": {
+          "amount": null,
+          "status": "no_samples",
+          "known_count": 0,
+          "unknown_count": 0,
+          "legacy_missing_snapshot_count": 0
+        },
         "ai_evidence_required_runs": 1,
         "provider_evidence_required_runs": 1,
         "provider_call_gap_runs": 1,
@@ -545,7 +557,6 @@
         "provider_errors": 0,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost": 0.0,
         "meter_events": 0,
         "meter_totals": {},
         "profile_ids": [
@@ -560,6 +571,13 @@
         "data_classifications": [
           "internal"
         ],
+        "provider_cost_cny": {
+          "amount": null,
+          "status": "no_samples",
+          "known_count": 0,
+          "unknown_count": 0,
+          "legacy_missing_snapshot_count": 0
+        },
         "ai_evidence_required_runs": 1,
         "provider_evidence_required_runs": 1,
         "provider_call_gap_runs": 1,

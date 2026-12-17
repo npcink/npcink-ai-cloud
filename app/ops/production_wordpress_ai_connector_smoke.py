@@ -118,7 +118,6 @@ def build_title_execute_payload(
         "contract_version": "cloud_connector_runtime.v1",
         "channel": "editor",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
         "execution_pattern": "inline",
         "storage_mode": "result_only",
         "data_classification": "public_site_content",

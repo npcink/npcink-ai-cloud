@@ -119,6 +119,7 @@ def test_payloads_preserve_wordpress_ai_connector_boundary() -> None:
     assert title_payload["contract_version"] == "cloud_connector_runtime.v1"
     assert title_payload["channel"] == "editor"
     assert title_payload["execution_kind"] == "text"
+    assert "profile_id" not in title_payload
     assert title_payload["policy"] == {"allow_fallback": False}
     title_input = title_payload["input"]
     assert isinstance(title_input, dict)

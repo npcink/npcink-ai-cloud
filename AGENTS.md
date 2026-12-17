@@ -73,6 +73,22 @@ Cloud must **not** become a second WordPress control plane, ability/workflow
 registry, approval/preflight/audit truth, prompt/router/preset owner, or
 WordPress write owner. See [cloud-content-generation-boundary-v1.md](docs/cloud-content-generation-boundary-v1.md).
 
+For simplification, follow the [current P0–P7 plan](docs/engineering/system-simplification.md#当前计划p0p7).
+The operator confirmed the project is in development with no real users to migrate.
+Check actual dependencies before removing internal contracts; this does not change cross-repo release rules, commercial and feature pauses, or authorization for shared environments and data rebuilds.
+Before adding or restoring a provider integration, policy switch, route, fallback,
+compatibility layer, or workflow, read the
+[system simplification decisions and do-not-rebuild list](docs/engineering/simplification-decisions.md).
+Record each deliberate removal and its evidence, retained boundary, trade-off,
+verification and authorized restoration conditions in the same change.
+
+Before changing the runtime request or execution path, read and update the
+[runtime simplification decisions](docs/engineering/runtime-simplification.md).
+
+Before changing provider connections, pricing or model selection, read the
+[provider simplification decisions](docs/engineering/provider-simplification.md).
+Record removals and changed behavior there with rationale, replacement and verification.
+
 ## Cross-repo floors (最低配)
 
 跨仓发版/联调以 [docs/compatibility-matrix.md](docs/compatibility-matrix.md) 为单一真相源；Cloud 发版须更新该表一行；不做运行时硬拒。

@@ -142,40 +142,41 @@ export function resolveAdminPackageLabel(
 
 export function localizePackageFitCue(
   t: TranslateFn,
-  cue: { code: string; title: string; detail: string }
-): { title: string; detail: string } {
-  switch (cue.code) {
-    case 'package_fit.within_band':
-      return {
-        title: t('admin.package_fit.within_band_title', {}, cue.title),
-        detail: t('admin.package_fit.within_band_detail', {}, cue.detail),
-      };
-    case 'package_fit.shadow_cost_over_budget':
-      return {
-        title: t('admin.package_fit.shadow_cost_over_budget_title', {}, cue.title),
-        detail: t('admin.package_fit.shadow_cost_over_budget_detail', {}, cue.detail),
-      };
-    case 'package_fit.shadow_cost_headroom_high':
-      return {
-        title: t('admin.package_fit.shadow_cost_headroom_high_title', {}, cue.title),
-        detail: t('admin.package_fit.shadow_cost_headroom_high_detail', {}, cue.detail),
-      };
-    case 'package_fit.shadow_tokens_over_budget':
-      return {
-        title: t('admin.package_fit.shadow_tokens_over_budget_title', {}, cue.title),
-        detail: t('admin.package_fit.shadow_tokens_over_budget_detail', {}, cue.detail),
-      };
-    case 'package_fit.shadow_runs_over_budget':
-      return {
-        title: t('admin.package_fit.shadow_runs_over_budget_title', {}, cue.title),
-        detail: t('admin.package_fit.shadow_runs_over_budget_detail', {}, cue.detail),
-      };
-    case 'package_fit.cost_ceiling_missing':
-      return {
-        title: t('admin.package_fit.cost_ceiling_missing_title', {}, cue.title),
-        detail: t('admin.package_fit.cost_ceiling_missing_detail', {}, cue.detail),
-      };
-    default:
-      return cue;
+  cue: { code: string; severity: string; cost_currency?: unknown }
+) {
+  const code = cue.code.startsWith('package_fit.') ? cue.code.slice('package_fit.'.length) : '';
+  const severity = cue.severity === 'warning' || cue.severity === 'info' || cue.severity === 'ok'
+    ? cue.severity
+    : 'unknown';
+  const budget = /^(max_(?:runs|tokens|cost_cny)_per_period)\.(too_conservative|too_wide)$/.exec(code);
+  let key = 'unrecognized';
+  let params: Record<string, string> = {};
+
+  if (budget) {
+    params = { dimension: t(`admin.package_fit.${budget[1]}`) };
+    key = budget[2];
+  } else {
+    switch (code) {
+      case 'shadow_cost_over_budget':
+      case 'shadow_cost_headroom_high':
+      case 'shadow_cost_evidence_incomplete':
+        // The same cost codes can arrive from an older response with no proven CNY comparison.
+        key = cue.cost_currency === 'CNY' ? code : 'cost_unit_unconfirmed';
+        break;
+      case 'within_band':
+      case 'shadow_tokens_over_budget':
+      case 'shadow_runs_over_budget':
+      case 'cost_ceiling_missing':
+      case 'no_published_version':
+      case 'concurrency_too_wide':
+        key = code;
+        break;
+    }
   }
+  return {
+    severity,
+    severityLabel: t(`admin.package_fit.severity_${severity}`),
+    title: t(`admin.package_fit.${key}_title`, params),
+    detail: t(`admin.package_fit.${key}_detail`),
+  };
 }

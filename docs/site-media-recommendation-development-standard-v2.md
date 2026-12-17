@@ -19,12 +19,13 @@ all final writes.
    locale, image purpose, and the user's explicit query.
 2. Cloud converts abstract editorial language into concrete visual search
    angles. The UI label is localized; `search_query` is provider-facing.
-3. Configured providers are queried in parallel. `fast_first` may return the
-   first useful provider for the initial response; `complete` must collect all
-   configured providers before merging.
-4. Each provider's order remains its relevance signal. Results are filtered
-   for missing URLs, insufficient dimensions, obvious high-risk assets, and
-   exact duplicates, then merged round-robin for provider fairness.
+3. Query one source per request. In `auto`, an omitted source, `auto` or
+   `cloud` selects Pexels. A fixed source rejects a conflicting selection.
+   Missing credentials, budget refusal, empty results and errors do not switch
+   sources. `fast_first` can shorten the query and timeout; `complete` is not
+   a second search or a request to fan out.
+4. Preserve source relevance within each risk tier. Filter missing URLs,
+   insufficient dimensions and exact duplicates; demote obvious risks.
 5. No image bytes are downloaded for ranking and no vision model is called in
    the default path.
 
@@ -55,7 +56,7 @@ writes.
 ## Delivery and Validation
 
 - Test contracts, query transformation, provider timeout/failure, filtering,
-  dedupe, round-robin fairness, and stable ordering.
+  dedupe, single-source enforcement, and stable ordering.
 - Validate the Cloud candidate on M4 when runtime code changes; candidate state
   is not accepted or production evidence.
 - Validate the editor with real articles rather than manufacturing a labeled
@@ -66,9 +67,8 @@ writes.
 
 ## Lessons
 
-- A fast provider response is not a fair final result; initial and complete
-  response modes must be separate contracts in behavior even when the public
-  request contract is unchanged.
+- A first result can hide other paid requests. Select the source before
+  dispatch; do not start parallel lookups or automatic background completion.
 - Provider ranking is valuable evidence. Re-sorting by local heuristics can
   destroy relevance; use heuristics to demote obvious risk, not to invent a
   new ranking.

@@ -8,14 +8,17 @@ from uuid import uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import literal, select
 from starlette.concurrency import run_in_threadpool
 
 from app.adapters.notifications.base import PortalEmailDeliveryError
 from app.adapters.notifications.smtp import build_portal_email_sender
 from app.adapters.providers.registry import resolve_live_provider_adapters
-from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.adapters.repositories.catalog_repository import (
+    CatalogRepository,
+    provider_route_identities,
+)
 from app.adapters.repositories.stats_repository import StatsRepository
 from app.api.auth import authorize_internal_request, get_cloud_services
 from app.api.commercial_route_support import build_audit_context as _build_audit_context
@@ -54,10 +57,21 @@ from app.domain.audio_generation.workbench import (
     AudioWorkbenchError,
     AudioWorkbenchService,
 )
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.pricing import (
+    IMAGE_PRICE_CNY,
+    TEXT_PRICE_CNY,
+    TEXT_PRICE_FIELDS,
+    project_image_price_cny,
+    project_text_price_cny,
+)
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
-from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID, TEXT_AI_PROFILE_ID
+from app.domain.hosted_model_defaults import (
+    DEFAULT_MODEL_TIMEOUT_MS,
+    FREE_GPT55_MODEL_ID,
+    TEXT_AI_PROFILE_ID,
+)
 from app.domain.image_sources.metrics import ImageSourceMetricsService
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.model_capabilities.contracts import (
@@ -67,18 +81,15 @@ from app.domain.model_capabilities.contracts import (
 from app.domain.model_capabilities.evidence import (
     capability_evidence_is_current,
     capability_evidence_is_fresh,
+    capability_route_fingerprint,
+    verified_route_instance_ids,
 )
 from app.domain.model_capabilities.probes import (
-    audio_generation_probe_fingerprint,
-    embedding_probe_fingerprint,
-    image_generation_probe_fingerprint,
     probe_audio_generation,
     probe_embedding,
     probe_image_generation,
     probe_text_model,
     probe_vision,
-    text_model_probe_fingerprint,
-    vision_probe_fingerprint,
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
@@ -86,8 +97,8 @@ from app.domain.observability.plugin_event_history import get_plugin_event_histo
 from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.service import ObservabilityService
 from app.domain.provider_connections.model_allowlist import (
-    build_provider_model_allowlist,
     hosted_candidate_catalog_block,
+    provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
@@ -102,14 +113,23 @@ from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.models import (
     RUNTIME_BACKLOG_SCOPE_KIND_PATTERN,
     RUNTIME_DIAGNOSTIC_ISSUE_KIND_PATTERN,
+    runtime_int,
 )
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import (
+    DEFAULT_WARNING_RATIO,
+    ProviderBudgetService,
+)
 from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.service import RuntimeRunNotFoundError, RuntimeService
 from app.domain.service_settings import (
     ServiceSettingsAdminError,
     ServiceSettingsAdminService,
     resolve_portal_public_base_url,
+)
+from app.domain.service_settings_values import (
+    DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
+    MAX_SITE_RELINK_COOLDOWN_DAYS,
+    MIN_SITE_RELINK_COOLDOWN_DAYS,
 )
 from app.domain.site_knowledge.metrics import SiteKnowledgeObservabilityService
 from app.domain.site_knowledge.vector_profile import (
@@ -119,14 +139,16 @@ from app.domain.site_knowledge.vector_profile import (
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
 )
-from app.domain.wordpress_ai_connector.contracts import WORDPRESS_OPERATION_CONTRACT
 from app.domain.wordpress_ai_connector.routing_profiles import (
+    ADMIN_PROFILE_REVISION_PREFIX,
+    HOSTED_PROFILE_CONTRACT,
     TEXT_MODEL_CONSUMER_PROFILE_IDS,
     TEXT_MODEL_PROFILE_IDS,
     WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID,
     WP_AI_CONNECTOR_PROFILE_SPECS,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
+    runtime_candidate_source_profile_id,
     wordpress_ai_profile_supports_endpoint,
 )
 from app.workers.ops_cadence import build_cadence_summary
@@ -204,7 +226,7 @@ def _build_admin_overview_operator_projection(
     else:
         resolved_readiness_status = "unknown"
 
-    checks_failed = max(0, _coerce_int(readiness.get("checks_failed"), default=0))
+    checks_failed = max(0, runtime_int(readiness.get("checks_failed")))
     raw_failure_scopes = readiness.get("failure_scopes")
     failure_scopes = (
         [str(scope) for scope in raw_failure_scopes]
@@ -212,17 +234,17 @@ def _build_admin_overview_operator_projection(
         else []
     )
     readiness_href = str(readiness.get("href") or "/admin/troubleshooting")
-    callback_failed = max(0, _coerce_int(callback.get("failed"), default=0))
-    callback_pending = max(0, _coerce_int(callback.get("pending"), default=0))
-    guard_events = max(0, _coerce_int(guard.get("recent_events"), default=0))
-    expiring_in_7_days = max(0, _coerce_int(expiring.get("within_7_days"), default=0))
-    sites_active = max(0, _coerce_int(counts.get("sites_active"), default=0))
+    callback_failed = max(0, runtime_int(callback.get("failed")))
+    callback_pending = max(0, runtime_int(callback.get("pending")))
+    guard_events = max(0, runtime_int(guard.get("recent_events")))
+    expiring_in_7_days = max(0, runtime_int(expiring.get("within_7_days")))
+    sites_active = max(0, runtime_int(counts.get("sites_active")))
     telemetry_status = str(telemetry_summary.get("status") or "inactive").strip().lower()
     telemetry_alerts = _dict_list(telemetry_summary.get("alerts"))
     first_telemetry_alert = telemetry_alerts[0] if telemetry_alerts else {}
     telemetry_alert_count = max(
         0,
-        _coerce_int(telemetry_summary.get("alert_count"), default=len(telemetry_alerts)),
+        runtime_int(telemetry_summary.get("alert_count"), default=len(telemetry_alerts)),
     )
     provider_budget_status = str(provider_budget.get("status") or "disabled").strip().lower()
     provider_budget_items = _dict_list(provider_budget.get("items"))
@@ -450,21 +472,6 @@ def _build_admin_overview_operator_projection(
         "follow_up_focus": "runtime" if has_runtime_watch_item else "commercial",
         "watch_items": ordered_watch_items,
     }
-
-
-def _coerce_int(value: object, *, default: int) -> int:
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return int(value)
-    if isinstance(value, str):
-        try:
-            return int(value)
-        except ValueError:
-            return default
-    return default
 
 
 class AccountPayload(BaseModel):
@@ -739,6 +746,28 @@ class ProviderConnectionPayload(BaseModel):
     confirm_interrupted_profile_ids: list[str] = Field(default_factory=list, max_length=8)
 
 
+class ProviderPriceTarget(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str = Field(min_length=1, max_length=191)
+    instance_id: str = Field(min_length=1, max_length=191)
+    endpoint_variant: str = Field(min_length=1, max_length=64)
+    expected_connection_updated_at: str = Field(min_length=1, max_length=64)
+    expected_model_revision: str = Field(min_length=1, max_length=64)
+    unit: str = Field(min_length=1, max_length=32)
+
+
+class ProviderImagePricePayload(ProviderPriceTarget):
+    price_per_image: float = Field(strict=True)
+
+
+class ProviderTextPricePayload(ProviderPriceTarget):
+    price_input: float = Field(strict=True)
+    price_output: float = Field(strict=True)
+    price_cache_read: float | None = Field(default=None, strict=True)
+    price_cache_write: float | None = Field(default=None, strict=True)
+
+
 class ProviderConnectionDeletePayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -819,7 +848,10 @@ class SiteRelinkPolicyServiceSettingsPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     enabled: bool = True
-    cooldown_days: int = Field(default=90, ge=90, le=365)
+    cooldown_days: int = Field(
+        default=DEFAULT_SITE_RELINK_COOLDOWN_DAYS,
+        ge=MIN_SITE_RELINK_COOLDOWN_DAYS, le=MAX_SITE_RELINK_COOLDOWN_DAYS,
+    )
 
 
 class MediaRecognitionPolicyServiceSettingsPayload(BaseModel):
@@ -850,19 +882,17 @@ class ProviderBudgetProviderPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     provider_id: str = Field(min_length=1, max_length=64)
-    account_class: Literal["paid", "test"] = "paid"
-    daily_usd: float = Field(default=0, ge=0, le=1_000_000)
-    monthly_usd: float = Field(default=0, ge=0, le=1_000_000)
+    unit: Literal["CNY"] = "CNY"
+    daily_cny: float = Field(strict=True)
+    monthly_cny: float = Field(strict=True)
 
 
 class ProviderAccountSpendBudgetPayload(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    enabled: bool = False
-    warning_ratio: float = Field(default=0.8, ge=0.01, le=1)
-    conservative_unpriced_cost_usd: float = Field(default=0.05, gt=0, le=1000)
-    require_provider_configuration: bool = True
-    providers: list[ProviderBudgetProviderPayload] = Field(default_factory=list)
+    expected_revision: str | None = Field(max_length=64)
+    warning_ratio: float = Field(default=DEFAULT_WARNING_RATIO, ge=0.01, le=1, strict=True)
+    providers: list[ProviderBudgetProviderPayload] = Field(min_length=1)
 
 
 class ServiceSettingsEmailTestPayload(BaseModel):
@@ -887,10 +917,16 @@ class HostedRuntimeProfilePayload(BaseModel):
 
     profile_id: str = Field(max_length=64)
     candidate_instance_ids: list[str] = Field(default_factory=list)
-    timeout_ms: int = Field(default=30000, ge=1000, le=120000)
+    timeout_ms: int = Field(default=DEFAULT_MODEL_TIMEOUT_MS, ge=1000, le=120000)
     allow_fallback: bool = True
     max_retries: int = Field(default=0, ge=0, le=1)
     note: str = Field(default="", max_length=512)
+
+    @field_validator("candidate_instance_ids")
+    @classmethod
+    def normalize_candidates(cls, values: list[str]) -> list[str]:
+        # Keep duplicates for the explicit validation error; order defines the slots.
+        return [value.strip() for value in values if value.strip()]
 
 
 class HostedRuntimeProfileSettingsPayload(BaseModel):
@@ -1348,7 +1384,6 @@ def _serialize_hosted_runtime_instance(
     instance: Any,
     model: Any,
     provider: Any | None = None,
-    evidence: Any | None = None,
     capability_evidence: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     model_metadata = model.raw_json if isinstance(model.raw_json, dict) else {}
@@ -1381,61 +1416,11 @@ def _serialize_hosted_runtime_instance(
         ),
         "catalog_source": str(model_metadata.get("catalog_source") or ""),
         "upstream_status": str(model_metadata.get("upstream_status") or "current"),
-        "price_input": model.price_input,
-        "price_output": model.price_output,
-        "vision_evidence": (
-            {
-                "state": str(evidence.state or ""),
-                "source": str(evidence.source or ""),
-                "revision": str(evidence.revision or ""),
-                "checked_at": evidence.checked_at.isoformat() if evidence.checked_at else "",
-                "error_code": str(evidence.error_code or ""),
-            }
-            if evidence is not None
-            else None
-        ),
+        TEXT_PRICE_CNY: project_text_price_cny(model),
+        IMAGE_PRICE_CNY: project_image_price_cny(model, endpoint_variant=instance.endpoint_variant),
+        "vision_evidence": serialized_capability_evidence.get("vision"),
         "capability_evidence": serialized_capability_evidence,
     }
-
-
-def _capability_route_fingerprint(
-    *, capability: str, instance: Any, provider_route_identity: str
-) -> str | None:
-    fingerprint_builder = {
-        "text": text_model_probe_fingerprint,
-        "vision": vision_probe_fingerprint,
-        "embedding": embedding_probe_fingerprint,
-        "image_generation": image_generation_probe_fingerprint,
-        "audio_generation": audio_generation_probe_fingerprint,
-    }.get(capability)
-    if fingerprint_builder is None:
-        return None
-    return fingerprint_builder(
-        provider_connection_id=provider_route_identity,
-        model_id=str(instance.model_id or ""),
-        endpoint_variant=str(instance.endpoint_variant or ""),
-    )
-
-
-def _capability_evidence_is_fresh_for_route(
-    evidence: Any | None,
-    *,
-    capability: str,
-    instance: Any,
-    now: datetime,
-    provider_route_identity: str,
-) -> bool:
-    fingerprint = _capability_route_fingerprint(
-        capability=capability, instance=instance, provider_route_identity=provider_route_identity
-    )
-    return bool(
-        fingerprint
-        and capability_evidence_is_fresh(
-            evidence,
-            route_fingerprint=fingerprint,
-            now=now,
-        )
-    )
 
 
 def _hosted_runtime_instance_is_routing_eligible(
@@ -1464,39 +1449,28 @@ def _hosted_runtime_model_diagnostic(
     }
 
 
-def _build_hosted_runtime_profile_projection(
-    database_url: str,
-    *,
-    settings: Any | None = None,
-) -> dict[str, Any]:
-    provider_model_allowlist = build_provider_model_allowlist(database_url, settings=settings)
+def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any]:
     evidence_now = datetime.now(UTC)
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        route_identities = repository.provider_route_identities()
-        text_probe_route_identities = repository.provider_route_identities(
-            include_connection_config=True
-        )
+        connections = repository.list_enabled_provider_connections()
+        provider_model_allowlist = provider_model_allowlist_from_connections(connections)
+        route_identities = provider_route_identities(connections)
         image_host_repairs = {
             repair["instance_id"]: (connection, repair)
-            for connection in repository.list_enabled_provider_connections()
+            for connection in connections
             if (repair := runtime_image_host_repair(connection)) is not None
         }
         instances = repository.list_instances_for_provider()
-        models = repository.list_models_by_ids([instance.model_id for instance in instances])
-        models_by_id = {model.model_id: model for model in models}
-        providers = repository.list_providers_by_ids(list({
-            *[instance.provider_id for instance in instances],
-            *provider_model_allowlist.allowed_model_ids_by_provider.keys(),
-        }))
-        providers_by_id = {provider.provider_id: provider for provider in providers}
+        models_by_id = repository.models_by_id({row.model_id for row in instances})
+        providers_by_id = repository.providers_by_id(
+            {item.provider_id for item in instances}
+            | set(provider_model_allowlist.allowed_model_ids_by_provider)
+        )
         instances_by_id = {instance.instance_id: instance for instance in instances}
-        capability_evidence_by_capability = {
-            capability: repository.list_capability_evidence_for_instances(
-                instance_ids=list(instances_by_id), capability=capability
-            )
-            for capability in MODEL_CAPABILITIES
-        }
+        latest_evidence = repository.latest_capability_evidence(
+            instances_by_id.keys(), MODEL_CAPABILITIES,
+        )
 
         available_instances_by_kind: dict[str, list[dict[str, Any]]] = {
             "text": [],
@@ -1530,47 +1504,23 @@ def _build_hosted_runtime_profile_projection(
             assert model is not None
             if model.feature not in available_instances_by_kind:
                 continue
-            projected_instance = (
-                # Evidence is only shown when it belongs to this exact route.
-                _serialize_hosted_runtime_instance(
-                    instance,
-                    model,
-                    providers_by_id.get(instance.provider_id),
-                    (
-                        capability_evidence_by_capability["vision"].get(instance.instance_id)
-                        if _capability_evidence_is_fresh_for_route(
-                            capability_evidence_by_capability["vision"].get(
-                                instance.instance_id
-                            ),
-                            capability="vision",
-                            instance=instance,
-                            now=evidence_now,
-                            provider_route_identity=route_identities.get(
-                                instance.provider_id, instance.provider_id
-                            ),
-                        )
-                        else None
-                    ),
-                    capability_evidence={
-                        capability: evidence
-                        for capability, evidence_by_instance in (
-                            capability_evidence_by_capability.items()
-                        )
-                        for evidence in [evidence_by_instance.get(instance.instance_id)]
-                        if _capability_evidence_is_fresh_for_route(
-                            evidence,
-                            capability=capability,
-                            instance=instance,
-                            now=evidence_now,
-                            provider_route_identity=(
-                                text_probe_route_identities if capability == "text"
-                                else route_identities
-                            ).get(
-                                instance.provider_id, instance.provider_id
-                            ),
-                        )
-                    },
+            # A recent failure belongs in diagnostics, not in the usable candidate list.
+            fresh_evidence = {}
+            by_capability = latest_evidence.get(instance.instance_id, {})
+            for capability in MODEL_CAPABILITIES:
+                evidence = by_capability.get(capability)
+                if evidence is None:
+                    continue
+                fingerprint = capability_route_fingerprint(
+                    capability=capability, instance=instance, route_identities=route_identities,
                 )
+                if fingerprint and capability_evidence_is_fresh(
+                    evidence, route_fingerprint=fingerprint, now=evidence_now,
+                ):
+                    fresh_evidence[capability] = evidence
+            projected_instance = _serialize_hosted_runtime_instance(
+                instance, model, providers_by_id.get(instance.provider_id),
+                capability_evidence=fresh_evidence,
             )
             repair_entry = image_host_repairs.get(instance.instance_id)
             if model.feature == "image_generation" and repair_entry:
@@ -1598,11 +1548,24 @@ def _build_hosted_runtime_profile_projection(
                 item["health_observation"] = "no_recent_calls"
 
         profiles: list[dict[str, Any]] = []
+        profile_ids = set(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
+        profiles_by_id = repository.profiles_by_id(profile_ids)
+        bindings = repository.bindings_by_id(profile_ids)
+        slots_by_source = {
+            key: list(row.candidate_instance_ids or [])[:2] for key, row in bindings.items()
+        }
+        text_slots = slots_by_source.get(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, [])
+        verified_text = verified_route_instance_ids(
+            repository,
+            instances=[instances_by_id[key] for key in text_slots if key in instances_by_id],
+            capability="text", route_identities=route_identities, now=evidence_now,
+        )
         for spec in WP_AI_CONNECTOR_PROFILE_SPECS:
-            profile = repository.get_routing_profile(spec.profile_id)
-            own_binding = repository.get_routing_binding(spec.profile_id)
+            profile = profiles_by_id.get(spec.profile_id)
+            own_binding = bindings.get(spec.profile_id)
             uses_text_model = spec.profile_id in TEXT_MODEL_PROFILE_IDS
-            binding = repository.get_runtime_routing_binding(spec.profile_id)
+            source_id = runtime_candidate_source_profile_id(spec.profile_id)
+            binding = bindings.get(source_id)
             policy = profile.default_policy_json if profile is not None else {}
             if not isinstance(policy, dict):
                 policy = {}
@@ -1610,9 +1573,7 @@ def _build_hosted_runtime_profile_projection(
             if not isinstance(selection_policy, dict):
                 selection_policy = {}
             note = str(policy.get("operator_note", selection_policy.get("operator_note", "")))
-            candidate_instance_ids = (
-                list(binding.candidate_instance_ids or [])[:2] if binding is not None else []
-            )
+            candidate_instance_ids = slots_by_source.get(source_id, [])
             effective_candidate_instance_ids: list[str] = []
             blocked_candidates: list[dict[str, str]] = []
             for instance_id in candidate_instance_ids:
@@ -1630,22 +1591,8 @@ def _build_hosted_runtime_profile_projection(
                     models_by_id[saved_instance.model_id].feature, spec.execution_kind
                 ):
                     reason = "incompatible_use"
-                elif uses_text_model:
-                    route_identity = text_probe_route_identities.get(saved_instance.provider_id)
-                    fingerprint = _capability_route_fingerprint(
-                        capability="text", instance=saved_instance,
-                        provider_route_identity=route_identity or "",
-                    )
-                    if not route_identity or not fingerprint or not capability_evidence_is_current(
-                        repository.get_capability_evidence(
-                            instance_id=instance_id,
-                            capability="text",
-                            route_fingerprint=fingerprint,
-                        ),
-                        route_fingerprint=fingerprint,
-                        now=evidence_now,
-                    ):
-                        reason = "capability_unverified"
+                elif uses_text_model and instance_id not in verified_text:
+                    reason = "capability_unverified"
                 if reason:
                     blocked_candidates.append(_hosted_runtime_model_diagnostic(
                         instance_id=instance_id,
@@ -1767,13 +1714,7 @@ def _build_hosted_runtime_profile_projection(
                 }
                 for instance_id in text_source["candidate_instance_ids"]
                 if (read_only_instance := instances_by_id.get(instance_id)) is not None
-                and _hosted_runtime_instance_is_routing_eligible(
-                    read_only_instance, models_by_id.get(read_only_instance.model_id)
-                )
-                and provider_model_allowlist.allows(
-                    provider_id=read_only_instance.provider_id,
-                    model_id=read_only_instance.model_id,
-                )
+                and instance_id not in blocks_by_id
             ],
         }]
 
@@ -1782,9 +1723,7 @@ def _build_hosted_runtime_profile_projection(
         "surface": "admin_hosted_runtime_profiles",
         "projection_kind": "hosted_runtime_profile_configuration",
         "owner": "cloud_runtime",
-        "platform_kind": "wordpress",
-        "connector_id": "wordpress_ai_connector",
-        "operation_contract_version": WORDPRESS_OPERATION_CONTRACT,
+        **HOSTED_PROFILE_CONTRACT,
         "available_instances": available_instances_by_kind,
         "unavailable_models": unavailable_models,
         "profiles": profiles,
@@ -1811,7 +1750,6 @@ def _validate_hosted_runtime_profile_payload(
     database_url: str,
     payload: HostedRuntimeProfileSettingsPayload,
     *,
-    settings: Any | None = None,
     require_complete: bool = True,
 ) -> tuple[list[HostedRuntimeProfilePayload], str]:
     if not payload.profiles:
@@ -1819,11 +1757,11 @@ def _validate_hosted_runtime_profile_payload(
 
     known_profile_ids = set(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
     seen_profile_ids: set[str] = set()
-    provider_model_allowlist = build_provider_model_allowlist(database_url, settings=settings)
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
-        route_identities = repository.provider_route_identities()
-        text_route_identities = repository.provider_route_identities(include_connection_config=True)
+        connections = repository.list_enabled_provider_connections()
+        provider_model_allowlist = provider_model_allowlist_from_connections(connections)
+        route_identities = provider_route_identities(connections)
         for profile_payload in payload.profiles:
             profile_id = profile_payload.profile_id.strip()
             if profile_id not in known_profile_ids:
@@ -1831,26 +1769,15 @@ def _validate_hosted_runtime_profile_payload(
             if profile_id in seen_profile_ids:
                 return [], f"duplicate hosted runtime profile: {profile_id}"
             seen_profile_ids.add(profile_id)
-            candidate_instance_ids = [
-                str(instance_id or "").strip()
-                for instance_id in profile_payload.candidate_instance_ids
-                if str(instance_id or "").strip()
-            ]
+            candidate_instance_ids = profile_payload.candidate_instance_ids
             if len(candidate_instance_ids) != len(set(candidate_instance_ids)):
                 return [], f"profile {profile_id} includes duplicate candidate instances"
             if len(candidate_instance_ids) > 2:
                 return [], f"profile {profile_id} supports at most two candidate instances"
-            if (
-                profile_payload.timeout_ms
-                > WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id].max_timeout_ms
-            ):
-                return [], (
-                    f"profile {profile_id} timeout_ms exceeds max "
-                    f"{WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id].max_timeout_ms}"
-                )
-
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
-            is_text_source = profile_id == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+            if profile_payload.timeout_ms > spec.max_timeout_ms:
+                return [], f"profile {profile_id} timeout_ms exceeds max {spec.max_timeout_ms}"
+
             if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
                 # A technical policy update can omit candidates; consumers never own slots.
                 if candidate_instance_ids:
@@ -1866,10 +1793,12 @@ def _validate_hosted_runtime_profile_payload(
                 )
                 return [], f"profile {profile_id} references unknown instance: {missing}"
 
-            models = repository.list_models_by_ids([instance.model_id for instance in instances])
-            models_by_id = {model.model_id: model for model in models}
+            models_by_id = repository.models_by_id({row.model_id for row in instances})
             evidence_capability = spec.execution_kind
-            evidence_route_ids = text_route_identities if is_text_source else route_identities
+            verified = verified_route_instance_ids(
+                repository, instances=instances, capability=evidence_capability,
+                route_identities=route_identities,
+            )
             for instance in instances:
                 model = models_by_id.get(instance.model_id)
                 if model is None:
@@ -1889,31 +1818,11 @@ def _validate_hosted_runtime_profile_payload(
                     )
                 if evidence_capability in {
                     "text", "vision", "image_generation", "audio_generation",
-                }:
-                    route_identity = evidence_route_ids.get(instance.provider_id)
-                    fingerprint = _capability_route_fingerprint(
-                        capability=evidence_capability,
-                        instance=instance,
-                        provider_route_identity=route_identity or instance.provider_id,
+                } and instance.instance_id not in verified:
+                    return [], (
+                        f"profile {profile_id} requires current verified "
+                        f"{evidence_capability} evidence for instance {instance.instance_id}"
                     )
-                    assert fingerprint is not None
-                    evidence = repository.get_capability_evidence(
-                        instance_id=instance.instance_id,
-                        capability=evidence_capability,
-                        route_fingerprint=fingerprint,
-                    )
-                    if (
-                        (is_text_source and not route_identity)
-                        or not capability_evidence_is_current(
-                            evidence, route_fingerprint=fingerprint,
-                            now=datetime.now(UTC),
-                        )
-                    ):
-                        return [], (
-                            f"profile {profile_id} requires current verified "
-                            f"{evidence_capability} evidence "
-                            f"for instance {instance.instance_id}"
-                        )
                 if not _hosted_runtime_instance_is_routing_eligible(instance, model):
                     return [], (
                         f"profile {profile_id} may only use routing-eligible "
@@ -1938,21 +1847,6 @@ def _validate_hosted_runtime_profile_payload(
     return payload.profiles, ""
 
 
-def _normalize_runtime_id_list(value: object) -> list[str]:
-    if isinstance(value, str):
-        raw_items: tuple[object, ...] = tuple(value.split(","))
-    elif isinstance(value, list):
-        raw_items = tuple(value)
-    else:
-        raw_items = ()
-    normalized: list[str] = []
-    for item in raw_items:
-        text = str(item or "").strip()
-        if text and text not in normalized:
-            normalized.append(text)
-    return normalized
-
-
 def _build_runtime_explanations(
     runtime_diagnostics: dict[str, Any] | None,
     *,
@@ -1966,7 +1860,7 @@ def _build_runtime_explanations(
     guard = _dict_value(diagnostics.get("guard"))
     items: list[dict[str, str]] = []
 
-    if _coerce_int(callback.get("failed"), default=0) > 0 or callback.get("pressure_state") in {
+    if runtime_int(callback.get("failed")) > 0 or callback.get("pressure_state") in {
         "attention",
         "critical",
     }:
@@ -1982,7 +1876,7 @@ def _build_runtime_explanations(
                 "next_step_ref": str(site_id or ""),
             }
         )
-    if _coerce_int(queue.get("queued_runs"), default=0) > 0 or queue.get("pressure_state") in {
+    if runtime_int(queue.get("queued_runs")) > 0 or queue.get("pressure_state") in {
         "attention",
         "critical",
     }:
@@ -1998,7 +1892,7 @@ def _build_runtime_explanations(
                 "next_step_ref": str(site_id or ""),
             }
         )
-    if _coerce_int(guard.get("recent_events"), default=0) > 0:
+    if runtime_int(guard.get("recent_events")) > 0:
         items.append(
             {
                 "state": "policy_gated",
@@ -4953,7 +4847,7 @@ async def update_admin_provider_account_spend_budget(
                 services.settings.database_url,
                 services.settings,
             ).save_provider_account_spend_budget,
-            payload=payload.model_dump(mode="json"),
+            payload=payload.model_dump(mode="json", exclude_unset=True),
         )
     except ServiceSettingsAdminError as error:
         _record_service_setting_audit(
@@ -5921,6 +5815,79 @@ async def update_admin_provider_connection(
     )
 
 
+@router.put("/admin/provider-connections/{connection_id}/text-price")
+async def write_admin_provider_text_price(
+    request: Request, connection_id: str, payload: ProviderTextPricePayload
+) -> Any:
+    return await _write_admin_provider_price(request, connection_id, payload)
+
+
+@router.put("/admin/provider-connections/{connection_id}/image-price")
+async def write_admin_provider_image_price(
+    request: Request, connection_id: str, payload: ProviderImagePricePayload
+) -> Any:
+    return await _write_admin_provider_price(request, connection_id, payload)
+
+
+async def _write_admin_provider_price(
+    request: Request,
+    connection_id: str,
+    payload: ProviderTextPricePayload | ProviderImagePricePayload,
+) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=True)
+    if auth is not None:
+        return auth
+    settings = get_cloud_services(request).settings
+    service = CatalogService(settings.database_url, providers={}, settings=settings)
+    image = isinstance(payload, ProviderImagePricePayload)
+    kind = "image" if image else "text"
+    prices = {"unit", "price_per_image"} if image else {"unit", *TEXT_PRICE_FIELDS}
+    try:
+        result = await run_in_threadpool(
+            service.write_model_price_cny,
+            connection_id=connection_id,
+            capability="image_generation" if image else "text",
+            price=payload.model_dump(include=prices, exclude_none=True),
+            **payload.model_dump(exclude=prices),
+        )
+    except (CatalogPublishConflict, ValueError) as error:
+        conflict = isinstance(error, CatalogPublishConflict)
+        status = 409 if conflict else 422
+        code = (
+            error.error_code
+            if isinstance(error, CatalogPublishConflict)
+            else f"catalog.{kind}_price_invalid"
+        )
+        message = (
+            "Reload the connection and verify the current model route"
+            if conflict else f"Invalid CNY {kind} price"
+        )
+        _record_provider_connection_audit(
+            request,
+            event_kind=f"provider_connection.{kind}_price",
+            outcome="error",
+            scope_id=connection_id,
+            error_code=code,
+            message=message,
+        )
+        return JSONResponse(status_code=status, content=build_envelope(
+            status="error", error_code=code, message=message, revision="m6",
+        ))
+    _record_provider_connection_audit(
+        request,
+        event_kind=f"provider_connection.{kind}_price",
+        outcome="succeeded",
+        scope_id=connection_id,
+        result=result,
+    )
+    return build_envelope(
+        status="ok",
+        message=f"CNY {kind} price saved",
+        data=result,
+        revision=result["revision"],
+    )
+
+
 @router.post("/admin/provider-connections/preview-catalog")
 async def preview_admin_provider_connection_catalog(
     request: Request,
@@ -6337,10 +6304,7 @@ async def get_admin_hosted_runtime_profiles(request: Request) -> Any:
     return build_envelope(
         status="ok",
         message="Hosted runtime profiles loaded",
-        data=_build_hosted_runtime_profile_projection(
-            services.settings.database_url,
-            settings=services.settings,
-        ),
+        data=_build_hosted_runtime_profile_projection(services.settings.database_url),
         revision="m6",
     )
 
@@ -6354,10 +6318,6 @@ async def probe_admin_hosted_runtime_capability(
     if auth is not None:
         return auth
     services = get_cloud_services(request)
-    provider_allowlist = build_provider_model_allowlist(
-        services.settings.database_url,
-        settings=services.settings,
-    )
     with get_session(services.settings.database_url) as session:
         repository = CatalogRepository(session)
         instance = session.get(CatalogInstance, payload.instance_id)
@@ -6402,6 +6362,8 @@ async def probe_admin_hosted_runtime_capability(
                     revision="m6",
                 ),
             )
+        connections = repository.list_enabled_provider_connections()
+        provider_allowlist = provider_model_allowlist_from_connections(connections)
         if not provider_allowlist.allows(
             provider_id=instance.provider_id,
             model_id=instance.model_id,
@@ -6449,15 +6411,19 @@ async def probe_admin_hosted_runtime_capability(
             existing_image_repair is not None
             and existing_image_repair["instance_id"] == payload.instance_id
         )
-        route_identities = repository.provider_route_identities(
-            include_connection_config=payload.capability == "text"
+        fingerprint = capability_route_fingerprint(
+            capability=payload.capability, instance=instance,
+            route_identities=provider_route_identities(connections),
         )
-        fingerprint = _capability_route_fingerprint(
-            capability=payload.capability,
-            instance=instance,
-            provider_route_identity=route_identities.get(provider_id, provider_id),
-        )
-        assert fingerprint is not None
+        if not fingerprint:
+            return JSONResponse(
+                status_code=409,
+                content=build_envelope(
+                    status="error", error_code="runtime_profiles.capability_probe_stale",
+                    message="Check the enabled connection and refresh the model catalog first.",
+                    revision="m6",
+                ),
+            )
         cached_evidence = repository.get_capability_evidence(
             instance_id=payload.instance_id,
             capability=payload.capability,
@@ -6519,14 +6485,6 @@ async def probe_admin_hosted_runtime_capability(
         "timeout_ms": payload.timeout_ms,
         "budget_guard": ProviderBudgetService(),
         "budget_database_url": services.settings.database_url,
-        "budget_run": RunRecord(
-            run_id=probe_run_id,
-            site_id="admin-capability-probe",
-            ability_name="npcink-cloud/capability-probe",
-            profile_id=f"{payload.capability}.probe",
-            execution_kind=payload.capability,
-            policy_json={"capability_probe": True},
-        ),
     }
     probe_function = {
         "text": probe_text_model,
@@ -6542,16 +6500,15 @@ async def probe_admin_hosted_runtime_capability(
         repository = CatalogRepository(session)
         if payload.capability == "text":
             current_instance = session.get(CatalogInstance, payload.instance_id)
-            current_identities = repository.provider_route_identities(
-                include_connection_config=True
-            )
             if (
                 current_instance is None
                 or current_instance.provider_id != provider_id
-                or _capability_route_fingerprint(
+                or capability_route_fingerprint(
                     capability="text",
                     instance=current_instance,
-                    provider_route_identity=current_identities.get(provider_id, provider_id),
+                    route_identities=provider_route_identities(
+                        repository.list_enabled_provider_connections(),
+                    ),
                 ) != fingerprint
             ):
                 return JSONResponse(
@@ -6671,7 +6628,6 @@ async def update_admin_hosted_runtime_profiles(
     profiles, error_message = _validate_hosted_runtime_profile_payload(
         services.settings.database_url,
         payload,
-        settings=services.settings,
         require_complete=request.method == "PUT",
     )
     if error_message:
@@ -6685,17 +6641,17 @@ async def update_admin_hosted_runtime_profiles(
             ),
         )
 
-    revision = f"runtime-profiles-admin-{uuid4().hex}"
+    revision = f"{ADMIN_PROFILE_REVISION_PREFIX}{uuid4().hex}"
     with get_session(services.settings.database_url) as session:
         repository = CatalogRepository(session)
         for profile_payload in profiles:
             profile_id = profile_payload.profile_id.strip()
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[profile_id]
-            candidate_instance_ids = [
-                str(instance_id or "").strip()
-                for instance_id in profile_payload.candidate_instance_ids
-                if str(instance_id or "").strip()
-            ]
+            managed = {
+                **spec.managed_policy_fields(),
+                "routing_intent": spec.routing_intent,
+                "operator_note": profile_payload.note.strip(),
+            }
             repository.upsert_routing_profile(
                 profile_id=profile_id,
                 execution_kind=spec.execution_kind,
@@ -6703,32 +6659,15 @@ async def update_admin_hosted_runtime_profiles(
                     "allow_fallback": profile_payload.allow_fallback,
                     "max_retries": profile_payload.max_retries,
                     "timeout_ms": profile_payload.timeout_ms,
-                    "managed_surface": "hosted_runtime_profiles",
-                    "platform_kind": payload.platform_kind,
-                    "connector_id": payload.connector_id,
-                    "operation_contract_version": payload.operation_contract_version,
-                    "task_group": spec.group_id,
-                    "routing_intent": spec.routing_intent,
+                    **managed,
                     "tasks": list(spec.tasks),
-                    "operator_note": profile_payload.note.strip(),
                 },
             )
-            # Technical policy saves keep an empty binding receipt, never another chain.
-            if profile_id in TEXT_MODEL_CONSUMER_PROFILE_IDS:
-                candidate_instance_ids = []
+            # Validation requires an empty receipt for technical-policy consumers.
             repository.upsert_routing_binding(
                 profile_id=profile_id,
-                candidate_instance_ids=candidate_instance_ids,
-                selection_policy_json={
-                    "strategy": "ordered",
-                    "managed_surface": "hosted_runtime_profiles",
-                    "platform_kind": payload.platform_kind,
-                    "connector_id": payload.connector_id,
-                    "operation_contract_version": payload.operation_contract_version,
-                    "task_group": spec.group_id,
-                    "routing_intent": spec.routing_intent,
-                    "operator_note": profile_payload.note.strip(),
-                },
+                candidate_instance_ids=profile_payload.candidate_instance_ids,
+                selection_policy_json={"strategy": "ordered", **managed},
                 revision=revision,
             )
         session.commit()
@@ -6754,10 +6693,7 @@ async def update_admin_hosted_runtime_profiles(
     except Exception:
         audit_event = None
 
-    result = _build_hosted_runtime_profile_projection(
-        services.settings.database_url,
-        settings=services.settings,
-    )
+    result = _build_hosted_runtime_profile_projection(services.settings.database_url)
     return build_envelope(
         status="ok",
         message="Hosted runtime profiles saved",

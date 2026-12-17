@@ -407,7 +407,9 @@ def test_crash_after_idempotent_delete_converges_after_stale_lease(
     assert len(store.deleted) == 2
 
 
-def test_batch_fairness_and_backoff_cap(lifecycle_database: str) -> None:
+def test_batch_fairness_and_backoff_cap(
+    lifecycle_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     now = datetime(2026, 7, 15, 12, 0, tzinfo=UTC)
     with get_session(lifecycle_database) as session:
         session.add_all(
@@ -447,6 +449,8 @@ def test_batch_fairness_and_backoff_cap(lifecycle_database: str) -> None:
         lifecycle_database,
         artifact_store=store,  # type: ignore[arg-type]
     )
+    # Measure the backoff cap, not elapsed CI time. Slow deletes have their own clock test.
+    monkeypatch.setattr(service, "_clock_now", lambda: now)
     first = service.cleanup_expired_artifacts(now=now, batch_size=2)
     second = service.cleanup_expired_artifacts(now=now, batch_size=2)
     third = service.cleanup_expired_artifacts(now=now, batch_size=2)
@@ -464,11 +468,7 @@ def test_batch_fairness_and_backoff_cap(lifecycle_database: str) -> None:
         )
         assert capped is not None
         assert capped.purge_attempt_count == 21
-        assert (
-            (now + timedelta(hours=1)).replace(tzinfo=None)
-            <= capped.purge_next_attempt_at
-            < (now + timedelta(hours=1, seconds=1)).replace(tzinfo=None)
-        )
+        assert capped.purge_next_attempt_at == (now + timedelta(hours=1)).replace(tzinfo=None)
         assert {artifact.status for artifact in successes} == {"purged"}
 
 
