@@ -238,9 +238,7 @@ class Settings(BaseSettings):
     audio_generation_artifact_max_bytes: int = Field(default=24 * 1024 * 1024)
     audio_generation_artifact_download_timeout_seconds: float = Field(default=20.0)
     litellm_api_key: str | None = Field(default=None)
-    litellm_timeout_seconds: float = Field(default=30.0)
     vllm_api_key: str | None = Field(default=None)
-    vllm_timeout_seconds: float = Field(default=30.0)
     tei_provider_enabled: bool = Field(default=False)
     tei_base_url: str | None = Field(default=None)
     tei_api_key: str | None = Field(default=None)
@@ -280,10 +278,7 @@ class Settings(BaseSettings):
     image_source_pexels_base_url: str = Field(default="https://api.pexels.com/v1")
     image_source_pexels_api_key: str | None = Field(default=None)
     image_source_timeout_seconds: float = Field(default=15.0)
-    openrouter_base_url: str = Field(default="https://openrouter.ai/api/v1")
     openrouter_api_key: str | None = Field(default=None)
-    openrouter_timeout_seconds: float = Field(default=30.0)
-    openrouter_site_url: str | None = Field(default=None)
     siliconflow_provider_enabled: bool = Field(default=False)
     siliconflow_base_url: str = Field(default="https://api.siliconflow.cn/v1")
     siliconflow_api_key: str | None = Field(default=None)
@@ -601,10 +596,6 @@ class Settings(BaseSettings):
             raise ValueError("alert_worker_error_rate_threshold must be between 0.01 and 1.0")
         if self.alert_worker_latency_ms_threshold < 1:
             raise ValueError("alert_worker_latency_ms_threshold must be at least 1")
-        if self.litellm_timeout_seconds <= 0:
-            raise ValueError("litellm_timeout_seconds must be greater than 0")
-        if self.vllm_timeout_seconds <= 0:
-            raise ValueError("vllm_timeout_seconds must be greater than 0")
         if self.tei_timeout_seconds <= 0:
             raise ValueError("tei_timeout_seconds must be greater than 0")
         if self.tei_context_window <= 0:
@@ -750,8 +741,6 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "siliconflow_api_key is required when siliconflow_provider_enabled is true"
                 )
-        if self.openrouter_timeout_seconds <= 0:
-            raise ValueError("openrouter_timeout_seconds must be greater than 0")
         if self.siliconflow_timeout_seconds <= 0:
             raise ValueError("siliconflow_timeout_seconds must be greater than 0")
         if self.siliconflow_provider_enabled and not str(self.siliconflow_base_url or "").strip():

@@ -3159,6 +3159,12 @@ def test_prod_and_runtime_compose_require_service_healthchecks() -> None:
         assert "disable: true" in release_one_off
 
 
+def test_prod_compose_omits_retired_gateway_configuration() -> None:
+    compose = (_cloud_root() / "docker-compose.prod.yml").read_text()
+    for name in ("LITELLM", "VLLM", "OPENROUTER"):
+        assert f"NPCINK_CLOUD_{name}_" not in compose
+
+
 def test_prod_compose_does_not_passthrough_provider_api_key_env() -> None:
     compose = (_cloud_root() / "docker-compose.prod.yml").read_text()
     forbidden = (

@@ -27,7 +27,7 @@ from app.adapters.providers.openai import (
 )
 from app.adapters.providers.registry import (
     _RUNTIME_CONFIG_CONNECTION_KINDS,
-    SUPPORTED_CONNECTION_KINDS,
+    KNOWN_CONNECTION_KINDS,
     build_provider_adapter_from_connection,
     execution_connections_by_provider,
 )
@@ -1441,7 +1441,7 @@ class ProviderConnectionAdminService:
                     if same_provider:
                         secretless = bool(existing_config.get("secretless"))
         resolved_kind = _string(payload.get("kind") or normalized_provider_type)
-        if resolved_kind.lower() not in SUPPORTED_CONNECTION_KINDS:
+        if resolved_kind.lower() not in KNOWN_CONNECTION_KINDS:
             raise ProviderConnectionAdminError(
                 "provider_connection.kind_unsupported",
                 f"unsupported provider kind: {resolved_kind!r}",

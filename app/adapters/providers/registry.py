@@ -8,7 +8,6 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.adapters.providers.anthropic import AnthropicProviderAdapter
 from app.adapters.providers.base import ProviderAdapter
-from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.route_identity import provider_connection_route
@@ -38,7 +37,8 @@ _RUNTIME_CONFIG_CONNECTION_KINDS = frozenset(
         "vector_store_provider",
     }
 )
-SUPPORTED_CONNECTION_KINDS = (
+# Parsing includes historical rows for disable/clear; admission controls execution.
+KNOWN_CONNECTION_KINDS = (
     OPENAI_COMPATIBLE_CONNECTION_KINDS
     | _RUNTIME_CONFIG_CONNECTION_KINDS
     | frozenset(
@@ -377,44 +377,6 @@ def _instantiate_connection_adapter(
             display_name=display_name,
         )
 
-    if kind in {"litellm", "litellm_gateway"} and base_url:
-        return _with_connection_identity(
-            LiteLLMGatewayProviderAdapter(
-                base_url=base_url,
-                api_key=credential or None,
-                timeout_seconds=timeout_seconds,
-                app_name=settings.project_name,
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
-        )
-
-    # Saved connections use the original protocol namespace, not their custom provider ID.
-    if kind in {"vllm", "openrouter"}:
-        headers = {}
-        if kind == "openrouter":
-            base_url = base_url or settings.openrouter_base_url
-            headers["X-Title"] = settings.project_name
-            site_url = _coerce_string(config.get("site_url")) or settings.openrouter_site_url
-            if site_url:
-                headers["HTTP-Referer"] = site_url
-        elif not base_url:
-            return None
-        adapter = OpenAIProviderAdapter(
-            base_url=base_url,
-            api_key=credential or None,
-            timeout_seconds=timeout_seconds,
-            app_name=settings.project_name,
-            allow_http_without_api_key=kind == "vllm",
-            model_namespace_prefix=kind,
-            extra_headers=headers,
-            prompt_cache_affinity_enabled=False,
-        )
-        adapter.adapter_type = kind
-        return _with_connection_identity(
-            adapter, provider_id=provider_id, display_name=display_name
-        )
-
     if kind == "tei" and base_url:
         model_ids = _coerce_string_list(config.get("model_ids") or config.get("models"))
         if not model_ids:
@@ -456,12 +418,7 @@ def _instantiate_connection_adapter(
 def _connection_kind_allows_secretless(kind: str, *, secretless: bool) -> bool:
     if not secretless:
         return False
-    return kind in OPENAI_COMPATIBLE_CONNECTION_KINDS or kind in {
-        "litellm",
-        "litellm_gateway",
-        "vllm",
-        "tei",
-    }
+    return kind in OPENAI_COMPATIBLE_CONNECTION_KINDS or kind == "tei"
 
 
 def _with_connection_identity(
@@ -483,14 +440,8 @@ def _default_timeout_seconds(settings: Settings, kind: str) -> float:
         return settings.minimax_timeout_seconds
     if kind == "anthropic":
         return settings.anthropic_timeout_seconds
-    if kind in {"litellm", "litellm_gateway"}:
-        return settings.litellm_timeout_seconds
-    if kind == "vllm":
-        return settings.vllm_timeout_seconds
     if kind == "tei":
         return settings.tei_timeout_seconds
-    if kind == "openrouter":
-        return settings.openrouter_timeout_seconds
     if kind == "siliconflow":
         return settings.siliconflow_timeout_seconds
     return 30.0

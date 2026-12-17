@@ -8,7 +8,6 @@ from sqlalchemy import func, select
 
 from app.adapters.providers.base import ProviderExecutionRequest
 from app.adapters.providers.compatibility import NormalizedProviderUsage
-from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import (
     CatalogRepository,
@@ -104,26 +103,18 @@ def test_native_quote_requires_declared_unit_provenance_and_rates(override: dict
 
 def test_raw_provider_price_fields_cannot_supply_a_native_quote() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/model/info"):
-            return httpx.Response(200, json={"data": [
-                {"model_name": "per-token", "model_info": {
-                    "input_cost_per_token": 0.000002, "output_cost_per_token": 0.000008,
-                    TEXT_PRICE_CNY: QUOTE,
-                }},
-                {"model_name": "per-second", "model_info": {"input_cost_per_second": 3}},
-            ]})
         assert request.url.path.endswith("/models")
-        return httpx.Response(200, json={"data": [{
-            "id": "legacy-model", "price_input": 0.30, "price_output": 1.20,
-            TEXT_PRICE_CNY: QUOTE,
-        }]})
+        return httpx.Response(200, json={"data": [
+            {"id": "legacy-model", "price_input": 0.30, "price_output": 1.20,
+             TEXT_PRICE_CNY: QUOTE},
+            {"id": "per-token", "input_cost_per_token": 0.000002,
+             "output_cost_per_token": 0.000008, TEXT_PRICE_CNY: QUOTE},
+            {"id": "per-second", "input_cost_per_second": 3},
+        ]})
 
-    transport = httpx.MockTransport(respond)
-    models = LiteLLMGatewayProviderAdapter(
-        base_url="http://127.0.0.1:1", transport=transport,
-    ).fetch_catalog().models
-    models += OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1", api_key="fixture", transport=transport,
+    models = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1", api_key="fixture",
+        transport=httpx.MockTransport(respond),
     ).fetch_catalog().models
     assert len(models) == 3
     for model in models:
