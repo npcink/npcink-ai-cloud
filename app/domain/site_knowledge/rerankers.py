@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from threading import BoundedSemaphore
 from typing import Any, Protocol
@@ -50,6 +51,112 @@ def build_site_knowledge_reranker(settings: Settings) -> SiteKnowledgeReranker |
         "site_knowledge.rerank_provider_unsupported",
         f"site knowledge rerank provider '{provider}' is not supported",
     )
+
+
+@dataclass(slots=True)
+class SiliconFlowSiteKnowledgeReranker:
+    """Protocol only: no settings registration or default transport."""
+
+    client: httpx.Client
+    model = "Qwen/Qwen3-Reranker-0.6B"
+
+    def rerank(self, *, query: str, results: list[dict[str, object]]) -> RerankOutcome:
+        count = len(results)
+        info: dict[str, object] = {
+            "provider": "siliconflow",
+            "model": self.model,
+            "candidate_count": count,
+        }
+        if count < 2:
+            return RerankOutcome(
+                results, {**info, "status": "skipped", "reason": "not_enough_candidates"}
+            )
+
+        if (
+            not isinstance(query, str)
+            or not query.strip()
+            or any(
+                row.get(key) is not None and not isinstance(row[key], str)
+                for row in results
+                for key in ("title", "match_context", "chunk")
+            )
+        ):
+            raise SiteKnowledgeRerankError("site_knowledge.rerank_invalid_input", "Expected text")
+        documents = [_document_text(row) for row in results]
+        if not all(documents):
+            raise SiteKnowledgeRerankError("site_knowledge.rerank_invalid_input", "Missing text")
+        try:
+            response = self.client.post(
+                "/v1/rerank",
+                follow_redirects=False,
+                json={
+                    "model": self.model,
+                    "query": query,
+                    "documents": documents,
+                    "top_n": count,
+                    "return_documents": False,
+                },
+            )
+            response.raise_for_status()
+        except httpx.HTTPError as error:
+            raise SiteKnowledgeRerankError(
+                "site_knowledge.siliconflow_rerank_failed", "Rerank request failed"
+            ) from error
+
+        try:
+            if response_too_large(response, max_bytes=MAX_RERANK_RESPONSE_BYTES):
+                raise ValueError
+            payload = response.json()
+            rows = payload.get("results") if isinstance(payload, dict) else None
+            if not isinstance(rows, list) or len(rows) != count:
+                raise ValueError
+            scores: dict[int, float] = {}
+            for row in rows:
+                if not isinstance(row, dict):
+                    raise ValueError
+                index, score = row.get("index"), row.get("relevance_score")
+                if (
+                    type(index) is not int
+                    or not 0 <= index < count
+                    or index in scores
+                    or isinstance(score, bool)
+                    or not isinstance(score, (int, float))
+                    or not math.isfinite(score)
+                ):
+                    raise ValueError
+                scores[index] = score
+        except (ValueError, OverflowError) as error:
+            raise SiteKnowledgeRerankError(
+                "site_knowledge.siliconflow_rerank_invalid_response", "Invalid ranking"
+            ) from error
+
+        meta = payload.get("meta")
+        if isinstance(meta, dict):
+            tokens = ("input_tokens", "output_tokens", "image_tokens")
+            for name, keys in (
+                ("tokens", tokens),
+                ("billed_units", (*tokens, "search_units", "classifications")),
+            ):
+                values = meta.get(name)
+                if isinstance(values, dict):
+                    counts = {
+                        k: values[k] for k in keys if type(values.get(k)) is int and values[k] >= 0
+                    }
+                    if counts:
+                        info[name] = counts
+        return RerankOutcome(
+            [
+                {
+                    **results[i],
+                    "reranked": True,
+                    "rerank_provider": "siliconflow",
+                    "rerank_model": self.model,
+                    "rerank_score": scores[i],
+                }
+                for i in sorted(range(count), key=lambda i: -scores[i])
+            ],
+            {**info, "status": "succeeded", "reranked_count": count},
+        )
 
 
 class JinaSiteKnowledgeReranker:
