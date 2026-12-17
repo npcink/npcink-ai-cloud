@@ -17,11 +17,19 @@ implemented under ADR-055; it does not authorize a live provider call.
 2. **看提醒与占用**：提醒比例仅影响提示。日/月分别约束同一次调用，不能相加。占用包含估算和未结预留；已结算用量替换预留，不重复记账。超时或无可靠用量不把占用释放为零。修改上限不清空历史和当前占用；周期按 UTC，换算北京时间为每天 08:00 和每月 1 日 08:00。
 3. **保存和生效是两件事**：收到新设置版本或保存冲突时，保留草稿，确认丢弃后才载入最新限额，不自动重试。配置保存不解除原生文本的接纳或 worker 派发硬停；原有旧运行口径及 USD／FX 退出另见[供应商 §48](engineering/provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)。
 
+## 管理端单模型试跑：迁移条件（2026-12-17）
+
+试跑界面不展示估价，不等于后端已经不用价格。`model_tests.py` 传给 `claim_for_dispatch` 的旧费率仍影响派发前预占。合成反例：输出上限 2048、每百万输出 30 美元，仅输出就需 0.06144 美元；日月上限各 0.05 时必须拒发。直接删除费率会退回 0.05 的无价预占，反而允许发出。这里只是旧路径回归数据，不是建议报价或新增配置。
+
+迁移时保留“超限零派发、无残留预占”断言，用受控人民币报价和日月预算替换旧计算，不能简单删字段。当前试跑遇到所属供应商的人民币报价或预算标记仍拒绝，不能借旧路径绕过。已派发但用量不明时保留预占。见 [试跑回归](../tests/api/test_admin_model_tests.py)。
+
 ## Runtime contract
 
 The `provider_account_spend_budget` service setting is the single source of
 native CNY spend limits, with explicit daily and monthly limits per execution
-provider. The native runtime is not enabled. The pre-switch USD paths still
+provider. Native pricing is required for the selected text and single-image
+profiles in [hosted model defaults](../app/domain/hosted_model_defaults.py).
+This does not enable every consumer or prove a deployment. The pre-switch USD paths still
 have their existing behavior for absent, disabled or permissive legacy
 settings, but the new editor cannot write any of those states or enable a
 CNY-budgeted provider to dispatch on the old USD path. Claims use the existing
@@ -38,7 +46,7 @@ only for initial creation). Example request:
 {
   "expected_revision": null,
   "warning_ratio": 0.8,
-  "providers": [{"provider_id": "openai", "daily_cny": 5, "monthly_cny": 100}]
+  "providers": [{"provider_id": "deepseek", "daily_cny": 5, "monthly_cny": 100}]
 }
 ```
 

@@ -230,6 +230,28 @@ def test_model_test_checkpoints_claim_and_preserves_unknown_cost(
         assert len(requests) == 1
 
 
+def test_model_test_rejects_high_catalog_price_before_dispatch(
+    tmp_path: Path, monkeypatch: Any,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    enable_test_budget(database_url)
+    with get_session(database_url) as session:
+        model = session.get(CatalogModel, "local/model")
+        assert model is not None
+        # 2048 output tokens alone exceed $0.05; the unpriced fallback would fit.
+        model.price_input = 1.0
+        model.price_output = 30.0
+        session.commit()
+
+    response = post(client)
+    assert response.status_code == 502
+    assert response.json()["error_code"] == "provider.budget_exceeded"
+    assert not requests
+    with get_session(database_url) as session:
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+        assert session.scalar(select(ProviderBudgetCounter)) is None
+
+
 @pytest.mark.parametrize("endpoint", ["chat_completions", "responses"])
 def test_model_test_never_guesses_between_protocols(
     tmp_path: Path, monkeypatch: Any, endpoint: str,
