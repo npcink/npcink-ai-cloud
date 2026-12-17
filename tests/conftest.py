@@ -294,6 +294,13 @@ def bind_priced_text_fixture(database_url: str, adapter: Any) -> None:
             seed_text_pricing(session, [instance.instance_id for instance in instances])
             session.commit()
     bind_fixture_provider_route(database_url, adapter)
+    seed_verified_text_model_evidence(database_url)
+
+
+def priced_sample_provider(database_url: str) -> dict[str, ProviderAdapter]:
+    """Use a saved, explicitly qualified offline route for runtime integration tests."""
+    seed_openai_model_allowlist(database_url)
+    return {"openai": bound_openai_fixture(database_url)}
 
 
 def bound_openai_fixture(
@@ -318,7 +325,8 @@ def seed_text_pricing(
         instance = session.get_one(CatalogInstance, instance_id)
         model = session.get_one(CatalogModel, instance.model_id)
         model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
-            "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture-cny",
+            "unit": CNY_TEXT_PRICE_UNIT, "source": "operator_text_price_cny",
+            "revision": model.revision,
             "price_input": input_rate, "price_output": output_rate,
             "route_fingerprint": text_dispatch_fingerprint(instance, routes[instance.provider_id]),
         }}

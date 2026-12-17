@@ -157,6 +157,7 @@ def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
         )
         session.commit()
 
+    seed_verified_text_model_evidence(database_url)
     resolution = RoutingService(database_url).resolve(
         profile_id="text.balanced",
         execution_kind="text",
@@ -266,6 +267,9 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
         database_url, provider_id="openai", kind="openai_compatible", model_ids=["gpt-4.1-mini"],
     )
 
+    with pytest.raises(RoutingNoCandidatesError):
+        RoutingService(database_url).resolve(profile_id="text.balanced", execution_kind="text")
+    seed_verified_text_model_evidence(database_url)
     resolution = RoutingService(database_url).resolve(
         profile_id="text.balanced",
         execution_kind="text",

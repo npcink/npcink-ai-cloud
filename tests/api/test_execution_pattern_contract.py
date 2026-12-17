@@ -13,6 +13,7 @@ from tests.conftest import (
     TEST_INTERNAL_AUTH_TOKEN,
     build_auth_headers,
     merge_json_headers,
+    priced_sample_provider,
     seed_site_auth,
 )
 
@@ -39,7 +40,8 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient]:
         redis_url="redis://localhost:6379/0",
         internal_auth_token=TEST_INTERNAL_AUTH_TOKEN,
     )
-    return database_url, TestClient(create_app(CloudServices(settings=settings, providers={})))
+    services = CloudServices(settings=settings, providers=priced_sample_provider(database_url))
+    return database_url, TestClient(create_app(services))
 
 
 def test_orchestrated_execution_pattern_rejected_by_schema(tmp_path: Path):

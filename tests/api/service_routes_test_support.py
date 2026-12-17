@@ -19,6 +19,7 @@ from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
     TEST_PORTAL_JWT_SECRET,
+    priced_sample_provider,
     seed_provider_model_allowlist,
     seed_verified_capability_evidence_for_catalog,
 )
@@ -36,10 +37,14 @@ def _build_client(
     *,
     settings_overrides: dict[str, object] | None = None,
     providers: dict[str, ProviderAdapter] | None = None,
+    priced_text: bool = False,
 ) -> tuple[str, TestClient]:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url, providers=providers).refresh_catalog()
+    if priced_text:
+        assert providers is None
+        providers = priced_sample_provider(database_url)
     seed_verified_capability_evidence_for_catalog(database_url)
 
     settings_kwargs = {

@@ -58,7 +58,7 @@ from app.domain.image_generation.provider_fetch import (
     fetch_provider_image_url,
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
-from app.domain.model_capabilities.probes import execute_probe
+from app.domain.model_capabilities.probes import execute_image_probe
 from app.domain.provider_connections.admission import connection_allowed, saved_connection_allowed
 from app.domain.provider_connections.cost_evidence import (
     has_connection_cost_evidence,
@@ -84,7 +84,7 @@ from app.domain.provider_connections.projection import (
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.availability import paused_runtime_feature
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.runtime.provider_budget import IMAGE_PROBE_PROMPT, ProviderBudgetService
 from app.domain.runtime.provider_budget_policy import CONNECTION_SPEND_BUDGET
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_VERIFICATION_CONFIG_KEYS,
@@ -105,7 +105,6 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 _IDENTIFIER_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_.-]{1,63}$")
 _ALLOWED_SOURCE_ROLES = frozenset({"execution_source", "runtime_metadata", "diagnostic_source"})
 _SERVER_OWNED_PROVIDER_METADATA_KEYS = frozenset({"image_delivery_probe", "image_delivery_repair"})
-_IMAGE_DELIVERY_PROBE_PROMPT = "A simple blue circle centered on a plain white background, no text."
 _SECRET_CONFIG_KEY_PARTS = (
     "secret",
     "credential",
@@ -696,7 +695,7 @@ class ProviderConnectionAdminService:
                 instance_id=instance.instance_id,
                 endpoint_variant=instance.endpoint_variant,
                 trace_id=probe_id,
-                input_payload=_image_delivery_probe_input(provider_id),
+                input_payload={"prompt": IMAGE_PROBE_PROMPT, "n": 1},
                 policy={"allow_fallback": False},
                 timeout_ms=_image_delivery_probe_timeout_ms(adapter),
             )
@@ -708,13 +707,7 @@ class ProviderConnectionAdminService:
             | None
         ) = None
         try:
-            execution_result = execute_probe(
-                adapter,
-                request,
-                budget_guard=ProviderBudgetService(),
-                budget_database_url=self.database_url,
-                budget_provider_id=provider_id,
-            )
+            execution_result, cost_cny = execute_image_probe(self.database_url, adapter, request)
             probe_result = _inspect_image_delivery_probe_candidate(
                 execution_result.media_candidates
             )
@@ -809,7 +802,7 @@ class ProviderConnectionAdminService:
                 "width": probe_result.get("width", 0),
                 "height": probe_result.get("height", 0),
                 "latency_ms": int(execution_result.latency_ms),
-                "estimated_cost": float(execution_result.cost),
+                "cost_cny": cost_cny,
                 "provider_call_billable": True,
                 "message": (
                     "provider image host approval is required"
@@ -1864,19 +1857,6 @@ def _select_image_delivery_probe_target(
         "the saved model selection contains no verified image-generation model",
         status_code=409,
     )
-
-
-def _image_delivery_probe_input(provider_id: str) -> dict[str, Any]:
-    input_payload: dict[str, Any] = {
-        "prompt": _IMAGE_DELIVERY_PROBE_PROMPT,
-        "n": 1,
-    }
-    if provider_id == "siliconflow":
-        input_payload["extra"] = {
-            "image_size": "1024x1024",
-            "batch_size": 1,
-        }
-    return input_payload
 
 
 def _image_delivery_probe_timeout_ms(adapter: Any) -> int:

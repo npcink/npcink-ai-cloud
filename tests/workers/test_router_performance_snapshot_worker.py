@@ -22,7 +22,7 @@ from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.usage.rollup import ROUTER_PERFORMANCE_BATCH_SCOPE
 from app.workers.router_performance_snapshot import _dispatch_callback, run_once
-from tests.conftest import seed_site_auth
+from tests.conftest import priced_sample_provider, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -54,7 +54,7 @@ def test_router_performance_snapshot_worker_generates_active_site_batches(
         site_status=SITE_STATUS_SUSPENDED,
     )
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = RuntimeService(database_url, providers=priced_sample_provider(database_url))
     result = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -69,6 +69,7 @@ def test_router_performance_snapshot_worker_generates_active_site_batches(
         )
     )
 
+    assert result.status == "succeeded"
     fixed_now = datetime(2026, 3, 24, 9, 20, tzinfo=UTC)
     with get_session(database_url) as session:
         run = session.scalar(select(RunRecord).where(RunRecord.run_id == result.run_id))
@@ -156,7 +157,7 @@ def test_router_performance_snapshot_worker_dispatches_optional_callback_when_co
         }
         session.commit()
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = RuntimeService(database_url, providers=priced_sample_provider(database_url))
     result = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -171,6 +172,7 @@ def test_router_performance_snapshot_worker_dispatches_optional_callback_when_co
         )
     )
 
+    assert result.status == "succeeded"
     fixed_now = datetime(2026, 3, 24, 9, 20, tzinfo=UTC)
     with get_session(database_url) as session:
         run = session.scalar(select(RunRecord).where(RunRecord.run_id == result.run_id))

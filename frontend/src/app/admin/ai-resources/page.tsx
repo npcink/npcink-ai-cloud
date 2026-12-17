@@ -27,6 +27,7 @@ import { AdminCredentialField } from '@/components/admin/AdminCredentialField';
 import { AdminHelpTip } from '@/components/admin/AdminHelpTip';
 import { AdminEmptyState } from '@/components/admin/AdminEmptyState';
 import { ProviderConnectionDialog } from '@/components/admin/ProviderConnectionDialog';
+import { TextPriceDialog, type PriceTarget } from '@/features/admin/ai-resources/TextPriceDialog';
 import { ModelTestDialog, type ModelTestTarget } from '@/features/admin/ai-resources/ModelTestDialog';
 import { ProviderReferenceLinks } from '@/components/admin/ProviderReferenceLinks';
 import {
@@ -454,6 +455,7 @@ function AiResourcesContent() {
     : '';
   const [connectionStatusFilter, setConnectionStatusFilter] = useState<ConnectionStatusFilter>('all');
   const [connectionSearch, setConnectionSearch] = useState('');
+  const [priceTarget, setPriceTarget] = useState<PriceTarget | null>(null);
   const [modelTestTarget, setModelTestTarget] = useState<ModelTestTarget | null>(null);
   const [savingConnection, setSavingConnection] = useState<AsyncOperationState>(IDLE_ASYNC_OPERATION);
   const [testingConnection, setTestingConnection] = useState<AsyncOperationState>(IDLE_ASYNC_OPERATION);
@@ -516,8 +518,8 @@ function AiResourcesContent() {
   const [pendingNavigationHref, setPendingNavigationHref] = useState('');
   const directoryStale = Boolean(directoryError || savedSupplier?.awaitingConfirmation);
   const { confirmNavigation, cancelNavigation } = useAdminNavigationGuard(
-    providerFormOpen && providerDraftDirty,
-    (href) => { if (!saveInFlight.current) setPendingNavigationHref(href); },
+    (providerFormOpen && providerDraftDirty) || Boolean(priceTarget),
+    (href) => { if (!saveInFlight.current && !priceTarget) setPendingNavigationHref(href); },
     (href) => router.push(href),
   );
   useEffect(() => () => { catalogRequestRevision.current += 1; }, []);
@@ -1677,7 +1679,7 @@ function AiResourcesContent() {
       </section> : null}
 
         <ProviderConnectionDialog
-          open={providerFormOpen && !modelTestTarget}
+          open={providerFormOpen && !modelTestTarget && !priceTarget}
           title={providerAdvancedPanel === 'image'
             ? aiText('image_advanced_settings_title', 'Image delivery settings')
             : providerAdvancedPanel === 'runtime'
@@ -2304,11 +2306,16 @@ function AiResourcesContent() {
                                               modelMetadataOverrides: updateImageCapabilities(providerConnectionForm.modelMetadataOverrides, displayModelId, overrideKey, capabilities),
                                             } })}
                                           /> : null}
-                                      {savedProviderConnection?.enabled && savedProviderConnection.configured && row.selected && row.catalog && row.feature === 'text' && (savedProviderConnection.model_ids || []).some(id => [...modelIdentityKeys(id, modelNamespacePrefix)].some(key => modelIdentityKeys(row.modelId, modelNamespacePrefix).has(key))) ? <button
+                                      {savedProviderConnection?.enabled && savedProviderConnection.configured && row.selected && row.catalog && row.feature === 'text' && (savedProviderConnection.model_ids || []).some(id => [...modelIdentityKeys(id, modelNamespacePrefix)].some(key => modelIdentityKeys(row.modelId, modelNamespacePrefix).has(key))) ? <>
+                                      <button type="button" className="mb-2 block text-xs font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300"
+                                        disabled={capabilityDraftDirty || directoryStale || destinationChanged || Boolean(catalogCredential) || isSavingConnection || retiredConnection}
+                                        onClick={() => setPriceTarget({ connectionId: savedProviderConnection.connection_id, supplierName: savedProviderConnection.display_name, modelId: row.catalog!.model_id })}
+                                      >{t('admin.quote.title')}</button>
+                                      <button
                                         type="button" disabled={capabilityDraftDirty || directoryStale} className="mb-2 block text-xs font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300"
                                         aria-label={t('admin.model_test.named', { name: displayModelId })}
                                         onClick={() => setModelTestTarget({ connectionId: savedProviderConnection.connection_id, supplierName: savedProviderConnection.display_name, modelId: row.catalog!.model_id, displayModelId, namespacePrefix: modelNamespacePrefix })}
-                                      >{t('admin.model_test.title')}</button> : null}
+                                      >{t('admin.model_test.title')}</button></> : null}
                                           <div className="mt-2 grid gap-1 border-l border-slate-200 pl-3 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
                                             {row.reference ? <p>{row.reference.source_label} · {aiText('reference_updated', 'Updated')}: {formatDate(row.reference.synced_at)}</p> : null}
                                             {!row.reference ? <p>{aiText('reference_missing_note', 'Reference data is unavailable; enabling and calling this model is unaffected.')}</p> : null}
@@ -2462,6 +2469,7 @@ function AiResourcesContent() {
         <AdminMutationReceipt receipt={lastReceipt} title={aiText('latest_operation_receipt', 'Operation receipt')} />
       </Modal>
 
+      {priceTarget ? <TextPriceDialog target={priceTarget} onClose={() => setPriceTarget(null)} /> : null}
       {modelTestTarget ? <ModelTestDialog target={modelTestTarget} onClose={() => setModelTestTarget(null)} /> : null}
 
       </BackofficePageStack>

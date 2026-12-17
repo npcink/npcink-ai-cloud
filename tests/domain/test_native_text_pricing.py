@@ -33,7 +33,10 @@ from app.domain.catalog.pricing import (
     read_text_price_cny,
 )
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
-from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.evidence import (
+    capability_route_fingerprint,
+    text_dispatch_fingerprint,
+)
 from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
     ProviderConnectionAdminService,
@@ -46,7 +49,7 @@ from tests.domain.test_runtime_provider_execution_characterization import (
     runtime_harness,
     runtime_request,
 )
-from tests.domain.test_runtime_provider_transactions import enable_spend_budget, provider
+from tests.domain.test_runtime_provider_transactions import provider
 
 USAGE = NormalizedProviderUsage(
     total_input_tokens=1_000, uncached_input_tokens=500, cache_read_tokens=500,
@@ -156,18 +159,27 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
     }])
     requests: list[ProviderExecutionRequest] = []
     adapter.before_execute = requests.append
+    execute = adapter.execute
+
+    def report_cache_usage(request: ProviderExecutionRequest):
+        return replace(execute(request), reported_usage=USAGE)
+
+    monkeypatch.setattr(adapter, "execute", report_cache_usage)
     with runtime_harness(tmp_path, [adapter]) as harness:
         service = harness.service
-        enable_spend_budget(harness.database_url)
         catalog = CatalogService(harness.database_url, providers={adapter.provider_id: adapter})
 
-        def seed_catalog_pricing(price_input: float, quote: dict | None = None) -> None:
+        def seed_catalog_pricing(
+            price_input: float, quote: dict | None = None, *, revision: str | None = None,
+        ) -> None:
             # This fixture represents stored operator evidence, not an accepted upstream price.
             raw = {"runtime_pricing": {"cache_read": 0.006}}
             if quote is not None:
                 raw[TEXT_PRICE_CNY] = quote
             with get_session(harness.database_url) as session:
                 model = session.get_one(CatalogModel, adapter.model_id)
+                if revision is not None:
+                    model.revision = revision
                 model.feature = feature
                 model.price_input = price_input
                 model.price_output = 1.20
@@ -180,111 +192,141 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
             request.task_backend = {"enabled": True, "mode": "polling"}
             return request
 
-        def amounts() -> list[tuple[int, str, str | None, float, dict | None]]:
-            with get_session(harness.database_url) as session:
-                return [(row.id, row.meter_key, row.currency, row.quantity, row.payload_json)
-                        for row in session.scalars(select(UsageMeterEvent).where(
-                            UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
-                        ).order_by(UsageMeterEvent.id))]
+        with get_session(harness.database_url) as session:
+            model = session.get_one(CatalogModel, adapter.model_id)
+            fingerprint = model.raw_json[TEXT_PRICE_CNY]["route_fingerprint"]
+            assert fingerprint and model.revision
+            quote = {
+                **QUOTE, "source": "operator_text_price_cny", "revision": model.revision,
+                "route_fingerprint": fingerprint,
+            }
+        legacy_keys = ("price_input", "price_output", "price_cache_read", "price_cache_write")
 
+        # A saved legacy price cannot authorize even a queued request.
         seed_catalog_pricing(0.30)
-        legacy_request = queued_request("legacy-quote")
-        legacy = service.execute(legacy_request)
-        assert legacy.status == "queued"
-        # Seed new operator evidence after admission; the old run keeps its old snapshot.
-        seed_catalog_pricing(99.0, QUOTE)
+        for refused in (queued_request("legacy-quote"), runtime_request(
+            idempotency_key="legacy-inline", allow_fallback=False, retry_max=0,
+        )):
+            with pytest.raises(RuntimeErrorBase) as blocked:
+                service.execute(refused)
+            assert (blocked.value.status_code, blocked.value.error_code) == (
+                503, "runtime.execute_failed",
+            )
+        for field, invalid in (
+            ("source", "fixture"), ("revision", "stale"), ("route_fingerprint", "other-route"),
+        ):
+            seed_catalog_pricing(99.0, {**quote, field: invalid})
+            refused = queued_request(f"invalid-{field}")
+            route = service.routing_service.resolve(
+                profile_id=refused.profile_id, execution_kind=refused.execution_kind,
+            )
+            assert route.selected_candidate.text_price_cny == {}, field
+            with pytest.raises(RuntimeErrorBase) as blocked:
+                service.execute(refused)
+            assert (blocked.value.status_code, blocked.value.error_code) == (
+                503, "runtime.execute_failed",
+            )
+        assert not requests
+        with get_session(harness.database_url) as session:
+            for table in (RunRecord, CreditLedgerEntry, ProviderBudgetClaim, ProviderCallRecord,
+                          UsageMeterEvent):
+                assert session.scalar(select(func.count()).select_from(table)) == 0
+
+        seed_catalog_pricing(99.0, quote)
+        original = queued_request("cny-quote")
+        assert TEXT_PRICE_CNY not in service.resolve(original)["selected_candidate"]
+        queued = service.execute(original)
+        assert queued.status == "queued" and not requests
         with pytest.raises(CatalogPublishConflict) as blocked_publish:
             catalog.refresh_catalog()
         assert blocked_publish.value.error_code == "catalog.cost_evidence_protected"
-        processed = service.process_next_queued_run(timeout_seconds=0)
-        assert processed and processed["status"] == "succeeded"
-        sent, = requests
-        assert (sent.price_input, sent.price_cache_read, sent.price_output) == (0.30, 0.006, 1.20)
-        assert TEXT_PRICE_CNY not in sent.policy["routing_candidates"][0]
-        old_amounts = amounts()
-        assert old_amounts == []  # Legacy amounts cannot create monetary events.
-
-        def admission_counts() -> tuple[int, int]:
-            with get_session(harness.database_url) as session:
-                return (
-                    session.scalar(select(func.count()).select_from(RunRecord)),
-                    session.scalar(select(func.count()).select_from(CreditLedgerEntry)),
-                )
-
-        marked_request = queued_request("cny-quote")
-        assert TEXT_PRICE_CNY not in service.resolve(marked_request)["selected_candidate"]
-        route = service.routing_service.resolve(
-            profile_id=marked_request.profile_id, execution_kind="text"
-        )
-        snapshot_candidates = service._apply_routing_snapshot({}, route)["routing_candidates"]
-        saved = snapshot_candidates[0]
-        assert saved[TEXT_PRICE_CNY] == QUOTE
-        legacy_price_keys = ("price_input", "price_output", "price_cache_read", "price_cache_write")
-        assert all(saved[key] is None for key in legacy_price_keys)
         with get_session(harness.database_url) as session:
             model = session.get_one(CatalogModel, adapter.model_id)
-            assert model.price_input == 99.0 and model.raw_json[TEXT_PRICE_CNY] == QUOTE
-        # A previously stored mixed snapshot is read without mutating its JSON.
-        damaged = {**saved, **dict.fromkeys(legacy_price_keys, 99.0), TEXT_PRICE_CNY: None}
-        (restored_damaged,) = service._deserialize_routing_candidates(
-            {"routing_candidates": [damaged]}
-        )
-        assert restored_damaged.text_price_cny == {}
-        assert all(getattr(restored_damaged, key) is None for key in legacy_price_keys)
-        assert all(damaged[key] == 99.0 for key in legacy_price_keys)
-        before_admission = admission_counts()
-        for refused in (marked_request, runtime_request(
-            idempotency_key="cny-inline", allow_fallback=False, retry_max=0,
-        )):
-            with pytest.raises(RuntimeErrorBase, match="native CNY pricing") as blocked:
-                service.execute(refused)
-            assert blocked.value.status_code == 503
-        assert admission_counts() == before_admission
+            assert model.price_input == 99.0 and model.raw_json[TEXT_PRICE_CNY] == quote
 
-        # No public writer accepts this quote. Inject the real serialized candidate into
-        # a legacy-admitted SQLite fixture to check the worker fence independently.
-        seed_catalog_pricing(123.0)
-        marked = service.execute(marked_request)
-        assert marked.status == "queued"
+        # Change only the tariff, not the verified route. The worker must settle the old quote.
+        updated = {**quote, "revision": "fixture-new", "price_input": 20.0}
+        assert updated["revision"] != quote["revision"]
+        seed_catalog_pricing(123.0, updated, revision=updated["revision"])
         with get_session(harness.database_url) as session:
-            row = session.get(RunRecord, marked.run_id)
-            assert row is not None and row.policy_json is not None
-            row.policy_json = {**row.policy_json, "routing_candidates": snapshot_candidates}
-            session.commit()
-        with get_session(harness.database_url) as session:
-            row = session.get(RunRecord, marked.run_id)
-            assert row is not None and row.policy_json is not None
-            typed_candidate = service._deserialize_routing_candidates(row.policy_json)[0]
-            assert typed_candidate.text_price_cny == QUOTE
-            assert all(getattr(typed_candidate, key) is None for key in legacy_price_keys)
-            assert estimate_cny_text_cost(USAGE, typed_candidate.text_price_cny) == (
+            row = session.get_one(RunRecord, queued.run_id)
+            assert row.policy_json["frozen_text_routes"] == {adapter.instance_id: fingerprint}
+            saved, = row.policy_json["routing_candidates"]
+            assert saved[TEXT_PRICE_CNY] == quote
+            assert all(saved[key] is None for key in legacy_keys)
+            candidate, = service._deserialize_routing_candidates(row.policy_json)
+            assert candidate.text_price_cny == quote
+            assert all(getattr(candidate, key) is None for key in legacy_keys)
+            assert estimate_cny_text_cost(USAGE, candidate.text_price_cny) == (
                 CnyTextCostEstimate(0.001820, "cache_rates")
             )
-            if damaged_snapshot:
-                row.policy_json = {
-                    **row.policy_json, "routing_candidates": [{TEXT_PRICE_CNY: None}],
-                }
-                session.commit()
+        processed = service.process_next_queued_run(timeout_seconds=0)
+        assert processed and processed["status"] == "succeeded"
+        assert processed["run_id"] == queued.run_id
+        sent, = requests
+        assert sent.skip_legacy_text_cost and all(getattr(sent, key) is None for key in legacy_keys)
+        assert sent.policy["routing_candidates"][0][TEXT_PRICE_CNY] == quote
 
+        # Corrupt a separately admitted snapshot. Neither mixed legacy fields nor a fresh
+        # catalog price can recover its missing quote or missing candidate identity.
+        rejected = queued_request("damaged-quote")
+        damaged_run = service.execute(rejected)
+        assert damaged_run.status == "queued"
+        with get_session(harness.database_url) as session:
+            row = session.get_one(RunRecord, damaged_run.run_id)
+            current, = row.policy_json["routing_candidates"]
+            assert current[TEXT_PRICE_CNY] == updated
+            assert estimate_cny_text_cost(USAGE, current[TEXT_PRICE_CNY]) == (
+                CnyTextCostEstimate(0.010820, "cache_rates")
+            )
+            damaged = {**current, **dict.fromkeys(legacy_keys, 99.0), TEXT_PRICE_CNY: None}
+            restored, = service._deserialize_routing_candidates({"routing_candidates": [damaged]})
+            assert restored.text_price_cny == {}
+            assert all(getattr(restored, key) is None for key in legacy_keys)
+            assert all(damaged[key] == 99.0 for key in legacy_keys)
+            row.policy_json = {
+                **row.policy_json,
+                "routing_candidates": [{TEXT_PRICE_CNY: None} if damaged_snapshot else damaged],
+            }
+            session.commit()
         monkeypatch.setattr(
             service, "_get_execution_input_payload",
             lambda *a, **k: pytest.fail("entered worker execution preparation"),
         )
         result = service.process_next_queued_run(timeout_seconds=0)
-        assert result and result["status"] == "failed" and result["run_id"] == marked.run_id
-        for original_request, original_id, status in (
-            (legacy_request, legacy.run_id, "succeeded"),
-            (marked_request, marked.run_id, "failed"),
+        assert result and result["status"] == "failed" and result["run_id"] == damaged_run.run_id
+        for request, run_id, status in (
+            (original, queued.run_id, "succeeded"), (rejected, damaged_run.run_id, "failed"),
         ):
-            replay = service.execute(original_request)
-            assert (
-                replay.idempotent_replay and replay.run_id == original_id
-                and replay.status == status
-            )
-        assert len(requests) == 1 and amounts() == old_amounts
+            replay = service.execute(request)
+            assert replay.idempotent_replay and replay.run_id == run_id and replay.status == status
+        assert len(requests) == 1
         with get_session(harness.database_url) as session:
-            assert session.scalars(select(ProviderCallRecord.run_id)).all() == [legacy.run_id]
-            assert session.scalars(select(ProviderBudgetClaim.run_id)).all() == [legacy.run_id] * 2
+            assert session.get_one(RunRecord, damaged_run.run_id).error_code == (
+                "routing.text_route_changed" if damaged_snapshot else "runtime.execute_failed"
+            )
+            call, = session.scalars(select(ProviderCallRecord))
+            assert (call.run_id, call.cost, call.tokens_in, call.tokens_out) == (
+                queued.run_id, 0, 1000, 100,
+            )
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2 and {c.period_kind for c in claims} == {"day", "month"}
+            assert all((c.run_id, c.unit, c.status, c.actual_cost) == (
+                queued.run_id, "CNY", "reconciled", 0.001820,
+            ) for c in claims)
+            amount, = session.scalars(select(UsageMeterEvent).where(
+                UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
+            ))
+            assert (amount.run_id, amount.provider_call_id, amount.meter_key, amount.currency,
+                    amount.quantity) == (queued.run_id, call.id, "cost_cny", "CNY", 0.001820)
+            credits = list(session.scalars(select(CreditLedgerEntry)))
+            assert sorted(
+                (c.run_id, c.source_type, c.quantity, c.ai_credit_delta) for c in credits
+            ) == sorted([
+                (queued.run_id, "runs", 1, -1),
+                (queued.run_id, "tokens_total", 1100, -2),
+                (damaged_run.run_id, "runs", 1, -1),
+            ])
 
 
 def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_path: Path) -> None:
@@ -302,9 +344,8 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
         "grok-imagine-image-quality": ("image_generation", "fixture-image"),
         "embed.default": ("embedding", "fixture-embed"),
     }
-    with runtime_harness(tmp_path, [adapter]) as harness:
+    with runtime_harness(tmp_path, [adapter], configured=False) as harness:
         service = harness.service
-        enable_spend_budget(harness.database_url)
         snapshot = adapter.fetch_catalog()
         base = snapshot.models[0]
         instance = base.instances[0]
@@ -325,8 +366,6 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
         catalog = CatalogService(harness.database_url, providers={adapter.provider_id: adapter})
         catalog.store_provider_snapshot(replace(snapshot, models=models))
         with get_session(harness.database_url) as session:
-            for model in models:
-                session.get_one(CatalogModel, model.model_id).raw_json = {TEXT_PRICE_CNY: QUOTE}
             session.add(ProviderConnection(
                 connection_id=adapter.provider_id, provider_type="openai_compatible",
                 display_name="Synthetic provider", base_url="https://fixture.invalid/v1",
@@ -354,6 +393,18 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             harness.database_url, adapter, connection_id=adapter.provider_id
         )
         seed_verified_text_model_evidence(harness.database_url)
+        with get_session(harness.database_url) as session:
+            current = session.get_one(CatalogInstance, adapter.instance_id)
+            model = session.get_one(CatalogModel, current.model_id)
+            fingerprint = text_dispatch_fingerprint(current, adapter.connection_route)
+            assert fingerprint and model.revision
+            quote = {
+                **QUOTE, "source": "operator_text_price_cny", "revision": model.revision,
+                "route_fingerprint": fingerprint,
+            }
+            for item in models:
+                session.get_one(CatalogModel, item.model_id).raw_json = {TEXT_PRICE_CNY: quote}
+            session.commit()
         for profile_id, execution_kind in shared.items():
             request = replace(runtime_request(
                 idempotency_key=f"pricing-{profile_id}", allow_fallback=False, retry_max=0,
@@ -366,7 +417,7 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             route = service.routing_service.resolve(
                 profile_id=profile_id, execution_kind=execution_kind
             )
-            assert route.candidates[0].text_price_cny == QUOTE, profile_id
+            assert route.candidates[0].text_price_cny == quote, profile_id
             expected = (
                 "A verified CNY text quote" if execution_kind == "text" else "native CNY pricing"
             )
@@ -399,7 +450,7 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             session.commit()
         # Both proofs now exist. A text quote still cannot authorize visual input.
         vision = service.routing_service.resolve(profile_id="vision.ai", execution_kind="vision")
-        assert vision.selected_candidate.text_price_cny == QUOTE
+        assert vision.selected_candidate.text_price_cny == quote
         with pytest.raises(RuntimeErrorBase, match="native CNY pricing") as blocked:
             service.execute(replace(runtime_request(
                 idempotency_key="pricing-vision.ai", allow_fallback=False, retry_max=0,

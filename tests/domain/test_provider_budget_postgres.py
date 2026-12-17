@@ -11,7 +11,6 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Barrier
 from time import sleep
-from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -191,37 +190,43 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
 def test_concurrent_dispatch_uses_each_budget_permit_at_most_once(
     disposable_pg: str, scenario: str,
 ) -> None:
-    with get_session(disposable_pg) as session:
-        _save_budget_limits(session)
+    from app.adapters.repositories.runtime_repository import RuntimeRepository
+    from app.core.models import ProviderCallRecord, RunRecord
+    from tests.domain.test_provider_dispatch_contract import prompt_result, seed_prompt_dispatch
+    from tests.domain.test_runtime_provider_execution import (
+        RecordingUsageRecorder,
+        SequenceProvider,
+    )
+
+    candidate, request = seed_prompt_dispatch(disposable_pg)
     start = datetime(2026, 12, 31, 23, 59, tzinfo=UTC)
     barrier = Barrier(3)
     sent: list[int] = []
 
-    class Provider:
-        provider_id = "openai"
-
+    class Provider(SequenceProvider):
         def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
             sent.append(request.retry_count)
             sleep(0.06)  # other attempts race while the winning claim is already committed
             if scenario == "rollover-timeout":
                 raise ProviderExecutionError("provider.timeout", "synthetic timeout")
-            return ProviderExecutionResult(output={}, latency_ms=1, tokens_in=1, tokens_out=1,
-                                           cost=0.02, cost_estimate_mode="provider_reported")
+            return prompt_result()
 
     def dispatch(index: int) -> str:
-        run, request = _budget_run("postgres-single-permit")
-        if scenario == "explicit-retry":
-            request = replace(request, retry_count=index)
+        attempt = replace(request, retry_count=index if scenario == "explicit-retry" else 0)
         offset = 2 * index if scenario == "rollover-timeout" else 0
         budget = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=offset))
         execution = RuntimeProviderExecutionService(
-            usage_recorder=SimpleNamespace(), budget_guard=budget
+            usage_recorder=RecordingUsageRecorder(), budget_guard=budget
         )
         with get_session(disposable_pg) as session:
             session.execute(text("SET LOCAL lock_timeout = '8s'"))
             barrier.wait(timeout=10)
             try:
-                execution.execute_provider(Provider(), request, session=session, run=run)
+                execution.execute_image_prompt(
+                    repository=RuntimeRepository(session),
+                    run=session.get_one(RunRecord, attempt.run_id),
+                    candidate=candidate, provider=Provider("openai", []), request=attempt,
+                )
                 result = "sent"
             except ProviderExecutionError as error:
                 result = error.error_code
@@ -239,15 +244,17 @@ def test_concurrent_dispatch_uses_each_budget_permit_at_most_once(
     with get_session(disposable_pg) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2 * len(sent)
-        assert all(claim.status == "reconciled" for claim in claims)
-        assert {claim.actual_cost for claim in claims} == (
-            {0.05} if scenario == "rollover-timeout" else {0.02}
-        )
+        assert all(c.unit == "CNY" and c.status == "reconciled" for c in claims)
+        timeout = scenario == "rollover-timeout"
+        assert {c.actual_cost for c in claims} == ({None} if timeout else {0.00001})
+        calls = list(session.scalars(select(ProviderCallRecord)))
+        assert sorted(c.retry_count for c in calls) == sorted(sent)
+        assert {c.error_code for c in calls} == ({"provider.timeout"} if timeout else {None})
         counters = _counter_state(session)
         assert len(counters) == 2
-        assert [item[1] for item in counters.values()] == pytest.approx([
-            len(sent) * (0.05 if scenario == "rollover-timeout" else 0.02),
-        ] * 2)
+        occupied = claims[0].reserved_cost if timeout else len(sent) * 0.00001
+        assert occupied > 0
+        assert [item[1] for item in counters.values()] == pytest.approx([occupied] * 2)
 
 
 @pytest.mark.parametrize("changed", [None, "endpoint", "proof"])

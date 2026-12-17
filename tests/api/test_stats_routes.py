@@ -18,7 +18,7 @@ from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.usage.rollup import UsageRollupService
 from app.domain.usage.service import UsageService
-from tests.conftest import build_auth_headers, seed_site_auth
+from tests.conftest import build_auth_headers, priced_sample_provider, seed_site_auth
 
 MALICIOUS_EXCEPTION_DETAIL = (
     "Traceback (most recent call last): /srv/private/worker.py database_password=super-secret-token"
@@ -44,7 +44,7 @@ def _build_client(
     CatalogService(database_url).scan_provider_health()
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = RuntimeService(database_url, providers=priced_sample_provider(database_url))
     run_a = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",

@@ -343,6 +343,12 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
     requiredCapability: 'can_manage_catalog',
   },
   {
+    methods: ['PUT'],
+    pattern: /^provider-connections\/[^/]+\/text-price$/,
+    namespace: 'admin',
+    requiredCapability: 'can_manage_catalog',
+  },
+  {
     methods: ['PATCH', 'DELETE'],
     pattern: /^provider-connections\/[^/]+$/,
     namespace: 'admin',

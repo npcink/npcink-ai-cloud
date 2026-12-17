@@ -7,8 +7,14 @@ from uuid import uuid4
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
-from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
+from app.adapters.providers.base import (
+    ProviderAdapter,
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+    ProviderExecutionResult,
+)
 from app.adapters.providers.compatibility import NormalizedProviderUsage, single_user_input
 from app.adapters.providers.registry import (
     adapter_matches_connection,
@@ -25,7 +31,7 @@ from app.core.models import (
     ProviderConnection,
     RunRecord,
 )
-from app.domain.catalog.pricing import TEXT_PRICE_CNY, read_text_price_cny
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, current_text_quote, read_text_price_cny
 from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
     verified_route_instance_ids,
@@ -73,7 +79,6 @@ def execute_model_test(
                 status_code=404,
             )
         config = connection.config_json if isinstance(connection.config_json, dict) else {}
-        metadata = connection.metadata_json if isinstance(connection.metadata_json, dict) else {}
         provider_id = str(config.get("provider_id") or connection_id).strip()
         # Test exactly the saved connection, not the union of all suppliers' choices.
         allowlist = provider_model_allowlist_from_connections([connection])
@@ -111,7 +116,6 @@ def execute_model_test(
             )
         instance = instances[0]
         repository = CatalogRepository(session)
-        sources = execution_connections_by_provider(repository.list_enabled_provider_connections())
         route = provider_connection_route(connection)
         binding = text_dispatch_fingerprint(instance, route)
         quote = read_text_price_cny(model.raw_json)
@@ -122,12 +126,11 @@ def execute_model_test(
         )
         if (
             payload.capability != "text" or model.feature != "text"
-            or instance.endpoint_variant != "responses" or not binding
-            or sources.get(provider_id) != [connection] or not (connection.base_url or "").strip()
-            or has_connection_cost_evidence(config, metadata)
-            or has_cny_budget_marker(config) or has_cny_budget_marker(metadata)
-            or not quote or quote.get("source") != "operator_text_price_cny"
-            or quote.get("revision") != model.revision or quote.get("route_fingerprint") != binding
+            or not binding or not quote
+            or not _matches_quote(connection, model, instance, binding, quote)
+            or execution_connections_by_provider(
+                repository.list_enabled_provider_connections(),
+            ).get(provider_id) != [connection]
             or instance.instance_id not in verified_route_instance_ids(
                 repository, instances=[instance], capability="text",
                 route_identities={provider_id: route},
@@ -167,55 +170,14 @@ def execute_model_test(
             context_window=model.context_window,
         )
         instance_id = instance.instance_id
-        attempt = NativeTextBudgetAttempt(provider_id, model_id, instance_id, 0)
-        budget = ProviderBudgetService()
-        run = RunRecord(
-            run_id=test_id, site_id=request.site_id, ability_name=request.ability_name,
-            profile_id=request.profile_id, execution_kind="text",
-            policy_json={
-                **request.policy,
-                FROZEN_TEXT_ROUTES: {instance_id: binding},
-                "routing_explainability": {"candidate_order": [instance_id]},
-                "routing_candidates": [{
-                    "provider_id": provider_id, "model_id": model_id, "instance_id": instance_id,
-                    "endpoint_variant": request.endpoint_variant,
-                    "context_window": model.context_window,
-                    TEXT_PRICE_CNY: quote,
-                }],
-            },
-        )
         try:
-            claim = budget.claim_native_text(
-                session=session, run=run, provider_id=provider_id, request=request,
+            result, reported_model = _dispatch_text(
+                session, adapter, request, model, instance, binding, quote, prefix,
             )
-            dispatch = claim.require_dispatch()
         except ProviderExecutionError as error:
             if error.error_code == "provider.budget_configuration_missing":
                 raise unavailable from error
             raise
-        session.commit()
-        usage = None
-        try:
-            result = adapter.execute(dispatch)
-            reported = result.output.get("reported_model_id")
-            reported_model = reported.strip() if isinstance(reported, str) else None
-            if reported_model and reported_model != resolve_runtime_model_id(model_id, prefix):
-                raise ProviderExecutionError(
-                    "model_test.model_mismatch", "Supplier returned a different model.",
-                )
-            usage = result.reported_usage
-        except ProviderExecutionError as error:
-            usage = error.reported_usage
-            raise
-        finally:
-            if not isinstance(usage, NormalizedProviderUsage) or not usage.is_complete():
-                usage = None
-            with budget.native_text_settlement(
-                session=session, run=run, attempt=attempt, claim_ids=claim.claim_ids,
-                usage=usage, endpoint_variant=dispatch.endpoint_variant, dispatch_request=dispatch,
-            ):
-                pass
-            session.commit()
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if not output and result.finish_reason != "length":
             raise ProviderExecutionError("model_test.empty_output", "No text was returned.")
@@ -236,3 +198,134 @@ def execute_model_test(
             "finish_reason": result.finish_reason,
             "fallback_count": 0,
         }
+
+
+def _dispatch_text(
+    session: Session, adapter: ProviderAdapter, request: ProviderExecutionRequest,
+    model: CatalogModel, instance: CatalogInstance, binding: str, quote: dict[str, Any],
+    prefix: str,
+) -> tuple[ProviderExecutionResult, str | None]:
+    provider_id, model_id = instance.provider_id, instance.model_id
+    instance_id = instance.instance_id
+    attempt = NativeTextBudgetAttempt(provider_id, model_id, instance_id, 0)
+    budget = ProviderBudgetService()
+    run = RunRecord(
+        run_id=request.run_id, site_id=request.site_id, ability_name=request.ability_name,
+        profile_id=request.profile_id, execution_kind="text",
+        policy_json={
+            **request.policy,
+            FROZEN_TEXT_ROUTES: {instance_id: binding},
+            "routing_explainability": {"candidate_order": [instance_id]},
+            "routing_candidates": [{
+                "provider_id": provider_id, "model_id": model_id, "instance_id": instance_id,
+                "endpoint_variant": request.endpoint_variant,
+                "context_window": model.context_window,
+                TEXT_PRICE_CNY: quote,
+            }],
+        },
+    )
+    claim = budget.claim_native_text(
+        session=session, run=run, provider_id=provider_id, request=request,
+    )
+    dispatch = claim.require_dispatch()
+    session.commit()
+    usage = None
+    try:
+        result = adapter.execute(dispatch)
+        reported = result.output.get("reported_model_id")
+        reported_model = reported.strip() if isinstance(reported, str) else None
+        if (reported_model or request.profile_id == "text.probe") and (
+            reported_model != resolve_runtime_model_id(model_id, prefix)
+        ):
+            raise ProviderExecutionError(
+                "model_test.model_mismatch", "Supplier did not confirm the requested model.",
+            )
+        usage = result.reported_usage
+    except ProviderExecutionError as error:
+        usage = error.reported_usage
+        raise
+    finally:
+        if not isinstance(usage, NormalizedProviderUsage) or not usage.is_complete():
+            usage = None
+        with budget.native_text_settlement(
+            session=session, run=run, attempt=attempt, claim_ids=claim.claim_ids,
+            usage=usage, endpoint_variant=dispatch.endpoint_variant, dispatch_request=dispatch,
+        ):
+            pass
+        session.commit()
+    return result, reported_model
+
+
+def _matches_quote(
+    connection: ProviderConnection, model: CatalogModel, instance: CatalogInstance,
+    binding: str, quote: dict[str, Any],
+) -> bool:
+    config = connection.config_json if isinstance(connection.config_json, dict) else {}
+    metadata = connection.metadata_json if isinstance(connection.metadata_json, dict) else {}
+    return not (
+        instance.endpoint_variant != "responses" or not binding
+        or not (connection.base_url or "").strip()
+        or has_connection_cost_evidence(config, metadata)
+        or has_cny_budget_marker(config) or has_cny_budget_marker(metadata)
+        or not current_text_quote(quote, model.revision, binding)
+    )
+
+
+def execute_text_probe(
+    database_url: str, adapter: ProviderAdapter, request: ProviderExecutionRequest,
+) -> ProviderExecutionResult:
+    """Recheck the current quote for each fixed probe, before evidence exists."""
+    unavailable = ProviderExecutionError(
+        "provider.budget_configuration_missing",
+        "Missing current Responses probe quote.",
+        retryable=False,
+    )
+    with get_session(database_url) as session:
+        provider_id = adapter.provider_id
+        sources = execution_connections_by_provider(
+            CatalogRepository(session).list_enabled_provider_connections(),
+        ).get(provider_id, [])
+        model = session.get(CatalogModel, request.model_id)
+        instances = session.scalars(
+            select(CatalogInstance)
+            .where(
+                CatalogInstance.provider_id == provider_id,
+                CatalogInstance.model_id == request.model_id,
+            )
+            .limit(2)
+        ).all()
+        if (
+            len(sources) != 1
+            or len(instances) != 1
+            or model is None
+            or model.provider_id != provider_id
+            or model.status != "available"
+            or model.is_deprecated
+            or model.feature not in {"text", "vision", "text_generation"}
+            or instances[0].instance_id != request.instance_id
+            or request.endpoint_variant != "responses"
+            or request.execution_kind != "text"
+            or not provider_model_allowlist_from_connections(sources).allows(
+                provider_id=provider_id,
+                model_id=request.model_id,
+            )
+        ):
+            raise unavailable
+        connection, instance = sources[0], instances[0]
+        binding = text_dispatch_fingerprint(instance, provider_connection_route(connection))
+        quote = read_text_price_cny(model.raw_json)
+        if (
+            not binding
+            or not quote
+            or not _matches_quote(connection, model, instance, binding, quote)
+            or not adapter_matches_connection(adapter, connection, provider_id)
+        ):
+            raise unavailable
+        prefix = connection_model_namespace(
+            provider_id, connection.config_json or {}, connection.provider_type
+        )
+        request.context_window = model.context_window
+        result, _ = _dispatch_text(
+            session, adapter, request, model, instance, binding, quote, prefix,
+        )
+        return result

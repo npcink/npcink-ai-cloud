@@ -15,7 +15,13 @@ from app.core.models import (
     CatalogInstance,
     CatalogModel,
     CatalogRevision,
+    ProviderBudgetClaim,
+    ProviderCallRecord,
     ProviderConnection,
+    RoutingBinding,
+    RunRecord,
+    ServiceSetting,
+    Site,
 )
 from app.domain.catalog.pricing import (
     CNY_TEXT_PRICE_UNIT,
@@ -30,6 +36,7 @@ from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
 )
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
+from app.domain.routing.service import RoutingService
 from app.domain.runtime.provider_budget import NativeTextBudgetAttempt, ProviderBudgetService
 from tests.api.test_catalog_publish_cost_evidence import (
     _connection,
@@ -38,7 +45,8 @@ from tests.api.test_catalog_publish_cost_evidence import (
     _state,
 )
 from tests.api.test_catalog_publish_cost_evidence import catalog_setup as catalog_setup
-from tests.conftest import build_internal_headers
+from tests.api.test_wordpress_ai_connector_runtime import CONNECTOR_SITE_URL, _execute, _payload
+from tests.conftest import build_internal_headers, seed_site_auth
 from tests.domain.test_provider_budget_postgres import disposable_pg as disposable_pg
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema as disposable_pg_schema
 
@@ -179,21 +187,16 @@ def test_price_write_rejects_noncanonical_values_without_mutation(quote_setup, c
         "no-credential",
         "image-model",
         "stale-connection",
-        "expired-evidence",
-        "failed-evidence",
-        "different-evidence",
+        "conflicting-declaration",
+        "stale-model",
     ],
 )
-def test_only_current_unique_verified_text_route_can_be_priced(quote_setup, case):
+def test_only_current_unique_text_route_can_be_priced(quote_setup, case):
     url, client, _, payload = quote_setup
     path = PRICE
     with get_session(url) as session:
         connection = session.get_one(ProviderConnection, "fixture_beta")
         model = session.get_one(CatalogModel, "beta/flash")
-        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
-            CatalogCapabilityEvidence.instance_id == "beta_text",
-            CatalogCapabilityEvidence.capability == "text",
-        )).one()
         if case == "wrong-model":
             payload["model_id"] = "flash"  # no bare-ID inference
         elif case == "wrong-instance":
@@ -234,12 +237,14 @@ def test_only_current_unique_verified_text_route_can_be_priced(quote_setup, case
             model.feature = "image_generation"
         elif case == "stale-connection":
             connection.updated_at = datetime.now(UTC) - timedelta(days=1)
-        elif case == "expired-evidence":
-            evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
-        elif case == "failed-evidence":
-            evidence.state = "verification_failed"
-        elif case == "different-evidence":
-            evidence.route_fingerprint = "a" * 64
+        elif case == "conflicting-declaration":
+            connection.config_json = {**connection.config_json, "model_metadata_overrides": {
+                "beta/flash": {
+                    "source": "fixture", "revision": "v2", "endpoint_variant": "chat_completions",
+                },
+            }}
+        elif case == "stale-model":
+            payload["expected_model_revision"] = "old-revision"
         session.commit()
         if case not in {"stale-connection", "wrong-connection"}:
             session.refresh(connection)
@@ -248,10 +253,107 @@ def test_only_current_unique_verified_text_route_can_be_priced(quote_setup, case
     result = _put(client, payload, path=path)
     assert result.status_code == 409, result.text
     assert result.json()["error_code"] == (
-        "catalog.text_price_stale" if case in {"stale-connection", "wrong-connection"}
+        "catalog.text_price_stale"
+        if case in {"stale-connection", "wrong-connection", "stale-model"}
         else "catalog.text_price_route_unverified"
     )
     assert _state(url) == before
+
+
+@pytest.mark.parametrize("case", ["expired", "failed", "different", "current"])
+def test_chat_price_still_requires_current_route_evidence(quote_setup, case):
+    url, client, _, _ = quote_setup
+    with get_session(url) as session:
+        session.get_one(CatalogInstance, "beta_text").endpoint_variant = "chat_completions"
+        session.commit()
+    payload = _prepare_quote(url)
+    with get_session(url) as session:
+        rows = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == "beta_text",
+            CatalogCapabilityEvidence.capability == "text",
+        )).all()
+        for evidence in rows:
+            if case == "expired":
+                evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
+            elif case == "failed":
+                evidence.state = "verification_failed"
+            elif case == "different":
+                session.delete(evidence)
+        session.commit()
+    before = _state(url)
+    response = _put(client, payload)
+    if case == "current":
+        assert response.status_code == 200, response.text
+    else:
+        assert response.status_code == 409, response.text
+        assert response.json()["error_code"] == "catalog.text_price_route_unverified"
+        assert _state(url) == before
+
+
+@pytest.mark.parametrize("case", ["missing", "expired", "failed", "different"])
+def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(quote_setup, case):
+    url, client, _, payload = quote_setup
+    seed_site_auth(url, site_id="site_alpha", scopes=["runtime:execute", "runtime:read"])
+    proof = select(CatalogCapabilityEvidence).where(
+        CatalogCapabilityEvidence.instance_id == "beta_text",
+        CatalogCapabilityEvidence.capability == "text",
+    )
+    with get_session(url) as session:
+        session.get_one(Site, "site_alpha").site_url = CONNECTOR_SITE_URL
+        session.get_one(RoutingBinding, "wp-ai.short-text").candidate_instance_ids = ["beta_text"]
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"beta": {"daily_cny": 1, "monthly_cny": 5}}},
+        ))
+        evidence = session.scalars(proof).one()
+        if case == "missing":
+            session.delete(evidence)
+        elif case == "expired":
+            evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
+        elif case == "failed":
+            evidence.state = "verification_failed"
+        else:
+            evidence.route_fingerprint = "a" * 64
+        session.commit()
+
+    def stored_proofs():
+        with get_session(url) as session:
+            return [(row.id, row.state, row.checked_at, row.route_fingerprint, row.revision)
+                    for row in session.scalars(proof)]
+
+    before = stored_proofs()
+    response = _put(client, payload)
+    assert response.status_code == 200, response.text
+    assert stored_proofs() == before
+    with get_session(url) as session:
+        model = session.get_one(CatalogModel, "beta/flash")
+        instance = session.get_one(CatalogInstance, "beta_text")
+        connection = session.get_one(ProviderConnection, "fixture_beta")
+        quote = model.raw_json[TEXT_PRICE_CNY]
+        assert quote["source"] == "operator_text_price_cny"
+        assert quote["revision"] == model.revision == response.json()["data"]["revision"]
+        assert quote["route_fingerprint"] == text_dispatch_fingerprint(
+            instance, provider_connection_route(connection),
+        )
+    runtime = _execute(client, _payload())
+    assert runtime.status_code == 400, runtime.text
+    assert runtime.json()["error_code"] == "routing.no_candidates"
+    trial = client.post(
+        PRICE.replace("text-price", "model-tests"),
+        headers=build_internal_headers(idempotency_key="unverified-trial"),
+        json={"model_id": "beta/flash", "prompt": "fixture"},
+    )
+    assert trial.status_code == 409, trial.text
+    assert trial.json()["error_code"] == "model_test.native_pricing_unavailable"
+    with get_session(url) as session:
+        for table in (ProviderBudgetClaim, ProviderCallRecord, RunRecord):
+            assert session.scalar(select(table)) is None
+    assert stored_proofs() == before
+    # With real route evidence the same binding and quote become selectable, without repricing.
+    _prepare_quote(url)
+    selected = RoutingService(url).resolve(profile_id="wp-ai.short-text", execution_kind="text")
+    candidate, = selected.candidates
+    assert candidate.instance_id == "beta_text" and candidate.text_price_cny == quote
 
 
 def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_changed_route(
@@ -482,7 +584,7 @@ def test_invalid_image_tariff_does_not_mutate_catalog(quote_setup, bad):
 @pytest.mark.parametrize(
     "case", ["model_id", "instance_id", "endpoint_variant", "expired", "changed-host", "duplicate"]
 )
-def test_image_tariff_rejects_unverified_route(quote_setup, case):
+def test_image_tariff_requires_current_target_but_not_prior_qualification(quote_setup, case):
     url, client, _, _ = quote_setup
     payload = _image_payload(url)
     with get_session(url) as session:
@@ -510,6 +612,16 @@ def test_image_tariff_rejects_unverified_route(quote_setup, case):
         session.commit()
         payload["expected_connection_updated_at"] = connection.updated_at.isoformat()
     before = _state(url)
+    if case in {"expired", "changed-host"}:
+        assert _put(client, payload, path=IMAGE_PRICE).status_code == 200
+        with get_session(url) as session:
+            instance = session.get_one(CatalogInstance, "beta_text")
+            route = provider_connection_route(session.get_one(ProviderConnection, "fixture_beta"))
+            model = session.get_one(CatalogModel, "beta/flash")
+            assert model.raw_json["image_price_cny"]["route_fingerprint"] == (
+                image_dispatch_fingerprint(instance, route)
+            )
+        return
     assert _put(client, payload, path=IMAGE_PRICE).status_code == 409
     assert _state(url) == before
 

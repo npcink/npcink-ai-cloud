@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionRequest, ProviderExecutionResult
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_engine, get_session, worker_database_connection_retries
 from app.core.models import (
@@ -44,6 +45,7 @@ from tests.conftest import (
     bind_fixture_provider_route,
     seed_provider_model_allowlist,
     seed_site_auth,
+    seed_verified_text_model_evidence,
 )
 from tests.domain.test_provider_budget import _budget_run, _counter_state
 from tests.domain.test_runtime_provider_execution_characterization import (
@@ -85,28 +87,6 @@ def provider(*, outcomes: list[dict[str, object]] | None = None) -> InspectingPr
             }
         ],
     )
-
-
-def enable_spend_budget(database_url: str) -> None:
-    with get_session(database_url) as session:
-        session.add(
-            ServiceSetting(
-                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-                setting_kind="runtime",
-                enabled=True,
-                status="ready",
-                config_json={
-                    "providers": {
-                        "provider_primary": {
-                            "account_class": "paid",
-                            "daily_usd": 100,
-                            "monthly_usd": 100,
-                        }
-                    }
-                },
-            )
-        )
-        session.commit()
 
 
 @pytest.mark.parametrize("override", [
@@ -157,7 +137,6 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
     adapter = provider()
     observed: list[str] = []
     with runtime_harness(tmp_path, [adapter]) as harness:
-        enable_spend_budget(harness.database_url)
 
         def inspect(request: ProviderExecutionRequest) -> None:
             assert get_engine(harness.database_url).pool.checkedout() == 0
@@ -188,13 +167,14 @@ def test_dispatch_returns_connection_with_durable_admission_and_spend_claims(
             assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
             assert Counter(session.scalars(select(UsageMeterEvent.meter_key))) == {
                 "runs": 1, "provider_calls": 1, "tokens_in": 1, "tokens_out": 1, "tokens_total": 1,
+                "cost_cny": 1, "input_tokens_uncached": 1,
             }
             assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
             assert all(
                 c.status == "reconciled" for c in session.scalars(select(ProviderBudgetClaim))
             )
             assert all(
-                c.reserved_cost == pytest.approx(0.0001)
+                c.reserved_cost == pytest.approx(0.0006)
                 for c in session.scalars(select(ProviderBudgetCounter))
             )
 
@@ -219,6 +199,7 @@ def test_inflight_replay_reuses_durable_run_without_another_provider_call(tmp_pa
             assert len(list(session.scalars(select(RunRecord)))) == 1
             assert Counter(session.scalars(select(UsageMeterEvent.meter_key))) == {
                 "runs": 1, "provider_calls": 1, "tokens_in": 1, "tokens_out": 1, "tokens_total": 1,
+                "cost_cny": 1, "input_tokens_uncached": 1,
             }
             assert sum(c.ai_credit_delta for c in session.scalars(select(CreditLedgerEntry))) == -2
 
@@ -300,6 +281,7 @@ def test_retry_checkpoints_previous_call_evidence_before_next_provider_wait(tmp_
             # The zero output-token meter on the failed attempt remains omitted.
             assert Counter(m.meter_key for m in meters) == {
                 "runs": 1, "provider_calls": 2, "tokens_in": 2, "tokens_out": 1, "tokens_total": 2,
+                "cost_cny": 2, "input_tokens_uncached": 2,
             }
             assert sum(m.quantity for m in meters if m.meter_key == "tokens_total") == 157
             assert sum(m.quantity for m in meters if m.meter_key == "provider_calls") == 2
@@ -310,7 +292,6 @@ def test_unknown_dispatch_failure_preserves_evidence_and_never_automatically_rep
 ) -> None:
     adapter = provider()
     with runtime_harness(tmp_path, [adapter]) as harness:
-        enable_spend_budget(harness.database_url)
         request = runtime_request(idempotency_key="unknown", allow_fallback=False, retry_max=0)
 
         def crash(_request: ProviderExecutionRequest) -> None:
@@ -392,6 +373,7 @@ def test_legacy_identity_can_replay_and_upgrade_without_current_candidates(
             service._merge_policy(resolution.default_policy, request.policy),
             resolution,
         )
+        old_policy.pop("frozen_text_routes", None)
         old_hash = service.run_lifecycle_service.build_request_fingerprint(request, old_policy)
         first = service.execute(request)
         with get_session(harness.database_url) as session:
@@ -420,7 +402,7 @@ def test_legacy_identity_can_replay_and_upgrade_without_current_candidates(
 
 
 @pytest.mark.parametrize("snapshot", ["legacy", "missing", "no_valid_identity"])
-def test_worker_uses_saved_candidates_before_legacy_resolution(
+def test_worker_rejects_unbound_or_incomplete_text_snapshots(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, snapshot: str,
 ) -> None:
     adapter = provider()
@@ -449,28 +431,16 @@ def test_worker_uses_saved_candidates_before_legacy_resolution(
             run.policy_json = policy
             session.commit()
 
-        if snapshot == "legacy":
-            monkeypatch.setattr(
-                service.routing_service, "resolve",
-                lambda **kw: pytest.fail("re-routed saved slot"),
-            )
+        monkeypatch.setattr(
+            service.routing_service, "resolve", lambda **kw: pytest.fail("re-routed saved slot"),
+        )
         processed = service.process_next_queued_run(timeout_seconds=0)
-        assert processed and processed["status"] == "succeeded"
-        assert len(requests) == 1
-        sent = requests[0]
-        if snapshot == "legacy":
-            assert (sent.instance_id, sent.model_id) == ("saved-instance", "saved-model")
-            assert (sent.price_input, sent.price_output) == (0.125, 0.25)
-            assert sent.context_window is sent.price_cache_read is sent.price_cache_write is None
-        else:
-            assert (sent.instance_id, sent.model_id) == (adapter.instance_id, adapter.model_id)
-            # The rebuilt snapshot is dispatch input, not a migration of the old run.
-            assert sent.policy["routing_candidates"][0]["instance_id"] == sent.instance_id
+        assert processed and processed["status"] == "failed" and not requests
         with get_session(harness.database_url) as session:
-            call = session.scalars(select(ProviderCallRecord).where(
-                ProviderCallRecord.run_id == queued.run_id,
-            )).one()
-            assert (call.instance_id, call.model_id) == (sent.instance_id, sent.model_id)
+            failed = session.get_one(RunRecord, queued.run_id)
+            assert failed.error_code == "routing.text_route_changed"
+            assert session.scalar(select(ProviderCallRecord)) is None
+            assert session.scalar(select(ProviderBudgetClaim)) is None
 
 
 @pytest.mark.parametrize(("budget_after_claim", "prior"), [
@@ -487,7 +457,6 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
     )
     primary.before_execute = lambda _: pytest.fail("replayed provider dispatch")
     with runtime_harness(tmp_path, [primary, backup]) as harness:
-        enable_spend_budget(harness.database_url)
         request = runtime_request(
             idempotency_key="existing-permit", allow_fallback=True, retry_max=2
         )
@@ -500,22 +469,30 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
             run = session.get_one(RunRecord, queued.run_id)
             policy = dict(run.policy_json)
             assert policy["allow_fallback"] is True and policy["max_retries"] == 2
-            policy["routing_candidates"] = [{
-                "provider_id": adapter.provider_id, "model_id": adapter.model_id,
-                "instance_id": adapter.instance_id, "endpoint_variant": "chat_completions",
-            } for adapter in (primary, backup)]
-            run.policy_json = policy
+            assert [r["instance_id"] for r in policy["routing_candidates"]] == [
+                primary.instance_id, backup.instance_id,
+            ]
             _, seed_request = _budget_run(run.run_id)
-            seed_request = replace(seed_request, site_id=run.site_id, model_id=primary.model_id,
-                                   instance_id=primary.instance_id)
-            receipt = budget.reserve_legacy(
-                session=session, run=run, request=seed_request, provider_id=primary.provider_id,
-                model_id=primary.model_id,
+            seed_request = replace(
+                seed_request, site_id=run.site_id, model_id=primary.model_id,
+                execution_kind="text", instance_id=primary.instance_id,
+                endpoint_variant=primary.endpoint_variant,
             )
-            assert receipt and not receipt.replayed
+            receipt = budget.claim_native_text(
+                session=session, run=run, request=seed_request, provider_id=primary.provider_id,
+            )
+            assert not receipt.replayed
             if prior != "claimed":
-                budget.reconcile(session=session, claim_ids=receipt.claim_ids,
-                                 actual_cost_usd=0.012 if prior == "settled" else None)
+                outcome = ProviderExecutionResult(
+                    output={}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0,
+                    reported_usage=NormalizedProviderUsage(10, 0, 10, 0, 0)
+                    if prior == "settled" else None,
+                )
+                harness.service.provider_execution_service.record_native_text_call(
+                    repository=RuntimeRepository(session), run=run, budget=budget,
+                    candidate=harness.service._deserialize_routing_candidates(policy)[0],
+                    receipt=receipt, outcome=outcome, retry_count=0,
+                )
             setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
             if budget_after_claim.startswith("loose"):
                 setting.config_json = {
@@ -534,9 +511,12 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
         assert not backup.attempts
         with get_session(harness.database_url) as session:
             run = session.get_one(RunRecord, queued.run_id)
-            assert run.error_code == "provider.budget_dispatch_replayed"
+            assert run.error_code == (
+                "runtime.execute_failed" if budget_after_claim in {"disabled", "loose-unconfigured"}
+                else "provider.budget_dispatch_replayed"
+            )
             assert not run.fallback_used
-            assert not list(session.scalars(select(ProviderCallRecord)))
+            assert len(list(session.scalars(select(ProviderCallRecord)))) == int(prior != "claimed")
             assert _counter_state(session) == before
             assert {row.claim_id: (row.status, row.actual_cost) for row in
                     session.scalars(select(ProviderBudgetClaim))} == before_claims
@@ -559,7 +539,6 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
         tier="balanced", outcomes=[{"output": {"output_text": "unexpected USD fallback"}}],
     )
     with runtime_harness(tmp_path, [primary, backup]) as harness:
-        enable_spend_budget(harness.database_url)
         service = harness.service
         request = runtime_request(
             idempotency_key="image-cny-prompt", allow_fallback=True, retry_max=2
@@ -605,6 +584,7 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: case}
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
+            run.execution_kind = "image_generation"
             session.commit()  # Resolution reads the edited fixture through a separate session.
             run.policy_json = {
                 **run.policy_json,
@@ -645,11 +625,18 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
             bind_fixture_provider_route(
                 harness.database_url, primary, connection_id=primary.provider_id,
             )
+            seed_verified_text_model_evidence(harness.database_url)
             with get_session(harness.database_url) as session:
                 run = session.get_one(RunRecord, queued.run_id)
+                snapshot = service._image_prompt_snapshot()
+                quote = session.get_one(CatalogModel, primary.model_id).raw_json[TEXT_PRICE_CNY]
+                snapshot["routing_candidates"][0][TEXT_PRICE_CNY] = {
+                    **quote,
+                    "route_fingerprint": snapshot["frozen_text_routes"][primary.instance_id],
+                }
                 run.policy_json = {
                     **run.policy_json,
-                    IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot(),
+                    IMAGE_PROMPT_ROUTE: snapshot,
                 }
                 candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(
                     run, RuntimeRepository(session)
@@ -667,7 +654,6 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
     adapter = provider()
     adapter.before_execute = lambda _: pytest.fail("replayed image prompt dispatch")
     with runtime_harness(tmp_path, [adapter]) as harness:
-        enable_spend_budget(harness.database_url)
         service = harness.service
         request = runtime_request(idempotency_key="image-replayed-permit", allow_fallback=True,
                                   retry_max=2)
@@ -688,9 +674,14 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
             )
             assert chosen is adapter
             _, seed_request = _budget_run(run.run_id)
-            receipt = budget.reserve_legacy(
+            run.execution_kind = "image_generation"
+            seed_request = replace(
+                seed_request, site_id=run.site_id, model_id=candidate.model_id,
+                instance_id=candidate.instance_id, endpoint_variant=candidate.endpoint_variant,
+                execution_kind="text",
+            )
+            receipt = budget.claim_native_text(
                 session=session, run=run, request=seed_request, provider_id=candidate.provider_id,
-                model_id=candidate.model_id,
             )
             assert receipt and not receipt.replayed
             session.commit()

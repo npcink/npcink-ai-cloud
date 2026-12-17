@@ -143,7 +143,6 @@ from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate, Rout
 from app.domain.routing.service import (
     RoutingService,
     frozen_text_routes_match,
-    text_adapter_matches,
 )
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.artifact_coordination import (
@@ -625,10 +624,7 @@ class RuntimeService:
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
-            native_text = self.provider_execution_service.needs_text_budget(
-                request.profile_id, request.execution_kind, resolution.candidates,
-            )
-            if native_text and not frozen_text_routes_match(
+            if request.execution_kind == "text" and not frozen_text_routes_match(
                 CatalogRepository(session), policy=merged_policy,
                 candidates=resolution.candidates, adapters=self.providers,
             ):
@@ -640,7 +636,6 @@ class RuntimeService:
                 request.execution_kind,
                 merged_policy,
                 resolution.candidates,
-                native_text=native_text,
                 profile_id=request.profile_id,
                 count=request.input_payload.get("n", 1),
             )
@@ -2872,11 +2867,8 @@ class RuntimeService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
-        native_text = self.provider_execution_service.needs_text_budget(
-            run.profile_id, run.execution_kind, candidates,
-        )
         if (
-            not native_text
+            run.execution_kind != "text"
             and not requires_native_image_pricing(run.profile_id, run.execution_kind)
             and not candidates
             and FROZEN_TEXT_ROUTES not in policy
@@ -2888,11 +2880,7 @@ class RuntimeService:
                 execution_kind=run.execution_kind,
             )
             candidates = resolution.candidates
-            native_text = self.provider_execution_service.needs_text_budget(
-                run.profile_id, run.execution_kind, candidates,
-            )
-            if not native_text:
-                policy = self._apply_routing_snapshot(policy, resolution)
+            policy = self._apply_routing_snapshot(policy, resolution)
         if run.policy_json is not policy:
             run.policy_json = policy
 
@@ -2904,7 +2892,6 @@ class RuntimeService:
                 run.execution_kind,
                 policy,
                 candidates,
-                native_text=native_text,
                 profile_id=run.profile_id,
             )
         except RuntimeErrorBase as error:
@@ -2968,11 +2955,10 @@ class RuntimeService:
         policy: dict[str, object],
         candidates: list[RoutingCandidate],
         *,
-        native_text: bool,
         profile_id: str,
         count: object = 1,
     ) -> None:
-        if native_text:
+        if execution_kind == "text":
             # Check every frozen quote and configured cap before accepting work or grounding.
             # Live capacity is still checked atomically at each dispatch.
             try:
@@ -5696,20 +5682,26 @@ class RuntimeService:
         }
 
     def _image_prompt_snapshot(self) -> dict[str, object]:
-        for profile in (FREE_GPT55_TEXT_PROFILE_ID, LEGACY_BALANCED_TEXT_PROFILE_ID):
-            try:
-                route = self.routing_service.resolve(profile_id=profile, execution_kind="text")
-            except RoutingError:
-                continue
-            # Only resolution failure may select another profile. No dispatch fallback.
-            return {
-                **self._apply_routing_snapshot(
-                    {}, replace(route, candidates=[route.selected_candidate])
-                ),
-                "profile_id": route.profile_id,
-                "timeout_ms": model_timeout_ms(route.default_policy, default=12_000),
-            }
-        return {}
+        # An invalid configured route must not silently switch to another profile.
+        with get_session(self.database_url) as session:
+            preferred = CatalogRepository(session).get_runtime_routing_binding(
+                FREE_GPT55_TEXT_PROFILE_ID,
+            )
+            profile = (
+                FREE_GPT55_TEXT_PROFILE_ID if preferred and preferred.candidate_instance_ids
+                else LEGACY_BALANCED_TEXT_PROFILE_ID
+            )
+        try:
+            route = self.routing_service.resolve(profile_id=profile, execution_kind="text")
+        except RoutingError:
+            return {}
+        return {
+            **self._apply_routing_snapshot(
+                {}, replace(route, candidates=[route.selected_candidate])
+            ),
+            "profile_id": route.profile_id,
+            "timeout_ms": model_timeout_ms(route.default_policy, default=12_000),
+        }
 
     def _resolve_image_prompt_planner_candidate(
         self, run: RunRecord, repository: RuntimeRepository,
@@ -5724,19 +5716,14 @@ class RuntimeService:
             raise RoutingNoCandidatesError(profile)
         candidate, = candidates
         provider = self.providers.get(candidate.provider_id)
-        if FROZEN_TEXT_ROUTES in snapshot:
-            if not self._dict_or_empty(snapshot[FROZEN_TEXT_ROUTES]).get(
-                candidate.instance_id
-            ) or not frozen_text_routes_match(
-                CatalogRepository(repository.session),
-                policy=snapshot,
-                candidates=candidates,
-                adapters=self.providers,
-            ):
-                raise RoutingNoCandidatesError(profile)
-        elif candidate.text_price_cny is not None or not text_adapter_matches(
-            candidate, provider, None
+        frozen = snapshot.get(FROZEN_TEXT_ROUTES)
+        if not isinstance(frozen, dict) or not frozen_text_routes_match(
+            CatalogRepository(repository.session), policy=snapshot,
+            candidates=candidates, adapters=self.providers,
         ):
+            raise RoutingNoCandidatesError(profile)
+        proof = (candidate.text_price_cny or {}).get("route_fingerprint")
+        if proof != frozen[candidate.instance_id]:
             raise RoutingNoCandidatesError(profile)
         return candidate, provider, profile, model_timeout_ms(snapshot, default=12_000)
 

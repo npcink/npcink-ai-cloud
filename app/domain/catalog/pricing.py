@@ -98,6 +98,14 @@ def read_text_price_cny(container: object) -> dict[str, object] | None:
     }
 
 
+def current_text_quote(quote: dict[str, object], revision: str, binding: str) -> bool:
+    """An operator price cannot be borrowed by another route or catalog revision."""
+    return bool(
+        binding and quote.get("source") == "operator_text_price_cny"
+        and quote.get("revision") == revision and quote.get("route_fingerprint") == binding
+    )
+
+
 def cny_text_rates(quote: dict[str, object]) -> dict[str, float | None]:
     if quote.get("unit") != CNY_TEXT_PRICE_UNIT or not all(
         isinstance(value, str) and 0 < len(value.strip()) <= 191

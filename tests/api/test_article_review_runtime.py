@@ -97,7 +97,9 @@ def test_signed_review_returns_verified_hints_without_durable_text(
                 "reason_code": "provider_refused",
             }
     provider = ReviewProvider("provider_error" if mode == "provider_error" else json.dumps(output))
-    database_url, client = _build_client(tmp_path, providers={"openai": provider})
+    database_url, client = _build_client(
+        tmp_path, providers={"openai": provider}, qualify_text=False,
+    )
     seed_openai_model_allowlist(database_url)
     bind_fixture_provider_route(database_url, provider)
     seed_verified_text_model_evidence(database_url)

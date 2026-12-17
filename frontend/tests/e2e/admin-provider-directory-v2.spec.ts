@@ -2486,3 +2486,70 @@ test('exact supplier model link and last model interruption preserve the draft',
   await expect(dialog).toBeHidden();
   expect(requests[1].confirm_interrupted_profile_ids).toEqual(['wp-ai.short-text']);
 });
+
+test('price an unverified saved Responses model without probing or resubmitting a stale write', async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  await page.setViewportSize({ width: 1056, height: 768 });
+  await installProviderDirectoryHarness(page);
+  const target = { model_id: 'gpt-5.5', connection_id: 'model_ready', instance_id: 'instance', endpoint_variant: 'responses' };
+  const unit = 'per_million_tokens_cny';
+  let revision = 'r1';
+  let reads = 0;
+  let probes = 0;
+  const writes: unknown[] = [];
+  await page.route('**/api/admin/provider-connections/preview-catalog', route => route.fulfill({ json: buildAdminApiEnvelope({
+    provider_id: 'openai', model_count: 1, model_ids: ['gpt-5.5'], models: [
+      { model_id: 'gpt-5.5', feature: 'text', status: 'available', runtime_supported: true, is_deprecated: false },
+    ],
+  }) }));
+  await page.route('**/api/admin/runtime-profiles/capability-probe', route => { probes++; return route.abort(); });
+  await page.route('**/api/admin/runtime-profiles', route => {
+    expect(route.request().method()).toBe('GET');
+    reads++;
+    const saved = revision === 'r3';
+    return route.fulfill({ json: buildAdminApiEnvelope({ available_instances: { text: [{
+      ...target, expected_connection_updated_at: '2026-12-17T00:00:00+00:00', expected_model_revision: revision,
+      text_price_cny: { unit, status: saved ? 'ready' : 'missing', rates: {
+        price_input: saved ? 0 : null, price_output: saved ? 2 : null, price_cache_read: null, price_cache_write: null,
+      } },
+    }] } }) });
+  });
+  await page.route('**/api/admin/provider-connections/model_ready/text-price', route => {
+    expect(route.request().method()).toBe('PUT');
+    writes.push(route.request().postDataJSON());
+    if (writes.length === 1) {
+      revision = 'r2';
+      return route.fulfill({ status: 409, json: buildAdminApiErrorEnvelope('stale', 'catalog.text_price_stale') });
+    }
+    revision = 'r3';
+    return route.fulfill({ json: buildAdminApiEnvelope({ ...target, revision }) });
+  });
+  await page.goto('/admin/ai-resources');
+  await page.locator('[data-connection-id="model_ready"]').getByRole('button', { name: '配置', exact: true }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('显示名称').fill('Retained draft');
+  await dialog.getByRole('tab', { name: /模型管理/ }).click();
+  await dialog.locator('[data-ui="model-sync-primary"]').click();
+  const row = dialog.getByRole('row').filter({ hasText: 'gpt-5.5' });
+  await row.locator('[data-ui="model-reference-details"] > summary').click();
+  await row.getByRole('button', { name: '人民币报价' }).click();
+  for (const expected_model_revision of ['r1', 'r2']) {
+    await expect(dialog.getByLabel('输入价')).toHaveValue('');
+    await dialog.getByLabel('输入价').fill('0');
+    await dialog.getByLabel('输出价').fill('2');
+    await dialog.getByRole('button', { name: '保存', exact: true }).click();
+    if (expected_model_revision === 'r1') {
+      await expect(dialog.getByRole('alert')).toContainText('冲突');
+      await expect(dialog.getByLabel('输入价')).toHaveValue('0');
+      await dialog.getByRole('button', { name: '放弃草稿并重新读取' }).click();
+    } else await expect(dialog).toContainText('已保存并回查确认');
+    expect(writes.at(-1)).toEqual({ model_id: 'gpt-5.5', instance_id: 'instance', endpoint_variant: 'responses',
+      expected_connection_updated_at: '2026-12-17T00:00:00+00:00', expected_model_revision, unit, price_input: 0, price_output: 2 });
+  }
+  expect(writes).toHaveLength(2);
+  expect(reads).toBeGreaterThanOrEqual(3);
+  expect(probes).toBe(0);
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('tab').first().click();
+  await expect(dialog.getByLabel('显示名称')).toHaveValue('Retained draft');
+});

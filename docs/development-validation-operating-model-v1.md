@@ -13,6 +13,19 @@ ownership, or replace any security, release, M4, or WordPress boundary.
 
 ## 1. The Operating Model
 
+### Batch by deliverable (2026-12-17)
+
+For systematic simplification, commit tested increments locally on one branch
+from current `master`. Run focused checks after each change. When the related
+changes form one independently reviewable and reversible outcome, run the
+combined changed-scope checks, push once and open one PR for CI. Do not push
+just to save a checkpoint. Continue independent offline work while CI runs.
+
+Split unrelated changes, incompatible rollback boundaries or independently
+required migrations. Keep independent review for billing, permissions,
+credentials and irreversible changes. Recheck the final head after any fix;
+batching does not waive protected checks, evidence or deployment approval.
+
 The approved topology is:
 
 | Surface | Responsibility |

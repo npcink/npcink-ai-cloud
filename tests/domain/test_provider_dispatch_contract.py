@@ -4,8 +4,7 @@ ADR-055 requires every provider dispatch to claim the account-level spend
 budget before the adapter call. This module enforces that contract with two
 layers:
 
-1. a behavioral check that the direct ``execute_provider`` path claims before
-   dispatch and reconciles after it, including the error path;
+1. a real image prompt reservation, dispatch and settlement on success or timeout;
 2. a structural scan that fails when a new adapter ``execute`` call site
    appears outside the reviewed, claimed files, so a new dispatch path cannot
    silently bypass the choke point.
@@ -14,19 +13,30 @@ layers:
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
 from app.adapters.providers.base import (
     ProviderExecutionError,
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
-from app.core.models import RunRecord
-from app.domain.runtime.provider_budget import ProviderBudgetClaimReceipt
+from app.adapters.providers.compatibility import NormalizedProviderUsage
+from app.adapters.repositories.runtime_repository import RuntimeRepository
+from app.core.db import dispose_engine, get_session, init_schema
+from app.core.models import ProviderBudgetClaim, ProviderCallRecord, RunRecord, Site
+from app.domain.routing.models import RoutingCandidate
+from app.domain.runtime.provider_budget import IMAGE_PROMPT_ROUTE, ProviderBudgetService
 from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
+from tests.domain.test_native_provider_budget import native_request, seed_native_budget
+from tests.domain.test_runtime_provider_execution import (
+    RecordingUsageRecorder,
+    SequenceProvider,
+    create_run,
+)
 
 CLOUD_ROOT = Path(__file__).resolve().parents[2]
 
@@ -35,7 +45,7 @@ CLOUD_ROOT = Path(__file__).resolve().parents[2]
 # call; the reason names the claiming mechanism reviewed for that file.
 CLAIMED_DISPATCH_FILES: dict[str, str] = {
     "app/domain/runtime/provider_execution.py": (
-        "candidate chain and direct execute_provider choke points"
+        "candidate chain, image prompt and embedding segment claims"
     ),
     "app/domain/advisor/service.py": "internal advisor summarizer claims before dispatch",
     "app/domain/image_context_evidence/service.py": (
@@ -60,115 +70,94 @@ ADAPTER_INTERNAL_PREFIXES = ("app/adapters/",)
 _EXECUTE_CALL_PATTERN = re.compile(r"(?:provider|adapter)\.execute\(")
 
 
-class _RecordingBudgetGuard:
-    def __init__(self, *, claim_ids: tuple[str, ...] = ("claim-1",)) -> None:
-        self.claim_ids = claim_ids
-        self.calls: list[str] = []
-        self.reconcile_costs: list[float | None] = []
-
-    def claim_for_dispatch(self, **_kwargs: object) -> ProviderBudgetClaimReceipt | None:
-        self.calls.append("claim")
-        return ProviderBudgetClaimReceipt(
-            claim_ids=self.claim_ids,
-            warning=False,
+def seed_prompt_dispatch(url: str) -> tuple[RoutingCandidate, ProviderExecutionRequest]:
+    frozen, request = native_request("prompt-permit", endpoint="responses")
+    with get_session(url) as session:
+        session.add(Site(site_id="site_alpha", name="Site Alpha", status="active"))
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        run = create_run(
+            RuntimeRepository(session), run_id=request.run_id, execution_kind="image_generation",
+            policy={IMAGE_PROMPT_ROUTE: frozen.policy_json},
         )
-
-    def reconcile(
-        self,
-        *,
-        claim_ids: tuple[str, ...],
-        actual_cost_usd: float | None,
-        **_kwargs: object,
-    ) -> None:
-        self.calls.append("reconcile")
-        self.reconcile_costs.append(actual_cost_usd)
-
-
-class _RecordingProvider:
-    provider_id = "openai"
-
-    def __init__(self, *, fail: bool = False, events: list[str] | None = None) -> None:
-        self.fail = fail
-        self.events = events
-        self.calls: list[str] = []
-
-    def execute(self, _request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        self.calls.append("execute")
-        if self.events is not None:
-            self.events.append("execute")
-        if self.fail:
-            raise ProviderExecutionError("provider.timeout", "boom")
-        return ProviderExecutionResult(
-            output={}, latency_ms=1, tokens_in=1, tokens_out=1, cost=0.02
+        session.commit()
+        candidate = RoutingCandidate(
+            "openai", request.model_id, request.instance_id, request.endpoint_variant,
+            "fixture", 100, "healthy",
+        )
+        return candidate, replace(
+            request, site_id=run.site_id, profile_id="text.balanced",
+            ability_name="npcink-cloud/image-prompt-translation",
         )
 
 
-def _budget_request() -> ProviderExecutionRequest:
-    return ProviderExecutionRequest(
-        run_id="run-dispatch-contract",
-        site_id="site-dispatch-contract",
-        ability_name="wordpress.title.generate",
-        profile_id="profile-dispatch-contract",
-        execution_kind="text_generation",
-        model_id="unpriced-model",
-        instance_id="openai-default",
-        endpoint_variant="chat",
-        trace_id="trace-dispatch-contract",
-        input_payload={"prompt": "contract"},
-        policy={"max_output_tokens": 16},
-        timeout_ms=1_000,
+def prompt_result() -> ProviderExecutionResult:
+    return ProviderExecutionResult(
+        output={"output_text": "translated prompt"}, latency_ms=1, tokens_in=1, tokens_out=1,
+        cost=0, reported_usage=NormalizedProviderUsage(1, 1, 1, 0, 0),
     )
 
 
-def test_execute_provider_claims_before_dispatch_and_reconciles_after() -> None:
-    guard = _RecordingBudgetGuard()
-    provider = _RecordingProvider(events=guard.calls)
-    service = RuntimeProviderExecutionService(usage_recorder=SimpleNamespace(), budget_guard=guard)
-
-    result = service.execute_provider(
-        provider,
-        _budget_request(),
-        session=SimpleNamespace(commit=lambda: guard.calls.append("commit")),
-        run=RunRecord(
-            run_id="run-dispatch-contract",
-            site_id="site-dispatch-contract",
-            ability_name="wordpress.title.generate",
-            profile_id="profile-dispatch-contract",
-            execution_kind="text_generation",
-            policy_json={},
-        ),
-        provider_id="openai",
+@pytest.mark.parametrize("timeout", [False, True])
+def test_image_prompt_commits_before_dispatch_and_settles_once(
+    tmp_path: Path, timeout: bool,
+) -> None:
+    url = f"sqlite+pysqlite:///{tmp_path / 'dispatch.db'}"
+    init_schema(url)
+    candidate, request = seed_prompt_dispatch(url)
+    recorder = RecordingUsageRecorder()
+    service = RuntimeProviderExecutionService(
+        usage_recorder=recorder, budget_guard=ProviderBudgetService(),
     )
+    sent = []
 
-    assert result.cost == pytest.approx(0.02)
-    assert guard.calls == ["claim", "commit", "execute", "reconcile"]
-    assert provider.calls == ["execute"]
-    assert guard.reconcile_costs == [pytest.approx(0.02)]
+    class Provider(SequenceProvider):
+        def execute(self, dispatch: ProviderExecutionRequest) -> ProviderExecutionResult:
+            sent.append(dispatch.retry_count)
+            assert dispatch.skip_legacy_text_cost
+            assert not session.in_transaction()
+            with get_session(url) as reader:
+                claims = list(reader.scalars(select(ProviderBudgetClaim)))
+                assert len(claims) == 2 and {c.period_kind for c in claims} == {"day", "month"}
+                assert all(c.unit == "CNY" and c.status == "claimed" and c.reserved_cost > 0
+                           for c in claims)
+                assert reader.scalar(select(ProviderCallRecord)) is None
+            if timeout:
+                raise ProviderExecutionError("provider.timeout", "synthetic timeout")
+            return prompt_result()
 
+    try:
+        with get_session(url) as session:
+            repository = RuntimeRepository(session)
+            run = session.get_one(RunRecord, request.run_id)
 
-def test_execute_provider_reconciles_reservation_when_dispatch_fails() -> None:
-    guard = _RecordingBudgetGuard()
-    provider = _RecordingProvider(fail=True, events=guard.calls)
-    service = RuntimeProviderExecutionService(usage_recorder=SimpleNamespace(), budget_guard=guard)
+            def dispatch() -> ProviderExecutionResult:
+                return service.execute_image_prompt(
+                    repository=repository, run=run, candidate=candidate,
+                    provider=Provider("openai", []), request=request,
+                )
 
-    with pytest.raises(ProviderExecutionError):
-        service.execute_provider(
-            provider,
-            _budget_request(),
-            session=SimpleNamespace(commit=lambda: guard.calls.append("commit")),
-            run=RunRecord(
-                run_id="run-dispatch-contract",
-                site_id="site-dispatch-contract",
-                ability_name="wordpress.title.generate",
-                profile_id="profile-dispatch-contract",
-                execution_kind="text_generation",
-                policy_json={},
-            ),
-            provider_id="openai",
-        )
-
-    assert guard.calls == ["claim", "commit", "execute", "reconcile"]
-    assert guard.reconcile_costs == [None]
+            if timeout:
+                with pytest.raises(ProviderExecutionError) as failure:
+                    dispatch()
+                assert failure.value.error_code == "provider.timeout"
+            else:
+                assert dispatch().output == {"output_text": "translated prompt"}
+            session.commit()
+            with pytest.raises(ProviderExecutionError) as replay:
+                dispatch()
+            assert replay.value.error_code == "provider.budget_dispatch_replayed"
+            session.commit()
+        with get_session(url) as reader:
+            expected = None if timeout else 0.00001
+            assert sent == [0] and recorder.amounts == [expected]
+            call = reader.scalars(select(ProviderCallRecord)).one()
+            assert call.error_code == ("provider.timeout" if timeout else None)
+            claims = list(reader.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2 and all(
+                c.status == "reconciled" and c.actual_cost == expected for c in claims
+            )
+    finally:
+        dispose_engine(url)
 
 
 def test_every_adapter_execute_call_site_is_a_claimed_dispatch_path() -> None:

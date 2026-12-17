@@ -43,6 +43,7 @@ from app.core.models import (
     HealthSnapshot,
     MediaArtifact,
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
     ProviderConnection,
     RoutingBinding,
@@ -620,7 +621,10 @@ def _payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
     }
 
 
-def _price_image(url, client, *, price=0, instance_id="openai-wp-ai-image-test", budget=True):
+def _price_image(
+    url, client, *, price=0, instance_id="openai-wp-ai-image-test", budget=True,
+    expected_status=200,
+):
     with get_session(url) as session:
         if budget:
             session.add(
@@ -650,7 +654,9 @@ def _price_image(url, client, *, price=0, instance_id="openai-wp-ai-image-test",
         "/internal/service/admin/provider-connections/openai/image-price", json=payload,
         headers=build_internal_headers(idempotency_key=f"price-{instance_id}-{price}"),
     )
-    assert response.status_code == 200, response.text
+    assert response.status_code == expected_status, response.text
+    if expected_status == 409:
+        assert response.json()["error_code"] == "catalog.image_price_route_unverified"
 
 
 def _image_payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -3602,19 +3608,119 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
-@pytest.mark.parametrize("daily_limit", [0.055, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
-def test_text_model_probe_budgets_each_dispatched_request(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
-) -> None:
-    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+def _price_first_probe(database_url, client, provider, daily_limit=1):
+    row = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+    ).json()["data"]["available_instances"]["text"][0]
+    assert row["connection_id"] == "openai" and row["text_price_cny"]["status"] == "missing"
+    price = client.put(
+        "/internal/service/admin/provider-connections/openai/text-price",
+        headers=build_internal_headers(idempotency_key="first-price"),
+        json={
+            **{key: row[key] for key in (
+                "model_id", "instance_id", "endpoint_variant", "expected_model_revision",
+                "expected_connection_updated_at",
+            )},
+            "unit": row["text_price_cny"]["unit"], "price_input": 2, "price_output": 8,
+        },
+    )
+    assert price.status_code == 200, price.text
+    assert not provider.requests
     with get_session(database_url) as session:
         session.add(ServiceSetting(
             setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
             status="ready", config_json={"providers": {"openai": {
-                "daily_usd": daily_limit, "monthly_usd": 1,
+                "daily_cny": daily_limit, "monthly_cny": 1,
             }}},
         ))
         session.commit()
+
+
+def test_rebind_same_price_after_endpoint_change_requires_explicit_input(tmp_path: Path) -> None:
+    url, client, provider = _build_client(tmp_path, qualify_text=False)
+    _price_first_probe(url, client, provider)
+    with get_session(url) as session:
+        session.get_one(ProviderConnection, "openai").base_url = "https://changed.test/v1"
+        session.commit()
+    row = client.get(
+        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+    ).json()["data"]["available_instances"]["text"][0]
+    view = row["text_price_cny"]
+    assert view["status"] == "invalid" and view["is_free"] is None
+    assert set(view["rates"].values()) == {None}
+    response = client.put(
+        "/internal/service/admin/provider-connections/openai/text-price",
+        headers=build_internal_headers(idempotency_key="rebind-price"),
+        json={
+            **{key: row[key] for key in (
+                "model_id", "instance_id", "endpoint_variant", "expected_model_revision",
+                "expected_connection_updated_at",
+            )},
+            "unit": view["unit"], "price_input": 2, "price_output": 8,
+        },
+    )
+    assert response.status_code == 200 and not provider.requests
+    assert response.json()["data"]["revision"] != row["expected_model_revision"]
+
+
+@pytest.mark.parametrize(
+    "fault", [
+        "missing-price", "wrong-model", "missing-model", "missing-usage", "timeout", "length",
+        "tool_calls",
+    ]
+)
+def test_probe_does_not_release_unknown_cost_or_accept_wrong_results(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fault: str,
+) -> None:
+    url, client, provider = _build_client(tmp_path, qualify_text=False)
+    if fault != "missing-price":
+        _price_first_probe(url, client, provider, daily_limit=0.005)
+    sent = []
+
+    def execute(request):
+        sent.append(request)
+        if fault == "timeout":
+            raise ProviderExecutionError("provider.timeout", "timeout")
+        return ProviderExecutionResult(
+            output={"output_text": "ready", "reported_model_id": (
+                None if fault == "missing-model" else
+                "other" if fault == "wrong-model" else request.model_id
+            )},
+            latency_ms=1, tokens_in=7, tokens_out=4, cost=0,
+            finish_reason=fault if fault in {"length", "tool_calls"} else "stop",
+        )
+
+    monkeypatch.setattr(provider, "execute", execute)
+    response = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=build_internal_headers(idempotency_key="probe-fault"),
+        json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
+    )
+    assert response.status_code == 400
+    assert len(sent) == (0 if fault == "missing-price" else 1)
+    if fault == "missing-usage":
+        assert response.json()["error_code"] == "provider.budget_exceeded"
+    if fault in {"missing-model", "wrong-model"}:
+        assert response.json()["error_code"] == "model_test.model_mismatch"
+    if fault in {"tool_calls", "length"}:
+        assert response.json()["error_code"] == "capability_probe.incomplete"
+    with get_session(url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent)
+        for claim in claims:
+            counter = session.get_one(ProviderBudgetCounter, claim.scope_key)
+            assert claim.unit == "CNY" and claim.actual_cost is None
+            assert counter.reserved_cost == claim.reserved_cost > 0
+
+
+@pytest.mark.parametrize("daily_limit", [0.0042, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
+def test_text_model_probe_budgets_each_dispatched_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
+) -> None:
+    database_url, client, provider = _build_client(tmp_path, qualify_text=False)
+    _price_first_probe(database_url, client, provider, daily_limit)
     sent: list[ProviderExecutionRequest] = []
 
     def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -3629,7 +3735,12 @@ def test_text_model_probe_budgets_each_dispatched_request(
         output = ["ready", '{"status":"ready"}'][len(sent)]
         sent.append(request)
         return ProviderExecutionResult(
-            output={"output_text": output}, latency_ms=1, tokens_in=7, tokens_out=4, cost=0.01,
+            output={"output_text": output, "reported_model_id": request.model_id},
+            latency_ms=1, tokens_in=7, tokens_out=4, cost=0,
+            reported_usage=NormalizedProviderUsage(
+                total_input_tokens=7, output_tokens=4, uncached_input_tokens=7,
+                cache_read_tokens=0, cache_write_tokens=0,
+            ),
         )
 
     monkeypatch.setattr(provider, "execute", execute)
@@ -3657,7 +3768,7 @@ def test_text_model_probe_budgets_each_dispatched_request(
     with get_session(database_url) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2 * len(sent) and {claim.run_id for claim in claims} == run_ids
-        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.01)}
+        assert {(claim.status, claim.actual_cost) for claim in claims} == {("reconciled", 0.000046)}
         assert not list(session.scalars(select(RunRecord)))
         assert not list(session.scalars(select(ProviderCallRecord)))
 
@@ -3864,28 +3975,26 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
             CatalogCapabilityEvidence.instance_id == instance_id,
         ))
         assert evidence is not None
-        evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
+        session.delete(evidence)
         session.commit()
 
+    bind_fixture_provider_route(database_url, provider)
+    provider.image_output_hosts = ()
+    _price_image(database_url, client, price=0.125)
     fetched = []
     requests = []
     invalid_image = False
 
     def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
         requests.append(request)
-        if invalid_image:
-            return ProviderExecutionResult(
-                output={}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0,
-            )
-        with get_session(database_url) as session:
-            connection = session.get(ProviderConnection, "openai")
-            assert connection is not None
-            hosts = tuple(connection.config_json.get("image_output_hosts", []))
+        assert request.input_payload == {"prompt": "A simple solid blue square.", "n": 1}
+        _assert_image_probe_claims(database_url, request.run_id, "claimed", None)
         return ProviderExecutionResult(
-            output={}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0,
-            media_candidates=(
-                ProviderMediaCandidate(index=1, source_url=source_url, image_output_hosts=hosts),
-            ),
+            output={"model_id": request.model_id}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0,
+            image_model_evidence=None if invalid_image else "reported",
+            media_candidates=(ProviderMediaCandidate(
+                index=1, source_url=source_url, image_output_hosts=provider.image_output_hosts,
+            ),),
         )
 
     def fetch(url: str, *, allowed_hosts: tuple[str, ...], **kwargs: Any) -> ProviderFetchedImage:
@@ -3941,12 +4050,20 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
     assert not approved.json()["data"]["connection"]["config"].get("image_response_format")
     assert projected_repair() == {**repair, "status": "approved"}
     assert len(requests) == 1 and fetched == []
+    _assert_image_probe_claims(database_url, requests[0].run_id, "reconciled", 0.125)
+    previous = provider.connection_route.image_identity
+    bind_fixture_provider_route(database_url, provider)
+    provider.image_output_hosts = (host,)
+    if previous != provider.connection_route.image_identity:
+        _price_image(database_url, client, price=0.125, budget=False)
     invalid_image = True
     failed = probe("image-probe-failed-retry")
     assert failed.status_code == 400, failed.text
     assert failed.json()["error_code"] == "capability_probe.image_invalid"
     assert failed.json()["data"]["routing_eligible"] is False
     assert projected_repair() == {**repair, "status": "approved"}
+    assert len(requests) == 2 and not fetched
+    _assert_image_probe_claims(database_url, requests[1].run_id, "reconciled", None)
     invalid_image = False
     verified = probe("image-probe-retry")
     assert verified.status_code == 200, verified.text
@@ -3954,7 +4071,7 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
     assert projected_repair() is None
     assert fetched == [source_url]
     assert [request.instance_id for request in requests] == [instance_id] * 3
-    assert [request.input_payload["params"] for request in requests] == [{"n": 1}] * 3
+    _assert_image_probe_claims(database_url, requests[2].run_id, "reconciled", 0.125)
 
 
 @pytest.mark.parametrize(("profile_id", "endpoint_variant", "compatible"), [
@@ -5603,61 +5720,119 @@ def test_commercial_override_cannot_reopen_connector_slot_retries(
             assert policy["timeout_ms"] == 12_001 and policy["timeout_seconds"] == 13
 
 
-def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: Path) -> None:
+@pytest.mark.parametrize("case", ["second-instance", "wrong-endpoint"])
+def test_first_image_quote_requires_one_generation_instance(tmp_path, case):
+    url, client, provider = _build_client(tmp_path)
+    with get_session(url) as session:
+        instance = session.get_one(CatalogInstance, "openai-wp-ai-image-test")
+        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance.instance_id,
+            CatalogCapabilityEvidence.capability == "image_generation",
+        )).one()
+        session.delete(evidence)
+        if case == "second-instance":
+            session.add(CatalogInstance(
+                instance_id="second-image", model_id=instance.model_id,
+                provider_id=instance.provider_id, endpoint_variant="image_edits",
+                region=instance.region,
+            ))
+        else:
+            instance.endpoint_variant = "image_edits"
+        session.commit()
+    _price_image(url, client, price=0.125, budget=False, expected_status=409)
+    assert not provider.requests
+
+
+def _assert_image_probe_claims(url, run_id, status, actual):
+    with get_session(url) as session:
+        claims = session.scalars(select(ProviderBudgetClaim).where(
+            ProviderBudgetClaim.run_id == run_id,
+        )).all()
+        assert len(claims) == 2
+        assert {(c.period_kind, c.unit, c.reserved_cost, c.status, c.actual_cost)
+                for c in claims} == {
+            (period, "CNY", 0.125, status, actual) for period in ("day", "month")
+        }
+        for table in (RunRecord, ProviderCallRecord, UsageMeterEvent):
+            assert not session.scalar(select(table))
+
+
+@pytest.mark.parametrize("case", [
+    "valid", "no-price", "stale-price", "daily_cny", "monthly_cny", "base_url",
+    "image_output_hosts", "changed-host", "model_namespace_prefix", "connection_route",
+])
+def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: Path, case) -> None:
     database_url, client, provider = _build_client(tmp_path)
     instance_id = "openai-wp-ai-image-test"
-    path = "/internal/service/admin/provider-connections/openai/image-price"
+    provider.image_output_hosts = ()
     with get_session(database_url) as session:
         instance = session.get_one(CatalogInstance, instance_id)
-        model = session.get_one(CatalogModel, instance.model_id)
         evidence = session.scalars(select(CatalogCapabilityEvidence).where(
             CatalogCapabilityEvidence.instance_id == instance_id,
             CatalogCapabilityEvidence.capability == "image_generation",
         )).one()
         evidence.route_fingerprint = image_generation_probe_fingerprint(
-            provider_connection_id="openai",
-            model_id=model.model_id,
+            provider_connection_id="openai", model_id=instance.model_id,
             endpoint_variant=instance.endpoint_variant,
         )
-        payload = {
-            "model_id": model.model_id,
-            "instance_id": instance_id,
-            "endpoint_variant": instance.endpoint_variant,
-            "expected_model_revision": model.revision,
-            "unit": "per_image_cny",
-            "price_per_image": 0,
-            "expected_connection_updated_at": session.get_one(
-                ProviderConnection, "openai"
-            ).updated_at.isoformat(),
-        }
         session.commit()
-    assert (
-        client.put(
-            path, json=payload, headers=build_internal_headers(idempotency_key="old")
-        ).status_code
-        == 409
-    )
+    if case != "no-price":
+        _price_image(database_url, client, price=0.125)
+    else:
+        with get_session(database_url) as session:
+            session.add(ServiceSetting(
+                setting_id="provider_account_spend_budget", setting_kind="runtime",
+                enabled=True, status="ready",
+                config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
+            ))
+            session.commit()
+    if case == "stale-price":
+        with get_session(database_url) as session:
+            instance = session.get_one(CatalogInstance, instance_id)
+            session.get_one(CatalogModel, instance.model_id).revision = "changed-after-quote"
+            session.commit()
+    if case in ("daily_cny", "monthly_cny"):
+        with get_session(database_url) as session:
+            setting = session.get_one(ServiceSetting, "provider_account_spend_budget")
+            limits = dict(setting.config_json["providers"]["openai"])
+            del limits[case]
+            setting.config_json = {"providers": {"openai": limits}}
+            session.commit()
+    if case == "changed-host":
+        with get_session(database_url) as session:
+            session.get_one(ProviderConnection, "openai").base_url = "https://different.invalid/v1"
+            session.commit()
+        bind_fixture_provider_route(database_url, provider)
+    elif case == "base_url":
+        provider.base_url += "/changed"
+    elif case == "image_output_hosts":
+        provider.image_output_hosts = ("unexpected.invalid",)
+    elif case == "model_namespace_prefix":
+        provider.model_namespace_prefix = "wrong/"
+    elif case == "connection_route":
+        provider.connection_route = None
+    # Registration cannot turn legacy provider-name evidence into route eligibility.
+    refused = _execute(client, _image_payload(), idempotency_key="old-image-proof")
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error_code"] == "routing.no_candidates"
     assert not provider.requests
     probe = client.post(
         "/internal/service/admin/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="probe-for-price"),
         json={"capability": "image_generation", "instance_id": instance_id},
     )
-    assert probe.status_code == 200 and len(provider.requests) == 1
-    saved = client.put(
-        path, json=payload, headers=build_internal_headers(idempotency_key="verified")
-    )
-    assert saved.status_code == 200, saved.text
-    with get_session(database_url) as session:
-        row = session.get_one(ProviderConnection, "openai")
-        row.base_url = "https://different.invalid/v1"
-        session.commit()
-        payload["expected_connection_updated_at"] = row.updated_at.isoformat()
-    payload["expected_model_revision"] = saved.json()["data"]["revision"]
-    stale = client.put(
-        path, json=payload, headers=build_internal_headers(idempotency_key="host-drift")
-    )
-    assert stale.status_code == 409 and len(provider.requests) == 1
+    if case != "valid":
+        assert probe.status_code == 400, probe.text
+        assert probe.json()["data"]["routing_eligible"] is False
+        assert not provider.requests
+        with get_session(database_url) as session:
+            assert not session.scalar(select(ProviderBudgetClaim))
+        return
+    assert probe.status_code == 200, probe.text
+    assert probe.json()["data"]["routing_eligible"] is True
+    request, = provider.requests
+    assert request.input_payload == {"prompt": "A simple solid blue square.", "n": 1}
+    _assert_image_probe_claims(database_url, request.run_id, "reconciled", 0.125)
 
 
 @pytest.mark.parametrize("queued", [False, True])

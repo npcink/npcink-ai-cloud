@@ -13,6 +13,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.api.main import create_app
 from app.core.config import Settings
@@ -24,9 +25,11 @@ from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
     TEST_PORTAL_JWT_SECRET,
+    bind_priced_text_fixture,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
+    seed_openai_model_allowlist,
 )
 
 
@@ -45,6 +48,7 @@ class AlphaProviderAdapter(OpenAIProviderAdapter):
             latency_ms=30,
             tokens_in=7,
             tokens_out=5,
+            reported_usage=NormalizedProviderUsage(7, 5, 7, 0, 0),
             cost=0.0,
         )
 
@@ -58,6 +62,8 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, AlphaProviderAdapter
     init_schema(database_url)
     provider = AlphaProviderAdapter()
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
+    seed_openai_model_allowlist(database_url, model_ids=["gpt-5.5"])
+    bind_priced_text_fixture(database_url, provider)
     settings = Settings(
         _env_file=None,
         project_name="Npcink AI Cloud Test",
@@ -308,7 +314,8 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
     execute_data = execute_response.json()["data"]
     assert execute_data["status"] == "succeeded"
     assert execute_data["provider_id"] == "openai"
-    assert provider.requests
+    request, = provider.requests
+    assert request.profile_id == "text.free-gpt55" and request.skip_legacy_text_cost
     run_id = execute_data["run_id"]
 
     admin_account_response = client.get(
@@ -361,7 +368,7 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
             )
         )
 
-    assert {event.meter_key for event in meter_events} >= {"runs", "provider_calls"}
+    assert {event.meter_key for event in meter_events} >= {"runs", "provider_calls", "cost_cny"}
     assert {event.event_kind for event in audit_events} >= {
         "site.provision",
         "site_key.issue",

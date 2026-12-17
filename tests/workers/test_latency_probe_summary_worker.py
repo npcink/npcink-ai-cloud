@@ -22,7 +22,7 @@ from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.usage.rollup import LATENCY_PROBE_BATCH_SCOPE
 from app.workers.latency_probe_summary import run_once
-from tests.conftest import seed_site_auth
+from tests.conftest import priced_sample_provider, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -44,7 +44,7 @@ def test_latency_probe_worker_generates_active_recent_instance_batches(
         site_status=SITE_STATUS_SUSPENDED,
     )
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = RuntimeService(database_url, providers=priced_sample_provider(database_url))
     result = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",

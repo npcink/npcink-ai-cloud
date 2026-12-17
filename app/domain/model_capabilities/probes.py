@@ -23,13 +23,14 @@ from app.adapters.providers.base import (
 from app.adapters.providers.compatibility import single_user_input
 from app.adapters.providers.openai import normalize_provider_image_output_hosts
 from app.core.db import get_session
-from app.core.models import RunRecord
+from app.core.models import CatalogModel, RunRecord
 from app.domain.audio_generation.artifacts import (
     AUDIO_ARTIFACT_DEFAULT_MAX_BYTES,
     AudioArtifactMaterializationConfig,
     AudioArtifactMaterializationError,
     _audio_bytes_for_candidate,
 )
+from app.domain.catalog.pricing import IMAGE_PRICE_CNY, read_image_price_cny
 from app.domain.image_generation.materialization import clean_provider_image
 from app.domain.image_generation.provider_fetch import (
     PROVIDER_IMAGE_DEFAULT_MAX_BYTES,
@@ -72,10 +73,23 @@ def execute_probe(
     budget_provider_id: str | None = None,
 ) -> ProviderExecutionResult:
     """Reserve, send once outside the DB session, then settle the adapter result."""
+    if (
+        request.profile_id in {"image-generation.probe", "admin.image_delivery_probe"}
+        and request.endpoint_variant == "image_generations"
+    ):
+        if budget_database_url is None:
+            raise ProviderExecutionError(
+                "provider.budget_configuration_missing", "Missing image probe budget.",
+            )
+        return execute_image_probe(budget_database_url, provider, request)[0]
     if budget_guard is None:
         return provider.execute(request)
     if budget_database_url is None:
         raise ValueError("budget database URL is required for provider probes")
+    if request.profile_id == "text.probe":
+        from app.domain.provider_connections.model_tests import execute_text_probe
+
+        return execute_text_probe(budget_database_url, provider, request)
     run = RunRecord(
         run_id=request.run_id,
         site_id=request.site_id,
@@ -116,6 +130,54 @@ def execute_probe(
         raise adapter_error
     assert result is not None
     return result
+
+
+def execute_image_probe(
+    database_url: str, provider: ProviderAdapter, request: ProviderExecutionRequest,
+) -> tuple[ProviderExecutionResult, float]:
+    from app.domain.runtime.provider_budget import NativeTextBudgetAttempt, ProviderBudgetService
+
+    run = RunRecord(
+        run_id=request.run_id,
+        site_id=request.site_id,
+        ability_name=request.ability_name,
+        profile_id=request.profile_id,
+        execution_kind=request.execution_kind,
+        policy_json=request.policy,
+    )
+    budget = ProviderBudgetService()
+    attempt = NativeTextBudgetAttempt(
+        provider.provider_id, request.model_id, request.instance_id, 0,
+    )
+    with get_session(database_url) as session:
+        model = session.get(CatalogModel, request.model_id)
+        run.policy_json = {**request.policy, "routing_candidates": [{
+            "provider_id": provider.provider_id, "instance_id": request.instance_id,
+            "model_id": request.model_id, "endpoint_variant": request.endpoint_variant,
+            IMAGE_PRICE_CNY: read_image_price_cny(model.raw_json) if model else None,
+        }]}
+        receipt = budget.claim_native_image(
+            session=session, run=run, adapter=provider, request=request,
+        )
+        dispatch = receipt.require_dispatch()
+        session.commit()
+        try:
+            result = provider.execute(dispatch)
+            outcome: ProviderExecutionResult | ProviderExecutionError = result
+            if not result.confirms_single_image(receipt.estimated_cost_cny):
+                raise ProviderExecutionError(
+                    "capability_probe.image_invalid", "Expected one confirmed image.",
+                )
+        except ProviderExecutionError as error:
+            outcome = error
+        with budget.native_image_settlement(
+            session=session, run=run, attempt=attempt, receipt=receipt, outcome=outcome,
+        ):
+            pass
+        session.commit()
+        if isinstance(outcome, ProviderExecutionError):
+            raise outcome
+        return outcome, receipt.estimated_cost_cny
 
 
 def vision_probe_fingerprint(
@@ -205,7 +267,10 @@ def _probe_generation(
             endpoint_variant=endpoint_variant,
             trace_id=trace_id,
             input_payload=payload,
-            policy={"capability_probe": True},
+            policy={
+                "capability_probe": True, "allow_fallback": False, "retry_max": 0,
+                "max_output_tokens": 512,
+            },
             timeout_ms=remaining_ms,
         )
         try:
@@ -222,6 +287,8 @@ def _probe_generation(
             ):
                 return CapabilityProbeResult("unsupported", error.error_code)
             return CapabilityProbeResult("verification_failed", error.error_code)
+        if result.finish_reason != "stop":
+            return CapabilityProbeResult("verification_failed", "capability_probe.incomplete")
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if kind == "schema":
             try:
@@ -344,6 +411,13 @@ def probe_image_generation(
 ) -> CapabilityProbeResult:
     """Check one low-cost image route and decode its transient artifact."""
 
+    if endpoint_variant != "image_generations":
+        return CapabilityProbeResult(
+            state="unsupported", error_code="provider.unsupported_operation",
+            detail="Image capability probes only support single-image generation.",
+        )
+    from app.domain.runtime.provider_budget import IMAGE_PROBE_PROMPT
+
     request = ProviderExecutionRequest(
         run_id=run_id,
         site_id=site_id,
@@ -354,19 +428,11 @@ def probe_image_generation(
         instance_id=instance_id,
         endpoint_variant=endpoint_variant,
         trace_id=trace_id,
-        input_payload={
-            "prompt": "A simple solid blue square.",
-            "params": (
-                {"n": 1}
-                if endpoint_variant != "image_edits"
-                else {
-                    "n": 1,
-                    "image_bytes": _PROBE_IMAGE,
-                    "image_mime_type": "image/png",
-                    "image_filename": "capability-probe.png",
-                }
-            ),
-        },
+        input_payload={"prompt": IMAGE_PROBE_PROMPT, "n": 1} if endpoint_variant != "image_edits"
+        else {"prompt": IMAGE_PROBE_PROMPT, "params": {
+            "n": 1, "image_bytes": _PROBE_IMAGE, "image_mime_type": "image/png",
+            "image_filename": "capability-probe.png",
+        }},
         policy={"capability_probe": True, "paid_probe_confirmation": True},
         timeout_ms=timeout_ms,
     )

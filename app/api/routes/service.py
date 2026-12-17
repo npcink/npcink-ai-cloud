@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -66,8 +67,10 @@ from app.domain.catalog.pricing import (
     IMAGE_PRICE_CNY,
     TEXT_PRICE_CNY,
     TEXT_PRICE_FIELDS,
+    current_text_quote,
     project_image_price_cny,
     project_text_price_cny,
+    read_text_price_cny,
 )
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from app.domain.commercial.errors import CommercialServiceError
@@ -87,6 +90,7 @@ from app.domain.model_capabilities.evidence import (
     capability_evidence_is_current,
     capability_evidence_is_fresh,
     capability_route_fingerprint,
+    text_dispatch_fingerprint,
     verified_route_instance_ids,
     verified_routes_by_capability,
 )
@@ -1465,6 +1469,8 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
             {item.provider_id for item in instances}
             | set(provider_model_allowlist.allowed_model_ids_by_provider)
         )
+        sources = execution_connections_by_provider(connections)
+        instance_counts = Counter(row.model_id for row in instances)
         instances_by_id = {instance.instance_id: instance for instance in instances}
         latest_evidence = repository.latest_capability_evidence(
             instances_by_id.keys(), MODEL_CAPABILITIES,
@@ -1520,6 +1526,27 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
                 instance, model, providers_by_id.get(instance.provider_id),
                 capability_evidence=fresh_evidence,
             )
+            # Reuse this Admin read for the existing version-checked price PUT.
+            owners = sources.get(instance.provider_id, [])
+            if (
+                model.feature == "text" and instance.endpoint_variant == "responses"
+                and len(owners) == 1 and instance_counts[instance.model_id] == 1
+            ):
+                route = route_identities.get(instance.provider_id)
+                price_binding = text_dispatch_fingerprint(instance, route) if route else None
+                quote = read_text_price_cny(model.raw_json)
+                if quote is not None and not current_text_quote(
+                    quote, model.revision, price_binding or "",
+                ):
+                    # No old price defaults on a new supplier endpoint, even for zero rates.
+                    projected_instance[TEXT_PRICE_CNY] = {
+                        **(project_text_price_cny(None) or {}), "status": "invalid",
+                    }
+                projected_instance.update(
+                    connection_id=owners[0].connection_id,
+                    expected_connection_updated_at=owners[0].updated_at.isoformat(),
+                    expected_model_revision=model.revision,
+                )
             repair_entry = image_host_repairs.get(instance.instance_id)
             if model.feature == "image_generation" and repair_entry:
                 connection, repair = repair_entry

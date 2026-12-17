@@ -206,7 +206,7 @@ def test_embedding_probe_requires_a_finite_numeric_vector(output, expected_state
     assert provider.request.input_payload["input"] == "Capability probe text."
 
 
-def test_image_generation_probe_requires_a_decodable_transient_artifact() -> None:
+def test_image_generation_probe_requires_a_decodable_transient_artifact(monkeypatch) -> None:
     class _ImageProvider:
         def execute(self, request):
             self.request = request
@@ -229,8 +229,12 @@ def test_image_generation_probe_requires_a_decodable_transient_artifact() -> Non
             )
 
     provider = _ImageProvider()
+    monkeypatch.setattr(
+        "app.domain.model_capabilities.probes.execute_image_probe",
+        lambda url, adapter, request: (adapter.execute(request), 0),
+    )
     result = probe_image_generation(
-        provider=provider,
+        provider=provider, budget_database_url="sqlite://",
         run_id="run_probe",
         site_id="site_probe",
         model_id="image-model",
@@ -240,7 +244,7 @@ def test_image_generation_probe_requires_a_decodable_transient_artifact() -> Non
     )
 
     assert result.state == "verified"
-    assert provider.request.input_payload["params"]["n"] == 1
+    assert provider.request.input_payload["n"] == 1
 
 
 def test_audio_generation_probe_requires_a_valid_audio_candidate() -> None:
