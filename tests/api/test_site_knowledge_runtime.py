@@ -16,6 +16,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL
 from app.adapters.queue.in_memory import InMemoryRuntimeQueue
 from app.api.main import create_app
 from app.core.config import Settings
@@ -23,6 +24,7 @@ from app.core.db import get_session, init_schema
 from app.core.models import (
     Account,
     CreditLedgerEntry,
+    ProviderBudgetClaim,
     ProviderCallRecord,
     RunRecord,
     Site,
@@ -1695,6 +1697,63 @@ def test_writing_support_plan_returns_pre_draft_assistance_without_article_gener
         "auto_publish_instruction",
         "direct_wordpress_write",
     ]
+
+
+@pytest.mark.parametrize("remote", [False, True], ids=["offline", "unpriced-vl"])
+def test_signed_minimal_site_search_uses_only_cloud_pricing(tmp_path: Path, remote: bool) -> None:
+    provider = _FakeEmbeddingProvider(provider_id="siliconflow")
+    url, _, _, client = _build_client(
+        tmp_path,
+        settings_overrides={
+            "site_knowledge_embedding_provider": "siliconflow",
+            "site_knowledge_embedding_model": VL_MODEL,
+            "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
+            "siliconflow_provider_enabled": True,
+            "siliconflow_api_key": "synthetic",
+        }
+        if remote
+        else {},
+        providers={"siliconflow": provider},
+    )
+    payload = {
+        "ability_name": "npcink-cloud/site-knowledge-search",
+        "contract_version": "site_knowledge_search.v1",
+        "execution_pattern": "inline",
+        "input": {"query": "站内资料", "write_posture": "suggestion_only"},
+    }
+    if remote:
+        forged = _execute(
+            client,
+            {
+                **payload,
+                "policy": {"embedding_price_cny": {"price_input": 0, "max_input_tokens": 1}},
+            },
+            idempotency_key="client-quote",
+        )
+        assert forged["status_code"] == 422
+        (error,) = forged["json"]["detail"]
+        assert error["type"] == "extra_forbidden"
+        assert error["loc"] == ["body", "policy", "embedding_price_cny"]
+    first = _execute(client, payload)
+    assert first["status_code"] == 200
+    data = first["json"]["data"]
+    replay = _execute(client, payload, nonce="minimal-search-replay")["json"]["data"]
+    assert replay["run_id"] == data["run_id"]
+    with get_session(url) as session:
+        run = session.scalars(select(RunRecord)).one()
+        assert run.run_id == data["run_id"] and run.site_id == "site_alpha"
+        assert run.profile_id == "site-knowledge.managed" and run.execution_kind == "knowledge"
+        assert "embedding_price_cny" not in run.policy_json
+        assert not provider.requests
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+        assert session.scalar(select(ProviderCallRecord)) is None
+        if remote:
+            assert data["status"] == replay["status"] == "failed"
+            assert run.error_code == "provider.budget_configuration_missing"
+        else:
+            assert data["status"] == replay["status"] == "succeeded"
+            assert data["result"]["direct_wordpress_write"] is False
+            assert data["result"]["evidence_gate"]["allows_site_grounded_assertion"] is False
 
 
 def test_empty_index_search_returns_ready_empty_results(tmp_path: Path) -> None:

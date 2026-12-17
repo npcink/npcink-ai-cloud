@@ -64,6 +64,25 @@ managed requests to:
 This normalization is a static runtime ingress compatibility path, not a Cloud
 ability registry.
 
+### Minimal signed WordPress query
+
+Use the existing site signature, nonce and idempotency key on `POST /v1/runtime/execute`:
+
+```json
+{
+  "ability_name": "npcink-cloud/site-knowledge-search",
+  "contract_version": "site_knowledge_search.v1",
+  "execution_pattern": "inline",
+  "input": {"query": "站内资料", "write_posture": "suggestion_only"}
+}
+```
+
+Cloud normalizes whitespace and keeps up to 500 characters. This is not a billable token bound.
+Check `data.status` before reading results: a failed run is not an empty search. An empty index
+cannot support site claims. Replay the same request with the same idempotency key and a fresh
+nonce to recover the same `run_id`, not to authorize another dispatch. A client-supplied
+`policy.embedding_price_cny` is rejected at ingress (422), even for a zero price.
+
 ## Boundaries
 
 - Results are always `suggestion_only`.
