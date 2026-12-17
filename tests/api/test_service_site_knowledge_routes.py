@@ -54,6 +54,7 @@ def test_admin_site_knowledge_vector_profile_verifies_before_saving(
             output={
                 "embedding": [0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
                 "model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
+                "reported_model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
             },
             latency_ms=19,
             tokens_in=8,
@@ -332,6 +333,7 @@ def test_embedding_verification_budgets_each_authorized_attempt(
             output={
                 "embedding": [0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
                 "model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
+                "reported_model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
             },
             latency_ms=19,
             tokens_in=8,
