@@ -282,7 +282,9 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
             channel="openapi", storage_mode="result_only", retention_ttl=86400,
             input={"messages": [{"role": "user", "content": "Summarize this draft."}]},
         )
-    return payload, TEXT_AI_PROFILE_ID, "Fixture answer"
+    if use in {"text.balanced", "text.free-gpt55"}:
+        payload["profile_id"] = use
+    return payload, payload["profile_id"], "Fixture answer"
 
 
 @pytest.mark.parametrize("use,mode,case", [
@@ -298,6 +300,10 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
     pytest.param(use, "queue", "quote-lost", id=f"{use}-queue-quote-lost")
     for use in ("ordinary", "smart-ask", "classification")
 ] + [
+    pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
+    for use in ("text.balanced", "text.free-gpt55") for mode in ("inline", "queue")
+    for case in ("valid", "free", "unpriced", "usd-limits", "unpriced-legacy", *(["quote-lost"] if mode == "queue" else []))
+] + [
     pytest.param("smart-ask", "queue", "valid-postgres", id="smart-ask-queue-valid-postgres"),
     pytest.param("ordinary", "inline", "unpriced-legacy", id="ordinary-unpriced-with-legacy-limits"),
 ])
@@ -308,7 +314,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
     services = client.app.state.services
     services.providers.clear()
-    controlled_write = case in {"valid", "valid-postgres", "quote-lost"}
+    controlled_write = case in {"free", "valid", "valid-postgres", "quote-lost"}
     payload, profile_id, output = _shared_text_request(use)
     sent: list[str] = []
     monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered legacy FX"))
@@ -341,6 +347,8 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "fixture", settings=services.settings,
         )
         binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        if use in {"text.balanced", "text.free-gpt55"}:
+            binding = session.get_one(RoutingBinding, profile_id)
         has_backup = case in {"unpriced-backup", "bad-backup"}
         binding.candidate_instance_ids = [PRIMARY, BACKUP] if has_backup else [PRIMARY]
         if has_backup:
@@ -380,7 +388,8 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "/internal/service/admin/provider-connections/openai/text-price",
             headers=build_internal_headers(idempotency_key=name), json={
                 **current, "model_id": MODEL, "instance_id": PRIMARY, "endpoint_variant": "responses",
-                "unit": CNY_TEXT_PRICE_UNIT, "price_input": price_input, "price_output": 8, "price_cache_read": 0.04,
+                "unit": CNY_TEXT_PRICE_UNIT, "price_input": price_input,
+                "price_output": 8 if price_input else 0, "price_cache_read": 0.04 if price_input else 0,
             },
         )
         assert result.status_code == 200, result.text
@@ -395,7 +404,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             json={"expected_revision": None, "providers": [{"provider_id": "openai", **limits}]},
         )
         assert saved.status_code == 200, saved.text
-        price_revision = publish_price(name="published-price", price_input=2)
+        price_revision = publish_price(name="published-price", price_input=0 if case == "free" else 2)
         assert not sent
     if mode == "queue":
         payload.update(execution_pattern="whole_run_offload", task_backend={
@@ -440,11 +449,12 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             assert all(event.meter_key == "runs" for event in session.scalars(select(UsageMeterEvent)))
         assert not sent
         return
+    amount = 0 if case == "free" else 0.00182
     retained = _get_result(client, run_id)
     assert retained.status_code == 200, retained.text
     call, = retained.json()["data"]["provider_calls"]
     assert "cost" not in call and call["provider_cost_cny"] == {
-        "amount": 0.00182, "status": "complete", "known_count": 1, "unknown_count": 0,
+        "amount": amount, "status": "complete", "known_count": 1, "unknown_count": 0,
         "legacy_missing_snapshot_count": 0,
     }
     with get_session(url) as session:
@@ -452,13 +462,13 @@ def test_native_text_static_preflight_before_commercial_acceptance(
         assert run.status == "succeeded"
         assert run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY]["revision"] == price_revision
         claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {("CNY", "reconciled", 0.00182)}
+        assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {("CNY", "reconciled", amount)}
         assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
         payments = list(session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
         )))
         assert [(row.meter_key, row.quantity, row.currency) for row in payments] == [
-            ("cost_cny", 0.00182, "CNY"),
+            ("cost_cny", amount, "CNY"),
         ]
         assert sent == ["/v1/responses"]
 

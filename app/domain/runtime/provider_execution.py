@@ -437,6 +437,18 @@ class RuntimeProviderExecutionService:
             )
         budget.native_limits(session, (c.provider_id for c in candidates))
 
+    def needs_text_budget(
+        self, profile_id: str, execution_kind: str, candidates: Sequence[ProviderCandidate],
+    ) -> bool:
+        # Production execution adapters carry their DB connection identity. A missing
+        # quote or stripped queue proof must not turn a managed route into a sample.
+        return requires_native_text_pricing(profile_id, execution_kind) or (
+            execution_kind == "text" and any(
+                getattr(self.providers.get(c.provider_id), "connection_route", None) is not None
+                for c in candidates
+            )
+        )
+
     def _require_native_text_chain(
         self, *, execution_kind: str, policy: dict[str, object],
         candidates: Sequence[ProviderCandidate],
@@ -499,7 +511,7 @@ class RuntimeProviderExecutionService:
                 fail_candidate(None, False, error.error_code, IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE)
                 return
         elif (
-            requires_native_text_pricing(run.profile_id, run.execution_kind)
+            self.needs_text_budget(run.profile_id, run.execution_kind, candidates)
             or has_saved_text_price_cny(policy)
             or any(getattr(c, "text_price_cny", None) is not None or getattr(c, "image_price_cny", None) is not None for c in candidates)
         ):

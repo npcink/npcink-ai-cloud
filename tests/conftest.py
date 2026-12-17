@@ -270,12 +270,36 @@ def bind_fixture_provider_route(
         adapter.connection_route = provider_connection_route(row)
 
 
+def bind_priced_text_fixture(database_url: str, adapter: Any) -> None:
+    """Give each sample slot its own model so one frozen quote cannot authorize another slot."""
+    with get_session(database_url) as session:
+        row = session.get_one(ProviderConnection, "openai")
+        if session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET) is None:
+            models = list(row.config_json["model_ids"])
+            instances = list(session.scalars(select(CatalogInstance).join(CatalogModel).where(
+                CatalogInstance.provider_id == "openai", CatalogModel.feature == "text",
+                CatalogModel.model_id.in_(models),
+            )))
+            for instance in instances:
+                if instance.model_id != "gpt-4.1-mini" or instance.instance_id.endswith("-balanced"):
+                    continue
+                instance.model_id = f"fixture-{instance.instance_id}"
+                models.append(instance.model_id)
+                session.add(CatalogModel(model_id=instance.model_id, provider_id="openai",
+                    family="gpt-4.1", feature="text", status="available", revision="fixture"))
+            row.config_json = {**row.config_json, "model_ids": models}
+            session.flush()
+            seed_text_pricing(session, [instance.instance_id for instance in instances])
+            session.commit()
+    bind_fixture_provider_route(database_url, adapter)
+
+
 def bound_openai_fixture(
     database_url: str, adapter: ProviderAdapter | None = None,
 ) -> ProviderAdapter:
     """Use offline execution under the same saved identity as these contract fixtures."""
     chosen = OpenAIProviderAdapter(api_key=None) if adapter is None else adapter
-    bind_fixture_provider_route(database_url, chosen)
+    bind_priced_text_fixture(database_url, chosen)
     return chosen
 
 

@@ -406,6 +406,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
             "health_status",
             "capability_tags",
             TEXT_PRICE_CNY,
+            "image_price_cny",
             "revision",
             "updated_at",
         }
@@ -424,6 +425,7 @@ def test_stats_response_shapes_are_stable(tmp_path: Path) -> None:
         "health_status",
         "capability_tags",
         TEXT_PRICE_CNY,
+        "image_price_cny",
         "revision",
         "updated_at",
     }

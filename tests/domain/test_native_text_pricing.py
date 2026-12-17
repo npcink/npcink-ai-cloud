@@ -227,7 +227,9 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
                 )
 
         marked_request = queued_request("cny-quote")
-        snapshot_candidates = service.resolve(marked_request)["candidates"]
+        assert TEXT_PRICE_CNY not in service.resolve(marked_request)["selected_candidate"]
+        route = service.routing_service.resolve(profile_id=marked_request.profile_id, execution_kind="text")
+        snapshot_candidates = service._apply_routing_snapshot({}, route)["routing_candidates"]
         saved = snapshot_candidates[0]
         assert saved[TEXT_PRICE_CNY] == QUOTE
         legacy_price_keys = ("price_input", "price_output", "price_cache_read", "price_cache_write")
@@ -370,7 +372,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             saved = result["candidates"]
             assert len(saved) == 1 and saved[0]["model_id"] == "deepseek-flash"
             assert saved[0]["endpoint_variant"] == "responses"
-            assert saved[0].get(TEXT_PRICE_CNY) == QUOTE, profile_id
+            assert TEXT_PRICE_CNY not in saved[0], profile_id
+            route = service.routing_service.resolve(profile_id=profile_id, execution_kind=execution_kind)
+            assert route.candidates[0].text_price_cny == QUOTE, profile_id
             expected = "A verified CNY text quote" if execution_kind == "text" else "native CNY pricing"
             with pytest.raises(RuntimeErrorBase, match=expected) as blocked:
                 service.execute(request)

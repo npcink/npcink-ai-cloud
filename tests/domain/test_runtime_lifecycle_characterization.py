@@ -24,7 +24,7 @@ from app.domain.runtime.errors import (
 )
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
-from tests.conftest import bind_fixture_provider_route, seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 PAST_RETENTION = datetime(2000, 1, 1, tzinfo=UTC)
 FUTURE_CLEANUP = datetime(2100, 1, 1, tzinfo=UTC)
@@ -59,7 +59,7 @@ def _setup_runtime(
     init_schema(database_url)
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
     seed_openai_model_allowlist(database_url)
-    bind_fixture_provider_route(database_url, provider)
+    bind_priced_text_fixture(database_url, provider)
     seed_site_auth(database_url, site_id="site_alpha")
     seed_site_auth(database_url, site_id="site_beta", key_id="key_beta")
     settings = Settings(

@@ -40,7 +40,7 @@ from app.domain.runtime.models import (
     RuntimeRequest,
 )
 from app.domain.runtime.service import RuntimeService
-from tests.conftest import bind_fixture_provider_route, seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -62,7 +62,7 @@ def _runtime_service(
             internal_auth_token="i" * 32,
         )
     service = RuntimeService(database_url, settings=settings, **kwargs)
-    bind_fixture_provider_route(database_url, service.providers["openai"])
+    bind_priced_text_fixture(database_url, service.providers["openai"])
     return service
 
 

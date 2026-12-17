@@ -29,7 +29,7 @@ from tests.api.service_routes_test_support import (
     _seed_openai_text_model_allowlist,
 )
 from tests.conftest import (
-    bind_fixture_provider_route,
+    bind_priced_text_fixture,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
@@ -436,7 +436,7 @@ def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
         },
     )
     _seed_openai_text_model_allowlist(database_url)
-    bind_fixture_provider_route(database_url, provider)
+    bind_priced_text_fixture(database_url, provider)
     seed_site_auth(
         database_url,
         site_id="site_diag",

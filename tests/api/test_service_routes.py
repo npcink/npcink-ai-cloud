@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -29,7 +30,7 @@ from tests.api.service_routes_test_support import (
     _seed_openai_text_model_allowlist,
 )
 from tests.conftest import (
-    bind_fixture_provider_route,
+    bind_priced_text_fixture,
     build_auth_headers,
     build_internal_headers,
     merge_json_headers,
@@ -454,10 +455,14 @@ def test_service_site_keys_support_limit_offset_and_desc_sort(tmp_path: Path) ->
 def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     tmp_path: Path,
 ) -> None:
-    provider = OpenAIProviderAdapter()
+    provider = OpenAIProviderAdapter(transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
+        "choices": [{"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+    })))
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
     _seed_openai_text_model_allowlist(database_url)
-    bind_fixture_provider_route(database_url, provider)
+    bind_priced_text_fixture(database_url, provider)
+    provider.allow_http_without_api_key = True
 
     client.post(
         "/internal/service/accounts",

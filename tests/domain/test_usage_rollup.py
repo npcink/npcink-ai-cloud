@@ -32,7 +32,7 @@ from app.domain.usage.rollup import (
     UsageRollupService,
 )
 from app.domain.usage.service import UsageService
-from tests.conftest import bind_fixture_provider_route, seed_openai_model_allowlist, seed_site_auth
+from tests.conftest import bind_priced_text_fixture, seed_openai_model_allowlist, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -458,7 +458,7 @@ def test_usage_rollup_service_writes_summary_profile_and_instance_snapshots(
     seed_site_auth(database_url, site_id="site_alpha")
 
     runtime = RuntimeService(database_url)
-    bind_fixture_provider_route(database_url, runtime.providers["openai"])
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
     runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -558,7 +558,7 @@ def test_usage_rollup_service_stores_router_performance_projection_batches(
     seed_site_auth(database_url, site_id="site_alpha")
 
     runtime = RuntimeService(database_url)
-    bind_fixture_provider_route(database_url, runtime.providers["openai"])
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
     runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -639,7 +639,7 @@ def test_usage_rollup_service_stores_router_diagnostics_projection_batches(
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
     runtime = RuntimeService(database_url)
-    bind_fixture_provider_route(database_url, runtime.providers["openai"])
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
     runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -707,7 +707,7 @@ def test_usage_rollup_service_stores_latency_probe_projection_batches(
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
     runtime = RuntimeService(database_url)
-    bind_fixture_provider_route(database_url, runtime.providers["openai"])
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
     runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -846,7 +846,7 @@ def test_usage_rollup_service_stores_alert_provider_degradation_batches(
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
 
     runtime = RuntimeService(database_url)
-    bind_fixture_provider_route(database_url, runtime.providers["openai"])
+    bind_priced_text_fixture(database_url, runtime.providers["openai"])
     runtime_result = runtime.execute(
         RuntimeRequest(
             site_id="site_alpha",

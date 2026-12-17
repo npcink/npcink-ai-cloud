@@ -84,7 +84,6 @@ from app.domain.hosted_model_defaults import (
     LEGACY_BALANCED_TEXT_PROFILE_ID,
     VISION_AI_PROFILE_ID,
     requires_native_image_pricing,
-    requires_native_text_pricing,
 )
 from app.domain.image_context_evidence.contracts import (
     IMAGE_CONTEXT_EVIDENCE_ABILITIES,
@@ -535,7 +534,9 @@ class RuntimeService:
         # The routing snapshot already contains the public candidates in dispatch order.
         candidates = cast(list[dict[str, object]], merged_policy["routing_candidates"])
         for candidate in candidates:
-            candidate.pop(IMAGE_PRICE_CNY, None)  # Internal price and route proof, not a public plan.
+            # Internal prices and route proofs are not part of a public plan.
+            candidate.pop(IMAGE_PRICE_CNY, None)
+            candidate.pop(TEXT_PRICE_CNY, None)
         task_backend_status = "queued" if should_enqueue else "running"
 
         return {
@@ -614,7 +615,9 @@ class RuntimeService:
                 request, resolution, execution_contract, slot_policy=slot_policy,
             )
             merged_policy["request_identity_version"] = CLIENT_REQUEST_IDENTITY_VERSION
-            native_text = requires_native_text_pricing(request.profile_id, request.execution_kind)
+            native_text = self.provider_execution_service.needs_text_budget(
+                request.profile_id, request.execution_kind, resolution.candidates,
+            )
             if native_text and not frozen_text_routes_match(
                 CatalogRepository(session), policy=merged_policy,
                 candidates=resolution.candidates, adapters=self.providers,
@@ -2832,7 +2835,9 @@ class RuntimeService:
 
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         candidates = self._deserialize_routing_candidates(policy)
-        native_text = requires_native_text_pricing(run.profile_id, run.execution_kind)
+        native_text = self.provider_execution_service.needs_text_budget(
+            run.profile_id, run.execution_kind, candidates,
+        )
         if (
             not native_text and not requires_native_image_pricing(run.profile_id, run.execution_kind)
             and not candidates and FROZEN_TEXT_ROUTES not in policy
@@ -2843,8 +2848,12 @@ class RuntimeService:
                 profile_id=run.profile_id,
                 execution_kind=run.execution_kind,
             )
-            policy = self._apply_routing_snapshot(policy, resolution)
             candidates = resolution.candidates
+            native_text = self.provider_execution_service.needs_text_budget(
+                run.profile_id, run.execution_kind, candidates,
+            )
+            if not native_text:
+                policy = self._apply_routing_snapshot(policy, resolution)
         if run.policy_json is not policy:
             run.policy_json = policy
 
