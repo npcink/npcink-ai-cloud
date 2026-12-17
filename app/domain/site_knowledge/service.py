@@ -109,6 +109,7 @@ if TYPE_CHECKING:
         RuntimeProviderExecutionService,
     )
 from app.domain.site_knowledge.rerankers import (
+    MAX_SEARCH_QUERY_CHARS,
     SiteKnowledgeReranker,
     SiteKnowledgeRerankError,
     build_site_knowledge_reranker,
@@ -118,7 +119,6 @@ MAX_CHUNK_CHARS = 900
 CHUNK_OVERLAP_CHARS = 120
 MAX_DOCUMENT_CONTENT_CHARS = 50000
 MAX_CHUNKS_PER_DOCUMENT = 64
-MAX_SEARCH_QUERY_CHARS = 500
 MAX_SEARCH_FILTER_ITEMS = 20
 MAX_SYNC_POST_IDS = 1000
 MAX_FALLBACK_SEARCH_CHUNKS = 5000

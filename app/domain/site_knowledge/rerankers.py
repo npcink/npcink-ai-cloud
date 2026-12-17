@@ -9,7 +9,10 @@ import httpx
 
 from app.core.config import Settings
 from app.domain.provider_response import response_too_large
+from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_BASE_URL
 
+MAX_SEARCH_QUERY_CHARS = 500
+MAX_SILICONFLOW_RERANK_CANDIDATES = 30
 MAX_RERANK_DOCUMENT_CHARS = 1600
 MAX_RERANK_RESPONSE_BYTES = 2_000_000
 
@@ -53,12 +56,16 @@ def build_site_knowledge_reranker(settings: Settings) -> SiteKnowledgeReranker |
     )
 
 
-@dataclass(slots=True)
+@dataclass(frozen=True, slots=True)
 class SiliconFlowSiteKnowledgeReranker:
     """Protocol only: no settings registration or default transport."""
 
-    client: httpx.Client
+    transport: httpx.MockTransport
     model = "Qwen/Qwen3-Reranker-0.6B"
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.transport, httpx.MockTransport):
+            raise TypeError("Offline rerank requires MockTransport")
 
     def rerank(self, *, query: str, results: list[dict[str, object]]) -> RerankOutcome:
         count = len(results)
@@ -75,28 +82,34 @@ class SiliconFlowSiteKnowledgeReranker:
         if (
             not isinstance(query, str)
             or not query.strip()
+            or len(query) > MAX_SEARCH_QUERY_CHARS
+            or count > MAX_SILICONFLOW_RERANK_CANDIDATES
+            or any(not isinstance(row, dict) for row in results)
             or any(
                 row.get(key) is not None and not isinstance(row[key], str)
                 for row in results
                 for key in ("title", "match_context", "chunk")
             )
         ):
-            raise SiteKnowledgeRerankError("site_knowledge.rerank_invalid_input", "Expected text")
+            raise SiteKnowledgeRerankError(
+                "site_knowledge.rerank_invalid_input", "Invalid rerank group"
+            )
         documents = [_document_text(row) for row in results]
         if not all(documents):
             raise SiteKnowledgeRerankError("site_knowledge.rerank_invalid_input", "Missing text")
         try:
-            response = self.client.post(
-                "/v1/rerank",
-                follow_redirects=False,
-                json={
-                    "model": self.model,
-                    "query": query,
-                    "documents": documents,
-                    "top_n": count,
-                    "return_documents": False,
-                },
-            )
+            with httpx.Client(transport=self.transport, trust_env=False) as client:
+                response = client.post(
+                    f"{SITE_KNOWLEDGE_VECTOR_BASE_URL}/rerank",
+                    follow_redirects=False,
+                    json={
+                        "model": self.model,
+                        "query": query,
+                        "documents": documents,
+                        "top_n": count,
+                        "return_documents": False,
+                    },
+                )
             response.raise_for_status()
         except httpx.HTTPError as error:
             raise SiteKnowledgeRerankError(
