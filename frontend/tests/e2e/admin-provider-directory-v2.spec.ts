@@ -1386,6 +1386,11 @@ test('provider failures show one localized reason near the affected row', async 
   });
   await page.goto('/admin/ai-resources');
   for (const [code, text] of [
+    ['provider.budget_exceeded', '本次请求将超出供应商预算'],
+    ['provider.budget_configuration_missing', '供应商预算配置不完整'],
+    ['provider.budget_dispatch_replayed', '未重复发送'],
+    ['web_search.unsupported_source', '不支持此搜索来源'],
+    ['web_search.source_unavailable', '当前搜索来源不可用'],
     ['provider.auth_invalid', '供应商认证失败'],
     ['provider.network_error', '无法连接供应商'],
     ['provider.timeout', '供应商请求超时'],
