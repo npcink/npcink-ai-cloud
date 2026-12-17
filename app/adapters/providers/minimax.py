@@ -839,7 +839,7 @@ class MiniMaxProviderAdapter:
             latency_ms=latency_ms,
             tokens_in=usage_characters,
             tokens_out=0,
-            cost=self._estimate_cost(request, usage_characters),
+            cost=0.0,
         )
 
     def _execute_sample(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -873,7 +873,7 @@ class MiniMaxProviderAdapter:
             latency_ms=latency_ms,
             tokens_in=usage_characters,
             tokens_out=0,
-            cost=self._estimate_cost(request, usage_characters),
+            cost=0.0,
         )
 
     def _audio_b64_from_response(self, data_payload: dict[str, Any]) -> str:
@@ -890,11 +890,6 @@ class MiniMaxProviderAdapter:
             except ValueError:
                 return ""
         return ""
-
-    def _estimate_cost(self, request: ProviderExecutionRequest, usage_characters: int) -> float:
-        if request.price_input is None:
-            return 0.0
-        return round((usage_characters / 1_000_000) * max(0.0, request.price_input), 6)
 
     def _map_http_status_error(self, status_code: int) -> str:
         if status_code == 401:
