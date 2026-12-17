@@ -24,6 +24,7 @@ from app.adapters.providers.registry import execution_connections_by_provider
 from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
 from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL
 from app.core.config import Settings, get_settings
+from app.core.db import begin_sqlite_write
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import ProviderConnection, Site
 from app.domain.agent_workflow_metadata import (
@@ -1388,7 +1389,7 @@ class SiteKnowledgeService:
         row = self._embedding_source()
         if row is None or not is_local_preview_embedding_connection(self.settings, row):
             return None
-        config = row.config_json
+        config = row.config_json or {}
         if (
             row.connection_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID
             and row.source_role == "execution_source"
@@ -1430,19 +1431,15 @@ class SiteKnowledgeService:
 
     def _publish_remote_refresh(self, site_id: str, pending: list[dict[str, Any]]) -> None:
         session = self.repository.session
-        connection = session.connection()
-        if (
-            connection.dialect.name == "sqlite"
-            and not connection.connection.driver_connection.in_transaction
-        ):
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        begin_sqlite_write(session)
         run = self.budget_run
-        assert run is not None
+        assert run is not None and run.policy_json is not None
         quote = run.policy_json["embedding_price_cny"]
         session.refresh(run, with_for_update=True)
         if (
             run.cancel_requested_at
             or run.status != "running"
+            or not isinstance(run.policy_json, dict)
             or run.policy_json.get("embedding_price_cny") != quote
         ):
             raise SiteKnowledgeBackendError(
@@ -1548,7 +1545,8 @@ class SiteKnowledgeService:
             budget_attempt_id=self._next_embedding_attempt_id(run_id),
         )
         if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
-            if self.remote_execution is None or self.budget_run is None:
+            if (self.remote_execution is None or self.budget_run is None
+                    or self.budget_run.policy_json is None):
                 raise SiteKnowledgeBackendError(
                     "provider.budget_configuration_missing", "standalone run required"
                 )

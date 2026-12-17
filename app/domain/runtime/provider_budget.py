@@ -41,7 +41,7 @@ from app.adapters.providers.registry import (
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL, SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
-from app.core.db import build_postgres_advisory_lock_material
+from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
     CatalogInstance,
@@ -835,7 +835,7 @@ class ProviderBudgetService:
     ) -> None:
         if not claim_ids:
             return
-        self._begin_sqlite_budget_write(session)
+        begin_sqlite_write(session)
         counters, claims = self._lock_claims(session, claim_ids)
         self._apply_settlement(counters, claims, unit=_USD, amount=actual_cost_usd)
         session.flush()
@@ -1097,7 +1097,8 @@ class ProviderBudgetService:
         *, unit: str, amount: float | None, status: str = "reconciled",
     ) -> None:
         # Reject the entire unit mismatch before applying either period's delta.
-        for row in [*counters.values(), *claims]:
+        rows: list[ProviderBudgetClaim | ProviderBudgetCounter] = [*counters.values(), *claims]
+        for row in rows:
             self._require_unit(row.unit, unit)
         now = self.now_factory().astimezone(UTC)
         for claim in claims:
@@ -1195,8 +1196,8 @@ class ProviderBudgetService:
             )
         )
         by_provider: dict[str, list[ProviderBudgetCounter]] = {}
-        for counter in counters:
-            by_provider.setdefault(counter.provider_id, []).append(counter)
+        for entry in counters:
+            by_provider.setdefault(entry.provider_id, []).append(entry)
         by_scope = {counter.scope_key: counter for counter in counters}
         cny_counters = {
             r.provider_id
@@ -1435,7 +1436,7 @@ class ProviderBudgetService:
         return None
 
     def lock_budget_settings_row(self, session: Session) -> tuple[ServiceSetting | None, bool]:
-        self._begin_sqlite_budget_write(session)
+        begin_sqlite_write(session)
 
         def locked_row() -> ServiceSetting | None:
             return session.get(
@@ -1474,17 +1475,6 @@ class ProviderBudgetService:
                 retryable=False,
             )
 
-    @staticmethod
-    def _begin_sqlite_budget_write(session: Session) -> None:
-        connection = session.connection()
-        if connection.dialect.name != "sqlite":
-            return
-        if not connection.connection.driver_connection.in_transaction:
-            # SQLite's legacy driver mode does not start a DB transaction for a
-            # SELECT or SAVEPOINT. Start the caller's write transaction explicitly
-            # so releasing a savepoint cannot commit it, and serialize writers.
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
-
     def _lock_dispatch(self, session: Session, dispatch_key: str) -> None:
         if session.get_bind().dialect.name == "postgresql":
             material = build_postgres_advisory_lock_material(
@@ -1495,7 +1485,7 @@ class ProviderBudgetService:
                 {"material": material},
             )
         else:
-            self._begin_sqlite_budget_write(session)
+            begin_sqlite_write(session)
 
     @staticmethod
     def _ensure_counter(

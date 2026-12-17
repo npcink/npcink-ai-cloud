@@ -135,6 +135,17 @@ def get_session(database_url: str) -> Iterator[Session]:
         session.close()
 
 
+def begin_sqlite_write(session: Session) -> None:
+    """Serialize before reads; a legacy SQLite SAVEPOINT alone can commit too early."""
+    connection = session.connection()
+    if connection.dialect.name == "sqlite":
+        driver = connection.connection.driver_connection
+        if driver is None:
+            raise RuntimeError("SQLite driver is not connected")
+        if not driver.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+
+
 def init_schema(database_url: str) -> None:
     # Test-only helper for sqlite fixtures and focused local harnesses.
     engine = get_engine(database_url)

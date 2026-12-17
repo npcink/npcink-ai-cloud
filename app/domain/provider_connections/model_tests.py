@@ -187,6 +187,7 @@ def execute_model_test(
             # closed for this attempted provider.
             has_native_budget = True
         else:
+            assert isinstance(setting_config, dict)
             setting_providers = setting_config.get("providers", {})
             if provider_id in setting_providers:
                 current_setting_budget = setting_providers[provider_id]

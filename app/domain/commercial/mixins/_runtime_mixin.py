@@ -871,9 +871,9 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 record_metric("cost_cny", snapshot_cny, ACCOUNTING_CURRENCY, cost_payload)
 
         for meter_key in ("input_tokens_uncached", "cache_read_tokens", "cache_write_tokens"):
-            quantity = self._coerce_float(normalized_usage_context.get(meter_key))
-            if quantity > 0:
-                record_metric(meter_key, quantity, None, base_payload)
+            token_quantity = self._coerce_float(normalized_usage_context.get(meter_key))
+            if token_quantity > 0:
+                record_metric(meter_key, token_quantity, None, base_payload)
 
     @staticmethod
     def _runtime_usage_meter_context(

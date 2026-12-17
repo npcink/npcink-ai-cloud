@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
-from app.core.db import build_postgres_advisory_lock_material
+from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.models import (
     CatalogCapabilityEvidence,
     CatalogInstance,
@@ -46,13 +46,7 @@ class CatalogRepository:
         self.session = session
 
     def begin_publication(self) -> None:
-        connection = self.session.connection()
-        if (
-            connection.dialect.name == "sqlite"
-            and not connection.connection.driver_connection.in_transaction
-        ):
-            # SQLite ignores FOR UPDATE, so serialize publication before reading the footprint.
-            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        begin_sqlite_write(self.session)
 
     def lock_provider_model_identity(self, provider_id: str) -> None:
         if self.session.get_bind().dialect.name == "postgresql":
