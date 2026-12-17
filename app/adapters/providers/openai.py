@@ -955,7 +955,6 @@ class OpenAIProviderAdapter:
         *,
         sent_payload: dict[str, Any],
     ) -> ProviderExecutionResult:
-        cost_estimate: TokenCostEstimate | None
         if request.endpoint_variant in {"embeddings", "ollama_embeddings"}:
             data = response_json.get("data")
             first_embedding = data[0] if isinstance(data, list) and data else {}
@@ -975,7 +974,6 @@ class OpenAIProviderAdapter:
                 input_field="prompt_tokens",
                 output_field="completion_tokens",
             )
-            cost_estimate = self._estimate_cost_details(request, normalized_usage)
             output = {
                 "embedding": embedding if isinstance(embedding, list) else [],
                 "dimensions": len(embedding) if isinstance(embedding, list) else 0,
@@ -986,7 +984,7 @@ class OpenAIProviderAdapter:
             }
             return ProviderExecutionResult.from_usage(
                 output=output, latency_ms=latency_ms,
-                usage=normalized_usage, estimate=cost_estimate,
+                usage=normalized_usage, estimate=None,
             )
 
         if request.endpoint_variant in {"image_generations", "image_edits"}:
@@ -1409,7 +1407,9 @@ class OpenAIProviderAdapter:
             tokens_out=tokens_out,
             cost=(
                 0.0
-                if request.skip_legacy_text_cost or media_candidates
+                if request.skip_legacy_text_cost or request.execution_kind in {
+                    "embedding", "image_generation",
+                }
                 else self._estimate_cost_details(
                     request,
                     NormalizedProviderUsage(
