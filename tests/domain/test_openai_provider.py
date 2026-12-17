@@ -1604,6 +1604,7 @@ def test_openai_adapter_executes_embeddings_over_http() -> None:
     assert result.usage_context()["input_tokens_uncached"] == 4
     assert result.tokens_in == 4
     assert result.tokens_out == 0
+    assert result.cost == 0 and result.budget_cost_usd() is None
 
 
 @pytest.mark.parametrize("image", [False, True])
@@ -1635,6 +1636,17 @@ def test_ollama_embeddings_use_native_multimodal_transport_and_usage(
     assert result.output["embedding"] == [0.1, 0.2]
     assert result.tokens_in == 7
     assert result.tokens_out == 0
+    assert result.cost == 0 and result.budget_cost_usd() is None
+
+
+def test_sample_embedding_does_not_apply_legacy_text_prices() -> None:
+    request = _build_request(
+        execution_kind="embedding", endpoint_variant="embeddings",
+        model_id="synthetic", input_payload={"text": "one two three four"},
+    )
+    result = OpenAIProviderAdapter().execute(request)
+    assert result.tokens_in == 4
+    assert result.cost == 0 and result.budget_cost_usd() is None
 
 
 def test_openai_adapter_executes_image_generation_over_http() -> None:
