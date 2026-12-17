@@ -244,7 +244,20 @@ def test_image_generation_probe_requires_a_decodable_transient_artifact(monkeypa
     )
 
     assert result.state == "verified"
-    assert provider.request.input_payload["n"] == 1
+    from app.domain.runtime.provider_budget import IMAGE_PROBE_PROMPT
+
+    assert provider.request.input_payload == {"prompt": IMAGE_PROBE_PROMPT, "n": 1}
+
+
+def test_image_generation_probe_rejects_edits_before_budget_or_dispatch() -> None:
+    provider = _ProbeProvider()
+    result = probe_image_generation(
+        provider=provider, run_id="run_edit", site_id="site_probe", model_id="image-model",
+        instance_id="image-instance", endpoint_variant="image_edits", trace_id="trace_edit",
+    )
+    assert result.state == "unsupported"
+    assert result.error_code == "provider.unsupported_operation"
+    assert provider.request is None
 
 
 def test_audio_generation_probe_requires_a_valid_audio_candidate() -> None:

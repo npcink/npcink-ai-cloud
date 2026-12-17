@@ -45,11 +45,6 @@ from app.domain.model_capabilities.contracts import (
 if TYPE_CHECKING:
     from app.domain.runtime.provider_execution import ProviderBudgetGuard
 
-# A deterministic, non-sensitive fixture. Probe requests must never persist it.
-_PROBE_IMAGE = bytes.fromhex(
-    "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c02"
-    "0000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082"
-)
 _UNSUPPORTED_VISION_ERROR = re.compile(
     r"(?:unsupported|not supported|does not support|cannot process).*(?:image|vision|modalit)",
     re.IGNORECASE,
@@ -428,11 +423,7 @@ def probe_image_generation(
         instance_id=instance_id,
         endpoint_variant=endpoint_variant,
         trace_id=trace_id,
-        input_payload={"prompt": IMAGE_PROBE_PROMPT, "n": 1} if endpoint_variant != "image_edits"
-        else {"prompt": IMAGE_PROBE_PROMPT, "params": {
-            "n": 1, "image_bytes": _PROBE_IMAGE, "image_mime_type": "image/png",
-            "image_filename": "capability-probe.png",
-        }},
+        input_payload={"prompt": IMAGE_PROBE_PROMPT, "n": 1},
         policy={"capability_probe": True, "paid_probe_confirmation": True},
         timeout_ms=timeout_ms,
     )
@@ -494,11 +485,7 @@ def probe_image_generation(
         else:
             raise ValueError("image candidate has no transient source")
     except ProviderImageFetchError as error:
-        if (
-            endpoint_variant != "image_edits"
-            and error.reason_code == "host_not_allowlisted"
-            and candidate.source_url
-        ):
+        if error.reason_code == "host_not_allowlisted" and candidate.source_url:
             try:
                 host = normalize_provider_image_output_hosts(
                     [urlsplit(candidate.source_url).hostname or ""]

@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**P3 旧预算调用审计（2026-12-18，#1550 已合并 `1f1dad6e`）。** `runtime/provider_budget.py` 的 `reserve_legacy` 仍由 `claim_for_dispatch` 调用，非测试专用。`runtime/provider_execution.py` 未切换的非文本候选、`image_context_evidence/service.py` 专用视觉、`model_capabilities/probes.py` 的视觉、向量（含 `site_knowledge/vector_profile.py` 的 BGE 保存探测）及音频探测仍依赖旧保护；`advisor/service.py` 总结器暂停保留。文本与单张生成探测走人民币；`site_knowledge/service.py` 的 VL 分段走人民币，本地 Ollama 仍查旧回执防重。旧 USD 直调夹具验证历史、跨期与竞争，不是新业务入口。
+
 **P2 独立向量空间（2026-12-18，离线）。** `siliconflow:Qwen/Qwen3-VL-Embedding-8B` 独立于 BGE-M3 和本地开发 Ollama。仅验证单条文本、固定线路、4096 维 COSINE 合同和现有人民币分段账本；未验证目标账号实返维度、有效报价和含包装计费上界。不开通保存或真实派发，不切槽、不重建。
 
 **P1 知识库重排（2026-12-18，#1549 已合并 `63c4aab3`）。** 仅受管 `rerank_provider` 指向硅基流动 `Qwen/Qwen3-Reranker-0.6B`，默认关闭。精确和语义组各自核验、预占、结算；单候选不发。只用合成冻结报价与 MockTransport 验证；尚无可信单价、计费上界和真实派发授权，连接保存不等于可用。基线 #1548（`59556bdd`）已合并。封网门禁与扩围 363 过，未配置临时 PostgreSQL 的 26 例跳过。
