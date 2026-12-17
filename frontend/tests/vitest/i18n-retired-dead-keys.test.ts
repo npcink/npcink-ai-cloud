@@ -333,6 +333,12 @@ const retiredDeadKeyBatch20260922 = [
 ];
 
 describe('i18n retired dead keys', () => {
+  it('does not advertise retired connection templates in either locale', () => {
+    for (const catalog of Object.values(translations)) {
+      expect(Object.keys(catalog).filter(key => key.startsWith('admin.provider_template_'))).toEqual([]);
+    }
+  });
+
   it('keeps the retired dead keys out of every locale catalog', () => {
     for (const locale of Object.keys(translations) as Array<
       keyof typeof translations

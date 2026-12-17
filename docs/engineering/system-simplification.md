@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**旧供应商残留复核（2026-12-18，#1551 已合并 `dcecddfd`）。** 删除中英文运行字典中无静态或动态消费者的旧连接模板提示。`registry.py` 的旧种类供历史行识别和退出，`config.py` 的旧密钥名用于生产拒绝；OpenAI 样例仅限开发和测试，不是线上自动直连。`service_settings.py` 保留旧预占下界，不开放编辑；旧正成本 FX 写方仍依赖下列 P3 调用链。
+
 **P3 旧预算调用审计（2026-12-18，#1550 已合并 `1f1dad6e`）。** `runtime/provider_budget.py` 的 `reserve_legacy` 仍由 `claim_for_dispatch` 调用，非测试专用。`runtime/provider_execution.py` 未切换的非文本候选、`image_context_evidence/service.py` 专用视觉、`model_capabilities/probes.py` 的视觉、向量（含 `site_knowledge/vector_profile.py` 的 BGE 保存探测）及音频探测仍依赖旧保护；`advisor/service.py` 总结器暂停保留。文本与单张生成探测走人民币；`site_knowledge/service.py` 的 VL 分段走人民币，本地 Ollama 仍查旧回执防重。旧 USD 直调夹具验证历史、跨期与竞争，不是新业务入口。
 
 **P2 独立向量空间（2026-12-18，离线）。** `siliconflow:Qwen/Qwen3-VL-Embedding-8B` 独立于 BGE-M3 和本地开发 Ollama。仅验证单条文本、固定线路、4096 维 COSINE 合同和现有人民币分段账本；未验证目标账号实返维度、有效报价和含包装计费上界。不开通保存或真实派发，不切槽、不重建。
