@@ -181,6 +181,45 @@ def test_segments(vector_db, monkeypatch):
         ) == [0.00001]
 
 
+def test_second_segment_must_fit_remaining_cny(vector_db):
+    url, row, quote = vector_db
+    with get_session(url) as db:
+        setting = db.get(ServiceSetting, "provider_account_spend_budget")
+        setting.config_json = {
+            "providers": {"siliconflow": {"daily_cny": 0.0041, "monthly_cny": 1}}
+        }
+        db.commit()
+    sent = []
+
+    def reply(request):
+        sent.append(request)
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"index": 0, "embedding": [1] * 4096}],
+                "model": VL_MODEL,
+                "usage": {"prompt_tokens": 5},
+            },
+        )
+
+    svc = RuntimeService(
+        url, providers={"siliconflow": adapter(row, reply)}
+    ).provider_execution_service
+    # First actual 0.000010 + next ceiling 0.004096 exceeds the daily limit.
+    svc.execute_embedding_segment(database_url=url, request=segment(), frozen_quote=quote)
+    with pytest.raises(ProviderExecutionError) as exc:
+        svc.execute_embedding_segment(
+            database_url=url,
+            request=replace(segment(), budget_attempt_id="second"),
+            frozen_quote=quote,
+        )
+    assert exc.value.error_code == "provider.budget_exceeded"
+    assert len(sent) == 1
+    with get_session(url) as db:
+        assert db.query(ProviderBudgetClaim).count() == 2
+        assert db.query(ProviderCallRecord).count() == 1
+
+
 def test_zero_and_drift(vector_db):
     url, row, _ = vector_db
     sent = []

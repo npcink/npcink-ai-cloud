@@ -8,11 +8,8 @@ from sqlalchemy import select
 from app.adapters.providers.base import ProviderExecutionRequest, ProviderExecutionResult
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
-from app.core.models import ProviderBudgetClaim, RunRecord, ServiceSetting
-from app.domain.runtime.provider_budget import (
-    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-    ProviderBudgetService,
-)
+from app.core.models import ProviderBudgetClaim, RunRecord
+from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.service import SiteKnowledgeService
 
@@ -56,104 +53,25 @@ def _run(run_id: str) -> RunRecord:
     )
 
 
-def _budget_setting(*, daily: float, monthly: float) -> ServiceSetting:
-    return ServiceSetting(
-        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-        setting_kind="runtime",
-        enabled=True,
-        status="ready",
-        config_json={
-            "providers": {
-                "fixture": {
-                    "daily_usd": daily,
-                    "monthly_usd": monthly,
-                }
-            },
-            "conservative_unpriced_cost_usd": 0.01,
-        },
-    )
-
-
-def test_site_knowledge_embeddings_use_distinct_attempts_and_replay_stops_dispatch(
-    tmp_path: Path, offline_embedding,
-) -> None:
-    database_url = f"sqlite+pysqlite:///{tmp_path / 'site-knowledge-budget-attempts.sqlite3'}"
-    init_schema(database_url)
+def test_unknown_embedding_source_stops_before_dispatch(tmp_path: Path) -> None:
+    url = f"sqlite:///{tmp_path / 'unknown.db'}"
+    init_schema(url)
     provider = FakeEmbeddingProvider()
-    run_id = "r" * 191
-
-    with get_session(database_url) as session:
-        session.add(_budget_setting(daily=0.03, monthly=0.03))
-        session.flush()
+    run = _run("r" * 191)
+    with get_session(url) as session:
         service = SiteKnowledgeService(
             session,
-            settings=_settings(database_url),
+            settings=_settings(url),
             providers={"fixture": provider},
             budget_guard=ProviderBudgetService(),
-            budget_run=_run(run_id),
+            budget_run=run,
         )
-        service._embed_text_with_provider(
-            "first", site_id="site_alpha", run_id=run_id, ability_name="site_knowledge/search"
-        )
-        service._embed_text_with_provider(
-            "second", site_id="site_alpha", run_id=run_id, ability_name="site_knowledge/search"
-        )
-        assert provider.requests[0].budget_attempt_id == ""
-        assert provider.requests[1].budget_attempt_id.startswith("sk-embedding-")
-        assert len(provider.requests[1].budget_attempt_id) < 64
-        claims = session.scalars(select(ProviderBudgetClaim)).all()
-        assert len(claims) == 4
-        assert len({claim.dispatch_key for claim in claims}) == 4
-        assert all(len(claim.dispatch_key) <= 255 for claim in claims)
-        session.commit()
-
-    replay_provider = FakeEmbeddingProvider()
-    with get_session(database_url) as session:
-        replay_service = SiteKnowledgeService(
-            session,
-            settings=_settings(database_url),
-            providers={"fixture": replay_provider},
-            budget_guard=ProviderBudgetService(),
-            budget_run=_run(run_id),
-        )
-        with pytest.raises(SiteKnowledgeBackendError) as error:
-            replay_service._embed_text_with_provider(
-                "replay", site_id="site_alpha", run_id=run_id,
-                ability_name="site_knowledge/search",
-            )
-        assert error.value.error_code == "site_knowledge.embedding_budget_replayed"
-        assert replay_provider.requests == []
-
-
-def test_site_knowledge_embedding_budget_rejects_second_attempt_before_provider(
-    tmp_path: Path, offline_embedding,
-) -> None:
-    database_url = f"sqlite+pysqlite:///{tmp_path / 'site-knowledge-budget-cap.sqlite3'}"
-    init_schema(database_url)
-    provider = FakeEmbeddingProvider()
-
-    with get_session(database_url) as session:
-        session.add(_budget_setting(daily=0.015, monthly=0.015))
-        session.flush()
-        service = SiteKnowledgeService(
-            session,
-            settings=_settings(database_url),
-            providers={"fixture": provider},
-            budget_guard=ProviderBudgetService(),
-            budget_run=_run("site-knowledge-budget-cap"),
-        )
-        service._embed_text_with_provider(
-            "first", site_id="site_alpha", run_id="site-knowledge-budget-cap",
-            ability_name="site_knowledge/search",
-        )
-        with pytest.raises(SiteKnowledgeBackendError) as error:
+        with pytest.raises(SiteKnowledgeBackendError) as exc:
             service._embed_text_with_provider(
-                "second", site_id="site_alpha", run_id="site-knowledge-budget-cap",
-                ability_name="site_knowledge/search",
+                "test", site_id=run.site_id, run_id=run.run_id, ability_name=run.ability_name
             )
-        assert error.value.error_code == "provider.budget_exceeded"
-        assert len(provider.requests) == 1
-        assert len(session.scalars(select(ProviderBudgetClaim)).all()) == 2
+        assert exc.value.error_code == "site_knowledge.embedding_provider_missing"
+        assert not provider.requests and session.scalar(select(ProviderBudgetClaim)) is None
 
 
 @pytest.mark.parametrize(
@@ -172,6 +90,10 @@ def test_site_knowledge_embedding_budget_rejects_second_attempt_before_provider(
         "duplicate",
         "wrong-slot",
         "old-claim",
+        "no-guard",
+        "no-run",
+        "other-run",
+        "other-site",
         "wrong-model",
         "unlisted",
         "wrong-role",
@@ -216,34 +138,22 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
         assert settings.site_knowledge_embedding_provider == pid
         adapter = build_provider_adapter_from_connection(settings, row)
         guard = ProviderBudgetService()
-        run = _run("local")
+        run = _run("r" * 191 if case == "segments" else "local")
         if case == "old-claim":
-            budget = _budget_setting(daily=1, monthly=5)
-            budget.config_json["providers"][pid] = budget.config_json["providers"].pop("fixture")
-            session.add(budget)
-            session.commit()
-            guard.claim_for_dispatch(
-                session=session,
-                run=run,
-                provider_id=pid,
-                model_id=model,
-                request=ProviderExecutionRequest(
-                    run_id=run.run_id,
-                    site_id=run.site_id,
-                    ability_name=run.ability_name,
-                    profile_id=run.profile_id,
-                    execution_kind="embedding",
-                    model_id=model,
-                    instance_id="local",
-                    endpoint_variant="ollama_embeddings",
-                    trace_id="test",
-                    input_payload={"text": "test"},
-                    policy={},
-                    timeout_ms=100,
-                ),
-            )
-            session.commit()
-            session.delete(budget)
+            for period in ("day", "month"):
+                session.add(
+                    ProviderBudgetClaim(
+                        claim_id=period,
+                        dispatch_key=period,
+                        scope_key=period,
+                        run_id=run.run_id,
+                        account_id=run.account_id,
+                        provider_id=pid,
+                        account_class="managed",
+                        period_kind=period,
+                        unit="CNY",
+                    )
+                )
             session.commit()
         ServiceSettingsAdminService(url, settings).save_provider_account_spend_budget(
             {
@@ -306,16 +216,16 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
             session,
             settings=settings,
             providers={pid: adapter},
-            budget_guard=guard,
-            budget_run=run,
+            budget_guard=None if case == "no-guard" else guard,
+            budget_run=None if case == "no-run" else run,
             embedding_usage_callback=lambda *a: usage.append(a),
         )
 
         def embed():
             return service._embed_text_with_provider(
                 "test",
-                site_id=run.site_id,
-                run_id=run.run_id,
+                site_id="other" if case == "other-site" else run.site_id,
+                run_id="other" if case == "other-run" else run.run_id,
                 ability_name=run.ability_name,
                 image_base64="pixels" if case == "pixels" else "",
             )
@@ -334,6 +244,9 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
             embed()
             assert first > 0 and len(queries) == first
             assert len(sent) == len(usage) == 2
+            assert usage[0][1].budget_attempt_id == ""
+            second = usage[1][1].budget_attempt_id
+            assert second.startswith("sk-embedding-") and len(second) < 64
             adapter.base_url = "https://example.invalid/v1"
             with pytest.raises(SiteKnowledgeBackendError):
                 embed()
@@ -355,6 +268,8 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
             assert exc.value.error_code == (
                 "site_knowledge.embedding_budget_replayed"
                 if case == "old-claim"
+                else "site_knowledge.embedding_budget_context_missing"
+                if case in ("no-guard", "no-run", "other-run", "other-site")
                 else "provider.budget_configuration_missing"
             )
             assert not sent and not usage
