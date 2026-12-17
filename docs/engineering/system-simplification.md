@@ -2,7 +2,7 @@
 
 2026-12-15 开始。目标是**一个规则只改一处，拿到一次请求就能追到实际行为**，不以删行数、抽象层数或文件大小验收。这里记进度和证据索引，不另建框架、重复模块决策或改写历史验收。先读 [AGENTS](../../AGENTS.md)、本表和对应模块记录，再补分支或恢复旧入口。
 
-**当前交接（2026-12-17）。** Cloud #1523 已合并至 `master`（`d22d4d87`），本次未部署到 M4。WP 按 B → Addon → Smart Ask 顺序逐项核对精确改动，尚未合并。向量分支已离线验证[最小签名查询](../site-knowledge-runtime-contract-v1.md#minimal-signed-wordpress-query)与[原生文章 ID 响应](../site-knowledge-runtime-contract-v1.md#wordpress-native-article-list-explicit-opt-in)，不代表 WP 已切换；远端向量仍缺受控报价和可信计费上界，不能放行。剩余 USD／FX 写方和旧协议按实际调用方逐个替换、验证后再退役，不先撤预算保护或批改默认协议。
+**当前交接（2026-12-17）。** Cloud #1523 已合并至 `master`（`d22d4d87`），本次未部署到 M4。WP 按 B → Addon → Smart Ask 顺序逐项核对精确改动，尚未合并。Cloud #1524 已合并（`a282407b`），已离线验证[最小签名查询](../site-knowledge-runtime-contract-v1.md#minimal-signed-wordpress-query)与[原生文章 ID 响应](../site-knowledge-runtime-contract-v1.md#wordpress-native-article-list-explicit-opt-in)，不代表 WP 已切换；远端向量仍缺受控报价和可信计费上界，不能放行。剩余 USD／FX 写方和旧协议按实际调用方逐个替换、验证后再退役，不先撤预算保护或批改默认协议。
 
 **早期记录（2026-12-15）：00–20 本地排查和可独立实施的简化已完成。** 日常修改查[场景反查](#20-场景反查与本地验收2026-12-15)，功能取舍查[第 19 项](#19-兼容暂停与待决策2026-12-15)。[M4 开发候选](#m4-单主切换回执2026-12-15)已切为 Flash 单主并补价。**勿直接退到旧版或用不含新指纹规则的分支覆盖 M4。** [切换与恢复](provider-simplification.md#41-m4-单主与静态估价2026-12-15)。未改默认推理，隔离实测的[同稿摘要](#真实编辑证据与下一步)待人工审核，两批额度均关闭。
 
@@ -107,7 +107,7 @@ P2 仍需核验或替换的旧写点：非本地知识库向量与图像证据�
 - **百炼仅作后续按量 API 评估。** [向量与重排序](https://help.aliyun.com/zh/model-studio/embedding-rerank-model/)中的 `qwen3-vl-embedding` 默认 2560 维，不与硅基流动 4096 维混用，先验证独立索引再决定切换。`qwen3-rerank` 可单独评估，不假定等价于 0.6B。
 - **VL-8B 单条协议（仅封网）。** `SiliconFlowProviderAdapter` 只接受单条文本，严格核对模型、唯一整数索引 0、4096 维有限非零向量并归一化。12 行重复索引样本整包拒绝，不从试验批量推断厂商限制。用量缺失或冲突保持未知；未接报价、媒体、重排或实发。
 - **B8 分段与 SQL 发布（仅隔离）。** 双库签名复现内联父任务曾不可见、队列曾持账户写锁且逐篇提交。独立运行先提交接纳／领取；`execute_embedding_segment` 按父 run 与序号预占并提交，摘要绑定输入及冻结价，调用、计量和双期结算同事务。断点保留已花或未知占用，不重发、不自动续做。SQLite／私有 PG 以合成冻结价和 Mock 验证零价、正价、无量、漂移及旧键；正式请求剥离自报价，未有受控报价和可证明上界，仍拒发。
-- **[WP 最小签名检索](../site-knowledge-runtime-contract-v1.md#minimal-signed-wordpress-query)。** `test_signed_minimal_site_search_uses_only_cloud_pricing` 区分离线空结果与远端无价失败：后者已接纳、同键复用失败运行，无供应商调用或预占。`claim_embedding_segment` 以冻结上界预占、仅按有效输入用量结算；UTF-8 字节检查不证明计费上界。仍缺受控专槽费率及可验证的含包装开销输入上界，不能以查询长度、客户端声明或模拟报价放行。
+- **[WP 最小签名检索](../site-knowledge-runtime-contract-v1.md#minimal-signed-wordpress-query)。** 受管 VL-8B 目前没有受控报价和含包装计费上界来源。新检索、同步建索引在幂等复用后、商业授权前拒绝，即使日月预算齐全也不建运行；旧成功或失败仍按原键读取。`claim_embedding_segment` 以冻结上界预占、仅按有效输入用量结算；UTF-8 字节检查不证明计费上界。[上线公告](https://www.siliconflow.cn/news/gnuv7wmztvwaq78ozfhjybmi)文本/视觉输入 0.7/1.8 元每百万 token 和 32K 上下文不是运行报价或计费保证。[重排接口](https://api-docs.siliconflow.cn/docs/api/rerank-post)的 `max_chunks_per_doc`、`overlap_tokens` 不适用于 0.6B，不用示例推定限额。
 - **[原生文章只读响应](../site-knowledge-runtime-contract-v1.md#wordpress-native-article-list-explicit-opt-in)。** 仅明确 `wordpress_native_articles_v1` 使用文章 ID 投影。证据过滤后按文档去重、截断前计数，精确／语义分组任一重排失败即整批保序；检索失败不是零命中。普通查询不切换。Addon 输入保留标记，Toolbox 仍须在归一化前校验原始标记及回退证据并本地复核权限；未联调、未授权新增外发。
 - **知识库发布边界。** 仅独立文本检索及 `postgres_json` 普通文本 refresh，暂存最多 64 段，完成后在父事务锁内复核取消、站点、模型空间及额度，一次发布；不提交中间进度。第二段错维、末篇写入中断、取消均不发布，独立已发计量保留。拒绝媒体、嵌套、重建、维护及外部向量库路径；不推断 SQL 回滚能撤销 Zilliz。状态、删除及本地路径不切换，不代表已接入正式报价或实发。
 - **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。

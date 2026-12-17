@@ -22,6 +22,7 @@ from app.adapters.providers.base import (
     ProviderMediaCandidate,
 )
 from app.adapters.providers.registry import build_provider_adapters
+from app.adapters.providers.siliconflow import VL_MODEL
 from app.adapters.queue.base import RuntimeQueue
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
@@ -800,6 +801,23 @@ class RuntimeService:
                     existing,
                     repository=repository,
                     idempotent_replay=True,
+                )
+
+            # No managed VL quote or billable input bound can be frozen yet. Even a
+            # configured daily/monthly budget cannot authorize an unpriced segment.
+            if (
+                self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                and self.settings.site_knowledge_embedding_model == VL_MODEL
+                and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
+                and not (
+                    request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                    and str(request.input_payload.get("sync_mode", "")).strip().lower() == "delete"
+                )
+            ):
+                raise RuntimeErrorBase(
+                    503,
+                    "provider.budget_configuration_missing",
+                    "Remote embedding requires a trusted price and billable input bound.",
                 )
 
             commercial_decision = self.commercial_service.authorize_runtime_request(

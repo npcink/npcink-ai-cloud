@@ -83,6 +83,12 @@ cannot support site claims. Replay the same request with the same idempotency ke
 nonce to recover the same `run_id`, not to authorize another dispatch. A client-supplied
 `policy.embedding_price_cny` is rejected at ingress (422), even for a zero price.
 
+Managed SiliconFlow VL-8B has no trusted server quote and billable input bound yet.
+New searches and non-delete syncs (inline or queued) return HTTP 503
+`provider.budget_configuration_missing` before commercial authorization, even with both
+CNY limits set. No run, debit, queue signal or dispatch is created. Existing matching
+runs (including failures) replay first. Status, delete and local queries are unaffected.
+
 ### WordPress native article list (explicit opt-in)
 
 For the same signed search, set `input.search_surface=wordpress_native_articles_v1`,
