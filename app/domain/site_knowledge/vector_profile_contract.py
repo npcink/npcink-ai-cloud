@@ -4,6 +4,7 @@ from app.core.config import BGE_M3_DIMENSIONS, BGE_M3_MODEL_ID
 
 SITE_KNOWLEDGE_VECTOR_PROFILE_ID = "site-knowledge.zh.v1"
 SITE_KNOWLEDGE_VECTOR_CONNECTION_ID = "site_knowledge_vector_siliconflow"
+RERANK_MODEL = "Qwen/Qwen3-Reranker-0.6B"
 SITE_KNOWLEDGE_VECTOR_PROVIDER_ID = "siliconflow"
 SITE_KNOWLEDGE_VECTOR_PROVIDER_NAME = "SiliconFlow"
 SITE_KNOWLEDGE_VECTOR_BASE_URL = "https://api.siliconflow.cn/v1"

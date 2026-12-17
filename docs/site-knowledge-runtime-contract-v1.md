@@ -590,8 +590,9 @@ bound workload shape rather than identify a provider secret:
 - `NPCINK_CLOUD_SITE_KNOWLEDGE_QUOTA_WARNING_RATIO`: default `0.85`.
   Status returns `near_limit` once document or chunk utilization reaches this
   ratio.
-- `NPCINK_CLOUD_SITE_KNOWLEDGE_RERANK_TOP_K`: default `30`
-- `NPCINK_CLOUD_SITE_KNOWLEDGE_RERANK_TIMEOUT_SECONDS`: default `8`
+- Reranking defaults to disabled. The managed SiliconFlow `rerank_provider` slot is not a
+  dispatch permit: no network transport or operator tariff is enabled. Missing authorization
+  preserves vector order. No environment key, fallback provider, or index rebuild is needed.
 - `NPCINK_CLOUD_SITE_KNOWLEDGE_ZILLIZ_TIMEOUT_SECONDS`: default `10`
 
 The runtime may project the verified DB profile connection onto legacy

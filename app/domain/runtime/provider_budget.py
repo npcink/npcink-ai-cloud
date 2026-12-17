@@ -68,6 +68,7 @@ from app.domain.model_capabilities.evidence import (
     image_dispatch_fingerprint,
     verified_route_instance_ids,
 )
+from app.domain.provider_connections.admission import saved_connection_allowed
 from app.domain.provider_connections.model_allowlist import (
     hosted_candidate_catalog_block,
     provider_model_allowlist_from_connections,
@@ -89,6 +90,7 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
 from app.domain.site_knowledge.vector_profile_contract import (
+    RERANK_MODEL,
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
     SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
@@ -606,14 +608,64 @@ class ProviderBudgetService:
                 sort_keys=True,
             )
         )
+        if not request.budget_attempt_id:
+            self.require_fresh_source_group(session=session, run=run, provider_ids=(provider_id,))
+        return self._claim_input_tokens(session, run, attempt, key, tag, quote)
+
+    def claim_rerank_group(
+        self, *, session: Session, run: RunRecord, group: str, query: str, documents: list[str],
+    ) -> Callable[
+        [NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]
+    ]:
+        quote = (
+            run.policy_json.get("rerank_price_cny") if isinstance(run.policy_json, dict) else None
+        )
+        if (
+            run.ability_name != SITE_KNOWLEDGE_SEARCH_ABILITY or run.status != "running"
+            or run.cancel_requested_at is not None or group not in ("exact", "semantic")
+            or not isinstance(quote, dict)
+            or set(quote) != {
+                "model_id", "route", "unit", "source", "revision",
+                "price_input", "max_input_tokens",
+            }
+            or quote["source"] != "operator_rerank_price_cny" or quote["model_id"] != RERANK_MODEL
+            or type(quote["max_input_tokens"]) is not int
+            or not 0 < quote["max_input_tokens"] <= 2147483647
+            or sum(len(s.encode()) for s in [query, *documents]) > quote["max_input_tokens"]
+        ):
+            raise self._native_budget_error("missing rerank scope or frozen input quote")
+        rows = list(session.scalars(select(ProviderConnection).where(
+            ProviderConnection.enabled.is_(True),
+            ProviderConnection.provider_type == "rerank_provider",
+        )))
+        if (
+            len(rows) != 1 or rows[0].status != "ready" or not rows[0].secret_ciphertext
+            or not saved_connection_allowed("production", rows[0])
+            or provider_connection_route(rows[0]).identity != quote["route"]
+        ):
+            raise self._native_budget_error("rerank connection changed")
+        attempt = NativeTextBudgetAttempt(
+            SITE_KNOWLEDGE_VECTOR_PROVIDER_ID, RERANK_MODEL, f"site-knowledge-rerank-{group}", 0,
+        )
+        tag = self._stable_id(json.dumps((run.site_id, query, documents, quote), sort_keys=True))
+        key = self._native_key(run, attempt)
+        return self._claim_input_tokens(session, run, attempt, key, tag, quote)
+
+    def _claim_input_tokens(
+        self, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
+        key: str, tag: str, quote: dict[str, Any],
+    ) -> Callable[
+        [NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]
+    ]:
         cap = quote["max_input_tokens"]
         upper = estimate_cny_text_cost(NormalizedProviderUsage(cap, 0, cap, 0, 0), quote).amount_cny
         if upper is None:
-            raise self._native_budget_error("invalid embedding price")
-        if not request.budget_attempt_id:
-            self.require_fresh_source_group(session=session, run=run, provider_ids=(provider_id,))
-        receipt = self._claim_native(session, run, provider_id, request, key, tag, lambda: upper)
-        receipt.require_dispatch()
+            raise self._native_budget_error("invalid input price")
+        receipt = self._claim_native(
+            session, run, attempt.provider_id, None, key, tag, lambda: upper,
+        )
+        if receipt.replayed:
+            raise ProviderExecutionError(PROVIDER_BUDGET_DISPATCH_REPLAYED, "Already reserved")
 
         def settle(
             usage: NormalizedProviderUsage | None,

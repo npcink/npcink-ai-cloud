@@ -1272,17 +1272,17 @@ def test_runtime_settings_project_capability_provider_connections(
             })
     service.save_connection(
         {
-            "connection_id": "rerank_jina",
-            "provider_id": "jina",
+            "connection_id": "rerank_sf",
+            "provider_id": "siliconflow",
             "provider_type": "rerank_provider",
             "kind": "rerank_provider",
-            "display_name": "Jina Rerank",
+            "display_name": "SiliconFlow Rerank",
             "enabled": True,
-            "base_url": "https://api.jina.ai",
+            "base_url": "https://api.siliconflow.cn/v1",
             "capability_ids": ["site_knowledge_rerank"],
             "runtime_profile_ids": ["site-knowledge.rerank"],
-            "config": {"model_id": "jina-reranker-v3", "top_k": 20},
-            "credential": "jina-secret",
+            "config": {"model_id": "Qwen/Qwen3-Reranker-0.6B"},
+            "credential": "fixture-rank",
         }
     )
     service.save_connection(
@@ -1309,8 +1309,8 @@ def test_runtime_settings_project_capability_provider_connections(
     assert settings.image_source_unsplash_access_key == "unsplash-secret"
     assert projection.embedding_count == 0
     assert settings.site_knowledge_embedding_provider == "deterministic"
-    assert settings.site_knowledge_rerank_provider == "jina"
-    assert settings.site_knowledge_jina_api_key == "jina-secret"
+    assert settings.site_knowledge_rerank_provider == "siliconflow"
+    assert settings.site_knowledge_jina_api_key is None
     assert projection.vector_store_count == 0
     assert settings.site_knowledge_vector_backend == "postgres_json"
 
@@ -1326,12 +1326,13 @@ def test_runtime_settings_project_capability_provider_connections(
     assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "selectable"
     assert "embedding_siliconflow" not in serialized_connections
     assert "embedding_tei" not in serialized_connections
+    assert serialized_connections["rerank_sf"]["runtime_effective_reason"] == "price_missing"
     serialized_text = str(serialized)
     assert "deepseek-secret" not in serialized_text
     assert "zhihu-secret" not in serialized_text
     assert "unsplash-secret" not in serialized_text
     assert "siliconflow-secret" not in serialized_text
-    assert "jina-secret" not in serialized_text
+    assert "fixture-rank" not in serialized_text
     assert "zilliz-token" not in serialized_text
 
     dispose_engine(database_url)
@@ -1704,28 +1705,48 @@ def test_generic_vector_connection_cannot_override_fixed_profile(
         "credential": "zilliz-token",
     }
     rerank_payload = {
-        "connection_id": "rerank_jina",
-        "provider_id": "jina",
+        "connection_id": "rerank_sf",
+        "provider_id": "siliconflow",
         "provider_type": "rerank_provider",
         "kind": "rerank_provider",
-        "display_name": "Jina Rerank",
+        "display_name": "SiliconFlow Rerank",
         "enabled": True,
-        "base_url": "https://api.jina.ai",
+        "base_url": "https://api.siliconflow.cn/v1",
         "capability_ids": ["site_knowledge_rerank"],
         "runtime_profile_ids": ["site-knowledge.rerank"],
-        "config": {"model_id": "jina-reranker-v3"},
-        "credential": "jina-token",
+        "config": {"model_id": "Qwen/Qwen3-Reranker-0.6B"},
+        "credential": "fixture-rank",
     }
     service.save_connection(vector_payload)
+    for invalid in (
+        {"provider_id": "jina", "base_url": "https://api.jina.ai"},
+        {"base_url": "https://invalid.test/v1"},
+        {"config": {"model_id": "Qwen/Qwen3-Reranker-4B"}},
+        {"provider_type": "siliconflow"},
+        {"secretless": True},
+        {"source_role": "diagnostic_source"},
+    ):
+        with pytest.raises(ProviderConnectionAdminError):
+            service.save_connection({**rerank_payload, **invalid})
     service.save_connection(rerank_payload)
+    with get_session(database_url) as session:
+        rank = session.get_one(ProviderConnection, "rerank_sf")
+        model = ProviderConnection(
+            connection_id="model", provider_type="siliconflow", enabled=True,
+            source_role="execution_source", base_url=rank.base_url,
+            config_json={"provider_id": "siliconflow", "model_ids": ["image"]},
+            secret_ciphertext="fixture",
+        )
+        assert provider_route_identities([rank, model]) == provider_route_identities([model])
+        assert not provider_model_allowlist_from_connections([rank]).enforced
 
     initial_projection = apply_provider_connection_runtime_settings(settings)
     assert initial_projection.vector_store_count == 0
     assert settings.site_knowledge_vector_backend == "postgres_json"
-    assert settings.site_knowledge_rerank_provider == "jina"
+    assert settings.site_knowledge_rerank_provider == "siliconflow"
 
     service.save_connection({**vector_payload, "enabled": False}, connection_id="vector_zilliz")
-    service.save_connection({**rerank_payload, "enabled": False}, connection_id="rerank_jina")
+    service.save_connection({**rerank_payload, "enabled": False}, connection_id="rerank_sf")
     apply_provider_connection_runtime_settings(settings)
 
     assert settings.site_knowledge_vector_backend == "postgres_json"
@@ -1858,10 +1879,15 @@ def test_save_connection_accepts_supported_runtime_and_compatible_kinds(
         service.save_connection(
             {
                 "connection_id": "supported_kind",
-                "provider_id": {"web_search_provider": "zhihu", "rerank_provider": "jina"}.get(
-                    kind, "deepseek"
-                ),
-                "base_url": "https://api.jina.ai" if kind == "rerank_provider" else "https://api.deepseek.com/v1",
+                **({
+                    "capability_ids": ["site_knowledge_rerank"],
+                    "runtime_profile_ids": ["site-knowledge.rerank"],
+                    "config": {"model_id": "Qwen/Qwen3-Reranker-0.6B"},
+                } if kind == "rerank_provider" else {}),
+                "provider_id": {
+                    "web_search_provider": "zhihu", "rerank_provider": "siliconflow",
+                }.get(kind, "deepseek"),
+                "base_url": "https://api.siliconflow.cn/v1" if kind == "rerank_provider" else "https://api.deepseek.com/v1",
                 "provider_type": kind,
                 "kind": kind,
                 "enabled": False,

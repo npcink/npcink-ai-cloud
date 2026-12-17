@@ -18,6 +18,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
+from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL
 from app.adapters.queue.in_memory import InMemoryRuntimeQueue
 from app.api.main import create_app
@@ -27,7 +28,9 @@ from app.core.models import (
     Account,
     CreditLedgerEntry,
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderCallRecord,
+    ProviderConnection,
     RunRecord,
     ServiceSetting,
     Site,
@@ -40,6 +43,10 @@ from app.core.models import (
 )
 from app.core.services import CloudServices
 from app.domain.commercial.service import CommercialService
+from app.domain.provider_connections.runtime_settings import (
+    apply_provider_connection_runtime_settings,
+)
+from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.backends import VectorSearchHit
 from app.domain.site_knowledge.contracts import (
@@ -49,10 +56,7 @@ from app.domain.site_knowledge.contracts import (
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.rerankers import (
-    MAX_RERANK_DOCUMENT_CHARS,
-    JinaSiteKnowledgeReranker,
     SiliconFlowSiteKnowledgeReranker,
-    SiteKnowledgeRerankError,
 )
 from app.domain.site_knowledge.service import (
     MAX_FALLBACK_SEARCH_CHUNKS,
@@ -1893,6 +1897,16 @@ def _native_articles() -> dict[str, object]:
     return payload
 
 
+def test_signed_native_articles_rejects_client_rerank_quote(tmp_path: Path):
+    url, _, _, client = _build_client(tmp_path)
+    payload = _native_articles()
+    payload.setdefault("policy", {})["rerank_price_cny"] = {"price_input": 0}
+    response = _execute(client, payload)
+    assert response["status_code"] in (400, 422), response
+    with get_session(url) as session:
+        assert session.scalar(select(RunRecord)) is None
+
+
 def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_path: Path):
     url, _, _, client = _build_client(tmp_path)
     for i, patch in enumerate(
@@ -1927,12 +1941,16 @@ def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_
         ("ok", 2, 4, [2, 1, 6, 5, 4], [2, 4], "applied", ""),
         ("timeout", 2, 4, [1, 2, 3, 4, 5], [2, 4], "failed", "timeout"),
         ("bad", 0, 2, [1, 2], [2], "failed", "invalid_response"),
+        ("no_transport", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
+        ("drift", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
+        ("zero", 2, 0, [2, 1], [2], "applied", ""),
+        ("unpriced", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
+        ("no_limits", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
+        ("unknown", 2, 0, [2, 1], [2], "applied", ""),
         ("503", 2, 4, [1, 2, 3, 4, 5], [2], "failed", "provider_error"),
     ],
 )
-@pytest.mark.parametrize("provider", ["jina", "siliconflow"])
 def test_signed_native_article_projection(
-    provider,
     tmp_path,
     monkeypatch,
     mode,
@@ -1970,50 +1988,68 @@ def test_signed_native_article_projection(
         hits.append(VectorSearchHit(99, "post", 99, 0, 0, "post", "publish", "", "", "", 0.01))
         return hits
 
-    def post(url, **kwargs):
-        count = len(kwargs["json"]["documents"])
+    def transport(req):
+        assert req.method == "POST" and req.url.path == "/v1/rerank"
+        count = len(json.loads(req.content)["documents"])
+        with get_session(url) as session:
+            assert session.query(ProviderBudgetClaim).filter_by(status="claimed").count() == 2
         observed.append(count)
         if mode == "503":
-            return httpx.Response(503, request=httpx.Request("POST", url))
+            return httpx.Response(503)
         if mode == "timeout" and len(observed) == 2:
             raise httpx.ReadTimeout("private error")
-        return httpx.Response(
-            200,
-            request=httpx.Request("POST", url),
-            json={
-                "results": []
-                if mode == "bad"
-                else [{"index": i, "relevance_score": i / count} for i in range(count)],
-            },
-        )
+        return httpx.Response(200, json={
+            "results": [] if mode == "bad" else [
+                {"index": i, "relevance_score": i / count} for i in range(count)
+            ],
+            "meta": {"tokens": {} if mode == "unknown" else {"input_tokens": 30},
+                     "billed_units": {"input_tokens": 99}},
+        })
 
     monkeypatch.setattr(
         "app.domain.site_knowledge.service.build_vector_backend",
         lambda _: SimpleNamespace(search=search),
     )
-    if mode != "disabled" and provider == "siliconflow":
-
-        def transport(req):
-            assert req.method == "POST" and req.url.path == "/v1/rerank"
-            return post(str(req.url), json=json.loads(req.content))
-
-        def inject(settings):
-            # Only the synthetic service sees this identity; no registered settings path.
-            settings.site_knowledge_rerank_provider = provider
-            return SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(transport))
-
-        monkeypatch.setattr(
-            "app.domain.site_knowledge.service.build_site_knowledge_reranker", inject
-        )
-    else:
-        monkeypatch.setattr("app.domain.site_knowledge.rerankers.httpx.post", post)
-    _, _, _, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "site_knowledge_rerank_provider": "disabled" if mode == "disabled" else "jina",
-            "site_knowledge_jina_api_key": "synthetic",
-        },
-    )
+    url, settings, _, client = _build_client(tmp_path)
+    provider = "siliconflow"
+    if mode != "disabled":
+        model = "Qwen/Qwen3-Reranker-0.6B"
+        ProviderConnectionAdminService(url, settings).save_connection({
+            "connection_id": "sf_rank", "provider_type": "rerank_provider",
+            "provider_id": provider, "enabled": True, "credential": "synthetic",
+            "base_url": "https://api.siliconflow.cn/v1", "config": {"model_id": model},
+            "capability_ids": ["site_knowledge_rerank"],
+            "runtime_profile_ids": ["site-knowledge.rerank"],
+        })
+        assert apply_provider_connection_runtime_settings(settings).rerank_count == 1
+        with get_session(url) as session:
+            route = provider_connection_route(session.get(ProviderConnection, "sf_rank")).identity
+            if mode != "no_limits":
+                session.add(ServiceSetting(
+                    setting_id="provider_account_spend_budget", setting_kind="runtime",
+                    enabled=True, status="ready", config_json={"providers": {
+                        provider: {"daily_cny": 1, "monthly_cny": 5},
+                    }},
+                ))
+                session.commit()
+        original = RuntimeService._build_site_knowledge_policy
+        def freeze(self, request):
+            policy = original(self, request)
+            assert "rerank_price_cny" not in policy
+            if mode != "unpriced":
+                policy["rerank_price_cny"] = {
+                    "unit": "per_million_tokens_cny", "price_input": 0 if mode == "zero" else 2,
+                    "revision": "synthetic",
+                    "source": "operator_rerank_price_cny", "model_id": model,
+                    "max_input_tokens": 2048, "route": "wrong" if mode == "drift" else route,
+                }
+            return policy
+        monkeypatch.setattr(RuntimeService, "_build_site_knowledge_policy", freeze)
+        if mode != "no_transport":
+            monkeypatch.setattr(
+                "app.domain.site_knowledge.rerankers.SiliconFlowSiteKnowledgeReranker",
+                lambda: SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(transport)),
+            )
     payload = _native_articles()
     data = _execute(client, payload)["json"]["data"]
     assert data["status"] == "succeeded" and data["run_id"]
@@ -2038,6 +2074,24 @@ def test_signed_native_article_projection(
     replay = _execute(client, payload, nonce="native-replay")["json"]["data"]
     assert replay == {**data, "idempotent_replay": True}
     assert observed == calls
+    with get_session(url) as session:
+        claims = session.query(ProviderBudgetClaim).all()
+        assert len(claims) == 2 * len(calls)
+        assert all(c.status == "reconciled" for c in claims)
+        records = session.query(ProviderCallRecord).filter_by(provider_id=provider).all()
+        assert len(records) == len(calls)
+        known = len(calls) if mode in ("ok", "zero") else int(mode == "timeout")
+        assert sum(r.tokens_in for r in records) == 30 * known
+        amount = 0 if mode == "zero" else 0.00006
+        actual = [c.actual_cost for c in claims if c.actual_cost is not None]
+        assert actual == [amount] * (2 * known)
+        occupied = known * amount + (len(calls) - known) * 0.004096
+        assert list(session.scalars(select(ProviderBudgetCounter.reserved_cost))) == pytest.approx(
+            [occupied, occupied] if calls else []
+        )
+        assert list(session.scalars(select(UsageMeterEvent.quantity).where(
+            UsageMeterEvent.meter_key == "cost_cny"
+        ))) == [amount] * known
 
 
 def test_signed_native_articles_sql_projection_and_failure(tmp_path, monkeypatch):
@@ -2190,180 +2244,12 @@ def test_search_ranking_prioritizes_exact_query_matches() -> None:
     assert ranked[0]["match_type"] == "exact"
 
 
-def test_site_knowledge_jina_rerank_requires_cloud_managed_key(tmp_path: Path) -> None:
-    with pytest.raises(ValidationError):
-        Settings(
-            _env_file=None,
-            project_name="Npcink AI Cloud Site Knowledge Test",
-            environment="test",
-            database_url=_sqlite_url(tmp_path),
-            redis_url="redis://localhost:6379/0",
-            admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-            portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-            site_knowledge_rerank_provider="jina",
-            site_knowledge_jina_api_key="",
-        )
-
-    settings = Settings(
-        _env_file=None,
-        project_name="Npcink AI Cloud Site Knowledge Test",
-        environment="test",
-        database_url=_sqlite_url(tmp_path),
-        redis_url="redis://localhost:6379/0",
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-        site_knowledge_rerank_provider="jina",
-        site_knowledge_jina_api_key="unit-test-redacted",
-    )
-
-    assert settings.site_knowledge_rerank_provider == "jina"
-    assert settings.site_knowledge_jina_rerank_model == "jina-reranker-v3"
-    assert settings.site_knowledge_rerank_top_k == 30
-
-
-def test_jina_reranker_reorders_candidates_without_exposing_key(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = Settings(
-        _env_file=None,
-        project_name="Npcink AI Cloud Site Knowledge Test",
-        environment="test",
-        database_url=_sqlite_url(tmp_path),
-        redis_url="redis://localhost:6379/0",
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-        site_knowledge_rerank_provider="jina",
-        site_knowledge_jina_api_key="unit-test-redacted",
-    )
-    captured: dict[str, object] = {}
-
-    class _Response:
-        headers: dict[str, str] = {}
-        content = b'{"results":[]}'
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def json(self) -> dict[str, object]:
-            return {
-                "results": [
-                    {"index": 1, "relevance_score": 0.91},
-                    {"index": 0, "relevance_score": 0.21},
-                ]
-            }
-
-    def _post(*args: object, **kwargs: object) -> _Response:
-        captured["args"] = args
-        captured["kwargs"] = kwargs
-        return _Response()
-
-    monkeypatch.setattr("app.domain.site_knowledge.rerankers.httpx.post", _post)
-
-    outcome = JinaSiteKnowledgeReranker(settings).rerank(
-        query="AI 摘要",
-        results=[
-            {
-                "post_id": 1,
-                "title": "Weak",
-                "chunk": "General AI content.",
-                "score": 0.7,
-            },
-            {
-                "post_id": 2,
-                "title": "Strong",
-                "chunk": "AI 摘要 is discussed here." + ("x" * 3000),
-                "score": 0.6,
-            },
-        ],
-    )
-
-    assert [result["post_id"] for result in outcome.results] == [2, 1]
-    assert outcome.results[0]["rerank_provider"] == "jina"
-    assert outcome.results[0]["rerank_score"] == 0.91
-    assert outcome.metadata == {
-        "status": "succeeded",
-        "provider": "jina",
-        "model": "jina-reranker-v3",
-        "candidate_count": 2,
-        "reranked_count": 2,
-    }
-    assert "unit-test-redacted" not in json.dumps(outcome.metadata)
-    kwargs = captured["kwargs"]
-    assert isinstance(kwargs, dict)
-    assert kwargs["json"]["model"] == "jina-reranker-v3"
-    assert kwargs["json"]["query"] == "AI 摘要"
-    assert kwargs["json"]["return_documents"] is False
-    assert (
-        max(len(document) for document in kwargs["json"]["documents"]) <= MAX_RERANK_DOCUMENT_CHARS
-    )
-    assert kwargs["headers"]["Authorization"] == "Bearer unit-test-redacted"
-
-
-def test_jina_reranker_rejects_oversized_provider_response(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    settings = Settings(
-        _env_file=None,
-        project_name="Npcink AI Cloud Site Knowledge Test",
-        environment="test",
-        database_url=_sqlite_url(tmp_path),
-        redis_url="redis://localhost:6379/0",
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-        site_knowledge_rerank_provider="jina",
-        site_knowledge_jina_api_key="unit-test-redacted",
-    )
-
-    class _Response:
-        headers = {"content-length": "2000001"}
-        content = b"{}"
-
-        def raise_for_status(self) -> None:
-            return None
-
-        def json(self) -> dict[str, object]:
-            raise AssertionError("oversized response must not be parsed")
-
-    def _post(*args: object, **kwargs: object) -> _Response:
-        return _Response()
-
-    monkeypatch.setattr("app.domain.site_knowledge.rerankers.httpx.post", _post)
-
-    with pytest.raises(SiteKnowledgeRerankError) as error:
-        JinaSiteKnowledgeReranker(settings).rerank(
-            query="AI 摘要",
-            results=[
-                {"post_id": 1, "title": "Weak", "chunk": "General AI content.", "score": 0.7},
-                {"post_id": 2, "title": "Strong", "chunk": "Relevant AI summary.", "score": 0.6},
-            ],
-        )
-
-    assert error.value.error_code == "site_knowledge.jina_rerank_failed"
-
-
 def test_site_knowledge_rerank_failure_falls_back_to_vector_order(tmp_path: Path) -> None:
-    database_url, settings, _, _ = _build_client(
-        tmp_path,
-        settings_overrides={
-            "site_knowledge_rerank_provider": "jina",
-            "site_knowledge_jina_api_key": "unit-test-redacted",
-        },
-    )
-
-    class _FailingReranker:
-        def rerank(
-            self,
-            *,
-            query: str,
-            results: list[dict[str, object]],
-        ) -> object:
-            raise SiteKnowledgeRerankError("site_knowledge.jina_rerank_failed", "failed")
+    database_url, settings, _, _ = _build_client(tmp_path)
+    settings.site_knowledge_rerank_provider = "siliconflow"
 
     with get_session(database_url) as session:
         service = SiteKnowledgeService(session, settings=settings)
-        service.reranker = _FailingReranker()
         results, rerank = service._maybe_rerank_results(
             query="AI 摘要",
             results=[
@@ -2375,8 +2261,8 @@ def test_site_knowledge_rerank_failure_falls_back_to_vector_order(tmp_path: Path
     assert [result["post_id"] for result in results] == [1, 2]
     assert rerank == {
         "status": "failed",
-        "provider": "jina",
-        "error_code": "site_knowledge.jina_rerank_failed",
+        "provider": "siliconflow",
+        "error_code": "site_knowledge.rerank_unavailable",
         "candidate_count": 2,
         "fallback": "vector_order",
     }

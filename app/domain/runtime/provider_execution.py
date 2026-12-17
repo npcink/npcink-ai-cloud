@@ -36,6 +36,11 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
+from app.domain.site_knowledge.rerankers import (
+    RerankOutcome,
+    SiliconFlowSiteKnowledgeReranker,
+    SiteKnowledgeRerankError,
+)
 from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 
 
@@ -267,6 +272,52 @@ class RuntimeProviderExecutionService:
         if isinstance(outcome, ProviderExecutionError):
             raise outcome
         return outcome
+
+    def execute_rerank_group(
+        self, *, database_url: str, parent: RunRecord, reranker: SiliconFlowSiteKnowledgeReranker,
+        query: str, results: list[dict[str, object]], group: str,
+    ) -> RerankOutcome:
+        documents = reranker.documents(query, results)
+        if len(documents) < 2:
+            raise SiteKnowledgeRerankError("site_knowledge.rerank_unavailable", "Too few rows")
+        with get_session(database_url) as session:
+            run = session.get(RunRecord, parent.run_id)
+            if (not run or run.site_id != parent.site_id or run.policy_json != parent.policy_json
+                    or reranker.transport is None):
+                raise SiteKnowledgeRerankError("site_knowledge.rerank_unavailable", "Not admitted")
+            try:
+                settle = self.native_guard().claim_rerank_group(
+                    session=session, run=run, group=group, query=query, documents=documents,
+                )
+            except ProviderExecutionError as exc:
+                raise SiteKnowledgeRerankError(exc.error_code, "Not admitted") from exc
+            session.commit()
+            failure = None
+            usage = None
+            try:
+                outcome = reranker.rerank(query=query, results=results)
+                tokens = outcome.metadata.get("tokens")
+                if isinstance(tokens, dict):
+                    count = tokens.get("input_tokens")
+                    if (type(count) is int and 0 < count <= 2147483647
+                            and not tokens.get("output_tokens") and not tokens.get("image_tokens")):
+                        usage = NormalizedProviderUsage(count, 0, count, 0, 0)
+            except SiteKnowledgeRerankError as exc:
+                failure = exc
+            with settle(usage) as proof:
+                self.record_provider_call(
+                    repository=RuntimeRepository(session), run=run, native_settlement=proof,
+                    command=ProviderCallEvidenceCommand(
+                        SITE_KNOWLEDGE_VECTOR_PROVIDER_ID, reranker.model,
+                        f"site-knowledge-rerank-{group}", "unspecified", 0,
+                        usage.total_input_tokens if usage else 0, 0, 0, 0, False,
+                        failure.error_code if failure else None,
+                    ),
+                )
+            session.commit()
+            if failure:
+                raise failure
+            return outcome
 
     def execute_embedding_segment(
         self, *, database_url: str, request: ProviderExecutionRequest, frozen_quote: dict[str, Any],

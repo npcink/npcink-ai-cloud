@@ -185,6 +185,9 @@ def execution_connections_by_provider(
 ) -> dict[str, list[ProviderConnection]]:
     grouped: dict[str, list[ProviderConnection]] = {}
     for connection in connections:
+        # Rerank has its own slot; it cannot supply a model adapter or route proof.
+        if connection.provider_type == "rerank_provider":
+            continue
         if not connection.enabled or connection.source_role not in EXECUTION_PROVIDER_SOURCE_ROLES:
             continue
         config = connection.config_json if isinstance(connection.config_json, dict) else {}
