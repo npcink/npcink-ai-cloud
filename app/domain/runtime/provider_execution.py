@@ -288,13 +288,14 @@ class RuntimeProviderExecutionService:
         return outcome
 
     def execute_embedding_segment(
-        self, *, database_url: str, request: ProviderExecutionRequest,
+        self, *, database_url: str, request: ProviderExecutionRequest, frozen_quote: dict[str, Any],
     ) -> ProviderExecutionResult:
         provider_id = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
         provider = self.providers.get(provider_id)
         with get_session(database_url) as session:
             run = session.get(RunRecord, request.run_id)
-            if run is None or provider is None:
+            if (run is None or provider is None or not isinstance(run.policy_json, dict)
+                    or run.policy_json.get("embedding_price_cny") != frozen_quote):
                 raise ProviderExecutionError("provider.budget_configuration_missing", "missing embedding parent or provider", retryable=False)
             settle = self.native_guard().claim_embedding_segment(
                 session=session, run=run, request=request, provider=provider,

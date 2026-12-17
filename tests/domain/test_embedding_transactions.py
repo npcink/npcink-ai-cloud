@@ -88,7 +88,7 @@ def vector_db(request, tmp_path):
             }
         }
         db.commit()
-    return url, row
+    return url, row, run.policy_json["embedding_price_cny"]
 
 
 def adapter(row, reply):
@@ -116,7 +116,7 @@ def segment():
 
 
 def test_segments(vector_db, monkeypatch):
-    url, row = vector_db
+    url, row, frozen_quote = vector_db
     sent = []
 
     def reply(request):
@@ -143,7 +143,9 @@ def test_segments(vector_db, monkeypatch):
     svc = RuntimeService(url, providers={"siliconflow": provider}).provider_execution_service
 
     def send(req):
-        return svc.execute_embedding_segment(database_url=url, request=req)
+        return svc.execute_embedding_segment(
+            database_url=url, request=req, frozen_quote=frozen_quote
+        )
 
     first = segment()
     send(first)
@@ -179,7 +181,7 @@ def test_segments(vector_db, monkeypatch):
 
 
 def test_zero_and_drift(vector_db):
-    url, row = vector_db
+    url, row, _ = vector_db
     sent = []
 
     def reply(request):
@@ -202,10 +204,18 @@ def test_zero_and_drift(vector_db):
             run.policy_json = {"embedding_price_cny": {**quote, "price_input": rate}}
             db.commit()
             if type(rate) is int and rate == 0:
-                svc.execute_embedding_segment(database_url=url, request=segment())
+                svc.execute_embedding_segment(
+                    database_url=url,
+                    request=segment(),
+                    frozen_quote=run.policy_json["embedding_price_cny"],
+                )
             else:
                 with pytest.raises(ProviderExecutionError):
-                    svc.execute_embedding_segment(database_url=url, request=segment())
+                    svc.execute_embedding_segment(
+                        database_url=url,
+                        request=segment(),
+                        frozen_quote=run.policy_json["embedding_price_cny"],
+                    )
         assert sent == [1]
         assert list(
             db.scalars(
@@ -215,13 +225,13 @@ def test_zero_and_drift(vector_db):
 
 
 def test_old_receipt_and_wrong_route_are_not_permission(vector_db):
-    url, row = vector_db
+    url, row, frozen_quote = vector_db
     provider = adapter(row, lambda _: pytest.fail("not authorized"))
     svc = RuntimeService(url, providers={"siliconflow": provider}).provider_execution_service
     req = segment()
     provider.provider_connection_id = "other"
     with pytest.raises(ProviderExecutionError, match="route"):
-        svc.execute_embedding_segment(database_url=url, request=req)
+        svc.execute_embedding_segment(database_url=url, request=req, frozen_quote=frozen_quote)
     provider.provider_connection_id = SLOT
     with get_session(url) as db:
         setting = db.get(ServiceSetting, "provider_account_spend_budget")
@@ -237,6 +247,177 @@ def test_old_receipt_and_wrong_route_are_not_permission(vector_db):
         setting.config_json = original
         db.commit()
     with pytest.raises(ProviderExecutionError):
-        svc.execute_embedding_segment(database_url=url, request=req)
+        svc.execute_embedding_segment(database_url=url, request=req, frozen_quote=frozen_quote)
     with get_session(url) as db:
         assert [x.unit for x in db.scalars(select(ProviderBudgetClaim))] == ["USD", "USD"]
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "none",
+        "second",
+        "publish",
+        "rebuild",
+        "dimension",
+        "backend",
+        "bound",
+        "ambiguous",
+        "space",
+        "drift",
+        "media",
+        "search",
+        "media_search",
+        "cancel",
+    ],
+)
+def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monkeypatch):
+    from app.adapters.repositories.runtime_repository import RuntimeRepository
+    from app.core.config import Settings
+    from app.core.models import SiteKnowledgeChunk, SiteKnowledgeDocument
+    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+    from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+    from tests.api.test_site_knowledge_runtime import _search_payload, _sync_payload
+
+    url, row, _ = vector_db
+    delivered = []
+
+    def respond(request):
+        with get_session(url) as db:
+            if url.startswith("sqlite"):
+                db.execute(text("BEGIN IMMEDIATE"))
+            else:
+                for model in (Site, Account, RunRecord, ProviderBudgetClaim):
+                    db.scalar(select(model).with_for_update(nowait=True))
+            assert db.query(ProviderBudgetClaim).filter_by(status="claimed").count() == 2
+            assert not db.scalar(select(SiteKnowledgeDocument))
+            assert not db.scalar(select(SiteKnowledgeChunk))
+            if fault == "drift" and not delivered:
+                parent = db.get(RunRecord, RUN_ID)
+                parent.policy_json = {
+                    "embedding_price_cny": {
+                        **parent.policy_json["embedding_price_cny"],
+                        "revision": "changed",
+                    }
+                }
+                db.commit()
+            if fault == "cancel" and delivered:
+                from datetime import UTC, datetime
+
+                db.get(RunRecord, RUN_ID).cancel_requested_at = datetime.now(UTC)
+                db.commit()
+        delivered.append(1)
+        size = 1 if fault == "second" and len(delivered) == 2 else 4096
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"index": 0, "embedding": [1] * size}],
+                "model": VL_MODEL,
+                "usage": {"prompt_tokens": 5},
+            },
+        )
+
+    settings = Settings(
+        _env_file=None,
+        environment="test",
+        database_url=url,
+        site_knowledge_embedding_provider="siliconflow",
+        site_knowledge_embedding_model=VL_MODEL,
+        site_knowledge_embedding_dimensions=1024 if fault == "dimension" else 4096,
+        siliconflow_provider_enabled=True,
+        siliconflow_api_key="fixture",
+        site_knowledge_vector_backend="zilliz_cloud" if fault == "backend" else "postgres_json",
+        site_knowledge_zilliz_uri="https://fixture.invalid",
+        site_knowledge_zilliz_token="synthetic",
+        site_knowledge_max_sync_chunks_per_run=1 if fault == "bound" else 64,
+    )
+    if fault == "backend":
+        monkeypatch.setattr(
+            "app.domain.site_knowledge.service.build_vector_backend",
+            lambda _: pytest.fail("must not construct external backend"),
+        )
+    worker = RuntimeService(
+        url, settings=settings, providers={"siliconflow": adapter(row, respond)}
+    )
+    payload = _sync_payload()["input"]
+    payload["post_ids"].append(124)
+    payload["documents"].append(
+        dict(
+            payload["documents"][0], post_id=124, content_hash="two", url="https://example.test/two"
+        )
+    )
+    if fault == "media":
+        payload["documents"][1]["attachment_id"] = 42
+    if fault == "rebuild":
+        payload["sync_mode"] = "rebuild"
+    if fault == "publish":
+        original = SiteKnowledgeRepository.upsert_document_with_chunks
+
+        def fail_second(self, **kwargs):
+            original(self, **kwargs)
+            if kwargs["post_id"] == 124:
+                raise SiteKnowledgeBackendError("fixture.interrupted", "interrupted")
+
+        monkeypatch.setattr(SiteKnowledgeRepository, "upsert_document_with_chunks", fail_second)
+    with get_session(url) as db:
+        run = db.get(RunRecord, RUN_ID)
+        if fault == "ambiguous":
+            db.add(
+                ProviderConnection(
+                    connection_id="different",
+                    provider_type="siliconflow",
+                    enabled=True,
+                    display_name="duplicate",
+                    source_role="execution_source",
+                    config_json=row.config_json,
+                )
+            )
+        if fault == "space":
+            monkeypatch.setattr(
+                SiteKnowledgeRepository,
+                "list_embedding_models",
+                lambda *a, **k: ["ollama:other-4096"],
+            )
+        run.contract_version = "site_knowledge_sync.v1"
+        if fault in ("search", "media_search"):
+            search = _search_payload(
+                "notes", intent="media_library_search" if fault == "media_search" else "site_search"
+            )
+            run.ability_name = search["ability_name"]
+            run.contract_version = search["contract_version"]
+            payload = search["input"]
+        db.commit()
+        worker._execute_site_knowledge_run(
+            run, repository=RuntimeRepository(db), input_payload=payload
+        )
+        with get_session(url) as obs:
+            assert not obs.scalar(select(SiteKnowledgeDocument))
+        db.commit()
+        assert run.status == (
+            "succeeded"
+            if fault in ("none", "search")
+            else "canceled"
+            if fault == "cancel"
+            else "failed"
+        ), run.error_code
+        expected = (
+            2
+            if fault in ("none", "second", "publish", "cancel")
+            else 1
+            if fault in ("drift", "search", "bound")
+            else 0
+        )
+        assert len(delivered) == expected
+        assert db.query(ProviderCallRecord).count() == expected
+        assert (
+            db.query(SiteKnowledgeDocument).count()
+            == db.query(SiteKnowledgeChunk).count()
+            == (2 if fault == "none" else 0)
+        )
+        if expected and fault != "cancel":
+            run.status = "running"
+            db.commit()
+            worker._execute_site_knowledge_run(
+                run, repository=RuntimeRepository(db), input_payload=payload
+            )
+            assert run.status == "failed" and len(delivered) == expected

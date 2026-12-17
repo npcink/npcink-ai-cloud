@@ -3380,10 +3380,11 @@ class RuntimeService:
         input_payload: dict[str, Any] | None = None,
     ) -> None:
         # Commit only the standalone admission / worker claim, never index progress.
-        if (
+        remote = (
             run.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
             and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
-        ):
+        )
+        if remote:
             repository.session.commit()
         if self.run_lifecycle_service.cancel_if_requested(
             repository=repository,
@@ -3421,7 +3422,8 @@ class RuntimeService:
             result_json = self._site_knowledge_for_run(
                 run,
                 repository=repository,
-                progress_callback=record_progress if is_sync else None,
+                progress_callback=record_progress if is_sync and not remote else None,
+                remote_execution=self.provider_execution_service if remote else None,
                 account_limits=account_limits,
             ).execute(
                 site_id=run.site_id,
@@ -3431,6 +3433,11 @@ class RuntimeService:
                 run_id=run.run_id,
             )
         except (SiteKnowledgeContractViolation, SiteKnowledgeBackendError) as error:
+            if remote:
+                # Only standalone runs own this transaction. Never publish part of an index.
+                repository.session.rollback()
+                if self.run_lifecycle_service.cancel_if_requested(repository=repository, run=run) or run.status != "running":
+                    return
             self.run_lifecycle_service.fail_run(
                 repository,
                 run,
@@ -3475,6 +3482,7 @@ class RuntimeService:
         *,
         repository: RuntimeRepository,
         progress_callback: ProgressCallback | None = None,
+        remote_execution: RuntimeProviderExecutionService | None = None,
         account_limits: tuple[str, int | None, int | None] = ("", None, None),
     ) -> SiteKnowledgeService:
         def record_embedding_usage(
@@ -3499,6 +3507,7 @@ class RuntimeService:
             providers=self.providers,
             progress_callback=progress_callback,
             embedding_usage_callback=record_embedding_usage,
+            remote_execution=remote_execution,
             account_id=account_id,
             account_vector_document_limit=vector_document_limit,
             account_media_image_limit=media_image_limit,
