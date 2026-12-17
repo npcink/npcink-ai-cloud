@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
 
 from app.adapters.providers.base import (
     ProviderAdapter,
@@ -21,9 +21,11 @@ from app.api.main import create_app
 from app.core.config import Settings
 from app.core.db import get_session, init_schema
 from app.core.models import (
+    Account,
     CreditLedgerEntry,
     ProviderCallRecord,
     RunRecord,
+    Site,
     SiteKnowledgeChunk,
     SiteKnowledgeDocument,
     SiteKnowledgeIndexJobMetric,
@@ -69,6 +71,7 @@ from tests.conftest import (
     merge_json_headers,
     seed_site_auth,
 )
+from tests.domain.test_provider_budget_postgres import disposable_pg_schema  # noqa: F401
 
 
 def test_public_taxonomy_metadata_is_bounded_and_allowlisted() -> None:
@@ -912,46 +915,6 @@ def test_media_projection_sync_and_natural_language_search(tmp_path: Path) -> No
     assert result["results"][0]["source_id"] == 501
     assert result["results"][0]["suggested_use"] == "media_library_candidate"
     assert result["results"][0]["url"].endswith("/mountain-lake.jpg")
-
-
-def test_inline_site_knowledge_acceptance_is_visible_before_embedding_io(
-    tmp_path: Path,
-) -> None:
-    provider = _FakeEmbeddingProvider(provider_id="siliconflow")
-    database_url, settings, runtime_queue, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "siliconflow",
-            "site_knowledge_embedding_model": "BAAI/bge-m3",
-            "site_knowledge_embedding_dimensions": 1024,
-            "siliconflow_provider_enabled": True,
-            "siliconflow_api_key": "placeholder-siliconflow-key",
-        },
-        providers={"siliconflow": provider},
-    )
-    sync_result = _execute(client, _sync_payload(), idempotency_key="acceptance-seed")
-    assert sync_result["status_code"] == 200
-    RuntimeService(
-        database_url, settings=settings, providers={"siliconflow": provider}, runtime_queue=runtime_queue
-    ).process_next_queued_run(timeout_seconds=0)
-
-    observed: dict[str, object] = {}
-    original_execute = provider.execute
-
-    def observe(request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        with get_session(database_url) as observer:
-            run = observer.get(RunRecord, request.run_id)
-            observed["status"] = run.status if run is not None else None
-            observed["documents"] = observer.query(SiteKnowledgeDocument).count()
-        return original_execute(request)
-
-    provider.execute = observe
-    search_payload = _search_payload("Cloud vector launch notes")
-    search_payload["execution_pattern"] = "inline"
-    search_result = _execute(client, search_payload, idempotency_key="acceptance-before-io")
-
-    assert search_result["status_code"] == 200
-    assert observed == {"status": "running", "documents": 1}
 
 
 def test_sync_then_search_and_status_coverage(
@@ -2609,7 +2572,13 @@ def test_sync_uses_cloud_managed_tei_embedding_provider(tmp_path: Path) -> None:
     assert credit_entries == []
 
 
-def test_sync_uses_cloud_managed_siliconflow_embedding_provider(tmp_path: Path) -> None:
+@pytest.mark.parametrize("pg", [False, True])
+def test_remote_embedding_admission_precedes_guard_and_replay_never_dispatches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, pg: bool,
+) -> None:
+    if pg:
+        url = request.getfixturevalue("disposable_pg_schema")
+        monkeypatch.setattr(sys.modules[__name__], "_sqlite_url", lambda path: url)
     provider = _FakeEmbeddingProvider(provider_id="siliconflow")
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
@@ -2622,24 +2591,39 @@ def test_sync_uses_cloud_managed_siliconflow_embedding_provider(tmp_path: Path) 
         },
         providers={"siliconflow": provider},
     )
-    sync_result = _execute(client, _sync_payload(), idempotency_key="siliconflow-sync")
+    seen = []
+    guard = SiteKnowledgeService._require_embedding_pricing
 
-    RuntimeService(
-        database_url,
-        settings=settings,
-        providers={"siliconflow": provider},
-        runtime_queue=runtime_queue,
-    ).process_next_queued_run(timeout_seconds=0)
+    def observe(service):
+        with get_session(database_url) as observer:
+            run = observer.scalar(select(RunRecord).where(RunRecord.status == "running"))
+            assert run is not None
+            if pg:
+                for model in (Site, Account, RunRecord):
+                    observer.scalar(select(model).with_for_update(nowait=True))
+            else:
+                observer.execute(text("BEGIN IMMEDIATE"))
+            assert observer.scalar(select(UsageMeterEvent.meter_key).where(
+                UsageMeterEvent.run_id == run.run_id,
+            )) == "runs"
+            seen.append(run.run_id)
+        guard(service)
 
-    assert sync_result["status_code"] == 200
-    assert provider.requests
-    assert provider.requests[0].execution_kind == "embedding"
-    assert provider.requests[0].model_id == "BAAI/bge-m3"
-    assert provider.requests[0].input_payload["text"]
+    monkeypatch.setattr(SiteKnowledgeService, "_require_embedding_pricing", observe)
+    worker = RuntimeService(database_url, settings=settings, providers={"siliconflow": provider},
+                            runtime_queue=runtime_queue)
+    for key, payload in (("sync", _sync_payload()), ("search", _search_payload("notes"))):
+        result = _execute(client, payload, idempotency_key=key)["json"]["data"]
+        if key == "sync":
+            assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
+        replay = _execute(client, payload, idempotency_key=key, nonce=f"replay-{key}")["json"]["data"]
+        assert replay["run_id"] == seen[-1] == result["run_id"]
+        assert replay["status"] == "failed"
+    assert len(seen) == 2 and not provider.requests
     with get_session(database_url) as session:
-        chunk = session.query(SiteKnowledgeChunk).one()
-    assert chunk.embedding_model == "siliconflow:BAAI/bge-m3"
-    assert chunk.embedding_json == [0.25] * 1024
+        assert not session.scalar(select(ProviderCallRecord))
+        assert not session.scalar(select(SiteKnowledgeChunk))
+        assert not session.scalar(select(SiteKnowledgeDocument))
 
 
 @pytest.mark.parametrize("intent", ["related_content", "internal_links"])

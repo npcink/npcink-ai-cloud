@@ -88,6 +88,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
 )
 
 if TYPE_CHECKING:
@@ -233,6 +234,9 @@ class SiteKnowledgeService:
                 "site_knowledge.invalid_sync_mode",
                 "site knowledge sync_mode must be refresh, rebuild, or delete",
             )
+        # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
+        if sync_mode != "delete":
+            self._require_embedding_pricing()
         source_items = normalize_source_items(
             input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
         )
@@ -1371,6 +1375,15 @@ class SiteKnowledgeService:
             return route
         return None
 
+    def _require_embedding_pricing(self) -> None:
+        # The managed remote slot has no verified vector quote or safe input cap yet.
+        # A legacy unpriced allowance (or disabled guard) is not authorization.
+        if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing",
+                "remote embedding requires a verified price and input bound",
+            )
+
     def _embed_text_with_provider(
         self,
         text: str,
@@ -1380,6 +1393,7 @@ class SiteKnowledgeService:
         ability_name: str,
         image_base64: str = "",
     ) -> list[float]:
+        self._require_embedding_pricing()
         provider = self.providers.get(self.embedding_provider_id)
         if provider is None:
             raise SiteKnowledgeBackendError(

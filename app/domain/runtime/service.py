@@ -255,6 +255,7 @@ from app.domain.site_knowledge.metrics import (
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import ProgressCallback, SiteKnowledgeService
+from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 from app.domain.site_ops_analysis.contracts import (
     SITE_OPS_ANALYSIS_ABILITIES,
     SITE_OPS_ANALYSIS_DATA_CLASSIFICATION,
@@ -875,10 +876,6 @@ class RuntimeService:
                 self.run_lifecycle_service.publish_queue_signal(run.run_id)
                 return response
 
-            # Inline site-knowledge providers must never observe an uncommitted
-            # acceptance.  Keep the durable run visible before any remote/vector
-            # I/O; queue execution already has this boundary above.
-            session.commit()
             self._execute_site_knowledge_run(
                 run,
                 repository=repository,
@@ -3382,6 +3379,12 @@ class RuntimeService:
         repository: RuntimeRepository,
         input_payload: dict[str, Any] | None = None,
     ) -> None:
+        # Commit only the standalone admission / worker claim, never index progress.
+        if (
+            run.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
+            and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        ):
+            repository.session.commit()
         if self.run_lifecycle_service.cancel_if_requested(
             repository=repository,
             run=run,
