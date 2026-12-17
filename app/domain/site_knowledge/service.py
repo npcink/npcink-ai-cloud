@@ -1541,36 +1541,29 @@ class SiteKnowledgeService:
                     error.error_code, "remote embedding failed"
                 ) from error
             return list(result.output["embedding"])
-        budget_claim_ids: tuple[str, ...] = ()
-        if self.budget_guard is not None:
-            if self.budget_run is None:
-                raise SiteKnowledgeBackendError(
-                    "site_knowledge.embedding_budget_context_missing",
-                    "site knowledge embedding budget context is not configured",
-                )
+        if (
+            self.budget_guard is None
+            or self.budget_run is None
+            or self.budget_run.run_id != run_id
+            or self.budget_run.site_id != site_id
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.embedding_budget_context_missing",
+                "local embedding requires a matching parent run",
+            )
+        route = self._verified_local_embedding(provider)
+        if route is None:
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing",
+                "local embedding connection is not verified",
+            )
+        if self._local_embedding_route is None:
             try:
-                if self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
-                    route = self._verified_local_embedding(provider)
-                    if route is None:
-                        raise SiteKnowledgeBackendError(
-                            "provider.budget_configuration_missing",
-                            "local embedding connection is not verified",
-                        )
-                    if self._local_embedding_route is None:
-                        self.budget_guard.require_fresh_source_group(
-                            session=self.repository.session, run=self.budget_run,
-                            provider_ids=(self.embedding_provider_id,),
-                        )
-                        self._local_embedding_route = route
-                    budget_claim = None
-                else:
-                    budget_claim = self.budget_guard.claim_for_dispatch(
-                        session=self.repository.session,
-                        run=self.budget_run,
-                        provider_id=self.embedding_provider_id,
-                        model_id=model_id,
-                        request=provider_request,
-                    )
+                self.budget_guard.require_fresh_source_group(
+                    session=self.repository.session,
+                    run=self.budget_run,
+                    provider_ids=(self.embedding_provider_id,),
+                )
             except ProviderExecutionError as error:
                 if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
                     raise SiteKnowledgeBackendError(
@@ -1578,28 +1571,15 @@ class SiteKnowledgeService:
                         "site knowledge embedding budget replayed; dispatch is not retried",
                     ) from error
                 raise SiteKnowledgeBackendError(error.error_code, error.message) from error
-            if budget_claim is not None:
-                budget_claim_ids = budget_claim.claim_ids
+            self._local_embedding_route = route
         try:
             result = provider.execute(provider_request)
         except ProviderExecutionError as error:
-            if self.budget_guard is not None and budget_claim_ids:
-                self.budget_guard.reconcile(
-                    session=self.repository.session,
-                    claim_ids=budget_claim_ids,
-                    actual_cost_usd=None,
-                )
             self._record_embedding_usage(provider_request, provider_error=error)
             raise SiteKnowledgeBackendError(
                 error.error_code,
                 "site knowledge embedding provider request failed",
             ) from error
-        if self.budget_guard is not None and budget_claim_ids:
-            self.budget_guard.reconcile(
-                session=self.repository.session,
-                claim_ids=budget_claim_ids,
-                actual_cost_usd=result.budget_cost_usd(),
-            )
         self._record_embedding_usage(provider_request, provider_result=result)
 
         embedding = result.output.get("embedding")
@@ -1658,7 +1638,7 @@ class SiteKnowledgeService:
     def _embedding_timeout_seconds(self) -> float:
         if self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
             return float(self.settings.ollama_timeout_seconds)
-        if self.embedding_provider_id == "siliconflow":
+        if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
             return float(self.settings.siliconflow_timeout_seconds)
         raise SiteKnowledgeBackendError(
             "site_knowledge.embedding_provider_missing", "unsupported embedding provider"

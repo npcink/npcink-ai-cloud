@@ -155,6 +155,32 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'site-knowledge.sqlite3'}"
 
 
+@pytest.fixture
+def offline_embedding(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Only the in-memory fake substitutes for a verified local connection."""
+    from app.domain.site_knowledge.service import SiteKnowledgeService
+
+    timeout = SiteKnowledgeService._embedding_timeout_seconds
+    verify = SiteKnowledgeService._verified_local_embedding
+
+    def fake(service):
+        return (
+            service.embedding_provider_id == "fixture"
+            and type(service.providers.get("fixture")) is _FakeEmbeddingProvider
+        )
+
+    monkeypatch.setattr(
+        SiteKnowledgeService,
+        "_embedding_timeout_seconds",
+        lambda service: 1.0 if fake(service) else timeout(service),
+    )
+    monkeypatch.setattr(
+        SiteKnowledgeService,
+        "_verified_local_embedding",
+        lambda service, provider: object() if fake(service) else verify(service, provider),
+    )
+
+
 class _FakeEmbeddingProvider:
     display_name = "Fake Embedding"
     adapter_type = "embedding"

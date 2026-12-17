@@ -9,7 +9,8 @@ from PIL import Image
 
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
-from app.core.models import Account, ProviderConnection, Site, SiteKnowledgeChunk
+from app.core.models import Account, ProviderConnection, RunRecord, Site, SiteKnowledgeChunk
+from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.media_embedding import load_media_embedding_image
 from app.domain.site_knowledge.service import SiteKnowledgeService
@@ -99,7 +100,10 @@ def test_media_space_change_reembeds_pixels_and_failure_preserves_index(tmp_path
             settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
             settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
             service = SiteKnowledgeService(session, settings=settings,
-                providers={SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID: Provider()})
+                providers={SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID: Provider()},
+                budget_guard=ProviderBudgetService(),
+                budget_run=RunRecord(run_id="new", site_id="site"))
+            monkeypatch.setattr(service, "_verified_local_embedding", lambda provider: object())
             monkeypatch.setattr(
                 "app.domain.site_knowledge.media_embedding.load_media_embedding_image",
                 lambda *args, **kwargs: "pixels",
@@ -135,6 +139,7 @@ def test_media_space_change_reembeds_pixels_and_failure_preserves_index(tmp_path
                 "app.domain.site_knowledge.media_embedding.load_media_embedding_image",
                 lambda *args, **kwargs: "pixels",
             )
+            service.budget_run = RunRecord(run_id="pixels-restored", site_id="site")
             upgraded = service.sync(site_id="site", input_payload=payload, run_id="pixels-restored")
             assert upgraded["sync"]["indexed_documents"] == 1
             assert upgraded["sync"]["unchanged_documents"] == 0

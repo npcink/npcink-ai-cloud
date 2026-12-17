@@ -634,16 +634,3 @@ def seed_verified_text_model_evidence(database_url: str) -> None:
                 error_code=None,
             )
         session.commit()
-
-
-@pytest.fixture
-def offline_embedding(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give only the injected fake a timeout; real providers keep their budget path."""
-    from app.domain.site_knowledge.service import SiteKnowledgeService
-
-    original = SiteKnowledgeService._embedding_timeout_seconds
-
-    def timeout(service: SiteKnowledgeService) -> float:
-        return 1.0 if service.embedding_provider_id == "fixture" else original(service)
-
-    monkeypatch.setattr(SiteKnowledgeService, "_embedding_timeout_seconds", timeout)
