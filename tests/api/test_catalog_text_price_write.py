@@ -138,6 +138,19 @@ def test_verified_text_price_can_only_be_written_by_internal_admin(quote_setup):
         assert model.price_input == 0.3 and model.price_output == 1.2
 
 
+def test_price_write_does_not_expose_exception_details(quote_setup, monkeypatch):
+    _, client, _, payload = quote_setup
+
+    def reject(*args, **kwargs):
+        raise ValueError("private-fixture")
+
+    monkeypatch.setattr(CatalogService, "write_model_price_cny", reject)
+    response = _put(client, payload)
+    assert response.status_code == 422
+    assert response.json()["error_code"] == "catalog.text_price_invalid"
+    assert "private-fixture" not in response.text
+
+
 @pytest.mark.parametrize("corruption", [
     {"unit": "per_million_tokens_usd"}, {"unit": "per_token_cny"}, {"price_input": True},
     {"price_output": None}, {"price_input": "2"}, {"price_input": -1}, {"price_output": 0.0001},

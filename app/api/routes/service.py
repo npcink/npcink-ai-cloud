@@ -5858,16 +5858,20 @@ async def _write_admin_provider_price(
             if isinstance(error, CatalogPublishConflict)
             else f"catalog.{kind}_price_invalid"
         )
+        message = (
+            "Reload the connection and verify the current model route"
+            if conflict else f"Invalid CNY {kind} price"
+        )
         _record_provider_connection_audit(
             request,
             event_kind=f"provider_connection.{kind}_price",
             outcome="error",
             scope_id=connection_id,
             error_code=code,
-            message=str(error),
+            message=message,
         )
         return JSONResponse(status_code=status, content=build_envelope(
-            status="error", error_code=code, message=str(error), revision="m6",
+            status="error", error_code=code, message=message, revision="m6",
         ))
     _record_provider_connection_audit(
         request,

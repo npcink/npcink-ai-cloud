@@ -69,7 +69,9 @@ async def refresh_catalog(
     except CatalogPublishConflict as error:
         return JSONResponse(
             status_code=409,
-            content=build_envelope(status="error", error_code=error.error_code, message=str(error)),
+            content=build_envelope(
+                status="error", error_code=error.error_code, message="Catalog publication blocked"
+            ),
         )
     except ProviderCatalogRefreshError:
         return JSONResponse(

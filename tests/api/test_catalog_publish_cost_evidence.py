@@ -22,7 +22,7 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.catalog.provider_refresh_release import refresh_provider_catalogs
-from app.domain.catalog.service import CatalogService
+from app.domain.catalog.service import CatalogPublishConflict, CatalogService
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 
@@ -215,6 +215,19 @@ def test_other_provider_can_publish_and_remove_unmarked_model(catalog_setup):
         assert session.get(CatalogInstance, "alpha_text") is None
         assert session.get_one(CatalogModel, "beta/flash").raw_json[TEXT_PRICE_CNY] == QUOTE
         assert session.get_one(CatalogInstance, "beta_text").model_id == "beta/flash"
+
+
+def test_refresh_conflict_does_not_expose_exception_details(catalog_setup, monkeypatch):
+    _, client, _ = catalog_setup
+
+    def reject(*args, **kwargs):
+        raise CatalogPublishConflict(PROTECTED, "private-fixture")
+
+    monkeypatch.setattr(CatalogService, "refresh_catalog", reject)
+    response = _publish(client, "refresh")
+    assert response.status_code == 409
+    assert response.json()["error_code"] == PROTECTED
+    assert "private-fixture" not in response.text
 
 
 def test_refresh_distinguishes_upstream_failure_without_partial_revision(catalog_setup):
