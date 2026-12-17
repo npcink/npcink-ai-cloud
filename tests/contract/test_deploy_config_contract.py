@@ -1654,7 +1654,9 @@ def test_prod_env_files_use_canonical_admin_names_and_do_not_expose_ai_provider_
         assert f"`search_{retired}`" not in provider_runbook_text
     assert "`image_unsplash`" in provider_runbook_text
     assert "`siliconflow_env`" in provider_runbook_text
-    assert "`tei_env`" in provider_runbook_text
+    assert "`tei_env`" not in provider_runbook_text
+    smoke = (_cloud_root() / "scripts/provider-env-retirement-smoke.sh").read_text()
+    assert "tei_env" not in smoke
     assert "`embedding_siliconflow`" not in provider_runbook_text
     assert "`vector_zilliz`" in provider_runbook_text
     assert "Do not put provider credentials back into `.env.deploy`" in provider_runbook_text
@@ -3161,7 +3163,7 @@ def test_prod_and_runtime_compose_require_service_healthchecks() -> None:
 
 def test_prod_compose_omits_retired_gateway_configuration() -> None:
     compose = (_cloud_root() / "docker-compose.prod.yml").read_text()
-    for name in ("LITELLM", "VLLM", "OPENROUTER"):
+    for name in ("LITELLM", "VLLM", "OPENROUTER", "TEI"):
         assert f"NPCINK_CLOUD_{name}_" not in compose
 
 

@@ -1703,15 +1703,15 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     settings = _settings(database_url)
     settings.image_source_unsplash_access_key = "unmanaged-key"
     settings.image_source_provider = "unsplash"
-    settings.site_knowledge_embedding_provider = "tei"
-    settings.site_knowledge_embedding_model = "tei/BAAI/bge-m3"
+    settings.site_knowledge_embedding_provider = "openai"
+    settings.site_knowledge_embedding_model = "BAAI/bge-m3"
 
     projection = apply_provider_connection_runtime_settings(settings)
 
     assert projection.applied_count == 0
     assert settings.image_source_provider == "unsplash"
-    assert settings.site_knowledge_embedding_provider == "tei"
-    assert settings.site_knowledge_embedding_model == "tei/BAAI/bge-m3"
+    assert settings.site_knowledge_embedding_provider == "openai"
+    assert settings.site_knowledge_embedding_model == "BAAI/bge-m3"
 
     with get_session(database_url) as session:
         session.add(ProviderConnection(

@@ -76,8 +76,7 @@ Connector 主备和用量行为回归合计 59 项通过。实现与对应测试
 
 不要恢复环境开关来修复模型不可用。查 [registry.py](../../app/adapters/providers/registry.py)
 的启用连接、来源角色、凭据与类型映射；地址、超时、语音默认值与生产凭据限制仍有效。
-LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](provider-simplification.md)退役；TEI、SiliconFlow
-还有资源或知识库消费者，不在本次删除范围。不改生产配置，不恢复音频入口。
+LiteLLM、vLLM、OpenRouter 的旧校验和透传已在[后续供应商简化](provider-simplification.md)退役；TEI 已另批退役，SiliconFlow 仍有知识库消费者。不改生产配置，不恢复音频入口。
 
 本地 `test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter` 加入反例：
 旧开关为真不能凭空注册，旧开关为假不阻断已启用连接。注册、上游、音频、供应商 API、

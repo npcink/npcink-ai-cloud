@@ -17,7 +17,6 @@ from app.adapters.providers.registry import (
     build_provider_adapters,
 )
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
-from app.adapters.providers.tei import TEIProviderAdapter
 from app.core.config import Settings
 
 
@@ -81,49 +80,14 @@ def test_catalog_failure_is_not_a_sample_or_execution_retry(
     assert calls == [("GET", path)]
 
 
-@pytest.mark.parametrize("kind", ["litellm", "litellm_gateway", "vllm", "openrouter"])
+@pytest.mark.parametrize("kind", ["litellm", "litellm_gateway", "vllm", "openrouter", "tei"])
 def test_retired_gateway_has_no_adapter_even_with_explicit_endpoint(kind: str) -> None:
     assert _instantiate_connection_adapter(
         Settings(_env_file=None, environment="test"),
         provider_id="deepseek", display_name="retired", kind=kind,
-        base_url="https://api.deepseek.com/v1", credential="synthetic", secretless=False, config={},
+        base_url="https://api.deepseek.com/v1", credential="synthetic", secretless=False,
+        config={"model_ids": ["BAAI/bge-m3"]},
     ) is None
-
-
-def test_tei_provider_uses_configured_catalog_and_embeddings_endpoint() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/embeddings")
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["model"] == "BAAI/bge-m3"
-        assert payload["input"] == "hello embeddings"
-        return httpx.Response(
-            200,
-            json={
-                "model": "BAAI/bge-m3",
-                "data": [{"embedding": [0.1, 0.2, 0.3]}],
-                "usage": {"prompt_tokens": 3},
-            },
-        )
-
-    adapter = TEIProviderAdapter(
-        base_url="http://tei.local",
-        model_ids=["BAAI/bge-m3"],
-        transport=httpx.MockTransport(handler),
-    )
-
-    snapshot = adapter.fetch_catalog()
-    assert [model.model_id for model in snapshot.models] == ["tei/BAAI/bge-m3"]
-    assert snapshot.models[0].feature == "embedding"
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="embedding",
-            endpoint_variant="embeddings",
-            model_id="tei/BAAI/bge-m3",
-            input_payload={"text": "hello embeddings"},
-        )
-    )
-    assert result.output["dimensions"] == 3
 
 
 def test_siliconflow_provider_executes_openai_compatible_embeddings() -> None:
@@ -247,15 +211,12 @@ def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # Old deployments may still export these without an endpoint or a key.
-    for name in ("LITELLM", "VLLM", "OPENROUTER"):
+    for name in ("LITELLM", "VLLM", "OPENROUTER", "TEI"):
         monkeypatch.setenv(f"NPCINK_CLOUD_{name}_PROVIDER_ENABLED", "true")
     settings = Settings(
         _env_file=None,
         environment="development",
         openai_sample_catalog_profile="free-gpt55",
-        tei_provider_enabled=True,
-        tei_base_url="http://tei.local",
-        tei_model_ids="BAAI/bge-m3, jinaai/jina-embeddings-v3",
         siliconflow_provider_enabled=True,
         siliconflow_api_key="sf-key",
     )

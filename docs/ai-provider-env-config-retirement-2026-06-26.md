@@ -30,8 +30,7 @@ The previous MiniMax-specific environment settings surface is retired:
 - `POST /internal/service/admin/audio-providers`
 - `POST /internal/service/admin/audio-providers/minimax/test`
 
-MiniMax, OpenAI-compatible, Anthropic, OpenRouter, SiliconFlow, LiteLLM, vLLM,
-TEI, web search providers, image-source providers, embedding providers, rerank
+Supported model providers, web search providers, image-source providers, embedding providers, rerank
 providers, vector-store providers, and other runtime supplier channels should
 be added as provider connections instead. Secrets stay encrypted at rest and
 are returned to browsers only as masked status.

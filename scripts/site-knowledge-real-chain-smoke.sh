@@ -305,8 +305,8 @@ embedding_provider = str(settings.site_knowledge_embedding_provider or "")
 errors = []
 if settings.site_knowledge_vector_backend != "zilliz_cloud":
     errors.append("site knowledge vector backend must be zilliz_cloud")
-if embedding_provider not in {"tei", "siliconflow"}:
-    errors.append("site knowledge embedding provider must be tei or siliconflow")
+if embedding_provider != "siliconflow":
+    errors.append("site knowledge embedding provider must be siliconflow")
 if embedding_provider not in providers:
     errors.append(f"embedding provider {embedding_provider} is not registered")
 if int(settings.site_knowledge_embedding_dimensions) != 1024:

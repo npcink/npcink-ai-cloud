@@ -610,7 +610,7 @@ Cloud-managed encrypted secrets and are not accepted from or returned to
 WordPress.
 
 Managed embedding provider calls are runtime-governed provider calls. When
-Site Knowledge uses TEI, OpenAI, SiliconFlow, or another Cloud-managed
+Site Knowledge uses SiliconFlow or another Cloud-managed
 embedding adapter, Cloud records provider-call telemetry and usage meter events
 on the owning runtime run with `ability_family=knowledge` and
 `execution_kind=knowledge` or `embedding` as appropriate. This keeps vector

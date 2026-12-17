@@ -1021,8 +1021,6 @@ def _site_knowledge_embedding_configured(settings: Settings) -> bool:
     provider = str(settings.site_knowledge_embedding_provider or DEFAULT_EMBEDDING_PROVIDER)
     if provider == "deterministic":
         return True
-    if provider == "tei":
-        return bool(settings.tei_provider_enabled and str(settings.tei_base_url or "").strip())
     if provider == "openai":
         return bool(str(settings.openai_api_key or "").strip())
     if provider == "siliconflow":
