@@ -265,7 +265,6 @@ def test_provider_call_usage_records_cache_token_breakdown(tmp_path: Path) -> No
     assert cost_cny_event.payload_json["cost_usd"] == 0.004
     assert cost_cny_event.payload_json["cost_cny"] == 0.0284
     assert accounting_costs == {
-        "cost_usd": 0.004,
         "cost_cny": 0.0284,
         "cost_cny_snapshot_missing_count": 0.0,
         "cost_cny_known_count": 1,
@@ -306,7 +305,6 @@ def test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots(
     )
 
     assert totals == {
-        "cost_usd": 3.75,
         "cost_cny": 8.75,
         "cost_cny_snapshot_missing_count": 2.0,
         "cost_cny_known_count": 1,

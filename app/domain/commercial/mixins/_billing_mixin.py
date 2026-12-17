@@ -2322,7 +2322,8 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             elif meter_key:
                 quantity = float(getattr(event, "quantity", 0.0) or 0.0)
                 totals[meter_key] += quantity
-                if by_family is not None:
+                # Legacy reconciliation and Portal still compare the window total only.
+                if by_family is not None and meter_key != "cost":
                     family = str(getattr(event, "ability_family", "") or "unclassified")
                     family_totals = by_family.setdefault(family, {})
                     family_totals[meter_key] = family_totals.get(meter_key, 0.0) + quantity
@@ -2338,7 +2339,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         *,
         by_family: dict[str, dict[str, float]] | None = None,
     ) -> dict[str, float]:
-        cost_usd = 0.0
         cost_provider_calls: set[int] = set()
         metered_calls: set[int] = set()
         snapshots: dict[int, tuple[int, int, str]] = {}
@@ -2358,9 +2358,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 else:
                     unlinked_metered_calls += 1
                 continue
-            quantity = float(getattr(event, "quantity", 0.0) or 0.0)
             if meter_key == "cost":
-                cost_usd += max(0.0, quantity)
                 if provider_call_id > 0:
                     cost_provider_calls.add(provider_call_id)
                 else:
@@ -2368,6 +2366,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 continue
             if contradicts_ledger_call(event, owners.get(provider_call_id)):
                 continue
+            quantity = float(getattr(event, "quantity", 0.0) or 0.0)
             ticks = cny_meter_ticks(quantity, getattr(event, "currency", None))
             if ticks is None:
                 continue
@@ -2387,7 +2386,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             for family, ticks in cny_ticks_by_family.items():
                 by_family.setdefault(family, {})[CNY_COST_METER] = ticks / CNY_TICKS_PER_YUAN
         return {
-            "cost_usd": round(cost_usd, 6),
             "cost_cny_snapshot_missing_count": float(
                 len(cost_provider_calls - snapshots.keys()) + cost_events_without_provider_call
             ),
