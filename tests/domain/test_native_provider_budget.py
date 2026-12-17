@@ -420,9 +420,15 @@ def test_native_reservation_counts_schema_at_highest_input_rate_with_or_without_
         assert all(counter.reserved_cost == 0.00284 for counter in counters)
 
 
+def test_request_cannot_supply_a_legacy_budget_floor() -> None:
+    _, request = native_request("legacy-floor")
+    with pytest.raises(TypeError, match="budget_minimum_cost_usd"):
+        replace(request, budget_minimum_cost_usd=0.015)
+
+
 @pytest.mark.parametrize(("field", "value"), [
     ("price_input", 2.0), ("price_output", 0.0), ("price_cache_read", 0.04),
-    ("price_cache_write", 2.0), ("budget_minimum_cost_usd", 0.015),
+    ("price_cache_write", 2.0),
 ])
 def test_native_reservation_rejects_legacy_rates_without_occupancy(
     native_budget_url: str, field: str, value: float,

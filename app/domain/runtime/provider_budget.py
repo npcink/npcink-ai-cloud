@@ -299,7 +299,7 @@ class ProviderBudgetService:
         if any(rate is not None for rate in (
             request.price_input, request.price_output, request.price_cache_read,
             request.price_cache_write,
-        )) or request.budget_minimum_cost_usd != 0:
+        )):
             raise self._native_budget_error("CNY text request cannot include legacy USD prices")
         dispatch_request, output_tokens = self._normalize_native_request(request)
 
@@ -386,7 +386,7 @@ class ProviderBudgetService:
             )
             or type(count) is not int or count != 1 or request.budget_attempt_id
             or {"params", "extra"}.intersection(request.input_payload)
-            or request.budget_minimum_cost_usd != 0 or request.skip_legacy_text_cost
+            or request.skip_legacy_text_cost
             or any(getattr(request, key) is not None for key in TEXT_PRICE_FIELDS)
         ):
             raise self._native_budget_error("expected a matching single-image CNY request")
@@ -1383,7 +1383,6 @@ class ProviderBudgetService:
             return round(estimate.total_cost, 6)
         return max(
             0.000001,
-            request.budget_minimum_cost_usd,
             float(
                 config.get("conservative_unpriced_cost_usd")
                 or DEFAULT_CONSERVATIVE_UNPRICED_COST_USD
@@ -1528,7 +1527,7 @@ class ProviderBudgetService:
         account_class: str,
         period_kind: str,
         period_start: datetime,
-        unit: str = _USD,
+        unit: str,
     ) -> str:
         prefix = "cny:" if unit == _CNY else ""
         return f"{prefix}{provider_id}:{account_class}:{period_kind}:{period_start.isoformat()}"

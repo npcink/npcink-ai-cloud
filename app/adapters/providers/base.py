@@ -82,8 +82,6 @@ class ProviderExecutionRequest:
     retry_count: int = 0
     # Optional stable identity for multiple non-retry dispatches within one parent run.
     budget_attempt_id: str = ""
-    # Internal fixed-fee floor for the old unpriced spend-budget path, not a wire field.
-    budget_minimum_cost_usd: float = 0.0
     # Set by native text reservation only; never read from client options or sent on the wire.
     skip_legacy_text_cost: bool = field(default=False, repr=False)
 

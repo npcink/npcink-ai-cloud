@@ -29,6 +29,16 @@ from app.domain.runtime.provider_budget import (
 from tests.domain.test_runtime_provider_execution import create_run
 
 
+def test_budget_scope_requires_explicit_unit_and_preserves_existing_keys() -> None:
+    period = dict(provider_id="example", account_class="paid", period_kind="day",
+                  period_start=datetime(2026, 12, 17, tzinfo=UTC))
+    key = "example:paid:day:2026-12-17T00:00:00+00:00"
+    with pytest.raises(TypeError, match="unit"):
+        ProviderBudgetService._scope_key(**period)
+    assert ProviderBudgetService._scope_key(**period, unit="USD") == key
+    assert ProviderBudgetService._scope_key(**period, unit="CNY") == "cny:" + key
+
+
 @pytest.mark.parametrize(
     "payload, policy, daily_limit, allowed",
     [

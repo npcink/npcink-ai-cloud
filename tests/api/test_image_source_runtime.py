@@ -744,7 +744,7 @@ def test_image_source_existing_receipt_cannot_replay_with_another_provider(
                         profile_id=run.profile_id, execution_kind=run.execution_kind,
                         model_id="image-source-search", instance_id="cloud-managed",
                         endpoint_variant="unsplash", trace_id=run.run_id, input_payload={},
-                        policy={}, timeout_ms=0, budget_minimum_cost_usd=0.01,
+                        policy={}, timeout_ms=0,
                     ),
                 )
             else:
