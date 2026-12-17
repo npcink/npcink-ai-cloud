@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -17,7 +16,7 @@ from app.domain.commercial.service import CommercialService
 from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.usage.service import UsageService
 from tests.conftest import seed_site_auth
-from tests.domain.test_native_call_metering import COMMAND, RUN_ID, _record
+from tests.domain.test_native_call_metering import COMMAND, RUN_ID, seed_legacy_amounts
 from tests.domain.test_provider_budget_postgres import (  # noqa: F401 (fixture registration)
     disposable_pg,
     disposable_pg_schema,
@@ -29,18 +28,21 @@ READ_NOW = datetime(2026, 12, 16, 12, tzinfo=UTC)
 
 def add_historical_cny_call(
     session: Session, run: RunRecord, *, amount: float | None, retry: int = 0,
-    error_code: str | None = None,
+    error_code: str | None = None, legacy_usd: float = 0,
 ) -> ProviderCallRecord:
     """Seed stored evidence for reader tests without authorizing any write path."""
     call = RuntimeRepository(session).record_provider_call(
         run_id=run.run_id, provider_id=COMMAND.provider_id, model_id=COMMAND.model_id,
         instance_id=COMMAND.instance_id, region=COMMAND.region, latency_ms=COMMAND.latency_ms,
-        tokens_in=COMMAND.tokens_in, tokens_out=COMMAND.tokens_out, cost=0, retry_count=retry,
+        tokens_in=COMMAND.tokens_in, tokens_out=COMMAND.tokens_out,
+        cost=0, retry_count=retry,
         fallback_used=False, error_code=error_code,
     )
     metrics = {"provider_calls": 1, "tokens_in": call.tokens_in, "tokens_out": call.tokens_out,
                "tokens_total": call.tokens_in + call.tokens_out}
-    if amount is not None:
+    if legacy_usd:
+        seed_legacy_amounts(session, run, call, usd=legacy_usd, cny=amount)
+    elif amount is not None:
         metrics["cost_cny"] = amount
     for meter, quantity in metrics.items():
         session.add(UsageMeterEvent(
@@ -53,7 +55,7 @@ def add_historical_cny_call(
             dedupe_key=f"provider_call:{call.id}:{meter}",
             payload_json={NATIVE_TEXT_COST: {
                 "estimate_mode": "usage_missing" if amount is None else "cache_rates",
-            }} if meter == "provider_calls" else {},
+            }} if meter == "provider_calls" and not legacy_usd else {},
         ))
     return call
 
@@ -61,7 +63,6 @@ def add_historical_cny_call(
 def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, int]:
     """Keep old fixed FX snapshots alongside stored native and missing evidence."""
     seed_site_auth(database_url, site_id="site_alpha", scopes=["stats:read"])
-    commercial = CommercialService(database_url)
     ids: dict[str, int] = {}
     with get_session(database_url) as session:
         run = create_run(RuntimeRepository(session), run_id=RUN_ID)
@@ -75,22 +76,15 @@ def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, in
         run.plan_version_id = subscription.plan_version_id
         for i, (name, amount, usd) in enumerate([
             ("native", 0.001820, 0), ("zero", 0.0, 0), ("unknown", None, 0),
-            ("historic", None, 0.000273), ("micro", 0.00000004, 0), ("missing", None, 0.000100),
+            ("historic", 0.001966, 0.000273), ("micro", 0.00000004, 0), ("missing", None, 0.000100),
         ]):
-            if usd:
-                call = _record(session, commercial, replace(COMMAND, cost=usd, retry_count=i))
-            else:
-                call = add_historical_cny_call(
-                    session, run, amount=amount, retry=i,
-                    error_code="provider.timeout" if name == "native" else None,
-                )
+            call = add_historical_cny_call(
+                session, run, amount=amount, retry=i, legacy_usd=usd,
+                error_code="provider.timeout" if name == "native" else None,
+            )
             call.created_at = now - timedelta(minutes=4, seconds=i)
             ids[name] = call.id
         session.flush()
-        session.execute(delete(UsageMeterEvent).where(
-            UsageMeterEvent.provider_call_id == ids["missing"],
-            UsageMeterEvent.meter_key == "cost_cny",
-        ))
         # Historical duplicate and conflicting-unit row must not become estimates.
         for name, currency in (("native", "CNY"), ("unknown", "USD")):
             session.add(UsageMeterEvent(

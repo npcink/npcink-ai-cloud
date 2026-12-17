@@ -954,8 +954,6 @@ def test_execute_route_runs_and_supports_idempotency(tmp_path: Path) -> None:
         "tokens_in",
         "tokens_out",
         "tokens_total",
-        "cost",
-        "cost_cny",
     ]
     assert all(event.ability_family == "workflow" for event in meter_events)
 
@@ -4859,7 +4857,7 @@ def test_execute_route_marks_retry_exhausted_after_last_retry(tmp_path: Path) ->
     dispose_engine(database_url)
 
 
-def test_failed_run_records_metered_provider_cost_and_purge_keeps_ledger(
+def test_failed_run_keeps_usage_without_untrusted_money_after_purge(
     tmp_path: Path,
 ) -> None:
     providers: dict[str, ProviderAdapter] = {
@@ -4932,8 +4930,6 @@ def test_failed_run_records_metered_provider_cost_and_purge_keeps_ledger(
         ("tokens_in", 9.0),
         ("tokens_out", 4.0),
         ("tokens_total", 13.0),
-        ("cost", 0.42),
-        ("cost_cny", 3.024),
     ]
 
     with get_session(database_url) as session:

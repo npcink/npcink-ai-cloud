@@ -351,11 +351,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
     assert initial_response.status_code == 200
     assert initial_response.json()["data"]["env_fallback"] == "disabled"
     assert initial_response.json()["data"]["settings"]["portal_email"]["status"] == "missing_config"
-    accounting_fx = initial_response.json()["data"]["settings"]["accounting_fx"]
-    assert accounting_fx["status"] == "missing_config"
-    assert accounting_fx["configured"] is False
-    assert accounting_fx["config"]["usd_cny_rate"] == "7.200000"
-    assert accounting_fx["config"]["is_fallback"] is True
+    assert "accounting_fx" not in initial_response.json()["data"]["settings"]
     assert (
         initial_response.json()["data"]["settings"]["alipay_payment"]["status"] == "missing_config"
     )
@@ -398,29 +394,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
         },
         headers=build_internal_headers(idempotency_key="service-settings-accounting-fx-001"),
     )
-    assert accounting_response.status_code == 200, accounting_response.text
-    assert accounting_response.json()["data"]["setting_kind"] == "commercial"
-    assert accounting_response.json()["data"]["config"]["usd_cny_rate"] == "7.123457"
-    assert accounting_response.json()["data"]["config"]["effective_at"] == (
-        "2026-07-28T00:00:00+00:00"
-    )
-    assert accounting_response.json()["data"]["config"]["rate_version"] == (
-        "usd-cny-20260728T000000Z-7_123457"
-    )
-    assert accounting_response.json()["data"]["config"]["is_fallback"] is False
-
-    invalid_accounting_response = client.patch(
-        "/internal/service/admin/service-settings/accounting-fx",
-        json={
-            "usd_cny_rate": 0,
-            "effective_at": "2026-07-28T00:00:00Z",
-            "source": "operator",
-        },
-        headers=build_internal_headers(
-            idempotency_key="service-settings-accounting-fx-invalid"
-        ),
-    )
-    assert invalid_accounting_response.status_code == 422
+    assert accounting_response.status_code == 404
 
     public_response = client.patch(
         "/internal/service/admin/service-settings/portal-public",
@@ -510,9 +484,7 @@ def test_admin_service_settings_store_masked_cloud_runtime_config(tmp_path: Path
         assert email_row is not None
         assert alipay_row is not None
         assert relink_row is not None
-        assert accounting_row is not None
-        assert accounting_row.setting_kind == "commercial"
-        assert accounting_row.config_json["usd_cny_rate"] == "7.123457"
+        assert accounting_row is None
         assert relink_row.setting_kind == "commercial"
         assert relink_row.config_json == {"cooldown_days": 180}
         assert (

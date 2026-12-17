@@ -17,11 +17,6 @@ from app.core.secrets import (
     decrypt_service_setting_secret,
     encrypt_service_setting_secret,
 )
-from app.domain.commercial.currency import (
-    SERVICE_SETTING_ACCOUNTING_FX,
-    AccountingFxValidationError,
-    build_accounting_fx_config,
-)
 from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
 from app.domain.portal_registration import (
     SERVICE_SETTING_PORTAL_REGISTRATION,
@@ -44,7 +39,6 @@ from app.domain.service_settings_projection import (
     _boundary,
     provider_budget_revision,
     serialize,
-    serialize_accounting_fx,
     serialize_media_recognition_policy,
     serialize_platform_preferences,
     serialize_portal_registration,
@@ -119,7 +113,6 @@ class ServiceSettingsAdminService:
                                 SERVICE_SETTING_PORTAL_EMAIL,
                                 SERVICE_SETTING_PAYMENT_ALIPAY,
                                 SERVICE_SETTING_SITE_RELINK_POLICY,
-                                SERVICE_SETTING_ACCOUNTING_FX,
                                 SERVICE_SETTING_PLATFORM_PREFERENCES,
                                 SERVICE_SETTING_MEDIA_RECOGNITION_POLICY,
                                 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
@@ -153,9 +146,6 @@ class ServiceSettingsAdminService:
                 ),
                 "site_relink_policy": serialize_site_relink_policy(
                     rows.get(SERVICE_SETTING_SITE_RELINK_POLICY),
-                ),
-                "accounting_fx": serialize_accounting_fx(
-                    rows.get(SERVICE_SETTING_ACCOUNTING_FX),
                 ),
                 "platform_preferences": serialize_platform_preferences(
                     rows.get(SERVICE_SETTING_PLATFORM_PREFERENCES),
@@ -427,29 +417,6 @@ class ServiceSettingsAdminService:
             saved_budget = serialize_provider_account_spend_budget(row)
             session.commit()
             return saved_budget
-
-    def save_accounting_fx(self, payload: dict[str, Any]) -> dict[str, Any]:
-        try:
-            config = build_accounting_fx_config(
-                usd_cny_rate=payload.get("usd_cny_rate"),
-                effective_at=payload.get("effective_at"),
-                source=payload.get("source"),
-                note=payload.get("note"),
-            )
-        except AccountingFxValidationError as error:
-            raise ServiceSettingsAdminError(
-                "service_settings.accounting_fx_invalid",
-                str(error),
-            ) from error
-        row = self._save(
-            setting_id=SERVICE_SETTING_ACCOUNTING_FX,
-            setting_kind=SERVICE_SETTING_KIND_COMMERCIAL,
-            config=config,
-            secrets={},
-            enabled=True,
-            required_secret_keys=[],
-        )
-        return serialize_accounting_fx(row)
 
     def save_qq_login(self, payload: dict[str, Any]) -> dict[str, Any]:
         client_id = _string(payload.get("client_id"))

@@ -208,12 +208,12 @@ test('email preview failure stays inside its dialog and can recover without chan
   expect(state.writes).toBe(0);
 });
 
-test('all nine setting groups keep URL, keyboard, history and PC panel context', async ({ page }, testInfo) => {
+test('all eight setting groups keep URL, keyboard, history and PC panel context', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await installSettingsRecoveryHarness(page);
   await page.goto('/admin/service-settings?tab=portal');
   const tabs = page.getByRole('tab');
-  const ids = ['portal', 'registration', 'qq', 'email', 'payment', 'accounting', 'provider-budget', 'site-relink', 'system'];
+  const ids = ['portal', 'registration', 'qq', 'email', 'payment', 'provider-budget', 'site-relink', 'system'];
   for (let index = 0; index < ids.length; index += 1) {
     await tabs.nth(index).click();
     await expect(page).toHaveURL(new RegExp(`tab=${ids[index]}$`));
@@ -363,14 +363,6 @@ test('service settings v2 preserves dirty input, guards navigation, validates, s
               private_key: { configured: false, display: '' },
               public_key: { configured: false, display: '' },
             }),
-            accounting_fx: setting('commercial_accounting_fx', 'ready', {
-              usd_cny_rate: '7.200000',
-              effective_at: '2026-07-01T00:00:00Z',
-              source: 'operator-approved test rate',
-              note: '',
-              rate_version: 'usd-cny-20260701T000000Z-7_200000',
-              is_fallback: false,
-            }),
             site_relink_policy: setting('site_relink_policy', 'ready', {
               cooldown_days: 90,
             }),
@@ -442,7 +434,7 @@ test('service settings v2 preserves dirty input, guards navigation, validates, s
 
   await page.goto('/admin/service-settings');
   await expect(page.getByRole('heading', { name: /^Service Settings$|^服务设置$/i })).toBeVisible();
-  await expect(page.getByRole('tab')).toHaveCount(9);
+  await expect(page.getByRole('tab')).toHaveCount(8);
   await expect(page.locator('form:visible')).toHaveCount(1);
   expect(settingsReadCount).toBe(1);
   const compactGeometry = await page.evaluate(() => {
@@ -737,7 +729,6 @@ test('payment configuration stays disabled until the operator saves a public bas
           alipay_payment: setting('payment_alipay', 'disabled', {
             app_id: '', notify_url: '', return_url: '',
           }),
-          accounting_fx: setting('commercial_accounting_fx', 'disabled', {}),
           site_relink_policy: setting('site_relink_policy', 'disabled', { cooldown_days: 90 }),
           platform_preferences: setting('platform_preferences', 'disabled', { timezone: 'Asia/Shanghai' }),
           media_recognition_policy: setting('media_recognition_policy', 'disabled', {}),
@@ -1100,23 +1091,6 @@ test('CNY budget add dialog rejects blank and zero and permits undo only in the 
   expect(state.writes).toBe(0);
 });
 
-test('accounting rate keeps its minimum while input feedback waits for submit', async ({ page }) => {
-  const state = await installSettingsRecoveryHarness(page);
-  Object.assign(state.settings, { accounting_fx: setting('accounting_fx', 'ready', {
-    usd_cny_rate: 7, effective_date: '2026-11-01', source: 'Operator reference', note: '',
-  }) });
-  await page.goto('/admin/service-settings?tab=accounting');
-  const panel = page.getByRole('tabpanel');
-  const rate = page.locator('[data-configuration-row="accounting-fx-rate"] input');
-  await rate.fill('0.0000001');
-  await expect(panel.getByRole('alert')).toHaveCount(0);
-  await panel.locator('button[type="submit"]').click();
-  await expect(panel.getByRole('alert')).toContainText(/0\.000001/);
-  expect(state.writes).toBe(0);
-  await rate.fill('7.1');
-  await expect(panel.getByRole('alert')).toHaveCount(0);
-});
-
 function cnyBudgetFixture(kind: 'empty' | 'legacy' | 'native' | 'partial') {
   const legacy = kind === 'legacy';
   const provider_id = 'openai';
@@ -1158,7 +1132,7 @@ for (const [width, kind] of [[1440, 'native'], [1024, 'partial']] as const) {
     await expect(table).toContainText('¥0.00 / ¥10.00');
     if (kind === 'native') {
       await expect(table).toContainText('¥0.000000001 / ¥1.00');
-      await expect(header).not.toContainText(budgetMetric);
+      await expect(header).toHaveCount(0);
     } else {
       await expect(header).toContainText(budgetMetric);
       await expect(table).toContainText('— / ¥1.00');
@@ -1177,7 +1151,7 @@ for (const [width, kind] of [[1440, 'native'], [1024, 'partial']] as const) {
       await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();
       await expect(panel.locator('[data-ui="provider-budget-runtime-state"]')).toContainText(/Near estimated limit|接近估算上限/);
       await expect(table).toContainText('<100%');
-      await expect(header).not.toContainText(budgetMetric);
+      await expect(header).toHaveCount(0);
       fixture.runtime.status = 'ok';
       Object.assign(fixture, { status: 'error' });
       await panel.getByRole('button', { name: /^Refresh$|^刷新$/ }).click();

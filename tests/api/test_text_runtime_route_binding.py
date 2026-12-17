@@ -25,7 +25,6 @@ from app.core.models import (
 )
 from app.core.secrets import encrypt_provider_connection_secret
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
-from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
@@ -369,11 +368,6 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     controlled_write = case in {"free", "valid", "valid-postgres", "quote-lost"}
     payload, profile_id, output = _shared_text_request(use)
     sent: list[str] = []
-    monkeypatch.setattr(
-        _runtime_mixin,
-        "resolve_accounting_fx_rate",
-        lambda *a, **k: pytest.fail("entered legacy FX"),
-    )
 
     def reply(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "fixture.invalid" and request.method == "POST"
@@ -571,11 +565,6 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
     url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
     services = client.app.state.services
     services.providers.clear()
-    monkeypatch.setattr(
-        _runtime_mixin,
-        "resolve_accounting_fx_rate",
-        lambda *a, **k: pytest.fail("entered legacy FX"),
-    )
 
     def call(name: str, arguments: str) -> dict:
         return {"type": "function_call", "id": f"item-{name}", "call_id": f"call-{name}",

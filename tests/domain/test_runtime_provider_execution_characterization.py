@@ -296,8 +296,8 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 11,
                 "tokens_out": 0,
                 "provider_cost_cny": {
-                    "amount": 0.864, "status": "complete", "known_count": 1,
-                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                    "amount": None, "status": "unknown", "known_count": 0,
+                    "unknown_count": 1, "legacy_missing_snapshot_count": 0,
                 },
                 "retry_count": 0,
                 "fallback_used": False,
@@ -314,8 +314,8 @@ def test_retryable_candidate_recovers_on_same_instance_with_complete_evidence(
                 "tokens_in": 8,
                 "tokens_out": 5,
                 "provider_cost_cny": {
-                    "amount": 2.448, "status": "complete", "known_count": 1,
-                    "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                    "amount": None, "status": "unknown", "known_count": 0,
+                    "unknown_count": 1, "legacy_missing_snapshot_count": 0,
                 },
                 "retry_count": 1,
                 "fallback_used": False,
@@ -424,8 +424,8 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             ("provider_fallback", None, "", False, True),
         ]
         assert result["provider_calls"][0]["provider_cost_cny"] == {
-            "amount": 0.576, "status": "complete", "known_count": 1,
-            "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+            "amount": None, "status": "unknown", "known_count": 0,
+            "unknown_count": 1, "legacy_missing_snapshot_count": 0,
         }
         assert result["provider_calls"][1] == {
             "provider_id": "provider_fallback",
@@ -436,8 +436,8 @@ def test_fallback_eligible_error_moves_to_next_candidate_without_losing_result(
             "tokens_in": 7,
             "tokens_out": 6,
             "provider_cost_cny": {
-                "amount": 1.944, "status": "complete", "known_count": 1,
-                "unknown_count": 0, "legacy_missing_snapshot_count": 0,
+                "amount": None, "status": "unknown", "known_count": 0,
+                "unknown_count": 1, "legacy_missing_snapshot_count": 0,
             },
             "retry_count": 0,
             "fallback_used": True,
@@ -659,7 +659,7 @@ def test_non_fallbackable_error_stops_immediately_and_preserves_usage_evidence(
             "provider_primary",
             19,
             3,
-            0.91,
+            0.0,
             0,
             False,
             "provider.invalid_request",
@@ -670,8 +670,6 @@ def test_non_fallbackable_error_stops_immediately_and_preserves_usage_evidence(
             ("tokens_in", 19.0),
             ("tokens_out", 3.0),
             ("tokens_total", 22.0),
-            ("cost", 0.91),
-            ("cost_cny", 6.552),
         ]
 
 

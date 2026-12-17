@@ -1,4 +1,3 @@
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -8,8 +7,7 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session, init_schema
 from app.core.models import RunRecord
 from app.domain.commercial.service import CommercialService
-from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
-from tests.domain.test_native_call_metering import COMMAND, RUN_ID, seed_metering_run
+from tests.domain.test_native_call_metering import RUN_ID, seed_metering_run
 from tests.domain.test_provider_budget_postgres import (  # noqa: F401 (fixture registration)
     disposable_pg,
     disposable_pg_schema,
@@ -30,7 +28,6 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
     now = datetime.now(UTC)
     seed_metering_run(url)
     commercial = CommercialService(url, now_factory=lambda: now)
-    execution = RuntimeProviderExecutionService(usage_recorder=commercial)
 
     def add(family: str, suffix: str, *, usd: float = 0, cny: float | None = None):
         with get_session(url) as session:
@@ -43,12 +40,7 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
             run.started_at = now - timedelta(minutes=5)
             run.ability_name = f"fixture/{family}-{suffix}"
             run.ability_family = family
-            if usd:
-                call = execution.record_provider_call(
-                    repository=repo, run=run, command=replace(COMMAND, cost=usd),
-                )
-            else:
-                call = add_historical_cny_call(session, run, amount=cny)
+            call = add_historical_cny_call(session, run, amount=cny, legacy_usd=usd)
             call.created_at = now - timedelta(minutes=1)
             session.commit()
 
@@ -66,7 +58,7 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
     empty = costs_at(100)
     assert headroom not in empty
     assert "cost_currency" not in empty["package_fit.within_band"]
-    add("historical", "small", usd=0.000273)  # stored snapshot CNY 0.001966
+    add("historical", "small", usd=0.000273, cny=0.001966)
     old = commercial.get_commercial_shadow_pricing_summary(site_id="site_alpha", limit=1)
     assert old["totals"]["provider_cost"] == 0.000273
     assert old["totals"]["provider_cost_cny"]["amount"] == 0.001966
@@ -77,8 +69,8 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
     add("text", "small-native", cny=0.001820)
     assert over in costs_at(0.001)
 
-    for index, usd in enumerate([1.0, 0.9, 0.8, 0.7]):
-        add(f"legacy-{index}", f"legacy-{index}", usd=usd)
+    for index, (usd, cny) in enumerate([(1.0, 7.2), (0.9, 6.48), (0.8, 5.76), (0.7, 5.04)]):
+        add(f"legacy-{index}", f"legacy-{index}", usd=usd, cny=cny)
     add("native", "first", cny=6.0)
     add("native", "second", cny=7.0)
     data = commercial.get_commercial_shadow_pricing_summary(window_days=30, limit=3)

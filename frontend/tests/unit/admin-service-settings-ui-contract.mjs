@@ -10,13 +10,13 @@ const i18nSource = readFileSync(fromFrontendRoot('src/lib/i18n.ts'), 'utf8');
 
 assert.match(
   source,
-  /type ServiceSettingsTab = 'portal' \| 'registration' \| 'qq' \| 'email' \| 'payment' \| 'accounting' \| 'provider-budget' \| 'site-relink' \| 'system';/,
+  /type ServiceSettingsTab = 'portal' \| 'registration' \| 'qq' \| 'email' \| 'payment' \| 'provider-budget' \| 'site-relink' \| 'system';/,
   'service settings page must expose one independent configuration group per tab'
 );
 
 assert.match(
   source,
-  /label: t\('admin\.service_settings\.tab_portal', \{\}, '门户地址'\)[\s\S]*label: t\('admin\.service_settings\.tab_qq', \{\}, 'QQ 登录'\)[\s\S]*label: t\('admin\.service_settings\.tab_email', \{\}, '邮件配置'\)[\s\S]*label: t\('admin\.service_settings\.tab_payment', \{\}, '支付配置'\)[\s\S]*label: t\('admin\.service_settings\.tab_accounting', \{\}, '成本核算'\)[\s\S]*label: t\('admin\.service_settings\.tab_provider_budget', \{\}, 'AI 估算预算'\)[\s\S]*label: t\('admin\.service_settings\.tab_site_relink', \{\}, '站点重连'\)[\s\S]*label: t\('admin\.service_settings\.tab_system', \{\}, 'System settings'\)/,
+  /label: t\('admin\.service_settings\.tab_portal', \{\}, '门户地址'\)[\s\S]*label: t\('admin\.service_settings\.tab_qq', \{\}, 'QQ 登录'\)[\s\S]*label: t\('admin\.service_settings\.tab_email', \{\}, '邮件配置'\)[\s\S]*label: t\('admin\.service_settings\.tab_payment', \{\}, '支付配置'\)[\s\S]*label: t\('admin\.service_settings\.tab_provider_budget', \{\}, 'AI 估算预算'\)[\s\S]*label: t\('admin\.service_settings\.tab_site_relink', \{\}, '站点重连'\)[\s\S]*label: t\('admin\.service_settings\.tab_system', \{\}, 'System settings'\)/,
   'service settings group navigation must use task-specific Chinese operator labels'
 );
 
@@ -24,12 +24,6 @@ assert.match(
   source,
   /\/api\/admin\/service-settings\/site-relink-policy[\s\S]*cooldown_days: Number\(siteRelinkPolicyForm\.cooldown_days\)/,
   'site relink settings must save the bounded cooldown through the Cloud admin API'
-);
-
-assert.match(
-  source,
-  /\/api\/admin\/service-settings\/accounting-fx[\s\S]*usd_cny_rate: Number\(accountingFxForm\.usd_cny_rate\)[\s\S]*effective_at:/,
-  'accounting settings must save the versioned USD/CNY rate through the Cloud admin API'
 );
 
 assert.match(
@@ -52,12 +46,6 @@ for (const chineseSystemCopy of [
 ]) {
   assert.ok(i18nSource.includes(chineseSystemCopy), `Chinese system-settings copy is registered: ${chineseSystemCopy}`);
 }
-
-assert.match(
-  source,
-  /accounting_fx_fallback[\s\S]*accounting_fx_snapshot_note/,
-  'accounting settings must distinguish the fallback rate and explain event snapshots'
-);
 
 assert.match(
   source,

@@ -81,8 +81,7 @@ test('site details label independent states and keep released ownership controls
         current_period_start_at: '2026-07-01T00:00:00Z', current_period_end_at: '2026-08-01T00:00:00Z' },
       commercial_policy: { subscription_grace: { active: true }, budget_state: { cost: { current_total: 37, limit: archived ? 0 : 50 } } },
       usage_meter: { site_id: 'site_mvp', subscription_id: 'sub_mvp', period_start_at: '2026-07-01T00:00:00Z', period_end_at: '2026-08-01T00:00:00Z',
-        totals: { runs: 1, tokens_total: 4400, cost_cny: 6.8, cost_usd: 1, cost_cny_known_count: 1, cost_cny_unknown_count: 0, cost_cny_snapshot_missing_count: 0 },
-        accounting_fx: { usd_cny_rate: '6.8', rate_version: 'fixture-fx-v1' } },
+        totals: { runs: 1, tokens_total: 4400, cost_cny: 6.8, cost_usd: 1, cost_cny_known_count: 1, cost_cny_unknown_count: 0, cost_cny_snapshot_missing_count: 0 } },
       runtime_operator_explanations: [{ state: 'ok', explain_text: 'Current runtime summary does not show an immediate operator blocker.' }],
       site_relink_policy: { enabled: true, default_cooldown_days: 90, ownership_released_at: archived ? '2026-07-01T00:00:00Z' : null, cross_account_relink_ready: false },
     }),
@@ -105,7 +104,7 @@ test('site details label independent states and keep released ownership controls
   await advanced.locator(':scope > summary').click();
   await expect(advanced).toContainText('4,400');
   await expect(advanced).not.toContainText('¥6.80');
-  await expect(page.locator('body')).not.toContainText(/fixture-fx-v1|US\$|USD/);
+  await expect(page.locator('body')).not.toContainText(/US\$|USD/);
   await advanced.locator(':scope > summary').click();
   await expect(page.locator('[data-ui="site-relink-policy"]')).not.toHaveAttribute('open', '');
   for (const width of [1440, 900]) {

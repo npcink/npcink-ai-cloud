@@ -26,7 +26,6 @@ from app.core.models import (
     AccountSubscription,
     ProviderCallRecord,
     RunRecord,
-    ServiceSetting,
 )
 from app.core.secrets import encrypt_site_api_signing_secret
 from app.core.security import build_secret_hash
@@ -44,12 +43,8 @@ from app.domain.commercial.credits import (
 )
 from app.domain.commercial.currency import (
     ACCOUNTING_CURRENCY,
-    PROVIDER_COST_CURRENCY,
     QUERY_COST_MODES,
-    SERVICE_SETTING_ACCOUNTING_FX,
     cny_amount,
-    cost_snapshot,
-    resolve_accounting_fx_rate,
 )
 from app.domain.commercial.mixins._audit_mixin import CommercialServiceAuditMixin
 from app.domain.commercial.mixins._billing_mixin import (
@@ -791,9 +786,13 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             },
         )
         normalized_usage_context = usage_context if isinstance(usage_context, dict) else {}
-        reserved_fields = {"ability_name", "metering_class", NATIVE_TEXT_COST}
+        # Only a consumed settlement can supply monetary evidence.
+        reserved_fields = {
+            "ability_name", "metering_class", NATIVE_TEXT_COST,
+            "cost", "cost_usd", "cost_cny", "accounting_fx",
+        }
         if native_estimate is not None:
-            reserved_fields.update({"cost_estimate_mode", "cost_usd", "cost_cny", "accounting_fx"})
+            reserved_fields.add("cost_estimate_mode")
         for key, value in normalized_usage_context.items():
             if key in reserved_fields or value is None or value == "" or value == [] or value == {}:
                 continue
@@ -853,22 +852,9 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             if quantity > 0:
                 record_metric(meter_key, float(quantity), None, base_payload)
 
-        if native_estimate is not None:
-            if native_amount is not None:
-                # Zero is a known amount; unknown costs have no monetary event.
-                record_metric("cost_cny", native_amount, ACCOUNTING_CURRENCY, base_payload)
-        elif (provider_cost_usd := max(0.0, float(provider_call.cost))) > 0:
-            # A legacy zero is a placeholder for missing cost, not a CNY snapshot.
-            fx_row = session.get(ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX)
-            fx_rate = resolve_accounting_fx_rate(
-                fx_row.config_json if fx_row is not None and fx_row.enabled else None
-            )
-            provider_cost_snapshot = cost_snapshot(cost_usd=provider_cost_usd, rate=fx_rate)
-            cost_payload = {**base_payload, **provider_cost_snapshot}
-            record_metric("cost", provider_cost_usd, PROVIDER_COST_CURRENCY, cost_payload)
-            snapshot_cny = float(provider_cost_snapshot["cost_cny"])
-            if snapshot_cny > 0:
-                record_metric("cost_cny", snapshot_cny, ACCOUNTING_CURRENCY, cost_payload)
+        if native_amount is not None:
+            # Zero is a known amount; unknown costs have no monetary event.
+            record_metric("cost_cny", native_amount, ACCOUNTING_CURRENCY, base_payload)
 
         for meter_key in ("input_tokens_uncached", "cache_read_tokens", "cache_write_tokens"):
             token_quantity = self._coerce_float(normalized_usage_context.get(meter_key))

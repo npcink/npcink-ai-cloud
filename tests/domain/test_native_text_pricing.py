@@ -33,7 +33,6 @@ from app.domain.catalog.pricing import (
     read_text_price_cny,
 )
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
-from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.model_capabilities.evidence import capability_route_fingerprint
 from app.domain.provider_connections.service import (
     ProviderConnectionAdminError,
@@ -203,12 +202,7 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
         assert (sent.price_input, sent.price_cache_read, sent.price_output) == (0.30, 0.006, 1.20)
         assert TEXT_PRICE_CNY not in sent.policy["routing_candidates"][0]
         old_amounts = amounts()
-        assert [(key, unit, value) for _, key, unit, value, _ in old_amounts] == [
-            ("cost", "USD", 0.000273), ("cost_cny", "CNY", 0.001966),
-        ]
-        monkeypatch.setattr(
-            _runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered FX"),
-        )
+        assert old_amounts == []  # Legacy amounts cannot create monetary events.
 
         def admission_counts() -> tuple[int, int]:
             with get_session(harness.database_url) as session:

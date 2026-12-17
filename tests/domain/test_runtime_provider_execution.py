@@ -217,7 +217,7 @@ def test_records_success_evidence_before_usage_with_all_fields(database_url: str
             73,
             11,
             7,
-            0.42,
+            0.0,
             1,
             True,
             None,
@@ -268,7 +268,7 @@ def test_records_error_evidence_and_passes_usage_context_unchanged(database_url:
         assert provider_call.latency_ms == 901
         assert provider_call.tokens_in == 3
         assert provider_call.tokens_out == 0
-        assert provider_call.cost == 0.17
+        assert provider_call.cost == 0
         assert provider_call.retry_count == 2
         assert provider_call.fallback_used is False
         assert usage_recorder.calls[0]["session"] is session
@@ -721,7 +721,7 @@ def test_candidate_engine_rejected_output_falls_back(database_url: str) -> None:
         ]
         assert calls[1].fallback_used is True
         assert [(call.tokens_in, call.tokens_out, call.cost) for call in calls] == [
-            (4, 3, 0.2), (4, 3, 0.2),
+            (4, 3, 0), (4, 3, 0),
         ]
         assert len(usage_recorder.calls) == 2
         assert usage_recorder.calls[1]["usage_context"] == {}
@@ -1021,7 +1021,7 @@ def test_wordpress_partial_output_is_failed_once_with_usage(database_url: str, r
         assert run.result_json is None
         calls = repository.list_provider_calls(run.run_id)
         assert len(calls) == 1
-        assert calls[0].tokens_out == 50 and calls[0].cost == 0.25
+        assert calls[0].tokens_out == 50 and calls[0].cost == 0
 
 
 @pytest.mark.parametrize("terminal", ["provider.output_incomplete", "provider.output_too_large"])

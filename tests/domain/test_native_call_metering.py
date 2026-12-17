@@ -28,8 +28,6 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, CnyTextCostEstimate
-from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX
-from app.domain.commercial.mixins import _runtime_mixin
 from app.domain.commercial.service import CommercialService
 from app.domain.routing.models import FROZEN_TEXT_ROUTES, RoutingCandidate
 from app.domain.runtime.provider_budget import (
@@ -87,11 +85,10 @@ def _deny_fx(monkeypatch: pytest.MonkeyPatch) -> None:
     original_get = Session.get
 
     def no_fx_lookup(self: Session, entity: Any, ident: Any, *args: Any, **kwargs: Any) -> Any:
-        assert (entity, ident) != (ServiceSetting, SERVICE_SETTING_ACCOUNTING_FX), "FX row read"
+        assert (entity, ident) != (ServiceSetting, "commercial_accounting_fx"), "FX row read"
         return original_get(self, entity, ident, *args, **kwargs)
 
     monkeypatch.setattr(Session, "get", no_fx_lookup)
-    monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a: pytest.fail("FX"))
 
 
 def _record(
@@ -103,6 +100,27 @@ def _record(
     return RuntimeProviderExecutionService(usage_recorder=commercial).record_provider_call(
         repository=RuntimeRepository(session), run=run, command=command, usage_context=context,
     )
+
+
+def seed_legacy_amounts(
+    session: Session, run: RunRecord, call: ProviderCallRecord, *, usd: float, cny: float | None,
+) -> None:
+    """Insert fixed historical meters, never reprice them using current settings."""
+    call.cost = usd
+    payload = {"cost_usd": usd}
+    if cny is not None:
+        payload["cost_cny"] = cny
+    for key, amount, currency in (("cost", usd, "USD"), ("cost_cny", cny, "CNY")):
+        if amount is not None:
+            session.add(UsageMeterEvent(
+                site_id=run.site_id, account_id=run.account_id, subscription_id=run.subscription_id,
+                plan_version_id=run.plan_version_id, run_id=run.run_id, provider_call_id=call.id,
+                ability_family=run.ability_family, channel=run.channel,
+                execution_kind=run.execution_kind,
+                event_kind="provider_call", meter_key=key, quantity=amount, currency=currency,
+                dedupe_key=f"provider_call:{call.id}:{key}", payload_json=payload,
+            ))
+    session.flush()
 
 
 def _events(session: Session, call_id: int) -> dict[str, UsageMeterEvent]:
@@ -128,10 +146,13 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         entitlements_before = _entitlements(session)
-        old = _record(session, commercial, replace(COMMAND, cost=0.000273), {
+        old = _record(session, commercial, COMMAND, {
             **USAGE_CONTEXT, "native_text_cost": "spoofed-legacy-context",
             "cost_estimate_mode": "cache_rates",
         })
+        seed_legacy_amounts(
+            session, session.get_one(RunRecord, RUN_ID), old, usd=0.000273, cny=0.001966,
+        )
         old_id = old.id
         prior = _events(session, old_id)
         assert "native_text_cost" not in prior["provider_calls"].payload_json
@@ -205,17 +226,19 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         assert "cost_total" not in metrics
 
 
-def test_legacy_zero_placeholder_keeps_usage_without_reading_fx(
-    database_url: str, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("cost", [0, 0.000273])
+def test_unsettled_call_keeps_usage_without_reading_fx(
+    database_url: str, monkeypatch: pytest.MonkeyPatch, cost: float,
 ) -> None:
     _deny_fx(monkeypatch)
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
-        call = _record(session, commercial, COMMAND, USAGE_CONTEXT)
+        call = _record(session, commercial, replace(COMMAND, cost=cost), USAGE_CONTEXT)
         call_id = call.id
         session.commit()
 
     with get_session(database_url) as session:
+        assert session.get_one(ProviderCallRecord, call_id).cost == 0
         events = _events(session, call_id)
         assert {key: event.quantity for key, event in events.items()} == {
             "provider_calls": 1, "tokens_in": 1000, "tokens_out": 100, "tokens_total": 1100,
@@ -237,10 +260,12 @@ def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
 ) -> None:
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
-        call = _record(session, commercial, replace(COMMAND, cost=0.000273))
+        call = _record(session, commercial, COMMAND)
         call_id = call.id
         # Reproduce historical evidence with only a USD event, not an FX conversion today.
-        session.delete(_events(session, call_id)["cost_cny"])
+        seed_legacy_amounts(
+            session, session.get_one(RunRecord, RUN_ID), call, usd=0.000273, cny=None,
+        )
         session.commit()
 
     _deny_fx(monkeypatch)

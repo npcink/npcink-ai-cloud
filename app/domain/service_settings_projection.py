@@ -6,7 +6,6 @@ from datetime import UTC
 from typing import Any
 
 from app.core.models import ServiceSetting
-from app.domain.commercial.currency import SERVICE_SETTING_ACCOUNTING_FX, resolve_accounting_fx_rate
 from app.domain.portal_registration import (
     SERVICE_SETTING_PORTAL_REGISTRATION,
     normalize_registration_policy,
@@ -121,25 +120,6 @@ def serialize_site_relink_policy(
             "credential_value_exposure": "none",
         }
     return serialize(row)
-
-
-def serialize_accounting_fx(
-    row: ServiceSetting | None,
-) -> dict[str, Any]:
-    rate = resolve_accounting_fx_rate(row.config_json if row is not None and row.enabled else None)
-    return {
-        "setting_id": SERVICE_SETTING_ACCOUNTING_FX,
-        "setting_kind": SERVICE_SETTING_KIND_COMMERCIAL,
-        "enabled": True,
-        "configured": not rate.is_fallback,
-        "status": STATUS_READY if not rate.is_fallback else STATUS_MISSING_CONFIG,
-        "config": rate.as_dict(),
-        "secrets": {},
-        "last_tested_at": "",
-        "last_error_code": "",
-        "last_error_message": "",
-        "credential_value_exposure": "none",
-    }
 
 
 def serialize_media_recognition_policy(
