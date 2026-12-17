@@ -7,7 +7,11 @@ from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderAdapter
 from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
-from app.core.config import Settings
+from app.core.config import (
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_EMBEDDING_PROVIDER,
+    Settings,
+)
 from app.core.db import get_session
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.commercial.provider_cost import cny_cost_from_calls
@@ -82,8 +86,10 @@ def build_admin_ai_resource_projection(
         image_generation_connection_id,
         fallback=text_provider_id,
     )
-    embedding_provider = str(settings.site_knowledge_embedding_provider or "deterministic")
-    embedding_model = str(settings.site_knowledge_embedding_model or "BAAI/bge-m3")
+    embedding_provider = str(
+        settings.site_knowledge_embedding_provider or DEFAULT_EMBEDDING_PROVIDER
+    )
+    embedding_model = str(settings.site_knowledge_embedding_model or DEFAULT_EMBEDDING_MODEL)
     embedding_connection_id = _first_connection_id_for_capability(
         managed_connections,
         "embedding",
@@ -1009,7 +1015,7 @@ def _merge_ids(base_ids: list[str], extra_ids: list[str]) -> list[str]:
 
 
 def _site_knowledge_embedding_configured(settings: Settings) -> bool:
-    provider = str(settings.site_knowledge_embedding_provider or "deterministic")
+    provider = str(settings.site_knowledge_embedding_provider or DEFAULT_EMBEDDING_PROVIDER)
     if provider == "deterministic":
         return True
     if provider == "tei":

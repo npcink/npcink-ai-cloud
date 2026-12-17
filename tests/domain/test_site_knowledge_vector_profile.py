@@ -6,7 +6,7 @@ import pytest
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionResult
-from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
+from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL, SiliconFlowProviderAdapter
 from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
@@ -144,6 +144,52 @@ def test_fixed_vector_profile_saves_only_after_a_valid_probe(
         )
 
     dispose_engine(database_url)
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"site_knowledge_model_id": None, "model_ids": [VL_MODEL]},
+        {"site_knowledge_model_id": None},
+        {"site_knowledge_model_id": VL_MODEL, "dimensions": VL_DIMENSIONS},
+        {"provider_id": "elsewhere"},
+        {"model_id": VL_MODEL},
+        {"model": VL_MODEL},
+        {"model_ids": [SITE_KNOWLEDGE_VECTOR_MODEL_ID, VL_MODEL]},
+        {"model_ids": [VL_MODEL]},
+        {"dimensions": "invalid"},
+        {"dimensions": 1024.5},
+        {"site_knowledge_probe_dimensions": VL_DIMENSIONS},
+        {"site_knowledge_probe_metric": "IP"},
+    ],
+)
+def test_managed_embedding_never_infers_proof_from_defaults(tmp_path, monkeypatch, patch):
+    url = _sqlite_url(tmp_path)
+    init_schema(url)
+    settings = _settings(url)
+    service = SiteKnowledgeVectorProfileAdminService(url, settings)
+    monkeypatch.setattr(
+        SiliconFlowProviderAdapter,
+        "execute",
+        lambda *_: _probe_result(vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS),
+    )
+    assert service.save_and_verify("synthetic")["provider"]["verified"] is True
+    with get_session(url) as session:
+        row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
+        config = {**row.config_json, **patch}
+        if config["site_knowledge_model_id"] is None:
+            del config["site_knowledge_model_id"]
+        row.config_json = config
+        session.commit()
+    assert apply_provider_connection_runtime_settings(settings).embedding_count == 0
+    profile = service.get_profile()
+    assert profile["provider"]["verified"] is False
+    assert profile["status"] == "probe_required"
+    defaults = _settings(url)
+    assert profile["runtime"]["provider_id"] == "deterministic"
+    assert profile["runtime"]["model_id"] == defaults.site_knowledge_embedding_model
+    assert profile["runtime"]["dimensions"] == defaults.site_knowledge_embedding_dimensions
+    dispose_engine(url)
 
 
 @pytest.mark.parametrize(

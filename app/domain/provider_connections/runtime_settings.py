@@ -6,7 +6,12 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.config import Settings
+from app.core.config import (
+    DEFAULT_EMBEDDING_DIMENSIONS,
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_EMBEDDING_PROVIDER,
+    Settings,
+)
 from app.core.db import get_session
 from app.core.models import ProviderConnection
 from app.core.secrets import decrypt_provider_connection_secret
@@ -18,15 +23,16 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROBE_REVISION,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROFILE_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
+    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
     SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
     SITE_KNOWLEDGE_VECTOR_METRIC,
     SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-    SITE_KNOWLEDGE_VECTOR_PROBE_REVISION,
     SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
     SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION,
     SITE_KNOWLEDGE_VECTOR_STORE_PROBE_REVISION,
     SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_ID,
+    matches_vector_profile,
 )
 
 
@@ -167,9 +173,9 @@ def _reset_managed_runtime_selections(settings: Settings) -> None:
     """Reset DB-owned selections so disabling a connection takes effect immediately."""
 
     settings.image_source_provider = "disabled"
-    settings.site_knowledge_embedding_provider = "deterministic"
-    settings.site_knowledge_embedding_model = "BAAI/bge-m3"
-    settings.site_knowledge_embedding_dimensions = 1024
+    settings.site_knowledge_embedding_provider = DEFAULT_EMBEDDING_PROVIDER
+    settings.site_knowledge_embedding_model = DEFAULT_EMBEDDING_MODEL
+    settings.site_knowledge_embedding_dimensions = DEFAULT_EMBEDDING_DIMENSIONS
     settings.site_knowledge_rerank_provider = "disabled"
     settings.site_knowledge_vector_backend = "postgres_json"
 
@@ -226,25 +232,13 @@ def _apply_embedding_connection(
         settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID
         settings.site_knowledge_embedding_dimensions = SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS
         return True
-    if provider_id != SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
-        return False
-    if row.status != "ready":
-        return False
-    if str(config.get("site_knowledge_profile_id") or "") != SITE_KNOWLEDGE_VECTOR_PROFILE_ID:
-        return False
-    if str(config.get("site_knowledge_probe_revision") or "") != (
-        SITE_KNOWLEDGE_VECTOR_PROBE_REVISION
+    if (
+        provider_id != SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        or row.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
+        or row.status != "ready"
+        or not credential
+        or not matches_vector_profile(config)
     ):
-        return False
-    embedding_model = _site_knowledge_embedding_model(
-        config,
-        fallback=settings.site_knowledge_embedding_model,
-    )
-    if embedding_model != SITE_KNOWLEDGE_VECTOR_MODEL_ID:
-        return False
-    if _int(config.get("dimensions"), 0) != SITE_KNOWLEDGE_VECTOR_DIMENSIONS:
-        return False
-    if _string(config.get("metric")).upper() != SITE_KNOWLEDGE_VECTOR_METRIC:
         return False
     settings.site_knowledge_embedding_provider = provider_id
     settings.site_knowledge_embedding_model = SITE_KNOWLEDGE_VECTOR_MODEL_ID

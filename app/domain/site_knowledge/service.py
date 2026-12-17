@@ -23,7 +23,12 @@ from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import execution_connections_by_provider
 from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
 from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL
-from app.core.config import Settings, get_settings
+from app.core.config import (
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_EMBEDDING_PROVIDER,
+    Settings,
+    get_settings,
+)
 from app.core.db import begin_sqlite_write
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import ProviderConnection, Site
@@ -94,6 +99,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
     SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    embedding_space_id,
 )
 
 if TYPE_CHECKING:
@@ -190,10 +196,12 @@ class SiteKnowledgeService:
         self.repository = SiteKnowledgeRepository(session)
         self.reranker = build_site_knowledge_reranker(self.settings)
         self.embedding_provider_id = str(
-            self.settings.site_knowledge_embedding_provider or "deterministic"
+            self.settings.site_knowledge_embedding_provider or DEFAULT_EMBEDDING_PROVIDER
         )
-        self.embedding_model = str(self.settings.site_knowledge_embedding_model or "BAAI/bge-m3")
-        self.embedding_space_id = _embedding_space_id(
+        self.embedding_model = str(
+            self.settings.site_knowledge_embedding_model or DEFAULT_EMBEDDING_MODEL
+        )
+        self.embedding_space_id = embedding_space_id(
             provider_id=self.embedding_provider_id,
             model_id=self.embedding_model,
         )
@@ -2729,12 +2737,6 @@ def _embedding_space_readiness(
         "indexed_embedding_models": indexed_models,
         "action": "none" if indexed_models else "index_public_content",
     }
-
-
-def _embedding_space_id(*, provider_id: str, model_id: str) -> str:
-    provider = str(provider_id or "").strip().lower()
-    model = str(model_id or "").strip()
-    return f"{provider}:{model}"[:191]
 
 
 def _collapse_search_results_by_document(
