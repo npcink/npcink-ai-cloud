@@ -36,7 +36,9 @@ for (const endpoint of ['state', 'session', 'database/test', 'install']) {
 assert.match(setupProxy, /const SETUP_ROUTE_RULES: readonly SetupRouteRule\[\] = \[/);
 assert.match(setupProxy, /SETUP_SESSION_COOKIE = 'npcink_setup_session'/);
 assert.match(setupProxy, /headers\.set\('Cookie', `\$\{SETUP_SESSION_COOKIE\}=\$\{setupCookie\}`\)/);
-assert.match(setupProxy, /cookieName === SETUP_SESSION_COOKIE/);
+const responseCookies = readFileSync(resolve(root, 'src/lib/response-cookies.ts'), 'utf8');
+assert.match(setupProxy, /copySessionCookie\(response, nextResponse, SETUP_SESSION_COOKIE\)/);
+assert.match(responseCookies, /if \(cookieName === name\) \{\s*target\.headers\.append\('set-cookie', value\)/);
 assert.doesNotMatch(setupProxy, /rule\.requiresSession && !request\.cookies/);
 assert.doesNotMatch(setupProxy, /getInternalAuthToken|NPCINK_CLOUD_INTERNAL_AUTH_TOKEN|Authorization/);
 assert.doesNotMatch(setupProxy, /x-forwarded-for|X-Forwarded-For/i);
