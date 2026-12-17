@@ -6,7 +6,6 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
-from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     CatalogCapabilityEvidence,
@@ -18,31 +17,16 @@ from app.core.models import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.model_capabilities.probes import vision_probe_fingerprint
-from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.routing.service import RoutingService
 from tests.conftest import (
-    TEST_ADMIN_SESSION_SECRET,
-    TEST_INTERNAL_AUTH_TOKEN,
-    TEST_PORTAL_JWT_SECRET,
+    seed_provider_model_allowlist,
     seed_verified_text_model_evidence,
 )
 
 
 def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'routing-domain.sqlite3'}"
-
-
-def _settings(database_url: str) -> Settings:
-    return Settings(
-        _env_file=None,
-        environment="test",
-        database_url=database_url,
-        redis_url="redis://localhost:6379/0",
-        internal_auth_token=TEST_INTERNAL_AUTH_TOKEN,
-        admin_session_secret=TEST_ADMIN_SESSION_SECRET,
-        portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
-    )
 
 
 @pytest.mark.parametrize(
@@ -277,20 +261,8 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    ProviderConnectionAdminService(database_url, _settings(database_url)).save_connection(
-        {
-            "connection_id": "openai_primary",
-            "provider_id": "openai",
-            "provider_type": "openai_compatible",
-            "kind": "openai_compatible",
-            "display_name": "OpenAI primary",
-            "enabled": True,
-            "base_url": "https://api.openai.test/v1",
-            "capability_ids": ["text_generation"],
-            "runtime_profile_ids": ["text.balanced"],
-            "config": {"model_ids": ["gpt-4.1-mini"]},
-            "credential": "openai-test-key",
-        }
+    seed_provider_model_allowlist(
+        database_url, provider_id="openai", kind="openai_compatible", model_ids=["gpt-4.1-mini"],
     )
 
     resolution = RoutingService(database_url).resolve(

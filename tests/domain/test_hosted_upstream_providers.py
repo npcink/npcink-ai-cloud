@@ -14,14 +14,12 @@ from app.adapters.providers.base import (
 from app.adapters.providers.litellm_gateway import LiteLLMGatewayProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import (
-    build_provider_adapter_from_connection,
+    _instantiate_connection_adapter,
     build_provider_adapters,
 )
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.providers.tei import TEIProviderAdapter
 from app.core.config import Settings
-from app.core.models import ProviderConnection
-from app.core.secrets import encrypt_provider_connection_secret
 
 
 def _build_request(
@@ -171,12 +169,9 @@ def test_vllm_provider_works_without_api_key_and_namespaces_model_ids() -> None:
             },
         )
 
-    adapter = build_provider_adapter_from_connection(
-        Settings(_env_file=None, environment="test"),
-        ProviderConnection(
-            connection_id="local-qwen", provider_type="vllm", base_url="http://vllm.local/v1",
-            config_json={"secretless": True},
-        ),
+    adapter = _instantiate_connection_adapter(
+        Settings(_env_file=None, environment="test"), provider_id="local-qwen", display_name="test",
+        kind="vllm", base_url="http://vllm.local/v1", credential="", secretless=True, config={},
     )
     assert isinstance(adapter, OpenAIProviderAdapter)
     assert not adapter.prompt_cache_affinity_enabled
@@ -362,13 +357,9 @@ def test_openrouter_provider_sets_router_headers_and_namespaces_model_ids() -> N
         )
 
     settings = Settings(_env_file=None, environment="test")
-    adapter = build_provider_adapter_from_connection(
-        settings,
-        ProviderConnection(
-            connection_id="router", provider_type="openrouter",
-            config_json={"site_url": "https://magick.example.com"},
-            secret_ciphertext=encrypt_provider_connection_secret("or-key", settings=settings),
-        ),
+    adapter = _instantiate_connection_adapter(
+        settings, provider_id="router", display_name="test", kind="openrouter", base_url="",
+        credential="or-key", secretless=False, config={"site_url": "https://magick.example.com"},
     )
     assert isinstance(adapter, OpenAIProviderAdapter)
     assert not adapter.prompt_cache_affinity_enabled

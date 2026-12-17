@@ -15,6 +15,7 @@ from app.core.config import (
 from app.core.db import get_session
 from app.core.models import ProviderConnection
 from app.core.secrets import decrypt_provider_connection_secret
+from app.domain.provider_connections.admission import saved_connection_allowed
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
@@ -100,7 +101,7 @@ def apply_provider_connection_runtime_settings(
         capability_ids = _string_list(config.get("capability_ids"))
         runtime_profile_ids = _string_list(config.get("runtime_profile_ids"))
         # Runtime resolves priced search connections directly. Never copy their secrets to Settings.
-        if kind == "web_search_provider":
+        if kind == "web_search_provider" or not saved_connection_allowed(settings.environment, row):
             continue
         credential = _decrypt_connection_credential(settings, row)
         if not _string(credential) and not config.get("secretless"):
@@ -237,7 +238,7 @@ def _apply_embedding_connection(
         or row.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
         or row.status != "ready"
         or not credential
-        or not matches_vector_profile(config)
+        or not matches_vector_profile(config, row.provider_type, row.base_url)
     ):
         return False
     settings.site_knowledge_embedding_provider = provider_id
@@ -255,7 +256,10 @@ def is_local_preview_embedding_connection(settings: Settings, row: ProviderConne
     environment = str(settings.environment or "").strip().lower()
     if environment not in {"development", "dev", "test"}:
         return False
-    if row.status != "ready":
+    if (
+        row.status != "ready"
+        or _string(config.get("kind") or row.provider_type) != "openai_compatible"
+    ):
         return False
     if not bool(config.get("secretless")):
         return False

@@ -54,6 +54,17 @@ from tests.domain.test_native_text_pricing import QUOTE
 from tests.domain.test_provider_budget_postgres import disposable_pg as disposable_pg
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema as disposable_pg_schema
 
+
+@pytest.fixture(autouse=True)
+def synthetic_text_routes(monkeypatch):
+    # Keep the mock host A/B drift tests independent of the deployed supplier inventory.
+    from app.domain.provider_connections.admission import _DIRECT
+
+    monkeypatch.setitem(_DIRECT, "openai", ("openai_compatible", (
+        "https://a.invalid/v1", "https://b.invalid/v1", "https://fixture.invalid/v1",
+    )))
+
+
 PRIMARY = "openai-wp-ai-connector-test"
 MODEL = "gpt-wp-ai-connector-test"
 BACKUP_MODEL = "gpt-wp-ai-connector-fallback-test"

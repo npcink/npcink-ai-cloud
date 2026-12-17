@@ -5396,8 +5396,11 @@ def test_reference_image_edit_executes_signed_runtime_and_delivers_artifact(
 
 @pytest.mark.parametrize("remove_whole_supplier", [False, True])
 def test_admin_supplier_save_confirms_before_interrupting_active_usage(
-    tmp_path: Path, remove_whole_supplier: bool,
+    tmp_path: Path, remove_whole_supplier: bool, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.domain.provider_connections.admission import _DIRECT
+
+    monkeypatch.setitem(_DIRECT, "openai", ("openai_compatible", ("https://api.openai.test/v1",)))
     database_url, client, provider = _build_client(tmp_path)
     short = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     with get_session(database_url) as session:
@@ -5762,7 +5765,8 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
 ):
     import socket
 
-    from app.adapters.providers.registry import build_provider_adapter_from_connection
+    from app.adapters.providers.registry import _instantiate_connection_adapter
+    from app.adapters.providers.route_identity import provider_connection_route
     from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
     from app.domain.image_generation.provider_fetch import fetch_provider_image_url
 
@@ -5790,14 +5794,15 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
             "model_ids": [model_id],
             "image_output_hosts": [host],
         }
-        with monkeypatch.context() as local:
-            local.setattr(
-                "app.adapters.providers.registry._decrypt_connection_credential",
-                lambda *a, **k: "mock",
-            )
-            adapter = build_provider_adapter_from_connection(
-                client.app.state.services.settings, row
-            )
+        # Inject the adapter explicitly to exercise the independent settlement guard.
+        adapter = _instantiate_connection_adapter(
+            client.app.state.services.settings, provider_id="openai", display_name="test",
+            kind="siliconflow", base_url=row.base_url, credential="mock", secretless=False,
+            config=row.config_json,
+        )
+        assert adapter is not None
+        adapter.provider_connection_id = row.connection_id
+        adapter.connection_route = provider_connection_route(row)
         assert isinstance(adapter, SiliconFlowProviderAdapter)
         session.add(
             CatalogModel(

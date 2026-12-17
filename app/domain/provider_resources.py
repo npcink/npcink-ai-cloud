@@ -26,6 +26,7 @@ from app.domain.hosted_model_defaults import (
     GROK_IMAGINE_IMAGE_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
 )
+from app.domain.provider_connections.admission import model_presets
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 
 
@@ -320,6 +321,7 @@ def build_admin_ai_resource_projection(
 
     return {
         "surface": "admin_ai_resources",
+        "model_presets": model_presets(settings.environment),
         "connections": connections,
         "capabilities": capabilities,
         "capability_matrix": _build_capability_matrix(capabilities, runtime_profiles),
@@ -933,6 +935,7 @@ def _first_connection_id_for_capability(
     for connection in connections:
         if (
             bool(connection.get("configured"))
+            and connection.get("status") != "unsupported"
             and bool(connection.get("enabled", True))
             and capability_id in _normalize_id_list(connection.get("capability_ids"))
         ):

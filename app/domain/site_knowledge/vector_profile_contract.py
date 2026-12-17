@@ -57,14 +57,22 @@ SITE_KNOWLEDGE_VECTOR_SPACE_ID = embedding_space_id(
 )
 
 
-def matches_vector_profile(config: dict[str, object]) -> bool:
+def matches_vector_endpoint(config: dict[str, object], provider_type: str, base_url: str) -> bool:
+    return (
+        provider_type == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        and config.get("kind", provider_type) == provider_type
+        and config.get("provider_id") == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        and (base_url or "").removesuffix("/") == SITE_KNOWLEDGE_VECTOR_BASE_URL
+    )
+
+
+def matches_vector_profile(config: dict[str, object], provider_type: str, base_url: str) -> bool:
     """The fixed slot needs explicit identity; never infer it from local defaults."""
     model = SITE_KNOWLEDGE_VECTOR_MODEL_ID
     dimensions = SITE_KNOWLEDGE_VECTOR_DIMENSIONS
     metric = SITE_KNOWLEDGE_VECTOR_METRIC
     return (
-        config.get("provider_id", SITE_KNOWLEDGE_VECTOR_PROVIDER_ID)
-        == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        matches_vector_endpoint(config, provider_type, base_url)
         and config.get("site_knowledge_profile_id") == SITE_KNOWLEDGE_VECTOR_PROFILE_ID
         and config.get("site_knowledge_probe_revision") == SITE_KNOWLEDGE_VECTOR_PROBE_REVISION
         and config.get("site_knowledge_model_id") == model

@@ -59,6 +59,7 @@ from app.domain.image_generation.provider_fetch import (
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.probes import execute_probe
+from app.domain.provider_connections.admission import connection_allowed, saved_connection_allowed
 from app.domain.provider_connections.cost_evidence import (
     has_connection_cost_evidence,
     native_quote_overrides,
@@ -216,6 +217,7 @@ class ProviderConnectionAdminService:
                 connection["catalog_handoff"] = {
                     "state": (
                         "disabled" if not connection["enabled"] else
+                        "unsupported" if connection["status"] == "unsupported" else
                         "connection_required" if not connection["configured"] else
                         "failed" if connection["verification_status"] == "failed" else
                         "pending" if (selected - synced.get(provider_id, set())
@@ -223,7 +225,7 @@ class ProviderConnectionAdminService:
                         "synced"
                     ),
                     "configurable_model_count": len(configurable.get(provider_id, set()) & selected)
-                    if connection["enabled"] and connection["configured"] else 0,
+                    if connection["status"] == "ready" else 0,
                 }
         connections.sort(
             key=lambda item: (
@@ -275,12 +277,13 @@ class ProviderConnectionAdminService:
                 ):
                     raise _retired_search_error()
             model_connection = kind not in _RUNTIME_CONFIG_CONNECTION_KINDS
+            editable = self._check_admission(normalized, row, saving=True)
             guarded_identity = model_connection and normalized["enabled"]
             if guarded_identity:
                 _reject_duplicate_model_provider(session, normalized)
             # Admin writes must prove new selections and rotations against the account directory.
             # Internal upsert is retained for existing bootstrap/import compatibility.
-            if operation != "upsert" and model_connection:
+            if operation != "upsert" and model_connection and editable:
                 selected = connection_model_ids(config, normalized["metadata_json"])
                 config["model_ids"] = selected
                 normalized["metadata_json"]["model_ids"] = selected
@@ -830,6 +833,8 @@ class ProviderConnectionAdminService:
 
             if _retired_search_id(row):
                 raise _retired_search_error()
+            if not saved_connection_allowed(self.settings.environment, row):
+                raise _unsupported_connection()
             serialized = self._serialize(row)
             result = self._build_test_result(row, serialized, now=now, session=session)
             row.last_tested_at = now
@@ -1015,16 +1020,42 @@ class ProviderConnectionAdminService:
         except RuntimeError:
             return False
 
+    def _check_admission(
+        self, draft: dict[str, Any], row: ProviderConnection | None, *, saving: bool = False,
+    ) -> bool:
+        kind = draft["config_json"]["kind"].lower()
+        if row is not None:
+            config = _dict(row.config_json)
+            same_provider = (
+                connection_runtime_provider_id(row.connection_id, config) == draft["provider_id"]
+                and _string(config.get("kind") or row.provider_type).lower() == kind
+            )
+            same_url = _string(row.base_url) == draft["base_url"]
+            if not saved_connection_allowed(self.settings.environment, row):
+                if (
+                    saving and same_provider and same_url
+                    and not draft["enabled"] and not draft["credential"]
+                ):
+                    return False  # Historical row: disable/clear only, never fetch a catalog.
+                raise _unsupported_connection()
+            if not same_provider and row.secret_ciphertext and draft["credential"] is None:
+                raise _unsupported_connection()
+        if not connection_allowed(
+            self.settings.environment, draft["provider_id"], kind, draft["base_url"],
+        ):
+            raise _unsupported_connection()
+        return True
+
     def preview_catalog(self, payload: dict[str, Any]) -> dict[str, Any]:
         if native_quote_overrides(_dict(payload.get("config"))):
             raise _unsupported_price_unit()
         normalized = self._normalize_payload(payload, connection_id=None)
         saved_ciphertext = ""
-        if normalized["credential"] is None and not normalized["config_json"].get("secretless"):
-            with get_session(self.database_url) as session:
-                existing = session.get(ProviderConnection, normalized["connection_id"])
-                if existing is not None:
-                    saved_ciphertext = _string(existing.secret_ciphertext)
+        with get_session(self.database_url) as session:
+            existing = session.get(ProviderConnection, normalized["connection_id"])
+            self._check_admission(normalized, existing)
+            if existing is not None:
+                saved_ciphertext = _string(existing.secret_ciphertext)
         return self._preview_normalized_catalog(normalized, saved_ciphertext=saved_ciphertext)
 
     def _preview_normalized_catalog(
@@ -1413,8 +1444,7 @@ class ProviderConnectionAdminService:
         if resolved_kind.lower() not in SUPPORTED_CONNECTION_KINDS:
             raise ProviderConnectionAdminError(
                 "provider_connection.kind_unsupported",
-                f"unsupported provider kind: {resolved_kind!r}; "
-                f"allowed kinds: {', '.join(sorted(SUPPORTED_CONNECTION_KINDS))}",
+                f"unsupported provider kind: {resolved_kind!r}",
                 status_code=400,
             )
         if (
@@ -1562,6 +1592,8 @@ class ProviderConnectionAdminService:
             configured=configured,
             credential_error=credential_error,
         )
+        if row.enabled and not saved_connection_allowed(self.settings.environment, row):
+            status = "unsupported"
         verification_status = _verification_status(
             last_tested_at=row.last_tested_at,
             last_error_code=row.last_error_code or "",
@@ -1664,6 +1696,9 @@ class ProviderConnectionAdminService:
 
             if not row.enabled:
                 item["reason"] = "disabled"
+                continue
+            if not saved_connection_allowed(self.settings.environment, row):
+                item["reason"] = "unsupported"
                 continue
             configured, credential_error = _credential_readiness(
                 self.settings,
@@ -2343,6 +2378,13 @@ def _disable_competing_runtime_connections(
         if slot == selected_slot:
             row.enabled = False
             row.status = "disabled"
+
+
+def _unsupported_connection() -> ProviderConnectionAdminError:
+    return ProviderConnectionAdminError(
+        "provider_connection.unsupported_provider_kind",
+        "Use a supported direct provider endpoint and its own credential.",
+    )
 
 
 def _retired_search_id(row: ProviderConnection | None) -> str:

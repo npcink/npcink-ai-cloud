@@ -76,9 +76,12 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[str]], lis
 
 def supplier(connection_id: str = "first-gateway", **overrides: object) -> dict:
     return {
-        "connection_id": connection_id, "provider_id": "fixture-gateway",
+        "connection_id": connection_id, "provider_id": "deepseek",
         "provider_type": "openai_compatible", "kind": "openai_compatible",
-        "base_url": "https://provider.example.test/v1", "enabled": True,
+        "base_url": (
+            "https://dashscope.aliyuncs.com/compatible-mode/v1"
+            if overrides.get("provider_id") == "qwen" else "https://api.deepseek.com/v1"
+        ), "enabled": True,
         "capability_ids": ["text_generation"], "credential": "fixture-key-a",
         "config": {"model_ids": ["zeta"]}, **overrides,
     }
@@ -108,15 +111,16 @@ def test_provider_id_collision_does_not_overwrite_existing_connection(
     assert mutate(client, "POST", "", "disabled", {**second, "enabled": False}).is_success
     assert mutate(client, "PATCH", "/second-gateway", "enable-duplicate", second).status_code == 409
     assert mutate(client, "POST", "", "another-provider", {
-        **second, "connection_id": "other-gateway", "provider_id": "other-gateway",
+        **second, "connection_id": "other-gateway", "provider_id": "qwen",
+        "base_url": "https://dashscope.aliyuncs.com/compatible-mode/v1",
     }).is_success
 
 
 @pytest.mark.parametrize(("provider_id", "prefix", "upstream_id", "catalog_id"), [
     ("qwen", None, "Qwen/Max", "qwen/Qwen/Max"),
-    ("custom", " /local/ ", "Vendor/Max", "local/Vendor/Max"),
-    ("custom", "", "Vendor/Max", "Vendor/Max"),
-    ("openai", None, "Vendor/Max", "Vendor/Max"),
+    ("deepseek", " /local/ ", "Vendor/Max", "local/Vendor/Max"),
+    ("deepseek", "", "Vendor/Max", "Vendor/Max"),
+    ("qwen", "", "Vendor/Max", "Vendor/Max"),
     ("qwen", "local", "qwen/max", "local/qwen/max"),
 ])
 def test_saved_model_id_round_trips_from_account_to_request(
@@ -152,7 +156,7 @@ def test_repeated_namespace_cannot_alias_a_different_account_model(
     tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]],
 ) -> None:
     _, client = _build_client(tmp_path, providers={})
-    body = supplier(config={"model_ids": ["fixture-gateway/fixture-gateway/zeta"]})
+    body = supplier(config={"model_ids": ["deepseek/deepseek/zeta"]})
     result = mutate(client, "POST", "", "bad-id", body)
     assert result.status_code == 400
     assert result.json()["error_code"] == "provider_connection.account_model_required"
@@ -223,14 +227,14 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         session.commit()
     preview = mutate(client, "POST", "/preview-catalog", "preview", supplier())
     assert {row["model_id"] for row in preview.json()["data"]["models"]} == {
-        "fixture-gateway/alpha", "fixture-gateway/beta", "fixture-gateway/zeta",
+        "deepseek/alpha", "deepseek/beta", "deepseek/zeta",
     }
     assert mutate(client, "POST", "", "enable-zeta", supplier()).is_success
     sync = mutate(client, "POST", "/first-gateway/test", "sync")
     assert sync.json()["data"]["status"] == "ready"
     projection = client.get(RUNTIME_PROFILES, headers=build_internal_headers()).json()["data"]
     instances = projection["available_instances"]["text"]
-    assert [row["model_id"] for row in instances] == ["fixture-gateway/zeta"]
+    assert [row["model_id"] for row in instances] == ["deepseek/zeta"]
     profile = next(row for row in projection["profiles"] if row["profile_id"] == SHORT_TEXT)
     assert profile["candidate_instance_ids"] == []
     assert profile["configured_candidate_instance_ids"] == [instances[0]["instance_id"]]
@@ -243,7 +247,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         "/internal/service/admin/service-settings/provider-account-spend-budget",
         headers=build_internal_headers(idempotency_key="title-cny-budget"),
         json={"expected_revision": None, "providers": [{
-            "provider_id": "fixture-gateway", "daily_cny": 1, "monthly_cny": 10,
+            "provider_id": "deepseek", "daily_cny": 1, "monthly_cny": 10,
         }]},
     )
     assert configured.is_success, configured.text
@@ -269,7 +273,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         run = response.json()["data"]
         assert run["status"] == "succeeded"
         assert run["profile_id"] == SHORT_TEXT
-        assert run["model_id"] == "fixture-gateway/zeta"
+        assert run["model_id"] == "deepseek/zeta"
         assert run["fallback_used"] is False
         assert upstream[1][-1] == ("fixture-key-a", "zeta")
         with get_session(db) as session:
@@ -277,7 +281,7 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
                 select(ProviderCallRecord).where(ProviderCallRecord.run_id == run["run_id"])
             ))
             assert [(call.provider_id, call.model_id, call.instance_id) for call in calls] == [(
-                "fixture-gateway", "fixture-gateway/zeta", instances[0]["instance_id"],
+                "deepseek", "deepseek/zeta", instances[0]["instance_id"],
             )]
         return run["run_id"]
 
@@ -332,7 +336,7 @@ def test_empty_connection_catalog_cannot_be_filled_from_saved_selection(
     assert mutate(client, "POST", "", "new", supplier()).is_success
     service = CatalogService(db, providers={})
     before = service.get_revision()
-    empty = ProviderCatalogSnapshot("fixture-gateway", "Fixture", "openai", [])
+    empty = ProviderCatalogSnapshot("deepseek", "Fixture", "openai", [])
     monkeypatch.setattr(OpenAIProviderAdapter, "fetch_catalog", lambda self: empty)
     result = mutate(client, "POST", "/first-gateway/test", "empty").json()
     assert result["error_code"] == "provider_connection.catalog_empty"
@@ -352,7 +356,7 @@ def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
         upstream[0]["fixture-key-a"] = models
         upstream[1].clear()
         if source == "provider_refresh":
-            revision = service.refresh_catalog(["fixture-gateway"])["revision"]
+            revision = service.refresh_catalog(["deepseek"])["revision"]
         else:
             result = mutate(client, "POST", "/first-gateway/test", f"sync-{n}")
             catalog = result.json()["data"]["catalog"]
@@ -364,13 +368,13 @@ def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
             record = session.scalar(select(CatalogRevision).filter_by(revision=revision))
             assert record is not None and record.source == source
             if source == "provider_refresh":
-                assert record.provider_id is None and record.notes == "providers=fixture-gateway"
+                assert record.provider_id is None and record.notes == "providers=deepseek"
             else:
-                assert record.provider_id == "fixture-gateway"
+                assert record.provider_id == "deepseek"
                 assert record.notes == "connection=first-gateway"
-            model = session.get(CatalogModel, "fixture-gateway/zeta")
+            model = session.get(CatalogModel, "deepseek/zeta")
             assert model is not None and model.status == "available"
-            instance = session.get(CatalogInstance, "fixture-gateway-global-fixture-gateway-zeta")
+            instance = session.get(CatalogInstance, "deepseek-global-deepseek-zeta")
             assert instance is not None and instance.endpoint_variant == "chat_completions"
             if "zeta" not in models:
                 assert instance.health_status == "unknown" and not instance.is_default
@@ -387,7 +391,7 @@ def test_partial_catalog_does_not_turn_a_declared_embedding_into_text(
 ) -> None:
     db, client = _build_client(tmp_path, providers={})
     body = supplier(config={
-        "model_ids": ["zeta", "fixture-gateway/zeta"],
+        "model_ids": ["zeta", "deepseek/zeta"],
         "model_metadata_overrides": {"zeta": {
             "feature": "embedding", "source": "operator", "revision": "v1",
         }},
@@ -398,7 +402,7 @@ def test_partial_catalog_does_not_turn_a_declared_embedding_into_text(
         result = mutate(client, "POST", "/first-gateway/test", f"sync-vector-{n}")
         assert result.json()["data"]["catalog"]["model_count"] == 2
         with get_session(db) as session:
-            model = session.get(CatalogModel, "fixture-gateway/zeta")
+            model = session.get(CatalogModel, "deepseek/zeta")
             assert model is not None and model.feature == "embedding"
             instance = session.scalar(select(CatalogInstance).where(
                 CatalogInstance.model_id == model.model_id,

@@ -198,6 +198,10 @@ def test_fixed_vector_profile_saves_only_after_a_valid_probe(
         {"site_knowledge_model_id": None},
         {"site_knowledge_model_id": VL_MODEL, "dimensions": VL_DIMENSIONS},
         {"provider_id": "elsewhere"},
+        {"kind": "vector_store_provider"},
+        {"provider_type": "vector_store_provider"},
+        {"base_url": "https://wrong.invalid/v1"},
+        {"kind": "vector_store_provider", "base_url": "https://wrong.invalid/v1"},
         {"model_id": VL_MODEL},
         {"model": VL_MODEL},
         {"model_ids": [SITE_KNOWLEDGE_VECTOR_MODEL_ID, VL_MODEL]},
@@ -222,6 +226,8 @@ def test_managed_embedding_never_infers_proof_from_defaults(tmp_path, monkeypatc
     with get_session(url) as session:
         row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
         config = {**row.config_json, **patch}
+        row.base_url = config.pop("base_url", row.base_url)
+        row.provider_type = config.pop("provider_type", row.provider_type)
         if config["site_knowledge_model_id"] is None:
             del config["site_knowledge_model_id"]
         row.config_json = config
@@ -288,7 +294,7 @@ def test_generic_provider_connection_write_cannot_forge_profile_verification(
             "kind": "siliconflow",
             "display_name": "Forged profile",
             "enabled": True,
-            "base_url": "https://example.invalid/v1",
+            "base_url": SITE_KNOWLEDGE_VECTOR_BASE_URL,
             "capability_ids": ["embedding"],
             "runtime_profile_ids": ["embed.default"],
             "config": {
@@ -482,6 +488,7 @@ def test_production_profile_requires_a_verified_vector_store(
                 enabled=True,
                 base_url=SITE_KNOWLEDGE_VECTOR_BASE_URL,
                 config_json={
+                    "provider_id": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
                     "site_knowledge_profile_id": SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
                     "site_knowledge_probe_revision": SITE_KNOWLEDGE_VECTOR_PROBE_REVISION,
                     "site_knowledge_model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,

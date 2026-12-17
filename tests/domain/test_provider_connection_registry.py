@@ -185,15 +185,15 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
     ProviderConnectionAdminService(database_url, settings).save_connection(
         {
             "connection_id": "openai_primary",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI primary",
             "enabled": True,
-            "base_url": "https://db-openai.example/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": ["text.balanced"],
-            "config": {"model_ids": ["gpt-4.1-mini"]},
+            "config": {"model_namespace_prefix": "", "model_ids": ["gpt-4.1-mini"]},
             "credential": "db-openai-key",
         }
     )
@@ -204,8 +204,8 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
         )
 
     assert allowlist.enforced is True
-    assert allowlist.allows(provider_id="openai", model_id="gpt-4.1-mini") is True
-    assert allowlist.allows(provider_id="openai", model_id="gpt-4o") is False
+    assert allowlist.allows(provider_id="deepseek", model_id="gpt-4.1-mini") is True
+    assert allowlist.allows(provider_id="deepseek", model_id="gpt-4o") is False
 
     dispose_engine(database_url)
 
@@ -316,7 +316,7 @@ def test_connection_timeout_precedence_and_identity(
     settings = _settings("sqlite+pysqlite:///:memory:")
     settings.openai_timeout_seconds = 43
     connection = ProviderConnection(
-        connection_id="local",
+        connection_id="ollama",
         provider_type="openai_compatible",
         display_name="Local test",
         base_url="http://127.0.0.1:11434/v1",
@@ -348,8 +348,11 @@ def test_flash_responses_default_only_expires_evidence_for_changed_requests(
         connection_id="direct", provider_type="openai_compatible", base_url=url,
         config_json={"secretless": True, "default_reasoning_effort": effort},
     )
-    adapter = build_provider_adapter_from_connection(settings, connection)
-    assert isinstance(adapter, OpenAIProviderAdapter)
+    adapter = OpenAIProviderAdapter(
+        base_url=url, environment_base_url=settings.openai_base_url,
+        model_namespace_prefix="direct",
+        default_reasoning_effort=effort,
+    )
     assert adapter.base_url == (url or settings.openai_base_url).rstrip("/")
     routes = provider_route_identities([connection])
     route = routes["direct"]
@@ -393,12 +396,12 @@ def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fall
     ProviderConnectionAdminService(database_url, settings).save_connection(
         {
             "connection_id": "openai_primary",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI primary from DB",
             "enabled": True,
-            "base_url": "https://db-openai.example/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation", "image_generation"],
             "runtime_profile_ids": ["text.ai", "image.generation.default"],
             "config": {
@@ -417,11 +420,11 @@ def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fall
     )
 
     providers = build_provider_adapters(settings, include_enabled_connections=True)
-    openai = providers["openai"]
+    openai = providers["deepseek"]
 
     assert isinstance(openai, OpenAIProviderAdapter)
     assert openai.display_name == "OpenAI primary from DB"
-    assert openai.base_url == "https://db-openai.example/v1"
+    assert openai.base_url == "https://api.deepseek.com/v1"
     assert openai.api_key == "db-openai-key"
     assert openai.image_output_hosts == (
         "cdn.openai.example",
@@ -459,16 +462,16 @@ def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fall
     execution_providers = resolve_execution_provider_adapters(
         settings,
         base_providers={
-            "openai": OpenAIProviderAdapter(
+            "deepseek": OpenAIProviderAdapter(
                 base_url="https://base-openai.example/v1",
                 api_key="base-openai-key",
             )
         },
     )
-    execution_openai = execution_providers["openai"]
+    execution_openai = execution_providers["deepseek"]
 
     assert isinstance(execution_openai, OpenAIProviderAdapter)
-    assert execution_openai.base_url == "https://db-openai.example/v1"
+    assert execution_openai.base_url == "https://api.deepseek.com/v1"
     assert execution_openai.api_key == "db-openai-key"
 
     dispose_engine(database_url)
@@ -482,12 +485,12 @@ def test_provider_connection_image_delivery_config_round_trips_and_stays_fail_cl
     service = ProviderConnectionAdminService(database_url, _settings(database_url))
     payload = {
         "connection_id": "image_gateway",
-        "provider_id": "openai",
+        "provider_id": "deepseek",
         "provider_type": "openai_compatible",
         "kind": "openai_compatible",
         "display_name": "Image gateway",
         "enabled": True,
-        "base_url": "https://gateway.example/v1",
+        "base_url": "https://api.deepseek.com/v1",
         "capability_ids": ["image_generation"],
         "runtime_profile_ids": ["grok-imagine-image-quality"],
         "config": {
@@ -547,7 +550,7 @@ def test_provider_connection_image_delivery_config_round_trips_and_stays_fail_cl
     dispose_engine(database_url)
 
 
-def test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter(
+def test_retired_minimax_and_wildcard_audio_hosts_are_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -579,13 +582,9 @@ def test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter(
         "credential": "minimax-key",
     }
 
-    saved = service.save_connection(payload)
-    providers = build_provider_adapters(settings, include_enabled_connections=True)
-
-    assert saved["config"]["audio_output_hosts"] == ["audio.minimax.test"]
-    adapter = providers["minimax"]
-    assert isinstance(adapter, MiniMaxProviderAdapter)
-    assert adapter.audio_output_hosts == ("audio.minimax.test",)
+    with pytest.raises(ProviderConnectionAdminError, match="supported direct"):
+        service.save_connection(payload)
+    assert "minimax" not in build_provider_adapters(settings, include_enabled_connections=True)
 
     with pytest.raises(ProviderConnectionAdminError) as wildcard_host:
         service.save_connection(
@@ -602,36 +601,9 @@ def test_provider_connection_audio_output_hosts_round_trip_into_minimax_adapter(
     dispose_engine(database_url)
 
 
-def test_legacy_minimax_connection_derives_audio_output_host_from_base_url(
-    tmp_path: Path,
-) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    settings = _settings(database_url)
-    service = ProviderConnectionAdminService(database_url, settings)
-    service.save_connection(
-        {
-            "connection_id": "minimax_audio",
-            "provider_id": "minimax",
-            "provider_type": "minimax_audio",
-            "kind": "minimax_audio",
-            "display_name": "MiniMax audio",
-            "enabled": True,
-            "base_url": "https://Api.Minimax.Test./v1",
-            "capability_ids": ["audio_generation"],
-            "runtime_profile_ids": ["audio.narration.default"],
-            "config": {},
-            "credential": "minimax-key",
-        }
-    )
-
-    providers = build_provider_adapters(settings, include_enabled_connections=True)
-
-    adapter = providers["minimax"]
-    assert isinstance(adapter, MiniMaxProviderAdapter)
+def test_legacy_minimax_connection_derives_audio_output_host_from_base_url() -> None:
+    adapter = MiniMaxProviderAdapter(base_url="https://Api.Minimax.Test./v1")
     assert adapter.audio_output_hosts == ("api.minimax.test",)
-
-    dispose_engine(database_url)
 
 
 def test_image_delivery_probe_detects_and_approves_server_observed_exact_host(
@@ -1139,7 +1111,7 @@ def test_provider_registry_namespaces_custom_openai_compatible_connections(
             "kind": "openai_compatible",
             "display_name": "DeepSeek primary",
             "enabled": True,
-            "base_url": "https://deepseek.example/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": ["text.ai"],
             "credential": "deepseek-key",
@@ -1153,7 +1125,7 @@ def test_provider_registry_namespaces_custom_openai_compatible_connections(
     assert deepseek.provider_id == "deepseek"
     assert deepseek.display_name == "DeepSeek primary"
     assert deepseek.model_namespace_prefix == "deepseek"
-    assert deepseek.base_url == "https://deepseek.example/v1"
+    assert deepseek.base_url == "https://api.deepseek.com/v1"
     assert deepseek.api_key == "deepseek-key"
 
     dispose_engine(database_url)
@@ -1168,40 +1140,14 @@ def test_provider_registry_reuses_openai_transport_for_compatible_text_providers
     service = ProviderConnectionAdminService(database_url, settings)
 
     for provider_id, base_url in (
-        ("kimi", "https://api.moonshot.cn/v1"),
-        ("doubao", "https://ark.cn-beijing.volces.com/api/v3"),
-        ("xiaomi_mimo", "https://api.xiaomimimo.com/v1"),
-        ("longcat", "https://api.longcat.chat/openai/v1"),
+        ("deepseek", "https://api.deepseek.com/v1"),
         ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        ("hunyuan", "https://tokenhub.tencentmaas.com/v1"),
-        ("zhipu_glm", "https://open.bigmodel.cn/api/paas/v4"),
     ):
-        service.save_connection(
-            {
-                "connection_id": f"{provider_id}_primary",
-                "provider_id": provider_id,
-                "provider_type": "openai_compatible",
-                "kind": "openai_compatible",
-                "display_name": f"{provider_id.title()} primary",
-                "enabled": True,
-                "base_url": base_url,
-                "capability_ids": ["text_generation"],
-                "runtime_profile_ids": ["text.ai"],
-                "credential": f"{provider_id}-key",
-            }
-        )
-
-    providers = build_provider_adapters(settings, include_enabled_connections=True)
-
-    for provider_id, base_url in (
-        ("kimi", "https://api.moonshot.cn/v1"),
-        ("doubao", "https://ark.cn-beijing.volces.com/api/v3"),
-        ("xiaomi_mimo", "https://api.xiaomimimo.com/v1"),
-        ("longcat", "https://api.longcat.chat/openai/v1"),
-        ("qwen", "https://dashscope.aliyuncs.com/compatible-mode/v1"),
-        ("hunyuan", "https://tokenhub.tencentmaas.com/v1"),
-        ("zhipu_glm", "https://open.bigmodel.cn/api/paas/v4"),
-    ):
+        service.save_connection({
+            "connection_id": f"{provider_id}_primary", "provider_id": provider_id,
+            "kind": "openai_compatible", "base_url": base_url, "credential": f"{provider_id}-key",
+        })
+        providers = build_provider_adapters(settings, include_enabled_connections=True)
         adapter = providers[provider_id]
         assert isinstance(adapter, OpenAIProviderAdapter)
         assert adapter.provider_id == provider_id
@@ -1279,42 +1225,12 @@ def test_runtime_settings_project_capability_provider_connections(
             "credential": "unsplash-secret",
         }
     )
-    service.save_connection(
-        {
-            "connection_id": "embedding_siliconflow",
-            "provider_id": "siliconflow",
-            "provider_type": "embedding_provider",
-            "kind": "embedding_provider",
-            "display_name": "SiliconFlow Embedding",
-            "enabled": True,
-            "base_url": "https://siliconflow.example/v1",
-            "capability_ids": ["embedding"],
-            "runtime_profile_ids": ["embed.default"],
-            "config": {"model_id": "BAAI/bge-m3", "dimensions": 1024},
-            "credential": "siliconflow-secret",
-        }
-    )
-    service.save_connection(
-        {
-            "connection_id": "embedding_tei",
-            "provider_id": "tei",
-            "provider_type": "embedding_provider",
-            "kind": "embedding_provider",
-            "display_name": "TEI Embedding",
-            "enabled": True,
-            "base_url": "http://tei.example",
-            "capability_ids": ["embedding"],
-            "runtime_profile_ids": ["embed.default"],
-            "config": {
-                "model_id": "BAAI/bge-m3",
-                "model_ids": "BAAI/bge-m3,jinaai/jina-embeddings-v3",
-                "timeout_seconds": 12,
-                "region": "self-hosted-test",
-                "context_window": 4096,
-            },
-            "secretless": True,
-        }
-    )
+    for provider_id in ("siliconflow", "tei"):
+        with pytest.raises(ProviderConnectionAdminError, match="supported direct"):
+            service.save_connection({
+                "connection_id": f"embedding_{provider_id}", "provider_id": provider_id,
+                "kind": "embedding_provider", "base_url": "https://unverified.invalid",
+            })
     service.save_connection(
         {
             "connection_id": "rerank_jina",
@@ -1323,7 +1239,7 @@ def test_runtime_settings_project_capability_provider_connections(
             "kind": "rerank_provider",
             "display_name": "Jina Rerank",
             "enabled": True,
-            "base_url": "https://api.jina.example",
+            "base_url": "https://api.jina.ai",
             "capability_ids": ["site_knowledge_rerank"],
             "runtime_profile_ids": ["site-knowledge.rerank"],
             "config": {"model_id": "jina-reranker-v3", "top_k": 20},
@@ -1369,8 +1285,8 @@ def test_runtime_settings_project_capability_provider_connections(
     assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "price_missing"
     assert serialized_connections["image_unsplash"]["runtime_effective"] is True
     assert serialized_connections["image_unsplash"]["runtime_effective_reason"] == "selectable"
-    assert serialized_connections["embedding_siliconflow"]["enabled"] is False
-    assert serialized_connections["embedding_tei"]["enabled"] is True
+    assert "embedding_siliconflow" not in serialized_connections
+    assert "embedding_tei" not in serialized_connections
     serialized_text = str(serialized)
     assert "deepseek-secret" not in serialized_text
     assert "zhihu-secret" not in serialized_text
@@ -1393,12 +1309,12 @@ def test_runtime_settings_reject_generic_embedding_connection_without_profile_pr
     service.save_connection(
         {
             "connection_id": "openai_embedding",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI-compatible embedding",
             "enabled": True,
-            "base_url": "https://embedding.example/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["embedding"],
             "runtime_profile_ids": ["embed.default"],
             "config": {
@@ -1522,12 +1438,12 @@ def test_runtime_settings_reject_undeclared_site_knowledge_model(
     service.save_connection(
         {
             "connection_id": "openai_embedding",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI-compatible embedding",
             "enabled": True,
-            "base_url": "https://embedding.example/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["embedding"],
             "runtime_profile_ids": ["embed.default"],
             "config": {
@@ -1887,7 +1803,6 @@ def test_save_connection_rejects_unsupported_kind(
     [
         "web_search_provider",
         "image_source_provider",
-        "embedding_provider",
         "rerank_provider",
         "vector_store_provider",
         "openai-compatible",
@@ -1904,7 +1819,10 @@ def test_save_connection_accepts_supported_runtime_and_compatible_kinds(
         service.save_connection(
             {
                 "connection_id": "supported_kind",
-                "provider_id": "zhihu" if kind == "web_search_provider" else "custom_provider",
+                "provider_id": {"web_search_provider": "zhihu", "rerank_provider": "jina"}.get(
+                    kind, "deepseek"
+                ),
+                "base_url": "https://api.jina.ai" if kind == "rerank_provider" else "https://api.deepseek.com/v1",
                 "provider_type": kind,
                 "kind": kind,
                 "enabled": False,
@@ -1928,7 +1846,8 @@ def test_save_connection_preserves_case_insensitive_kind_on_resave(
     service = ProviderConnectionAdminService(database_url, settings)
     payload = {
         "connection_id": "mixed_case_kind",
-        "provider_id": "custom_provider",
+        "provider_id": "ollama",
+        "base_url": "http://localhost:11434/v1",
         "provider_type": "openai_compatible",
         "kind": kind,
         "secretless": True,

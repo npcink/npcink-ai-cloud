@@ -76,7 +76,10 @@ def test_status_projects_actual_connections_and_registration(tmp_path, monkeypat
                         provider_type=kind,
                         display_name=private,
                         enabled=enabled,
-                        base_url=f"https://example.invalid/{private}?key={private}",
+                        base_url={"deepseek": "https://api.deepseek.com/v1",
+                                  "siliconflow": "https://api.siliconflow.cn/v1"}.get(
+                            pid, f"https://example.invalid/{private}?key={private}"
+                        ),
                         config_json={"provider_id": pid, "kind": kind, "model_ids": [private]},
                         secret_ciphertext=encrypt_provider_connection_secret(
                             private, settings=settings
@@ -101,7 +104,8 @@ def test_status_projects_actual_connections_and_registration(tmp_path, monkeypat
         if case == "sample":
             assert summary["openai"]["registered"] and not summary["openai"]["configured"]
         return
-    assert summary[provider]["registered"] and summary[provider]["configured"]
+    assert summary[provider]["registered"] is (case in ("deepseek", "siliconflow"))
+    assert summary[provider]["configured"]
     catalog = summary[provider]["catalog"]
     assert (
         catalog["catalog_models_total"]

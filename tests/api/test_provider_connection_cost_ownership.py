@@ -22,9 +22,9 @@ from tests.conftest import build_internal_headers
 BASE = "/internal/service/admin/provider-connections"
 PAYLOAD = {
     "connection_id": "bound_cost",
-    "provider_id": "openai",
+    "provider_id": "deepseek",
     "provider_type": "openai_compatible",
-    "base_url": "https://account.example.invalid/v1",
+    "base_url": "https://api.deepseek.com/v1",
     "enabled": True,
     "config": {"model_ids": ["fixture-text"]},
 }
@@ -276,8 +276,8 @@ def test_disabling_cost_owner_does_not_allow_a_different_connection_to_take_its_
 @pytest.mark.parametrize(
     "saved_key,incoming_key",
     [
-        ("fixture-text", "openai/fixture-text"),
-        ("openai/fixture-text", "fixture-text"),
+        ("fixture-text", "deepseek/fixture-text"),
+        ("deepseek/fixture-text", "fixture-text"),
         ("fixture-text", " fixture-text "),
     ],
 )
@@ -307,7 +307,7 @@ def test_legacy_price_alias_cannot_shadow_protected_quote(isolated, saved_key, i
     assert "price_input" not in model_metadata_override(
         overrides,
         "fixture-text",
-        "openai/fixture-text",
+        "deepseek/fixture-text",
     )
 
 
