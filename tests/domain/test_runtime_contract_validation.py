@@ -205,6 +205,7 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
                 contract_version="web_search.v1",
                 input_payload={
                     "contract_version": "web_search.v1",
+                    "query": "WordPress editor",
                     "write_posture": "suggestion_only",
                 },
             ),
