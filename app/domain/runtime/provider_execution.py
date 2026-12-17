@@ -310,54 +310,6 @@ class RuntimeProviderExecutionService:
                 raise outcome
             return outcome
 
-    def execute_provider(
-        self,
-        provider: ProviderAdapter,
-        request: ProviderExecutionRequest,
-        *,
-        session: Session | None = None,
-        run: RunRecord | None = None,
-        provider_id: str | None = None,
-    ) -> ProviderExecutionResult:
-        claim_ids: tuple[str, ...] = ()
-        if self.budget_guard is not None:
-            if session is None or run is None:
-                raise ProviderExecutionError(
-                    "provider.budget_configuration_missing",
-                    "provider budget guard requires session and run for direct dispatch",
-                    retryable=False,
-                )
-            claim = self.budget_guard.claim_for_dispatch(
-                session=session,
-                run=run,
-                provider_id=provider_id or str(getattr(provider, "provider_id", "")),
-                model_id=request.model_id,
-                request=request,
-            )
-            if claim is not None:
-                claim_ids = claim.claim_ids
-        if session is not None:
-            # Admission and spend reservations must survive an uncertain dispatch.
-            # Return the pooled connection and row locks before Provider I/O.
-            session.commit()
-        try:
-            result = provider.execute(request)
-        except ProviderExecutionError:
-            if self.budget_guard is not None and claim_ids and session is not None:
-                self.budget_guard.reconcile(
-                    session=session,
-                    claim_ids=claim_ids,
-                    actual_cost_usd=None,
-                )
-            raise
-        if self.budget_guard is not None and claim_ids and session is not None:
-            self.budget_guard.reconcile(
-                session=session,
-                claim_ids=claim_ids,
-                actual_cost_usd=result.budget_cost_usd(),
-            )
-        return result
-
     @staticmethod
     def enforce_context_budget(
         request: ProviderExecutionRequest,

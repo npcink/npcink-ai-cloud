@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import io
+import json
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
@@ -24,6 +27,8 @@ from app.adapters.providers.registry import (
     build_provider_adapters,
     resolve_execution_provider_adapters,
 )
+from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import (
     CatalogRepository,
     provider_route_identities,
@@ -33,15 +38,21 @@ from app.core.config import Settings
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
 from app.core.models import (
     CatalogInstance,
+    CatalogModel,
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderConnection,
     RunRecord,
     ServiceSetting,
     Site,
 )
+from app.domain.catalog.pricing import IMAGE_PRICE_CNY, IMAGE_PRICE_SOURCE
 from app.domain.catalog.service import CatalogService
 from app.domain.image_generation.provider_fetch import ProviderFetchedImage
-from app.domain.model_capabilities.evidence import capability_route_fingerprint
+from app.domain.model_capabilities.evidence import (
+    capability_route_fingerprint,
+    image_dispatch_fingerprint,
+)
 from app.domain.model_capabilities.probes import (
     text_model_probe_fingerprint,
     vision_probe_fingerprint,
@@ -147,7 +158,7 @@ def _configure_image_probe_connection(
                     model_id="siliconflow/Kwai-Kolors/Kolors",
                     family="kolors",
                     feature="image_generation",
-                    status="active",
+                    status="available",
                     instances=[
                         CatalogInstanceSeed(
                             instance_id="siliconflow-kolors-image-generations",
@@ -161,6 +172,23 @@ def _configure_image_probe_connection(
             ],
         )
     )
+    with get_session(database_url) as session:
+        row = session.get_one(ProviderConnection, "siliconflow_primary")
+        instance = session.get_one(CatalogInstance, "siliconflow-kolors-image-generations")
+        model = session.get_one(CatalogModel, instance.model_id)
+        binding = image_dispatch_fingerprint(instance, provider_connection_route(row))
+        assert binding
+        model.raw_json = {IMAGE_PRICE_CNY: {
+            "unit": "per_image_cny", "source": IMAGE_PRICE_SOURCE, "revision": model.revision,
+            "route_fingerprint": binding, "price_per_image": 0.01,
+        }}
+        session.add(ServiceSetting(
+            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
+            status="ready", config_json={"providers": {"siliconflow": {
+                "daily_cny": 1, "monthly_cny": 2,
+            }}},
+        ))
+        session.commit()
     return service
 
 
@@ -604,6 +632,47 @@ def test_legacy_minimax_connection_derives_audio_output_host_from_base_url() -> 
     assert adapter.audio_output_hosts == ("api.minimax.test",)
 
 
+def _mock_image_dispatch(monkeypatch, database_url, execute):
+    # Keep the registry-built adapter and replace only its network boundary.
+    def dispatch(adapter, request):
+        assert request.run_id.startswith("image-probe-")
+        assert request.input_payload == {"prompt": "A simple solid blue square.", "n": 1}
+        assert request.model_id == "siliconflow/Kwai-Kolors/Kolors"
+        assert request.instance_id == "siliconflow-kolors-image-generations"
+        with get_session(database_url) as session:
+            row = session.get_one(ProviderConnection, "siliconflow_primary")
+            assert adapter.provider_connection_id == row.connection_id
+            assert adapter.connection_route == provider_connection_route(row)
+            assert adapter.base_url == row.base_url
+            assert adapter.model_namespace_prefix == "siliconflow"
+            hosts = row.config_json.get("image_output_hosts", [])
+            assert adapter.image_output_hosts == tuple(hosts)
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2
+            assert {
+                (c.run_id, c.period_kind, c.unit, c.status, c.reserved_cost) for c in claims
+            } == {
+                (request.run_id, period, "CNY", "claimed", 0.01) for period in ("day", "month")
+            }
+        return execute(request)
+
+    monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", dispatch)
+
+
+def _assert_image_settled(database_url: str, *, unknown: bool = False) -> None:
+    with get_session(database_url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2
+        assert {(c.period_kind, c.unit, c.status, c.actual_cost) for c in claims} == {
+            (period, "CNY", "reconciled", None if unknown else 0.01) for period in ("day", "month")
+        }
+        counters = list(session.scalars(select(ProviderBudgetCounter)))
+        assert len(counters) == 2
+        assert {(c.period_kind, c.unit, c.limit_cost, c.reserved_cost) for c in counters} == {
+            ("day", "CNY", 1, 0.01), ("month", "CNY", 2, 0.01),
+        }
+
+
 def test_image_delivery_probe_detects_and_approves_server_observed_exact_host(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -613,44 +682,37 @@ def test_image_delivery_probe_detects_and_approves_server_observed_exact_host(
     settings = _settings(database_url)
     service = _configure_image_probe_connection(database_url, settings)
 
-    class ProbeAdapter:
-        timeout_seconds = 30.0
-
-        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-            assert request.model_id == "siliconflow/Kwai-Kolors/Kolors"
-            assert request.input_payload["extra"] == {
-                "image_size": "1024x1024",
-                "batch_size": 1,
-            }
-            return ProviderExecutionResult(
-                output={"candidate_count": 1},
-                latency_ms=321,
-                tokens_in=0,
-                tokens_out=0,
-                cost=0.0123,
-                media_candidates=(
-                    ProviderMediaCandidate(
-                        index=1,
-                        source_url=(
-                            "https://IMAGES.Provider.Example/generated/test.png?signature=secret"
-                        ),
-                        provider_connection_id="siliconflow_primary",
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        assert request.model_id == "siliconflow/Kwai-Kolors/Kolors"
+        return ProviderExecutionResult(
+            output={"candidate_count": 1},
+            latency_ms=321,
+            tokens_in=0,
+            tokens_out=0,
+            cost=0,
+            image_model_evidence="reported",
+            media_candidates=(
+                ProviderMediaCandidate(
+                    index=1,
+                    source_url=(
+                        "https://IMAGES.Provider.Example/generated/test.png?signature=secret"
                     ),
+                    provider_connection_id="siliconflow_primary",
                 ),
-            )
+            ),
+        )
 
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
-        lambda settings, row: ProbeAdapter(),
-    )
+    _mock_image_dispatch(monkeypatch, database_url, execute)
 
     result = service.test_image_delivery("siliconflow_primary")
+    _assert_image_settled(database_url)
 
     assert result["status"] == "approval_required"
     assert result["ok"] is False
     assert result["delivery_format"] == "url"
     assert result["detected_host"] == "images.provider.example"
     assert result["provider_call_billable"] is True
+    assert result["cost_cny"] == 0.01 and "estimated_cost" not in result
     assert result["model_id"] == "siliconflow/Kwai-Kolors/Kolors"
     assert "signature" not in str(result)
     listed = service.list_connections()["connections"][0]
@@ -690,32 +752,28 @@ def test_image_delivery_probe_validates_base64_image_bytes(
         image_response_format="b64_json",
     )
 
-    class ProbeAdapter:
-        timeout_seconds = 30.0
-
-        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-            return ProviderExecutionResult(
-                output={"candidate_count": 1},
-                latency_ms=123,
-                tokens_in=0,
-                tokens_out=0,
-                cost=0.01,
-                media_candidates=(
-                    ProviderMediaCandidate(
-                        index=1,
-                        content_bytes=_png_bytes(width=8, height=6),
-                        provider_connection_id="siliconflow_primary",
-                        claimed_mime_type="image/png",
-                    ),
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        return ProviderExecutionResult(
+            output={"candidate_count": 1},
+            latency_ms=123,
+            tokens_in=0,
+            tokens_out=0,
+            cost=0,
+            image_model_evidence="reported",
+            media_candidates=(
+                ProviderMediaCandidate(
+                    index=1,
+                    content_bytes=_png_bytes(width=8, height=6),
+                    provider_connection_id="siliconflow_primary",
+                    claimed_mime_type="image/png",
                 ),
-            )
+            ),
+        )
 
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
-        lambda settings, row: ProbeAdapter(),
-    )
+    _mock_image_dispatch(monkeypatch, database_url, execute)
 
     result = service.test_image_delivery("siliconflow_primary")
+    _assert_image_settled(database_url)
 
     assert result["status"] == "ready"
     assert result["ok"] is True
@@ -742,23 +800,19 @@ def test_failed_image_probe_replaces_passed_evidence_and_survives_reload(
         row.metadata_json = {"image_delivery_probe": {"status": "ready", "model_id": "old-model"}}
         session.commit()
 
-    class FailedAdapter:
-        timeout_seconds = 30.0
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        if provider_failure:
+            raise ProviderExecutionError("provider.timeout", "private upstream details")
+        return ProviderExecutionResult(
+            output={"candidate_count": 1}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0,
+            image_model_evidence="reported",
+            media_candidates=(ProviderMediaCandidate(index=1, content_bytes=b"not-an-image"),),
+        )
 
-        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-            if provider_failure:
-                raise ProviderExecutionError("provider.timeout", "private upstream details")
-            return ProviderExecutionResult(
-                output={"candidate_count": 1}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0.0,
-                media_candidates=(ProviderMediaCandidate(index=1, content_bytes=b"not-an-image"),),
-            )
-
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
-        lambda settings, row: FailedAdapter(),
-    )
+    _mock_image_dispatch(monkeypatch, database_url, execute)
     with pytest.raises(ProviderConnectionAdminError):
         service.test_image_delivery("siliconflow_primary")
+    _assert_image_settled(database_url, unknown=provider_failure)
     reloaded = ProviderConnectionAdminService(database_url, settings).list_connections()[
         "connections"
     ]
@@ -781,63 +835,56 @@ def test_image_probe_settles_before_validation_and_stale_check(
     service = _configure_image_probe_connection(
         database_url, _settings(database_url), image_response_format="b64_json",
     )
-    with get_session(database_url) as session:
-        session.add(ServiceSetting(
-            setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
-            status="ready", config_json={"providers": {"siliconflow": {
-                "daily_usd": 1, "monthly_usd": 1,
-            }}},
-        ))
-        session.commit()
-
     costs: list[float | None] = []
-    reconcile = ProviderBudgetService.reconcile
+    settle = ProviderBudgetService.native_image_settlement
 
-    def record_settlement(self, *, session, claim_ids, actual_cost_usd):
-        costs.append(actual_cost_usd)
-        return reconcile(
-            self, session=session, claim_ids=claim_ids, actual_cost_usd=actual_cost_usd
-        )
+    @contextmanager
+    def record_settlement(self, **kwargs):
+        with settle(self, **kwargs) as settlement:
+            assert settlement.estimate is not None
+            costs.append(settlement.estimate.amount_cny)
+            yield settlement
 
-    class ProbeAdapter:
-        provider_id = "adapter-alias"
-        timeout_seconds = 30.0
-
-        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-            pool = get_engine(database_url).pool
-            assert isinstance(pool, QueuePool) and pool.checkedout() == 0
-            with get_session(database_url) as session:
-                claims = list(session.scalars(select(ProviderBudgetClaim)))
-                assert {claim.period_kind for claim in claims} == {"day", "month"}
-                assert {(claim.status, claim.provider_id) for claim in claims} == {
-                    ("claimed", "siliconflow")
-                }
-                assert {claim.dispatch_key for claim in claims} == {
-                    f"{request.run_id}:siliconflow:siliconflow/Kwai-Kolors/Kolors:0:{period}"
-                    for period in ("day", "month")
-                }
-                row = session.get_one(ProviderConnection, "siliconflow_primary")
-                if outcome == "changed_connection":
-                    row.enabled = False
-                elif outcome == "deleted_connection":
-                    session.delete(row)
-                session.commit()
-            return ProviderExecutionResult(
-                output={},
-                latency_ms=1,
-                tokens_in=0,
-                tokens_out=0,
-                cost=0.01,
-                media_candidates=(
-                    ProviderMediaCandidate(
-                        index=1,
-                        content_bytes=b"not an image"
-                        if outcome == "invalid_image"
-                        else _png_bytes(width=8, height=6),
-                        claimed_mime_type="image/png",
-                    ),
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        pool = get_engine(database_url).pool
+        assert isinstance(pool, QueuePool) and pool.checkedout() == 0
+        with get_session(database_url) as session:
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert {claim.period_kind for claim in claims} == {"day", "month"}
+            assert {(claim.status, claim.provider_id) for claim in claims} == {
+                ("claimed", "siliconflow")
+            }
+            identity = json.dumps([
+                request.run_id, "siliconflow", request.model_id, request.instance_id, 0,
+            ], separators=(",", ":"))
+            key = hashlib.sha256(identity.encode()).hexdigest()[:32]
+            assert {claim.dispatch_key for claim in claims} == {
+                f"cny:{key}:{period}"
+                for period in ("day", "month")
+            }
+            row = session.get_one(ProviderConnection, "siliconflow_primary")
+            if outcome == "changed_connection":
+                row.enabled = False
+            elif outcome == "deleted_connection":
+                session.delete(row)
+            session.commit()
+        return ProviderExecutionResult(
+            output={},
+            latency_ms=1,
+            tokens_in=0,
+            tokens_out=0,
+            cost=0,
+            image_model_evidence="reported",
+            media_candidates=(
+                ProviderMediaCandidate(
+                    index=1,
+                    content_bytes=b"not an image"
+                    if outcome == "invalid_image"
+                    else _png_bytes(width=8, height=6),
+                    claimed_mime_type="image/png",
                 ),
-            )
+            ),
+        )
 
     inspect_media = connection_service_module._inspect_image_delivery_probe_candidate
 
@@ -854,11 +901,8 @@ def test_image_probe_settles_before_validation_and_stale_check(
         "_inspect_image_delivery_probe_candidate",
         inspect_after_settlement,
     )
-    monkeypatch.setattr(ProviderBudgetService, "reconcile", record_settlement)
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
-        lambda settings, row: ProbeAdapter(),
-    )
+    monkeypatch.setattr(ProviderBudgetService, "native_image_settlement", record_settlement)
+    _mock_image_dispatch(monkeypatch, database_url, execute)
     with pytest.raises(ProviderConnectionAdminError) as error:
         service.test_image_delivery("siliconflow_primary")
     assert (error.value.error_code, error.value.status_code) == (
@@ -866,6 +910,7 @@ def test_image_probe_settles_before_validation_and_stale_check(
         if outcome == "invalid_image" else ("provider_connection.image_delivery_probe_stale", 409)
     )
     assert costs == [0.01]
+    _assert_image_settled(database_url)
     with get_session(database_url) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 2
@@ -897,26 +942,24 @@ def test_image_delivery_probe_fetches_and_validates_an_approved_url(
     )
     source_url = "https://images.provider.example/generated/test.png?signature=secret"
 
-    class ProbeAdapter:
-        timeout_seconds = 30.0
-
-        def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-            return ProviderExecutionResult(
-                output={"candidate_count": 1},
-                latency_ms=234,
-                tokens_in=0,
-                tokens_out=0,
-                cost=0.02,
-                media_candidates=(
-                    ProviderMediaCandidate(
-                        index=1,
-                        source_url=source_url,
-                        image_output_hosts=("images.provider.example",),
-                        provider_connection_id="siliconflow_primary",
-                        claimed_mime_type="image/png",
-                    ),
+    def execute(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        return ProviderExecutionResult(
+            output={"candidate_count": 1},
+            latency_ms=234,
+            tokens_in=0,
+            tokens_out=0,
+            cost=0,
+            image_model_evidence="reported",
+            media_candidates=(
+                ProviderMediaCandidate(
+                    index=1,
+                    source_url=source_url,
+                    image_output_hosts=("images.provider.example",),
+                    provider_connection_id="siliconflow_primary",
+                    claimed_mime_type="image/png",
                 ),
-            )
+            ),
+        )
 
     def fake_fetch(
         candidate_url: str,
@@ -932,16 +975,14 @@ def test_image_delivery_probe_fetches_and_validates_an_approved_url(
             declared_mime_type="image/png",
         )
 
-    monkeypatch.setattr(
-        "app.domain.provider_connections.service.build_provider_adapter_from_connection",
-        lambda settings, row: ProbeAdapter(),
-    )
+    _mock_image_dispatch(monkeypatch, database_url, execute)
     monkeypatch.setattr(
         "app.domain.provider_connections.service.fetch_provider_image_url",
         fake_fetch,
     )
 
     result = service.test_image_delivery("siliconflow_primary")
+    _assert_image_settled(database_url)
 
     assert result["status"] == "ready"
     assert result["ok"] is True

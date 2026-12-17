@@ -584,7 +584,7 @@ def test_invalid_image_tariff_does_not_mutate_catalog(quote_setup, bad):
 @pytest.mark.parametrize(
     "case", ["model_id", "instance_id", "endpoint_variant", "expired", "changed-host", "duplicate"]
 )
-def test_image_tariff_rejects_unverified_route(quote_setup, case):
+def test_image_tariff_requires_current_target_but_not_prior_qualification(quote_setup, case):
     url, client, _, _ = quote_setup
     payload = _image_payload(url)
     with get_session(url) as session:
@@ -612,6 +612,16 @@ def test_image_tariff_rejects_unverified_route(quote_setup, case):
         session.commit()
         payload["expected_connection_updated_at"] = connection.updated_at.isoformat()
     before = _state(url)
+    if case in {"expired", "changed-host"}:
+        assert _put(client, payload, path=IMAGE_PRICE).status_code == 200
+        with get_session(url) as session:
+            instance = session.get_one(CatalogInstance, "beta_text")
+            route = provider_connection_route(session.get_one(ProviderConnection, "fixture_beta"))
+            model = session.get_one(CatalogModel, "beta/flash")
+            assert model.raw_json["image_price_cny"]["route_fingerprint"] == (
+                image_dispatch_fingerprint(instance, route)
+            )
+        return
     assert _put(client, payload, path=IMAGE_PRICE).status_code == 409
     assert _state(url) == before
 

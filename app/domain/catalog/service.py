@@ -378,11 +378,14 @@ class CatalogService:
             )
             if fingerprint is None or binding is None:
                 raise unverified()
-            # Bootstrap the same bound tariff for a first Responses text probe. A price
+            # Bootstrap one bound tariff for the first fixed text or image probe. A price
             # is not capability evidence; consumers must verify the route separately.
             can_price_before_probe = (
-                capability == "text" and model.feature == "text"
-                and target.endpoint_variant == "responses" and len(instances) == 1
+                len(instances) == 1
+                and (capability, model.feature, target.endpoint_variant) in {
+                    ("text", "text", "responses"),
+                    ("image_generation", "image_generation", "image_generations"),
+                }
             )
             if not can_price_before_probe and not capability_evidence_is_current(
                 repository.get_capability_evidence(

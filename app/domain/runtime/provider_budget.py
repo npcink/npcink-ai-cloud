@@ -159,6 +159,28 @@ class NativeTextBudgetSettlement:
         return self.estimate
 
 
+def _admin_probe(run: RunRecord) -> bool:
+    if not inspect(run).transient or run.account_id is not None or run.subscription_id is not None:
+        return False
+    if run.profile_id == "admin.image_delivery_probe":
+        return (
+            run.execution_kind == "image_generation" and run.run_id.startswith("image-probe-")
+            and run.ability_name == "admin.provider_image_delivery_probe"
+            and run.site_id == "admin_provider_connection_probe"
+        )
+    return (
+        (run.profile_id, run.execution_kind) in {
+            ("text.probe", "text"), ("image-generation.probe", "image_generation"),
+        }
+        and run.ability_name == "npcink-cloud/capability-probe"
+        and run.site_id == "admin-capability-probe" and run.run_id.startswith("capability_probe_")
+        and (run.policy_json or {}).get("capability_probe") is True
+    )
+
+
+IMAGE_PROBE_PROMPT = "A simple solid blue square."
+
+
 class ProviderBudgetService:
     """Single pre-dispatch spend fuse for every hosted provider attempt."""
 
@@ -411,7 +433,12 @@ class ProviderBudgetService:
             or any(getattr(request, key) is not None for key in TEXT_PRICE_FIELDS)
         ):
             raise self._native_budget_error("expected a matching single-image CNY request")
-        self.validate_image_route(session, run.policy_json or {}, attempt, adapter)
+        probe = _admin_probe(run)
+        if probe and request.input_payload != {"prompt": IMAGE_PROBE_PROMPT, "n": 1}:
+            raise self._native_budget_error("expected the fixed image probe")
+        self.validate_image_route(
+            session, run.policy_json or {}, attempt, adapter, first_probe=probe,
+        )
         require_request_context_budget(request)
         return self._claim_native(
             session, run, attempt.provider_id,
@@ -421,7 +448,7 @@ class ProviderBudgetService:
 
     def validate_image_route(
         self, session: Session, policy: dict[str, Any], attempt: NativeTextBudgetAttempt,
-        adapter: ProviderAdapter | None,
+        adapter: ProviderAdapter | None, *, first_probe: bool = False,
     ) -> None:
         _, quote = self._image_quote(policy, attempt)
         if adapter is None or adapter.provider_id != attempt.provider_id:
@@ -479,10 +506,10 @@ class ProviderBudgetService:
             or current is None or current != quote or isinstance(current["price_per_image"], bool)
             or model.revision != quote["revision"]
             or quote["route_fingerprint"] != image_dispatch_fingerprint(instance, route)
-            or attempt.instance_id not in verified_route_instance_ids(
+            or (not first_probe and attempt.instance_id not in verified_route_instance_ids(
                 CatalogRepository(session), instances=[instance], capability="image_generation",
                 route_identities={attempt.provider_id: route},
-            )
+            ))
         ):
             raise self._native_budget_error("image quote does not match the active route")
 
@@ -999,14 +1026,7 @@ class ProviderBudgetService:
                              and run.profile_id == "admin.web_search_probe"
                              and run.site_id == "admin_provider_connection_test"
                              and run.execution_kind == "web_search")
-                            or (estimate.mode not in QUERY_COST_MODES
-                                and run.account_id is None and run.subscription_id is None
-                                and run.profile_id == "text.probe"
-                                and run.ability_name == "npcink-cloud/capability-probe"
-                                and run.site_id == "admin-capability-probe"
-                                and run.execution_kind == "text"
-                                and run.run_id.startswith("capability_probe_")
-                                and (run.policy_json or {}).get("capability_probe") is True)
+                            or (estimate.mode not in QUERY_COST_MODES and _admin_probe(run))
                             or (estimate.mode not in QUERY_COST_MODES
                                 and run.account_id is None and run.subscription_id is None
                                 and run.profile_id == run.ability_name == "admin.model-test"

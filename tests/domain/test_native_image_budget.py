@@ -300,3 +300,56 @@ def test_cancelled_before_dispatch_releases_once_without_authorizing_replay(db: 
     assert replay.replayed and replay.dispatch_request is None
     assert [c.status for c in db.scalars(select(ProviderBudgetClaim))] == ['released'] * 2
     assert [c.reserved_cost for c in db.scalars(select(ProviderBudgetCounter))] == [0, 0]
+
+
+@pytest.mark.parametrize("case", ["ok", "unconfirmed", "missing", "wrong-prompt", "no-db"])
+def test_first_image_probe_has_one_fixed_permit(db: Session, database_url: str, case: str) -> None:
+    from app.domain.model_capabilities.probes import execute_probe
+    from app.domain.runtime.provider_budget import IMAGE_PROBE_PROMPT
+
+    sent = []
+
+    def send(request: httpx.Request) -> httpx.Response:
+        sent.append(request)
+        with get_session(database_url) as observer:
+            claims = list(observer.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2
+            assert all(c.unit == "CNY" and c.reserved_cost == 0.125 for c in claims)
+        body = {"data": [{"url": "https://image.invalid/1.png"}]}
+        return httpx.Response(200, json=body if case == "unconfirmed" else {**body, "model": MODEL})
+
+    _, adapter, base = target(db, 0.125, httpx.MockTransport(send))
+    db.delete(db.scalars(select(CatalogCapabilityEvidence)).one())
+    if case == "missing":
+        db.get_one(CatalogModel, MODEL).raw_json = {}
+    db.commit()
+    request = replace(
+        base, run_id="capability_probe_single", site_id="admin-capability-probe",
+        ability_name="npcink-cloud/capability-probe", profile_id="image-generation.probe",
+        input_payload={"prompt": "other" if case == "wrong-prompt" else IMAGE_PROBE_PROMPT, "n": 1},
+        policy={"capability_probe": True, "paid_probe_confirmation": True},
+    )
+
+    def probe() -> ProviderExecutionResult:
+        return execute_probe(
+            adapter, request, budget_database_url=None if case == "no-db" else database_url,
+        )
+
+    if case == "ok":
+        assert probe().confirms_single_image(0.125)
+        with pytest.raises(ProviderExecutionError) as replay:
+            probe()
+        assert replay.value.error_code == "provider.budget_dispatch_replayed"
+    else:
+        with pytest.raises(ProviderExecutionError) as failure:
+            probe()
+        assert failure.value.error_code == (
+            "capability_probe.image_invalid" if case == "unconfirmed"
+            else "provider.budget_configuration_missing"
+        )
+    assert len(sent) == int(case in {"ok", "unconfirmed"})
+    claims = list(db.scalars(select(ProviderBudgetClaim)))
+    assert len(claims) == 2 * len(sent)
+    assert all(c.actual_cost == (0.125 if case == "ok" else None) for c in claims)
+    assert db.scalar(select(ProviderCallRecord)) is None
+    assert db.scalar(select(CreditLedgerEntry)) is None
