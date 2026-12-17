@@ -24,6 +24,7 @@ SITE_KNOWLEDGE_PROFILE_ID = "site-knowledge.managed"
 SITE_KNOWLEDGE_EXECUTION_KIND = "knowledge"
 SITE_KNOWLEDGE_ABILITY_FAMILY = "knowledge"
 SITE_KNOWLEDGE_DATA_CLASSIFICATION = "public_site_content"
+NATIVE_ARTICLES_SURFACE = "wordpress_native_articles_v1"
 MAX_SITE_KNOWLEDGE_STATUS_POST_IDS = 1000
 MAX_SOURCE_ITEMS = 100
 MAX_SOURCE_PASSAGES = 24
@@ -122,6 +123,23 @@ def validate_site_knowledge_runtime_contract(
             "site_knowledge.write_posture_required",
             "site knowledge input must use suggestion_only write_posture",
         )
+    if "search_surface" in input_payload:
+        limit = input_payload.get("max_results", 5)
+        if (
+            ability_name != SITE_KNOWLEDGE_SEARCH_ABILITY
+            or input_payload["search_surface"] != NATIVE_ARTICLES_SURFACE
+            or input_payload.get("intent") != "site_search"
+            or input_payload.get("result_granularity") != "document"
+            or not isinstance(input_payload.get("query"), str)
+            or type(limit) is not int or not 1 <= limit <= 5
+            or input_payload.get("filters") != {
+                "post_types": ["post"], "source_types": ["post"], "status": ["publish"],
+            }
+        ):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.search_surface_invalid",
+                "native article search requires published post documents only",
+            )
     result_granularity = input_payload.get("result_granularity")
     if result_granularity is not None and str(result_granularity).strip() not in (
         ALLOWED_RESULT_GRANULARITIES

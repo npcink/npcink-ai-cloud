@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -37,6 +39,7 @@ from app.core.models import (
 )
 from app.core.services import CloudServices
 from app.domain.runtime.service import RuntimeService
+from app.domain.site_knowledge.backends import VectorSearchHit
 from app.domain.site_knowledge.contracts import (
     MAX_SOURCE_PASSAGES,
     SiteKnowledgeContractViolation,
@@ -1754,6 +1757,182 @@ def test_signed_minimal_site_search_uses_only_cloud_pricing(tmp_path: Path, remo
             assert data["status"] == replay["status"] == "succeeded"
             assert data["result"]["direct_wordpress_write"] is False
             assert data["result"]["evidence_gate"]["allows_site_grounded_assertion"] is False
+
+
+def _native_articles() -> dict[str, object]:
+    payload = _search_payload("needle", intent="site_search", result_granularity="document")
+    payload["input"] = {
+        "contract_version": "site_knowledge_search.v1",
+        "search_surface": "wordpress_native_articles_v1",
+        "query": "needle",
+        "intent": "site_search",
+        "result_granularity": "document",
+        "max_results": 5,
+        "filters": {"post_types": ["post"], "source_types": ["post"], "status": ["publish"]},
+        "write_posture": "suggestion_only",
+        "direct_wordpress_write": False,
+    }
+    return payload
+
+
+def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_path: Path):
+    url, _, _, client = _build_client(tmp_path)
+    for i, patch in enumerate(
+        (
+            {"search_surface": None},
+            {"search_surface": "unknown"},
+            {"intent": "related_content"},
+            {"result_granularity": "chunk"},
+            {"filters": {"source_types": ["media"]}},
+            {"max_results": 6},
+            {"max_results": True},
+        )
+    ):
+        payload = _native_articles()
+        payload["input"].update(patch)
+        response = _execute(client, payload, idempotency_key=f"invalid-article-{i}")
+        assert response["status_code"] == 400
+        assert response["json"]["error_code"] == "site_knowledge.search_surface_invalid"
+    with get_session(url) as session:
+        assert session.scalar(select(RunRecord)) is None
+
+
+@pytest.mark.parametrize(
+    "mode,exact,semantic,ids,calls,status,reason",
+    [
+        ("disabled", 0, 0, [], [], "skipped", "no_candidates"),
+        ("disabled", 2, 4, [1, 2, 3, 4, 5], [], "disabled", ""),
+        ("ok", 1, 0, [1], [], "skipped", "not_enough_candidates"),
+        ("ok", 1, 1, [1, 2], [], "skipped", "not_enough_candidates"),
+        ("ok", 1, 2, [1, 3, 2], [2], "applied", ""),
+        ("ok", 2, 1, [2, 1, 3], [2], "applied", ""),
+        ("ok", 2, 4, [2, 1, 6, 5, 4], [2, 4], "applied", ""),
+        ("timeout", 2, 4, [1, 2, 3, 4, 5], [2, 4], "failed", "timeout"),
+        ("bad", 0, 2, [1, 2], [2], "failed", "invalid_response"),
+    ],
+)
+def test_signed_native_article_projection(
+    tmp_path,
+    monkeypatch,
+    mode,
+    exact,
+    semantic,
+    ids,
+    calls,
+    status,
+    reason,
+):
+    observed = []
+
+    def search(**kwargs):
+        assert kwargs["site_id"] == "site_alpha"
+        assert kwargs["source_types"] == kwargs["post_types"] == ["post"]
+        assert kwargs["statuses"] == ["publish"]
+        hits = [
+            VectorSearchHit(
+                i,
+                "post",
+                i,
+                0,
+                0,
+                "post",
+                "publish",
+                "private title",
+                "https://example.test/",
+                "private body needle" if i <= exact else "private body",
+                0.9,
+            )
+            for i in range(1, exact + semantic + 1)
+        ]
+        if hits:
+            hits.append(replace(hits[0], chunk_index=1))
+        hits.append(VectorSearchHit(99, "post", 99, 0, 0, "post", "publish", "", "", "", 0.01))
+        return hits
+
+    def post(url, **kwargs):
+        count = len(kwargs["json"]["documents"])
+        observed.append(count)
+        if mode == "timeout" and len(observed) == 2:
+            raise httpx.ReadTimeout("private error")
+        return httpx.Response(
+            200,
+            request=httpx.Request("POST", url),
+            json={
+                "results": []
+                if mode == "bad"
+                else [{"index": i, "relevance_score": i / count} for i in range(count)],
+            },
+        )
+
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.service.build_vector_backend",
+        lambda _: SimpleNamespace(search=search),
+    )
+    monkeypatch.setattr("app.domain.site_knowledge.rerankers.httpx.post", post)
+    _, _, _, client = _build_client(
+        tmp_path,
+        settings_overrides={
+            "site_knowledge_rerank_provider": "disabled" if mode == "disabled" else "jina",
+            "site_knowledge_jina_api_key": "synthetic",
+        },
+    )
+    payload = _native_articles()
+    data = _execute(client, payload)["json"]["data"]
+    assert data["status"] == "succeeded" and data["run_id"]
+    rank = {"status": status, "candidate_count": exact + semantic}
+    if reason:
+        rank["reason"] = reason
+    if status == "applied":
+        rank["provider"] = "jina"
+    if status == "failed":
+        rank["fallback"] = "vector_order"
+    assert data["result"] == {
+        "status": "ready",
+        "intent": "site_search",
+        "result_granularity": "document",
+        "search_surface": "wordpress_native_articles_v1",
+        "rerank": rank,
+        "write_posture": "suggestion_only",
+        "direct_wordpress_write": False,
+        "results": [{"post_id": i, "source_id": i, "source_type": "post"} for i in ids],
+    }
+    assert "private" not in json.dumps(data)
+    replay = _execute(client, payload, nonce="native-replay")["json"]["data"]
+    assert replay == {**data, "idempotent_replay": True}
+    assert observed == calls
+
+
+def test_signed_native_articles_sql_projection_and_failure(tmp_path, monkeypatch):
+    url, settings, queue, client = _build_client(tmp_path)
+    _execute(client, _sync_payload(), idempotency_key="seed-article")
+    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    payload = _native_articles()
+    payload["input"]["query"] = "Cloud managed site knowledge"
+    data = _execute(client, payload, idempotency_key="read-article")["json"]["data"]
+    assert data["result"]["results"] == [{"post_id": 123, "source_id": 123, "source_type": "post"}]
+    assert "launch notes" not in json.dumps(data)
+    ordinary = _search_payload("Cloud managed site knowledge", intent="site_search")
+    full = _execute(client, ordinary, idempotency_key="ordinary")["json"]["data"]["result"]
+    assert "search_surface" not in full and full["results"][0]["chunk"]
+
+    def malformed(**kwargs):
+        return [VectorSearchHit(123, "post", 456, 0, 0, "post", "publish", "", "", "private", 1)]
+
+    monkeypatch.setattr(
+        "app.domain.site_knowledge.service.build_vector_backend",
+        lambda _: SimpleNamespace(search=malformed),
+    )
+    failed = _execute(client, payload, idempotency_key="bad-identity")["json"]["data"]
+    assert failed["status"] == "failed" and not failed.get("result")
+    with get_session(url) as session:
+        metric = session.scalar(
+            select(SiteKnowledgeSearchMetric).where(
+                SiteKnowledgeSearchMetric.run_id == failed["run_id"],
+            )
+        )
+        assert metric.status == "failed" and metric.error_code == "site_knowledge.invalid_article"
+        assert metric.no_hit is False
 
 
 def test_empty_index_search_returns_ready_empty_results(tmp_path: Path) -> None:

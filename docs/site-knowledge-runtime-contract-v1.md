@@ -83,6 +83,42 @@ cannot support site claims. Replay the same request with the same idempotency ke
 nonce to recover the same `run_id`, not to authorize another dispatch. A client-supplied
 `policy.embedding_price_cny` is rejected at ingress (422), even for a zero price.
 
+### WordPress native article list (explicit opt-in)
+
+For the same signed search, set `input.search_surface=wordpress_native_articles_v1`,
+`intent=site_search`, `result_granularity=document`, `filters={"post_types":["post"],"source_types":["post"],"status":["publish"]}`
+and `max_results` 1–5 (default 5). Unknown or conflicting surfaces fail before admission;
+omitting the marker preserves ordinary search. Keep `write_posture=suggestion_only` and
+`direct_wordpress_write=false`. Example successful `data` excerpt (synthetic):
+
+```json
+{
+  "run_id": "run_mock", "status": "succeeded",
+  "result": {
+    "status": "ready", "search_surface": "wordpress_native_articles_v1",
+    "intent": "site_search", "result_granularity": "document",
+    "write_posture": "suggestion_only", "direct_wordpress_write": false,
+    "results": [{"post_id": 7, "source_id": 7, "source_type": "post"}],
+    "rerank": {"status": "skipped", "reason": "not_enough_candidates", "candidate_count": 1}
+  }
+}
+```
+
+Count distinct eligible posts **after** evidence filtering and **before** limiting the returned
+list. This is not a chunk count or the number sent to the reranker. Exact matches precede
+semantic matches. With zero candidates return `skipped/no_candidates`; otherwise an off
+reranker returns `disabled`. When neither group needs ranking use `skipped/not_enough_candidates`.
+Only a successful ranking of at least one group with no group failure returns `applied`
+with `provider`. On rerank failure discard any partial ordering and return the original
+pre-rerank sequence with `failed`, `fallback=vector_order` and `reason` of `timeout`, `busy`,
+`invalid_response` or `provider_error`. No second provider, retry or synthetic abstention.
+Retrieval errors and incompatible indexes fail the run; never interpret them as zero matches.
+
+Require the original response fields before WP normalization. Use `data.run_id` for tracing;
+never infer missing evidence from the request. WP must recheck local publication, password and
+edit permissions and obtain titles and links locally. This is a Cloud contract, not evidence
+that the Toolbox classifier or the live site has switched.
+
 ## Boundaries
 
 - Results are always `suggestion_only`.

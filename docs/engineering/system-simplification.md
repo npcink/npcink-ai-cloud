@@ -106,6 +106,7 @@ P2 仍需核验或替换的旧写点：非本地知识库向量与图像证据�
 - **VL-8B 单条协议（仅封网）。** `SiliconFlowProviderAdapter` 只接受单条文本，严格核对模型、唯一整数索引 0、4096 维有限非零向量并归一化。12 行重复索引样本整包拒绝，不从试验批量推断厂商限制。用量缺失或冲突保持未知；未接报价、媒体、重排或实发。
 - **B8 分段与 SQL 发布（仅隔离）。** 双库签名复现内联父任务曾不可见、队列曾持账户写锁且逐篇提交。独立运行先提交接纳／领取；`execute_embedding_segment` 按父 run 与序号预占并提交，摘要绑定输入及冻结价，调用、计量和双期结算同事务。断点保留已花或未知占用，不重发、不自动续做。SQLite／私有 PG 以合成冻结价和 Mock 验证零价、正价、无量、漂移及旧键；正式请求剥离自报价，未有受控报价和可证明上界，仍拒发。
 - **[WP 最小签名检索](../site-knowledge-runtime-contract-v1.md#minimal-signed-wordpress-query)。** `test_signed_minimal_site_search_uses_only_cloud_pricing` 区分离线空结果与远端无价失败：后者已接纳、同键复用失败运行，无供应商调用或预占。`claim_embedding_segment` 以冻结上界预占、仅按有效输入用量结算；UTF-8 字节检查不证明计费上界。仍缺受控专槽费率及可验证的含包装开销输入上界，不能以查询长度、客户端声明或模拟报价放行。
+- **[原生文章只读响应](../site-knowledge-runtime-contract-v1.md#wordpress-native-article-list-explicit-opt-in)。** 仅明确 `wordpress_native_articles_v1` 使用文章 ID 投影。证据过滤后按文档去重、截断前计数，精确／语义分组任一重排失败即整批保序；检索失败不是零命中。普通查询不切换。Addon 输入保留标记，Toolbox 仍须在归一化前校验原始标记及回退证据并本地复核权限；未联调、未授权新增外发。
 - **知识库发布边界。** 仅独立文本检索及 `postgres_json` 普通文本 refresh，暂存最多 64 段，完成后在父事务锁内复核取消、站点、模型空间及额度，一次发布；不提交中间进度。第二段错维、末篇写入中断、取消均不发布，独立已发计量保留。拒绝媒体、嵌套、重建、维护及外部向量库路径；不推断 SQL 回滚能撤销 Zilliz。状态、删除及本地路径不切换，不代表已接入正式报价或实发。
 - **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。
 - **A2 静态核对：** `m4:preview:sync` 按当前工作树打包，含未忽略的未跟踪文件，不接受指定提交。获准后用独立、干净的 detached 工作树核完整 SHA 与包清单，不能从开发分支 HEAD 同步；依赖或编排不符即停。脚本可在 API 排空前迁移，超时仍能继续，`recover` 只启动容器，不能代替停写或恢复备份。
