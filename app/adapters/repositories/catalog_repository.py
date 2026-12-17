@@ -8,6 +8,7 @@ from sqlalchemy import func, or_, select, text, tuple_
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import ProviderCatalogSnapshot
+from app.adapters.providers.registry import execution_connections_by_provider
 from app.adapters.providers.route_identity import ProviderRoute, provider_connection_route
 from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.models import (
@@ -23,22 +24,18 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
-from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.wordpress_ai_connector.routing_profiles import (
     runtime_candidate_source_profile_id,
 )
 
 
 def provider_route_identities(connections: list[ProviderConnection]) -> dict[str, ProviderRoute]:
-    """Use the same ordered connection rows as the model allowlist."""
-    routes: dict[str, ProviderRoute] = {}
-    for connection in connections:
-        config = connection.config_json if isinstance(connection.config_json, dict) else {}
-        provider_id = connection_runtime_provider_id(connection.connection_id, config)
-        if not provider_id or provider_id in routes:
-            continue
-        routes[provider_id] = provider_connection_route(connection)
-    return routes
+    """Only a unique enabled execution connection can own a route proof."""
+    return {
+        provider_id: provider_connection_route(sources[0])
+        for provider_id, sources in execution_connections_by_provider(connections).items()
+        if len(sources) == 1
+    }
 
 
 class CatalogRepository:
@@ -101,15 +98,15 @@ class CatalogRepository:
         return result
 
     def route_evidence(
-        self, capability: str, fingerprints: dict[str, str],
+        self, fingerprints: dict[tuple[str, str], str],
     ) -> list[CatalogCapabilityEvidence]:
         if not fingerprints:
             return []
         statement = select(CatalogCapabilityEvidence).where(
-            CatalogCapabilityEvidence.capability == capability,
             tuple_(
-                CatalogCapabilityEvidence.instance_id, CatalogCapabilityEvidence.route_fingerprint,
-            ).in_(list(fingerprints.items())),
+                CatalogCapabilityEvidence.instance_id, CatalogCapabilityEvidence.capability,
+                CatalogCapabilityEvidence.route_fingerprint,
+            ).in_([(key, kind, value) for (key, kind), value in fingerprints.items()]),
         )
         return list(self.session.scalars(statement))
 

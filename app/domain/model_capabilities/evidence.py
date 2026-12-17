@@ -77,7 +77,7 @@ def capability_route_fingerprint(
     if builder is None:
         return None
     route = route_identities.get(instance.provider_id)
-    if route is None and capability == "text":
+    if route is None and capability in {"text", "vision"}:
         return None
     identity = route.identity_for(instance, capability) if route else instance.provider_id
     if not identity:
@@ -119,17 +119,33 @@ def verified_route_instance_ids(
     route_identities: dict[str, ProviderRoute],
     now: datetime | None = None,
 ) -> set[str]:
-    """Admission needs the exact current route, not the latest attempt on another route."""
-    fingerprints: dict[str, str] = {}
+    return verified_routes_by_capability(
+        repository, instances=instances, capabilities=(capability,),
+        route_identities=route_identities, now=now,
+    )[capability]
+
+
+def verified_routes_by_capability(
+    repository: CatalogRepository,
+    *,
+    instances: list[CatalogInstance],
+    capabilities: tuple[str, ...],
+    route_identities: dict[str, ProviderRoute],
+    now: datetime | None = None,
+) -> dict[str, set[str]]:
+    """Read exact route proofs in one query, never substitute another capability."""
+    verified: dict[str, set[str]] = {kind: set() for kind in capabilities}
+    fingerprints = {}
     for instance in instances:
-        fingerprint = capability_route_fingerprint(
-            capability=capability, instance=instance, route_identities=route_identities,
-        )
-        if fingerprint:
-            fingerprints[instance.instance_id] = fingerprint
-    return {
-        row.instance_id for row in repository.route_evidence(capability, fingerprints)
+        for kind in capabilities:
+            fingerprint = capability_route_fingerprint(
+                capability=kind, instance=instance, route_identities=route_identities,
+            )
+            if fingerprint:
+                fingerprints[instance.instance_id, kind] = fingerprint
+    for row in repository.route_evidence(fingerprints):
         if capability_evidence_is_current(
-            row, route_fingerprint=fingerprints[row.instance_id], now=now,
-        )
-    }
+            row, route_fingerprint=fingerprints[row.instance_id, row.capability], now=now,
+        ):
+            verified[row.capability].add(row.instance_id)
+    return verified

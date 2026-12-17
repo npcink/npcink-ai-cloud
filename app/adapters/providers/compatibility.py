@@ -114,6 +114,24 @@ class ContextBudgetAssessment:
         }
 
 
+def has_media_input(payload: dict[str, Any]) -> bool:
+    """Inspect model input blocks, not JSON schemas, tool definitions or quoted prose."""
+    pending: list[Any] = [payload]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            if str(item.get("type")) in {
+                "input_image", "image_url", "image", "input_file", "input_audio", "file",
+            } or any(key in item for key in ("image_url", "images", "image_base64", "input_audio")):
+                return True
+            for key in ("input", "messages", "content", "output", "params", "extra"):
+                if key in item:
+                    pending.append(item[key])
+    return False
+
+
 def single_user_input(endpoint: str, prompt: str, image_url: str | None = None) -> dict[str, Any]:
     """Build a diagnostic turn for the selected route, not a tool history."""
     responses = endpoint == "responses"

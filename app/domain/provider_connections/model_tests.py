@@ -11,6 +11,7 @@ from sqlalchemy import select
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
 from app.adapters.providers.compatibility import NormalizedProviderUsage, single_user_input
 from app.adapters.providers.registry import (
+    adapter_matches_connection,
     build_provider_adapter_from_connection,
     execution_connections_by_provider,
 )
@@ -140,13 +141,7 @@ def execute_model_test(
                 "Supplier is unavailable.",
                 status_code=409,
             )
-        if (
-            getattr(adapter, "provider_id", None) != provider_id
-            or getattr(adapter, "provider_connection_id", None) != connection_id
-            or getattr(adapter, "connection_route", None) != route
-            or str(getattr(adapter, "base_url", "")).rstrip("/")
-            != connection.base_url.strip().rstrip("/")
-        ):
+        if not adapter_matches_connection(adapter, connection, provider_id):
             raise unavailable
         request = ProviderExecutionRequest(
             run_id=test_id,

@@ -329,6 +329,11 @@ class WordPressAIConnectorTextProvider:
                 else '{"suggestions":[{"review_type":"seo","text":"Clarify the '
                 'primary topic.","priority":1}]}'
             )
+        if request.profile_id == "vision.probe":
+            return ProviderExecutionResult(
+                output={"output_text": "circle" if request.run_id.endswith("_1") else "square"},
+                latency_ms=1, tokens_in=1, tokens_out=1, cost=0,
+            )
         if request.execution_kind == "vision":
             if "provider inline echo" in source_text:
                 return ProviderExecutionResult(
@@ -504,7 +509,7 @@ def _build_client(
                 capability="vision",
                 state="verified",
                 route_fingerprint=vision_probe_fingerprint(
-                    provider_connection_id="openai",
+                    provider_connection_id=provider.connection_route.text_identity,
                     model_id="gpt-wp-ai-vision-test",
                     endpoint_variant="responses",
                 ),
@@ -546,6 +551,7 @@ def _build_client(
         session.commit()
     if qualify_text:
         seed_verified_text_model_evidence(database_url)
+        seed_verified_text_model_evidence(database_url, capability="vision")
         if price_text:
             with get_session(database_url) as session:
                 seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES)
@@ -3144,7 +3150,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert data["available_instances"]["vision"][0]["instance_id"] == ("openai-wp-ai-vision-test")
     vision = data["available_instances"]["vision"][0]
     assert vision["vision_evidence"] == vision["capability_evidence"]["vision"]
-    assert data["available_instances"]["text"][0]["vision_evidence"] is None
+    assert data["available_instances"]["text"][0]["vision_evidence"]["state"] == "verified"
     assert data["available_instances"]["image_generation"][0]["instance_id"] == (
         "openai-wp-ai-image-test"
     )
@@ -3557,7 +3563,7 @@ def test_capability_probe_records_metadata_only_audit_event(tmp_path: Path) -> N
         }
 
 
-def test_text_model_probe_records_composite_evidence_without_changing_bindings(
+def test_text_model_probe_records_text_evidence_without_changing_bindings(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, qualify_text=False)
@@ -3596,7 +3602,7 @@ def test_text_model_probe_records_composite_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
-@pytest.mark.parametrize("daily_limit", [0.065, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
+@pytest.mark.parametrize("daily_limit", [0.055, 1.0], ids=["stops-mid-probe", "passes-and-caches"])
 def test_text_model_probe_budgets_each_dispatched_request(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, daily_limit: float,
 ) -> None:
@@ -3620,7 +3626,7 @@ def test_text_model_probe_budgets_each_dispatched_request(
             assert {(claim.account_id, claim.provider_id, claim.status) for claim in claims} == {
                 (None, "openai", "claimed"),
             }
-        output = ["ready", '{"status":"ready"}', "circle", "square"][len(sent)]
+        output = ["ready", '{"status":"ready"}'][len(sent)]
         sent.append(request)
         return ProviderExecutionResult(
             output={"output_text": output}, latency_ms=1, tokens_in=7, tokens_out=4, cost=0.01,
@@ -3640,11 +3646,11 @@ def test_text_model_probe_budgets_each_dispatched_request(
         assert response.status_code == 200 and response.json()["data"]["cache_hit"] is False
         cached = probe("probe-budget-cached")
         assert cached.status_code == 200 and cached.json()["data"]["cache_hit"] is True
-        expected_kinds = ["text", "text", "vision", "vision"]
+        expected_kinds = ["text", "text"]
     else:
         assert response.status_code == 400
         assert response.json()["error_code"] == "provider.budget_exceeded"
-        expected_kinds = ["text", "text"]
+        expected_kinds = ["text"]
     assert [request.execution_kind for request in sent] == expected_kinds
     run_ids = {request.run_id for request in sent}
     assert len(run_ids) == len(expected_kinds)
@@ -3717,6 +3723,9 @@ def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_
     assert saved.status_code == 200, saved.text
     assert not provider.requests
 
+    partial_vision = routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
+    assert [row.instance_id for row in partial_vision.candidates] == [primary]
+    seed_verified_text_model_evidence(database_url, capability="vision")
     for profile_id, execution_kind in (
         (WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, "text"),
         ("wp-ai.editorial", "text"),
@@ -4020,7 +4029,35 @@ def test_capability_probe_refreshes_expired_evidence(tmp_path: Path) -> None:
 
     assert response.status_code == 200
     assert response.json()["data"]["cache_hit"] is False
-    assert len(provider.requests) == 1
+    assert len(provider.requests) == 2
+
+
+@pytest.mark.parametrize("capability", ["text", "vision"])
+@pytest.mark.parametrize(
+    "fault", ["base_url", "connection_route", "provider_connection_id", "duplicate"]
+)
+def test_probe_requires_exact_adapter_before_dispatch(tmp_path: Path, capability, fault):
+    url, client, provider = _build_client(tmp_path, qualify_text=False)
+    if fault == "duplicate":
+        with get_session(url) as session:
+            row = session.get_one(ProviderConnection, "openai")
+            session.add(ProviderConnection(
+                connection_id="other", provider_type=row.provider_type, config_json=row.config_json,
+                source_role=row.source_role, display_name="duplicate", enabled=True,
+                base_url=row.base_url, status="ready",
+            ))
+            session.commit()
+    else:
+        setattr(provider, fault, "other")
+    response = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=build_internal_headers(idempotency_key="adapter-mismatch"),
+        json={"capability": capability, "instance_id": "openai-wp-ai-connector-test"},
+    )
+    assert response.status_code == 409
+    assert not provider.requests
+    with get_session(url) as session:
+        assert session.scalar(select(ProviderBudgetClaim)) is None
 
 
 def test_aliased_connection_probe_and_runtime_share_route_identity(
@@ -4031,8 +4068,15 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
         connection = session.get(ProviderConnection, "openai")
         assert connection is not None
         connection.connection_id = "openai_local"
+        session.add(ProviderConnection(
+            connection_id="aaa_diagnostic", provider_type=connection.provider_type,
+            config_json=connection.config_json, source_role="diagnostic_source",
+            display_name="Diagnostic", enabled=True, base_url="https://diagnostic.invalid",
+        ))
         session.commit()
 
+    provider.provider_connection_id = "openai_local"
+    bind_fixture_provider_route(database_url, provider, connection_id="openai_local")
     calls = []
 
     def qualify(**kwargs: Any) -> CapabilityProbeResult:
@@ -4054,6 +4098,9 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
         return response.json()["data"]
 
     first = probe("aliased-vision-first")
+    with pytest.raises(RoutingNoCandidatesError):
+        routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
+    seed_verified_text_model_evidence(database_url, capability="vision")
     assert first["cache_hit"] is False
     assert len(calls) == 1
     assert routing.resolve(
@@ -4074,6 +4121,7 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
             },
         }}
         session.commit()
+    bind_fixture_provider_route(database_url, provider, connection_id="openai_local")
     assert routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision").candidates
     assert probe("aliased-vision-cached")["cache_hit"] is True
     assert len(calls) == 1
@@ -4109,11 +4157,13 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
         if item["instance_id"] == "openai-wp-ai-connector-test"
     )
     assert instance["capability_evidence"].get("text") is None
+    bind_fixture_provider_route(database_url, provider, connection_id="openai_local")
     refreshed = probe("aliased-vision-new-route")
     assert refreshed["cache_hit"] is False
     assert refreshed["route_fingerprint"] != first["route_fingerprint"]
     assert len(calls) == 2
-    assert routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision").candidates
+    with pytest.raises(RoutingNoCandidatesError):
+        routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
 
 
 def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) -> None:
@@ -4929,7 +4979,7 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
     )
 
 
-def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_vision_probe(
+def test_text_only_evidence_allows_text_but_blocks_vision(
     tmp_path: Path,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
@@ -4941,7 +4991,7 @@ def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_visio
         item for item in profiles if item["profile_id"] == WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
     )
     short_text["candidate_instance_ids"] = ["openai-wp-ai-vision-test"]
-    # The composite text evidence replaces separate vision evidence for this chain.
+    # Saving a text slot never grants it image access.
     with get_session(database_url) as session:
         for evidence in session.scalars(select(CatalogCapabilityEvidence).where(
             CatalogCapabilityEvidence.capability == "vision"
@@ -4955,6 +5005,13 @@ def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_visio
         "candidate_instance_ids"
     ] == ["openai-wp-ai-vision-test"]
     assert provider.requests == []
+    assert next(item for item in saved if item["profile_id"] == VISION_AI_PROFILE_ID)[
+        "candidate_instance_ids"
+    ] == []
+    with pytest.raises(RoutingNoCandidatesError):
+        RoutingService(database_url).resolve(
+            profile_id=VISION_AI_PROFILE_ID, execution_kind="vision"
+        )
     with get_session(database_url) as session:
         assert session.scalars(select(CatalogCapabilityEvidence).where(
             CatalogCapabilityEvidence.capability == "vision"

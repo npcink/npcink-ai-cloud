@@ -21,6 +21,7 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
+from app.adapters.providers.compatibility import has_media_input
 from app.adapters.providers.registry import build_provider_adapters
 from app.adapters.providers.siliconflow import VL_MODEL
 from app.adapters.queue.base import RuntimeQueue
@@ -480,6 +481,10 @@ class RuntimeService:
         if request.ability_name in IMAGE_GENERATION_ABILITIES:
             self.contract_validator.validate_image_generation_contract(request)
         if request.ability_name not in CONNECTOR_RUNTIME_ABILITIES:
+            if request.execution_kind == "text" and has_media_input(request.input_payload):
+                raise RuntimeExecutionContractError(
+                    "runtime.text_media_not_allowed", "Text requests cannot carry media input"
+                )
             return None
         request.input_payload = self.contract_validator.validate_connector_runtime_contract(request)
         return request.input_payload

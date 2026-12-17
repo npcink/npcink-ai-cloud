@@ -167,6 +167,19 @@ def build_provider_adapter_from_connection(
     return _build_provider_adapter_from_connection(settings, connection)
 
 
+def adapter_matches_connection(
+    adapter: ProviderAdapter, connection: ProviderConnection, provider_id: str,
+) -> bool:
+    return (
+        getattr(adapter, "provider_id", None) == provider_id
+        and getattr(adapter, "provider_connection_id", None) == connection.connection_id
+        and getattr(adapter, "connection_route", None) == provider_connection_route(connection)
+        and bool(connection.base_url and connection.base_url.strip())
+        and str(getattr(adapter, "base_url", "")).rstrip("/")
+        == str(connection.base_url).strip().rstrip("/")
+    )
+
+
 def execution_connections_by_provider(
     connections: Iterable[ProviderConnection],
 ) -> dict[str, list[ProviderConnection]]:

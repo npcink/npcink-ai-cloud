@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from typing import Any, Literal
@@ -14,7 +15,11 @@ from starlette.concurrency import run_in_threadpool
 
 from app.adapters.notifications.base import PortalEmailDeliveryError
 from app.adapters.notifications.smtp import build_portal_email_sender
-from app.adapters.providers.registry import resolve_live_provider_adapters
+from app.adapters.providers.registry import (
+    adapter_matches_connection,
+    execution_connections_by_provider,
+    resolve_live_provider_adapters,
+)
 from app.adapters.repositories.catalog_repository import (
     CatalogRepository,
     provider_route_identities,
@@ -83,8 +88,10 @@ from app.domain.model_capabilities.evidence import (
     capability_evidence_is_fresh,
     capability_route_fingerprint,
     verified_route_instance_ids,
+    verified_routes_by_capability,
 )
 from app.domain.model_capabilities.probes import (
+    CapabilityProbeResult,
     probe_audio_generation,
     probe_embedding,
     probe_image_generation,
@@ -1546,10 +1553,12 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
             key: list(row.candidate_instance_ids or [])[:2] for key, row in bindings.items()
         }
         text_slots = slots_by_source.get(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, [])
-        verified_text = verified_route_instance_ids(
+        proofs = verified_routes_by_capability(
             repository,
             instances=[instances_by_id[key] for key in text_slots if key in instances_by_id],
-            capability="text", route_identities=route_identities, now=evidence_now,
+            capabilities=("text", "vision"),
+            route_identities=route_identities,
+            now=evidence_now,
         )
         for spec in WP_AI_CONNECTOR_PROFILE_SPECS:
             profile = profiles_by_id.get(spec.profile_id)
@@ -1582,7 +1591,10 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
                     models_by_id[saved_instance.model_id].feature, spec.execution_kind
                 ):
                     reason = "incompatible_use"
-                elif uses_text_model and instance_id not in verified_text:
+                elif uses_text_model and (
+                    instance_id not in proofs["text"]
+                    or instance_id not in proofs[spec.execution_kind]
+                ):
                     reason = "capability_unverified"
                 if reason:
                     blocked_candidates.append(_hosted_runtime_model_diagnostic(
@@ -6355,11 +6367,20 @@ async def probe_admin_hosted_runtime_capability(
             existing_image_repair is not None
             and existing_image_repair["instance_id"] == payload.instance_id
         )
+
+        def exact_adapter(rows: list[ProviderConnection]) -> bool:
+            sources = execution_connections_by_provider(rows).get(provider_id, [])
+            return len(sources) == 1 and adapter_matches_connection(
+                provider, sources[0], provider_id
+            )
+
         fingerprint = capability_route_fingerprint(
             capability=payload.capability, instance=instance,
             route_identities=provider_route_identities(connections),
         )
-        if not fingerprint:
+        if not fingerprint or (
+            payload.capability in {"text", "vision"} and not exact_adapter(connections)
+        ):
             return JSONResponse(
                 status_code=409,
                 content=build_envelope(
@@ -6430,29 +6451,31 @@ async def probe_admin_hosted_runtime_capability(
         "budget_guard": ProviderBudgetService(),
         "budget_database_url": services.settings.database_url,
     }
-    probe_function = {
+    probe_functions: dict[str, Callable[..., CapabilityProbeResult]] = {
         "text": probe_text_model,
         "vision": probe_vision,
         "embedding": probe_embedding,
         "image_generation": probe_image_generation,
         "audio_generation": probe_audio_generation,
-    }[payload.capability]
-    probe_result = await run_in_threadpool(partial(probe_function, **probe_kwargs))
+    }
+    probe_result = await run_in_threadpool(
+        partial(probe_functions[payload.capability], **probe_kwargs)
+    )
     checked_at = datetime.now(UTC)
     image_host_repair = None
     with get_session(services.settings.database_url) as session:
         repository = CatalogRepository(session)
-        if payload.capability == "text":
+        if payload.capability in {"text", "vision"}:
+            current_connections = repository.list_enabled_provider_connections()
             current_instance = session.get(CatalogInstance, payload.instance_id)
             if (
                 current_instance is None
+                or not exact_adapter(current_connections)
                 or current_instance.provider_id != provider_id
                 or capability_route_fingerprint(
-                    capability="text",
+                    capability=payload.capability,
                     instance=current_instance,
-                    route_identities=provider_route_identities(
-                        repository.list_enabled_provider_connections(),
-                    ),
+                    route_identities=provider_route_identities(current_connections),
                 ) != fingerprint
             ):
                 return JSONResponse(
@@ -6460,7 +6483,7 @@ async def probe_admin_hosted_runtime_capability(
                     content=build_envelope(
                         status="error",
                         error_code="runtime_profiles.capability_probe_stale",
-                        message="The text route changed during verification. Verify it again.",
+                        message="The model route changed during verification. Verify it again.",
                         revision="m6",
                     ),
                 )

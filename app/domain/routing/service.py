@@ -22,7 +22,7 @@ from app.domain.catalog.pricing import (
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.evidence import (
     text_dispatch_fingerprint,
-    verified_route_instance_ids,
+    verified_routes_by_capability,
 )
 from app.domain.provider_connections.model_allowlist import (
     ProviderModelAllowlist,
@@ -134,7 +134,6 @@ class RoutingService:
 
             instances = repository.list_instances_by_ids(binding.candidate_instance_ids)
             models_by_id = repository.models_by_id({row.model_id for row in instances})
-            # The full text qualification includes the same vision request path.
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
             uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
             needs_evidence = uses_text_model or execution_kind in {
@@ -147,17 +146,25 @@ class RoutingService:
             text_connections = (
                 execution_connections_by_provider(connections) if uses_text_pricing else {}
             )
-            text_routes = provider_route_identities([
-                sources[0] for sources in text_connections.values() if len(sources) == 1
-            ])
-            verified = verified_route_instance_ids(
-                repository, instances=instances,
-                capability="text" if uses_text_model else execution_kind,
-                route_identities=(
-                    text_routes if uses_text_model else provider_route_identities(connections)
-                ),
-                now=datetime.now(UTC),
-            ) if needs_evidence else set()
+            routes = (
+                provider_route_identities(connections)
+                if needs_evidence or uses_text_pricing
+                else {}
+            )
+            required: tuple[str, ...] = (execution_kind,)
+            if uses_text_model and execution_kind == "vision":
+                required = ("text", "vision")
+            proofs = (
+                verified_routes_by_capability(
+                    repository,
+                    instances=instances,
+                    capabilities=required,
+                    route_identities=routes,
+                    now=datetime.now(UTC),
+                )
+                if needs_evidence
+                else {}
+            )
 
         candidates = []
         for instance in instances:
@@ -171,11 +178,11 @@ class RoutingService:
                 continue
             if len(text_connections.get(instance.provider_id, ())) > 1:
                 raise RoutingNoCandidatesError(profile_id)
-            text_route = text_routes.get(instance.provider_id)
+            text_route = routes.get(instance.provider_id) if uses_text_pricing else None
             fingerprint = text_dispatch_fingerprint(instance, text_route) if text_route else None
             if text_route is not None and fingerprint is None:
                 continue
-            if needs_evidence and instance.instance_id not in verified:
+            if any(instance.instance_id not in ids for ids in proofs.values()):
                 continue
             supports_text = model_supports_execution_kind(model.feature, "text")
             if uses_text_model and not supports_text:

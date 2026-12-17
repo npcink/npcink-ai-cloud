@@ -312,7 +312,7 @@ M4 开发库同一基线只读补核：官方直连 1 条，已启用、已选�
 1. 留存原版本、原连接完整配置、主备顺序、策略和验证状态，敏感数据不进 Git。先用候选代码按第 35 节复算主槽；不匹配就停。**不要先在旧版加价格覆盖**，即使新增空的 `model_metadata_overrides` 也可能改变主槽旧指纹。
 2. 接受主选失败直接报错后，只改 `wp-ai.short-text`：`candidate_instance_ids` 只放原第一槽实例，`allow_fallback=false`、`max_retries=0`，保留超时与备注。[管理页](../../frontend/src/app/admin/runtime-profiles/page.tsx)清第二槽不会清勾选，加第二槽会重新勾选。刷新后核 `configured_candidate_instance_ids` 和可用候选，不能把失效的备用当作已删除。按[共享关系](../../app/domain/wordpress_ai_connector/routing_profiles.py)再核 `text.ai`、`vision.ai`、`wp-ai.editorial`、`wp-ai.classification`。共享候选不等于共享重试、超时或执行契约。
 3. 仅在新指纹规则下，确认计价口径再合并 `config.model_metadata_overrides["deepseek-flash"]`，保留其他字段、名单、命名空间和 `responses` 协议，记录 `source`、`revision`。[保存连接](../../app/domain/provider_connections/service.py)会替换配置，配置变化会重置测试信息，不可只交覆盖片段。核目录、候选、协议、证明、调用和用量；不重算历史。官方峰谷价不同，单组静态价格只能估算，不为此增加时段路由。下方数值仅是本次模拟输入，实际操作前复核账户报价。
-4. 缺证明时停下，另核[复合探测](../../app/domain/model_capabilities/probes.py)预算：缓存命中可无请求，完整一轮含普通文本、结构化和两张图，共 4 次，不算在标题/摘要两次业务提交内。失败或出现意外派发立即停；跨版本恢复须按第 40 节顺序进行。不要改写验证记录或双读放行。
+4. 缺证明时停下，另核[分项探测](../cloud-hosted-runtime-profiles-v1.md#separate-text-and-vision-evidence)预算：缓存命中可无请求，文本最多 2 次，明确选择视觉才另发最多 2 次，不算在标题/摘要两次业务提交内。失败或出现意外派发立即停；跨版本恢复须按第 40 节顺序进行。不要改写验证记录或双读放行。
 
 **本地证据**：[Connector 测试](../../tests/api/test_wordpress_ai_connector_runtime.py) `test_single_text_primary_survives_refresh_and_fails_without_fallback` 通过两次 PATCH 从双槽改成单槽，刷新后五个画像只保留主选。客户端允许备用、主选模拟 503 时，标准文本请求失败，只派发一次、无重试、仅一条失败记录。测试的 PATCH 信封收为一处。
 

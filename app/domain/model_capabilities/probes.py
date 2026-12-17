@@ -6,6 +6,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
+from functools import partial
 from io import BytesIO
 from time import monotonic
 from typing import TYPE_CHECKING, Any
@@ -117,68 +118,6 @@ def execute_probe(
     return result
 
 
-def probe_vision(
-    *,
-    provider: ProviderAdapter,
-    run_id: str,
-    site_id: str,
-    model_id: str,
-    instance_id: str,
-    endpoint_variant: str,
-    trace_id: str,
-    timeout_ms: int = 30_000,
-    budget_guard: ProviderBudgetGuard | None = None,
-    budget_database_url: str | None = None,
-) -> CapabilityProbeResult:
-    """Check image input on one exact route without writing any product data."""
-
-    encoded = base64.b64encode(_PROBE_IMAGE).decode("ascii")
-    image_url = f"data:image/png;base64,{encoded}"
-    request = ProviderExecutionRequest(
-        run_id=run_id,
-        site_id=site_id,
-        ability_name="npcink-cloud/capability-probe",
-        profile_id="vision.probe",
-        execution_kind="vision",
-        model_id=model_id,
-        instance_id=instance_id,
-        endpoint_variant=endpoint_variant,
-        trace_id=trace_id,
-        input_payload={
-            **single_user_input(endpoint_variant, "Reply with the word OK.", image_url),
-            # Leave room for local vision models' reasoning prefix.
-            "params": {"max_tokens": 512},
-        },
-        policy={"capability_probe": True},
-        timeout_ms=timeout_ms,
-    )
-    try:
-        result = execute_probe(
-            provider,
-            request,
-            budget_guard=budget_guard,
-            budget_database_url=budget_database_url,
-        )
-    except ProviderExecutionError as error:
-        error_text = f"{error.error_code} {error.message}"
-        state: CapabilityEvidenceState = (
-            "unsupported"
-            if error.error_code == "provider.unsupported_operation"
-            or _UNSUPPORTED_VISION_ERROR.search(error_text)
-            else "verification_failed"
-        )
-        return CapabilityProbeResult(state=state, error_code=error.error_code, detail=error.message)
-
-    output_text = str(result.output.get("output_text") or result.output.get("text") or "").strip()
-    if not output_text:
-        return CapabilityProbeResult(
-            state="verification_failed",
-            error_code="capability_probe.empty_output",
-            detail="Provider accepted the request but returned no text output",
-        )
-    return CapabilityProbeResult(state="verified")
-
-
 def vision_probe_fingerprint(
     *, provider_connection_id: str, model_id: str, endpoint_variant: str
 ) -> str:
@@ -187,11 +126,11 @@ def vision_probe_fingerprint(
         model_id=model_id,
         capability="vision",
         endpoint_variant=endpoint_variant,
-        request_format="image_url:data_uri",
+        request_format="image_pair:v2",
     ).value
 
 
-def _text_probe_image(shape: str) -> str:
+def _probe_shape(shape: str) -> str:
     image = Image.new("RGB", (256, 256), "white")
     draw = ImageDraw.Draw(image)
     bounds = (48, 48, 208, 208)
@@ -204,7 +143,8 @@ def _text_probe_image(shape: str) -> str:
     return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
-def probe_text_model(
+def _probe_generation(
+    vision: bool, /,
     *,
     provider: ProviderAdapter,
     run_id: str,
@@ -217,22 +157,21 @@ def probe_text_model(
     budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
 ) -> CapabilityProbeResult:
-    """Qualify one exact route for plain text, structured text and image input."""
-    vision_prompt = (
-        "What shape is in the image? Reply with exactly one word: circle or square."
-    )
+    """One capability, one deadline, separate reservations per physical request."""
+    vision_prompt = "What shape is in the image? Reply with exactly one word: circle or square."
     checks = (
-        ("plain", "Reply with exactly the word READY.", "ready"),
-        ("schema", "Return a JSON object saying ready in its status field.", "ready"),
         ("vision", vision_prompt, "circle"),
         ("vision", vision_prompt, "square"),
+    ) if vision else (
+        ("plain", "Reply with exactly the word READY.", "ready"),
+        ("schema", "Return a JSON object saying ready in its status field.", "ready"),
     )
     deadline = monotonic() + timeout_ms / 1000
     for index, (kind, prompt, expected) in enumerate(checks, start=1):
         remaining_ms = int((deadline - monotonic()) * 1000)
         if remaining_ms <= 0:
             return CapabilityProbeResult("verification_failed", "capability_probe.timeout")
-        image_url = _text_probe_image(expected) if kind == "vision" else None
+        image_url = _probe_shape(expected) if kind == "vision" else None
         payload: dict[str, Any] = {
             **single_user_input(endpoint_variant, prompt, image_url),
             "max_tokens": 512,
@@ -253,14 +192,13 @@ def probe_text_model(
                     "strict": False,
                 },
             }
-        # One Admin qualification can send four separately budgeted requests.
         attempt_id = f"{run_id}_{index}"
         execution_kind = "vision" if kind == "vision" else "text"
         request = ProviderExecutionRequest(
             run_id=attempt_id,
             site_id=site_id,
             ability_name="npcink-cloud/capability-probe",
-            profile_id="text.probe",
+            profile_id=f"{execution_kind}.probe",
             execution_kind=execution_kind,
             model_id=model_id,
             instance_id=instance_id,
@@ -278,6 +216,11 @@ def probe_text_model(
                 budget_database_url=budget_database_url,
             )
         except ProviderExecutionError as error:
+            if vision and (
+                error.error_code == "provider.unsupported_operation"
+                or _UNSUPPORTED_VISION_ERROR.search(f"{error.error_code} {error.message}")
+            ):
+                return CapabilityProbeResult("unsupported", error.error_code)
             return CapabilityProbeResult("verification_failed", error.error_code)
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if kind == "schema":
@@ -294,6 +237,10 @@ def probe_text_model(
     return CapabilityProbeResult("verified")
 
 
+probe_text_model = partial(_probe_generation, False)
+probe_vision = partial(_probe_generation, True)
+
+
 def text_model_probe_fingerprint(
     *, provider_connection_id: str, model_id: str, endpoint_variant: str
 ) -> str:
@@ -302,7 +249,7 @@ def text_model_probe_fingerprint(
         model_id=model_id,
         capability="text",
         endpoint_variant=endpoint_variant,
-        request_format="plain+json_schema+image_pair:v1",
+        request_format="plain+json_schema:v2",
     ).value
 
 

@@ -46,7 +46,7 @@ MALICIOUS_EXCEPTION_DETAIL = (
 TEST_ADMIN_KEY = "nca_admin_npcink-cloud-admin-key-test-32"
 
 
-def _seed_verified_multimodal_text_model(database_url: str) -> None:
+def _seed_verified_text_model(database_url: str) -> None:
     seed_provider_model_allowlist(
         database_url,
         provider_id="vision-provider",
@@ -101,7 +101,7 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     tmp_path: Path,
 ) -> None:
     database_url, client = _build_client(tmp_path)
-    _seed_verified_multimodal_text_model(database_url)
+    _seed_verified_text_model(database_url)
 
     initial = client.get(
         "/internal/service/admin/service-settings",
@@ -163,6 +163,14 @@ def test_admin_media_recognition_policy_uses_text_model_and_updates_partially(
     assert disabled.status_code == 200, disabled.text
     assert disabled.json()["data"]["status"] == "disabled"
 
+    blocked = client.patch(
+        "/internal/service/admin/service-settings/media-recognition-policy",
+        json={"enabled": True},
+        headers=build_internal_headers(idempotency_key="text-alone-is-not-vision"),
+    )
+    assert blocked.status_code == 409
+    assert blocked.json()["error_code"] == "service_settings.media_recognition_profile_unavailable"
+    seed_verified_text_model_evidence(database_url, capability="vision")
     saved = client.patch(
         "/internal/service/admin/service-settings/media-recognition-policy",
         json={

@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from app.adapters.providers.route_identity import provider_connection_route
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     CatalogCapabilityEvidence,
@@ -339,11 +340,6 @@ def test_routing_service_requires_current_verified_capability_evidence(
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     CatalogService(database_url).refresh_catalog()
-    fingerprint = vision_probe_fingerprint(
-        provider_connection_id="openai",
-        model_id="gpt-4.1",
-        endpoint_variant="responses",
-    )
     with get_session(database_url) as session:
         session.add(
             ProviderConnection(
@@ -367,6 +363,12 @@ def test_routing_service_requires_current_verified_capability_evidence(
         )
         session.commit()
 
+        route = provider_connection_route(session.get_one(ProviderConnection, "openai"))
+    fingerprint = vision_probe_fingerprint(
+        provider_connection_id=route.text_identity,
+        model_id="gpt-4.1",
+        endpoint_variant="responses",
+    )
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
             profile_id="vision.default",

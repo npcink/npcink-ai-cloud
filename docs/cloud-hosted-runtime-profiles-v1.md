@@ -145,6 +145,20 @@ classification, `vision.ai` and `text.ai` keep their own execution policies.
 See [configuration decisions 22–27](engineering/provider-simplification.md) and
 [runtime decisions 18–19](engineering/runtime-simplification.md).
 
+### Separate text and vision evidence
+
+A text check sends at most two requests (plain text and JSON schema), never an
+image. A separate vision check sends at most two synthetic shape requests and
+must distinguish the two images. Each check has one deadline, independent
+per-request reservations, no retry and its own cache. Saving sends neither.
+`vision.ai` requires both current proofs for the same shared slot. Text alone
+can be saved and used without vision. This does not authorize visual spend.
+
+The v2 fingerprints retire both the four-call composite and the one-pixel OK
+probe. Text price bindings derive from the text fingerprint too. Do not deploy
+this change alone: drain in-flight tasks, establish first-probe CNY funding, requalify each desired
+route and reissue bound prices before cutover. Never copy old evidence forward.
+
 For the development M4 Ollama connection, the configured **Text model**
 persists `endpoint_variant: ollama_chat` in the existing per-model operator
 metadata override, with a nonempty `source` and `revision`. The same Text model
