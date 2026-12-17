@@ -22,7 +22,7 @@ from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.service import RuntimeService
 from app.domain.usage.rollup import ROUTER_DIAGNOSTICS_BATCH_SCOPE
 from app.workers.router_diagnostics_summary import _dispatch_callback, run_once
-from tests.conftest import seed_site_auth
+from tests.conftest import priced_sample_provider, seed_site_auth
 
 
 def _sqlite_url(tmp_path: Path) -> str:
@@ -54,7 +54,7 @@ def test_router_diagnostics_summary_worker_generates_active_site_runtime_summary
         site_status=SITE_STATUS_SUSPENDED,
     )
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = RuntimeService(database_url, providers=priced_sample_provider(database_url))
     result = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
@@ -164,7 +164,7 @@ def test_router_diagnostics_summary_worker_dispatches_optional_callback_when_con
         }
         session.commit()
 
-    runtime_service = RuntimeService(database_url)
+    runtime_service = RuntimeService(database_url, providers=priced_sample_provider(database_url))
     result = runtime_service.execute(
         RuntimeRequest(
             site_id="site_alpha",
