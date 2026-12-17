@@ -14,9 +14,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import read_openai_usage
 from app.adapters.providers.openai import OpenAIProviderAdapter
-
-VL_MODEL = "Qwen/Qwen3-VL-Embedding-8B"
-VL_DIMENSIONS = 4096
+from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_MODEL
 
 
 class SiliconFlowProviderAdapter(OpenAIProviderAdapter):

@@ -28,7 +28,14 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_BASE_URL as ORIGIN,
 )
 from app.domain.site_knowledge.vector_profile_contract import (
-    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID as SLOT,
+    VL_CONNECTION_ID as SLOT,
+)
+from app.domain.site_knowledge.vector_profile_contract import (
+    VL_PROBE_REVISION,
+    VL_PROFILE_ID,
+    VL_SPACE_ID,
+    matches_vector_profile,
+    matches_vl_profile,
 )
 from tests.domain.test_native_call_metering import RUN_ID, seed_metering_run
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema  # noqa: F401
@@ -58,11 +65,20 @@ def vector_db(request, tmp_path):
                 "kind": "siliconflow",
                 "model_ids": [VL_MODEL],
                 "site_knowledge_model_id": VL_MODEL,
+                "model_id": VL_MODEL,
+                "runtime_profile_ids": ["embed.default"],
+                "site_knowledge_profile_id": VL_PROFILE_ID,
+                "site_knowledge_probe_revision": VL_PROBE_REVISION,
+                "site_knowledge_probe_dimensions": 4096,
+                "site_knowledge_probe_metric": "COSINE",
+                "site_knowledge_space_id": VL_SPACE_ID,
                 "dimensions": 4096,
                 "metric": "COSINE",
                 "capability_ids": ["embedding"],
             },
         )
+        assert matches_vl_profile(row)
+        assert not matches_vector_profile(row.config_json, row.provider_type, row.base_url)
         db.add(row)
         db.add(
             ServiceSetting(
@@ -264,6 +280,48 @@ def test_zero_and_drift(vector_db):
         ) == [0]
 
 
+@pytest.mark.parametrize("patch", [
+    {"site_knowledge_profile_id": "site-knowledge.zh.v1"},
+    {"site_knowledge_probe_revision": "site-knowledge-vector-probe.v1"},
+    {"site_knowledge_probe_dimensions": 1024},
+    {"site_knowledge_probe_dimensions": 4096.0},
+    {"site_knowledge_probe_revision": None},
+    {"site_knowledge_probe_metric": "L2"},
+    {"site_knowledge_space_id": "siliconflow:BAAI/bge-m3"},
+    {"model_id": "BAAI/bge-m3"},
+])
+def test_vl_profile_cannot_borrow_other_proof_even_with_matching_route(vector_db, patch):
+    url, row, quote = vector_db
+    with get_session(url) as db:
+        row = db.get_one(ProviderConnection, SLOT)
+        row.config_json = {**row.config_json, **patch}
+        quote = {**quote, "route": provider_connection_route(row).identity}
+        db.get_one(RunRecord, RUN_ID).policy_json = {"embedding_price_cny": quote}
+        db.commit()
+    provider = adapter(row, lambda _: pytest.fail("must not send"))
+    svc = RuntimeService(url, providers={"siliconflow": provider}).provider_execution_service
+    with pytest.raises(ProviderExecutionError, match="route"):
+        svc.execute_embedding_segment(database_url=url, request=segment(), frozen_quote=quote)
+    with get_session(url) as db:
+        assert db.query(ProviderBudgetClaim).count() == db.query(ProviderCallRecord).count() == 0
+
+
+def test_vl_frozen_route_rejects_changed_connection_before_claim(vector_db):
+    url, _, quote = vector_db
+    with get_session(url) as db:
+        row = db.get_one(ProviderConnection, SLOT)
+        row.config_json = {**row.config_json, "organization": "changed"}
+        db.commit()
+    assert matches_vl_profile(row)
+    assert quote["route"] != provider_connection_route(row).identity
+    provider = adapter(row, lambda _: pytest.fail("must not send"))
+    svc = RuntimeService(url, providers={"siliconflow": provider}).provider_execution_service
+    with pytest.raises(ProviderExecutionError, match="route"):
+        svc.execute_embedding_segment(database_url=url, request=segment(), frozen_quote=quote)
+    with get_session(url) as db:
+        assert db.query(ProviderBudgetClaim).count() == db.query(ProviderCallRecord).count() == 0
+
+
 def test_old_receipt_and_wrong_route_are_not_permission(vector_db):
     url, row, frozen_quote = vector_db
     provider = adapter(row, lambda _: pytest.fail("not authorized"))
@@ -454,6 +512,9 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
             == db.query(SiteKnowledgeChunk).count()
             == (2 if fault == "none" else 0)
         )
+        if fault == "none":
+            assert VL_SPACE_ID == "siliconflow:Qwen/Qwen3-VL-Embedding-8B"
+            assert SiteKnowledgeRepository(db).list_embedding_models(run.site_id) == [VL_SPACE_ID]
         if expected and fault != "cancel":
             run.status = "running"
             db.commit()

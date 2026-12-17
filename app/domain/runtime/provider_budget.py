@@ -39,7 +39,7 @@ from app.adapters.providers.registry import (
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
-from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL, SiliconFlowProviderAdapter
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
@@ -91,9 +91,10 @@ from app.domain.site_knowledge.contracts import (
 )
 from app.domain.site_knowledge.vector_profile_contract import (
     RERANK_MODEL,
-    SITE_KNOWLEDGE_VECTOR_BASE_URL,
-    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_CONNECTION_ID,
+    VL_MODEL,
+    matches_vl_profile,
 )
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
@@ -566,23 +567,11 @@ class ProviderBudgetService:
             or len(request.input_payload["text"].encode()) > quote["max_input_tokens"]
         ):
             raise self._native_budget_error("invalid embedding request or frozen quote")
-        row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
-        config = row.config_json if row and isinstance(row.config_json, dict) else {}
+        row = session.get(ProviderConnection, VL_CONNECTION_ID)
         if (
-            not row
-            or not row.enabled
-            or row.status != "ready"
-            or row.source_role != "execution_source"
-            or row.provider_type != provider_id
-            or config.get("kind") != provider_id
-            or config.get("provider_id") != provider_id
+            row is None
+            or not matches_vl_profile(row)
             or not row.secret_ciphertext
-            or row.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
-            or config.get("dimensions") != VL_DIMENSIONS
-            or config.get("metric") != "COSINE"
-            or config.get("site_knowledge_model_id") != VL_MODEL
-            or config.get("model_ids") != [VL_MODEL]
-            or config.get("capability_ids") != ["embedding"]
             or type(provider) is not SiliconFlowProviderAdapter
             or provider.provider_id != provider_id
             or provider.base_url != row.base_url
