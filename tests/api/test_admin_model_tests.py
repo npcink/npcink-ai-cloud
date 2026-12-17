@@ -336,6 +336,10 @@ def test_secretless_saved_connection_survives_redacted_preview_and_edit(
 ) -> None:
     database_url, client, _ = setup_model(tmp_path, monkeypatch)
     settings = client.app.state.services.settings
+    with get_session(database_url) as session:
+        row = session.get_one(ProviderConnection, "local")
+        row.config_json = {**row.config_json, "provider_id": "ollama"}
+        session.commit()
     service = ProviderConnectionAdminService(database_url, settings=settings)
     saved = next(
         row for row in service.list_connections()["connections"] if row["connection_id"] == "local"
@@ -345,7 +349,7 @@ def test_secretless_saved_connection_survives_redacted_preview_and_edit(
     class PreviewAdapter:
         def fetch_catalog(self) -> ProviderCatalogSnapshot:
             return ProviderCatalogSnapshot(
-                provider_id="local",
+                provider_id="ollama",
                 display_name="Local",
                 adapter_type="openai_compatible",
                 models=[],

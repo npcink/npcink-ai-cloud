@@ -44,7 +44,6 @@ import {
 } from '@/features/admin/ai-resources/directory';
 import {
   buildProviderConnectionForm,
-  EMPTY_PROVIDER_CONNECTION_FORM,
   newProviderForm,
   hasProviderWorkbenchDraftChanges,
   INITIAL_PROVIDER_WORKBENCH_STATE,
@@ -63,21 +62,10 @@ import {
   type AsyncOperationState,
 } from '@/features/admin/ai-resources/async-operation-state';
 import {
-  NEW_PROVIDER_PRESETS,
-  PROVIDER_PRESETS,
-  canChooseReferenceProvider,
   connectionExternalLinkItems,
-  defaultReferenceProviderId,
   externalUrlValue,
-  inferProviderPreset,
-  inferReferenceProviderFromModelIds,
-  providerPresetById,
-  providerExternalLinkItems,
   providerReferenceLinksForConnection,
-  providerReferenceLinksForForm,
-  referenceProviderForConnection,
   referenceProviderLabel,
-  type ProviderExternalLinkItem,
 } from '@/features/admin/ai-resources/provider-presets';
 import {
   isProviderConnectionDeletePreflight,
@@ -509,16 +497,18 @@ function AiResourcesContent() {
   const savedProviderConnection = providerFormMode === 'edit'
     ? data?.connections.find(connection => connection.connection_id === providerConnectionForm.connectionId)
     : undefined;
+  const retiredConnection = savedProviderConnection?.status === 'unsupported';
+  const modelPresets = data?.modelPresets ?? [];
+  const destinationChanged = providerFormMode === 'create'
+    ? !modelPresets.some(p => p.id === providerConnectionForm.providerId && p.kind === providerConnectionForm.kind && p.base_url === providerConnectionForm.baseUrl)
+    : !savedProviderConnection || savedProviderConnection.provider_id !== providerConnectionForm.providerId
+      || savedProviderConnection.kind !== providerConnectionForm.kind || savedProviderConnection.base_url !== providerConnectionForm.baseUrl;
   const modelNamespacePrefix = String(providerCatalogPreview?.model_namespace_prefix
     ?? savedProviderConnection?.model_namespace_prefix
     ?? connectionNamespace(providerConnectionForm, savedProviderConnection?.config));
   const catalogCredential = providerConnectionForm.credential.trim() || undefined;
   // Never implicitly reuse a saved key for a different destination in this draft.
-  const canReuseSavedCatalogCredential = providerFormMode === 'edit'
-    && savedProviderConnection?.configured
-    && savedProviderConnection.provider_id === providerConnectionForm.providerId
-    && savedProviderConnection.kind === providerConnectionForm.kind
-    && savedProviderConnection.base_url.trim() === providerConnectionForm.baseUrl.trim();
+  const canReuseSavedCatalogCredential = savedProviderConnection?.configured && !destinationChanged;
   const catalogCredentialMissing = !catalogCredential
     && !canReuseSavedCatalogCredential
     && !(providerFormMode === 'edit' && savedProviderConnection?.config?.secretless);
@@ -714,16 +704,16 @@ function AiResourcesContent() {
     setProviderAdvancedPanel('');
     setProviderWorkbenchSection('models');
     dispatchProviderWorkbench({
-      type: 'open_edit', form: buildProviderConnectionForm(target, inferProviderPreset(target)),
-      catalogPreview: catalogPreviewFromConnection(target), referenceProviderId: referenceProviderForConnection(target),
+      type: 'open_edit', form: buildProviderConnectionForm(target),
+      catalogPreview: catalogPreviewFromConnection(target), referenceProviderId: target.provider_id,
     });
     dispatchProviderWorkbench({ type: 'set_reference_search', search: upstreamModelId(model, target.model_namespace_prefix || '') });
   }, [data, directoryStale, providerDraftDirty, providerFormOpen, searchParams]);
 
   function providerConnectionPayload(action: 'preview' | 'save') {
+    if (destinationChanged || (retiredConnection && (providerConnectionForm.enabled || action === 'preview'))) return;
     const saving = action === 'save';
     const normalizedConnectionId = providerConnectionForm.connectionId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.providerId);
-    const normalizedProviderId = providerConnectionForm.providerId || slugifyProviderValue(providerConnectionForm.displayName || providerConnectionForm.connectionId);
     const modelIds = uniqueList(splitList(providerConnectionForm.modelIds));
     const imageOutputHosts = splitList(providerConnectionForm.imageOutputHosts);
     if (!imageOutputHostsAreExact(imageOutputHosts)) {
@@ -742,13 +732,13 @@ function AiResourcesContent() {
         ? saveImageCapabilities(providerConnectionForm.modelMetadataOverrides, modelIds, providerCatalogPreview?.models || [], modelNamespacePrefix)
         : providerConnectionForm.modelMetadataOverrides,
     };
-    const referenceLinks = providerReferenceLinksForForm(providerConnectionForm);
+    const referenceLinks = savedProviderConnection ? providerReferenceLinksForConnection(savedProviderConnection) : {};
     const websiteUrl = externalUrlValue(referenceLinks.websiteUrl);
     const statusUrl = externalUrlValue(referenceLinks.statusUrl);
     const docsUrl = externalUrlValue(referenceLinks.docsUrl);
     return {
       connection_id: normalizedConnectionId,
-      provider_id: normalizedProviderId,
+      provider_id: providerConnectionForm.providerId,
       provider_type: providerConnectionForm.kind,
       kind: providerConnectionForm.kind,
       display_name: providerConnectionForm.displayName,
@@ -760,7 +750,7 @@ function AiResourcesContent() {
       config: modelConfig,
       metadata: {
         ui_source: saving ? 'ai_resources_channel_form' : 'ai_resources_catalog_preview',
-        provider_preset: providerConnectionForm.providerPreset,
+        provider_preset: providerConnectionForm.providerPreset || undefined,
         website_url: websiteUrl || undefined,
         status_url: statusUrl || undefined,
         docs_url: docsUrl || undefined,
@@ -1079,24 +1069,11 @@ function AiResourcesContent() {
       if (requestRevision !== catalogRequestRevision.current) return;
       const preview = response.data;
       dispatchProviderWorkbench({ type: 'set_catalog_preview', preview });
-      const verifiedModelIds = (preview.models || [])
-        .filter((model) => !model.is_deprecated && (model.verified || model.runtime_supported))
-        .map((model) => model.model_id);
-      const referenceProviderId = inferReferenceProviderFromModelIds(
-        verifiedModelIds.length ? verifiedModelIds : (preview.model_ids || []),
-        defaultReferenceProviderId(payload.provider_id, providerConnectionForm.providerPreset)
-      );
-      if (referenceProviderId !== modelReferenceProviderId) {
-        dispatchProviderWorkbench({
-          type: 'set_reference_provider',
-          providerId: referenceProviderId,
-        });
-      }
       const catalogMessage = aiText('message_account_catalog_fetched', 'Fetched {{count}} account models. Existing enabled choices were kept; choose models and save the supplier.', { count: String(preview.model_count || preview.model_ids?.length || 0) });
       setMessage(catalogMessage);
       setShowUnconfirmedModels(false);
       setFetchingProviderCatalog(succeedAsyncOperation());
-      void ensureFreshModelReferences(referenceProviderId);
+      void ensureFreshModelReferences(modelReferenceProviderId);
     } catch (catalogError) {
       if (requestRevision !== catalogRequestRevision.current) return;
       const catalogMessage = providerErrorMessage(catalogError, aiText('error_fetch_catalog', 'Failed to fetch upstream models.'));
@@ -1214,18 +1191,15 @@ function AiResourcesContent() {
   }
 
   function openNewProviderConnection() {
-    if (directoryStale || saveInFlight.current) return;
+    const preset = modelPresets[0];
+    if (!preset || directoryStale || saveInFlight.current) return;
     invalidateCatalogRequest();
     setConfirmingDeleteConnectionId('');
     setProviderWorkbenchSection('connection');
     setProviderAdvancedPanel('');
     setShowUnconfirmedModels(false);
     dispatchProviderWorkbench({
-      type: 'open_create',
-      referenceProviderId: defaultReferenceProviderId(
-        EMPTY_PROVIDER_CONNECTION_FORM.providerId,
-        EMPTY_PROVIDER_CONNECTION_FORM.providerPreset
-      ),
+      type: 'open_create', form: newProviderForm(preset),
     });
     setError('');
     setMessage('');
@@ -1243,14 +1217,13 @@ function AiResourcesContent() {
     setProviderAdvancedPanel('');
     setShowUnconfirmedModels(false);
     const storedCatalogPreview = catalogPreviewFromConnection(connection);
-    const providerPreset = inferProviderPreset(connection);
     setMessage('');
     setError('');
     dispatchProviderWorkbench({
       type: 'open_edit',
-      form: buildProviderConnectionForm(connection, providerPreset),
+      form: buildProviderConnectionForm(connection),
       catalogPreview: storedCatalogPreview,
-      referenceProviderId: referenceProviderForConnection(connection),
+      referenceProviderId: connection.provider_id,
     });
   }
 
@@ -1286,9 +1259,6 @@ function AiResourcesContent() {
     dispatchProviderWorkbench({
       type: 'patch_form',
       patch,
-      referenceProviderId: patch.providerId !== undefined
-        ? defaultReferenceProviderId(patch.providerId, providerConnectionForm.providerPreset)
-        : undefined,
       invalidateCatalog: Boolean(
         ['kind', 'baseUrl', 'credential', 'providerId'].some((key) => Object.hasOwn(patch, key))
       ),
@@ -1297,14 +1267,7 @@ function AiResourcesContent() {
 
   function setProviderModelIds(modelIds: string[]) {
     if (saveInFlight.current) return;
-    const inferredReferenceProviderId = inferReferenceProviderFromModelIds(modelIds, modelReferenceProviderId);
-    dispatchProviderWorkbench({
-      type: 'set_model_ids',
-      modelIds: joinList(modelIds),
-      referenceProviderId: modelIds.length && inferredReferenceProviderId !== modelReferenceProviderId
-        ? inferredReferenceProviderId
-        : undefined,
-    });
+    dispatchProviderWorkbench({ type: 'set_model_ids', modelIds: joinList(modelIds) });
   }
 
   function removeProviderModelId(modelId: string) {
@@ -1313,13 +1276,13 @@ function AiResourcesContent() {
 
   function applyProviderPreset(presetId: string) {
     if (saveInFlight.current) return;
+    const preset = modelPresets.find(item => item.id === presetId);
+    if (!preset || providerFormMode !== 'create') return;
     invalidateCatalogRequest();
-    const preset = providerPresetById(presetId);
     // Never carry a key, model overrides or an auto-generated ID to another endpoint.
     dispatchProviderWorkbench({
       type: 'apply_preset',
       form: { ...newProviderForm(preset), enabled: providerConnectionForm.enabled },
-      referenceProviderId: defaultReferenceProviderId(preset.providerId, preset.id),
     });
   }
 
@@ -1478,20 +1441,17 @@ function AiResourcesContent() {
     [providerConnectionForm.modelIds]
   );
 
-  const modelReferenceProviderOptions = useMemo(() => {
-    const currentProviderId = defaultReferenceProviderId(
-      providerConnectionForm.providerId,
-      providerConnectionForm.providerPreset
-    );
-    return uniqueList([
-      currentProviderId,
-      ...PROVIDER_PRESETS.map((preset) => preset.providerId).filter((providerId) => providerId !== 'custom'),
-      ...modelReferences.map((reference) => reference.provider_id),
-    ]);
-  }, [modelReferences, providerConnectionForm.providerId, providerConnectionForm.providerPreset]);
-
-  const referenceProviderCanBeChanged = canChooseReferenceProvider(providerConnectionForm.providerPreset);
-  const providerUsesCustomRuntimeFields = providerConnectionForm.providerPreset === 'custom';
+  const modelReferenceProviderOptions = uniqueList([
+    providerConnectionForm.providerId,
+    ...modelPresets.map(preset => preset.id),
+    ...modelReferences.map(reference => reference.provider_id),
+  ]);
+  const referenceProviderCanBeChanged = providerFormMode === 'edit' && (
+    !providerConnectionForm.providerPreset || ['openai_compatible', 'newapi', 'openrouter', 'custom'].includes(providerConnectionForm.providerPreset)
+  );
+  const providerUsesCustomRuntimeFields = providerFormMode === 'edit' && (
+    providerConnectionForm.providerPreset === 'custom' || ['vllm', 'litellm_gateway', 'litellm'].includes(providerConnectionForm.kind)
+  );
   const providerUsesImageGeneration = splitList(
     providerConnectionForm.capabilityIds
   ).includes('image_generation');
@@ -1512,9 +1472,7 @@ function AiResourcesContent() {
   const isLoadingModelReferences = asyncOperationRunning(loadingModelReferences);
   const isSyncingModelReferences = asyncOperationRunning(syncingModelReferences);
   const isFetchingProviderCatalog = asyncOperationRunning(fetchingProviderCatalog);
-  const providerFormExternalLinkItems = providerExternalLinkItems(
-    providerReferenceLinksForForm(providerConnectionForm)
-  );
+  const providerFormExternalLinkItems = savedProviderConnection ? connectionExternalLinkItems(savedProviderConnection) : [];
 
   const modelsDevReferenceSource = useMemo(
     () => modelReferenceSources.find((source) => source.source_id === 'models.dev') || null,
@@ -1673,9 +1631,14 @@ function AiResourcesContent() {
         titleHint={t('admin.hierarchy.supplier_scope')}
         titleHintDataUi="supplier-scope-hint"
         primaryAction={(
-          <button type="button" className="btn btn-primary justify-center" disabled={directoryStale || isSavingConnection} onClick={openNewProviderConnection}>
-            {aiText('action_add_model_supplier', 'Add model supplier')}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!directoryStale && !modelPresets.length && <span role="status" className="text-sm">
+              {aiText('no_model_presets', 'No model suppliers are available to add.')}
+            </span>}
+            <button type="button" className="btn btn-primary justify-center" disabled={!modelPresets.length || directoryStale || isSavingConnection} onClick={openNewProviderConnection}>
+              {aiText('action_add_model_supplier', 'Add model supplier')}
+            </button>
+          </div>
         )}
         summaryItems={[
           {
@@ -1724,7 +1687,7 @@ function AiResourcesContent() {
               : providerDialogTitle}
           titleId="provider-channel-dialog-title"
           message={message}
-          error={directoryStale ? aiText('directory_stale', 'The directory could not be refreshed. The list below is stale; current status is unknown. Retry before making changes.') : error}
+          error={directoryStale ? aiText('directory_stale', 'The directory could not be refreshed. The list below is stale; current status is unknown. Retry before making changes.') : destinationChanged ? aiText('destination_changed', 'Connection details changed. Close and reopen the form.') : error || (retiredConnection && providerConnectionForm.enabled ? aiText('retired_connection', 'This provider or address is no longer supported. Disable this connection and save.') : '')}
           saving={isSavingConnection}
           closeLabel={aiText('action_close_dialog', 'Close')}
           cancelLabel={aiText('action_cancel', 'Cancel')}
@@ -1732,7 +1695,7 @@ function AiResourcesContent() {
           savingLabel={aiText('saving', 'Saving...')}
           headerAccessory={<AdminHelpTip label={aiText('save_help', 'About saving')}>{aiText('save_supplier_notice', 'Saves the connection and enabled models, then fetches the account catalog again to update runtime models. Capability verification is separate.')}</AdminHelpTip>}
           footerNotice={providerAdvancedPanel ? aiText('advanced_draft_notice', 'Changes stay in this supplier draft. Return to the connection settings, then Save supplier to apply.') : providerWorkbenchSection === 'references' ? '' : aiText('save_supplier_short', 'Save connection and enabled models')}
-          footerActions={providerAdvancedPanel ? <button ref={providerAdvancedBackRef} type="button" className="btn btn-secondary" disabled={isSavingConnection} onClick={returnToProviderConnection}>{aiText('action_back_to_connection', 'Back to connection settings')}</button> : directoryStale ? <button type="button" className="btn btn-secondary" onClick={closeProviderForm}>{aiText('action_close_dialog', 'Close')}</button> : providerWorkbenchSection === 'references' ? <div key="reference-actions" className="flex flex-wrap gap-2">
+          footerActions={providerAdvancedPanel ? <button ref={providerAdvancedBackRef} type="button" className="btn btn-secondary" disabled={isSavingConnection} onClick={returnToProviderConnection}>{aiText('action_back_to_connection', 'Back to connection settings')}</button> : directoryStale || destinationChanged ? <button type="button" className="btn btn-secondary" onClick={closeProviderForm}>{aiText('action_close_dialog', 'Close')}</button> : providerWorkbenchSection === 'references' ? <div key="reference-actions" className="flex flex-wrap gap-2">
             <button type="button" className="btn btn-secondary" disabled={isSavingConnection} onClick={closeProviderForm}>{aiText('action_cancel', 'Cancel')}</button>
             <button type="button" className="btn btn-secondary" onClick={(event) => { event.preventDefault(); setProviderWorkbenchSection('models'); }}>{aiText('action_manage_models', 'Manage models')}</button>
           </div> : undefined}
@@ -1742,7 +1705,7 @@ function AiResourcesContent() {
           onClose={closeProviderForm}
           onSubmit={() => { if (!providerAdvancedPanel && providerWorkbenchSection !== 'references') void saveProviderConnection(); }}
         >
-          <fieldset disabled={isSavingConnection || directoryStale} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col gap-2 border-0 p-0">
+          <fieldset disabled={isSavingConnection || directoryStale || destinationChanged} className="m-0 flex min-h-0 min-w-0 flex-1 flex-col gap-2 border-0 p-0">
                 {interruption?.form === providerConnectionForm ? <div role="alert" data-ui="supplier-interrupted-usages" className="mb-2 rounded border border-amber-300 p-2 text-sm text-amber-800 dark:text-amber-200">
                   <p>{aiText('last_runtime_candidate', 'Saving would leave these active uses without an executable model: {{profiles}}. Replace their models first, or explicitly confirm the interruption.', { profiles: interruption.profiles.map(usageName).join(', ') })}</p>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -1824,7 +1787,7 @@ function AiResourcesContent() {
                   {providerFormMode === 'edit'
                     ? aiText('editing_supplier_hint', 'Connection settings and enabled models are saved together. List filters only change the view.')
                     : providerWorkbenchSection === 'connection'
-                    ? aiText('onboarding_connection', '1. Enter the supplier address and API Key, then open model management.')
+                    ? aiText('onboarding_connection', '1. Select a supplier and enter its API Key, then open model management.')
                     : aiText('onboarding_models', '2. Get account models and enable the ones you need. Save the supplier, then configure usage.')}
                 </p> : null}
                 {providerAdvancedPanel === 'image' ? (
@@ -1867,21 +1830,15 @@ function AiResourcesContent() {
                   <div className="grid gap-3 md:grid-cols-2">
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_connection_id', 'Connection ID')}
-                      <input className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.connectionId} onChange={(event) => updateProviderConnectionForm({ connectionId: event.target.value })} placeholder="openai_primary" />
+                      <span>{providerConnectionForm.connectionId}</span>
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_provider_id', 'Provider ID')}
-                      <input className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.providerId} onChange={(event) => updateProviderConnectionForm({ providerId: event.target.value })} placeholder="openai" />
+                      <span>{providerConnectionForm.providerId}</span>
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_kind', 'Kind')}
-                      {providerFormMode === 'edit' ? <span>{providerConnectionForm.kind}</span> : (
-                        <select className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" value={providerConnectionForm.kind} onChange={(event) => updateProviderConnectionForm({ kind: event.target.value })}>
-                          {['openai_compatible', 'anthropic', 'tei', 'siliconflow', 'minimax', 'audio_provider', 'web_search_provider', 'image_source_provider', 'embedding_provider', 'rerank_provider', 'vector_store_provider'].map(kind => (
-                            <option key={kind} value={kind}>{kind}</option>
-                          ))}
-                        </select>
-                      )}
+                      <span>{providerConnectionForm.kind}</span>
                     </label>
                     <label className="grid gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
                       {aiText('field_source_role', 'Source role')}
@@ -1926,7 +1883,7 @@ function AiResourcesContent() {
                     label={aiText('field_provider_type', 'Provider type')}
                     value={providerFormMode === 'edit' ? (
                       <span className="font-medium text-slate-900 dark:text-white">
-                        {providerUsesCustomRuntimeFields ? providerKindLabel(providerConnectionForm.kind) : providerPresetById(providerConnectionForm.providerPreset).label}
+                        {providerConnectionForm.providerId} · {providerKindLabel(providerConnectionForm.kind)}
                       </span>
                     ) : (
                       <select
@@ -1935,9 +1892,9 @@ function AiResourcesContent() {
                         onChange={(event) => applyProviderPreset(event.target.value)}
                         aria-label={aiText('field_provider_type', 'Provider type')}
                       >
-                        {NEW_PROVIDER_PRESETS.map((preset) => (
+                        {modelPresets.map((preset) => (
                           <option key={preset.id} value={preset.id}>
-                            {preset.label}
+                            {referenceProviderLabel(preset.id)}
                           </option>
                         ))}
                       </select>
@@ -1999,15 +1956,7 @@ function AiResourcesContent() {
                   <AdminConfigurationRow
                     rowId="base-url"
                     label={aiText('field_base_url', 'Base URL')}
-                    value={(
-                      <input
-                        className="h-9 w-full rounded-md border border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                        value={providerConnectionForm.baseUrl}
-                        onChange={(event) => updateProviderConnectionForm({ baseUrl: event.target.value })}
-                        placeholder="https://api.example.com/v1"
-                        aria-label={aiText('field_base_url', 'Base URL')}
-                      />
-                    )}
+                    value={<span className="break-all">{providerConnectionForm.baseUrl}</span>}
                     detail={providerFormExternalLinkItems.length ? (
                       <ProviderReferenceLinks
                         items={providerFormExternalLinkItems}
@@ -2015,7 +1964,7 @@ function AiResourcesContent() {
                         translate={aiText}
                         variant="inline"
                       />
-                    ) : aiText('provider_links_none', 'No reference links')}
+                    ) : aiText('base_url_locked', 'Read-only address')}
                   />
                   <AdminConfigurationRow
                     rowId="runtime-enabled"
@@ -2114,7 +2063,7 @@ function AiResourcesContent() {
                         type="button"
                         data-ui="model-sync-primary"
                         className="btn btn-secondary h-10 shrink-0 px-3"
-                        disabled={isFetchingProviderCatalog || isSavingConnection}
+                        disabled={retiredConnection || isFetchingProviderCatalog || isSavingConnection}
                         onClick={() => {
                           if (catalogCredentialMissing) {
                             if (providerFormMode === 'edit') dispatchProviderWorkbench({ type: 'set_credential_edit_open', open: true });

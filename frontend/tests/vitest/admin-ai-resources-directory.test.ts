@@ -25,7 +25,18 @@ describe('AI resources directory request lifecycle', () => {
   );
 
   it('accepts an explicitly empty directory without optional health evidence', () => {
-    expect(normalizeAiResourcesDirectory({ connections: [] })).toEqual({ connections: [], providerModelHealth: null });
+    expect(normalizeAiResourcesDirectory({ connections: [] })).toEqual({ connections: [], modelPresets: [], providerModelHealth: null });
+  });
+
+  it('uses only unambiguous directory presets without replacing historical records', () => {
+    const preset = { id: 'fixture', kind: 'fixture_transport', base_url: 'https://fixture.test/v1' };
+    const connections = [{ provider_id: 'legacy' }];
+    const read = (model_presets: unknown) => normalizeAiResourcesDirectory({ connections, model_presets });
+    expect(read([preset]).modelPresets).toEqual([preset]);
+    for (const raw of [null, {}, [], [null], [preset, preset], [preset, {}],
+      [{ ...preset, kind: ' ' }], [{ ...preset, base_url: 'file:///tmp' }]]) {
+      expect(read(raw)).toMatchObject({ connections, modelPresets: [] });
+    }
   });
 
   it('passes query cancellation through and preserves Cloud-owned connection data', async () => {
@@ -54,6 +65,7 @@ describe('AI resources directory request lifecycle', () => {
       fetchAiResourcesDirectory(controller.signal, request)
     ).resolves.toEqual({
       connections: [connection],
+      modelPresets: [],
       providerModelHealth: null,
     });
   });

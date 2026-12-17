@@ -18,6 +18,7 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ProviderConnection
 from app.core.secrets import decrypt_provider_connection_secret
+from app.domain.provider_connections.admission import saved_connection_allowed
 from app.domain.provider_connections.model_identity import (
     OPENAI_COMPATIBLE_CONNECTION_KINDS,
     connection_model_namespace,
@@ -231,10 +232,12 @@ def _build_provider_adapter_from_connection(
 ) -> ProviderAdapter | None:
     config = connection.config_json if isinstance(connection.config_json, dict) else {}
     provider_id = connection_runtime_provider_id(connection.connection_id, config)
-    if not provider_id:
+    if not provider_id or not saved_connection_allowed(settings.environment, connection):
         return None
 
     kind = _coerce_string(config.get("kind") or connection.provider_type).lower()
+    if kind in _RUNTIME_CONFIG_CONNECTION_KINDS:
+        return None
     base_url = _coerce_string(connection.base_url)
     secretless = bool(config.get("secretless"))
     credential = _decrypt_connection_credential(

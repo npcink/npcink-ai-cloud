@@ -50,6 +50,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_ID,
     SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_NAME,
     embedding_space_id,
+    matches_vector_endpoint,
     matches_vector_profile,
 )
 
@@ -184,7 +185,9 @@ class SiteKnowledgeVectorProfileAdminService:
         _reject_cost_evidence(current)
         resolved_credential = str(credential or "").strip()
         if not resolved_credential and current is not None:
-            resolved_credential = self._decrypt_credential(current)
+            config = current.config_json if isinstance(current.config_json, dict) else {}
+            if matches_vector_endpoint(config, current.provider_type, current.base_url):
+                resolved_credential = self._decrypt_credential(current)
         if not resolved_credential:
             raise SiteKnowledgeVectorProfileAdminError(
                 "site_knowledge_vector_profile.credential_required",
@@ -794,7 +797,7 @@ class SiteKnowledgeVectorProfileAdminService:
             configured
             and row.enabled
             and row.status == "ready"
-            and matches_vector_profile(config)
+            and matches_vector_profile(config, row.provider_type, row.base_url)
         )
         return {
             "provider_id": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,

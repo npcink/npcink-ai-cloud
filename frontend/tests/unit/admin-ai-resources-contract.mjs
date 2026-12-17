@@ -100,7 +100,7 @@ assert.match(
   /'admin\.ai_resources\.provider_health_boundary': '只读证据，来自 provider_call_records/
 );
 assert.doesNotMatch(pageSource, /providerConnectionForm\.(priority|note)|field_channel_priority|field_channel_note/);
-assert.match(pageSource, /buildProviderConnectionForm\(connection, providerPreset\)/);
+assert.match(pageSource, /buildProviderConnectionForm\(connection\)/);
 assert.match(pageSource, /setSavedSupplier[\s\S]*directoryError: testFailed \? testErrorMessage/, 'a directory failure must retain saved connection state and retry action');
 assert.match(
   pageSource,
@@ -124,7 +124,7 @@ assert.match(
 );
 const catalogFetch = pageSource.slice(pageSource.indexOf('  async function fetchProviderCatalogPreview()'), pageSource.indexOf('  async function syncModelReferences()'));
 assert.doesNotMatch(catalogFetch, /setProviderModelIds/, 'directory fetch never auto-enables models');
-assert.match(catalogFetch, /ensureFreshModelReferences\(referenceProviderId\)/, 'catalog fetch checks reference freshness independently');
+assert.match(catalogFetch, /ensureFreshModelReferences\(modelReferenceProviderId\)/, 'catalog fetch checks reference freshness independently');
 assert.match(catalogFetch, /setFetchingProviderCatalog\(succeedAsyncOperation\(\)\)/, 'catalog success must settle independently');
 assert.match(providerWorkbenchStateSource, /imageResponseFormat: String\(connection\.config\?\.image_response_format \|\| ''\)/);
 assert.match(providerWorkbenchStateSource, /imageOutputHosts: Array\.isArray\(connection\.config\?\.image_output_hosts\)/);
@@ -157,8 +157,10 @@ assert.match(pageSource, /filtered_models_batch_confirmation[\s\S]*data-ui="mode
 assert.match(pageSource, /model_reference_compact_synced/);
 assert.match(pageSource, /model_details[\s\S]*data-ui="model-reference-details"/);
 assert.match(pageSource, /role="switch"[\s\S]*aria-checked=\{row\.selected\}/);
-assert.match(providerPresetsSource, /id: 'ollama'[\s\S]*https:\/\/docs\.ollama\.com\/api\/openai-compatibility/);
-assert.match(providerPresetsSource, /id: 'siliconflow'[\s\S]*capabilityIds: 'text_generation, embedding, image_generation'/);
+assert.match(directorySource, /modelPresets: normalizeModelPresets\(value.model_presets\)/);
+assert.doesNotMatch(providerPresetsSource, /PROVIDER_PRESETS|inferProviderPreset/);
+assert.match(providerWorkbenchStateSource, /baseUrl: preset.base_url/);
+assert.match(providerWorkbenchStateSource, /text_generation, embedding, image_generation/);
 assert.match(providerPresetsSource, /connection\.metadata\?\.website_url/);
 assert.doesNotMatch(pageSource, /model_visibility_more_operations[\s\S]*sm:absolute sm:right-0 sm:z-30/);
 assert.match(i18nSource, /'admin\.ai_resources\.field_image_output_hosts': '精确图片下载域名'/);

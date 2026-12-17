@@ -73,6 +73,9 @@ class _Provider:
 
 @pytest.fixture
 def catalog_setup(tmp_path, monkeypatch):
+    from app.domain.provider_connections.admission import _DIRECT
+
+    monkeypatch.setitem(_DIRECT, "beta", ("openai_compatible", ("http://localhost:9001/v1",)))
     adapters = {key: _Provider(key) for key in ("alpha", "beta")}
     url, client = _build_client(tmp_path, providers=adapters)
     monkeypatch.setattr(

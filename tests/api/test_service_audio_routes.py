@@ -26,7 +26,6 @@ from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
 )
-from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
@@ -286,83 +285,9 @@ def test_admin_audio_workbench_creates_narration_job_and_exposes_result(
     dispose_engine(database_url)
 
 
-def test_admin_audio_workbench_uses_saved_minimax_execution_connection(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    database_url, client = _build_client(tmp_path)
-    CatalogService(
-        database_url,
-        providers={"minimax": MiniMaxProviderAdapter(allow_sample_catalog=True)},
-    ).refresh_catalog()
-    seed_verified_capability_evidence_for_catalog(database_url)
-    services = client.app.state.services
-    ProviderConnectionAdminService(database_url, services.settings).save_connection(
-        {
-            "connection_id": "minimax",
-            "provider_id": "minimax",
-            "provider_type": "minimax",
-            "kind": "minimax",
-            "display_name": "MiniMax",
-            "enabled": True,
-            "base_url": "https://api.minimaxi.com",
-            "capability_ids": ["audio_generation"],
-            "runtime_profile_ids": [
-                AUDIO_NARRATION_PROFILE_ID,
-                WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-            ],
-            "config": {"model_ids": [AUDIO_NARRATION_MODEL_ID]},
-            "credential": "saved-minimax-secret",
-        }
-    )
-    _seed_minimax_audio_model_allowlist(database_url)
-    seed_site_auth(
-        database_url,
-        site_id="site_audio_admin",
-        scopes=["runtime:execute", "runtime:read", "runtime:resolve"],
-    )
-
-    def fake_execute_http(
-        self: MiniMaxProviderAdapter,
-        request: ProviderExecutionRequest,
-    ) -> ProviderExecutionResult:
-        return self._execute_sample(request)
-
-    monkeypatch.setattr(MiniMaxProviderAdapter, "_execute_http", fake_execute_http)
-
-    response = client.post(
-        "/internal/service/admin/audio-jobs",
-        headers=build_internal_headers(idempotency_key="audio-workbench-saved-minimax-connection"),
-        json={
-            "site_id": "site_audio_admin",
-            "intent": "article_narration",
-            "title": "Audio test",
-            "body": "这是一段文章正文，用于验证已保存的 MiniMax 凭据连接会进入运行时。",
-            "format": "mp3",
-            "preview_instance_id": "minimax-global-speech-28-turbo",
-        },
-    )
-
-    assert response.status_code == 200, response.text
-    data = response.json()["data"]
-    assert data["status"] == "queued"
-    assert data["provider_id"] == "minimax"
-    assert data["instance_id"] == "minimax-global-speech-28-turbo"
-
-    status_response = client.get(
-        f"/internal/service/admin/audio-jobs/{data['run_id']}",
-        headers=build_internal_headers(),
-    )
-    assert status_response.status_code == 200, status_response.text
-    status_data = status_response.json()["data"]
-    assert status_data["status"] == "succeeded"
-    assert status_data["error_code"] in ("", None)
-
-    dispose_engine(database_url)
-
-
-def test_admin_audio_workbench_rejects_minimax_route_without_execution_connection(
-    tmp_path: Path,
+@pytest.mark.parametrize("decryptable", [True, False])
+def test_admin_audio_workbench_rejects_retired_minimax_connection(
+    tmp_path: Path, decryptable: bool,
 ) -> None:
     database_url, client = _build_client(tmp_path)
     CatalogService(
@@ -371,6 +296,16 @@ def test_admin_audio_workbench_rejects_minimax_route_without_execution_connectio
     ).refresh_catalog()
     seed_verified_capability_evidence_for_catalog(database_url)
     _seed_minimax_audio_model_allowlist(database_url)
+    if decryptable:
+        from app.core.models import ProviderConnection
+        from app.core.secrets import encrypt_provider_connection_secret
+
+        with get_session(database_url) as session:
+            row = session.get_one(ProviderConnection, "minimax")
+            row.secret_ciphertext = encrypt_provider_connection_secret(
+                "synthetic", settings=client.app.state.services.settings,
+            )
+            session.commit()
     seed_site_auth(
         database_url,
         site_id="site_audio_admin",

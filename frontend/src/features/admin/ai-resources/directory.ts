@@ -7,10 +7,12 @@ import type {
   ProviderModelHealth,
   ProviderModelHealthRow,
   SupplierConnection,
+  ProviderModelPreset,
 } from './types';
 
 export type AiResourcesDirectory = {
   connections: SupplierConnection[];
+  modelPresets: ProviderModelPreset[];
   providerModelHealth: ProviderModelHealth | null;
 };
 
@@ -110,6 +112,22 @@ export function normalizeProviderModelHealth(
   };
 }
 
+// Ambiguous or malformed admission must not hide existing connections.
+function normalizeModelPresets(raw: unknown): ProviderModelPreset[] {
+  if (!Array.isArray(raw)) return [];
+  const presets: ProviderModelPreset[] = [];
+  for (const item of raw) {
+    const { id, kind, base_url } = item ?? {};
+    if (typeof id !== 'string' || !/^[a-z0-9_-]+$/.test(id) || presets.some(p => p.id === id)
+      || typeof kind !== 'string' || !kind.trim() || kind !== kind.trim()
+      || typeof base_url !== 'string' || !/^https?:\/\/[^\s]+$/.test(base_url) || !URL.canParse(base_url)) return [];
+    const url = new URL(base_url);
+    if (url.username || url.password || url.search || url.hash) return [];
+    presets.push({ id, kind, base_url });
+  }
+  return presets;
+}
+
 export function normalizeAiResourcesDirectory(
   raw: unknown
 ): AiResourcesDirectory {
@@ -122,6 +140,7 @@ export function normalizeAiResourcesDirectory(
   }
   return {
     connections: value.connections as SupplierConnection[],
+    modelPresets: normalizeModelPresets(value.model_presets),
     providerModelHealth: normalizeProviderModelHealth(
       value.provider_model_health
     ),

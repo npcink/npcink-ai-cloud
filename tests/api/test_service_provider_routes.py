@@ -419,12 +419,12 @@ def test_admin_provider_connections_store_encrypted_credentials_and_project_to_a
         headers=build_internal_headers(idempotency_key="provider-connection-save"),
         json={
             "connection_id": "openai_primary",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI primary",
             "enabled": True,
-            "base_url": "https://api.openai.test/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation", "image_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID, "grok-imagine-image-quality"],
             "config": {
@@ -464,7 +464,7 @@ def test_admin_provider_connections_store_encrypted_credentials_and_project_to_a
         headers=build_internal_headers(idempotency_key="provider-connection-retired-fields"),
         json={
             "connection_id": "legacy_provider_fields",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "display_name": "Legacy provider fields",
             "priority": 10,
@@ -532,12 +532,12 @@ def test_admin_provider_connection_save_returns_json_when_secret_storage_is_unav
         ),
         json={
             "connection_id": "unavailable_secret_storage",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "Unavailable secret storage",
             "enabled": False,
-            "base_url": "https://api.openai.test/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "credential": "provider-connection-test-secret",
         },
     )
@@ -562,7 +562,7 @@ def test_admin_provider_connection_catalog_preview_fetches_models_without_persis
 
     def fake_fetch_catalog(self: object) -> ProviderCatalogSnapshot:
         return ProviderCatalogSnapshot(
-            provider_id="mqzj",
+            provider_id="deepseek",
             display_name="MQZJ",
             adapter_type="openai",
             models=[
@@ -599,12 +599,12 @@ def test_admin_provider_connection_catalog_preview_fetches_models_without_persis
         headers=build_internal_headers(idempotency_key="provider-connection-preview-catalog"),
         json={
             "connection_id": "mqzj_preview",
-            "provider_id": "mqzj",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "MQZJ",
             "enabled": True,
-            "base_url": "https://api.mqzj.top/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "preview-secret-value",
@@ -764,7 +764,7 @@ def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(
 
     def fake_fetch_catalog(self: Any) -> ProviderCatalogSnapshot:
         return ProviderCatalogSnapshot(
-            provider_id="minimax",
+            provider_id="deepseek",
             display_name="MiniMax",
             adapter_type="minimax",
             models=[
@@ -786,7 +786,7 @@ def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(
         )
 
     monkeypatch.setattr(
-        "app.adapters.providers.minimax.MiniMaxProviderAdapter.fetch_catalog",
+        "app.adapters.providers.openai.OpenAIProviderAdapter.fetch_catalog",
         fake_fetch_catalog,
     )
 
@@ -795,12 +795,12 @@ def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(
         headers=build_internal_headers(idempotency_key="provider-connection-preview-full-catalog"),
         json={
             "connection_id": "minimax_preview",
-            "provider_id": "minimax",
-            "provider_type": "minimax",
-            "kind": "minimax",
+            "provider_id": "deepseek",
+            "provider_type": "openai_compatible",
+            "kind": "openai_compatible",
             "display_name": "MiniMax",
             "enabled": True,
-            "base_url": "https://api.minimaxi.com",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": [
                 "text_generation",
                 "image_generation",
@@ -826,6 +826,9 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    from app.domain.provider_connections.admission import _DIRECT
+
+    monkeypatch.setitem(_DIRECT, "openai", ("openai_compatible", ("https://partial-gateway.test/v1",)))
     database_url, client = _build_client(tmp_path)
 
     def fake_fetch_catalog(self: Any) -> ProviderCatalogSnapshot:
@@ -956,12 +959,12 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
         headers=build_internal_headers(idempotency_key="provider-connection-preview-saved-create"),
         json={
             "connection_id": "mqzj_saved",
-            "provider_id": "mqzj",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "MQZJ",
             "enabled": True,
-            "base_url": "https://api.mqzj.top/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "saved-preview-secret",
@@ -971,7 +974,7 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
 
     def fake_fetch_catalog(self: object) -> ProviderCatalogSnapshot:
         return ProviderCatalogSnapshot(
-            provider_id="mqzj",
+            provider_id="deepseek",
             display_name="MQZJ",
             adapter_type="openai",
             models=[
@@ -995,12 +998,12 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
         headers=build_internal_headers(idempotency_key="provider-connection-preview-saved"),
         json={
             "connection_id": "mqzj_saved",
-            "provider_id": "mqzj",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "MQZJ",
             "enabled": True,
-            "base_url": "https://api.mqzj.top/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
         },
@@ -1025,12 +1028,12 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
         ),
         json={
             "connection_id": "minimax_unreadable",
-            "provider_id": "minimax",
-            "provider_type": "minimax",
-            "kind": "minimax",
+            "provider_id": "deepseek",
+            "provider_type": "openai_compatible",
+            "kind": "openai_compatible",
             "display_name": "MiniMax",
             "enabled": True,
-            "base_url": "https://api.minimaxi.com",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["audio_generation"],
             "runtime_profile_ids": [AUDIO_NARRATION_PROFILE_ID],
             "credential": "saved-preview-secret",
@@ -1048,12 +1051,12 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
         headers=build_internal_headers(idempotency_key="provider-connection-preview-unreadable"),
         json={
             "connection_id": "minimax_unreadable",
-            "provider_id": "minimax",
-            "provider_type": "minimax",
-            "kind": "minimax",
+            "provider_id": "deepseek",
+            "provider_type": "openai_compatible",
+            "kind": "openai_compatible",
             "display_name": "MiniMax",
             "enabled": True,
-            "base_url": "https://api.minimaxi.com",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["audio_generation"],
             "runtime_profile_ids": [AUDIO_NARRATION_PROFILE_ID],
         },
@@ -1087,12 +1090,12 @@ def test_admin_provider_connection_catalog_preview_error_hides_upstream_detail(
         headers=build_internal_headers(idempotency_key="provider-connection-preview-error"),
         json={
             "connection_id": "mqzj_preview_error",
-            "provider_id": "mqzj",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "MQZJ",
             "enabled": True,
-            "base_url": "https://api.mqzj.top/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "preview-secret-value",
@@ -1501,12 +1504,12 @@ def test_admin_provider_connection_test_redacts_catalog_fetch_exception(
         headers=build_internal_headers(idempotency_key="provider-catalog-failure-create"),
         json={
             "connection_id": "catalog_failure",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "Catalog failure",
             "enabled": True,
-            "base_url": "https://api.openai.test/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "catalog-secret-value",
@@ -1556,12 +1559,12 @@ def test_admin_provider_connection_test_redacts_catalog_sync_exception(
         headers=build_internal_headers(idempotency_key="provider-sync-failure-create"),
         json={
             "connection_id": "catalog_sync_failure",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "Catalog sync failure",
             "enabled": True,
-            "base_url": "https://api.openai.test/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "catalog-sync-secret-value",
@@ -1571,7 +1574,7 @@ def test_admin_provider_connection_test_redacts_catalog_sync_exception(
 
     def fake_fetch_catalog(self: object) -> ProviderCatalogSnapshot:
         return ProviderCatalogSnapshot(
-            provider_id="openai",
+            provider_id="deepseek",
             display_name="Catalog sync failure",
             adapter_type="openai",
             models=[
@@ -1680,12 +1683,12 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
         headers=build_internal_headers(idempotency_key="provider-connection-test-create"),
         json={
             "connection_id": "openai_testable",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI testable",
             "enabled": True,
-            "base_url": "https://api.openai.test/v1",
+            "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "provider-connection-test-secret",
@@ -1694,7 +1697,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
 
     def fake_fetch_catalog(self: object) -> ProviderCatalogSnapshot:
         return ProviderCatalogSnapshot(
-            provider_id="openai",
+            provider_id="deepseek",
             display_name="OpenAI testable",
             adapter_type="openai",
             models=[
@@ -1754,12 +1757,12 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
         headers=build_internal_headers(idempotency_key="provider-connection-test-update"),
         json={
             "connection_id": "openai_testable",
-            "provider_id": "openai",
+            "provider_id": "deepseek",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "OpenAI testable",
             "enabled": True,
-            "base_url": "https://api.openai.changed.test/v1",
+            "base_url": "https://api.deepseek.com",
             "capability_ids": ["text_generation"],
             "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
         },
@@ -1912,7 +1915,8 @@ def test_admin_provider_connection_test_reports_missing_secret_without_leaking(
         headers=build_internal_headers(idempotency_key="provider-connection-test-missing-create"),
         json={
             "connection_id": "missing_secret_provider",
-            "provider_id": "missing_secret",
+            "provider_id": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
             "provider_type": "openai_compatible",
             "kind": "openai_compatible",
             "display_name": "Missing secret",
@@ -1967,7 +1971,8 @@ def test_admin_provider_connection_success_reports_unavailable_audit_evidence(
         headers=build_internal_headers(idempotency_key="provider-audit-unavailable"),
         json={
             "connection_id": "audit_unavailable_provider",
-            "provider_id": "audit_unavailable",
+            "provider_id": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
             "provider_type": "openai_compatible",
             "display_name": "Audit unavailable",
             "enabled": False,
@@ -2108,7 +2113,8 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
         headers=build_internal_headers(idempotency_key="provider-delete-conflict-create"),
         json={
             "connection_id": "delete_conflict_provider",
-            "provider_id": "delete_conflict",
+            "provider_id": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
             "provider_type": "openai_compatible",
             "display_name": "Delete conflict",
             "enabled": True,
@@ -2130,7 +2136,8 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
         headers=build_internal_headers(idempotency_key="provider-delete-conflict-update"),
         json={
             "connection_id": "delete_conflict_provider",
-            "provider_id": "delete_conflict",
+            "provider_id": "deepseek",
+            "base_url": "https://api.deepseek.com/v1",
             "provider_type": "openai_compatible",
             "display_name": "Delete conflict updated",
             "enabled": True,
@@ -2171,10 +2178,10 @@ def test_provider_create_conflict_and_edit_preserve_saved_credentials(
     database_url, client = _build_client(tmp_path)
     _mock_account_catalog(monkeypatch, ["gpt-5.5"])
     payload = {
-        "connection_id": "create-only-provider", "provider_id": "openai",
+        "connection_id": "create-only-provider", "provider_id": "deepseek",
         "provider_type": "openai_compatible", "kind": "openai_compatible",
         "display_name": "Original", "enabled": True,
-        "base_url": "https://api.openai.test/v1", "capability_ids": ["text_generation"],
+        "base_url": "https://api.deepseek.com/v1", "capability_ids": ["text_generation"],
         "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
         "config": {"model_ids": ["gpt-5.5"]}, "credential": "fixture-original-credential",
     }
@@ -2266,7 +2273,7 @@ def test_admin_model_additions_require_live_account_directory(
     payload: dict[str, Any] = {
         "connection_id": "account_guard", "provider_id": "deepseek",
         "provider_type": "openai_compatible", "kind": "openai_compatible",
-        "base_url": "https://api.example.test/v1", "credential": "fixture-key",
+        "base_url": "https://api.deepseek.com/v1", "credential": "fixture-key",
         "config": {"model_ids": ["phantom"], "model_namespace_prefix": "deepseek"},
         # A forged client preview must never prove membership.
         "metadata": {"model_catalog_preview": {"model_ids": ["phantom"]}},
@@ -2384,7 +2391,9 @@ def test_image_capability_config_survives_refresh_and_removes_disabled_routes(
 ) -> None:
     from app.adapters.providers.openai import OpenAIProviderAdapter
     from app.core.models import CatalogCapabilityEvidence, CatalogInstance
+    from app.domain.provider_connections.admission import _DIRECT
 
+    monkeypatch.setitem(_DIRECT, "openai", ("openai_compatible", ("https://images.example.test/v1",)))
     database_url, client = _build_client(tmp_path)
     model_id = 'gpt-image-2.5-flare'
     partial = False
@@ -2455,10 +2464,10 @@ def test_image_capability_api_rejects_invalid_declaration_before_catalog_fetch(
     response = client.post('/internal/service/admin/provider-connections',
                            headers=build_internal_headers(idempotency_key='invalid-image-choice'),
                            json={
-                               'connection_id': 'image_gateway', 'provider_id': 'openai',
+                               'connection_id': 'image_gateway', 'provider_id': 'deepseek',
                                'provider_type': 'openai_compatible', 'kind': 'openai_compatible',
                                'display_name': 'Images', 'enabled': True,
-                               'base_url': 'https://images.example.test/v1',
+                               'base_url': 'https://api.deepseek.com/v1',
                                'config': {'model_metadata_overrides': {'model': declaration}},
                                'credential': 'test-only-key',
                            })

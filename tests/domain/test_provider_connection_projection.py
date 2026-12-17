@@ -152,7 +152,8 @@ def test_account_preview_excludes_sample_and_configured_model_seeds(
     try:
         service = ProviderConnectionAdminService(database_url, settings)
         preview = service.preview_catalog({
-            "connection_id": "openai", "provider_id": "openai", "kind": "openai",
+            "connection_id": "openai", "provider_id": "deepseek", "kind": "openai_compatible",
+            "base_url": "https://api.deepseek.com/v1",
             "credential": "fixture-key", "config": {"model_ids": ["configured_selection"]},
         })
         assert preview["model_ids"] == ["provider_api"]
