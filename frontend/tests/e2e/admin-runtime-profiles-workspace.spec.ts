@@ -328,7 +328,8 @@ function candidateRow(page: Page, instanceId: string) {
   return page.locator(`[data-instance-id="${instanceId}"]`);
 }
 
-test('text model is the single source for text and vision uses', async ({ page }) => {
+test('text model is the single source for text and vision uses', async ({ page }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'en'));
   const profiles = [
     { ...initialProfiles[0], profile_id: 'wp-ai.short-text', tasks: ['text_generation'], candidate_instance_ids: ['text.primary'] },
     { ...initialProfiles[1], profile_id: 'wp-ai.editorial', tasks: [], candidate_instance_ids: ['text.primary'] },
@@ -372,7 +373,13 @@ test('text model is the single source for text and vision uses', async ({ page }
   await profileRow(page, 'wp-ai.short-text').getByRole('button', { name: /Configure|配置/ }).click();
   const dialog = page.getByRole('dialog', { name: /Configure candidate chain|配置候选链/ });
   await expect(dialog.getByRole('checkbox', { name: /Share|共享/ })).toHaveCount(0);
+  const verifyVision = dialog.getByRole('button', { name: 'Verify vision capability' });
+  await expect(verifyVision).toHaveCount(1);
+  await expect(dialog.locator('[data-ui="capability-verification-notice"]')).toContainText('plain text and JSON only, not images');
+  await expect(dialog.locator('[data-ui="capability-verification-notice"]')).toContainText('up to 2 live requests per model');
   await candidateRow(page, fallbackInstance.instance_id).getByRole('radio').last().check();
+  await expect(verifyVision).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath('shared-slots-1440.png') });
   await dialog.getByRole('button', { name: /Save usage|保存用途/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(writes).toHaveLength(1);
@@ -612,7 +619,7 @@ test('hosted runtime profiles are URL-backed, boundary-focused, and fit a narrow
   await expect(page.getByRole('dialog', { name: /Site media recognition|站内媒体识别/ })).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: /Daily image limit|每日图片上限/i })).toHaveValue('100');
   await expect(page.getByRole('switch', { name: /Enable background media recognition|启用后台媒体识别/i })).toBeDisabled();
-  await expect(page.getByText(/Configure and verify the Text model|请先配置并验证文本模型/i)).toBeVisible();
+  await expect(page.getByText(/Verify vision in Text model|请先在「文本模型」中验证视觉理解/i)).toBeVisible();
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: /Technical information|技术信息/i }).click();
   await expect(page.getByText(/Operation contract|操作合同/i)).toBeVisible();
@@ -671,9 +678,12 @@ test('runtime profile readiness fails closed for unknown and unhealthy primary m
   await expect(unhealthyProfile).toContainText(/Configuration error|配置异常/i);
 });
 
-test('enabled models missing from the latest upstream catalog remain visible for text model verification', async ({ page }) => {
+test('enabled models missing from the latest upstream catalog remain visible for text model verification', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1056, height: 900 });
   await installAdminMocks(page);
   let probeAttempts = 0;
+  let visionAttempts = 0;
+  let saved: ReturnType<typeof projection> | undefined;
   const writes: Array<Record<string, unknown>> = [];
   const policyWrites: Array<Record<string, unknown>> = [];
   let failNextPolicySave = false;
@@ -787,6 +797,10 @@ test('enabled models missing from the latest upstream catalog remain visible for
           },
         },
       });
+      saved = savedProjection;
+      const vision = saved.profiles.find(item => item.profile_id === 'vision.ai')!;
+      Object.assign(vision, { configured_candidate_instance_ids: vision.candidate_instance_ids, candidate_instance_ids: [],
+        blocked_candidates: [{ instance_id: configuredVisionCandidate.instance_id, reason: 'capability_unverified' }] });
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -797,12 +811,26 @@ test('enabled models missing from the latest upstream catalog remain visible for
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify(envelope(visionProjection)),
+      body: JSON.stringify(envelope(saved ?? visionProjection)),
     });
   });
   await page.route('**/api/admin/runtime-profiles/capability-probe', async (route) => {
-    probeAttempts += 1;
     const body = route.request().postDataJSON() as Record<string, unknown>;
+    if (body.capability === 'vision') {
+      visionAttempts += 1;
+      expect(body).toEqual({ capability: 'vision', instance_id: configuredVisionCandidate.instance_id, timeout_ms: 120000 });
+      const evidence = { capability: 'vision', state: 'verified', source: 'provider_probe', revision: 'vision', checked_at: new Date().toISOString(), error_code: '' };
+      if (visionAttempts === 1) {
+        await route.fulfill({ status: 409, json: { ...envelope({ ...evidence, state: 'failed', error_code: 'provider.budget_exceeded' }), status: 'error', error_code: 'provider.budget_exceeded' } });
+        return;
+      }
+      const instance = saved!.available_instances.text.find(item => item.instance_id === body.instance_id)!;
+      Object.assign(instance.capability_evidence, { vision: evidence });
+      Object.assign(saved!.profiles.find(item => item.profile_id === 'vision.ai')!, { candidate_instance_ids: [body.instance_id], blocked_candidates: [] });
+      await route.fulfill({ json: envelope(evidence) });
+      return;
+    }
+    probeAttempts += 1;
     expect(body).toMatchObject({
       capability: 'text',
       instance_id: configuredVisionCandidate.instance_id,
@@ -892,7 +920,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
   expect(alertBox!.y + alertBox!.height).toBeLessThanOrEqual(dialogBox!.y + dialogBox!.height);
 
   await candidateRow(page, configuredVisionCandidate.instance_id).getByRole('button', { name: /Verify text model|验证文本模型/i }).click();
-  await expect(candidateRow(page, configuredVisionCandidate.instance_id)).toContainText(/Capability verified|能力已验证/i);
+  await expect(candidateRow(page, configuredVisionCandidate.instance_id)).toContainText(/Text verified|文本已验证/i);
   await reopenedDialog.getByRole('button', { name: /Save usage|保存用途/i }).click();
   await expect.poll(() => probeAttempts).toBe(2);
   await expect.poll(() => writes.length).toBe(1);
@@ -905,6 +933,24 @@ test('enabled models missing from the latest upstream catalog remain visible for
   await expect(page.getByRole('dialog', { name: /Site media recognition|站内媒体识别/ })).toHaveCount(0);
   await mediaRecognitionDisclosure.getByRole('button', { name: /^Configure$|^配置$/ }).click();
   const recognitionSwitch = page.getByRole('switch', { name: /Enable background media recognition|启用后台媒体识别/i });
+  await expect(recognitionSwitch).toBeDisabled();
+  expect(visionAttempts).toBe(0);
+  await page.getByRole('dialog').getByRole('link', { name: /Configure and verify model|配置并验证模型/ }).click();
+  const verifyVision = candidate.getByRole('button', { name: /Verify vision capability|验证视觉理解/ });
+  await expect(verifyVision).toBeEnabled();
+  await verifyVision.click();
+  await expect(probeAlert).toContainText('provider.budget_exceeded');
+  await expect(candidate).toContainText(/Text verified|文本已验证/);
+  await expect(candidate).toContainText(/Vision verification failed|视觉验证失败/);
+  await page.screenshot({ path: testInfo.outputPath('vision-budget-1056.png') });
+  await verifyVision.click();
+  await expect(candidate).toContainText(/Vision verified|视觉已验证/);
+  await expect(reopenedDialog.getByRole('button', { name: /Save usage|保存用途/ })).toBeEnabled();
+  await page.keyboard.press('Escape');
+  expect(visionAttempts).toBe(2);
+  expect(probeAttempts).toBe(2);
+  expect(writes).toHaveLength(1);
+  await mediaRecognitionDisclosure.getByRole('button', { name: /^Configure$|^配置$/ }).click();
   await expect(recognitionSwitch).toBeEnabled();
   await expect(page.locator('[data-configuration-row="media-recognition-timezone"]')).toContainText(/Platform timezone|平台时区/i);
   await expect(page.locator('[data-configuration-row="media-recognition-timezone"] a')).toHaveAttribute('href', '/admin/service-settings?tab=system');
@@ -920,7 +966,7 @@ test('enabled models missing from the latest upstream catalog remain visible for
   await savePolicy.click();
   await expect(page.getByRole('dialog', { name: /Site media recognition|站内媒体识别/ })).toBeVisible();
   await expect(mediaRecognitionDisclosure).toContainText(/Needs verification|需验证/i);
-  await expect(page.getByText(/Background recognition requires a verified Text model|后台识别需要已通过验证的文本模型/i)).toBeVisible();
+  await expect(page.getByText(/Background recognition requires vision verification|后台识别需要视觉验证/i)).toBeVisible();
   await expect(page.getByRole('link', { name: /Configure and verify model|配置并验证模型/i }).first()).toBeVisible();
   await expect(page.getByRole('spinbutton', { name: /Daily image limit|每日图片上限/i })).toHaveValue('25');
   await savePolicy.click();

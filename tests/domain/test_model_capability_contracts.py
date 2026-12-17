@@ -30,7 +30,7 @@ class _ProbeProvider:
         if self.error:
             raise self.error
         return ProviderExecutionResult(
-            output={"output_text": "OK"},
+            output={"output_text": "circle" if request.run_id.endswith("_1") else "square"},
             latency_ms=1,
             tokens_in=1,
             tokens_out=1,
@@ -119,16 +119,15 @@ def test_vision_probe_keeps_transient_provider_failures_retryable() -> None:
 
 
 @pytest.mark.parametrize(
-    "responses,expected_error,expected_calls",
+    "probe,responses,expected_error",
     [
-        (["READY", '{"status":"ready"}', "circle", "square"], None, 4),
-        (["READY", "ready"], "capability_probe.schema_output_mismatch", 2),
-        (["READY", '{"status":"ready"}', "circle", "circle"],
-         "capability_probe.vision_output_mismatch", 4),
+        (probe_text_model, ["READY", '{"status":"ready"}'], None),
+        (probe_text_model, ["READY", "ready"], "capability_probe.schema_output_mismatch"),
+        (probe_vision, ["circle", "circle"], "capability_probe.vision_output_mismatch"),
     ],
 )
-def test_text_model_probe_requires_structured_output_and_two_distinct_images(
-    responses: list[str], expected_error: str | None, expected_calls: int,
+def test_generation_probes_isolate_text_and_vision(
+    probe, responses: list[str], expected_error: str | None,
 ) -> None:
     class Provider:
         def __init__(self) -> None:
@@ -142,7 +141,7 @@ def test_text_model_probe_requires_structured_output_and_two_distinct_images(
             )
 
     provider = Provider()
-    result = probe_text_model(
+    result = probe(
         provider=provider,
         run_id="run_probe",
         site_id="site_probe",
@@ -154,17 +153,20 @@ def test_text_model_probe_requires_structured_output_and_two_distinct_images(
 
     assert result.error_code == expected_error
     assert result.state == ("verified" if expected_error is None else "verification_failed")
-    assert len(provider.requests) == expected_calls
-    assert len({request.run_id for request in provider.requests}) == expected_calls
+    assert len(provider.requests) == 2
+    assert len({request.run_id for request in provider.requests}) == 2
     assert all(request.retry_count == 0 for request in provider.requests)
     assert {request.instance_id for request in provider.requests} == {"multimodal-instance"}
-    plain, structured = provider.requests[:2]
-    assert "response_format" not in plain.input_payload
-    assert structured.input_payload["response_format"]["type"] == "json_schema"
-    if expected_calls == 4:
-        first, second = (
-            request.input_payload["input"][0]["content"] for request in provider.requests[2:]
-        )
+    if probe is probe_text_model:
+        plain, structured = provider.requests
+        assert "response_format" not in plain.input_payload
+        assert structured.input_payload["response_format"]["type"] == "json_schema"
+        for request in provider.requests:
+            assert request.execution_kind == "text"
+            assert isinstance(request.input_payload["input"][0]["content"], str)
+    else:
+        assert all(req.execution_kind == "vision" for req in provider.requests)
+        first, second = (req.input_payload["input"][0]["content"] for req in provider.requests)
         assert first[0] == second[0]
         assert first[1]["image_url"] != second[1]["image_url"]
 

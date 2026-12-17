@@ -18,7 +18,7 @@ from app.adapters.providers.base import (
     known_provider_cost_usd,
     require_request_context_budget,
 )
-from app.adapters.providers.compatibility import NormalizedProviderUsage
+from app.adapters.providers.compatibility import NormalizedProviderUsage, has_media_input
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
@@ -654,6 +654,14 @@ class RuntimeProviderExecutionService:
             policy=policy,
         )
         if run.status == "failed":
+            return
+        if run.execution_kind == "text" and has_media_input(input_payload):
+            fail_candidate(
+                None,
+                False,
+                "runtime.text_media_not_allowed",
+                "Text requests cannot carry media input",
+            )
             return
         allow_fallback = bool(policy.get("allow_fallback", True))
         connector_primary = policy.get("connector_primary_instance_id")

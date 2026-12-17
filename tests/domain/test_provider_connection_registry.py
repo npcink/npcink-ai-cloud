@@ -343,6 +343,7 @@ def test_flash_responses_default_only_expires_evidence_for_changed_requests(
 ) -> None:
     connection = ProviderConnection(
         connection_id="direct", provider_type="openai_compatible", base_url=url,
+        enabled=True, source_role="execution_source",
         config_json={"secretless": True, "default_reasoning_effort": effort},
     )
     adapter = OpenAIProviderAdapter(
@@ -358,7 +359,7 @@ def test_flash_responses_default_only_expires_evidence_for_changed_requests(
     )
     for capability, builder, old_identity in (
         ("text", text_model_probe_fingerprint, route.text_identity),
-        ("vision", vision_probe_fingerprint, route.identity),
+        ("vision", vision_probe_fingerprint, route.text_identity),
     ):
         _, body = adapter._build_http_request(ProviderExecutionRequest(
             run_id="probe", site_id="site", ability_name="probe", profile_id="text.probe",

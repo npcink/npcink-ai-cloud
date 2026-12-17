@@ -296,7 +296,6 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
         "wp-ai.editorial": "text",
         "wp-ai.classification": "text",
         "text.ai": "text",
-        "vision.ai": "vision",
     }
     independent = {
         "vision.default": ("vision", adapter.instance_id),
@@ -375,7 +374,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                 service.execute(request)
             assert blocked.value.status_code == 503
 
-        # Shared composite text proof must not qualify the same Flash for independent vision.
+        # Neither shared nor independent vision is authorized by text evidence.
+        with pytest.raises(RoutingNoCandidatesError):
+            service.routing_service.resolve(profile_id="vision.ai", execution_kind="vision")
         with pytest.raises(RoutingNoCandidatesError):
             service.routing_service.resolve(profile_id="vision.default", execution_kind="vision")
         with get_session(harness.database_url) as session:
@@ -396,6 +397,14 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                     checked_at=datetime.now(UTC), error_code=None,
                 )
             session.commit()
+        # Both proofs now exist. A text quote still cannot authorize visual input.
+        vision = service.routing_service.resolve(profile_id="vision.ai", execution_kind="vision")
+        assert vision.selected_candidate.text_price_cny == QUOTE
+        with pytest.raises(RuntimeErrorBase, match="native CNY pricing") as blocked:
+            service.execute(replace(runtime_request(
+                idempotency_key="pricing-vision.ai", allow_fallback=False, retry_max=0,
+            ), profile_id="vision.ai", execution_kind="vision"))
+        assert blocked.value.status_code == 503
         for profile_id, (execution_kind, instance_id) in independent.items():
             selected = service.routing_service.resolve(
                 profile_id=profile_id, execution_kind=execution_kind,
@@ -406,3 +415,38 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             for model in (RunRecord, CreditLedgerEntry, ProviderBudgetClaim, ProviderCallRecord):
                 assert session.scalar(select(func.count()).select_from(model)) == 0
             assert session.scalar(select(func.count()).select_from(UsageMeterEvent)) == 0
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"input": [{"role": "user", "content": [{"type": "input_image", "file_id": "test"}]}]},
+        {
+            "messages": [
+                {"role": "user", "content": [{"image_url": {"url": "data:image/png;base64,AA"}}]}
+            ]
+        },
+        {"params": {"input": [{"type": "input_image", "file_id": "test"}]}},
+        {"params": {"extra": {"messages": [{"images": ["test"]}]}}},
+        {"input": [{"type": "function_call_output", "output": [{"type": "input_file"}]}]},
+    ],
+)
+def test_generic_text_cannot_send_media(tmp_path: Path, payload):
+    adapter = provider(outcomes=[])
+    adapter.before_execute = lambda request: pytest.fail("unexpected media dispatch")
+    with runtime_harness(tmp_path, [adapter]) as harness:
+        request = replace(
+            runtime_request(
+                idempotency_key="no-media",
+                allow_fallback=False,
+                retry_max=0,
+            ),
+            input_payload=payload,
+        )
+        for action in (harness.service.resolve, harness.service.execute):
+            with pytest.raises(RuntimeErrorBase) as error:
+                action(request)
+            assert error.value.error_code == "runtime.text_media_not_allowed"
+        with get_session(harness.database_url) as session:
+            for model in (RunRecord, ProviderBudgetClaim, ProviderCallRecord):
+                assert session.scalar(select(model)) is None

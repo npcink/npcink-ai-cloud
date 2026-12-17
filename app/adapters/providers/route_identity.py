@@ -49,13 +49,11 @@ class ProviderRoute:
         if capability not in {"text", "vision"}:
             return self.identity
         upstream_id = resolve_runtime_model_id(instance.model_id, self.namespace)
-        identity = self.identity
-        if capability == "text":
-            # Block a pending protocol change even before catalog refresh.
-            override = model_metadata_override(self.overrides, upstream_id, instance.model_id)
-            if not text_endpoint_matches(instance.endpoint_variant, override):
-                return None
-            identity = self.text_identity
+        # Text and vision use the same endpoint, but have separate evidence.
+        override = model_metadata_override(self.overrides, upstream_id, instance.model_id)
+        if not text_endpoint_matches(instance.endpoint_variant, override):
+            return None
+        identity = self.text_identity
         # Older probes did not send the opt-out even with identical saved config.
         if (
             instance.endpoint_variant == "responses"

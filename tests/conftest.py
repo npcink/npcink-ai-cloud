@@ -410,6 +410,8 @@ def seed_verified_capability_evidence_for_catalog(database_url: str) -> None:
                 route_fingerprint = capability_route_fingerprint(
                     capability=capability, instance=instance, route_identities=routes,
                 )
+                if capability == "vision" and route_fingerprint is None:
+                    continue  # No eligible connection; do not invent a vision proof.
                 assert route_fingerprint is not None
                 evidence = session.scalar(
                     select(CatalogCapabilityEvidence).where(
@@ -612,20 +614,20 @@ def build_portal_bearer_headers(
     return headers
 
 
-def seed_verified_text_model_evidence(database_url: str) -> None:
-    """Explicit fake composite evidence for tests not exercising qualification itself."""
+def seed_verified_text_model_evidence(database_url: str, *, capability: str = "text") -> None:
+    """Explicit fake single-capability evidence for tests not exercising qualification itself."""
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         identities = provider_route_identities(repository.list_enabled_provider_connections())
         for instance in session.query(CatalogInstance).all():
             fingerprint = capability_route_fingerprint(
-                capability="text", instance=instance, route_identities=identities,
+                capability=capability, instance=instance, route_identities=identities,
             )
             if not fingerprint or not {"text", "vision"}.intersection(instance.capability_tags):
                 continue
             repository.upsert_capability_evidence(
                 instance_id=instance.instance_id,
-                capability="text",
+                capability=capability,
                 state="verified",
                 route_fingerprint=fingerprint,
                 source="test_fixture",
