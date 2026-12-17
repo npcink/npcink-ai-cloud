@@ -29,6 +29,7 @@ from app.core.models import (
     ProviderBudgetClaim,
     ProviderCallRecord,
     RunRecord,
+    ServiceSetting,
     Site,
     SiteKnowledgeChunk,
     SiteKnowledgeDocument,
@@ -38,6 +39,7 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
+from app.domain.commercial.service import CommercialService
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.backends import VectorSearchHit
 from app.domain.site_knowledge.contracts import (
@@ -1702,41 +1704,24 @@ def test_writing_support_plan_returns_pre_draft_assistance_without_article_gener
     ]
 
 
-@pytest.mark.parametrize("remote", [False, True], ids=["offline", "unpriced-vl"])
-def test_signed_minimal_site_search_uses_only_cloud_pricing(tmp_path: Path, remote: bool) -> None:
+_VL_SETTINGS = {
+    "site_knowledge_embedding_provider": "siliconflow",
+    "site_knowledge_embedding_model": VL_MODEL,
+    "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
+    "siliconflow_provider_enabled": True,
+    "siliconflow_api_key": "synthetic",
+}
+
+
+def test_signed_minimal_site_search_uses_only_cloud_pricing(tmp_path: Path) -> None:
     provider = _FakeEmbeddingProvider(provider_id="siliconflow")
-    url, _, _, client = _build_client(
-        tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "siliconflow",
-            "site_knowledge_embedding_model": VL_MODEL,
-            "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
-            "siliconflow_provider_enabled": True,
-            "siliconflow_api_key": "synthetic",
-        }
-        if remote
-        else {},
-        providers={"siliconflow": provider},
-    )
+    url, _, _, client = _build_client(tmp_path, providers={"siliconflow": provider})
     payload = {
         "ability_name": "npcink-cloud/site-knowledge-search",
         "contract_version": "site_knowledge_search.v1",
         "execution_pattern": "inline",
         "input": {"query": "站内资料", "write_posture": "suggestion_only"},
     }
-    if remote:
-        forged = _execute(
-            client,
-            {
-                **payload,
-                "policy": {"embedding_price_cny": {"price_input": 0, "max_input_tokens": 1}},
-            },
-            idempotency_key="client-quote",
-        )
-        assert forged["status_code"] == 422
-        (error,) = forged["json"]["detail"]
-        assert error["type"] == "extra_forbidden"
-        assert error["loc"] == ["body", "policy", "embedding_price_cny"]
     first = _execute(client, payload)
     assert first["status_code"] == 200
     data = first["json"]["data"]
@@ -1750,13 +1735,122 @@ def test_signed_minimal_site_search_uses_only_cloud_pricing(tmp_path: Path, remo
         assert not provider.requests
         assert session.scalar(select(ProviderBudgetClaim)) is None
         assert session.scalar(select(ProviderCallRecord)) is None
-        if remote:
-            assert data["status"] == replay["status"] == "failed"
-            assert run.error_code == "provider.budget_configuration_missing"
-        else:
-            assert data["status"] == replay["status"] == "succeeded"
-            assert data["result"]["direct_wordpress_write"] is False
-            assert data["result"]["evidence_gate"]["allows_site_grounded_assertion"] is False
+        assert data["status"] == replay["status"] == "succeeded"
+        assert data["result"]["direct_wordpress_write"] is False
+        assert data["result"]["evidence_gate"]["allows_site_grounded_assertion"] is False
+
+
+@pytest.mark.parametrize(
+    "limits", [None, {"daily_cny": 1}, {"monthly_cny": 5}, {"daily_cny": 1, "monthly_cny": 5}]
+)
+def test_signed_vl_refuses_before_commercial_admission(tmp_path, monkeypatch, limits):
+    provider = _FakeEmbeddingProvider(provider_id="siliconflow")
+    url, _, queue, client = _build_client(
+        tmp_path,
+        settings_overrides=_VL_SETTINGS,
+        providers={"siliconflow": provider},
+    )
+    if limits:
+        with get_session(url) as session:
+            session.add(
+                ServiceSetting(
+                    setting_id="provider_account_spend_budget",
+                    setting_kind="runtime",
+                    enabled=True,
+                    status="ready",
+                    config_json={"providers": {"siliconflow": limits}},
+                )
+            )
+            session.commit()
+    monkeypatch.setattr(
+        CommercialService,
+        "authorize_runtime_request",
+        lambda *a, **kw: pytest.fail("unexpected commercial authorization"),
+    )
+    payload = _search_payload("needle")
+    forged = _execute(
+        client,
+        {
+            **payload,
+            "policy": {"embedding_price_cny": {"price_input": 0, "max_input_tokens": 1}},
+        },
+        idempotency_key="client-quote",
+    )
+    assert forged["status_code"] == 422
+    (error,) = forged["json"]["detail"]
+    assert error["type"] == "extra_forbidden"
+    assert error["loc"] == ["body", "policy", "embedding_price_cny"]
+    payload["input"].update(sync_mode="delete", embedding_price_cny={"price_input": 0})
+    for key, body in (
+        ("injected", payload),
+        ("search", _native_articles()),
+        ("sync", _sync_payload()),
+    ):
+        response = _execute(client, body, idempotency_key=key)
+        assert response["status_code"] == 503
+        assert response["json"]["error_code"] == "provider.budget_configuration_missing"
+    assert queue.consume(0) is None and not provider.requests
+    with get_session(url) as session:
+        for model in (
+            RunRecord,
+            UsageMeterEvent,
+            CreditLedgerEntry,
+            ProviderBudgetClaim,
+            ProviderCallRecord,
+        ):
+            assert session.scalar(select(model)) is None
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_signed_vl_replays_before_refusal_and_allows_maintenance(tmp_path, failed):
+    provider = _FakeEmbeddingProvider(provider_id="siliconflow")
+    providers = {"siliconflow": provider}
+    url, settings, queue, client = _build_client(
+        tmp_path,
+        providers=providers,
+        settings_overrides={
+            **_VL_SETTINGS,
+            "site_knowledge_embedding_model": "BAAI/bge-m3",
+            "site_knowledge_embedding_dimensions": 1024,
+        }
+        if failed
+        else {},
+    )
+    payload = _sync_payload() if failed else _search_payload("needle")
+    first = _execute(client, payload)["json"]["data"]
+    if failed:
+        worker = RuntimeService(url, settings=settings, providers=providers, runtime_queue=queue)
+        assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
+    settings = settings.model_copy(update=_VL_SETTINGS)
+    client = TestClient(
+        create_app(
+            CloudServices(
+                settings=settings,
+                providers=providers,
+                runtime_queue=queue,
+            )
+        )
+    )
+    replay = _execute(client, payload, nonce="replay-old")["json"]["data"]
+    assert replay["idempotent_replay"] and replay["run_id"] == first["run_id"]
+    assert replay["status"] == ("failed" if failed else "succeeded")
+    assert _execute(client, payload, idempotency_key="new")["status_code"] == 503
+    assert queue.consume(0) is None
+    status = _execute(client, _status_payload(), idempotency_key="status")
+    assert status["json"]["data"]["status"] == "succeeded"
+    deletion = _sync_payload()
+    deletion["input"] = {
+        "contract_version": "site_knowledge_sync.v1",
+        "sync_mode": "delete",
+        "source_items": [{"source_type": "post", "source_id": 123}],
+        "operation_source": "admin_selected_delete",
+        "write_posture": "suggestion_only",
+        "direct_wordpress_write": False,
+    }
+    assert _execute(client, deletion, idempotency_key="delete")["status_code"] == 200
+    worker = RuntimeService(url, settings=settings, providers=providers, runtime_queue=queue)
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    assert not provider.requests
 
 
 def _native_articles() -> dict[str, object]:
