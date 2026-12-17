@@ -10,7 +10,11 @@ from sqlalchemy import case, delete, desc, func, select
 from sqlalchemy.orm import Session
 
 from app.adapters.repositories.commercial_usage_repository import CommercialUsageRepository
-from app.core.config import Settings
+from app.core.config import (
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_EMBEDDING_PROVIDER,
+    Settings,
+)
 from app.core.db import get_session
 from app.core.models import (
     RunRecord,
@@ -849,11 +853,11 @@ def _query_hash(query: str) -> str:
 
 
 def _embedding_provider(settings: Settings) -> str:
-    return str(settings.site_knowledge_embedding_provider or "deterministic")[:64]
+    return str(settings.site_knowledge_embedding_provider or DEFAULT_EMBEDDING_PROVIDER)[:64]
 
 
 def _embedding_model(settings: Settings) -> str:
-    return str(settings.site_knowledge_embedding_model or "BAAI/bge-m3")[:191]
+    return str(settings.site_knowledge_embedding_model or DEFAULT_EMBEDDING_MODEL)[:191]
 
 
 def _embedding_dimensions(settings: Settings) -> int:

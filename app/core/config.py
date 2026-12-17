@@ -11,6 +11,14 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.core import database_defaults
 
+BGE_M3_MODEL_ID = "BAAI/bge-m3"
+BGE_M3_DIMENSIONS = 1024
+
+# The deterministic index label is not evidence that a remote model was probed.
+DEFAULT_EMBEDDING_PROVIDER = "deterministic"
+DEFAULT_EMBEDDING_MODEL = BGE_M3_MODEL_ID
+DEFAULT_EMBEDDING_DIMENSIONS = BGE_M3_DIMENSIONS
+
 _ENCRYPTION_KEY_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _CANONICAL_32_BYTE_ROOT_PATTERN = re.compile(r"[A-Za-z0-9_-]{43}=")
 _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
@@ -242,9 +250,9 @@ class Settings(BaseSettings):
     tei_context_window: int = Field(default=8192)
     internal_ops_summarizer_provider_allowlist: str = Field(default="")
     site_knowledge_vector_backend: str = Field(default="postgres_json")
-    site_knowledge_embedding_provider: str = Field(default="deterministic")
-    site_knowledge_embedding_model: str = Field(default="BAAI/bge-m3")
-    site_knowledge_embedding_dimensions: int = Field(default=1024)
+    site_knowledge_embedding_provider: str = Field(default=DEFAULT_EMBEDDING_PROVIDER)
+    site_knowledge_embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL)
+    site_knowledge_embedding_dimensions: int = Field(default=DEFAULT_EMBEDDING_DIMENSIONS)
     site_knowledge_vector_metric_type: str = Field(default="COSINE")
     site_knowledge_comments_enabled: bool = Field(default=False)
     site_knowledge_max_sync_documents_per_run: int = Field(default=500)

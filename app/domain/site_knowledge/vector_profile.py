@@ -43,11 +43,14 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_NAME,
+    SITE_KNOWLEDGE_VECTOR_SPACE_ID,
     SITE_KNOWLEDGE_VECTOR_STORE_COLLECTION,
     SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID,
     SITE_KNOWLEDGE_VECTOR_STORE_PROBE_REVISION,
     SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_ID,
     SITE_KNOWLEDGE_VECTOR_STORE_PROVIDER_NAME,
+    embedding_space_id,
+    matches_vector_profile,
 )
 
 
@@ -76,9 +79,9 @@ class SiteKnowledgeVectorProfileAdminService:
     def get_profile(self) -> dict[str, Any]:
         runtime_settings = self.settings.model_copy(deep=True)
         apply_provider_connection_runtime_settings(runtime_settings)
-        runtime_space = (
-            f"{runtime_settings.site_knowledge_embedding_provider}:"
-            f"{runtime_settings.site_knowledge_embedding_model}"
+        runtime_space = embedding_space_id(
+            provider_id=runtime_settings.site_knowledge_embedding_provider,
+            model_id=runtime_settings.site_knowledge_embedding_model,
         )
         with get_session(self.database_url) as session:
             connection = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
@@ -381,7 +384,7 @@ class SiteKnowledgeVectorProfileAdminService:
                 status_code=409,
             )
 
-        expected_space = self._embedding_space_id()
+        expected_space = SITE_KNOWLEDGE_VECTOR_SPACE_ID
         with get_session(self.database_url) as session:
             chunk_count = int(
                 session.scalar(select(func.count()).select_from(SiteKnowledgeChunk)) or 0
@@ -541,7 +544,7 @@ class SiteKnowledgeVectorProfileAdminService:
                 status_code=409,
             )
 
-        expected_space = self._embedding_space_id()
+        expected_space = SITE_KNOWLEDGE_VECTOR_SPACE_ID
         remaining_mismatch = any(
             str(model or "") != expected_space
             for model in source_session.scalars(
@@ -782,12 +785,7 @@ class SiteKnowledgeVectorProfileAdminService:
             configured
             and row.enabled
             and row.status == "ready"
-            and config.get("site_knowledge_profile_id") == SITE_KNOWLEDGE_VECTOR_PROFILE_ID
-            and config.get("site_knowledge_probe_revision")
-            == SITE_KNOWLEDGE_VECTOR_PROBE_REVISION
-            and config.get("site_knowledge_model_id") == SITE_KNOWLEDGE_VECTOR_MODEL_ID
-            and int(config.get("dimensions") or 0) == SITE_KNOWLEDGE_VECTOR_DIMENSIONS
-            and str(config.get("metric") or "").upper() == SITE_KNOWLEDGE_VECTOR_METRIC
+            and matches_vector_profile(config)
         )
         return {
             "provider_id": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
@@ -886,7 +884,7 @@ class SiteKnowledgeVectorProfileAdminService:
             "index": {
                 "status": index_status,
                 "reason": str(lifecycle.get("reason") or ""),
-                "embedding_space_id": self._embedding_space_id(),
+                "embedding_space_id": SITE_KNOWLEDGE_VECTOR_SPACE_ID,
                 "source_document_count": document_count,
                 "source_chunk_count": chunk_count,
                 "indexed_chunk_count": int(lifecycle.get("indexed_chunk_count") or 0),
@@ -940,7 +938,7 @@ class SiteKnowledgeVectorProfileAdminService:
         return {
             "status": "reindex_required" if chunk_count else "empty",
             "reason": "vector_store_changed" if chunk_count else "no_source_chunks",
-            "embedding_space_id": self._embedding_space_id(),
+            "embedding_space_id": SITE_KNOWLEDGE_VECTOR_SPACE_ID,
             "source_document_count": document_count,
             "source_chunk_count": chunk_count,
             "indexed_chunk_count": 0,
@@ -966,7 +964,7 @@ class SiteKnowledgeVectorProfileAdminService:
         config["site_knowledge_index_lifecycle"] = {
             "status": "reindex_required",
             "reason": reason,
-            "embedding_space_id": self._embedding_space_id(),
+            "embedding_space_id": SITE_KNOWLEDGE_VECTOR_SPACE_ID,
             "source_document_count": document_count,
             "source_chunk_count": chunk_count,
             "indexed_chunk_count": 0,
@@ -1004,7 +1002,7 @@ class SiteKnowledgeVectorProfileAdminService:
             config["site_knowledge_index_lifecycle"] = {
                 "status": status,
                 "reason": reason,
-                "embedding_space_id": self._embedding_space_id(),
+                "embedding_space_id": SITE_KNOWLEDGE_VECTOR_SPACE_ID,
                 "source_document_count": source_document_count,
                 "source_chunk_count": source_chunk_count,
                 "indexed_chunk_count": indexed_chunk_count,
@@ -1018,10 +1016,6 @@ class SiteKnowledgeVectorProfileAdminService:
             row.config_json = config
             row.updated_at = datetime.now(UTC)
             session.commit()
-
-    @staticmethod
-    def _embedding_space_id() -> str:
-        return f"{SITE_KNOWLEDGE_VECTOR_PROVIDER_ID}:{SITE_KNOWLEDGE_VECTOR_MODEL_ID}"
 
     def _apply_verified_vector_store(
         self,

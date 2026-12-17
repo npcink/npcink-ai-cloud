@@ -62,7 +62,6 @@ from app.domain.site_knowledge.service import (
     _apply_evidence_policy,
     _coerce_post_ids,
     _collapse_search_results_by_document,
-    _embedding_space_id,
     _embedding_space_readiness,
     _filter_string_list,
     _normalize_public_taxonomies,
@@ -72,6 +71,7 @@ from app.domain.site_knowledge.service import (
     _resolve_evidence_policy,
     _serialize_search_result,
 )
+from app.domain.site_knowledge.vector_profile_contract import embedding_space_id
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_PORTAL_JWT_SECRET,
@@ -561,7 +561,7 @@ def test_site_knowledge_search_input_helpers_bound_user_controlled_lists() -> No
         )["status"]
         == "ready"
     )
-    assert _embedding_space_id(provider_id="TEI", model_id="BAAI/bge-m3") == "tei:BAAI/bge-m3"
+    assert embedding_space_id(provider_id="TEI", model_id="BAAI/bge-m3") == "tei:BAAI/bge-m3"
     assert _embedding_space_readiness(
         indexed_embedding_models=["tei:BAAI/bge-m3"],
         query_embedding_model="openai:BAAI/bge-m3",

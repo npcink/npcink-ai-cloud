@@ -10,8 +10,7 @@ from app.core.models import ProviderConnection, Site
 from app.domain.site_knowledge.contracts import SiteKnowledgeContractViolation
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.vector_profile_contract import (
-    SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    SITE_KNOWLEDGE_VECTOR_SPACE_ID,
     SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID,
 )
 
@@ -29,7 +28,7 @@ SITE_KNOWLEDGE_MANIFEST_SOURCES_LIMIT = 20000
 
 
 def target_embedding_space_id() -> str:
-    return f"{SITE_KNOWLEDGE_VECTOR_PROVIDER_ID}:{SITE_KNOWLEDGE_VECTOR_MODEL_ID}"
+    return SITE_KNOWLEDGE_VECTOR_SPACE_ID
 
 
 def maintenance_request_id(site_id: str, maintenance_revision: str = "legacy") -> str:
