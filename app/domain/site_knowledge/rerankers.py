@@ -19,6 +19,16 @@ class SiteKnowledgeRerankError(RuntimeError):
         self.error_code = error_code
         self.message = message
 
+    @property
+    def public_reason(self) -> str:
+        if isinstance(self.__cause__, httpx.TimeoutException):
+            return "timeout"
+        if self.error_code.endswith("overloaded"):
+            return "busy"
+        if self.error_code.endswith("invalid_response"):
+            return "invalid_response"
+        return "provider_error"
+
 
 @dataclass(slots=True)
 class RerankOutcome:
@@ -110,7 +120,10 @@ class JinaSiteKnowledgeReranker:
         finally:
             self.request_semaphore.release()
 
-        ranked_items = _parse_jina_results(payload.get("results"), candidate_count=len(candidates))
+        ranked_items = _parse_jina_results(
+            payload.get("results") if isinstance(payload, dict) else None,
+            candidate_count=len(candidates),
+        )
         reranked_candidates: list[dict[str, object]] = []
         seen: set[int] = set()
         for index, score in ranked_items:

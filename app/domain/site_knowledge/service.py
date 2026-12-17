@@ -44,6 +44,7 @@ from app.domain.site_knowledge.contracts import (
     ALLOWED_SEARCH_INTENTS,
     ALLOWED_SYNC_MODES,
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
+    NATIVE_ARTICLES_SURFACE,
     PUBLIC_COMMENT_STATUSES,
     PUBLIC_POST_STATUSES,
     PUBLIC_POST_TYPES,
@@ -1044,9 +1045,10 @@ class SiteKnowledgeService:
         intent = str(input_payload.get("intent") or "site_search").strip()
         if intent not in ALLOWED_SEARCH_INTENTS:
             intent = "site_search"
+        native_articles = input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE
         max_results = coerce_positive_int(
             input_payload.get("max_results"),
-            default=8,
+            default=5 if native_articles else 8,
             maximum=20,
         )
         result_granularity = _normalize_result_granularity(input_payload.get("result_granularity"))
@@ -1080,6 +1082,10 @@ class SiteKnowledgeService:
             "embedding_space_mismatch",
             "semantic_embedding_required",
         }:
+            if native_articles:
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.index_not_ready", "article index is not ready"
+                )
             workflow_support = _workflow_support_for_intent(intent)
             evidence_gate = _evidence_gate([], evidence_policy)
             return {
@@ -1142,85 +1148,53 @@ class SiteKnowledgeService:
             intent=intent,
             query=query,
         )
-        if results is not None:
-            results = self._enrich_search_reference_metadata(
+        sql_count = None
+        if results is None:
+            scored = []
+            for chunk in self.repository.list_search_chunks(
                 site_id=site_id,
-                intent=intent,
-                results=results,
-                source_passages=source_passages,
-            )
-            results, rerank, result_grouping = self._prepare_search_results(
-                intent=intent,
-                query=query,
-                results=results,
-                evidence_policy=evidence_policy,
-                max_results=max_results,
-                result_granularity=result_granularity,
-            )
-            workflow_support = _workflow_support_for_intent(intent)
-            evidence_gate = _evidence_gate(results, evidence_policy)
-            return {
-                "artifact_type": "site_knowledge_results",
-                "composition_role": "site_knowledge_context",
-                "status": "ready",
-                "intent": intent,
-                "workflow_support": workflow_support,
-                "agent_handoff": _agent_handoff_for_search(
+                post_types=post_types,
+                statuses=statuses or ["publish"],
+                source_types=source_types,
+                current_post_id=current_post_id,
+                limit=MAX_FALLBACK_SEARCH_CHUNKS,
+            ):
+                embedding = chunk.embedding_json if isinstance(chunk.embedding_json, list) else []
+                score = cosine_similarity(query_embedding, [float(value) for value in embedding])
+                lexical_bonus = (
+                    0.0
+                    if intent
+                    in {
+                        "media_library_search",
+                        "internal_links",
+                        "related_content",
+                    }
+                    else _lexical_bonus(query, chunk.chunk_text, chunk.title)
+                )
+                scored.append((min(1.0, score + lexical_bonus), chunk))
+
+            sql_count = len(scored)
+            scored.sort(key=lambda item: (-item[0], item[1].post_id, item[1].chunk_index))
+            results = [
+                _serialize_search_result(
+                    post_id=chunk.post_id,
+                    source_type=chunk.source_type,
+                    source_id=chunk.source_id,
+                    parent_post_id=chunk.parent_post_id or 0,
+                    chunk_index=chunk.chunk_index,
+                    title=chunk.title,
+                    url=chunk.url,
+                    chunk_text=chunk.chunk_text,
+                    score=score,
                     intent=intent,
-                    workflow_support=workflow_support,
-                    evidence_gate=evidence_gate,
-                    results=results,
-                ),
-                "evidence_gate": evidence_gate,
-                "rerank": rerank,
-                "retrieval_readiness": retrieval_readiness,
-                "result_granularity": result_granularity,
-                "result_grouping": result_grouping,
-                "results": results,
-                "write_posture": "suggestion_only",
-                "direct_wordpress_write": False,
-            }
-
-        scored = []
-        for chunk in self.repository.list_search_chunks(
-            site_id=site_id,
-            post_types=post_types,
-            statuses=statuses or ["publish"],
-            source_types=source_types,
-            current_post_id=current_post_id,
-            limit=MAX_FALLBACK_SEARCH_CHUNKS,
-        ):
-            embedding = chunk.embedding_json if isinstance(chunk.embedding_json, list) else []
-            score = cosine_similarity(query_embedding, [float(value) for value in embedding])
-            lexical_bonus = (
-                0.0
-                if intent
-                in {
-                    "media_library_search",
-                    "internal_links",
-                    "related_content",
-                }
-                else _lexical_bonus(query, chunk.chunk_text, chunk.title)
+                    query=query,
+                )
+                for score, chunk in scored
+            ]
+        if native_articles:
+            return self._native_article_response(
+                query=query, results=results, evidence_policy=evidence_policy, limit=max_results,
             )
-            scored.append((min(1.0, score + lexical_bonus), chunk))
-
-        scored.sort(key=lambda item: (-item[0], item[1].post_id, item[1].chunk_index))
-        results = [
-            _serialize_search_result(
-                post_id=chunk.post_id,
-                source_type=chunk.source_type,
-                source_id=chunk.source_id,
-                parent_post_id=chunk.parent_post_id or 0,
-                chunk_index=chunk.chunk_index,
-                title=chunk.title,
-                url=chunk.url,
-                chunk_text=chunk.chunk_text,
-                score=score,
-                intent=intent,
-                query=query,
-            )
-            for score, chunk in scored
-        ]
         results = self._enrich_search_reference_metadata(
             site_id=site_id,
             intent=intent,
@@ -1235,8 +1209,9 @@ class SiteKnowledgeService:
             max_results=max_results,
             result_granularity=result_granularity,
         )
-        result_grouping["candidate_window_limit"] = MAX_FALLBACK_SEARCH_CHUNKS
-        result_grouping["candidate_window_limited"] = len(scored) >= MAX_FALLBACK_SEARCH_CHUNKS
+        if sql_count is not None:
+            result_grouping["candidate_window_limit"] = MAX_FALLBACK_SEARCH_CHUNKS
+            result_grouping["candidate_window_limited"] = sql_count >= MAX_FALLBACK_SEARCH_CHUNKS
         workflow_support = _workflow_support_for_intent(intent)
         evidence_gate = _evidence_gate(results, evidence_policy)
 
@@ -1777,14 +1752,58 @@ class SiteKnowledgeService:
             enriched.append(candidate)
         return enriched
 
+    def _native_article_response(
+        self,
+        *,
+        query: str,
+        results: list[dict[str, object]],
+        evidence_policy: dict[str, object],
+        limit: int,
+    ) -> dict[str, Any]:
+        ranked = _rank_search_results_for_query(
+            query, _apply_evidence_policy(results, evidence_policy)
+        )
+        for row in ranked:
+            post_id = row.get("post_id")
+            if (
+                type(post_id) is not int
+                or post_id <= 0
+                or row.get("source_type") != "post"
+                or type(row.get("source_id")) is not int
+                or row["source_id"] != post_id
+            ):
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.invalid_article", "invalid article identity"
+                )
+        documents, _ = _collapse_search_results_by_document(ranked)
+        ordered, rank = self._maybe_rerank_results(query=query, results=documents, articles=True)
+        return {
+            "status": "ready",
+            "search_surface": NATIVE_ARTICLES_SURFACE,
+            "intent": "site_search",
+            "result_granularity": "document",
+            "write_posture": "suggestion_only",
+            "direct_wordpress_write": False,
+            "rerank": {**rank, "candidate_count": len(documents)},
+            "results": [
+                {key: row[key] for key in ("post_id", "source_id", "source_type")}
+                for row in ordered[:limit]
+            ],
+        }
+
     def _maybe_rerank_results(
         self,
         *,
         query: str,
         results: list[dict[str, object]],
+        articles: bool = False,
     ) -> tuple[list[dict[str, object]], dict[str, object]]:
         reranker: SiteKnowledgeReranker | None = self.reranker
+        if articles and not results:
+            return [], {"status": "skipped", "reason": "no_candidates"}
         if reranker is None:
+            if articles:
+                return results, {"status": "disabled"}
             return results, {
                 "status": "disabled",
                 "provider": str(self.settings.site_knowledge_rerank_provider or "disabled"),
@@ -1796,19 +1815,52 @@ class SiteKnowledgeService:
             result for result in results if not bool(result.get("exact_query_match"))
         ]
         try:
-            if exact_results:
-                exact_outcome = reranker.rerank(query=query, results=exact_results)
-                if semantic_results:
-                    semantic_outcome = reranker.rerank(query=query, results=semantic_results)
-                    metadata = dict(exact_outcome.metadata)
-                    metadata["semantic_candidate_count"] = len(semantic_results)
-                    metadata["semantic_status"] = semantic_outcome.metadata.get("status")
-                    return [*exact_outcome.results, *semantic_outcome.results], metadata
-                return exact_outcome.results, exact_outcome.metadata
-
-            outcome = reranker.rerank(query=query, results=results)
-            return outcome.results, outcome.metadata
+            groups = [group for group in (exact_results, semantic_results) if group] or [[]]
+            ordered: list[dict[str, object]] = []
+            metadata: dict[str, object] = {}
+            for group in groups:
+                if articles and len(group) < 2:
+                    ordered.extend(group)
+                    continue
+                outcome = reranker.rerank(query=query, results=group)
+                if articles:
+                    info = outcome.metadata
+                    if (
+                        info.get("status") == "skipped"
+                        and info.get("reason") == "not_enough_candidates"
+                    ):
+                        ordered.extend(group)
+                        continue
+                    originals = {row["post_id"]: row for row in group}
+                    count = info.get("candidate_count")
+                    if (
+                        info.get("status") != "succeeded"
+                        or info.get("provider") != self.settings.site_knowledge_rerank_provider
+                        or len(outcome.results) != len(group)
+                        or {r.get("post_id") for r in outcome.results} != originals.keys()
+                        or type(count) is not int or not 2 <= count <= len(group)
+                        or not all(row.get("reranked") is True for row in outcome.results[:count])
+                    ):
+                        raise SiteKnowledgeRerankError("invalid_response", "invalid ranking")
+                    metadata = {"status": "applied", "provider": info["provider"]}
+                    ordered.extend(originals[row["post_id"]] for row in outcome.results)
+                    continue
+                elif group is groups[0]:
+                    metadata = dict(outcome.metadata)
+                else:
+                    metadata["semantic_candidate_count"] = len(group)
+                    metadata["semantic_status"] = outcome.metadata.get("status")
+                ordered.extend(outcome.results)
+            if articles and not metadata:
+                metadata = {"status": "skipped", "reason": "not_enough_candidates"}
+            return ordered, metadata
         except SiteKnowledgeRerankError as error:
+            if articles:
+                return results, {
+                    "status": "failed",
+                    "reason": error.public_reason,
+                    "fallback": "vector_order",
+                }
             return results, {
                 "status": "failed",
                 "provider": str(self.settings.site_knowledge_rerank_provider or ""),

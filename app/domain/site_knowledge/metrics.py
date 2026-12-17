@@ -21,6 +21,7 @@ from app.core.models import (
 from app.domain.commercial.credits import SITE_KNOWLEDGE_INDEX_METERING_CLASS
 from app.domain.observability import run_metrics
 from app.domain.site_knowledge.contracts import (
+    NATIVE_ARTICLES_SURFACE,
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_STATUS_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
@@ -781,7 +782,9 @@ def _record_search_metric(
         :64
     ]
     metric.result_count = len(results)
-    metric.no_hit = len(results) == 0
+    metric.no_hit = not results and not (
+        input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE and metric.status == "failed"
+    )
     metric.top1_score = round(float(scores[0] if scores else 0.0), 4)
     metric.avg_score = round(sum(scores) / len(scores), 4) if scores else 0.0
     metric.query_hash = _query_hash(query) if query else None
