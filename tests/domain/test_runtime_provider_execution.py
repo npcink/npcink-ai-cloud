@@ -940,7 +940,10 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
 
     assert direct_repository_calls == 0
     assert direct_commercial_calls == 0
-    assert extracted_calls == 10
+    assert extracted_calls == 6
+    # Translation and keyword planning delegate both outcome branches to one metered call.
+    assert sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+               and n.func.attr == "execute_image_prompt" for n in ast.walk(service_tree)) == 2
     search = next(node for node in ast.walk(service_tree) if isinstance(node, ast.FunctionDef)
                   and node.name == "_execute_managed_web_search")
     search_call, = [node for node in ast.walk(search) if isinstance(node, ast.Call)

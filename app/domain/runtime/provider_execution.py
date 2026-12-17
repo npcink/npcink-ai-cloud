@@ -241,6 +241,50 @@ class RuntimeProviderExecutionService:
         self.output_finalizer = output_finalizer
         self.budget_guard = budget_guard
 
+    def execute_image_prompt(
+        self, *, repository: RuntimeRepository, run: RunRecord, candidate: ProviderCandidate,
+        provider: ProviderAdapter, request: ProviderExecutionRequest,
+    ) -> ProviderExecutionResult:
+        retry = request.retry_count
+        session = repository.session
+        if self.needs_text_budget(request.profile_id, "text", [candidate]):
+            budget = self.native_guard()
+            receipt = budget.claim_native_text(
+                session=session, run=run, provider_id=candidate.provider_id, request=request,
+            )
+            dispatch = receipt.require_dispatch()
+            session.commit()
+            try:
+                outcome: ProviderExecutionResult | ProviderExecutionError = provider.execute(dispatch)
+            except ProviderExecutionError as error:
+                outcome = error
+            self.record_native_text_call(
+                repository=repository, run=run, budget=budget, candidate=candidate,
+                receipt=receipt, outcome=outcome, retry_count=retry,
+            )
+        else:
+            # Unbound local samples only; no configured adapter can enter here.
+            try:
+                outcome = self.execute_provider(
+                    provider, request, session=session, run=run, provider_id=candidate.provider_id,
+                )
+                command = ProviderCallEvidenceCommand.from_result(candidate, outcome, retry_count=retry)
+            except ProviderExecutionError as error:
+                if error.error_code == PROVIDER_BUDGET_DISPATCH_REPLAYED:
+                    raise
+                outcome = error
+                command = ProviderCallEvidenceCommand.from_error(
+                    candidate, error, timeout_ms=request.timeout_ms, retry_count=retry,
+                )
+            self.record_provider_call(
+                repository=repository, run=run, command=command,
+                usage_context={"source_type": "image_prompt_translation"}
+                if request.ability_name == "npcink-cloud/image-prompt-translation" else None,
+            )
+        if isinstance(outcome, ProviderExecutionError):
+            raise outcome
+        return outcome
+
     def execute_provider(
         self,
         provider: ProviderAdapter,
@@ -307,7 +351,7 @@ class RuntimeProviderExecutionService:
         attempt = NativeTextBudgetAttempt(
             candidate.provider_id, candidate.model_id, candidate.instance_id, retry_count,
         )
-        image = requires_native_image_pricing(run.profile_id, run.execution_kind)
+        image = candidate.endpoint_variant == "image_generations" and requires_native_image_pricing(run.profile_id, run.execution_kind)
         usage = None if image else outcome.reported_usage
         if not isinstance(usage, NormalizedProviderUsage) or not usage.is_complete():
             usage = None
@@ -328,6 +372,10 @@ class RuntimeProviderExecutionService:
                     raise ValueError("CNY settlement has no matching call evidence")
                 return prior
             context: dict[str, object] = {}
+            if not image and run.execution_kind in ("image_generation", "image_source"):
+                context["source_type"] = (
+                    "image_prompt_translation" if run.execution_kind == "image_generation" else "image_prompt_planner"
+                )
             if image and isinstance(outcome, ProviderExecutionResult):
                 context["image_model_evidence"] = outcome.image_model_evidence
             if usage is not None:
@@ -611,13 +659,7 @@ class RuntimeProviderExecutionService:
                                 session=repository.session, run=run, provider_id=candidate.provider_id,
                                 request=provider_request,
                             )
-                            dispatch_request = native_receipt.dispatch_request
-                            if native_receipt.replayed or dispatch_request is None:
-                                raise ProviderExecutionError(
-                                    PROVIDER_BUDGET_DISPATCH_REPLAYED,
-                                    "provider dispatch already has a budget receipt; not sent again",
-                                )
-                            provider_request = dispatch_request
+                            provider_request = native_receipt.require_dispatch()
                         else:
                             budget_claim = self.budget_guard.claim_for_dispatch(
                                 session=repository.session,

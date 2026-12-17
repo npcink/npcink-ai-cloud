@@ -35,6 +35,7 @@ from app.domain.runtime.errors import (
     RuntimeQuotaExceededError,
 )
 from app.domain.runtime.provider_budget import (
+    IMAGE_PROMPT_ROUTE,
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
     ProviderBudgetService,
 )
@@ -590,6 +591,8 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: case}
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
+            session.commit()  # Resolution reads the edited fixture through a separate session.
+            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot()}
             session.commit()
             repository = RuntimeRepository(session)
             if image_stage == "translation":
@@ -620,9 +623,12 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
             bind_fixture_provider_route(
                 harness.database_url, primary, connection_id=primary.provider_id,
             )
-            candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate()
-            assert chosen is primary and candidate.endpoint_variant == "responses"
-            assert candidate.text_dispatch_fingerprint
+            with get_session(harness.database_url) as session:
+                run = session.get_one(RunRecord, queued.run_id)
+                run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot()}
+                candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(run, RuntimeRepository(session))
+                assert chosen is primary and candidate.endpoint_variant == "responses"
+                assert run.policy_json[IMAGE_PROMPT_ROUTE]["frozen_text_routes"][candidate.instance_id]
 
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
@@ -640,12 +646,13 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
         request.task_backend = {"enabled": True, "mode": "polling"}
         queued = service.execute(request)
         assert queued.status == "queued"
-        candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate()
-        assert chosen is adapter
         budget = ProviderBudgetService()
         with get_session(harness.database_url) as session:
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
+            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot()}
+            candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(run, RuntimeRepository(session))
+            assert chosen is adapter
             _, seed_request = _budget_run(run.run_id)
             receipt = budget.reserve_legacy(
                 session=session, run=run, request=seed_request, provider_id=candidate.provider_id,

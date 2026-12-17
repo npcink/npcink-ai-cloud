@@ -85,6 +85,7 @@ from app.domain.runtime.provider_budget_policy import (
 )
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
+IMAGE_PROMPT_ROUTE = "image_prompt_text_route"
 DEFAULT_CONSERVATIVE_UNPRICED_COST_USD = 0.05
 DEFAULT_WARNING_RATIO = 0.8
 DEFAULT_REQUIRE_PROVIDER_CONFIGURATION = True
@@ -121,6 +122,14 @@ class NativeTextBudgetClaimReceipt:
     warning: bool
     replayed: bool = False  # an existing receipt is not a new dispatch permit
     dispatch_request: ProviderExecutionRequest | None = field(default=None, repr=False)
+
+    def require_dispatch(self) -> ProviderExecutionRequest:
+        if self.replayed or self.dispatch_request is None:
+            raise ProviderExecutionError(
+                PROVIDER_BUDGET_DISPATCH_REPLAYED,
+                "provider dispatch already has a budget receipt; not sent again", retryable=False,
+            )
+        return self.dispatch_request
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,7 +293,7 @@ class ProviderBudgetService:
         self, *, session: Session, run: RunRecord, provider_id: str,
         request: ProviderExecutionRequest,
     ) -> NativeTextBudgetClaimReceipt:
-        """Isolated CNY admission seam; not called by a Provider dispatch path."""
+        """Reserve the frozen text request; only a fresh receipt authorizes dispatch."""
         attempt = NativeTextBudgetAttempt(
             provider_id, request.model_id, request.instance_id, request.retry_count,
         )
@@ -1498,7 +1507,17 @@ class ProviderBudgetService:
         self, run: RunRecord, attempt: NativeTextBudgetAttempt,
     ) -> tuple[str, dict[str, object], str, str]:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
-        quote, rates, endpoint, proof = self._native_route(run.execution_kind, policy, attempt)
+        kind = run.execution_kind
+        key = self._native_key(run, attempt)
+        if kind in ("image_generation", "image_source"):
+            # The parent image/query keeps its own route and receipt.
+            prompt = policy.get(IMAGE_PROMPT_ROUTE)
+            if not isinstance(prompt, dict):
+                raise self._native_budget_error("missing frozen image prompt route")
+            policy = prompt
+            kind = "text"
+            key = f"prompt:{key}"
+        quote, rates, endpoint, proof = self._native_route(kind, policy, attempt)
         quote_tag = self._stable_id(json.dumps(
             {
                 "rates": rates, "source": quote["source"], "revision": quote["revision"],
@@ -1507,7 +1526,7 @@ class ProviderBudgetService:
             ensure_ascii=False, sort_keys=True, separators=(",", ":"),
         ))
         # Keep the attempt key fixed: changed route evidence is a conflict, not a second permit.
-        return self._native_key(run, attempt), quote, quote_tag, endpoint
+        return key, quote, quote_tag, endpoint
 
     def _native_key(self, run: RunRecord, attempt: NativeTextBudgetAttempt) -> str:
         identity = json.dumps((

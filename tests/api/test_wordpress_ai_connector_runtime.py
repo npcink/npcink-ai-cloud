@@ -1372,7 +1372,7 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         ):
             expected = run.policy_json[field]
             if field == "routing_candidates":
-                expected = [{k: v for k, v in row.items() if k != "image_price_cny"} for row in expected]
+                expected = [{k: v for k, v in row.items() if k not in {"image_price_cny", "text_price_cny"}} for row in expected]
             assert expected == plan[field], field
         assert plan["max_retries"] == plan["retry_max"] == 0
         assert plan["allow_fallback"] is enabled
@@ -5730,3 +5730,82 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_pat
         assert [(e.meter_key, e.quantity) for e in costs] == ([('cost_cny', 0)] if case == 'free' else [])
         if costs:
             assert costs[0].payload_json['image_model_evidence'] == 'direct_request'
+
+
+@pytest.mark.parametrize("case", ["paid", "free", "unpriced", "timeout", "changed", "stale"])
+def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, monkeypatch, case):
+    url, client, provider = _build_client(tmp_path, price_text=True)
+    _price_image(url, client, price=0.125, budget=False)
+    with get_session(url) as session:
+        CatalogRepository(session).upsert_routing_binding(
+            profile_id="text.free-gpt55", candidate_instance_ids=[WP_TEXT_FIXTURE_INSTANCES[0]],
+            selection_policy_json={"strategy": "ordered"}, revision="fixture",
+        )
+        model = session.get_one(CatalogModel, "gpt-wp-ai-connector-test")
+        if case == "unpriced":
+            model.raw_json = {}
+        elif case == "free":
+            model.raw_json = {"text_price_cny": {**model.raw_json["text_price_cny"], "price_input": 0, "price_output": 0}}
+        session.commit()
+    sent = []
+
+    def send(request):
+        sent.append(request.url.path)
+        body = json.loads(request.content)
+        with get_session(url) as session:
+            claims = list(session.scalars(select(ProviderBudgetClaim)))
+            assert len(claims) == 2 * len(sent)
+            assert [c.status for c in claims].count("claimed") == 2
+        if request.url.path == "/v1/responses":
+            assert body["max_output_tokens"] == 700
+            if case == "timeout":
+                raise httpx.ReadTimeout("mock")
+            return httpx.Response(200, json={"status": "completed", "output_text": "A calm office scene",
+                                            "usage": {"input_tokens": 100, "output_tokens": 10}})
+        assert body["prompt"] == "A calm office scene"
+        return httpx.Response(200, json={"model": body["model"], "data": [
+            {"b64_json": base64.b64encode(_generated_png_bytes()).decode()},
+        ]})
+
+    adapter = OpenAIProviderAdapter(base_url=provider.base_url, api_key="fixture", transport=httpx.MockTransport(send))
+    bind_fixture_provider_route(url, adapter)
+    adapter.provider_connection_id = "openai"
+    monkeypatch.setitem(client.app.state.services.providers, "openai", adapter)
+    payload = _image_payload({"prompt": "办公室插图", "review": {
+        "source_prompt_reviewed_by_operator": True, "prompt_translation_mode": "required",
+    }})
+    if case in ("changed", "stale"):
+        payload.update(execution_pattern="whole_run_offload", task_backend={
+            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred", "polling_interval_sec": 1,
+        })
+    response = _execute(client, payload, idempotency_key="translate")
+    assert response.status_code == 200, response.text
+    if case in ("changed", "stale"):
+        assert not sent
+        with get_session(url) as session:
+            if case == "changed":
+                session.get_one(CatalogModel, "gpt-wp-ai-connector-test").raw_json = {}
+            else:
+                session.get_one(ProviderConnection, "openai").base_url = "https://changed.invalid"
+            session.commit()
+        worker = RuntimeService(url, settings=client.app.state.services.settings, providers={"openai": adapter})
+        assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
+    assert _execute(client, payload, idempotency_key="translate", trace_id="image-replay-002").json()["data"]["idempotent_replay"]
+    success = case in ("changed", "free", "paid")
+    assert sent == (["/v1/responses", "/v1/images/generations"] if success else
+                    ["/v1/responses"] if case == "timeout" else [])
+    with get_session(url) as session:
+        run = session.scalars(select(RunRecord)).one()
+        assert run.status == ("succeeded" if success else "failed"), run.error_code
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent) and all(c.run_id == run.run_id and c.unit == "CNY" for c in claims)
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
+        if case == "timeout":
+            assert all(c.actual_cost is None and c.reserved_cost > 0 for c in claims)
+        events = list(session.scalars(select(UsageMeterEvent).order_by(UsageMeterEvent.id)))
+        assert not any(e.meter_key == "cost" for e in events)
+        assert [e.quantity for e in events if e.meter_key == "cost_cny"] == (
+            [0 if case == "free" else 0.00028, 0.125] if success else []
+        )
+        if sent:
+            assert next(e for e in events if e.meter_key == "provider_calls").payload_json["source_type"] == "image_prompt_translation"

@@ -55,7 +55,7 @@ P2f 的报价由受控入口写入目录 `text_price_cny`；普通连接、普�
 
 **P2i 补充：** 搜索的成功结果和异常不再转抄预算回执 ID；日／月凭证仍由搜索内部结算，按父 run 查证。搜索、Reader、图片来源仍走原路径；缺核实的人民币费率／明确免费依据及每查询／页／源、失败与重试的收费规则，不启用人民币派发，不把旧默认零当免费。
 
-P2 剩余旧写点：搜索／Reader 的显式与隐式派发，知识库向量与图像证据，图片提示直调，管理试跑／能力探测、视觉和独立模型。先清各在用商业路径的旧正成本写方，再撤 FX；逐一处理仍依赖旧预占的实际调用后再删除 USD 预占。不以未知价当免费，不影响历史读取。
+P2 仍需核验或替换的旧写点：非本地知识库向量与图像证据、管理试跑／能力探测、视觉和其他独立模型。先清各在用商业路径的旧正成本写方，再撤 FX；逐一处理仍依赖旧预占的实际调用后再删除 USD 预占。不以未知价当免费，不影响历史读取。
 
 ### 已批准的减法调整：先修 Responses，再替换来源
 
@@ -98,8 +98,9 @@ P2 剩余旧写点：搜索／Reader 的显式与隐式派发，知识库向量�
 - **B7 第一批（开发分支，未部署）。** `wp-ai.short-text` 绑定供 editorial、classification 和 `text.ai`（Smart Ask/FAQ）共用；运行时按已验证实例冻结协议，Chat 证明不能用于 Responses。探测和单模型试跑共用 `compatibility.single_user_input`；同型号异协议试跑 409、无预占，未知协议不再隐式走 Chat。封网覆盖签名工具多轮、推理、预算、重放和失败不换协议。`vision.ai` 共享候选不等于文本计费；不改辅助摘要、Qwen、LiteLLM 默认、Ollama 向量、图像及音频专用接口。
 - **B7 辅助路径（封网核对）。** 未声明的兼容目录按运营声明→同实例已存协议→新模型默认 Chat，漏列且无证据不可用；LiteLLM `/model/info` 仍用该文本默认，`mode=chat` 不证明 Responses。`get_ops_summary` 白名单摘要硬编码 Chat，Service 和 Portal 入口均暂停，恢复前须另验协议，不能借用 WP 证明。图片提示翻译和规划从 `text.free-gpt55` 或解析失败后的 `text.balanced` 取实例，复用主链的 `text_adapter_matches` 校验选中实例与实际适配器绑定，失配不预占、不转备用。未新增查询，不改协议、价格或重试。
 - **B8 搜索退役（分批）。** 联查执行代码、连接配置、后台、环境与部署选择、测试和文档。已关退役搜索及 Reader 新建、重启和探测，旧行允许查看、停用与清凭据。后台仅列两家可配置搜索，按现有连接识别，缺有效报价明确不可用；删除 34 个旧搜索环境字段及校验，不再向 Settings 投影；`web_search_count` 只统计环境投影（零），不代表可用性，按连接与分项报价核对。保留 DeepSeek 通搜／单页、知乎内容／热榜各自计价、知识库 Jina 重排。
-- **B8 美元减法。** 删除无写方的请求级美元下限、预算键隐式币种和孤立美元格式化器。先替换普通候选及图片提示辅助调用、非本地向量，再收口能力探测和单模型试跑的旧预占；未替换前保留配置级无价保护。普通调用仍可将正美元成本经 `_runtime_mixin` 和当前 FX 写为 `cost` 与 `cost_cny`；清完正成本写方才撤换汇和后台汇率设置，最后退出旧预占，保留历史凭证及在途防重。
+- **B8 美元减法。** 删除无写方的请求级美元下限、预算键隐式币种和孤立美元格式化器。受管文本及图片提示见下两项。接着替换非本地向量及其他非文本旧路径，再收口能力探测和单模型试跑的旧预占；未替换前保留配置级无价保护。尚未替换的调用仍可将正美元成本经 `_runtime_mixin` 和当前 FX 写为 `cost` 与 `cost_cny`；清完正成本写方才撤换汇和后台汇率设置，最后退出旧预占，保留历史凭证及在途防重。
 - **B8 受管文本迁移。** 普通文本（含 `text.balanced`、`text.free-gpt55`）经 `RuntimeService` 接纳／worker → `execute_candidate_chain`；旧路径在无价时仍可走美元，有人民币标记反而被拒。改按连接身份要求整链冻结报价与日月限额，不以有无报价选择币种。公开 resolve 不回传内部价格与指纹。签名内联／队列两种普通用途原 18 例中 14 红；修复后补零价，封网变更门禁 247 过、另验契约及运行事务 113 过。另两处图片提示辅助调用原来直接 `execute_provider` → `record_provider_call` 写旧金额：必需翻译失败停止，选用的规划失败退规则；不得借用图片报价或覆盖父运行。
+- **B8 图片提示。** `_image_prompt_snapshot` 仅为必需翻译和显式非快速规划冻结首选文本实例，派发前核对连接、协议及适配器。`execute_image_prompt` 用父 `run_id` 下独立的 `prompt:` 凭证，提交预占后才发，计量沿用 `record_native_text_call`。辅助失败仍可能已有运行接纳；无价不发，已发无量保守占用，翻译停止出图、规划退规则。未绑定开发样例不代表付费授权。签名翻译原 6 例中 5 红；封网修后含改价、漂移、超时、零价与图库对照，变更门禁 452 过、另验执行与私有 PG 预算等 398 过。
 - **B3 只读结论：** `compatibility.DEFAULT_TEXT_ENDPOINT` 仍供 OpenAI 兼容目录未声明端点时及 LiteLLM 非向量目录使用，迁移这些调用方前不得删除。
 - **A2 静态核对：** `m4:preview:sync` 按当前工作树打包，含未忽略的未跟踪文件，不接受指定提交。获准后用独立、干净的 detached 工作树核完整 SHA 与包清单，不能从开发分支 HEAD 同步；依赖或编排不符即停。脚本可在 API 排空前迁移，超时仍能继续，`recover` 只启动容器，不能代替停写或恢复备份。
 - **A2 早期预检（历史停止记录）。** 固定干净 `0be15d9e` 打包预演与 M4 镜像、编排、配置指纹匹配；SSH 指纹匹配，检查时无操作锁，`e460e4bc`／0094 健康，运行表仅终态、`claimed` 为 0（不是停写证明）。唯一 Flash Responses 证明有效。已批准 DeepSeek 输入／命中／输出 ¥2／0.04／8 每百万 token，日／月 ¥1／5；SiliconFlow 日／月 ¥3／15，接受旧图片生成暂不可用。旧 USD 0.5／2.5 是 Cloud 预算，非厂商币种。均未写入，未停服、迁移、同步或实发。当时 A3 仅做模拟预检，后续交付见本节首项。
@@ -248,7 +249,7 @@ P2 剩余旧写点：搜索／Reader 的显式与隐式派发，知识库向量�
 |---|---|---|
 | 换日常主模型 | 已接入且已验证时，只改 `wp-ai.short-text` 的人工主备；共享关系改 `runtime_candidate_source_profile_id`（[P] 22–25） | `test_text_ai_follows_current_text_chain_without_reviving_legacy_binding`：下次选路跟随新绑定，不复活旧绑定。`test_admin_runtime_profiles_updates_hosted_candidates`：刷新不覆盖手选。独立超时、视觉资格、图片和旧队列不随之改写。 |
 | 接兼容厂家 | AI 资源建 `openai_compatible` 连接、选完整上游 ID，验证实际端点后再绑定。[P] 5、9–11、13；不新增开关、厂商类或菜单 | `test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supplier`、`test_text_chain_shares_connection_reads_and_requires_exact_evidence`。有目录不等于获准派发；专用协议另证。 |
-| 改普通文本价 | 连接 `config.model_metadata_overrides[上游 ID]`；旧版先核指纹，刷新后核目录和候选。[P] 4、11、36；不调整历史或展示参考价 | `test_openai_adapter_estimates_deepseek_cache_aware_pricing`：零价、缺价、旧费率有别。`test_accounting_cost_aggregation_does_not_reprice_missing_cny_snapshots`；另见下方改价对照。 |
+| 改普通文本价 | 只用内部 `PUT /internal/service/admin/provider-connections/{connection_id}/text-price` 核对实例、协议及版本；不以裸价或连接表单补齐。 | `test_native_text_static_preflight_before_commercial_acceptance`：签名内联、队列改价、无价与零价。 |
 | 改超时 | 托管画像运行值用毫秒，`apply_managed_policy` 投影；普通契约秒转毫秒看 `policy_with_execution_limits`；连接网络超时见 [P] 27 | `test_managed_policy_projects_profile_runtime_controls`：12,001 ms 只在契约显示 13 秒。`test_site_qa_candidates_share_the_provider_time_budget`：切换不能重置总预算。 |
 | 改重试次数 | 普通画像有效上限由 `model_max_retries` 读取，执行看 `execute_candidate_chain`；固定槽约束只改 `enforce_policy_within_execution_contract` | `test_retryable_error_marks_exhaustion_after_the_configured_last_attempt`、`test_commercial_override_cannot_reopen_connector_slot_retries`。上限不是实际次数；显式零与缺省不同。 |
 | 查失败和费用 | 先按站点、时间窗、`run_id` 查，见下方；[R] 21、27 | `test_exact_run_lookup_keeps_site_window_and_auth_boundaries`、`test_failed_run_records_metered_provider_cost_and_purge_keeps_ledger`。失败不等于没消耗。 |

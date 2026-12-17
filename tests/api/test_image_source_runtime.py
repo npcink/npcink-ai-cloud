@@ -60,9 +60,12 @@ from app.domain.site_knowledge.service import SiteKnowledgeService
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_PORTAL_JWT_SECRET,
+    bind_fixture_provider_route,
     build_auth_headers,
     merge_json_headers,
+    seed_openai_model_allowlist,
     seed_site_auth,
+    seed_text_pricing,
 )
 
 # Synthetic prices only, never provider defaults.
@@ -1183,6 +1186,58 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
             )
         )
     assert [call.provider_id for call in provider_calls] == ["unsplash"]
+
+
+@pytest.mark.parametrize("case", ["priced", "missing", "over-limit", "timeout", "automatic"])
+def test_signed_native_keyword_planning_is_not_a_second_stock_query(tmp_path, monkeypatch, case):
+    sent = []
+
+    def send(request):
+        sent.append(request.method)
+        if request.method == "POST":
+            assert request.url.path == "/v1/responses"
+            if case == "timeout":
+                raise httpx.ReadTimeout("mock")
+            assert json.loads(request.content)["max_output_tokens"] == 900
+            return httpx.Response(200, json={"status": "completed", "output_text": "{}",
+                                            "usage": {"input_tokens": 100, "output_tokens": 10}})
+        return httpx.Response(200, json={"results": []})
+
+    provider = OpenAIProviderAdapter(sample_catalog_profile="free-gpt55", transport=httpx.MockTransport(send))
+    url, client = _build_client(tmp_path, providers={"openai": provider})
+    seed_openai_model_allowlist(url, model_ids=["gpt-5.5"])
+    bind_fixture_provider_route(url, provider)
+    provider.allow_http_without_api_key = True
+    with get_session(url) as session:
+        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        prices = setting.config_json["providers"]
+        if case != "missing":
+            session.delete(setting)
+            session.flush()
+            seed_text_pricing(session, ["openai-global-free-gpt55"], daily_cny=0.000001 if case == "over-limit" else 1)
+            session.flush()
+            setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
+        setting.config_json = {"providers": {**prices, **setting.config_json["providers"]}}
+        session.commit()
+    original_client = httpx.Client
+    monkeypatch.setattr(httpx, "Client", lambda **kw: original_client(**{**kw, "transport": httpx.MockTransport(send)}))
+    payload = _payload({"generate_keywords": case != "automatic", "latency_mode": "complete"})
+    data = _execute(client, payload).json()["data"]
+    assert data["status"] == "succeeded", data
+    assert _execute(client, payload, nonce="planner-repeat").json()["data"]["idempotent_replay"]
+    dispatched = case in ("priced", "timeout")
+    assert sent == (["POST", "GET"] if dispatched else ["GET"])
+    with get_session(url) as session:
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent) and all(c.run_id == data["run_id"] and c.unit == "CNY" for c in claims)
+        assert [c.actual_cost for c in claims if c.provider_id == "openai"] == (
+            [None if case == "timeout" else 0.00028] * (2 if dispatched else 0)
+        )
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
+        assert [e.quantity for e in session.scalars(select(UsageMeterEvent).where(
+            UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
+        ).order_by(UsageMeterEvent.id))] == ([0.00028] if case == "priced" else []) + [_PRICES["unsplash"]]
+        assert [e.source_type for e in session.scalars(select(CreditLedgerEntry))].count("image_recommendation") == 1
 
 
 def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_available(

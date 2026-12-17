@@ -198,6 +198,7 @@ from app.domain.runtime.models import (
     uses_run_queue,
 )
 from app.domain.runtime.provider_budget import (
+    IMAGE_PROMPT_ROUTE,
     NativeTextBudgetSettlement,
     ProviderBudgetService,
     has_saved_text_price_cny,
@@ -629,6 +630,11 @@ class RuntimeService:
                 repository, request.execution_kind, merged_policy, resolution.candidates,
                 native_text=native_text, profile_id=request.profile_id, count=request.input_payload.get("n", 1),
             )
+            merged_policy.pop(IMAGE_PROMPT_ROUTE, None)
+            if self._requires_image_artifact(request) and self._dict_or_empty(
+                request.input_payload.get("review"),
+            ).get("prompt_translation_mode") == "required":
+                merged_policy[IMAGE_PROMPT_ROUTE] = self._image_prompt_snapshot()
             selected_candidate = resolution.selected_candidate
 
             if connector_envelope is not None:
@@ -3013,7 +3019,7 @@ class RuntimeService:
 
         try:
             candidate, provider, profile_id, timeout_ms = (
-                self._resolve_image_prompt_planner_candidate()
+                self._resolve_image_prompt_planner_candidate(run, repository)
             )
         except RoutingError:
             provider = None
@@ -3048,28 +3054,14 @@ class RuntimeService:
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
         max_retries = model_max_retries(policy)
         result: ProviderExecutionResult | None = None
-        successful_retry_count = 0
         for retry_count in range(max_retries + 1):
             try:
-                result = self.provider_execution_service.execute_provider(
-                    provider,
-                    replace(request, retry_count=retry_count),
-                    session=repository.session,
-                    run=run,
-                    provider_id=candidate.provider_id,
+                result = self.provider_execution_service.execute_image_prompt(
+                    repository=repository, run=run, candidate=candidate, provider=provider,
+                    request=replace(request, retry_count=retry_count),
                 )
-                successful_retry_count = retry_count
                 break
             except ProviderExecutionError as error:
-                if error.error_code != PROVIDER_BUDGET_DISPATCH_REPLAYED:
-                    self.provider_execution_service.record_provider_call(
-                        repository=repository,
-                        run=run,
-                        command=ProviderCallEvidenceCommand.from_error(
-                            candidate, error, timeout_ms=timeout_ms, retry_count=retry_count,
-                        ),
-                        usage_context={"source_type": "image_prompt_translation"},
-                    )
                 taxonomy = get_error_taxonomy(error.error_code)
                 if retry_count < max_retries and error.retryable and taxonomy.retryable:
                     continue
@@ -3084,14 +3076,6 @@ class RuntimeService:
         if result is None:
             return input_payload
 
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand.from_result(
-                candidate, result, retry_count=successful_retry_count,
-            ),
-            usage_context={"source_type": "image_prompt_translation"},
-        )
         translated_prompt = " ".join(str(result.output.get("output_text") or "").split())[:4000]
         if not translated_prompt or self._contains_cjk(translated_prompt):
             self.run_lifecycle_service.fail_run(
@@ -3634,6 +3618,12 @@ class RuntimeService:
                     repository=repository,
                     idempotent_replay=True,
                 )
+
+            merged_policy.pop(IMAGE_PROMPT_ROUTE, None)
+            if (request.ability_name in IMAGE_SOURCE_ABILITIES
+                    and not self._image_source_fast_first(request.input_payload)
+                    and self._image_source_manual_keyword_generation(request.input_payload)):
+                merged_policy[IMAGE_PROMPT_ROUTE] = self._image_prompt_snapshot()
 
             commercial_decision = self.commercial_service.authorize_runtime_request(
                 session=session,
@@ -5565,7 +5555,7 @@ class RuntimeService:
 
         try:
             candidate, provider, profile_id, timeout_ms = (
-                self._resolve_image_prompt_planner_candidate()
+                self._resolve_image_prompt_planner_candidate(run, repository)
             )
         except RoutingError as error:
             return {
@@ -5595,22 +5585,10 @@ class RuntimeService:
             ),
         )
         try:
-            provider_result = self.provider_execution_service.execute_provider(
-                provider,
-                request,
-                session=repository.session,
-                run=run,
-                provider_id=candidate.provider_id,
+            provider_result = self.provider_execution_service.execute_image_prompt(
+                repository=repository, run=run, candidate=candidate, provider=provider, request=request,
             )
         except ProviderExecutionError as error:
-            if error.error_code != PROVIDER_BUDGET_DISPATCH_REPLAYED:
-                self.provider_execution_service.record_provider_call(
-                    repository=repository,
-                    run=run,
-                    command=ProviderCallEvidenceCommand.from_error(
-                        candidate, error, timeout_ms=timeout_ms,
-                    ),
-                )
             return {
                 "status": "failed",
                 "error_code": error.error_code,
@@ -5621,11 +5599,6 @@ class RuntimeService:
                 "prompt_candidates": [],
             }
 
-        self.provider_execution_service.record_provider_call(
-            repository=repository,
-            run=run,
-            command=ProviderCallEvidenceCommand.from_result(candidate, provider_result),
-        )
         prompt_candidates = self._parse_image_prompt_planner_output(
             provider_result.output.get("output_text"),
         )
@@ -5647,27 +5620,38 @@ class RuntimeService:
             "prompt_candidates": prompt_candidates,
         }
 
+    def _image_prompt_snapshot(self) -> dict[str, object]:
+        for profile in (FREE_GPT55_TEXT_PROFILE_ID, LEGACY_BALANCED_TEXT_PROFILE_ID):
+            try:
+                route = self.routing_service.resolve(profile_id=profile, execution_kind="text")
+            except RoutingError:
+                continue
+            # Only resolution failure may select another profile. No dispatch fallback.
+            return {
+                **self._apply_routing_snapshot({}, replace(route, candidates=[route.selected_candidate])),
+                "profile_id": route.profile_id,
+                "timeout_ms": model_timeout_ms(route.default_policy, default=12_000),
+            }
+        return {}
+
     def _resolve_image_prompt_planner_candidate(
-        self,
+        self, run: RunRecord, repository: RuntimeRepository,
     ) -> tuple[RoutingCandidate, ProviderAdapter | None, str, int]:
-        try:
-            resolution = self.routing_service.resolve(
-                profile_id=FREE_GPT55_TEXT_PROFILE_ID, execution_kind="text",
-            )
-        except RoutingError:
-            # Legacy fallback during resolution only; never retry a provider call here.
-            resolution = self.routing_service.resolve(
-                profile_id=LEGACY_BALANCED_TEXT_PROFILE_ID, execution_kind="text",
-            )
-        candidate = resolution.selected_candidate
+        snapshot = self._dict_or_empty((run.policy_json or {}).get(IMAGE_PROMPT_ROUTE))
+        candidates = self._deserialize_routing_candidates(snapshot)
+        profile = str(snapshot.get("profile_id") or "")
+        if len(candidates) != 1 or profile not in (FREE_GPT55_TEXT_PROFILE_ID, LEGACY_BALANCED_TEXT_PROFILE_ID):
+            raise RoutingNoCandidatesError(profile)
+        candidate, = candidates
         provider = self.providers.get(candidate.provider_id)
-        # Do not resolve a different profile around native pricing or a stale worker adapter.
-        if candidate.text_price_cny is not None or not text_adapter_matches(
-            candidate, provider, candidate.text_dispatch_fingerprint,
-        ):
-            raise RoutingNoCandidatesError(resolution.profile_id)
-        timeout_ms = model_timeout_ms(resolution.default_policy, default=12_000)
-        return candidate, provider, resolution.profile_id, timeout_ms
+        if FROZEN_TEXT_ROUTES in snapshot:
+            if not self._dict_or_empty(snapshot[FROZEN_TEXT_ROUTES]).get(candidate.instance_id) or not frozen_text_routes_match(
+                CatalogRepository(repository.session), policy=snapshot, candidates=candidates, adapters=self.providers,
+            ):
+                raise RoutingNoCandidatesError(profile)
+        elif candidate.text_price_cny is not None or not text_adapter_matches(candidate, provider, None):
+            raise RoutingNoCandidatesError(profile)
+        return candidate, provider, profile, model_timeout_ms(snapshot, default=12_000)
 
     @staticmethod
     def _image_prompt_text_request(
@@ -5685,6 +5669,7 @@ class RuntimeService:
             endpoint_variant=candidate.endpoint_variant,
             trace_id=run.trace_id or run.run_id,
             input_payload=input_payload,
+            context_window=candidate.context_window,
             policy={"storage_mode": "result_only"},
             timeout_ms=timeout_ms,
             price_input=candidate.price_input,
