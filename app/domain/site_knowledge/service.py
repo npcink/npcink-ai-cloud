@@ -247,7 +247,10 @@ class SiteKnowledgeService:
             )
         # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
         pending: list[dict[str, Any]] | None = None
-        if sync_mode != "delete" and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
+        if (
+            sync_mode != "delete"
+            and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        ):
             self._require_embedding_pricing()
             if (
                 sync_mode != "refresh" or input_payload.get("maintenance") is not None
@@ -255,7 +258,9 @@ class SiteKnowledgeService:
                     "media_items", "withdrawn_post_ids", "withdrawn_comment_ids",
                 ))
             ):
-                raise SiteKnowledgeBackendError("site_knowledge.unsupported_refresh", "remote text refresh only")
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.unsupported_refresh", "remote text refresh only"
+                )
             pending = []
         source_items = normalize_source_items(
             input_payload, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY
@@ -296,7 +301,9 @@ class SiteKnowledgeService:
             isinstance(item, dict) and _looks_like_media_document(item)
             for item in [*documents, *comments]
         ):
-            raise SiteKnowledgeBackendError("site_knowledge.unsupported_refresh", "remote text refresh only")
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.unsupported_refresh", "remote text refresh only"
+            )
         withdrawn_post_ids = _refresh_withdrawal_ids(input_payload, "withdrawn_post_ids", sync_mode)
         withdrawn_comment_ids = _refresh_withdrawal_ids(
             input_payload, "withdrawn_comment_ids", sync_mode
@@ -789,7 +796,9 @@ class SiteKnowledgeService:
 
         if pending is not None:
             if failed_documents or skipped_documents or quota_limited:
-                raise SiteKnowledgeBackendError("site_knowledge.refresh_incomplete", "incomplete remote refresh")
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.refresh_incomplete", "incomplete remote refresh"
+                )
             self._publish_remote_refresh(site_id, pending)
 
         if maintenance is not None:
@@ -1111,7 +1120,9 @@ class SiteKnowledgeService:
 
         if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
             if intent == "media_library_search" or "media" in source_types:
-                raise SiteKnowledgeBackendError("site_knowledge.unsupported_search", "remote text search only")
+                raise SiteKnowledgeBackendError(
+                    "site_knowledge.unsupported_search", "remote text search only"
+                )
             self._require_embedding_pricing()
         query_embedding = self._embed_text(
             query,
@@ -1420,51 +1431,86 @@ class SiteKnowledgeService:
     def _publish_remote_refresh(self, site_id: str, pending: list[dict[str, Any]]) -> None:
         session = self.repository.session
         connection = session.connection()
-        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        if (
+            connection.dialect.name == "sqlite"
+            and not connection.connection.driver_connection.in_transaction
+        ):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         run = self.budget_run
         assert run is not None
         quote = run.policy_json["embedding_price_cny"]
         session.refresh(run, with_for_update=True)
-        if run.cancel_requested_at or run.status != "running" or run.policy_json.get("embedding_price_cny") != quote:
-            raise SiteKnowledgeBackendError("site_knowledge.refresh_incomplete", "parent run changed")
+        if (
+            run.cancel_requested_at
+            or run.status != "running"
+            or run.policy_json.get("embedding_price_cny") != quote
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.refresh_incomplete", "parent run changed"
+            )
         site = session.get(Site, site_id, with_for_update=True, populate_existing=True)
         if not site or not self.account_id or site.account_id != self.account_id:
-            raise SiteKnowledgeBackendError("site_knowledge.site_changed", "site assignment changed")
-        self.repository.lock_account_and_count_documents(self.account_id, exclude_source_type="media")
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.site_changed", "site assignment changed"
+            )
+        self.repository.lock_account_and_count_documents(
+            self.account_id, exclude_source_type="media"
+        )
         self._require_embedding_pricing()
         for document in pending:
             self.repository.upsert_document_with_chunks(**document)
         if (
-            self.repository.count_documents(site_id) > self.settings.site_knowledge_max_indexed_documents_per_site
-            or self.repository.count_chunks(site_id) > self.settings.site_knowledge_max_indexed_chunks_per_site
-            or (self.account_vector_document_limit and self.repository.count_documents_for_account(
-                self.account_id, exclude_source_type="media",
-            ) > self.account_vector_document_limit)
+            self.repository.count_documents(site_id)
+            > self.settings.site_knowledge_max_indexed_documents_per_site
+            or self.repository.count_chunks(site_id)
+            > self.settings.site_knowledge_max_indexed_chunks_per_site
+            or (
+                self.account_vector_document_limit
+                and self.repository.count_documents_for_account(
+                    self.account_id,
+                    exclude_source_type="media",
+                )
+                > self.account_vector_document_limit
+            )
         ):
-            raise SiteKnowledgeBackendError("site_knowledge.refresh_incomplete", "index quota changed")
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.refresh_incomplete", "index quota changed"
+            )
 
     def _require_embedding_pricing(self) -> None:
         run = self.budget_run
         if (
-            self.remote_execution is None or run is None
-            or self.settings.site_knowledge_vector_backend != "postgres_json" or self.vector_backend is not None
-            or self.embedding_model != VL_MODEL or self.embedding_dimensions != VL_DIMENSIONS
+            self.remote_execution is None
+            or run is None
+            or self.settings.site_knowledge_vector_backend != "postgres_json"
+            or self.vector_backend is not None
+            or self.embedding_model != VL_MODEL
+            or self.embedding_dimensions != VL_DIMENSIONS
             or self.settings.site_knowledge_vector_metric_type != "COSINE"
             or not isinstance(run.policy_json, dict)
             or not isinstance(run.policy_json.get("embedding_price_cny"), dict)
         ):
             raise SiteKnowledgeBackendError(
-                "provider.budget_configuration_missing", "remote embedding requires a frozen text price",
+                "provider.budget_configuration_missing",
+                "remote embedding requires a frozen text price",
             )
         source = self._embedding_source()
         if (
-            source is None or source.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
-            or provider_connection_route(source).identity != run.policy_json["embedding_price_cny"].get("route")
+            source is None
+            or source.connection_id != SITE_KNOWLEDGE_VECTOR_CONNECTION_ID
+            or provider_connection_route(source).identity
+            != run.policy_json["embedding_price_cny"].get("route")
         ):
-            raise SiteKnowledgeBackendError("provider.budget_configuration_missing", "ambiguous vector source")
-        if any(model != self.embedding_space_id for model in self.repository.list_embedding_models(run.site_id)):
-            raise SiteKnowledgeBackendError("site_knowledge.embedding_space_mismatch", "different index space")
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing", "ambiguous vector source"
+            )
+        if any(
+            model != self.embedding_space_id
+            for model in self.repository.list_embedding_models(run.site_id)
+        ):
+            raise SiteKnowledgeBackendError(
+                "site_knowledge.embedding_space_mismatch", "different index space"
+            )
 
     def _embed_text_with_provider(
         self,
@@ -1503,14 +1549,18 @@ class SiteKnowledgeService:
         )
         if self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID:
             if self.remote_execution is None or self.budget_run is None:
-                raise SiteKnowledgeBackendError("provider.budget_configuration_missing", "standalone run required")
+                raise SiteKnowledgeBackendError(
+                    "provider.budget_configuration_missing", "standalone run required"
+                )
             try:
                 result = self.remote_execution.execute_embedding_segment(
                     database_url=self.settings.database_url, request=provider_request,
                     frozen_quote=self.budget_run.policy_json["embedding_price_cny"],
                 )
             except ProviderExecutionError as error:
-                raise SiteKnowledgeBackendError(error.error_code, "remote embedding failed") from error
+                raise SiteKnowledgeBackendError(
+                    error.error_code, "remote embedding failed"
+                ) from error
             return list(result.output["embedding"])
         budget_claim_ids: tuple[str, ...] = ()
         if self.budget_guard is not None:

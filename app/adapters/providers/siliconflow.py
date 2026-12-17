@@ -65,7 +65,9 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
                 ))
             ):
                 raise ProviderExecutionError(
-                    "provider.invalid_request", "VL embedding requires one text input", retryable=False,
+                    "provider.invalid_request",
+                    "VL embedding requires one text input",
+                    retryable=False,
                 )
         if request.endpoint_variant != "image_generations" or (
             payload.get("model") not in {"Tongyi-MAI/Z-Image-Turbo", "Kwai-Kolors/Kolors"}
@@ -75,7 +77,8 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
         count = options.get("n", 1)
         if isinstance(count, bool) or not isinstance(count, int) or count != 1:
             raise ProviderExecutionError(
-                "provider.unsupported_operation", "Native image generation supports one image per request"
+                "provider.unsupported_operation",
+                "Native image generation supports one image per request",
             )
         # Native single-image requests use image_size, not the platform's ratio/resolution
         # hints. Its documented response is images[].url; do not force an OpenAI

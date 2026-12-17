@@ -825,7 +825,9 @@ def test_image_probe_settles_before_validation_and_stale_check(
 
     def record_settlement(self, *, session, claim_ids, actual_cost_usd):
         costs.append(actual_cost_usd)
-        return reconcile(self, session=session, claim_ids=claim_ids, actual_cost_usd=actual_cost_usd)
+        return reconcile(
+            self, session=session, claim_ids=claim_ids, actual_cost_usd=actual_cost_usd
+        )
 
     class ProbeAdapter:
         provider_id = "adapter-alias"
@@ -837,7 +839,9 @@ def test_image_probe_settles_before_validation_and_stale_check(
             with get_session(database_url) as session:
                 claims = list(session.scalars(select(ProviderBudgetClaim)))
                 assert {claim.period_kind for claim in claims} == {"day", "month"}
-                assert {(claim.status, claim.provider_id) for claim in claims} == {("claimed", "siliconflow")}
+                assert {(claim.status, claim.provider_id) for claim in claims} == {
+                    ("claimed", "siliconflow")
+                }
                 assert {claim.dispatch_key for claim in claims} == {
                     f"{request.run_id}:siliconflow:siliconflow/Kwai-Kolors/Kolors:0:{period}"
                     for period in ("day", "month")
@@ -849,12 +853,20 @@ def test_image_probe_settles_before_validation_and_stale_check(
                     session.delete(row)
                 session.commit()
             return ProviderExecutionResult(
-                output={}, latency_ms=1, tokens_in=0, tokens_out=0, cost=0.01,
-                media_candidates=(ProviderMediaCandidate(
-                    index=1,
-                    content_bytes=b"not an image" if outcome == "invalid_image" else _png_bytes(width=8, height=6),
-                    claimed_mime_type="image/png",
-                ),),
+                output={},
+                latency_ms=1,
+                tokens_in=0,
+                tokens_out=0,
+                cost=0.01,
+                media_candidates=(
+                    ProviderMediaCandidate(
+                        index=1,
+                        content_bytes=b"not an image"
+                        if outcome == "invalid_image"
+                        else _png_bytes(width=8, height=6),
+                        claimed_mime_type="image/png",
+                    ),
+                ),
             )
 
     inspect_media = connection_service_module._inspect_image_delivery_probe_candidate
@@ -868,7 +880,9 @@ def test_image_probe_settles_before_validation_and_stale_check(
         return inspect_media(media)
 
     monkeypatch.setattr(
-        connection_service_module, "_inspect_image_delivery_probe_candidate", inspect_after_settlement,
+        connection_service_module,
+        "_inspect_image_delivery_probe_candidate",
+        inspect_after_settlement,
     )
     monkeypatch.setattr(ProviderBudgetService, "reconcile", record_settlement)
     monkeypatch.setattr(
@@ -1534,7 +1548,9 @@ def test_runtime_settings_reject_undeclared_site_knowledge_model(
     dispose_engine(database_url)
 
 
-def test_runtime_search_slots_do_not_share_credentials_or_disable_each_other(tmp_path: Path) -> None:
+def test_runtime_search_slots_do_not_share_credentials_or_disable_each_other(
+    tmp_path: Path,
+) -> None:
     from tests.api.web_search_support import seed_search
 
     database_url = _sqlite_url(tmp_path)

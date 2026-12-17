@@ -1413,7 +1413,9 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
     assert connections["search_deepseek_search"]["configuration_status"] == "ready"
     assert connections["search_deepseek_search"]["verification_status"] == "not_observed"
     assert connections["search_deepseek_search"]["attention_required"] is True
-    assert connections["search_deepseek_search"]["attention_reasons"] == ["verification_not_observed"]
+    assert connections["search_deepseek_search"]["attention_reasons"] == [
+        "verification_not_observed"
+    ]
     assert [item["connection_id"] for item in web_search_connections] == ["search_deepseek_search"]
     capabilities = {item["capability_id"]: item for item in projection["capabilities"]}
     assert capabilities["web_search"]["connection_ids"] == ["search_deepseek_search"]
@@ -1816,7 +1818,10 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
 
     monkeypatch.setattr(WebSearchService, "execute", observe_search)
     client_type = httpx.Client
-    monkeypatch.setattr(httpx, "Client", lambda **kw: client_type(transport=httpx.MockTransport(send), **kw))
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: client_type(transport=httpx.MockTransport(send), **kw)
+    )
+
     class FixedDateTime(DateTime):
         @classmethod
         def now(cls, tz: Any = None) -> DateTime:
@@ -1892,7 +1897,9 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         assert row.last_error_code == "provider.budget_exceeded"
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == 4 and {c.run_id for c in claims} == set(run_ids)
-        assert all(c.unit == "CNY" and c.actual_cost == 0.01 and c.status == "reconciled" for c in claims)
+        assert all(
+            c.unit == "CNY" and c.actual_cost == 0.01 and c.status == "reconciled" for c in claims
+        )
         assert not session.scalar(select(ProviderCallRecord))
 
 

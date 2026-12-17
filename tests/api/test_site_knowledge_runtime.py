@@ -2616,7 +2616,9 @@ def test_remote_embedding_admission_precedes_guard_and_replay_never_dispatches(
         result = _execute(client, payload, idempotency_key=key)["json"]["data"]
         if key == "sync":
             assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
-        replay = _execute(client, payload, idempotency_key=key, nonce=f"replay-{key}")["json"]["data"]
+        replay = _execute(client, payload, idempotency_key=key, nonce=f"replay-{key}")["json"][
+            "data"
+        ]
         assert replay["run_id"] == seen[-1] == result["run_id"]
         assert replay["status"] == "failed"
     assert len(seen) == 2 and not provider.requests

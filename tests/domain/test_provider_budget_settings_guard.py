@@ -48,11 +48,17 @@ def test_cny_save_waits_and_rereads_before_replacing_budget(
     engine = get_engine(url)
     admin = ServiceSettingsAdminService(url, Settings(_env_file=None, environment="test"))
     with get_session(url) as session:
-        session.add(ProviderConnection(connection_id="openai", provider_type="openai_compatible", display_name="OpenAI"))
+        session.add(
+            ProviderConnection(
+                connection_id="openai", provider_type="openai_compatible", display_name="OpenAI"
+            )
+        )
         session.commit()
     revision = None
     if not initial_insert:
-        revision = admin.save_provider_account_spend_budget({"expected_revision": None, "providers": [CNY_ENTRY]})["revision"]
+        revision = admin.save_provider_account_spend_budget(
+            {"expected_revision": None, "providers": [CNY_ENTRY]}
+        )["revision"]
     waiting = Event()
     old_started = Event()
 
@@ -67,7 +73,9 @@ def test_cny_save_waits_and_rereads_before_replacing_budget(
     def stale_form() -> str:
         old_started.set()
         try:
-            admin.save_provider_account_spend_budget({"expected_revision": revision, "providers": [CNY_ENTRY]})
+            admin.save_provider_account_spend_budget(
+                {"expected_revision": revision, "providers": [CNY_ENTRY]}
+            )
         except ServiceSettingsAdminError as error:
             assert error.status_code == 409
             return error.error_code

@@ -99,7 +99,9 @@ def image_dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRou
     return _dispatch_fingerprint(instance, route, "image_generation")
 
 
-def _dispatch_fingerprint(instance: ProviderRouteTarget, route: ProviderRoute, capability: str) -> str | None:
+def _dispatch_fingerprint(
+    instance: ProviderRouteTarget, route: ProviderRoute, capability: str
+) -> str | None:
     fingerprint = capability_route_fingerprint(
         capability=capability, instance=instance, route_identities={instance.provider_id: route},
     )

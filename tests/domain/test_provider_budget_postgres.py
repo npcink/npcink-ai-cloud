@@ -214,7 +214,9 @@ def test_concurrent_dispatch_uses_each_budget_permit_at_most_once(
             request = replace(request, retry_count=index)
         offset = 2 * index if scenario == "rollover-timeout" else 0
         budget = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=offset))
-        execution = RuntimeProviderExecutionService(usage_recorder=SimpleNamespace(), budget_guard=budget)
+        execution = RuntimeProviderExecutionService(
+            usage_recorder=SimpleNamespace(), budget_guard=budget
+        )
         with get_session(disposable_pg) as session:
             session.execute(text("SET LOCAL lock_timeout = '8s'"))
             barrier.wait(timeout=10)
@@ -266,7 +268,9 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
                           policy={"max_output_tokens": 50}, context_window=512)
         if changed == "proof" and index:
             run.policy_json[FROZEN_TEXT_ROUTES][request.instance_id] = "b" * 64
-            run.policy_json["routing_candidates"][0]["text_price_cny"]["route_fingerprint"] = "b" * 64
+            run.policy_json["routing_candidates"][0]["text_price_cny"]["route_fingerprint"] = (
+                "b" * 64
+            )
         service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=2 * index))
         with get_session(disposable_pg) as session:
             session.execute(text("SET LOCAL lock_timeout = '8s'"))

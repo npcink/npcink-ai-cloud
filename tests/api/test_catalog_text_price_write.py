@@ -104,22 +104,36 @@ def test_verified_text_price_can_only_be_written_by_internal_admin(quote_setup):
     assert response.status_code == 200, response.text
     result = response.json()["data"]
     assert result[TEXT_PRICE_CNY] == {
-        "status": "ready", "unit": CNY_TEXT_PRICE_UNIT, "is_free": False,
-        "rates": {"price_input": 2, "price_output": 8, "price_cache_read": 0.04, "price_cache_write": None},
+        "status": "ready",
+        "unit": CNY_TEXT_PRICE_UNIT,
+        "is_free": False,
+        "rates": {
+            "price_input": 2,
+            "price_output": 8,
+            "price_cache_read": 0.04,
+            "price_cache_write": None,
+        },
     }
     assert _put(client, payload).status_code == 409  # idempotency, not another publish
     assert _put(client, payload, "stale-price").json()["error_code"] == "catalog.text_price_stale"
     after = _state(url)
-    assert all(after[key] == before[key] for key in before.keys() - {"CatalogModel", "CatalogRevision"})
+    assert all(
+        after[key] == before[key] for key in before.keys() - {"CatalogModel", "CatalogRevision"}
+    )
     assert len(after["CatalogRevision"]) == len(before["CatalogRevision"]) + 1
     with get_session(url) as session:
         model = session.get_one(CatalogModel, "beta/flash")
         connection = session.get_one(ProviderConnection, "fixture_beta")
         instance = session.get_one(CatalogInstance, "beta_text")
         quote = model.raw_json[TEXT_PRICE_CNY]
-        assert quote["route_fingerprint"] == text_dispatch_fingerprint(instance, provider_connection_route(connection))
+        assert quote["route_fingerprint"] == text_dispatch_fingerprint(
+            instance, provider_connection_route(connection)
+        )
         assert quote["revision"] == model.revision == result["revision"]
-        assert "source" not in result[TEXT_PRICE_CNY] and "route_fingerprint" not in result[TEXT_PRICE_CNY]
+        assert (
+            "source" not in result[TEXT_PRICE_CNY]
+            and "route_fingerprint" not in result[TEXT_PRICE_CNY]
+        )
         assert model.raw_json["fixture"] == "initial"
         assert model.price_input == 0.3 and model.price_output == 1.2
 
@@ -137,11 +151,26 @@ def test_price_write_rejects_noncanonical_values_without_mutation(quote_setup, c
     assert _state(url) == before
 
 
-@pytest.mark.parametrize("case", [
-    "wrong-model", "wrong-instance", "wrong-protocol", "wrong-connection", "multiple-text-variants",
-    "duplicate-provider", "diagnostic", "disabled", "not-allowlisted", "no-credential", "image-model",
-    "stale-connection", "expired-evidence", "failed-evidence", "different-evidence",
-])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "wrong-model",
+        "wrong-instance",
+        "wrong-protocol",
+        "wrong-connection",
+        "multiple-text-variants",
+        "duplicate-provider",
+        "diagnostic",
+        "disabled",
+        "not-allowlisted",
+        "no-credential",
+        "image-model",
+        "stale-connection",
+        "expired-evidence",
+        "failed-evidence",
+        "different-evidence",
+    ],
+)
 def test_only_current_unique_verified_text_route_can_be_priced(quote_setup, case):
     url, client, _, payload = quote_setup
     path = PRICE
@@ -161,10 +190,19 @@ def test_only_current_unique_verified_text_route_can_be_priced(quote_setup, case
         elif case == "wrong-connection":
             path = PRICE.replace("fixture_beta", "beta")  # actual connection ID is required
         elif case == "multiple-text-variants":
-            session.add(CatalogInstance(
-                instance_id="beta_chat", model_id="beta/flash", provider_id="beta", endpoint_variant="chat_completions",
-                region="global", health_status="healthy", capability_tags=["text"], is_default=False, weight=1,
-            ))
+            session.add(
+                CatalogInstance(
+                    instance_id="beta_chat",
+                    model_id="beta/flash",
+                    provider_id="beta",
+                    endpoint_variant="chat_completions",
+                    region="global",
+                    health_status="healthy",
+                    capability_tags=["text"],
+                    is_default=False,
+                    weight=1,
+                )
+            )
         elif case == "duplicate-provider":
             session.add(ProviderConnection(
                 connection_id="another_beta", provider_type=connection.provider_type,
@@ -203,17 +241,23 @@ def test_only_current_unique_verified_text_route_can_be_priced(quote_setup, case
     assert _state(url) == before
 
 
-def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_changed_route(quote_setup):
+def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_changed_route(
+    quote_setup,
+):
     url, client, _, payload = quote_setup
     first = _put(client, payload).json()["data"]
-    # Persisted task payloads copy the price and the existing route proof, not a live catalog pointer.
+    # Tasks copy the price and route proof, not a live catalog pointer.
     with get_session(url) as session:
         saved = read_text_price_cny(session.get_one(CatalogModel, "beta/flash").raw_json)
         assert saved is not None
     old_proof = saved["route_fingerprint"]
     candidate = {
-        "model_id": "beta/flash", "provider_id": "beta", "instance_id": "beta_text", "endpoint_variant": "responses",
-        "context_window": None, TEXT_PRICE_CNY: saved,
+        "model_id": "beta/flash",
+        "provider_id": "beta",
+        "instance_id": "beta_text",
+        "endpoint_variant": "responses",
+        "context_window": None,
+        TEXT_PRICE_CNY: saved,
     }
     policy = {
         "routing_candidates": [candidate], FROZEN_TEXT_ROUTES: {"beta_text": old_proof},
@@ -222,13 +266,23 @@ def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_change
     budget = ProviderBudgetService()
     route = NativeTextBudgetAttempt("beta", "beta/flash", "beta_text", 0)
 
-    assert _publish(client, "refresh", providers=("alpha",), idempotency="ordinary-refresh").status_code == 200
-    assert _publish(client, "refresh", idempotency="protected-refresh").json()["error_code"] == "catalog.cost_evidence_protected"
+    assert (
+        _publish(
+            client, "refresh", providers=("alpha",), idempotency="ordinary-refresh"
+        ).status_code
+        == 200
+    )
+    assert (
+        _publish(client, "refresh", idempotency="protected-refresh").json()["error_code"]
+        == "catalog.cost_evidence_protected"
+    )
     zero = _put(client, {**payload, "expected_model_revision": first["revision"], "price_input": 0,
                          "price_output": 0, "price_cache_read": 0}, "price-zero")
     assert zero.status_code == 200, zero.text
     assert zero.json()["data"][TEXT_PRICE_CNY]["is_free"] is True
-    budget.validate_native_text_chain(execution_kind="text", policy=policy, routes=[(route, "responses", None)])
+    budget.validate_native_text_chain(
+        execution_kind="text", policy=policy, routes=[(route, "responses", None)]
+    )
     assert saved["price_input"] == 2 and saved["revision"] == first["revision"]
     with get_session(url) as session:
         connection = session.get_one(ProviderConnection, "fixture_beta")
@@ -244,15 +298,21 @@ def test_frozen_quote_survives_refresh_and_repricing_without_lending_to_a_change
         }}]},
     ):
         with pytest.raises(ProviderExecutionError, match="invalid frozen CNY text quote"):
-            budget.validate_native_text_chain(execution_kind="text", policy=altered, routes=[(route, "responses", None)])
+            budget.validate_native_text_chain(
+                execution_kind="text", policy=altered, routes=[(route, "responses", None)]
+            )
     with pytest.raises(ProviderExecutionError, match="complete route and retry"):
-        budget.validate_native_text_chain(execution_kind="vision", policy=policy, routes=[(route, "responses", None)])
+        budget.validate_native_text_chain(
+            execution_kind="vision", policy=policy, routes=[(route, "responses", None)]
+        )
 
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
 @pytest.mark.parametrize("contender", ["price", "refresh"])
 @pytest.mark.parametrize("kind", ["text", "image"])
-def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Path, request, backend, contender, kind):
+def test_price_publication_serializes_a_concurrent_price_or_refresh(
+    tmp_path: Path, request, backend, contender, kind
+):
     if backend == "postgres":
         url = request.getfixturevalue("disposable_pg")
     else:
@@ -297,7 +357,9 @@ def test_price_publication_serializes_a_concurrent_price_or_refresh(tmp_path: Pa
                 release.set()
             price = first.result(timeout=5)
             assert parallel.result(timeout=5) == (
-                f"catalog.{kind}_price_stale" if contender == "price" else "catalog.cost_evidence_protected"
+                f"catalog.{kind}_price_stale"
+                if contender == "price"
+                else "catalog.cost_evidence_protected"
             )
     finally:
         event.remove(engine, "before_cursor_execute", on_statement)
@@ -325,15 +387,23 @@ def _image_payload(url):
         )
         assert fingerprint
         CatalogRepository(session).upsert_capability_evidence(
-            instance_id=instance.instance_id, capability="image_generation", state="verified",
-            route_fingerprint=fingerprint, source="synthetic", revision="test", checked_at=datetime.now(UTC),
+            instance_id=instance.instance_id,
+            capability="image_generation",
+            state="verified",
+            route_fingerprint=fingerprint,
+            source="synthetic",
+            revision="test",
+            checked_at=datetime.now(UTC),
         )
         session.commit()
         return {
-            "model_id": model.model_id, "instance_id": instance.instance_id,
-            "endpoint_variant": instance.endpoint_variant, "expected_model_revision": model.revision,
+            "model_id": model.model_id,
+            "instance_id": instance.instance_id,
+            "endpoint_variant": instance.endpoint_variant,
+            "expected_model_revision": model.revision,
             "expected_connection_updated_at": connection.updated_at.isoformat(),
-            "unit": "per_image_cny", "price_per_image": 0,
+            "unit": "per_image_cny",
+            "price_per_image": 0,
         }
 
 
@@ -344,7 +414,9 @@ def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(qu
     missing = service.get_model("beta/flash")["image_price_cny"]
     assert missing["status"] == "missing" and missing["is_free"] is None
     assert client.put(IMAGE_PRICE, json=payload).status_code == 401
-    assert client.put(IMAGE_PRICE, json=payload, headers=build_internal_headers()).status_code == 401
+    assert (
+        client.put(IMAGE_PRICE, json=payload, headers=build_internal_headers()).status_code == 401
+    )
     assert _put(client, text, "wrong-kind").status_code == 409
     response = _put(client, payload, path=IMAGE_PRICE)
     assert response.status_code == 200, response.text
@@ -357,7 +429,10 @@ def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(qu
         route = provider_connection_route(session.get_one(ProviderConnection, "fixture_beta"))
         instance = session.get_one(CatalogInstance, "beta_text")
         assert quote["route_fingerprint"] == image_dispatch_fingerprint(instance, route)
-        assert quote["revision"] == result["revision"] and quote["source"] == "operator_image_price_cny"
+        assert (
+            quote["revision"] == result["revision"]
+            and quote["source"] == "operator_image_price_cny"
+        )
         instance.instance_id = "another-instance"
         assert quote["route_fingerprint"] != image_dispatch_fingerprint(instance, route)
         session.rollback()
@@ -366,9 +441,16 @@ def test_image_tariff_requires_authorized_explicit_price_and_survives_refresh(qu
     for surface in ("refresh", "test"):
         assert _publish(client, surface, idempotency="repeat-"+surface).status_code == 409
     assert service.get_model("beta/flash")["image_price_cny"] == result["image_price_cny"]
-    assert service.list_models(feature="image_generation")["items"][0]["image_price_cny"] == result["image_price_cny"]
-    updated = _put(client, {**payload, "expected_model_revision": result["revision"], "price_per_image": 0.000000001},
-                   "positive", IMAGE_PRICE).json()["data"]["image_price_cny"]
+    assert (
+        service.list_models(feature="image_generation")["items"][0]["image_price_cny"]
+        == result["image_price_cny"]
+    )
+    updated = _put(
+        client,
+        {**payload, "expected_model_revision": result["revision"], "price_per_image": 0.000000001},
+        "positive",
+        IMAGE_PRICE,
+    ).json()["data"]["image_price_cny"]
     assert updated["price_per_image"] == 1e-9 and updated["is_free"] is False
 
 
@@ -384,7 +466,9 @@ def test_invalid_image_tariff_does_not_mutate_catalog(quote_setup, bad):
     assert _state(url) == before
 
 
-@pytest.mark.parametrize("case", ["model_id", "instance_id", "endpoint_variant", "expired", "changed-host", "duplicate"])
+@pytest.mark.parametrize(
+    "case", ["model_id", "instance_id", "endpoint_variant", "expired", "changed-host", "duplicate"]
+)
 def test_image_tariff_rejects_unverified_route(quote_setup, case):
     url, client, _, _ = quote_setup
     payload = _image_payload(url)
@@ -399,8 +483,15 @@ def test_image_tariff_rejects_unverified_route(quote_setup, case):
         elif case == "changed-host":
             connection.base_url = "https://changed.invalid/v1"
         elif case == "duplicate":
-            session.add(CatalogInstance(instance_id="other", provider_id="beta", model_id="beta/flash",
-                                        endpoint_variant="image_generations", region="global"))
+            session.add(
+                CatalogInstance(
+                    instance_id="other",
+                    provider_id="beta",
+                    model_id="beta/flash",
+                    endpoint_variant="image_generations",
+                    region="global",
+                )
+            )
         else:
             payload[case] = "image_edits"
         session.commit()

@@ -103,7 +103,9 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     seed_verified_text_model_evidence(database_url)
     with get_session(database_url) as session:
         primary = "openai-us-east-text-balanced"
-        session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID).candidate_instance_ids = [primary]
+        session.get_one(
+            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        ).candidate_instance_ids = [primary]
         seed_text_pricing(session, [primary])
         session.commit()
     body = json.dumps(payload).encode()
@@ -208,7 +210,10 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     "change",
     [
         {"storage_mode": "result_only"},
-        {"execution_pattern": "whole_run_offload", "task_backend": {"enabled": True, "mode": "queue"}},
+        {
+            "execution_pattern": "whole_run_offload",
+            "task_backend": {"enabled": True, "mode": "queue"},
+        },
         {"policy": {"allow_fallback": True}},
         {"input": {**snapshot(), "snapshot_sha256": "0" * 64}},
         {"input": {**snapshot(), "checks": ["logic"]}},

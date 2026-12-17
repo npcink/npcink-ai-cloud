@@ -125,24 +125,45 @@ def validate_web_search_runtime_contract(
                 "web_search.source_query_mismatch", "Preview requires one identical URL",
             )
         count = input_payload.get("max_results", 1)
-        if (type(count) is not int or count != 1 or input_payload.get("provider", "auto") not in ("auto", "deepseek_search")
-                or "source_type" in input_payload or "managed_source" in input_payload):
-            raise WebSearchContractViolation("web_search.unsupported_source", "Expected one page preview")
-        return "source_extraction_preview", input_payload.get("provider", "auto"), "deepseek_search", "deepseek_fetch"
+        if (
+            type(count) is not int
+            or count != 1
+            or input_payload.get("provider", "auto") not in ("auto", "deepseek_search")
+            or "source_type" in input_payload
+            or "managed_source" in input_payload
+        ):
+            raise WebSearchContractViolation(
+                "web_search.unsupported_source", "Expected one page preview"
+            )
+        return (
+            "source_extraction_preview",
+            input_payload.get("provider", "auto"),
+            "deepseek_search",
+            "deepseek_fetch",
+        )
     return resolve_search_source(input_payload)
 
 
 def resolve_search_source(payload: dict[str, Any]) -> tuple[str, str, str, str]:
-    if "source_url" in payload or str(payload.get("intent") or "").strip() == "source_extraction_preview":
-        raise WebSearchContractViolation("web_search.unsupported_source", "Page URLs require an explicit preview")
+    if (
+        "source_url" in payload
+        or str(payload.get("intent") or "").strip() == "source_extraction_preview"
+    ):
+        raise WebSearchContractViolation(
+            "web_search.unsupported_source", "Page URLs require an explicit preview"
+        )
     query = payload.get("query")
     if not isinstance(query, str) or not query.strip():
         raise WebSearchContractViolation("web_search.query_required", "Search query is required")
     if len(query) > PRODUCT_QUERY_LIMIT:
-        raise WebSearchContractViolation("web_search.query_too_long", "Search query exceeds 128 characters")
+        raise WebSearchContractViolation(
+            "web_search.query_too_long", "Search query exceeds 128 characters"
+        )
     if any(name in payload and not isinstance(payload[name], str)
            for name in ("intent", "provider", "source_type", "managed_source")):
-        raise WebSearchContractViolation("web_search.unsupported_source", "Search source must be a string")
+        raise WebSearchContractViolation(
+            "web_search.unsupported_source", "Search source must be a string"
+        )
     intent = str(payload.get("intent") or "general_research").strip()
     requested = str(payload.get("provider") or "auto").strip().lower()
     source = str(payload.get("source_type") or "").strip()
@@ -156,7 +177,9 @@ def resolve_search_source(payload: dict[str, Any]) -> tuple[str, str, str, str]:
         provider = "deepseek_search"
         source = provider
     if not valid:
-        raise WebSearchContractViolation("web_search.unsupported_source", "Unsupported or conflicting search source")
+        raise WebSearchContractViolation(
+            "web_search.unsupported_source", "Unsupported or conflicting search source"
+        )
     return intent, requested, provider, source
 
 
@@ -199,7 +222,10 @@ def validate_public_source_url(value: Any) -> str:
         address = ipaddress.ip_address(host)
     except ValueError:
         address = None
-    if address is None and (not re.fullmatch(r"[a-z0-9.-]+", host) or re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host)):
+    if address is None and (
+        not re.fullmatch(r"[a-z0-9.-]+", host)
+        or re.fullmatch(r"(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+))*", host)
+    ):
         raise WebSearchContractViolation(
             "web_search.source_url_not_public",
             "source extraction URL may not use an alternate numeric IP address",

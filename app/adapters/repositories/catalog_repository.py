@@ -47,16 +47,24 @@ class CatalogRepository:
 
     def begin_publication(self) -> None:
         connection = self.session.connection()
-        if connection.dialect.name == "sqlite" and not connection.connection.driver_connection.in_transaction:
+        if (
+            connection.dialect.name == "sqlite"
+            and not connection.connection.driver_connection.in_transaction
+        ):
             # SQLite ignores FOR UPDATE, so serialize publication before reading the footprint.
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
     def lock_provider_model_identity(self, provider_id: str) -> None:
         if self.session.get_bind().dialect.name == "postgresql":
-            material = build_postgres_advisory_lock_material("provider-model-identity.v1", provider_id)
-            self.session.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"), {
-                "material": material,
-            })
+            material = build_postgres_advisory_lock_material(
+                "provider-model-identity.v1", provider_id
+            )
+            self.session.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:material, 0))"),
+                {
+                    "material": material,
+                },
+            )
 
     def get_latest_revision(self) -> CatalogRevision | None:
         statement = select(CatalogRevision).order_by(

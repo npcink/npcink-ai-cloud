@@ -174,8 +174,11 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         legacy_claims = session.scalars(select(ProviderBudgetClaim).where(
             ProviderBudgetClaim.claim_id.in_(old.claim_ids),
         ))
-        assert {(claim.period_kind, claim.unit, claim.reserved_cost) for claim in legacy_claims} == {
-            ("day", "USD", 0.05), ("month", "USD", 0.05),
+        assert {
+            (claim.period_kind, claim.unit, claim.reserved_cost) for claim in legacy_claims
+        } == {
+            ("day", "USD", 0.05),
+            ("month", "USD", 0.05),
         }
         setting.config_json = {"providers": {"openai": {"daily_cny": 1, "monthly_cny": 1}}}
         first = reserve(session, run, request)
@@ -490,7 +493,9 @@ def test_native_dispatch_keeps_usage_without_legacy_estimation(
         native = adapter.execute(dispatch)
         assert not calls and native.reported_usage is not None
         assert native.budget_cost_usd() is None and not native.cost_estimate_mode
-        assert delivered[0].keys().isdisjoint({"skip_legacy_text_cost", "price_input", "price_output"})
+        assert (
+            delivered[0].keys().isdisjoint({"skip_legacy_text_cost", "price_input", "price_output"})
+        )
         old = adapter.execute(replace(dispatch, skip_legacy_text_cost=False))
         assert native.reported_usage == old.reported_usage and delivered[0] == delivered[1]
         assert len(calls) == 1
@@ -500,7 +505,9 @@ def test_native_dispatch_keeps_usage_without_legacy_estimation(
         assert replay.replayed and replay.dispatch_request is None
 
 
-def test_native_chain_validation_requires_snapshot_order_and_protocol(native_budget_url: str) -> None:
+def test_native_chain_validation_requires_snapshot_order_and_protocol(
+    native_budget_url: str,
+) -> None:
     run, request = native_request("chain-proof", endpoint="responses")
     service = ProviderBudgetService()
     attempt = NativeTextBudgetAttempt("openai", request.model_id, request.instance_id, 0)

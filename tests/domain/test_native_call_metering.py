@@ -412,11 +412,18 @@ def test_native_bad_or_unused_metering_leaves_original_claims(
             with pytest.raises(ValueError, match="native CNY"):
                 if corruption == "unused":
                     with budget.native_text_settlement(
-                        session=session, run=run, claim_ids=receipt.claim_ids, usage=USAGE,
+                        session=session,
+                        run=run,
+                        claim_ids=receipt.claim_ids,
+                        usage=USAGE,
                         attempt=NativeTextBudgetAttempt(
-                            command.provider_id, command.model_id, command.instance_id, 0,
+                            command.provider_id,
+                            command.model_id,
+                            command.instance_id,
+                            0,
                         ),
-                        dispatch_request=receipt.dispatch_request, endpoint_variant="chat_completions",
+                        dispatch_request=receipt.dispatch_request,
+                        endpoint_variant="chat_completions",
                     ):
                         pass
                 else:

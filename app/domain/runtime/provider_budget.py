@@ -380,7 +380,9 @@ class ProviderBudgetService:
             raise self._native_budget_error("invalid frozen CNY image quote") from None
         return amount, quote
 
-    def _image_identity(self, run: RunRecord, attempt: NativeTextBudgetAttempt) -> tuple[str, float]:
+    def _image_identity(
+        self, run: RunRecord, attempt: NativeTextBudgetAttempt
+    ) -> tuple[str, float]:
         if run.execution_kind != "image_generation":
             raise self._native_budget_error("expected an image generation run")
         amount, quote = self._image_quote(run.policy_json or {}, attempt)
@@ -442,14 +444,20 @@ class ProviderBudgetService:
         if isinstance(hosts, str):
             hosts = [host.strip() for host in hosts.split(",") if host.strip()]
         try:
-            if not isinstance(hosts, list) or normalize_provider_image_output_hosts(hosts) != getattr(
-                adapter, "image_output_hosts", (),
+            if not isinstance(hosts, list) or normalize_provider_image_output_hosts(
+                hosts
+            ) != getattr(
+                adapter,
+                "image_output_hosts",
+                (),
             ):
                 raise ValueError
         except ValueError:
             raise self._native_budget_error("image delivery hosts changed") from None
         override = model_metadata_override(
-            route.overrides, resolve_runtime_model_id(attempt.model_id, namespace), attempt.model_id,
+            route.overrides,
+            resolve_runtime_model_id(attempt.model_id, namespace),
+            attempt.model_id,
         )
         capabilities = override.get("image_capabilities")
         if (
@@ -479,26 +487,52 @@ class ProviderBudgetService:
             raise self._native_budget_error("image quote does not match the active route")
 
     def claim_embedding_segment(
-        self, *, session: Session, run: RunRecord, request: ProviderExecutionRequest,
+        self,
+        *,
+        session: Session,
+        run: RunRecord,
+        request: ProviderExecutionRequest,
         provider: ProviderAdapter,
-    ) -> Callable[[NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]]:
+    ) -> Callable[
+        [NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]
+    ]:
         """One fixed text segment; price and cap must come from the admitted run."""
         provider_id = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
-        quote = run.policy_json.get("embedding_price_cny") if isinstance(run.policy_json, dict) else None
+        quote = (
+            run.policy_json.get("embedding_price_cny")
+            if isinstance(run.policy_json, dict)
+            else None
+        )
         if (
-            run.status != "running" or run.cancel_requested_at is not None
+            run.status != "running"
+            or run.cancel_requested_at is not None
             or run.ability_name not in (SITE_KNOWLEDGE_SYNC_ABILITY, SITE_KNOWLEDGE_SEARCH_ABILITY)
-            or (request.run_id, request.site_id, request.ability_name) != (run.run_id, run.site_id, run.ability_name)
-            or request.execution_kind != "embedding" or request.endpoint_variant != "embeddings"
-            or request.model_id != VL_MODEL or request.instance_id != f"{provider_id}-site-knowledge-embedding"
-            or type(request.retry_count) is not int or request.retry_count != 0
+            or (request.run_id, request.site_id, request.ability_name)
+            != (run.run_id, run.site_id, run.ability_name)
+            or request.execution_kind != "embedding"
+            or request.endpoint_variant != "embeddings"
+            or request.model_id != VL_MODEL
+            or request.instance_id != f"{provider_id}-site-knowledge-embedding"
+            or type(request.retry_count) is not int
+            or request.retry_count != 0
             or any(getattr(request, field) is not None for field in TEXT_PRICE_FIELDS)
-            or not isinstance(quote, dict) or set(quote) != {
-                "model_id", "route", "unit", "source", "revision", "price_input", "max_input_tokens",
+            or not isinstance(quote, dict)
+            or set(quote)
+            != {
+                "model_id",
+                "route",
+                "unit",
+                "source",
+                "revision",
+                "price_input",
+                "max_input_tokens",
             }
-            or quote["model_id"] != VL_MODEL or quote["source"] != "operator_embedding_price_cny"
-            or type(quote["max_input_tokens"]) is not int or not 0 < quote["max_input_tokens"] <= 2147483647
-            or set(request.input_payload) != {"text"} or not isinstance(request.input_payload["text"], str)
+            or quote["model_id"] != VL_MODEL
+            or quote["source"] != "operator_embedding_price_cny"
+            or type(quote["max_input_tokens"]) is not int
+            or not 0 < quote["max_input_tokens"] <= 2147483647
+            or set(request.input_payload) != {"text"}
+            or not isinstance(request.input_payload["text"], str)
             or not request.input_payload["text"].strip()
             or len(request.input_payload["text"].encode()) > quote["max_input_tokens"]
         ):
@@ -506,23 +540,45 @@ class ProviderBudgetService:
         row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
         config = row.config_json if row and isinstance(row.config_json, dict) else {}
         if (
-            not row or not row.enabled or row.status != "ready" or row.source_role != "execution_source"
-            or row.provider_type != provider_id or config.get("kind") != provider_id
-            or config.get("provider_id") != provider_id or not row.secret_ciphertext
-            or row.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL or config.get("dimensions") != VL_DIMENSIONS
-            or config.get("metric") != "COSINE" or config.get("site_knowledge_model_id") != VL_MODEL
-            or config.get("model_ids") != [VL_MODEL] or config.get("capability_ids") != ["embedding"]
-            or type(provider) is not SiliconFlowProviderAdapter or provider.provider_id != provider_id
-            or provider.base_url != row.base_url or provider.extra_headers or not provider.api_key
+            not row
+            or not row.enabled
+            or row.status != "ready"
+            or row.source_role != "execution_source"
+            or row.provider_type != provider_id
+            or config.get("kind") != provider_id
+            or config.get("provider_id") != provider_id
+            or not row.secret_ciphertext
+            or row.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
+            or config.get("dimensions") != VL_DIMENSIONS
+            or config.get("metric") != "COSINE"
+            or config.get("site_knowledge_model_id") != VL_MODEL
+            or config.get("model_ids") != [VL_MODEL]
+            or config.get("capability_ids") != ["embedding"]
+            or type(provider) is not SiliconFlowProviderAdapter
+            or provider.provider_id != provider_id
+            or provider.base_url != row.base_url
+            or provider.extra_headers
+            or not provider.api_key
             or getattr(provider, "provider_connection_id", None) != row.connection_id
-            or getattr(provider, "connection_route", None) != (route := provider_connection_route(row))
+            or getattr(provider, "connection_route", None)
+            != (route := provider_connection_route(row))
             or quote["route"] != route.identity
         ):
             raise self._native_budget_error("embedding route is not verified")
         attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, request.instance_id, 0)
         key = self._dispatch_key(run, provider_id, VL_MODEL, 0, request.budget_attempt_id)
-        tag = self._stable_id(json.dumps((run.site_id, request.instance_id, request.endpoint_variant,
-                                         request.input_payload["text"], quote), sort_keys=True))
+        tag = self._stable_id(
+            json.dumps(
+                (
+                    run.site_id,
+                    request.instance_id,
+                    request.endpoint_variant,
+                    request.input_payload["text"],
+                    quote,
+                ),
+                sort_keys=True,
+            )
+        )
         cap = quote["max_input_tokens"]
         upper = estimate_cny_text_cost(NormalizedProviderUsage(cap, 0, cap, 0, 0), quote).amount_cny
         if upper is None:
@@ -532,33 +588,63 @@ class ProviderBudgetService:
         receipt = self._claim_native(session, run, provider_id, request, key, tag, lambda: upper)
         receipt.require_dispatch()
 
-        def settle(usage: NormalizedProviderUsage | None) -> AbstractContextManager[NativeTextBudgetSettlement]:
+        def settle(
+            usage: NormalizedProviderUsage | None,
+        ) -> AbstractContextManager[NativeTextBudgetSettlement]:
             return self._native_settlement(
-                session=session, run=run, attempt=attempt, dispatch_key=key, quote_tag=tag,
-                claim_ids=receipt.claim_ids, tokens=(usage.total_input_tokens, 0) if usage else None,
-                price_dispatch=lambda: estimate_cny_text_cost(usage, quote) if usage else CnyTextCostEstimate(None, "usage_missing"),
+                session=session,
+                run=run,
+                attempt=attempt,
+                dispatch_key=key,
+                quote_tag=tag,
+                claim_ids=receipt.claim_ids,
+                tokens=(usage.total_input_tokens, 0) if usage else None,
+                price_dispatch=lambda: (
+                    estimate_cny_text_cost(usage, quote)
+                    if usage
+                    else CnyTextCostEstimate(None, "usage_missing")
+                ),
             )
 
         return settle
 
     def claim_native_query(
-        self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
-        endpoint: str, amount: float, provider_ids: tuple[str, ...], unit: Literal["query", "page"] = "query",
+        self,
+        *,
+        session: Session,
+        run: RunRecord,
+        attempt: NativeTextBudgetAttempt,
+        endpoint: str,
+        amount: float,
+        provider_ids: tuple[str, ...],
+        unit: Literal["query", "page"] = "query",
     ) -> Callable[[bool | None], AbstractContextManager[NativeTextBudgetSettlement]]:
         """One query per run, even if a replay selects a different source."""
         self.require_fresh_source_group(session=session, run=run, provider_ids=provider_ids)
         key = self._native_key(run, attempt)
         tag = self._stable_id(json.dumps((run.site_id, endpoint, amount)))
-        receipt = self._claim_native(session, run, attempt.provider_id, None, key, tag, lambda: amount)
+        receipt = self._claim_native(
+            session, run, attempt.provider_id, None, key, tag, lambda: amount
+        )
         if receipt.replayed:
-            raise ProviderExecutionError(PROVIDER_BUDGET_DISPATCH_REPLAYED, "Query already reserved")
+            raise ProviderExecutionError(
+                PROVIDER_BUDGET_DISPATCH_REPLAYED, "Query already reserved"
+            )
 
         def settle(billable: bool | None) -> AbstractContextManager[NativeTextBudgetSettlement]:
             return self._native_settlement(
-                session=session, run=run, attempt=attempt, dispatch_key=key, quote_tag=tag,
-                claim_ids=receipt.claim_ids, tokens=(0, 0), price_dispatch=lambda: CnyTextCostEstimate(
+                session=session,
+                run=run,
+                attempt=attempt,
+                dispatch_key=key,
+                quote_tag=tag,
+                claim_ids=receipt.claim_ids,
+                tokens=(0, 0),
+                price_dispatch=lambda: CnyTextCostEstimate(
                     amount if billable else (0.0 if billable is False else None),
-                    f"operator_per_{unit}" if billable else ("query_not_billed" if billable is False else "query_unknown"),
+                    f"operator_per_{unit}"
+                    if billable
+                    else ("query_not_billed" if billable is False else "query_unknown"),
                 ),
             )
 
@@ -902,10 +988,17 @@ class ProviderBudgetService:
             try:
                 yield settlement
                 # A connection test has no persisted customer run or commercial ledger.
-                if dispatched and not consumed and not (
-                    estimate is not None and estimate.mode in QUERY_COST_MODES
-                    and run.profile_id == "admin.web_search_probe" and run.site_id == "admin_provider_connection_test"
-                    and run.execution_kind == "web_search" and inspect(run).transient
+                if (
+                    dispatched
+                    and not consumed
+                    and not (
+                        estimate is not None
+                        and estimate.mode in QUERY_COST_MODES
+                        and run.profile_id == "admin.web_search_probe"
+                        and run.site_id == "admin_provider_connection_test"
+                        and run.execution_kind == "web_search"
+                        and inspect(run).transient
+                    )
                 ):
                     raise ValueError("native CNY settlement completed without call metering")
             finally:
@@ -1206,7 +1299,9 @@ class ProviderBudgetService:
                         issue(provider_id, unit, "invalid_counter")
                         continue
                     try:
-                        reserved_cny = cny_amount(counter.reserved_cost if counter is not None else 0)
+                        reserved_cny = cny_amount(
+                            counter.reserved_cost if counter is not None else 0
+                        )
                         ratio = float(reserved_cny / limit)
                         remaining = float(limit - reserved_cny)
                         reserved = float(reserved_cny)

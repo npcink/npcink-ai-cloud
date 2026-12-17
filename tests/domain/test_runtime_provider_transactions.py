@@ -481,7 +481,9 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
     primary.before_execute = lambda _: pytest.fail("replayed provider dispatch")
     with runtime_harness(tmp_path, [primary, backup]) as harness:
         enable_spend_budget(harness.database_url)
-        request = runtime_request(idempotency_key="existing-permit", allow_fallback=True, retry_max=2)
+        request = runtime_request(
+            idempotency_key="existing-permit", allow_fallback=True, retry_max=2
+        )
         request.execution_pattern = "whole_run_offload"
         request.task_backend = {"enabled": True, "mode": "polling"}
         queued = harness.service.execute(request)
@@ -509,7 +511,10 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
                                  actual_cost_usd=0.012 if prior == "settled" else None)
             setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
             if budget_after_claim.startswith("loose"):
-                setting.config_json = {**setting.config_json, "require_provider_configuration": False}
+                setting.config_json = {
+                    **setting.config_json,
+                    "require_provider_configuration": False,
+                }
                 if budget_after_claim == "loose-unconfigured":
                     setting.config_json = {**setting.config_json, "providers": {}}
             setting.enabled = budget_after_claim != "disabled"
@@ -549,7 +554,9 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
     with runtime_harness(tmp_path, [primary, backup]) as harness:
         enable_spend_budget(harness.database_url)
         service = harness.service
-        request = runtime_request(idempotency_key="image-cny-prompt", allow_fallback=True, retry_max=2)
+        request = runtime_request(
+            idempotency_key="image-cny-prompt", allow_fallback=True, retry_max=2
+        )
         request.execution_pattern = "whole_run_offload"
         request.task_backend = {"enabled": True, "mode": "polling"}
         queued = service.execute(request)
@@ -592,12 +599,20 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
             session.commit()  # Resolution reads the edited fixture through a separate session.
-            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot()}
+            run.policy_json = {
+                **run.policy_json,
+                IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot(),
+            }
             session.commit()
             repository = RuntimeRepository(session)
             if image_stage == "translation":
-                source = {"prompt": "办公室插图", "review": {"prompt_translation_mode": "required",
-                                                          "source_prompt_reviewed_by_operator": True}}
+                source = {
+                    "prompt": "办公室插图",
+                    "review": {
+                        "prompt_translation_mode": "required",
+                        "source_prompt_reviewed_by_operator": True,
+                    },
+                }
                 assert service._translate_reviewed_image_prompt(
                     run, repository=repository, input_payload=source,
                 ) == source
@@ -625,10 +640,17 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
             )
             with get_session(harness.database_url) as session:
                 run = session.get_one(RunRecord, queued.run_id)
-                run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot()}
-                candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(run, RuntimeRepository(session))
+                run.policy_json = {
+                    **run.policy_json,
+                    IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot(),
+                }
+                candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(
+                    run, RuntimeRepository(session)
+                )
                 assert chosen is primary and candidate.endpoint_variant == "responses"
-                assert run.policy_json[IMAGE_PROMPT_ROUTE]["frozen_text_routes"][candidate.instance_id]
+                assert run.policy_json[IMAGE_PROMPT_ROUTE]["frozen_text_routes"][
+                    candidate.instance_id
+                ]
 
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
@@ -650,8 +672,13 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
         with get_session(harness.database_url) as session:
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
-            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot()}
-            candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(run, RuntimeRepository(session))
+            run.policy_json = {
+                **run.policy_json,
+                IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot(),
+            }
+            candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(
+                run, RuntimeRepository(session)
+            )
             assert chosen is adapter
             _, seed_request = _budget_run(run.run_id)
             receipt = budget.reserve_legacy(
@@ -662,8 +689,13 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
             session.commit()
             repository = RuntimeRepository(session)
             if image_stage == "translation":
-                source = {"prompt": "办公室插图", "review": {"prompt_translation_mode": "required",
-                                                          "source_prompt_reviewed_by_operator": True}}
+                source = {
+                    "prompt": "办公室插图",
+                    "review": {
+                        "prompt_translation_mode": "required",
+                        "source_prompt_reviewed_by_operator": True,
+                    },
+                }
                 assert service._translate_reviewed_image_prompt(
                     run, repository=repository, input_payload=source,
                 ) == source

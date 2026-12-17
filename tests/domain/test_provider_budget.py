@@ -110,7 +110,9 @@ def test_provider_budget_reserves_for_requested_output_bound(
                 ))
             }
             expected = 0.2048 if payload else 0.1024
-            assert reserved_by_period == pytest.approx({"day": expected, "month": expected}, abs=0.00002)
+            assert reserved_by_period == pytest.approx(
+                {"day": expected, "month": expected}, abs=0.00002
+            )
         else:
             with pytest.raises(ProviderExecutionError) as error:
                 service.reserve_legacy(**claim_args)
@@ -749,19 +751,28 @@ def test_legacy_dispatch_checks_currency_only_in_budget_precedence(
     run, request = _budget_run("legacy-budget-unit")
     try:
         with get_session(url) as session:
-            session.add_all((
-                ServiceSetting(
-                    setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-                    setting_kind="runtime", enabled=enabled, status="ready",
-                    config_json={"providers": providers, "require_provider_configuration": strict},
-                ),
-                ProviderConnection(
-                    connection_id="openai", provider_type="openai_compatible", display_name="Fixture",
-                    enabled=False,  # The legacy fallback is the exact ID, even on an inactive row.
-                    metadata_json={"spend_budget": metadata},
-                    config_json={"provider_id": "elsewhere", "spend_budget": config},
-                ),
-            ))
+            session.add_all(
+                (
+                    ServiceSetting(
+                        setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                        setting_kind="runtime",
+                        enabled=enabled,
+                        status="ready",
+                        config_json={
+                            "providers": providers,
+                            "require_provider_configuration": strict,
+                        },
+                    ),
+                    ProviderConnection(
+                        connection_id="openai",
+                        provider_type="openai_compatible",
+                        display_name="Fixture",
+                        enabled=False,  # Legacy fallback reads the exact ID, even if inactive.
+                        metadata_json={"spend_budget": metadata},
+                        config_json={"provider_id": "elsewhere", "spend_budget": config},
+                    ),
+                )
+            )
             session.commit()
             args = dict(
                 session=session, run=run, request=request,

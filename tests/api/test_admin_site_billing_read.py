@@ -76,7 +76,9 @@ def test_site_billing_reads_period_once_for_all_sections(
         assert not any("commercial_accounting_fx" in params for params in settings_reads)
         assert "accounting_fx" not in detail["usage_meter"]
         assert all(sql.lstrip().startswith("SELECT") for sql in statements)
-        other = client.get(path.replace("site_alpha", "site_other"), headers=build_internal_headers())
+        other = client.get(
+            path.replace("site_alpha", "site_other"), headers=build_internal_headers()
+        )
         assert other.status_code == 200 and other.json()["data"]["usage_meter"]["items"] == []
         missing = client.get(path.replace("site_alpha", "absent"), headers=build_internal_headers())
         assert missing.status_code == 404
@@ -86,7 +88,9 @@ def test_site_billing_reads_period_once_for_all_sections(
     try:
         statements.clear()
         assert detail["usage_meter"] == service.inspect_usage_meter("site_alpha", limit=20)
-        assert not any("FROM billing_snapshots" in sql or "FROM plan_versions" in sql for sql in statements)
+        assert not any(
+            "FROM billing_snapshots" in sql or "FROM plan_versions" in sql for sql in statements
+        )
         statements.clear()
         assert detail["billing_snapshots"] == service.list_billing_snapshots("site_alpha")
         assert len(statements) == 2  # site and snapshot list only
@@ -96,7 +100,9 @@ def test_site_billing_reads_period_once_for_all_sections(
     assert detail["billing_reconciliation"] == service.reconcile_billing_snapshot("site_alpha")
     items = detail["usage_meter"]["items"]
     assert len(items) == 20
-    assert items == sorted(items, key=lambda row: (row["created_at"], row["event_id"]), reverse=True)
+    assert items == sorted(
+        items, key=lambda row: (row["created_at"], row["event_id"]), reverse=True
+    )
     totals = detail["usage_meter"]["totals"]
     assert totals["provider_calls"] == 6
     assert totals["cost_cny"] == 0.00378604 and totals["cost_cny_snapshot_missing_count"] == 1
@@ -183,7 +189,9 @@ def test_snapshot_projects_the_same_validated_cny_as_the_ledger(tmp_path, reques
     ids = seed_read_costs(url)
     with get_session(url) as session:
         for row in session.scalars(select(UsageMeterEvent)):
-            if sample == "empty" or (sample in {"zero", "unknown"} and row.provider_call_id != ids[sample]):
+            if sample == "empty" or (
+                sample in {"zero", "unknown"} and row.provider_call_id != ids[sample]
+            ):
                 session.delete(row)
                 continue
             if row.dedupe_key.startswith("historical-fixture"):
@@ -203,20 +211,28 @@ def test_snapshot_projects_the_same_validated_cny_as_the_ledger(tmp_path, reques
     subscription = service.get_admin_subscription(snapshot["subscription_id"])
     assert "accounting_fx" not in subscription["budget_headroom"]
     assert inspection["reconciliation"]["in_sync"] is True
-    assert sum(group.get("provider_calls", 0) for group in families.values()) == totals.get("provider_calls", 0)
+    assert sum(group.get("provider_calls", 0) for group in families.values()) == totals.get(
+        "provider_calls", 0
+    )
     assert (totals["cost_cny"], totals["cost_cny_known_count"], totals["cost_cny_unknown_count"],
             totals["cost_cny_snapshot_missing_count"]) == {
         "mixed": (0.00378604, 4, 2, 1), "zero": (0, 1, 0, 0),
         "unknown": (0, 0, 1, 0), "empty": (0, 0, 0, 0),
     }[sample]
-    assert {family: values["cost_cny"] for family, values in families.items() if "cost_cny" in values} == {
+    assert {
+        family: values["cost_cny"] for family, values in families.items() if "cost_cny" in values
+    } == {
         "mixed": {"text": 0.00182004, "tools": 0.001966},
-        "zero": {"tools": 0}, "unknown": {}, "empty": {},
+        "zero": {"tools": 0},
+        "unknown": {},
+        "empty": {},
     }[sample]
 
 
 @pytest.mark.parametrize("difference", ["tick", "family", "missing-coverage", "wrong-coverage"])
-def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapshot(tmp_path, difference):
+def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapshot(
+    tmp_path, difference
+):
     url = f"sqlite+pysqlite:///{tmp_path / 'reconciliation.sqlite3'}"
     init_schema(url)
     seed_read_costs(url)
@@ -251,7 +267,9 @@ def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapsh
 
 @pytest.mark.parametrize("backend", ["sqlite", "postgres"])
 @pytest.mark.parametrize("currency", ["CNY", "USD", ""])
-def test_reconciliation_checks_and_preserves_stored_snapshot_currency(tmp_path, request, backend, currency):
+def test_reconciliation_checks_and_preserves_stored_snapshot_currency(
+    tmp_path, request, backend, currency
+):
     url = (request.getfixturevalue("disposable_pg") if backend == "postgres"
            else f"sqlite+pysqlite:///{tmp_path / 'snapshot-currency.sqlite3'}")
     if backend == "sqlite":

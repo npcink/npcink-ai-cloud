@@ -298,7 +298,10 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
         binding.revision = "runtime-profiles-admin-test-preserve"
         session.commit()
     refreshed = mutate(client, "POST", "/first-gateway/test", "resync")
-    assert refreshed.status_code == 409 and refreshed.json()["error_code"] == "catalog.cost_evidence_protected"
+    assert (
+        refreshed.status_code == 409
+        and refreshed.json()["error_code"] == "catalog.cost_evidence_protected"
+    )
     with get_session(db) as session:
         binding = session.get(RoutingBinding, SHORT_TEXT)
         assert binding is not None and binding.candidate_instance_ids == []

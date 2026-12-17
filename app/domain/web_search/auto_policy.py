@@ -152,7 +152,13 @@ def build_automatic_web_search_plan(
         region=_normalize_token(policy.get("region") or input_payload.get("region")),
         source_fields={
             name: policy.get(name, input_payload.get(name))
-            for name in ("source_type", "managed_source", "source_url", "allowed_domains", "blocked_domains")
+            for name in (
+                "source_type",
+                "managed_source",
+                "source_url",
+                "allowed_domains",
+                "blocked_domains",
+            )
             if name in policy or name in input_payload
         },
         evidence_policy=_normalize_evidence_policy(policy.get("evidence_policy")),

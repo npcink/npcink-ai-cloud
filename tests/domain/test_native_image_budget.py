@@ -153,12 +153,25 @@ def test_image_claim_and_meter(db: Session, database_url: str, price: float, fai
     candidate = RoutingCandidate("openai", MODEL, "i", "image_generations", "test", 1, "healthy")
     repository = RuntimeRepository(db)
     call = service.record_native_text_call(
-        repository=repository, run=run, budget=budget, candidate=candidate, receipt=receipt, outcome=outcome,
+        repository=repository,
+        run=run,
+        budget=budget,
+        candidate=candidate,
+        receipt=receipt,
+        outcome=outcome,
     )
     db.commit()
-    assert service.record_native_text_call(
-        repository=repository, run=run, budget=budget, candidate=candidate, receipt=replay, outcome=outcome,
-    ) is call
+    assert (
+        service.record_native_text_call(
+            repository=repository,
+            run=run,
+            budget=budget,
+            candidate=candidate,
+            receipt=replay,
+            outcome=outcome,
+        )
+        is call
+    )
     assert db.scalars(select(ProviderCallRecord)).one() is call
     credits = db.scalars(select(CreditLedgerEntry).where(
         CreditLedgerEntry.provider_call_id == call.id,
@@ -176,8 +189,25 @@ def test_image_claim_and_meter(db: Session, database_url: str, price: float, fai
     assert [c.reserved_cost for c in db.scalars(select(ProviderBudgetCounter))] == [price] * 2
 
 
-@pytest.mark.parametrize("case", ["missing", "proof", "url", "rotation", "price", "edit", "many",
-                                 "instance", "usd", "host", "over", "boolean", "negative", "unverified"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing",
+        "proof",
+        "url",
+        "rotation",
+        "price",
+        "edit",
+        "many",
+        "instance",
+        "usd",
+        "host",
+        "over",
+        "boolean",
+        "negative",
+        "unverified",
+    ],
+)
 def test_invalid_image_never_reserved(db: Session, case: str) -> None:
     price = {"over": 2, "boolean": False, "negative": -1}.get(case, 0)
     run, adapter, request = target(db, price, httpx.MockTransport(lambda _: pytest.fail("sent")))
@@ -262,7 +292,9 @@ def test_cancelled_before_dispatch_releases_once_without_authorizing_replay(db: 
     receipt = budget.claim_native_image(session=db, run=run, adapter=adapter, request=request)
     db.commit()
     for _ in range(2):
-        budget.release_native_text_before_dispatch(session=db, run=run, attempt=ATTEMPT, claim_ids=receipt.claim_ids)
+        budget.release_native_text_before_dispatch(
+            session=db, run=run, attempt=ATTEMPT, claim_ids=receipt.claim_ids
+        )
         db.commit()
     replay = budget.claim_native_image(session=db, run=run, adapter=adapter, request=request)
     assert replay.replayed and replay.dispatch_request is None

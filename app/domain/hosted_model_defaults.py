@@ -47,4 +47,7 @@ def requires_native_text_pricing(profile_id: str, execution_kind: str) -> bool:
 
 
 def requires_native_image_pricing(profile_id: str, execution_kind: str) -> bool:
-    return execution_kind == "image_generation" and profile_id == WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
+    return (
+        execution_kind == "image_generation"
+        and profile_id == WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
+    )

@@ -281,7 +281,9 @@ def bind_priced_text_fixture(database_url: str, adapter: Any) -> None:
                 CatalogModel.model_id.in_(models),
             )))
             for instance in instances:
-                if instance.model_id != "gpt-4.1-mini" or instance.instance_id.endswith("-balanced"):
+                if instance.model_id != "gpt-4.1-mini" or instance.instance_id.endswith(
+                    "-balanced"
+                ):
                     continue
                 instance.model_id = f"fixture-{instance.instance_id}"
                 models.append(instance.model_id)
@@ -308,7 +310,9 @@ def seed_text_pricing(
     daily_cny: float = 10, input_rate: float = 2, output_rate: float = 8,
 ) -> None:
     """Store synthetic CNY rates on exact configured fixture routes, not on model aliases."""
-    routes = provider_route_identities(CatalogRepository(session).list_enabled_provider_connections())
+    routes = provider_route_identities(
+        CatalogRepository(session).list_enabled_provider_connections()
+    )
     providers = {}
     for instance_id in instance_ids:
         instance = session.get_one(CatalogInstance, instance_id)
@@ -398,7 +402,9 @@ def seed_verified_capability_evidence_for_catalog(database_url: str) -> None:
     seed_verified_text_model_evidence(database_url)
     checked_at = datetime.now(UTC)
     with get_session(database_url) as session:
-        routes = provider_route_identities(CatalogRepository(session).list_enabled_provider_connections())
+        routes = provider_route_identities(
+            CatalogRepository(session).list_enabled_provider_connections()
+        )
         for instance in session.query(CatalogInstance).all():
             for capability in ("vision", "embedding", "image_generation", "audio_generation"):
                 route_fingerprint = capability_route_fingerprint(

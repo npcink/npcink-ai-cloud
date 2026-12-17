@@ -74,8 +74,12 @@ def provider_connection_route(connection: ProviderConnection) -> ProviderRoute:
 
     def request_identity(keys: frozenset[str]) -> str:
         return build_provider_connection_route_identity(
-            connection_id=connection.connection_id, base_url=base_url,
-            config={"kind": connection.provider_type, **{k: v for k, v in config.items() if k in keys}},
+            connection_id=connection.connection_id,
+            base_url=base_url,
+            config={
+                "kind": connection.provider_type,
+                **{k: v for k, v in config.items() if k in keys},
+            },
         )
 
     return ProviderRoute(

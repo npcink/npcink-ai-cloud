@@ -29,7 +29,9 @@ class CnyTextCostEstimate:
 
 
 def has_native_price(container: object) -> bool:
-    return isinstance(container, dict) and (TEXT_PRICE_CNY in container or IMAGE_PRICE_CNY in container)
+    return isinstance(container, dict) and (
+        TEXT_PRICE_CNY in container or IMAGE_PRICE_CNY in container
+    )
 
 
 def read_image_price_cny(container: object) -> dict[str, object] | None:
@@ -55,7 +57,11 @@ def project_image_price_cny(
     model: CatalogModel | None, *, endpoint_variant: str = "image_generations",
 ) -> dict[str, object] | None:
     """Catalog display only. Dispatch must compare the proof to the current route."""
-    if model is None or model.feature != "image_generation" or endpoint_variant != "image_generations":
+    if (
+        model is None
+        or model.feature != "image_generation"
+        or endpoint_variant != "image_generations"
+    ):
         return None
     quote = read_image_price_cny(model.raw_json)
     view: dict[str, object] = {
@@ -65,7 +71,11 @@ def project_image_price_cny(
         try:
             rate = cny_image_rate(quote)
             binding = quote.get("route_fingerprint")
-            if quote["revision"] != model.revision or not isinstance(binding, str) or not re.fullmatch("[0-9a-f]{64}", binding):
+            if (
+                quote["revision"] != model.revision
+                or not isinstance(binding, str)
+                or not re.fullmatch("[0-9a-f]{64}", binding)
+            ):
                 raise ValueError("invalid image price binding")
         except (InvalidOperation, OverflowError, ValueError):
             view["status"] = "invalid"

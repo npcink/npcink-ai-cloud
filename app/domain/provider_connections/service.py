@@ -699,7 +699,10 @@ class ProviderConnectionAdminService:
             )
 
         probe_error: (
-            ProviderExecutionError | ImageGenerationArtifactMaterializationError | ProviderImageFetchError | None
+            ProviderExecutionError
+            | ImageGenerationArtifactMaterializationError
+            | ProviderImageFetchError
+            | None
         ) = None
         try:
             execution_result = execute_probe(
@@ -709,7 +712,9 @@ class ProviderConnectionAdminService:
                 budget_database_url=self.database_url,
                 budget_provider_id=provider_id,
             )
-            probe_result = _inspect_image_delivery_probe_candidate(execution_result.media_candidates)
+            probe_result = _inspect_image_delivery_probe_candidate(
+                execution_result.media_candidates
+            )
         except (
             ProviderExecutionError,
             ImageGenerationArtifactMaterializationError,
@@ -719,7 +724,9 @@ class ProviderConnectionAdminService:
 
         with get_session(self.database_url) as session:
             row = session.get(ProviderConnection, normalized_id, with_for_update=True)
-            if row is not None and verification_inputs != _image_delivery_probe_verification_inputs(row):
+            if row is not None and verification_inputs != _image_delivery_probe_verification_inputs(
+                row
+            ):
                 row = None
             if probe_error is not None:
                 if row is not None:
@@ -1410,26 +1417,55 @@ class ProviderConnectionAdminService:
                 f"allowed kinds: {', '.join(sorted(SUPPORTED_CONNECTION_KINDS))}",
                 status_code=400,
             )
-        if resolved_kind.lower() == "web_search_provider" and normalized_provider_id in SEARCH_ORIGINS:
+        if (
+            resolved_kind.lower() == "web_search_provider"
+            and normalized_provider_id in SEARCH_ORIGINS
+        ):
             if normalized_provider_id == "zhihu":
                 rates = raw_config.get("query_prices_cny", {})
-                invalid = (not isinstance(rates, dict) or "query_price_cny" in raw_config or "page_price_cny" in raw_config
-                           or any(search_price(raw_config, "zhihu", name, base_url) is None for name in rates))
+                invalid = (
+                    not isinstance(rates, dict)
+                    or "query_price_cny" in raw_config
+                    or "page_price_cny" in raw_config
+                    or any(
+                        search_price(raw_config, "zhihu", name, base_url) is None for name in rates
+                    )
+                )
             else:
                 invalid = "query_prices_cny" in raw_config or any(
-                    field in raw_config and search_price(raw_config, normalized_provider_id, source, base_url) is None
-                    for field, source in (("query_price_cny", "deepseek_search"), ("page_price_cny", "deepseek_fetch"))
+                    field in raw_config
+                    and search_price(raw_config, normalized_provider_id, source, base_url) is None
+                    for field, source in (
+                        ("query_price_cny", "deepseek_search"),
+                        ("page_price_cny", "deepseek_fetch"),
+                    )
                 )
-            if invalid or {"cost", "cost_per_query", "price_per_query_usd", "cost_per_page", "price_per_page_usd"} & raw_config.keys():
+            if (
+                invalid
+                or {
+                    "cost",
+                    "cost_per_query",
+                    "price_per_query_usd",
+                    "cost_per_page",
+                    "price_per_page_usd",
+                }
+                & raw_config.keys()
+            ):
                 raise ProviderConnectionAdminError(
-                    "provider_connection.invalid_query_price", "Invalid query or page CNY quote", status_code=400,
+                    "provider_connection.invalid_query_price",
+                    "Invalid query or page CNY quote",
+                    status_code=400,
                 )
         if resolved_kind.lower() == "image_source_provider" and (
             {"cost", "cost_per_query", "price_per_query_usd"} & raw_config.keys()
-            or ("query_price_cny" in raw_config and source_query_price(raw_config, normalized_provider_id, base_url) is None)
+            or (
+                "query_price_cny" in raw_config
+                and source_query_price(raw_config, normalized_provider_id, base_url) is None
+            )
         ):
             raise ProviderConnectionAdminError(
-                "provider_connection.invalid_query_price", "Expected a nonnegative CNY/query price for this provider and base URL",
+                "provider_connection.invalid_query_price",
+                "Expected a nonnegative CNY/query price for this provider and base URL",
                 status_code=400,
             )
         config_json = {
@@ -1595,7 +1631,9 @@ class ProviderConnectionAdminService:
         """
 
         projection: dict[str, dict[str, Any]] = {}
-        search_rows = execution_connections_by_provider(row for row in rows if row.provider_type == "web_search_provider")
+        search_rows = execution_connections_by_provider(
+            row for row in rows if row.provider_type == "web_search_provider"
+        )
         singleton_slots_seen: set[str] = set()
         image_mode: str | None = None
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
@@ -1612,9 +1650,16 @@ class ProviderConnectionAdminService:
             slot = _runtime_selection_slot(kind=kind, provider_id=provider_id)
             item: dict[str, Any] = {"effective": False, "reason": "not_selected", "slot": slot}
             if kind == "web_search_provider" and provider_id in SEARCH_ORIGINS:
-                sources = ZHIHU_SOURCES.values() if provider_id == "zhihu" else (provider_id, "deepseek_fetch")
-                item["priced_sources"] = [source for source in sources
-                                          if search_price(config, provider_id, source, row.base_url) is not None]
+                sources = (
+                    ZHIHU_SOURCES.values()
+                    if provider_id == "zhihu"
+                    else (provider_id, "deepseek_fetch")
+                )
+                item["priced_sources"] = [
+                    source
+                    for source in sources
+                    if search_price(config, provider_id, source, row.base_url) is not None
+                ]
             projection[row.connection_id] = item
 
             if not row.enabled:
@@ -2180,9 +2225,9 @@ def _preserve_connection_cost_fields(
             target[CONNECTION_SPEND_BUDGET] = original[CONNECTION_SPEND_BUDGET]
 
         for model, quote in native_quote_overrides(incoming).items():
-            if (
-                model not in saved_quotes[key]
-                or any(quote.get(field) != saved_quotes[key][model].get(field) for field in (TEXT_PRICE_CNY, IMAGE_PRICE_CNY))
+            if model not in saved_quotes[key] or any(
+                quote.get(field) != saved_quotes[key][model].get(field)
+                for field in (TEXT_PRICE_CNY, IMAGE_PRICE_CNY)
             ):
                 raise _unsupported_price_unit()
         if quoted_models:
@@ -2321,7 +2366,11 @@ def _runtime_selection_slot(*, kind: str, provider_id: str) -> str:
     normalized_kind = _string(kind).lower()
     normalized_provider_id = _string(provider_id).lower()
     if normalized_kind == "web_search_provider":
-        return f"web_search_{normalized_provider_id}" if normalized_provider_id in SEARCH_ORIGINS else ""
+        return (
+            f"web_search_{normalized_provider_id}"
+            if normalized_provider_id in SEARCH_ORIGINS
+            else ""
+        )
     if normalized_kind in {"embedding_provider", "rerank_provider", "vector_store_provider"}:
         return normalized_kind
     return ""

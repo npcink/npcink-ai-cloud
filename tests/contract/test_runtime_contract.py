@@ -61,8 +61,12 @@ def _build_client(
         **(settings_overrides or {}),
     )
     offline_providers = dict(providers or {})
-    offline_providers["openai"] = bound_openai_fixture(database_url, offline_providers.get("openai"))
-    return database_url, TestClient(create_app(CloudServices(settings=settings, providers=offline_providers)))
+    offline_providers["openai"] = bound_openai_fixture(
+        database_url, offline_providers.get("openai")
+    )
+    return database_url, TestClient(
+        create_app(CloudServices(settings=settings, providers=offline_providers))
+    )
 
 
 def _runtime_callback_metadata(callback_url: str) -> dict[str, object]:

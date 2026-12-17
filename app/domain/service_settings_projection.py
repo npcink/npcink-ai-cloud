@@ -198,13 +198,19 @@ def serialize_provider_account_spend_budget(
 
     raw_config = _dict(row.config_json)
     providers = [
-        {"provider_id": provider_id, **(cny_budget_policy_view(policy) or {"status": "missing_config"})}
+        {
+            "provider_id": provider_id,
+            **(cny_budget_policy_view(policy) or {"status": "missing_config"}),
+        }
         for provider_id, policy in sorted(_dict(raw_config.get("providers")).items())
     ]
     serialized = {
         **serialize(row),
         "revision": provider_budget_revision(row),
-        "config": {"warning_ratio": ProviderBudgetService.warning_ratio(raw_config), "providers": providers},
+        "config": {
+            "warning_ratio": ProviderBudgetService.warning_ratio(raw_config),
+            "providers": providers,
+        },
     }
     if row.enabled and (not providers or any(
         item["status"] != "ready" for item in providers

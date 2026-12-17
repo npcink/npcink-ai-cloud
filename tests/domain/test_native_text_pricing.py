@@ -228,7 +228,9 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
 
         marked_request = queued_request("cny-quote")
         assert TEXT_PRICE_CNY not in service.resolve(marked_request)["selected_candidate"]
-        route = service.routing_service.resolve(profile_id=marked_request.profile_id, execution_kind="text")
+        route = service.routing_service.resolve(
+            profile_id=marked_request.profile_id, execution_kind="text"
+        )
         snapshot_candidates = service._apply_routing_snapshot({}, route)["routing_candidates"]
         saved = snapshot_candidates[0]
         assert saved[TEXT_PRICE_CNY] == QUOTE
@@ -239,7 +241,9 @@ def test_catalog_to_saved_text_quote_isolated_from_legacy_dispatch_and_fx(
             assert model.price_input == 99.0 and model.raw_json[TEXT_PRICE_CNY] == QUOTE
         # A previously stored mixed snapshot is read without mutating its JSON.
         damaged = {**saved, **dict.fromkeys(legacy_price_keys, 99.0), TEXT_PRICE_CNY: None}
-        restored_damaged, = service._deserialize_routing_candidates({"routing_candidates": [damaged]})
+        (restored_damaged,) = service._deserialize_routing_candidates(
+            {"routing_candidates": [damaged]}
+        )
         assert restored_damaged.text_price_cny == {}
         assert all(getattr(restored_damaged, key) is None for key in legacy_price_keys)
         assert all(damaged[key] == 99.0 for key in legacy_price_keys)
@@ -362,7 +366,9 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
                 service.routing_service.resolve(
                     profile_id=profile_id, execution_kind=execution_kind,
                 )
-        bind_fixture_provider_route(harness.database_url, adapter, connection_id=adapter.provider_id)
+        bind_fixture_provider_route(
+            harness.database_url, adapter, connection_id=adapter.provider_id
+        )
         seed_verified_text_model_evidence(harness.database_url)
         for profile_id, execution_kind in shared.items():
             request = replace(runtime_request(
@@ -373,9 +379,13 @@ def test_vision_class_flash_quote_follows_only_shared_text_qualification(tmp_pat
             assert len(saved) == 1 and saved[0]["model_id"] == "deepseek-flash"
             assert saved[0]["endpoint_variant"] == "responses"
             assert TEXT_PRICE_CNY not in saved[0], profile_id
-            route = service.routing_service.resolve(profile_id=profile_id, execution_kind=execution_kind)
+            route = service.routing_service.resolve(
+                profile_id=profile_id, execution_kind=execution_kind
+            )
             assert route.candidates[0].text_price_cny == QUOTE, profile_id
-            expected = "A verified CNY text quote" if execution_kind == "text" else "native CNY pricing"
+            expected = (
+                "A verified CNY text quote" if execution_kind == "text" else "native CNY pricing"
+            )
             with pytest.raises(RuntimeErrorBase, match=expected) as blocked:
                 service.execute(request)
             assert blocked.value.status_code == 503

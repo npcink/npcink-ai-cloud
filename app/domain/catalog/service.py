@@ -310,26 +310,40 @@ class CatalogService:
                 if rates["price_input"] is None or rates["price_output"] is None:
                     raise ValueError("incomplete text rates")
         except (InvalidOperation, OverflowError, ValueError) as error:
-            message = "explicit CNY price per image required" if image else "explicit CNY input and output rates are required"
+            message = (
+                "explicit CNY price per image required"
+                if image
+                else "explicit CNY input and output rates are required"
+            )
             raise ValueError(message) from error
 
         with get_session(self.database_url) as session:
             repository = CatalogRepository(session)
             repository.begin_publication()
             connection = session.get(ProviderConnection, connection_id, with_for_update=True)
-            if connection is None or connection.updated_at.isoformat() != expected_connection_updated_at:
-                raise CatalogPublishConflict(f"catalog.{kind}_price_stale", "reload the connection and catalog model")
+            if (
+                connection is None
+                or connection.updated_at.isoformat() != expected_connection_updated_at
+            ):
+                raise CatalogPublishConflict(
+                    f"catalog.{kind}_price_stale", "reload the connection and catalog model"
+                )
             config = connection.config_json if isinstance(connection.config_json, dict) else {}
             provider_id = connection_runtime_provider_id(connection_id, config)
             repository.lock_provider_model_identity(provider_id)
-            sources = execution_connections_by_provider(repository.list_enabled_provider_connections())
+            sources = execution_connections_by_provider(
+                repository.list_enabled_provider_connections()
+            )
             model = repository.get_model(model_id, for_update=True)
             if model is not None and model.revision != expected_model_revision:
-                raise CatalogPublishConflict(f"catalog.{kind}_price_stale", "reload the connection and catalog model")
+                raise CatalogPublishConflict(
+                    f"catalog.{kind}_price_stale", "reload the connection and catalog model"
+                )
 
             def unverified() -> CatalogPublishConflict:
                 return CatalogPublishConflict(
-                    f"catalog.{kind}_price_route_unverified", f"quote requires a unique verified {kind} route",
+                    f"catalog.{kind}_price_route_unverified",
+                    f"quote requires a unique verified {kind} route",
                 )
 
             if (
@@ -347,17 +361,21 @@ class CatalogService:
             if len(targets) != 1:
                 raise unverified()
             target = targets[0]
-            if (
-                (target.instance_id, target.provider_id, target.endpoint_variant)
-                != (instance_id, provider_id, endpoint_variant)
-                or hosted_candidate_catalog_block(target, model, provider_model_allowlist_from_connections([connection]))
+            if (target.instance_id, target.provider_id, target.endpoint_variant) != (
+                instance_id,
+                provider_id,
+                endpoint_variant,
+            ) or hosted_candidate_catalog_block(
+                target, model, provider_model_allowlist_from_connections([connection])
             ):
                 raise unverified()
             route = provider_connection_route(connection)
             fingerprint = capability_route_fingerprint(
                 capability=capability, instance=target, route_identities={provider_id: route},
             )
-            binding = (image_dispatch_fingerprint if image else text_dispatch_fingerprint)(target, route)
+            binding = (image_dispatch_fingerprint if image else text_dispatch_fingerprint)(
+                target, route
+            )
             if fingerprint is None or binding is None or not capability_evidence_is_current(
                 repository.get_capability_evidence(
                     instance_id=instance_id, capability=capability, route_fingerprint=fingerprint,
@@ -366,15 +384,30 @@ class CatalogService:
             ):
                 raise unverified()
 
-            model.raw_json = {**(model.raw_json or {}), marker: {
-                "unit": quote["unit"], "source": source, "revision": revision,
-                "route_fingerprint": binding, **{key: rate for key, rate in rates.items() if rate is not None},
-            }}
+            model.raw_json = {
+                **(model.raw_json or {}),
+                marker: {
+                    "unit": quote["unit"],
+                    "source": source,
+                    "revision": revision,
+                    "route_fingerprint": binding,
+                    **{key: rate for key, rate in rates.items() if rate is not None},
+                },
+            }
             model.revision = revision
-            repository.create_revision(revision, provider_id, source=source, notes=f"model={model_id};instance={instance_id}")
+            repository.create_revision(
+                revision,
+                provider_id,
+                source=source,
+                notes=f"model={model_id};instance={instance_id}",
+            )
             result = {
-                "connection_id": connection_id, "provider_id": provider_id, "model_id": model_id,
-                "instance_id": instance_id, "endpoint_variant": endpoint_variant, "revision": revision,
+                "connection_id": connection_id,
+                "provider_id": provider_id,
+                "model_id": model_id,
+                "instance_id": instance_id,
+                "endpoint_variant": endpoint_variant,
+                "revision": revision,
                 marker: project_image_price_cny(model) if image else project_text_price_cny(model),
             }
             session.commit()

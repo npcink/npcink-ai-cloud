@@ -60,7 +60,14 @@ def test_portal_usage_summary_keeps_public_windows_and_site_access(tmp_path: Pat
         response = client.get(path, headers=headers)
         assert response.status_code == 200
         data = response.json()["data"]
-        assert set(data) == {"timezone", "generated_at", "totals", "windows", "health", *identity_fields}
+        assert set(data) == {
+            "timezone",
+            "generated_at",
+            "totals",
+            "windows",
+            "health",
+            *identity_fields,
+        }
         assert {key: data[key] for key in identity_fields} == identity_fields
         assert data["totals"]["sites_total"] == sites
         assert set(data["windows"]) == {"today", "rolling_24h"}

@@ -783,8 +783,14 @@ class OpenAIProviderAdapter:
             timeout=timeout_seconds,
             transport=self.transport,
             trust_env=not (
-                (endpoint_variant == "ollama_embeddings" and self.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL)
-                or (endpoint_variant == "image_generations" and self.base_url == self.direct_image_origin)
+                (
+                    endpoint_variant == "ollama_embeddings"
+                    and self.base_url == SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+                )
+                or (
+                    endpoint_variant == "image_generations"
+                    and self.base_url == self.direct_image_origin
+                )
             ),
         )
 
@@ -900,12 +906,17 @@ class OpenAIProviderAdapter:
             if (payload.keys() & {"previous_response_id", "conversation"}
                     or payload.get("store", False) is not False):
                 items = payload["input"]
-                if payload.get("tools") or (isinstance(items, list) and any(
-                    isinstance(item, dict) and item.get("type") in ("function_call", "function_call_output")
-                    for item in items
-                )):
+                if payload.get("tools") or (
+                    isinstance(items, list)
+                    and any(
+                        isinstance(item, dict)
+                        and item.get("type") in ("function_call", "function_call_output")
+                        for item in items
+                    )
+                ):
                     raise ProviderExecutionError(
-                        "provider.input_contract_invalid", "Responses function calls require stateless requests",
+                        "provider.input_contract_invalid",
+                        "Responses function calls require stateless requests",
                     )
         elif request.endpoint_variant == "chat_completions":
             path = "/chat/completions"
@@ -1022,12 +1033,16 @@ class OpenAIProviderAdapter:
             # The display model_id above may be a local fallback, never billing evidence.
             model = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
             if (
-                request.endpoint_variant == "image_generations" and len(media_candidates) == 1
+                request.endpoint_variant == "image_generations"
+                and len(media_candidates) == 1
                 and sent_payload.get("model") == model
-                and isinstance(usage, dict) and not ("data" in response_json and "images" in response_json)
+                and isinstance(usage, dict)
+                and not ("data" in response_json and "images" in response_json)
                 and all(
-                    type(info.get("image_count", 1)) is int and info.get("image_count", 1) == 1
-                    and info.get("model_id", model) == model and info.get("model", model) == model
+                    type(info.get("image_count", 1)) is int
+                    and info.get("image_count", 1) == 1
+                    and info.get("model_id", model) == model
+                    and info.get("model", model) == model
                     for info in (response_json, usage)
                 )
                 and not {"cost", "cost_in_usd", "cost_usd", "cost_in_usd_ticks"}.intersection(
@@ -1088,7 +1103,9 @@ class OpenAIProviderAdapter:
                     raise ValueError(f"Responses response ended with {label}")
                 response_output = response_json.get("output")
                 safe_output = self._sanitize_responses_output(response_output)
-                tool_calls = self._extract_responses_tool_calls(safe_output, sent_payload.get("input"))
+                tool_calls = self._extract_responses_tool_calls(
+                    safe_output, sent_payload.get("input")
+                )
                 output_text = self._extract_responses_output_text(response_json, safe_output)
                 if response_status == "completed" and not (tool_calls or output_text.strip()):
                     raise ValueError("Completed Responses reply has no usable assistant output")
@@ -1112,7 +1129,9 @@ class OpenAIProviderAdapter:
                 result.output["output"] = safe_output
             if tool_calls:
                 result.output["tool_calls"] = assistant["tool_calls"] = tool_calls
-            result.finish_reason = "tool_calls" if tool_calls else "stop" if output_text else "unknown"
+            result.finish_reason = (
+                "tool_calls" if tool_calls else "stop" if output_text else "unknown"
+            )
             return result
 
         choices = response_json.get("choices")
@@ -1766,9 +1785,13 @@ class OpenAIProviderAdapter:
                     or not isinstance(arguments, str)):
                 raise ValueError("Responses function call is invalid or duplicated")
             seen_call_ids.add(call_id)
-            tool_calls.append({
-                "id": call_id, "type": "function", "function": {"name": name, "arguments": arguments},
-            })
+            tool_calls.append(
+                {
+                    "id": call_id,
+                    "type": "function",
+                    "function": {"name": name, "arguments": arguments},
+                }
+            )
         return tool_calls
 
     def _build_catalog_model_seed(
@@ -2379,7 +2402,8 @@ class OpenAIProviderAdapter:
         if item.get("role") == "tool":
             if not isinstance(item.get("content"), str):
                 raise ProviderExecutionError(
-                    "provider.input_contract_invalid", "Responses tool result requires text content",
+                    "provider.input_contract_invalid",
+                    "Responses tool result requires text content",
                 )
             return [{
                 "type": "function_call_output", "call_id": item.get("tool_call_id"),
@@ -2390,19 +2414,22 @@ class OpenAIProviderAdapter:
         calls = item["tool_calls"]
         if item.get("role") != "assistant" or not isinstance(calls, list) or not calls:
             raise ProviderExecutionError(
-                "provider.input_contract_invalid", "Responses tool calls require an assistant message",
+                "provider.input_contract_invalid",
+                "Responses tool calls require an assistant message",
             )
         content = item.get("content")
         if content is not None and not isinstance(content, str):
             raise ProviderExecutionError(
-                "provider.input_contract_invalid", "Responses assistant tool history requires text content",
+                "provider.input_contract_invalid",
+                "Responses assistant tool history requires text content",
             )
         converted: list[Any] = [{"role": "assistant", "content": content}] if content else []
         for call in calls:
             function = call.get("function") if isinstance(call, dict) else None
             if not isinstance(function, dict) or call.get("type", "function") != "function":
                 raise ProviderExecutionError(
-                    "provider.input_contract_invalid", "Responses tool history requires function calls",
+                    "provider.input_contract_invalid",
+                    "Responses tool history requires function calls",
                 )
             converted.append({
                 "type": "function_call", "call_id": call.get("id"),
@@ -2418,7 +2445,8 @@ class OpenAIProviderAdapter:
         for source in items:
             if pending and isinstance(source, dict) and "tool_calls" in source:
                 raise ProviderExecutionError(
-                    "provider.input_contract_invalid", "Responses function call results are missing",
+                    "provider.input_contract_invalid",
+                    "Responses function call results are missing",
                 )
             for item in self._responses_input_items(source):
                 kind = item.get("type") if isinstance(item, dict) else None
@@ -2432,7 +2460,8 @@ class OpenAIProviderAdapter:
                         or not isinstance(item.get("arguments"), str)
                     ):
                         raise ProviderExecutionError(
-                            "provider.input_contract_invalid", "Responses function call is invalid or duplicated",
+                            "provider.input_contract_invalid",
+                            "Responses function call is invalid or duplicated",
                         )
                     seen.add(call_id)
                     pending.add(call_id)
@@ -2442,13 +2471,15 @@ class OpenAIProviderAdapter:
                     if (not isinstance(call_id, str) or call_id not in pending
                             or not isinstance(item.get("output"), (str, list))):
                         raise ProviderExecutionError(
-                            "provider.input_contract_invalid", "Responses function result does not match a pending call",
+                            "provider.input_contract_invalid",
+                            "Responses function result does not match a pending call",
                         )
                     pending.remove(call_id)
                     returning = True
                 elif pending:
                     raise ProviderExecutionError(
-                        "provider.input_contract_invalid", "Responses function call results are missing",
+                        "provider.input_contract_invalid",
+                        "Responses function call results are missing",
                     )
                 converted.append(item)
         if pending:
@@ -2566,23 +2597,47 @@ class OpenAIProviderAdapter:
                     ],
                 })
             elif kind in ("function_call", "custom_tool_call"):
-                safe_items.append({
-                    key: item[key] for key in (
-                        "type", "id", "call_id", "name", "arguments", "input", "arguments_json", "status",
-                    ) if isinstance(item.get(key), str)
-                })
+                safe_items.append(
+                    {
+                        key: item[key]
+                        for key in (
+                            "type",
+                            "id",
+                            "call_id",
+                            "name",
+                            "arguments",
+                            "input",
+                            "arguments_json",
+                            "status",
+                        )
+                        if isinstance(item.get(key), str)
+                    }
+                )
         return safe_items
 
     @staticmethod
     def _sanitize_responses_usage(usage: dict[str, Any]) -> dict[str, Any]:
         # This is a display projection only; accounting uses the validated usage.
         safe: dict[str, Any] = {
-            key: value for key, value in usage.items() if type(value) is int and value >= 0
-            and key in {
-                "input_tokens", "output_tokens", "total_tokens", "prompt_tokens", "completion_tokens",
-                "prompt_cache_hit_tokens", "cache_hit_tokens", "input_cache_hit_tokens",
-                "prompt_cache_miss_tokens", "cache_miss_tokens", "input_cache_miss_tokens",
-                "cache_write_tokens", "cache_creation_input_tokens",
+            key: value
+            for key, value in usage.items()
+            if type(value) is int
+            and value >= 0
+            and key
+            in {
+                "input_tokens",
+                "output_tokens",
+                "total_tokens",
+                "prompt_tokens",
+                "completion_tokens",
+                "prompt_cache_hit_tokens",
+                "cache_hit_tokens",
+                "input_cache_hit_tokens",
+                "prompt_cache_miss_tokens",
+                "cache_miss_tokens",
+                "input_cache_miss_tokens",
+                "cache_write_tokens",
+                "cache_creation_input_tokens",
             }
         }
         for field, allowed in (

@@ -717,7 +717,12 @@ def test_admin_ai_resources_exposes_recent_runtime_evidence_without_content(
     usage = {item["feature_id"]: item for item in data["feature_model_usage"]}
     assert usage["content_support"]["last_run"]["run_id"] == "run_ai_resources_text_recent"
     assert usage["content_support"]["last_provider_call"]["latency_ms"] == 1234
-    assert usage["content_support"]["last_provider_call"]["provider_cost_cny"]["legacy_missing_snapshot_count"] == 1
+    assert (
+        usage["content_support"]["last_provider_call"]["provider_cost_cny"][
+            "legacy_missing_snapshot_count"
+        ]
+        == 1
+    )
     assert usage["content_support"]["evidence"]["content_exposed"] is False
     assert usage["content_support"]["boundary"]["direct_wordpress_write"] is False
     health_rows = {

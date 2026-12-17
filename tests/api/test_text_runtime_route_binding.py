@@ -159,7 +159,9 @@ def test_text_dispatch_requires_the_frozen_configured_route(
     if scenario in {"duplicate-inline", "withdrawn-inline", "drift-inline"}:
         drift = scenario == "drift-inline"
         assert response.status_code == (503 if drift else 400)
-        assert response.json()["error_code"] == ("routing.text_route_changed" if drift else "routing.no_candidates")
+        assert response.json()["error_code"] == (
+            "routing.text_route_changed" if drift else "routing.no_candidates"
+        )
         assert not sent
         with get_session(database_url) as session:
             assert not list(session.scalars(select(ProviderBudgetClaim)))
@@ -246,8 +248,13 @@ def test_text_dispatch_requires_the_frozen_configured_route(
             assert run.error_code is None
         elif scenario in {"no-quote", "no-snapshot", "no-cny-limits"}:
             assert run.error_code == "runtime.execute_failed"
-            assert all(event.meter_key == "runs" for event in session.scalars(select(UsageMeterEvent)))
-            assert set(session.scalars(select(CreditLedgerEntry.ledger_entry_id))) == credits_before_worker
+            assert all(
+                event.meter_key == "runs" for event in session.scalars(select(UsageMeterEvent))
+            )
+            assert (
+                set(session.scalars(select(CreditLedgerEntry.ledger_entry_id)))
+                == credits_before_worker
+            )
         else:
             assert run.error_code == "routing.text_route_changed"
         assert len(list(session.scalars(select(ProviderBudgetClaim)))) == (2 if accepted else 0)
@@ -258,7 +265,11 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
     if use == "short":
         return _payload(), WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID, "Fixture answer"
     if use == "classification":
-        return _editorial_notes_payload(), WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID, '{"suggestions":[]}'
+        return (
+            _editorial_notes_payload(),
+            WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
+            '{"suggestions":[]}',
+        )
     if use == "review":
         payload = review_payload()
         return payload, payload["profile_id"], json.dumps({"findings": [finding()]})
@@ -287,28 +298,58 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
     return payload, payload["profile_id"], "Fixture answer"
 
 
-@pytest.mark.parametrize("use,mode,case", [
-    pytest.param("short", mode, case, id=f"short-{mode}-{case}")
-    for mode in ("inline", "queue")
-    for case in ("valid", "valid-postgres", "unpriced", "unpriced-backup", "bad-backup", "usd-limits", "connection-limits")
-] + [
-    pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
-    for use in ("ordinary", "smart-ask", "classification", "review")
-    for mode in (("inline",) if use == "review" else ("inline", "queue"))
-    for case in ("valid", "unpriced", "usd-limits")
-] + [
-    pytest.param(use, "queue", "quote-lost", id=f"{use}-queue-quote-lost")
-    for use in ("ordinary", "smart-ask", "classification")
-] + [
-    pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
-    for use in ("text.balanced", "text.free-gpt55") for mode in ("inline", "queue")
-    for case in ("valid", "free", "unpriced", "usd-limits", "unpriced-legacy", *(["quote-lost"] if mode == "queue" else []))
-] + [
-    pytest.param("smart-ask", "queue", "valid-postgres", id="smart-ask-queue-valid-postgres"),
-    pytest.param("ordinary", "inline", "unpriced-legacy", id="ordinary-unpriced-with-legacy-limits"),
-])
+@pytest.mark.parametrize(
+    "use,mode,case",
+    [
+        pytest.param("short", mode, case, id=f"short-{mode}-{case}")
+        for mode in ("inline", "queue")
+        for case in (
+            "valid",
+            "valid-postgres",
+            "unpriced",
+            "unpriced-backup",
+            "bad-backup",
+            "usd-limits",
+            "connection-limits",
+        )
+    ]
+    + [
+        pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
+        for use in ("ordinary", "smart-ask", "classification", "review")
+        for mode in (("inline",) if use == "review" else ("inline", "queue"))
+        for case in ("valid", "unpriced", "usd-limits")
+    ]
+    + [
+        pytest.param(use, "queue", "quote-lost", id=f"{use}-queue-quote-lost")
+        for use in ("ordinary", "smart-ask", "classification")
+    ]
+    + [
+        pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
+        for use in ("text.balanced", "text.free-gpt55")
+        for mode in ("inline", "queue")
+        for case in (
+            "valid",
+            "free",
+            "unpriced",
+            "usd-limits",
+            "unpriced-legacy",
+            *(["quote-lost"] if mode == "queue" else []),
+        )
+    ]
+    + [
+        pytest.param("smart-ask", "queue", "valid-postgres", id="smart-ask-queue-valid-postgres"),
+        pytest.param(
+            "ordinary", "inline", "unpriced-legacy", id="ordinary-unpriced-with-legacy-limits"
+        ),
+    ],
+)
 def test_native_text_static_preflight_before_commercial_acceptance(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest, use: str, mode: str, case: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    use: str,
+    mode: str,
+    case: str,
 ) -> None:
     pg_url = request.getfixturevalue("disposable_pg") if case == "valid-postgres" else None
     url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
@@ -317,7 +358,11 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     controlled_write = case in {"free", "valid", "valid-postgres", "quote-lost"}
     payload, profile_id, output = _shared_text_request(use)
     sent: list[str] = []
-    monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered legacy FX"))
+    monkeypatch.setattr(
+        _runtime_mixin,
+        "resolve_accounting_fx_rate",
+        lambda *a, **k: pytest.fail("entered legacy FX"),
+    )
 
     def reply(request: httpx.Request) -> httpx.Response:
         assert request.url.host == "fixture.invalid" and request.method == "POST"
@@ -329,10 +374,18 @@ def test_native_text_static_preflight_before_commercial_acceptance(
         with get_session(url) as check:
             pairs = list(check.scalars(select(ProviderBudgetClaim)))
             assert len(pairs) == 2 and {(c.unit, c.status) for c in pairs} == {("CNY", "claimed")}
-        return httpx.Response(200, json={
-            "status": "completed", "output_text": output,
-            "usage": {"input_tokens": 1000, "output_tokens": 100, "input_tokens_details": {"cached_tokens": 500}},
-        })
+        return httpx.Response(
+            200,
+            json={
+                "status": "completed",
+                "output_text": output,
+                "usage": {
+                    "input_tokens": 1000,
+                    "output_tokens": 100,
+                    "input_tokens_details": {"cached_tokens": 500},
+                },
+            },
+        )
 
     real_init = OpenAIProviderAdapter.__init__
 
@@ -361,7 +414,9 @@ def test_native_text_static_preflight_before_commercial_acceptance(
                 model = session.get_one(CatalogModel, model_id)
                 instance = session.get_one(CatalogInstance, instance_id)
                 quote = {**QUOTE, "route_fingerprint": text_dispatch_fingerprint(instance, route)}
-                if case not in {"unpriced", "unpriced-legacy"} and not (model_id == BACKUP_MODEL and case == "unpriced-backup"):
+                if case not in {"unpriced", "unpriced-legacy"} and not (
+                    model_id == BACKUP_MODEL and case == "unpriced-backup"
+                ):
                     model.raw_json = {**model.raw_json, TEXT_PRICE_CNY: None if (
                         model_id == BACKUP_MODEL and case == "bad-backup"
                     ) else quote}
@@ -369,7 +424,10 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             if case in {"unpriced-legacy", "usd-limits"}:
                 providers = {"openai": {"daily_usd": 1, "monthly_usd": 1}}
             elif case == "connection-limits":
-                connection.metadata_json = {**(connection.metadata_json or {}), "spend_budget": limits}
+                connection.metadata_json = {
+                    **(connection.metadata_json or {}),
+                    "spend_budget": limits,
+                }
                 providers = {}
             session.add(ServiceSetting(
                 setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
@@ -386,10 +444,16 @@ def test_native_text_static_preflight_before_commercial_acceptance(
                        "expected_model_revision": model.revision}
         result = client.put(
             "/internal/service/admin/provider-connections/openai/text-price",
-            headers=build_internal_headers(idempotency_key=name), json={
-                **current, "model_id": MODEL, "instance_id": PRIMARY, "endpoint_variant": "responses",
-                "unit": CNY_TEXT_PRICE_UNIT, "price_input": price_input,
-                "price_output": 8 if price_input else 0, "price_cache_read": 0.04 if price_input else 0,
+            headers=build_internal_headers(idempotency_key=name),
+            json={
+                **current,
+                "model_id": MODEL,
+                "instance_id": PRIMARY,
+                "endpoint_variant": "responses",
+                "unit": CNY_TEXT_PRICE_UNIT,
+                "price_input": price_input,
+                "price_output": 8 if price_input else 0,
+                "price_cache_read": 0.04 if price_input else 0,
             },
         )
         assert result.status_code == 200, result.text
@@ -404,7 +468,9 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             json={"expected_revision": None, "providers": [{"provider_id": "openai", **limits}]},
         )
         assert saved.status_code == 200, saved.text
-        price_revision = publish_price(name="published-price", price_input=0 if case == "free" else 2)
+        price_revision = publish_price(
+            name="published-price", price_input=0 if case == "free" else 2
+        )
         assert not sent
     if mode == "queue":
         payload.update(execution_pattern="whole_run_offload", task_backend={
@@ -437,7 +503,12 @@ def test_native_text_static_preflight_before_commercial_acceptance(
                 session.commit()
         worker = _build_runtime_service(services.settings, services.runtime_queue)
         worker.process_queued_runs(max_runs=1, timeout_seconds=0)
-    repeat = _execute(client, payload, idempotency_key="cny-preflight", trace_id="tracewpainative-replay0000000001")
+    repeat = _execute(
+        client,
+        payload,
+        idempotency_key="cny-preflight",
+        trace_id="tracewpainative-replay0000000001",
+    )
     assert repeat.status_code == 200 and repeat.json()["data"]["run_id"] == run_id
     assert repeat.json()["data"]["idempotent_replay"] is True
     if case == "quote-lost":
@@ -446,7 +517,9 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             assert (run.status, run.error_code) == ("failed", "runtime.execute_failed")
             assert not list(session.scalars(select(ProviderBudgetClaim)))
             assert not list(session.scalars(select(ProviderCallRecord)))
-            assert all(event.meter_key == "runs" for event in session.scalars(select(UsageMeterEvent)))
+            assert all(
+                event.meter_key == "runs" for event in session.scalars(select(UsageMeterEvent))
+            )
         assert not sent
         return
     amount = 0 if case == "free" else 0.00182
@@ -460,9 +533,13 @@ def test_native_text_static_preflight_before_commercial_acceptance(
     with get_session(url) as session:
         run = session.get_one(RunRecord, run_id)
         assert run.status == "succeeded"
-        assert run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY]["revision"] == price_revision
+        assert (
+            run.policy_json["routing_candidates"][0][TEXT_PRICE_CNY]["revision"] == price_revision
+        )
         claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {("CNY", "reconciled", amount)}
+        assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {
+            ("CNY", "reconciled", amount)
+        }
         assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
         payments = list(session.scalars(select(UsageMeterEvent).where(
             UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
@@ -483,22 +560,38 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
     url, client, _ = _build_client(tmp_path, qualify_text=False, database_url=pg_url)
     services = client.app.state.services
     services.providers.clear()
-    monkeypatch.setattr(_runtime_mixin, "resolve_accounting_fx_rate", lambda *a, **k: pytest.fail("entered legacy FX"))
+    monkeypatch.setattr(
+        _runtime_mixin,
+        "resolve_accounting_fx_rate",
+        lambda *a, **k: pytest.fail("entered legacy FX"),
+    )
 
     def call(name: str, arguments: str) -> dict:
         return {"type": "function_call", "id": f"item-{name}", "call_id": f"call-{name}",
                 "name": "lookup", "arguments": arguments}
 
-    first, second, follow = call("first", '{}'), call("second", '{"query":""}'), call("follow", '{"query":"body"}')
+    first, second, follow = (
+        call("first", "{}"),
+        call("second", '{"query":""}'),
+        call("follow", '{"query":"body"}'),
+    )
     body = "已授权正文  \n" * 1300
     observations = [
         {"type": "function_call_output", "call_id": "call-second", "output": '{"status":"error"}'},
         {"type": "function_call_output", "call_id": "call-first", "output": ""},
         {"type": "function_call_output", "call_id": "call-follow", "output": body},
     ]
-    replies = [[first, second], [follow], [{
-        "type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "Available facts only."}],
-    }]]
+    replies = [
+        [first, second],
+        [follow],
+        [
+            {
+                "type": "message",
+                "role": "assistant",
+                "content": [{"type": "output_text", "text": "Available facts only."}],
+            }
+        ],
+    ]
     sent: list[dict] = []
 
     def send(request: httpx.Request) -> httpx.Response:
@@ -512,24 +605,50 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
         assert ("tools" in wire) == (round_number < 2)
         assert not any("tool_calls" in i or i.get("role") == "tool" for i in wire["input"])
         assert [i for i in wire["input"] if i.get("type") == "function_call_output"] == (
-            observations[:0] if round_number == 0 else observations[:2] if round_number == 1 else observations
+            observations[:0]
+            if round_number == 0
+            else observations[:2]
+            if round_number == 1
+            else observations
         )
         assert [i for i in wire["input"] if i.get("type") == "function_call"] == [
             {k: v for k, v in item.items() if k != "id"}
-            for item in ([first, second, follow] if round_number == 2 else [first, second] if round_number == 1 else [])
+            for item in (
+                [first, second, follow]
+                if round_number == 2
+                else [first, second]
+                if round_number == 1
+                else []
+            )
         ]
         # Independent read during transport: both reservations are durable before HTTP.
         with get_session(url) as check:
-            claims = list(check.scalars(select(ProviderBudgetClaim).where(ProviderBudgetClaim.status == "claimed")))
+            claims = list(
+                check.scalars(
+                    select(ProviderBudgetClaim).where(ProviderBudgetClaim.status == "claimed")
+                )
+            )
             assert len(claims) == 2 and {row.unit for row in claims} == {"CNY"}
-        usage = {"input_tokens": 1000, "output_tokens": 100, "arbitrary": "provider private evidence"}
+        usage = {
+            "input_tokens": 1000,
+            "output_tokens": 100,
+            "arbitrary": "provider private evidence",
+        }
         if round_number == 2 and terminal.startswith("http-"):
             return httpx.Response(int(terminal.removeprefix("http-")), json={"usage": usage})
-        return httpx.Response(200, json={
-            "status": "incomplete" if round_number == 2 and terminal == "incomplete" else "completed",
-            "output": [{"type": "reasoning", "summary": [{"text": "provider private reasoning"}]}, *replies[round_number]],
-            "usage": usage,
-        })
+        return httpx.Response(
+            200,
+            json={
+                "status": "incomplete"
+                if round_number == 2 and terminal == "incomplete"
+                else "completed",
+                "output": [
+                    {"type": "reasoning", "summary": [{"text": "provider private reasoning"}]},
+                    *replies[round_number],
+                ],
+                "usage": usage,
+            },
+        )
 
     real_init = OpenAIProviderAdapter.__init__
 
@@ -540,8 +659,12 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
     with get_session(url) as session:
         conn = session.get_one(ProviderConnection, "openai")
         conn.base_url = "https://fixture.invalid/v1"
-        conn.secret_ciphertext = encrypt_provider_connection_secret("fixture", settings=services.settings)
-        session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID).candidate_instance_ids = [PRIMARY]
+        conn.secret_ciphertext = encrypt_provider_connection_secret(
+            "fixture", settings=services.settings
+        )
+        session.get_one(
+            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        ).candidate_instance_ids = [PRIMARY]
         seed_text_pricing(session, [PRIMARY])
         session.commit()
     seed_verified_text_model_evidence(url)
@@ -587,19 +710,36 @@ def test_signed_smart_ask_responses_tool_history_settles_once(
             run = session.get_one(RunRecord, run_id)
             assert run.input_json == {} and run.execution_input_ciphertext is None
             assert run.result_json is None or run.result_json.get("stored") is not True
-            assert run.policy_json["storage_mode"] == "no_store" and run.retention_expires_at is None
+            assert (
+                run.policy_json["storage_mode"] == "no_store" and run.retention_expires_at is None
+            )
             assert run.policy_json["execution_contract"]["retention_ttl"] == 0
             assert "provider private" not in json.dumps(run.result_json)
             assert "Available facts only." not in json.dumps(run.result_json)
-            claims = list(session.scalars(select(ProviderBudgetClaim).where(ProviderBudgetClaim.run_id == run_id)))
-            assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {("CNY", "reconciled", 0.0028)}
-            record, = session.scalars(select(ProviderCallRecord).where(ProviderCallRecord.run_id == run_id))
+            claims = list(
+                session.scalars(
+                    select(ProviderBudgetClaim).where(ProviderBudgetClaim.run_id == run_id)
+                )
+            )
+            assert len(claims) == 2 and {(c.unit, c.status, c.actual_cost) for c in claims} == {
+                ("CNY", "reconciled", 0.0028)
+            }
+            (record,) = session.scalars(
+                select(ProviderCallRecord).where(ProviderCallRecord.run_id == run_id)
+            )
             assert (record.tokens_in, record.tokens_out, record.cost) == (1000, 100, 0)
             assert record.error_code == (None if index < 2 else {
                 "complete": None, "incomplete": "provider.output_contract_invalid",
                 "http-429": "provider.rate_limited", "http-503": "provider.upstream_unavailable",
             }[terminal])
-            payment, = session.scalars(select(UsageMeterEvent).where(
-                UsageMeterEvent.run_id == run_id, UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
-            ))
-            assert (payment.meter_key, payment.currency, payment.quantity) == ("cost_cny", "CNY", 0.0028)
+            (payment,) = session.scalars(
+                select(UsageMeterEvent).where(
+                    UsageMeterEvent.run_id == run_id,
+                    UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
+                )
+            )
+            assert (payment.meter_key, payment.currency, payment.quantity) == (
+                "cost_cny",
+                "CNY",
+                0.0028,
+            )

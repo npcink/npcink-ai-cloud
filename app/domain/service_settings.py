@@ -311,7 +311,9 @@ class ServiceSettingsAdminService:
         payload: dict[str, Any],
     ) -> dict[str, Any]:
         def invalid(code: str, message: str) -> ServiceSettingsAdminError:
-            return ServiceSettingsAdminError(f"service_settings.provider_budget_{code}", message, status_code=422)
+            return ServiceSettingsAdminError(
+                f"service_settings.provider_budget_{code}", message, status_code=422
+            )
 
         raw_providers = payload.get("providers")
         if (
@@ -344,12 +346,17 @@ class ServiceSettingsAdminService:
                 )
             try:
                 providers[provider_id] = {
-                    "unit": "CNY", **{key: float(native_budget_limit(entry.get(key))) for key in CNY_BUDGET_LIMIT_KEYS},
+                    "unit": "CNY",
+                    **{
+                        key: float(native_budget_limit(entry.get(key)))
+                        for key in CNY_BUDGET_LIMIT_KEYS
+                    },
                 }
             except (InvalidOperation, ValueError) as error:
                 raise invalid(
                     "limit_invalid",
-                    "both CNY limits must be positive, at most 1000000, and have at most nine decimal places",
+                    "both CNY limits must be positive, at most 1000000, "
+                    "and have at most nine decimal places",
                 ) from error
 
         with get_session(self.database_url) as session:
@@ -362,19 +369,25 @@ class ServiceSettingsAdminService:
                 )
             raw_config = row.config_json if row is not None else {}
             if invalid_native_budget_container(raw_config):
-                raise invalid("config_invalid", "existing provider budget settings could not be verified")
+                raise invalid(
+                    "config_invalid", "existing provider budget settings could not be verified"
+                )
             current = _dict(raw_config)
             saved = _dict(current.get("providers"))
             if saved.keys() - providers.keys():
                 # Dropping an old scoped limit could expose a weaker connection fallback.
                 raise invalid(
                     "provider_required",
-                    "every saved provider requires explicit CNY limits; budgets cannot be removed here",
+                    "every saved provider requires explicit CNY limits; "
+                    "budgets cannot be removed here",
                 )
             connections = session.scalars(select(ProviderConnection).where(
                 ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
             ).order_by(ProviderConnection.connection_id).with_for_update())
-            known_ids = {connection_runtime_provider_id(c.connection_id, _dict(c.config_json)) for c in connections}
+            known_ids = {
+                connection_runtime_provider_id(c.connection_id, _dict(c.config_json))
+                for c in connections
+            }
             if providers.keys() - known_ids:
                 raise invalid(
                     "provider_invalid", "select a configured execution provider ID",
@@ -382,8 +395,12 @@ class ServiceSettingsAdminService:
             for provider_id, policy in providers.items():
                 old = cny_budget_policy_view(saved.get(provider_id))
                 # Never let an edit move a CNY budget to a fresh counter scope.
-                policy["account_class"] = "test" if old and old["account_class"] == "test" else "paid"
-            warning_ratio = payload.get("warning_ratio", ProviderBudgetService.warning_ratio(current))
+                policy["account_class"] = (
+                    "test" if old and old["account_class"] == "test" else "paid"
+                )
+            warning_ratio = payload.get(
+                "warning_ratio", ProviderBudgetService.warning_ratio(current)
+            )
             if type(warning_ratio) not in {int, float} or not 0.01 <= warning_ratio <= 1:
                 raise invalid(
                     "warning_ratio_invalid", "warning ratio must be between 0.01 and 1",
@@ -395,8 +412,13 @@ class ServiceSettingsAdminService:
             # Unswitched legacy dispatch still uses a saved conservative reserve.
             # Keep its original value, but never accept or expose it in this editor.
             row.config_json = {
-                **{key: current[key] for key in ("conservative_unpriced_cost_usd",) if key in current},
-                "warning_ratio": warning_ratio, "providers": providers,
+                **{
+                    key: current[key]
+                    for key in ("conservative_unpriced_cost_usd",)
+                    if key in current
+                },
+                "warning_ratio": warning_ratio,
+                "providers": providers,
             }
             row.enabled = True
             row.status = STATUS_READY

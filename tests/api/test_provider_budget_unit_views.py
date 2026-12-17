@@ -295,26 +295,36 @@ def test_runtime_read_and_isolated_reserve_agree_on_native_budget_source(
             assert {row.claim_id for row in claims} == set(receipt.claim_ids)
 
 
-def test_cny_budget_patch_saves_exact_caps_and_rejects_stale_or_unsafe_edits(tmp_path: Path) -> None:
+def test_cny_budget_patch_saves_exact_caps_and_rejects_stale_or_unsafe_edits(
+    tmp_path: Path,
+) -> None:
     url, client = _build_client(tmp_path)
     with get_session(url) as session:
-        session.add(ProviderConnection(
-            connection_id="fixture-storage", display_name="Fixture", provider_type="openai_compatible",
-            config_json={"provider_id": "openai"},
-        ))
+        session.add(
+            ProviderConnection(
+                connection_id="fixture-storage",
+                display_name="Fixture",
+                provider_type="openai_compatible",
+                config_json={"provider_id": "openai"},
+            )
+        )
         session.commit()
     entry = {"provider_id": "openai", "daily_cny": 1e-9, "monthly_cny": 1}
     payload = {"expected_revision": None, "providers": [entry]}
 
     def patch(body, key):
-        return client.patch(BUDGET_PATH, json=body, headers=build_internal_headers(idempotency_key=key))
+        return client.patch(
+            BUDGET_PATH, json=body, headers=build_internal_headers(idempotency_key=key)
+        )
 
     response = patch(payload, "cny-create")
     assert response.status_code == 200, response.text
     budget = response.json()["data"]
     revision = budget["revision"]
     assert revision and budget["enabled"] is True
-    assert budget["config"]["providers"] == [{**entry, "unit": "CNY", "account_class": "paid", "status": "ready"}]
+    assert budget["config"]["providers"] == [
+        {**entry, "unit": "CNY", "account_class": "paid", "status": "ready"}
+    ]
     for i, invalid in enumerate((
         {"providers": []},
         {"providers": [{**entry, "daily_cny": False}]},
@@ -328,7 +338,9 @@ def test_cny_budget_patch_saves_exact_caps_and_rejects_stale_or_unsafe_edits(tmp
         {"conservative_unpriced_cost_usd": 1},
         {"providers": [{**entry, "daily_cny": 1e-10}]},
     )):
-        rejected = patch({"expected_revision": revision, "providers": [entry], **invalid}, f"cny-invalid-{i}")
+        rejected = patch(
+            {"expected_revision": revision, "providers": [entry], **invalid}, f"cny-invalid-{i}"
+        )
         assert rejected.status_code == 422, rejected.text
     assert patch(payload, "cny-stale").status_code == 409
     with get_session(url) as session:
@@ -346,21 +358,35 @@ def test_cny_budget_save_cannot_remove_scoped_limits_or_reset_old_claims(tmp_pat
         seed_native_budget(session, daily_usd=1, monthly_usd=10)
         row = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         row.config_json = {**row.config_json, "conservative_unpriced_cost_usd": 0.125}
-        session.add_all([
-            ProviderConnection(connection_id=provider_id, display_name=provider_id, provider_type="openai_compatible")
-            for provider_id in ("openai", "other")
-        ])
+        session.add_all(
+            [
+                ProviderConnection(
+                    connection_id=provider_id,
+                    display_name=provider_id,
+                    provider_type="openai_compatible",
+                )
+                for provider_id in ("openai", "other")
+            ]
+        )
         receipt = service.claim_for_dispatch(
-            session=session, run=run, request=request, provider_id="openai", model_id=request.model_id,
+            session=session,
+            run=run,
+            request=request,
+            provider_id="openai",
+            model_id=request.model_id,
         )
         assert receipt is not None
         session.commit()
-    budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"]["provider_budget"]
+    budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"][
+        "provider_budget"
+    ]
     assert budget["config"]["providers"] == [{"provider_id": "openai", "status": "missing_config"}]
     assert "conservative_unpriced_cost_usd" not in budget["config"]
     entry = {"provider_id": "other", "daily_cny": 1, "monthly_cny": 10}
     payload = {"expected_revision": budget["revision"], "providers": [entry]}
-    denied = client.patch(BUDGET_PATH, json=payload, headers=build_internal_headers(idempotency_key="budget-omission"))
+    denied = client.patch(
+        BUDGET_PATH, json=payload, headers=build_internal_headers(idempotency_key="budget-omission")
+    )
     assert denied.status_code == 422
     assert denied.json()["error_code"] == "service_settings.provider_budget_provider_required"
     payload["providers"] = [{**entry, "provider_id": "openai"}]
@@ -372,12 +398,18 @@ def test_cny_budget_save_cannot_remove_scoped_limits_or_reset_old_claims(tmp_pat
         run, request = native_request("after-budget-save")
         with pytest.raises(ProviderExecutionError) as rejected:
             service.claim_for_dispatch(
-                session=session, run=run, request=request, provider_id="openai", model_id=request.model_id,
+                session=session,
+                run=run,
+                request=request,
+                provider_id="openai",
+                model_id=request.model_id,
             )
         assert rejected.value.error_code == "provider.budget_configuration_missing"
         session.commit()
         rows = list(session.scalars(select(ProviderBudgetClaim)))
-        assert {r.claim_id for r in rows} == set(receipt.claim_ids) and {r.unit for r in rows} == {"USD"}
+        assert {r.claim_id for r in rows} == set(receipt.claim_ids) and {r.unit for r in rows} == {
+            "USD"
+        }
         row = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         assert row.config_json["conservative_unpriced_cost_usd"] == 0.125 and row.enabled
         assert "daily_usd" not in row.config_json["providers"]["openai"]
@@ -387,15 +419,23 @@ def test_cny_budget_save_does_not_replace_an_unreadable_saved_provider_map(tmp_p
     url, client = _build_client(tmp_path)
     config = {"providers": [{"archived": {"daily_cny": 1, "monthly_cny": 10}}]}
     with get_session(url) as session:
-        session.add_all([
-            ProviderConnection(connection_id="openai", display_name="OpenAI", provider_type="openai_compatible"),
-            ServiceSetting(
-                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-                setting_kind="runtime", enabled=True, config_json=config,
-            ),
-        ])
+        session.add_all(
+            [
+                ProviderConnection(
+                    connection_id="openai", display_name="OpenAI", provider_type="openai_compatible"
+                ),
+                ServiceSetting(
+                    setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                    setting_kind="runtime",
+                    enabled=True,
+                    config_json=config,
+                ),
+            ]
+        )
         session.commit()
-    budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"]["provider_budget"]
+    budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"][
+        "provider_budget"
+    ]
     rejected = client.patch(
         BUDGET_PATH,
         json={
@@ -407,7 +447,12 @@ def test_cny_budget_save_does_not_replace_an_unreadable_saved_provider_map(tmp_p
     assert rejected.status_code == 422, rejected.text
     assert rejected.json()["error_code"] == "service_settings.provider_budget_config_invalid"
     with get_session(url) as session:
-        assert session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET).config_json == config
+        assert (
+            session.get_one(
+                ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
+            ).config_json
+            == config
+        )
 
 
 def test_cny_budget_cap_edit_preserves_the_native_counter_scope(tmp_path: Path) -> None:
@@ -415,13 +460,23 @@ def test_cny_budget_cap_edit_preserves_the_native_counter_scope(tmp_path: Path) 
     service = ProviderBudgetService()
     run, request = native_request("native-test-scope-first")
     with get_session(url) as session:
-        session.add(ProviderConnection(connection_id="openai", display_name="OpenAI", provider_type="openai_compatible"))
+        session.add(
+            ProviderConnection(
+                connection_id="openai", display_name="OpenAI", provider_type="openai_compatible"
+            )
+        )
         seed_native_budget(session, daily_cny=1, monthly_cny=10)
         row = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        row.config_json = {"providers": {"openai": {**row.config_json["providers"]["openai"], "account_class": "test"}}}
+        row.config_json = {
+            "providers": {
+                "openai": {**row.config_json["providers"]["openai"], "account_class": "test"}
+            }
+        }
         claims = reserve(session, run, request, service).claim_ids
         session.commit()
-    budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"]["provider_budget"]
+    budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"][
+        "provider_budget"
+    ]
     saved = client.patch(
         BUDGET_PATH,
         json={
@@ -430,7 +485,10 @@ def test_cny_budget_cap_edit_preserves_the_native_counter_scope(tmp_path: Path) 
         },
         headers=build_internal_headers(idempotency_key="budget-cap-edit"),
     )
-    assert saved.status_code == 200 and saved.json()["data"]["config"]["providers"][0]["account_class"] == "test"
+    assert (
+        saved.status_code == 200
+        and saved.json()["data"]["config"]["providers"][0]["account_class"] == "test"
+    )
     with get_session(url) as session:
         new_run, new_request = native_request("native-test-scope-next")
         with pytest.raises(ProviderExecutionError) as rejected:

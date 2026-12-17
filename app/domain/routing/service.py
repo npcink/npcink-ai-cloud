@@ -184,25 +184,31 @@ class RoutingService:
                 read_text_price_cny(model.raw_json)
                 if uses_text_pricing and supports_text else None
             )
-            candidates.append(RoutingCandidate(
-                provider_id=instance.provider_id,
-                model_id=instance.model_id,
-                instance_id=instance.instance_id,
-                endpoint_variant=instance.endpoint_variant,
-                region=instance.region,
-                weight=instance.weight,
-                health_status=instance.health_status,
-                context_window=model.context_window,
-                price_input=model.price_input,
-                price_output=model.price_output,
-                price_cache_read=catalog_cache_price(model, "cache_read"),
-                price_cache_write=catalog_cache_price(model, "cache_write"),
-                capability_tags=instance.capability_tags,
-                text_dispatch_fingerprint=fingerprint,
-                text_price_cny=text_price_cny,
-                image_price_cny=(read_image_price_cny(model.raw_json) if execution_kind == "image_generation"
-                                 and instance.endpoint_variant == "image_generations" else None),
-            ))
+            candidates.append(
+                RoutingCandidate(
+                    provider_id=instance.provider_id,
+                    model_id=instance.model_id,
+                    instance_id=instance.instance_id,
+                    endpoint_variant=instance.endpoint_variant,
+                    region=instance.region,
+                    weight=instance.weight,
+                    health_status=instance.health_status,
+                    context_window=model.context_window,
+                    price_input=model.price_input,
+                    price_output=model.price_output,
+                    price_cache_read=catalog_cache_price(model, "cache_read"),
+                    price_cache_write=catalog_cache_price(model, "cache_write"),
+                    capability_tags=instance.capability_tags,
+                    text_dispatch_fingerprint=fingerprint,
+                    text_price_cny=text_price_cny,
+                    image_price_cny=(
+                        read_image_price_cny(model.raw_json)
+                        if execution_kind == "image_generation"
+                        and instance.endpoint_variant == "image_generations"
+                        else None
+                    ),
+                )
+            )
 
         if not candidates:
             raise RoutingNoCandidatesError(profile_id)

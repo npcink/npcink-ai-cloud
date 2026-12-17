@@ -111,7 +111,9 @@ def test_telemetry_tie_is_ordered_by_group_id_not_by_old_amount(tmp_path: Path) 
     runtime = RuntimeService(f"sqlite+pysqlite:///{tmp_path / 'unused.db'}", providers={})
     groups = []
     for group_id, legacy_usd, ticks in (("z", 2.0, None), ("a", 0.0, 40)):
-        group = runtime._empty_hosted_governance_group(group_kind="provider_model", group_id=group_id)
+        group = runtime._empty_hosted_governance_group(
+            group_kind="provider_model", group_id=group_id
+        )
         runtime._update_hosted_governance_provider_call_group(
             group, ProviderCallRecord(run_id=group_id, cost=legacy_usd), ticks,
         )

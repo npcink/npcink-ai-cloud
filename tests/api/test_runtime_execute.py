@@ -255,9 +255,19 @@ def _mock_search_wire(settings: Settings, monkeypatch: Any, *, failure: bool = F
         assert str(request.url) == "https://api.deepseek.com/v1/tools/search"
         if failure:
             return httpx.Response(503)
-        return httpx.Response(200, json={"results": [{
-            "title": "Evidence", "url": "https://example.com/source", "snippet": "Example", "rerank_score": 3,
-        }]})
+        return httpx.Response(
+            200,
+            json={
+                "results": [
+                    {
+                        "title": "Evidence",
+                        "url": "https://example.com/source",
+                        "snippet": "Example",
+                        "rerank_score": 3,
+                    }
+                ]
+            },
+        )
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
 
@@ -340,10 +350,18 @@ def test_runtime_auto_web_search_enriches_provider_input(
     assert search_credits[0].ai_credit_delta == -5.0
 
 
-@pytest.mark.parametrize("selectors", [
-    {"intent": "zhida_deepsearch", "provider": "zhihu"},
-    {"intent": "source_extraction_preview", "query": "https://example.org/a", "source_url": "https://example.org/a", "max_results": 1},
-])
+@pytest.mark.parametrize(
+    "selectors",
+    [
+        {"intent": "zhida_deepsearch", "provider": "zhihu"},
+        {
+            "intent": "source_extraction_preview",
+            "query": "https://example.org/a",
+            "source_url": "https://example.org/a",
+            "max_results": 1,
+        },
+    ],
+)
 def test_runtime_auto_web_search_rejects_retired_or_preview_source(
     selectors: dict[str, Any],
     tmp_path: Path,
@@ -359,7 +377,9 @@ def test_runtime_auto_web_search_rejects_retired_or_preview_source(
         site_id="site_alpha",
         scopes=["runtime:execute", "runtime:read", "runtime:resolve"],
     )
-    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP"))
+    monkeypatch.setattr(
+        httpx.HTTPTransport, "handle_request", lambda *a: pytest.fail("unexpected HTTP")
+    )
     response = RuntimeService(
         database_url,
         settings=Settings(environment="test", database_url=database_url),
@@ -454,7 +474,9 @@ def test_runtime_auto_web_search_provider_failure_is_metered_explicitly(
         scopes=["runtime:execute", "runtime:read", "runtime:resolve"],
     )
 
-    _mock_search_wire(Settings(environment="test", database_url=database_url), monkeypatch, failure=True)
+    _mock_search_wire(
+        Settings(environment="test", database_url=database_url), monkeypatch, failure=True
+    )
 
     response = RuntimeService(
         database_url,
@@ -560,12 +582,19 @@ def test_runtime_auto_web_search_dry_run_does_not_call_search(
     assert response.result["automatic_web_search"]["status"] == "would_search"
 
 
-@pytest.mark.parametrize("topic,search_controls,expected_search", [
-    ("Verify latest WordPress AI search claims", {"requires_external_evidence": True}, True),
-    ("WordPress resources", {}, False),
-    ("Concurrent editing", {}, False),
-    ("WordPress resources", {"requires_external_evidence": True, "search_policy": {"mode": "off"}}, False),
-])
+@pytest.mark.parametrize(
+    "topic,search_controls,expected_search",
+    [
+        ("Verify latest WordPress AI search claims", {"requires_external_evidence": True}, True),
+        ("WordPress resources", {}, False),
+        ("Concurrent editing", {}, False),
+        (
+            "WordPress resources",
+            {"requires_external_evidence": True, "search_policy": {"mode": "off"}},
+            False,
+        ),
+    ],
+)
 def test_runtime_auto_web_search_requires_openclaw_declaration(
     tmp_path: Path,
     monkeypatch: Any,
@@ -619,7 +648,9 @@ def test_runtime_auto_web_search_requires_openclaw_declaration(
     baseline_credits = service._estimate_runtime_request_ai_credits(
         request, payload_json=request.input_payload,
     )
-    assert service._estimate_runtime_request_ai_credits(request) == baseline_credits + (5 if expected_search else 0)
+    assert service._estimate_runtime_request_ai_credits(request) == baseline_credits + (
+        5 if expected_search else 0
+    )
     response = service.execute(request)
 
     assert response.status == "succeeded"
@@ -629,7 +660,9 @@ def test_runtime_auto_web_search_requires_openclaw_declaration(
             CreditLedgerEntry.run_id == response.run_id,
             CreditLedgerEntry.source_type == "web_search",
         )))
-    assert [entry.ai_credit_delta for entry in search_credits] == ([-5.0] if expected_search else [])
+    assert [entry.ai_credit_delta for entry in search_credits] == (
+        [-5.0] if expected_search else []
+    )
     raw_result = response.result["_cloud_raw_result"]
     if not expected_search:
         assert captured_input == {}
@@ -980,7 +1013,9 @@ def test_execute_route_accepts_text_ai_profile_alias(tmp_path: Path) -> None:
     seed_verified_text_model_evidence(database_url)
     with get_session(database_url) as session:
         primary = "openai-us-east-text-balanced"
-        session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID).candidate_instance_ids = [primary]
+        session.get_one(
+            RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        ).candidate_instance_ids = [primary]
         seed_text_pricing(session, [primary])
         session.commit()
     payload = {

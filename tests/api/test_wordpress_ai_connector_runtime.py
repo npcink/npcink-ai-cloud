@@ -100,7 +100,10 @@ from tests.conftest import (
 
 CONNECTOR_SITE_URL = "https://alpha.example.test"
 CONNECTOR_VERSION = "1.0.0-test"
-WP_TEXT_FIXTURE_INSTANCES = ("openai-wp-ai-connector-test", "zz-openai-wp-ai-connector-fallback-test")
+WP_TEXT_FIXTURE_INSTANCES = (
+    "openai-wp-ai-connector-test",
+    "zz-openai-wp-ai-connector-fallback-test",
+)
 ALT_TEXT_SOURCE_ARTIFACT_ID = "art_0123456789abcdef0123456789abcdef"
 ALT_TEXT_PROVIDER_ECHO_MARKER = "c2Vuc2l0aXZlLXByb3ZpZGVyLWVjaG8="
 
@@ -614,17 +617,28 @@ def _payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
 def _price_image(url, client, *, price=0, instance_id="openai-wp-ai-image-test", budget=True):
     with get_session(url) as session:
         if budget:
-            session.add(ServiceSetting(
-                setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
-                status="ready", config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
-            ))
+            session.add(
+                ServiceSetting(
+                    setting_id="provider_account_spend_budget",
+                    setting_kind="runtime",
+                    enabled=True,
+                    status="ready",
+                    config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
+                )
+            )
             session.commit()
         instance = session.get_one(CatalogInstance, instance_id)
         model = session.get_one(CatalogModel, instance.model_id)
         payload = {
-            "model_id": model.model_id, "instance_id": instance_id, "endpoint_variant": instance.endpoint_variant,
-            "expected_model_revision": model.revision, "unit": "per_image_cny", "price_per_image": price,
-            "expected_connection_updated_at": session.get_one(ProviderConnection, "openai").updated_at.isoformat(),
+            "model_id": model.model_id,
+            "instance_id": instance_id,
+            "endpoint_variant": instance.endpoint_variant,
+            "expected_model_revision": model.revision,
+            "unit": "per_image_cny",
+            "price_per_image": price,
+            "expected_connection_updated_at": session.get_one(
+                ProviderConnection, "openai"
+            ).updated_at.isoformat(),
         }
     response = client.put(
         "/internal/service/admin/provider-connections/openai/image-price", json=payload,
@@ -1298,9 +1312,20 @@ def test_connector_model_slots_bound_dispatch_and_usage(
             # A second independently priced image route needs its own model.
             backup_model = "fixture-image-backup"
             source = session.get_one(ProviderConnection, "openai")
-            source.config_json = {**source.config_json, "model_ids": [*source.config_json["model_ids"], backup_model]}
-            session.add(CatalogModel(model_id=backup_model, provider_id="openai", family="image",
-                                     feature="image_generation", status="available", revision="backup-fixture"))
+            source.config_json = {
+                **source.config_json,
+                "model_ids": [*source.config_json["model_ids"], backup_model],
+            }
+            session.add(
+                CatalogModel(
+                    model_id=backup_model,
+                    provider_id="openai",
+                    family="image",
+                    feature="image_generation",
+                    status="available",
+                    revision="backup-fixture",
+                )
+            )
             session.flush()
             session.add(CatalogInstance(
                 instance_id=backup_id, provider_id=primary.provider_id, model_id=backup_model,
@@ -1308,13 +1333,21 @@ def test_connector_model_slots_bound_dispatch_and_usage(
                 capability_tags=primary.capability_tags,
             ))
             session.flush()
-            session.add(CatalogCapabilityEvidence(
-                instance_id=backup_id, capability=kind, state="verified", source="test_probe",
-                route_fingerprint=image_generation_probe_fingerprint(
-                    provider_connection_id=provider.connection_route.image_identity, model_id=backup_model,
-                    endpoint_variant=primary.endpoint_variant,
-                ), revision="backup-fixture", checked_at=datetime.now(UTC),
-            ))
+            session.add(
+                CatalogCapabilityEvidence(
+                    instance_id=backup_id,
+                    capability=kind,
+                    state="verified",
+                    source="test_probe",
+                    route_fingerprint=image_generation_probe_fingerprint(
+                        provider_connection_id=provider.connection_route.image_identity,
+                        model_id=backup_model,
+                        endpoint_variant=primary.endpoint_variant,
+                    ),
+                    revision="backup-fixture",
+                    checked_at=datetime.now(UTC),
+                )
+            )
         binding.candidate_instance_ids = slots
         session.commit()
 
@@ -1372,7 +1405,10 @@ def test_connector_model_slots_bound_dispatch_and_usage(
         ):
             expected = run.policy_json[field]
             if field == "routing_candidates":
-                expected = [{k: v for k, v in row.items() if k not in {"image_price_cny", "text_price_cny"}} for row in expected]
+                expected = [
+                    {k: v for k, v in row.items() if k not in {"image_price_cny", "text_price_cny"}}
+                    for row in expected
+                ]
             assert expected == plan[field], field
         assert plan["max_retries"] == plan["retry_max"] == 0
         assert plan["allow_fallback"] is enabled
@@ -3933,8 +3969,11 @@ def test_image_profile_projection_and_save_require_compatible_endpoint(
         ))
         assert evidence is not None
         evidence.route_fingerprint = image_generation_probe_fingerprint(
-            provider_connection_id=provider.connection_route.identity_for(instance, "image_generation"),
-            model_id=instance.model_id, endpoint_variant=endpoint_variant,
+            provider_connection_id=provider.connection_route.identity_for(
+                instance, "image_generation"
+            ),
+            model_id=instance.model_id,
+            endpoint_variant=endpoint_variant,
         )
         binding = session.get(RoutingBinding, profile_id)
         assert binding is not None
@@ -4926,7 +4965,11 @@ def test_admin_text_model_accepts_verified_multimodal_model_without_legacy_visio
 @pytest.mark.parametrize("same_model", [False, True], ids=["different-model", "same-model"])
 @pytest.mark.parametrize("day_limit", [0.015, 1], ids=["tight", "room-for-backup"])
 def test_connector_backup_requires_its_own_cny_quote_and_claim(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queued: bool, same_model: bool, day_limit: float,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    queued: bool,
+    same_model: bool,
+    day_limit: float,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     primary = "openai-wp-ai-connector-test"
@@ -4936,10 +4979,15 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
         profile.default_policy_json = {
             **(profile.default_policy_json or {}), "allow_fallback": True, "max_retries": 0,
         }
-        session.get_one(RoutingBinding, profile.profile_id).candidate_instance_ids = [primary, backup]
+        session.get_one(RoutingBinding, profile.profile_id).candidate_instance_ids = [
+            primary,
+            backup,
+        ]
         primary_instance = session.get_one(CatalogInstance, primary)
         backup_instance = session.get_one(CatalogInstance, backup)
-        seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES, daily_cny=day_limit, input_rate=8, output_rate=8)
+        seed_text_pricing(
+            session, WP_TEXT_FIXTURE_INSTANCES, daily_cny=day_limit, input_rate=8, output_rate=8
+        )
         if same_model:
             backup_instance.model_id = primary_instance.model_id
         session.commit()
@@ -5011,8 +5059,11 @@ def test_connector_backup_requires_its_own_cny_quote_and_claim(
             UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
         )))
         assert len(fees) == len(expected)
-        assert {(fee.provider_call_id, fee.quantity, fee.currency, fee.meter_key) for fee in fees} == {
-            (call.id, 0.0088 if call.id == failed.id else 0.000256, "CNY", "cost_cny") for call in calls
+        assert {
+            (fee.provider_call_id, fee.quantity, fee.currency, fee.meter_key) for fee in fees
+        } == {
+            (call.id, 0.0088 if call.id == failed.id else 0.000256, "CNY", "cost_cny")
+            for call in calls
         }
         claims = list(session.scalars(select(ProviderBudgetClaim).where(
             ProviderBudgetClaim.run_id == run.run_id,
@@ -5135,7 +5186,9 @@ def test_grounded_answer_uses_current_public_chunks_and_validates_quotes(
         return read_metadata(self, **kwargs)
 
     monkeypatch.setattr(SiteKnowledgeService, "search", search)
-    monkeypatch.setattr(SiteKnowledgeRepository, "grounding_metadata_for_post_ids", observed_metadata)
+    monkeypatch.setattr(
+        SiteKnowledgeRepository, "grounding_metadata_for_post_ids", observed_metadata
+    )
     monkeypatch.setattr(provider, "execute", execute)
     payload = _grounded_payload()
     payload["storage_mode"] = storage_mode
@@ -5502,15 +5555,28 @@ def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: P
             CatalogCapabilityEvidence.capability == "image_generation",
         )).one()
         evidence.route_fingerprint = image_generation_probe_fingerprint(
-            provider_connection_id="openai", model_id=model.model_id, endpoint_variant=instance.endpoint_variant,
+            provider_connection_id="openai",
+            model_id=model.model_id,
+            endpoint_variant=instance.endpoint_variant,
         )
         payload = {
-            "model_id": model.model_id, "instance_id": instance_id, "endpoint_variant": instance.endpoint_variant,
-            "expected_model_revision": model.revision, "unit": "per_image_cny", "price_per_image": 0,
-            "expected_connection_updated_at": session.get_one(ProviderConnection, "openai").updated_at.isoformat(),
+            "model_id": model.model_id,
+            "instance_id": instance_id,
+            "endpoint_variant": instance.endpoint_variant,
+            "expected_model_revision": model.revision,
+            "unit": "per_image_cny",
+            "price_per_image": 0,
+            "expected_connection_updated_at": session.get_one(
+                ProviderConnection, "openai"
+            ).updated_at.isoformat(),
         }
         session.commit()
-    assert client.put(path, json=payload, headers=build_internal_headers(idempotency_key="old")).status_code == 409
+    assert (
+        client.put(
+            path, json=payload, headers=build_internal_headers(idempotency_key="old")
+        ).status_code
+        == 409
+    )
     assert not provider.requests
     probe = client.post(
         "/internal/service/admin/runtime-profiles/capability-probe",
@@ -5518,7 +5584,9 @@ def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: P
         json={"capability": "image_generation", "instance_id": instance_id},
     )
     assert probe.status_code == 200 and len(provider.requests) == 1
-    saved = client.put(path, json=payload, headers=build_internal_headers(idempotency_key="verified"))
+    saved = client.put(
+        path, json=payload, headers=build_internal_headers(idempotency_key="verified")
+    )
     assert saved.status_code == 200, saved.text
     with get_session(database_url) as session:
         row = session.get_one(ProviderConnection, "openai")
@@ -5526,7 +5594,9 @@ def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: P
         session.commit()
         payload["expected_connection_updated_at"] = row.updated_at.isoformat()
     payload["expected_model_revision"] = saved.json()["data"]["revision"]
-    stale = client.put(path, json=payload, headers=build_internal_headers(idempotency_key="host-drift"))
+    stale = client.put(
+        path, json=payload, headers=build_internal_headers(idempotency_key="host-drift")
+    )
     assert stale.status_code == 409 and len(provider.requests) == 1
 
 
@@ -5538,16 +5608,27 @@ def test_hosted_image_requires_operator_price_before_acceptance(tmp_path, queued
         _price_image(url, client, budget=False)
     else:
         with get_session(url) as session:
-            session.add(ServiceSetting(
-                setting_id="provider_account_spend_budget", setting_kind="runtime", enabled=True,
-                status="ready", config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
-            ))
+            session.add(
+                ServiceSetting(
+                    setting_id="provider_account_spend_budget",
+                    setting_kind="runtime",
+                    enabled=True,
+                    status="ready",
+                    config_json={"providers": {"openai": {"daily_cny": 1, "monthly_cny": 5}}},
+                )
+            )
             session.commit()
     payload = _image_payload()
     if queued:
-        payload.update(execution_pattern="whole_run_offload", task_backend={
-            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred", "polling_interval_sec": 1,
-        })
+        payload.update(
+            execution_pattern="whole_run_offload",
+            task_backend={
+                "enabled": True,
+                "mode": "queue",
+                "callback_mode": "polling_preferred",
+                "polling_interval_sec": 1,
+            },
+        )
     response = _execute(client, payload, idempotency_key="unpriced-image")
     assert response.status_code == 503 and not provider.requests
     with get_session(url) as session:
@@ -5557,7 +5638,9 @@ def test_hosted_image_requires_operator_price_before_acceptance(tmp_path, queued
 
 @pytest.mark.parametrize("queued", [False, True])
 @pytest.mark.parametrize("case", ["free", "paid", "timeout", "no-model", "usd", "wrong-model"])
-def test_signed_hosted_image_one_post_and_one_native_settlement(tmp_path, monkeypatch, queued, case):
+def test_signed_hosted_image_one_post_and_one_native_settlement(
+    tmp_path, monkeypatch, queued, case
+):
     url, client, provider = _build_client(tmp_path)
     price = 0 if case in ("free", "usd") else 0.125
     _price_image(url, client, price=price)
@@ -5582,20 +5665,30 @@ def test_signed_hosted_image_one_post_and_one_native_settlement(tmp_path, monkey
             response["usage"] = {"cost_usd": 0.002}
         return httpx.Response(200, json=response)
 
-    adapter = OpenAIProviderAdapter(base_url=provider.base_url, api_key="fixture", transport=httpx.MockTransport(send))
+    adapter = OpenAIProviderAdapter(
+        base_url=provider.base_url, api_key="fixture", transport=httpx.MockTransport(send)
+    )
     bind_fixture_provider_route(url, adapter)
     adapter.provider_connection_id = "openai"
     monkeypatch.setitem(client.app.state.services.providers, "openai", adapter)
     payload = _image_payload()
     if queued:
-        payload.update(execution_pattern="whole_run_offload", task_backend={
-            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred", "polling_interval_sec": 1,
-        })
+        payload.update(
+            execution_pattern="whole_run_offload",
+            task_backend={
+                "enabled": True,
+                "mode": "queue",
+                "callback_mode": "polling_preferred",
+                "polling_interval_sec": 1,
+            },
+        )
     response = _execute(client, payload, idempotency_key="signed-image")
     assert response.status_code == 200, response.text
     if queued:
         assert not sent
-        worker = RuntimeService(url, settings=client.app.state.services.settings, providers={"openai": adapter})
+        worker = RuntimeService(
+            url, settings=client.app.state.services.settings, providers={"openai": adapter}
+        )
         assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
     replay = _execute(client, payload, idempotency_key="signed-image", trace_id="image-replay-001")
     assert replay.json()["data"]["idempotent_replay"]
@@ -5604,15 +5697,24 @@ def test_signed_hosted_image_one_post_and_one_native_settlement(tmp_path, monkey
     with get_session(url) as session:
         run = session.scalars(select(RunRecord)).one()
         assert run.status == ("succeeded" if known else "failed"), run.error_code
-        assert run.policy_json["routing_candidates"][0]["image_price_cny"]["price_per_image"] == price
-        assert [(c.status, c.actual_cost) for c in session.scalars(select(ProviderBudgetClaim))] == [
+        assert (
+            run.policy_json["routing_candidates"][0]["image_price_cny"]["price_per_image"] == price
+        )
+        assert [
+            (c.status, c.actual_cost) for c in session.scalars(select(ProviderBudgetClaim))
+        ] == [
             ("reconciled", price if known else None),
         ] * 2
         call = session.scalars(select(ProviderCallRecord)).one()
-        costs = session.scalars(select(UsageMeterEvent).where(
-            UsageMeterEvent.provider_call_id == call.id, UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
-        )).all()
-        assert [(e.meter_key, e.currency, e.quantity) for e in costs] == ([("cost_cny", "CNY", price)] if known else [])
+        costs = session.scalars(
+            select(UsageMeterEvent).where(
+                UsageMeterEvent.provider_call_id == call.id,
+                UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]),
+            )
+        ).all()
+        assert [(e.meter_key, e.currency, e.quantity) for e in costs] == (
+            [("cost_cny", "CNY", price)] if known else []
+        )
 
 
 @pytest.mark.parametrize('change', ['reprice', 'adapter', 'missing-snapshot'])
@@ -5620,9 +5722,15 @@ def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
     url, client, provider = _build_client(tmp_path)
     _price_image(url, client, price=0.125)
     payload = _image_payload()
-    payload.update(execution_pattern="whole_run_offload", task_backend={
-        "enabled": True, "mode": "queue", "callback_mode": "polling_preferred", "polling_interval_sec": 1,
-    })
+    payload.update(
+        execution_pattern="whole_run_offload",
+        task_backend={
+            "enabled": True,
+            "mode": "queue",
+            "callback_mode": "polling_preferred",
+            "polling_interval_sec": 1,
+        },
+    )
     assert _execute(client, payload, idempotency_key="queued-image").status_code == 200
     if change == 'reprice':
         _price_image(url, client, price=0.2, budget=False)
@@ -5631,9 +5739,13 @@ def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
     else:
         with get_session(url) as session:
             run = session.scalars(select(RunRecord)).one()
-            run.policy_json = {k: v for k, v in run.policy_json.items() if k != 'routing_candidates'}
+            run.policy_json = {
+                k: v for k, v in run.policy_json.items() if k != "routing_candidates"
+            }
             session.commit()
-    worker = RuntimeService(url, settings=client.app.state.services.settings, providers={"openai": provider})
+    worker = RuntimeService(
+        url, settings=client.app.state.services.settings, providers={"openai": provider}
+    )
     assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
     assert not provider.requests
     with get_session(url) as session:
@@ -5642,8 +5754,12 @@ def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
         assert not session.scalar(select(ProviderBudgetClaim))
 
 
-@pytest.mark.parametrize('case', ['free', 'paid', 'gateway', 'conflict', 'bad-media', 'bad-host', 'two'])
-def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_path, monkeypatch, case):
+@pytest.mark.parametrize(
+    "case", ["free", "paid", "gateway", "conflict", "bad-media", "bad-host", "two"]
+)
+def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
+    tmp_path, monkeypatch, case
+):
     import socket
 
     from app.adapters.providers.registry import build_provider_adapter_from_connection
@@ -5668,22 +5784,48 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_pat
         row = session.get_one(ProviderConnection, 'openai')
         row.provider_type = 'siliconflow'
         row.base_url = 'https://gateway.invalid/v1' if case == 'gateway' else 'https://api.siliconflow.cn/v1'
-        row.config_json = {**row.config_json, 'kind': 'siliconflow', 'model_ids': [model_id], 'image_output_hosts': [host]}
+        row.config_json = {
+            **row.config_json,
+            "kind": "siliconflow",
+            "model_ids": [model_id],
+            "image_output_hosts": [host],
+        }
         with monkeypatch.context() as local:
-            local.setattr('app.adapters.providers.registry._decrypt_connection_credential', lambda *a, **k: 'mock')
-            adapter = build_provider_adapter_from_connection(client.app.state.services.settings, row)
+            local.setattr(
+                "app.adapters.providers.registry._decrypt_connection_credential",
+                lambda *a, **k: "mock",
+            )
+            adapter = build_provider_adapter_from_connection(
+                client.app.state.services.settings, row
+            )
         assert isinstance(adapter, SiliconFlowProviderAdapter)
-        session.add(CatalogModel(model_id=model_id, provider_id='openai', family='kolors',
-                                 feature='image_generation', status='available', revision='fixture'))
+        session.add(
+            CatalogModel(
+                model_id=model_id,
+                provider_id="openai",
+                family="kolors",
+                feature="image_generation",
+                status="available",
+                revision="fixture",
+            )
+        )
         session.flush()
         session.get_one(CatalogInstance, instance_id).model_id = model_id
-        session.add(CatalogCapabilityEvidence(
-            instance_id=instance_id, capability='image_generation', state='verified', source='test_probe',
-            route_fingerprint=image_generation_probe_fingerprint(
-                provider_connection_id=adapter.connection_route.image_identity, model_id=model_id,
-                endpoint_variant='image_generations',
-            ), revision='fixture', checked_at=datetime.now(UTC),
-        ))
+        session.add(
+            CatalogCapabilityEvidence(
+                instance_id=instance_id,
+                capability="image_generation",
+                state="verified",
+                source="test_probe",
+                route_fingerprint=image_generation_probe_fingerprint(
+                    provider_connection_id=adapter.connection_route.image_identity,
+                    model_id=model_id,
+                    endpoint_variant="image_generations",
+                ),
+                revision="fixture",
+                checked_at=datetime.now(UTC),
+            )
+        )
         session.commit()
     _price_image(url, client, price=price)
 
@@ -5691,7 +5833,9 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_pat
         sent.append(request.method)
         assert request.url.path == '/v1/images/generations'
         assert json.loads(request.content) == {
-            'model': 'Kwai-Kolors/Kolors', 'prompt': _image_payload()['input']['prompt'], 'image_size': '1536x864',
+            "model": "Kwai-Kolors/Kolors",
+            "prompt": _image_payload()["input"]["prompt"],
+            "image_size": "1536x864",
         }
         target = 'other.example.org' if case == 'bad-host' else host
         body = {'images': [{'url': f'https://{target}/image.png'}], 'timings': {}, 'seed': 9}
@@ -5709,7 +5853,9 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_pat
         return fetch_provider_image_url(source_url, **kwargs, resolver=lambda *_: ['8.8.8.8'],
                                         transport=httpx.MockTransport(download))
 
-    monkeypatch.setattr('app.domain.image_generation.materialization.fetch_provider_image_url', fetch)
+    monkeypatch.setattr(
+        "app.domain.image_generation.materialization.fetch_provider_image_url", fetch
+    )
     adapter.transport = httpx.MockTransport(generate)
     monkeypatch.setitem(client.app.state.services.providers, 'openai', adapter)
     payload = _image_payload({'resolution': 'high', 'n': 2 if case == 'two' else 1})
@@ -5717,7 +5863,9 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_pat
     if case == 'two':
         assert response.status_code == 503 and not sent and not fetched
         with get_session(url) as session:
-            assert not session.scalar(select(RunRecord)) and not session.scalar(select(ProviderBudgetClaim))
+            assert not session.scalar(select(RunRecord)) and not session.scalar(
+                select(ProviderBudgetClaim)
+            )
         return
     assert response.status_code == 200, response.text
     assert sent == ['POST'] and fetched == (['GET'] if case in ('free', 'bad-media') else [])
@@ -5725,9 +5873,15 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(tmp_pat
         run = session.scalars(select(RunRecord)).one()
         assert run.status == ('succeeded' if case == 'free' else 'failed'), run.error_code
         assert bool(session.scalar(select(MediaArtifact))) is (case == 'free')
-        assert [c.actual_cost for c in session.scalars(select(ProviderBudgetClaim))] == [0 if case == 'free' else None] * 2
-        costs = session.scalars(select(UsageMeterEvent).where(UsageMeterEvent.meter_key.in_(['cost', 'cost_cny']))).all()
-        assert [(e.meter_key, e.quantity) for e in costs] == ([('cost_cny', 0)] if case == 'free' else [])
+        assert [c.actual_cost for c in session.scalars(select(ProviderBudgetClaim))] == [
+            0 if case == "free" else None
+        ] * 2
+        costs = session.scalars(
+            select(UsageMeterEvent).where(UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]))
+        ).all()
+        assert [(e.meter_key, e.quantity) for e in costs] == (
+            [("cost_cny", 0)] if case == "free" else []
+        )
         if costs:
             assert costs[0].payload_json['image_model_evidence'] == 'direct_request'
 
@@ -5745,7 +5899,13 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
         if case == "unpriced":
             model.raw_json = {}
         elif case == "free":
-            model.raw_json = {"text_price_cny": {**model.raw_json["text_price_cny"], "price_input": 0, "price_output": 0}}
+            model.raw_json = {
+                "text_price_cny": {
+                    **model.raw_json["text_price_cny"],
+                    "price_input": 0,
+                    "price_output": 0,
+                }
+            }
         session.commit()
     sent = []
 
@@ -5760,14 +5920,22 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
             assert body["max_output_tokens"] == 700
             if case == "timeout":
                 raise httpx.ReadTimeout("mock")
-            return httpx.Response(200, json={"status": "completed", "output_text": "A calm office scene",
-                                            "usage": {"input_tokens": 100, "output_tokens": 10}})
+            return httpx.Response(
+                200,
+                json={
+                    "status": "completed",
+                    "output_text": "A calm office scene",
+                    "usage": {"input_tokens": 100, "output_tokens": 10},
+                },
+            )
         assert body["prompt"] == "A calm office scene"
         return httpx.Response(200, json={"model": body["model"], "data": [
             {"b64_json": base64.b64encode(_generated_png_bytes()).decode()},
         ]})
 
-    adapter = OpenAIProviderAdapter(base_url=provider.base_url, api_key="fixture", transport=httpx.MockTransport(send))
+    adapter = OpenAIProviderAdapter(
+        base_url=provider.base_url, api_key="fixture", transport=httpx.MockTransport(send)
+    )
     bind_fixture_provider_route(url, adapter)
     adapter.provider_connection_id = "openai"
     monkeypatch.setitem(client.app.state.services.providers, "openai", adapter)
@@ -5775,9 +5943,15 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
         "source_prompt_reviewed_by_operator": True, "prompt_translation_mode": "required",
     }})
     if case in ("changed", "stale"):
-        payload.update(execution_pattern="whole_run_offload", task_backend={
-            "enabled": True, "mode": "queue", "callback_mode": "polling_preferred", "polling_interval_sec": 1,
-        })
+        payload.update(
+            execution_pattern="whole_run_offload",
+            task_backend={
+                "enabled": True,
+                "mode": "queue",
+                "callback_mode": "polling_preferred",
+                "polling_interval_sec": 1,
+            },
+        )
     response = _execute(client, payload, idempotency_key="translate")
     assert response.status_code == 200, response.text
     if case in ("changed", "stale"):
@@ -5788,9 +5962,13 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
             else:
                 session.get_one(ProviderConnection, "openai").base_url = "https://changed.invalid"
             session.commit()
-        worker = RuntimeService(url, settings=client.app.state.services.settings, providers={"openai": adapter})
+        worker = RuntimeService(
+            url, settings=client.app.state.services.settings, providers={"openai": adapter}
+        )
         assert len(worker.process_queued_runs(max_runs=1, timeout_seconds=0)) == 1
-    assert _execute(client, payload, idempotency_key="translate", trace_id="image-replay-002").json()["data"]["idempotent_replay"]
+    assert _execute(
+        client, payload, idempotency_key="translate", trace_id="image-replay-002"
+    ).json()["data"]["idempotent_replay"]
     success = case in ("changed", "free", "paid")
     assert sent == (["/v1/responses", "/v1/images/generations"] if success else
                     ["/v1/responses"] if case == "timeout" else [])
@@ -5798,7 +5976,9 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
         run = session.scalars(select(RunRecord)).one()
         assert run.status == ("succeeded" if success else "failed"), run.error_code
         claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert len(claims) == 2 * len(sent) and all(c.run_id == run.run_id and c.unit == "CNY" for c in claims)
+        assert len(claims) == 2 * len(sent) and all(
+            c.run_id == run.run_id and c.unit == "CNY" for c in claims
+        )
         assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
         if case == "timeout":
             assert all(c.actual_cost is None and c.reserved_cost > 0 for c in claims)
@@ -5808,4 +5988,9 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
             [0 if case == "free" else 0.00028, 0.125] if success else []
         )
         if sent:
-            assert next(e for e in events if e.meter_key == "provider_calls").payload_json["source_type"] == "image_prompt_translation"
+            assert (
+                next(e for e in events if e.meter_key == "provider_calls").payload_json[
+                    "source_type"
+                ]
+                == "image_prompt_translation"
+            )

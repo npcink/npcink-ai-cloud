@@ -616,7 +616,10 @@ def test_image_context_keeps_original_replay_and_route_fingerprint(tmp_path: Pat
         _mark_image_context_price(session)
         session.commit()
     conflict = _execute(client, payload, nonce="quote-marker-conflict")
-    assert conflict.status_code == 409 and conflict.json()["error_code"] == "runtime.idempotency_conflict"
+    assert (
+        conflict.status_code == 409
+        and conflict.json()["error_code"] == "runtime.idempotency_conflict"
+    )
     assert len(provider.requests) == 1
     with get_session(url) as session:
         run = session.get_one(RunRecord, original["run_id"])
@@ -625,9 +628,12 @@ def test_image_context_keeps_original_replay_and_route_fingerprint(tmp_path: Pat
 
 
 @pytest.mark.usefixtures("background_clock")
-@pytest.mark.parametrize("snapshot", ["marked", "dropped-candidate", "damaged-container", "missing"])
+@pytest.mark.parametrize(
+    "snapshot", ["marked", "dropped-candidate", "damaged-container", "missing"]
+)
 def test_image_context_worker_refuses_native_quote_before_dispatch(
-    tmp_path: Path, snapshot: str,
+    tmp_path: Path,
+    snapshot: str,
 ) -> None:
     url, client, provider = _build_client(tmp_path)
     _set_media_recognition_policy(url, enabled=True, window_start=_clock_offset(-3),
@@ -650,7 +656,9 @@ def test_image_context_worker_refuses_native_quote_before_dispatch(
             policy["routing_candidates"] = [candidate]
         run.policy_json = policy
         session.commit()
-    worker = RuntimeService(url, settings=_settings(tmp_path, url), providers={provider.provider_id: provider})
+    worker = RuntimeService(
+        url, settings=_settings(tmp_path, url), providers={provider.provider_id: provider}
+    )
     processed = worker.process_next_queued_run(timeout_seconds=0)
     assert processed and processed["status"] == "failed"
     assert worker.process_next_queued_run(timeout_seconds=0) is None

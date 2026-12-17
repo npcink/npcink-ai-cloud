@@ -1130,25 +1130,35 @@ def test_admin_provider_account_spend_budget_save_and_runtime_projection(
     entry = {"provider_id": "openai", "daily_cny": 5, "monthly_cny": 100}
     payload = {"expected_revision": None, "warning_ratio": 0.9, "providers": [entry]}
     assert client.patch(endpoint, json=payload).status_code == 401
-    defaults = client.patch(endpoint, json={}, headers=build_internal_headers(idempotency_key="budget-empty"))
+    defaults = client.patch(
+        endpoint, json={}, headers=build_internal_headers(idempotency_key="budget-empty")
+    )
     assert defaults.status_code == 422
-    saved = client.patch(endpoint, json=payload, headers=build_internal_headers(idempotency_key="budget-valid"))
+    saved = client.patch(
+        endpoint, json=payload, headers=build_internal_headers(idempotency_key="budget-valid")
+    )
     assert saved.status_code == 200, saved.text
     result = saved.json()["data"]
     assert result["enabled"] is True and result["status"] == "ready"
     assert result["config"] == {"warning_ratio": 0.9, "providers": [
         {**entry, "unit": "CNY", "account_class": "paid", "status": "ready"},
     ]}
-    reloaded = client.get("/internal/service/admin/service-settings", headers=build_internal_headers())
+    reloaded = client.get(
+        "/internal/service/admin/service-settings", headers=build_internal_headers()
+    )
     assert reloaded.status_code == 200, reloaded.text
     reloaded_budget = reloaded.json()["data"]["settings"]["provider_budget"]
     assert reloaded_budget["revision"] == result["revision"]
     runtime = reloaded_budget["runtime"]
     assert runtime["status"] == "ok" and runtime["warning_ratio"] == 0.9
     assert runtime["configured_provider_count"] == 1 and runtime["missing_provider_ids"] == []
-    assert [(item["provider_id"], item["period_kind"], item["unit"], item["reserved_cost_cny"])
-            for item in runtime["items"]] == [("openai", "day", "CNY", 0), ("openai", "month", "CNY", 0)]
-    stale = client.patch(endpoint, json=payload, headers=build_internal_headers(idempotency_key="budget-stale"))
+    assert [
+        (item["provider_id"], item["period_kind"], item["unit"], item["reserved_cost_cny"])
+        for item in runtime["items"]
+    ] == [("openai", "day", "CNY", 0), ("openai", "month", "CNY", 0)]
+    stale = client.patch(
+        endpoint, json=payload, headers=build_internal_headers(idempotency_key="budget-stale")
+    )
     assert stale.status_code == 409
     assert stale.json()["error_code"] == "service_settings.provider_budget_revision_changed"
 

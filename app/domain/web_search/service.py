@@ -101,7 +101,8 @@ class WebSearchService:
         input_payload: dict[str, Any],
         run_id: str,
         probe_connection_id: str | None = None,
-        record: Callable[[WebSearchProviderUsage, NativeTextBudgetSettlement, dict[str, Any]], None] | None = None,
+        record: Callable[[WebSearchProviderUsage, NativeTextBudgetSettlement, dict[str, Any]], None]
+        | None = None,
         budget_guard: ProviderBudgetGuard | None = None,
         budget_session: Session | None = None,
         budget_run: RunRecord | None = None,
@@ -116,15 +117,30 @@ class WebSearchService:
         query = input_payload["query"]
         if (record is None) != (probe_connection_id is not None):
             raise ValueError("Search requires a runtime recorder or a connection probe")
-        if not isinstance(budget_guard, ProviderBudgetService) or budget_session is None or budget_run is None:
-            raise WebSearchProviderError("provider.budget_configuration_missing", "Search requires a CNY budget")
-        if site_id != budget_run.site_id or run_id not in (budget_run.run_id, f"{budget_run.run_id}:automatic-web-search"):
+        if (
+            not isinstance(budget_guard, ProviderBudgetService)
+            or budget_session is None
+            or budget_run is None
+        ):
+            raise WebSearchProviderError(
+                "provider.budget_configuration_missing", "Search requires a CNY budget"
+            )
+        if site_id != budget_run.site_id or run_id not in (
+            budget_run.run_id,
+            f"{budget_run.run_id}:automatic-web-search",
+        ):
             raise WebSearchProviderError("web_search.source_unavailable", "Mismatched search run")
         provider = options["provider"]
         source = options["source_type"]
         preview = source == "deepseek_fetch"
-        if preview and (run_id != budget_run.run_id or budget_run.execution_kind != "web_search" or probe_connection_id is not None):
-            raise WebSearchContractViolation("web_search.unsupported_source", "Preview requires a direct request")
+        if preview and (
+            run_id != budget_run.run_id
+            or budget_run.execution_kind != "web_search"
+            or probe_connection_id is not None
+        ):
+            raise WebSearchContractViolation(
+                "web_search.unsupported_source", "Preview requires a direct request"
+            )
         origin = SEARCH_ORIGINS[provider]
         key, amount = self._connection(budget_session, provider, source, probe_connection_id)
         usage = WebSearchProviderUsage(
@@ -163,7 +179,10 @@ class WebSearchService:
                     if provider == "deepseek_search":
                         billable = False
                     usage.error_code = _map_provider_http_error(response)
-                elif response_too_large(response, max_bytes=MAX_READER_RESPONSE_BYTES if preview else MAX_PROVIDER_RESPONSE_BYTES):
+                elif response_too_large(
+                    response,
+                    max_bytes=MAX_READER_RESPONSE_BYTES if preview else MAX_PROVIDER_RESPONSE_BYTES,
+                ):
                     usage.error_code = "provider.response_too_large"
                 elif preview:
                     page, billable = parse_fetch(response)
@@ -171,7 +190,9 @@ class WebSearchService:
                 else:
                     if provider == "deepseek_search":
                         rows, billable = parse_search(response)
-                        results = _normalize_results(rows, intent=options["intent"], provider_id=provider)
+                        results = _normalize_results(
+                            rows, intent=options["intent"], provider_id=provider
+                        )
                     else:
                         items = _zhihu_items(response.json(), source)
                         billable = True
@@ -189,15 +210,22 @@ class WebSearchService:
                 if record is not None:
                     record(usage, proof, result)
             if usage.error_code:
-                raise WebSearchProviderError(usage.error_code, "Cloud-managed search failed", usage=usage)
+                raise WebSearchProviderError(
+                    usage.error_code, "Cloud-managed search failed", usage=usage
+                )
             return WebSearchExecutionResult(result, usage)
 
     def _connection(
         self, session: Session, provider: str, source: str, probe_connection_id: str | None,
     ) -> tuple[str, float]:
-        rows = session.scalars(select(ProviderConnection).where(
-            ProviderConnection.enabled.is_(True), ProviderConnection.provider_type == "web_search_provider",
-        ).execution_options(populate_existing=True))
+        rows = session.scalars(
+            select(ProviderConnection)
+            .where(
+                ProviderConnection.enabled.is_(True),
+                ProviderConnection.provider_type == "web_search_provider",
+            )
+            .execution_options(populate_existing=True)
+        )
         matches = execution_connections_by_provider(rows).get(provider, [])
         if len(matches) == 1:
             row = matches[0]
@@ -207,12 +235,16 @@ class WebSearchService:
                     and config.get("provider_id") == provider
                     and (probe_connection_id is None or probe_connection_id == row.connection_id)):
                 try:
-                    key = decrypt_provider_connection_secret(row.secret_ciphertext, settings=self.settings)
+                    key = decrypt_provider_connection_secret(
+                        row.secret_ciphertext, settings=self.settings
+                    )
                     if key and key.isascii() and key.isprintable() and key.strip() == key:
                         return key, price
                 except RuntimeError:
                     pass
-        raise WebSearchProviderError("web_search.source_unavailable", "A priced search connection is required")
+        raise WebSearchProviderError(
+            "web_search.source_unavailable", "A priced search connection is required"
+        )
 
 
 def search_price(config: dict[str, Any], provider: str, source: str, base_url: str) -> float | None:
@@ -220,10 +252,18 @@ def search_price(config: dict[str, Any], provider: str, source: str, base_url: s
         return None
     if provider == "zhihu":
         rates = config.get("query_prices_cny")
-        if not isinstance(rates, dict) or rates.keys() - ZHIHU_SOURCES.values() or "query_price_cny" in config:
+        if (
+            not isinstance(rates, dict)
+            or rates.keys() - ZHIHU_SOURCES.values()
+            or "query_price_cny" in config
+        ):
             return None
         config = {**config, "query_price_cny": rates.get(source)}
-    elif provider == "deepseek_search" and source == "deepseek_fetch" and "query_prices_cny" not in config:
+    elif (
+        provider == "deepseek_search"
+        and source == "deepseek_fetch"
+        and "query_prices_cny" not in config
+    ):
         return source_query_price(config, provider, base_url, unit="page")
     elif source != provider or "query_prices_cny" in config:
         return None
@@ -234,27 +274,51 @@ def _page_preview(url: str, page: dict[str, str], options: dict[str, Any]) -> di
     # Fetch does not attest the final URL. A paid page is not verified evidence.
     content = page["content"].strip()
     return {
-        "artifact_type": "source_extraction_preview", "contract_version": SOURCE_EXTRACTION_PREVIEW_CONTRACT,
-        "output_contract": SOURCE_EXTRACTION_PREVIEW_CONTRACT, "composition_role": "external_source_extraction_preview",
-        "status": "blocked", "provider": options["provider"], "provider_mode": "cloud_managed_reader",
-        "requested_provider": options["requested_provider"], "intent": options["intent"], "source_type": options["source_type"],
-        "requested_url": url, "resolved_url": "", "url_match": page["url_match"],
-        "title": page["title"][:MAX_RESULT_TITLE_CHARS], "language": "", "published_at": "",
+        "artifact_type": "source_extraction_preview",
+        "contract_version": SOURCE_EXTRACTION_PREVIEW_CONTRACT,
+        "output_contract": SOURCE_EXTRACTION_PREVIEW_CONTRACT,
+        "composition_role": "external_source_extraction_preview",
+        "status": "blocked",
+        "provider": options["provider"],
+        "provider_mode": "cloud_managed_reader",
+        "requested_provider": options["requested_provider"],
+        "intent": options["intent"],
+        "source_type": options["source_type"],
+        "requested_url": url,
+        "resolved_url": "",
+        "url_match": page["url_match"],
+        "title": page["title"][:MAX_RESULT_TITLE_CHARS],
+        "language": "",
+        "published_at": "",
         "content_hash": hashlib.sha256(content.encode()).hexdigest() if content else "",
-        "char_count": len(content), "word_count": len(content.split()),
-        "preview_start": content[:600], "preview_end": content[-600:],
-        "coverage": {"level": "unavailable", "reader_bounded": True, "complete_capture_claimed": False,
-                     "warnings": ["Final URL unverified. Preview only."]},
-        "content_trust": "untrusted_external_source", "prompt_injection_review_required": True,
-        "result_count": 0, "results": [], "sources": [], "workflow_metadata": _web_search_workflow_metadata(options),
-        "write_posture": "suggestion_only", "direct_wordpress_write": False,
+        "char_count": len(content),
+        "word_count": len(content.split()),
+        "preview_start": content[:600],
+        "preview_end": content[-600:],
+        "coverage": {
+            "level": "unavailable",
+            "reader_bounded": True,
+            "complete_capture_claimed": False,
+            "warnings": ["Final URL unverified. Preview only."],
+        },
+        "content_trust": "untrusted_external_source",
+        "prompt_injection_review_required": True,
+        "result_count": 0,
+        "results": [],
+        "sources": [],
+        "workflow_metadata": _web_search_workflow_metadata(options),
+        "write_posture": "suggestion_only",
+        "direct_wordpress_write": False,
     }
 
 
 def _build_options(payload: dict[str, Any], resolved: tuple[str, str, str, str]) -> dict[str, Any]:
     intent, requested, provider, source = resolved
     return {
-        "intent": intent, "requested_provider": requested, "provider": provider, "source_type": source,
+        "intent": intent,
+        "requested_provider": requested,
+        "provider": provider,
+        "source_type": source,
         "max_results": coerce_positive_int(payload.get("max_results"), default=5, maximum=10),
         "allowed_domains": _normalize_domain_list(payload.get("allowed_domains")),
         "blocked_domains": _normalize_domain_list(payload.get("blocked_domains")),
@@ -275,16 +339,27 @@ def _filter_domains(results: list[dict[str, Any]], options: dict[str, Any]) -> l
 
 
 def _zhihu_items(payload: Any, source: str) -> list[dict[str, Any]]:
-    if not isinstance(payload, dict) or type(payload.get("Code")) is not int or payload["Code"] != 0:
+    if (
+        not isinstance(payload, dict)
+        or type(payload.get("Code")) is not int
+        or payload["Code"] != 0
+    ):
         raise ValueError("Invalid Zhihu response")
     data = payload.get("Data")
     items = data.get("Items") if isinstance(data, dict) else data
     if not isinstance(items, list) or not all(isinstance(item, dict) and item for item in items):
         raise ValueError("Invalid Zhihu items")
     if source == "zhihu_hot_list":
-        return [{**item, "ContentType": item.get("ContentType") or "HotList",
-                 "ContentText": item.get("Summary") or "", "RankingScore": max(0.0, 1.0 - index * 0.02),
-                 "source": "zhihu_hot_list"} for index, item in enumerate(items)]
+        return [
+            {
+                **item,
+                "ContentType": item.get("ContentType") or "HotList",
+                "ContentText": item.get("Summary") or "",
+                "RankingScore": max(0.0, 1.0 - index * 0.02),
+                "source": "zhihu_hot_list",
+            }
+            for index, item in enumerate(items)
+        ]
     return items
 
 
@@ -823,7 +898,9 @@ def _normalize_domain_list(value: Any) -> list[str]:
             try:
                 domain = urlsplit(domain).hostname or ""
             except ValueError:
-                raise WebSearchContractViolation("web_search.invalid_domains", "Invalid search domain") from None
+                raise WebSearchContractViolation(
+                    "web_search.invalid_domains", "Invalid search domain"
+                ) from None
         domain = domain.strip("/")
         if not domain or "/" in domain:
             raise WebSearchContractViolation("web_search.invalid_domains", "Invalid search domain")

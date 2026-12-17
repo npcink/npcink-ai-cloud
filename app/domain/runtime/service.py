@@ -340,7 +340,9 @@ class _ManagedLookupExecutor(Protocol):
 
 _TEXT_ROUTE_CHANGED = "The configured text route changed; no model request was sent."
 _CNY_PRICING_NOT_READY = "native CNY pricing requires a CNY budget and usage writer"
-_IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE = "image context evidence is unavailable with native text pricing"
+_IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE = (
+    "image context evidence is unavailable with native text pricing"
+)
 
 
 class RuntimeService:
@@ -628,8 +630,13 @@ class RuntimeService:
                     503, "routing.text_route_changed", _TEXT_ROUTE_CHANGED,
                 )
             self._validate_model_pricing(
-                repository, request.execution_kind, merged_policy, resolution.candidates,
-                native_text=native_text, profile_id=request.profile_id, count=request.input_payload.get("n", 1),
+                repository,
+                request.execution_kind,
+                merged_policy,
+                resolution.candidates,
+                native_text=native_text,
+                profile_id=request.profile_id,
+                count=request.input_payload.get("n", 1),
             )
             merged_policy.pop(IMAGE_PROMPT_ROUTE, None)
             if self._requires_image_artifact(request) and self._dict_or_empty(
@@ -2846,8 +2853,10 @@ class RuntimeService:
             run.profile_id, run.execution_kind, candidates,
         )
         if (
-            not native_text and not requires_native_image_pricing(run.profile_id, run.execution_kind)
-            and not candidates and FROZEN_TEXT_ROUTES not in policy
+            not native_text
+            and not requires_native_image_pricing(run.profile_id, run.execution_kind)
+            and not candidates
+            and FROZEN_TEXT_ROUTES not in policy
             and not has_saved_text_price_cny(policy)
         ):
             # Missing snapshots may only be reconstructed for other execution paths.
@@ -2868,7 +2877,12 @@ class RuntimeService:
             return
         try:
             self._validate_model_pricing(
-                repository, run.execution_kind, policy, candidates, native_text=native_text, profile_id=run.profile_id,
+                repository,
+                run.execution_kind,
+                policy,
+                candidates,
+                native_text=native_text,
+                profile_id=run.profile_id,
             )
         except RuntimeErrorBase as error:
             self.run_lifecycle_service.fail_run(
@@ -2925,8 +2939,15 @@ class RuntimeService:
         )
 
     def _validate_model_pricing(
-        self, repository: RuntimeRepository, execution_kind: str, policy: dict[str, object],
-        candidates: list[RoutingCandidate], *, native_text: bool, profile_id: str, count: object = 1,
+        self,
+        repository: RuntimeRepository,
+        execution_kind: str,
+        policy: dict[str, object],
+        candidates: list[RoutingCandidate],
+        *,
+        native_text: bool,
+        profile_id: str,
+        count: object = 1,
     ) -> None:
         if native_text:
             # Check every frozen quote and configured cap before accepting work or grounding.
@@ -2948,10 +2969,14 @@ class RuntimeService:
                 )
             except ProviderExecutionError as error:
                 raise RuntimeErrorBase(
-                    503, "runtime.execute_failed",
-                    "Single-image generation requires a verified CNY price and daily and monthly limits.",
+                    503,
+                    "runtime.execute_failed",
+                    "Single-image generation requires a verified CNY price and "
+                    "daily and monthly limits.",
                 ) from error
-        elif has_saved_text_price_cny(policy) or any(c.image_price_cny is not None for c in candidates):
+        elif has_saved_text_price_cny(policy) or any(
+            c.image_price_cny is not None for c in candidates
+        ):
             raise RuntimeErrorBase(503, "runtime.execute_failed", _CNY_PRICING_NOT_READY)
 
     def _check_frozen_text_routes(
@@ -3243,7 +3268,9 @@ class RuntimeService:
         input_payload: dict[str, Any],
         run_id: str,
     ) -> WebSearchExecutionResult:
-        def record(usage: WebSearchProviderUsage, proof: NativeTextBudgetSettlement, result: dict[str, Any]) -> None:
+        def record(
+            usage: WebSearchProviderUsage, proof: NativeTextBudgetSettlement, result: dict[str, Any]
+        ) -> None:
             context = self._build_web_search_usage_context(input_payload, result_json=result)
             if run.execution_kind != "web_search":
                 context.update(managed_source="web_search", source_type=input_payload.get("intent"))
@@ -3436,7 +3463,10 @@ class RuntimeService:
             if remote:
                 # Only standalone runs own this transaction. Never publish part of an index.
                 repository.session.rollback()
-                if self.run_lifecycle_service.cancel_if_requested(repository=repository, run=run) or run.status != "running":
+                if (
+                    self.run_lifecycle_service.cancel_if_requested(repository=repository, run=run)
+                    or run.status != "running"
+                ):
                     return
             self.run_lifecycle_service.fail_run(
                 repository,
@@ -4276,7 +4306,9 @@ class RuntimeService:
                 )
 
             if has_saved_text_price_cny(merged_policy):
-                raise RuntimeErrorBase(503, "runtime.execute_failed", _IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE)
+                raise RuntimeErrorBase(
+                    503, "runtime.execute_failed", _IMAGE_CONTEXT_TEXT_PRICE_UNAVAILABLE
+                )
 
             worker_eligible_at: datetime | None = None
             if background_policy:
@@ -5602,7 +5634,11 @@ class RuntimeService:
         )
         try:
             provider_result = self.provider_execution_service.execute_image_prompt(
-                repository=repository, run=run, candidate=candidate, provider=provider, request=request,
+                repository=repository,
+                run=run,
+                candidate=candidate,
+                provider=provider,
+                request=request,
             )
         except ProviderExecutionError as error:
             return {
@@ -5644,7 +5680,9 @@ class RuntimeService:
                 continue
             # Only resolution failure may select another profile. No dispatch fallback.
             return {
-                **self._apply_routing_snapshot({}, replace(route, candidates=[route.selected_candidate])),
+                **self._apply_routing_snapshot(
+                    {}, replace(route, candidates=[route.selected_candidate])
+                ),
                 "profile_id": route.profile_id,
                 "timeout_ms": model_timeout_ms(route.default_policy, default=12_000),
             }
@@ -5656,16 +5694,26 @@ class RuntimeService:
         snapshot = self._dict_or_empty((run.policy_json or {}).get(IMAGE_PROMPT_ROUTE))
         candidates = self._deserialize_routing_candidates(snapshot)
         profile = str(snapshot.get("profile_id") or "")
-        if len(candidates) != 1 or profile not in (FREE_GPT55_TEXT_PROFILE_ID, LEGACY_BALANCED_TEXT_PROFILE_ID):
+        if len(candidates) != 1 or profile not in (
+            FREE_GPT55_TEXT_PROFILE_ID,
+            LEGACY_BALANCED_TEXT_PROFILE_ID,
+        ):
             raise RoutingNoCandidatesError(profile)
         candidate, = candidates
         provider = self.providers.get(candidate.provider_id)
         if FROZEN_TEXT_ROUTES in snapshot:
-            if not self._dict_or_empty(snapshot[FROZEN_TEXT_ROUTES]).get(candidate.instance_id) or not frozen_text_routes_match(
-                CatalogRepository(repository.session), policy=snapshot, candidates=candidates, adapters=self.providers,
+            if not self._dict_or_empty(snapshot[FROZEN_TEXT_ROUTES]).get(
+                candidate.instance_id
+            ) or not frozen_text_routes_match(
+                CatalogRepository(repository.session),
+                policy=snapshot,
+                candidates=candidates,
+                adapters=self.providers,
             ):
                 raise RoutingNoCandidatesError(profile)
-        elif candidate.text_price_cny is not None or not text_adapter_matches(candidate, provider, None):
+        elif candidate.text_price_cny is not None or not text_adapter_matches(
+            candidate, provider, None
+        ):
             raise RoutingNoCandidatesError(profile)
         return candidate, provider, profile, model_timeout_ms(snapshot, default=12_000)
 
@@ -5927,7 +5975,9 @@ class RuntimeService:
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
-        policy.pop("embedding_price_cny", None)  # Only an admitted server snapshot can price segments.
+        policy.pop(
+            "embedding_price_cny", None
+        )  # Only an admitted server snapshot can price segments.
         if request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
             policy.setdefault("allow_fallback", False)
         if request.execution_pattern == "whole_run_offload":
