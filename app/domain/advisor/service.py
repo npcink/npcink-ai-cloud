@@ -13,6 +13,10 @@ from app.adapters.providers.base import (
     ProviderExecutionError,
     ProviderExecutionRequest,
 )
+from app.adapters.repositories.provider_cost_query import (
+    provider_cost_cny_aggregates,
+    with_provider_cost_cny,
+)
 from app.core.db import get_session
 from app.core.models import (
     ProviderCallRecord,
@@ -24,6 +28,7 @@ from app.domain.agent_workflow_metadata import (
     INTERNAL_OPS_ADVISOR_AGENT_ID,
     get_agent_handoff_metadata,
 )
+from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.commercial.service import CommercialService
 from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID
 from app.domain.observability.site_monitoring_overview import SiteMonitoringOverviewService
@@ -507,6 +512,7 @@ class InternalAIAdvisorService:
             site_id=site_id,
             window_hours=bounded_window_hours,
         )
+        cost = provider["provider_cost_cny"]
         runs = self._get_run_operations_metrics(
             site_id=site_id,
             window_hours=bounded_window_hours,
@@ -534,8 +540,10 @@ class InternalAIAdvisorService:
                 "code": "ops.usage_cost",
                 "usage_events": _int(recent_usage.get("event_count")),
                 "meter_quantity": _float(usage_totals.get("quantity")),
-                "reported_cost": _float(usage_totals.get("cost")),
-                "provider_cost": _float(provider.get("cost")),
+                "provider_cost": cost["amount"] if cost["status"] == "complete" else None,
+                "provider_cost_currency": "CNY",
+                "provider_cost_status": cost["status"],
+                "provider_cost_unknown_count": cost["unknown_count"],
                 "tokens_total": _int(provider.get("tokens_total")),
             },
             {
@@ -1568,7 +1576,9 @@ class InternalAIAdvisorService:
             "subscriptions_expiring_7d",
             "usage_events",
             "meter_quantity",
-            "reported_cost",
+            "provider_cost_currency",
+            "provider_cost_status",
+            "provider_cost_unknown_count",
             "provider_cost",
             "tokens_total",
             "total_runs",
@@ -1644,7 +1654,6 @@ class InternalAIAdvisorService:
                         "provider_id",
                         "call_count",
                         "error_count",
-                        "cost",
                         "avg_latency_ms",
                         "last_call_at",
                     },
@@ -1653,7 +1662,7 @@ class InternalAIAdvisorService:
                 if isinstance(item, dict)
             ],
             "model_breakdown": [
-                _pick_fields(item, {"model_id", "call_count", "cost"})
+                _pick_fields(item, {"model_id", "call_count"})
                 for item in _list(provider.get("models"))[:8]
                 if isinstance(item, dict)
             ],
@@ -1991,25 +2000,25 @@ class InternalAIAdvisorService:
                 func.sum(case((ProviderCallRecord.fallback_used.is_(True), 1), else_=0)),
                 func.sum(ProviderCallRecord.tokens_in),
                 func.sum(ProviderCallRecord.tokens_out),
-                func.sum(ProviderCallRecord.cost),
                 func.avg(ProviderCallRecord.latency_ms),
                 func.max(ProviderCallRecord.created_at),
             )
+            statement, ticks = with_provider_cost_cny(statement)
+            statement = statement.add_columns(*provider_cost_cny_aggregates(ticks))
             provider_statement = select(
                 ProviderCallRecord.provider_id,
                 func.count(ProviderCallRecord.id),
                 func.sum(case((ProviderCallRecord.error_code != "", 1), else_=0)),
-                func.sum(ProviderCallRecord.cost),
                 func.avg(ProviderCallRecord.latency_ms),
                 func.max(ProviderCallRecord.created_at),
             )
             model_statement = select(
                 ProviderCallRecord.model_id,
                 func.count(ProviderCallRecord.id),
-                func.sum(ProviderCallRecord.cost),
             )
             if needs_run_join:
-                statement = statement.join(
+                statement = statement.join_from(
+                    ProviderCallRecord,
                     RunRecord,
                     RunRecord.run_id == ProviderCallRecord.run_id,
                 )
@@ -2049,18 +2058,20 @@ class InternalAIAdvisorService:
             "tokens_in": tokens_in,
             "tokens_out": tokens_out,
             "tokens_total": tokens_in + tokens_out,
-            "cost": round(_float(totals[5]), 6),
-            "avg_latency_ms": round(_float(totals[6])),
-            "last_call_at": _format_datetime(totals[7]),
+            "provider_cost_cny": provider_cost_cny(
+                int(totals[7] or 0), known=int(totals[8]), samples=call_count,
+                legacy_missing=int(totals[9] or 0),
+            ),
+            "avg_latency_ms": round(_float(totals[5])),
+            "last_call_at": _format_datetime(totals[6]),
             "top_provider_id": top_provider_id,
             "providers": [
                 {
                     "provider_id": str(row[0] or ""),
                     "call_count": _int(row[1]),
                     "error_count": _int(row[2]),
-                    "cost": round(_float(row[3]), 6),
-                    "avg_latency_ms": round(_float(row[4])),
-                    "last_call_at": _format_datetime(row[5]),
+                    "avg_latency_ms": round(_float(row[3])),
+                    "last_call_at": _format_datetime(row[4]),
                 }
                 for row in provider_rows
             ],
@@ -2068,7 +2079,6 @@ class InternalAIAdvisorService:
                 {
                     "model_id": str(row[0] or ""),
                     "call_count": _int(row[1]),
-                    "cost": round(_float(row[2]), 6),
                 }
                 for row in model_rows
             ],

@@ -16,7 +16,6 @@ from app.core.models import (
 
 MODELS_DEV_SOURCE_ID = "models.dev"
 MODELS_DEV_API_URL = "https://models.dev/api.json"
-MODEL_REFERENCE_PRICE_UNIT = "usd_per_1m_tokens"
 
 
 class ModelReferenceError(ValueError):
@@ -158,7 +157,7 @@ class ModelReferenceService:
                     last_synced_at=now,
                     last_error_code=None,
                     last_error_message=None,
-                    metadata_json={"price_unit": MODEL_REFERENCE_PRICE_UNIT},
+                    metadata_json={},
                 )
                 session.add(source)
             else:
@@ -168,7 +167,7 @@ class ModelReferenceService:
                 source.last_synced_at = now
                 source.last_error_code = None
                 source.last_error_message = None
-                source.metadata_json = {"price_unit": MODEL_REFERENCE_PRICE_UNIT}
+                source.metadata_json = _without_prices(source.metadata_json or {})
 
             session.flush()
 
@@ -194,11 +193,12 @@ class ModelReferenceService:
                 existing.capability_flags_json = row["capability_flags"]
                 existing.context_window = row["context_window"]
                 existing.output_limit = row["output_limit"]
-                existing.price_input = row["price_input"]
-                existing.price_output = row["price_output"]
-                existing.price_cache_read = row["price_cache_read"]
-                existing.price_cache_write = row["price_cache_write"]
-                existing.price_unit = MODEL_REFERENCE_PRICE_UNIT
+                # Clear refreshed quotes; an explicit blank skips the legacy USD column default.
+                existing.price_input = None
+                existing.price_output = None
+                existing.price_cache_read = None
+                existing.price_cache_write = None
+                existing.price_unit = ""
                 existing.release_date = row["release_date"]
                 existing.source_updated_at = row["source_updated_at"]
                 existing.is_deprecated = row["is_deprecated"]
@@ -213,7 +213,6 @@ class ModelReferenceService:
             "synced_at": now.isoformat(),
             "provider_count": len(provider_entries),
             "model_count": len(rows),
-            "price_unit": MODEL_REFERENCE_PRICE_UNIT,
             "billing_truth": False,
             "boundary": _boundary(),
         }
@@ -238,7 +237,7 @@ class ModelReferenceService:
                     last_synced_at=None,
                     last_error_code=error_code,
                     last_error_message=message[:500],
-                    metadata_json={"price_unit": MODEL_REFERENCE_PRICE_UNIT},
+                    metadata_json={},
                 )
                 session.add(source)
             else:
@@ -246,7 +245,7 @@ class ModelReferenceService:
                 source.source_url = source_url
                 source.last_error_code = error_code
                 source.last_error_message = message[:500]
-                source.metadata_json = {"price_unit": MODEL_REFERENCE_PRICE_UNIT}
+                source.metadata_json = _without_prices(source.metadata_json or {})
             source.updated_at = now
             session.commit()
 
@@ -296,7 +295,6 @@ def _normalize_models_dev_provider_entries(
             if not provider_id or not model_id:
                 continue
             limit = _dict(model.get("limit"))
-            cost = _dict(model.get("cost"))
             modalities = _dict(model.get("modalities"))
             rows.append(
                 {
@@ -305,7 +303,7 @@ def _normalize_models_dev_provider_entries(
                     "display_name": _string(model.get("name") or model_id)[:191],
                     "family": _string(model.get("family") or model_id.split("-", 1)[0])[:96],
                     "feature": _feature_from_modalities(modalities),
-                    "modalities": modalities,
+                    "modalities": _without_prices(modalities),
                     "capability_flags": {
                         "attachment": bool(model.get("attachment")),
                         "reasoning": bool(model.get("reasoning")),
@@ -316,10 +314,6 @@ def _normalize_models_dev_provider_entries(
                     },
                     "context_window": _optional_int(limit.get("context")),
                     "output_limit": _optional_int(limit.get("output")),
-                    "price_input": _optional_float(cost.get("input")),
-                    "price_output": _optional_float(cost.get("output")),
-                    "price_cache_read": _optional_float(cost.get("cache_read")),
-                    "price_cache_write": _optional_float(cost.get("cache_write")),
                     "release_date": _string(model.get("release_date"))[:32],
                     "source_updated_at": _string(model.get("last_updated"))[:32],
                     "is_deprecated": bool(model.get("deprecated") or model.get("is_deprecated")),
@@ -329,7 +323,7 @@ def _normalize_models_dev_provider_entries(
                             "name": _string(provider.get("name")),
                             "doc": _string(provider.get("doc")),
                         },
-                        "model": model,
+                        "model": _without_prices(model),
                     },
                 }
             )
@@ -345,25 +339,11 @@ def _serialize_model_reference(
     raw = _dict(row.raw_json)
     provider = _dict(raw.get("provider"))
     override_present = override is not None
-    price_input = row.price_input
-    price_output = row.price_output
-    price_cache_read = row.price_cache_read
-    price_cache_write = row.price_cache_write
     feature = row.feature
     status = "reference"
     if override is not None:
         feature = override.feature_override or feature
         status = override.status_override or status
-        price_input = _override_float(override.price_input_override, price_input)
-        price_output = _override_float(override.price_output_override, price_output)
-        price_cache_read = _override_float(
-            override.price_cache_read_override,
-            price_cache_read,
-        )
-        price_cache_write = _override_float(
-            override.price_cache_write_override,
-            price_cache_write,
-        )
     return {
         "source_id": row.source_id,
         "source_label": source.display_name if source else row.source_id,
@@ -374,18 +354,10 @@ def _serialize_model_reference(
         "family": row.family,
         "feature": feature,
         "status": status,
-        "modalities": row.modalities_json or {},
+        "modalities": _without_prices(row.modalities_json or {}),
         "capability_flags": row.capability_flags_json or {},
         "context_window": row.context_window,
         "output_limit": row.output_limit,
-        "price": {
-            "input": price_input,
-            "output": price_output,
-            "cache_read": price_cache_read,
-            "cache_write": price_cache_write,
-            "unit": row.price_unit or MODEL_REFERENCE_PRICE_UNIT,
-            "billing_truth": False,
-        },
         "release_date": row.release_date,
         "source_updated_at": row.source_updated_at,
         "synced_at": row.synced_at.isoformat() if row.synced_at else "",
@@ -447,10 +419,6 @@ def _feature_from_modalities(modalities: dict[str, Any]) -> str:
     return "text"
 
 
-def _override_float(value: float | None, fallback: float | None) -> float | None:
-    return fallback if value is None else value
-
-
 def _dict(value: object) -> dict[str, Any]:
     return value if isinstance(value, dict) else {}
 
@@ -459,13 +427,18 @@ def _list(value: object) -> list[Any]:
     return value if isinstance(value, list) else []
 
 
-def _optional_float(value: object) -> float | None:
-    if isinstance(value, bool) or value is None:
-        return None
-    try:
-        return float(str(value))
-    except (TypeError, ValueError):
-        return None
+def _without_prices(value: Any) -> Any:
+    """Keep non-price metadata, including nested model variants, without their quotes."""
+    if isinstance(value, dict):
+        return {
+            key: _without_prices(item)
+            for key, item in value.items()
+            if key not in {"cost", "price", "pricing", "price_unit"}
+            and not key.startswith(("price_", "cost_"))
+        }
+    if isinstance(value, list):
+        return [_without_prices(item) for item in value]
+    return value
 
 
 def _optional_int(value: object) -> int | None:

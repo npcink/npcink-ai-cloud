@@ -82,8 +82,6 @@ import {
   catalogPreviewFromConnection,
   formatReferenceContext,
   formatReferenceContextTitle,
-  formatReferencePrice,
-  hasReferencePrice,
   modelReferenceSourceNeedsSync,
   modelReferenceFreshness,
   modelReferenceCapabilityTags,
@@ -2222,13 +2220,6 @@ function AiResourcesContent() {
                                 const referenceContext = row.reference
                                   ? formatReferenceContext(row.reference, aiText('model_reference_missing_context', 'No context data'))
                                   : '';
-                                const referencePrice = row.reference
-                                  ? formatReferencePrice(
-                                    row.reference,
-                                    aiText('price_cache_label', 'Cache'),
-                                    aiText('model_reference_missing_price', 'No reference price')
-                                  )
-                                  : '';
                                 return (
                                   <tr key={row.modelId} className="group align-top">
                                     <td className="px-3 py-2">
@@ -2328,10 +2319,6 @@ function AiResourcesContent() {
                                             <div>
                                               <span className="font-semibold">{aiText('column_context_output', 'Context / output')}：</span>
                                               <span title={row.reference ? formatReferenceContextTitle(row.reference) : undefined}>{referenceContext || aiText('reference_exact_model_missing', 'No reference data for this exact model ID')}</span>
-                                            </div>
-                                            <div>
-                                              <span className="font-semibold">{aiText('column_reference_price', 'Reference price')}：</span>
-                                              <span>{referencePrice || aiText('model_reference_missing_price', 'No reference price')}{row.reference && hasReferencePrice(row.reference) ? ` · ${aiText('reference_price_unit', 'USD / 1M tokens (input / output)')}` : ''}</span>
                                             </div>
                                           </div>
                                         </div>

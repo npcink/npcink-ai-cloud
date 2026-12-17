@@ -206,8 +206,13 @@ assert.match(
 );
 assert.doesNotMatch(
   pageSource,
-  /function (?:normalizeProviderCatalogPreview|modelReferenceSearchText|selectedModelIdFor|formatReferencePrice)/,
+  /function (?:normalizeProviderCatalogPreview|modelReferenceSearchText|selectedModelIdFor|formatReferenceContext)/,
   'The route must not own model-reference normalization, identity matching, filtering, or formatting policy'
+);
+assert.doesNotMatch(
+  [modelReferenceSource, pageSource, readFileSync(resolve(root, 'src/features/admin/ai-resources/ModelReferencePanel.tsx'), 'utf8')].join('\n'),
+  /\bprice\s*:|\.price\b|reference_price|reference_missing_price|referencePrice/i,
+  'The reference model, account details and historical records must not project external prices'
 );
 assert.match(
   modelReferenceSource,

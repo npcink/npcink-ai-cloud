@@ -7,8 +7,6 @@ import { modelIdentityKeys, upstreamModelId } from './model-reference-identity';
 import {
   MODEL_VISIBILITY_PAGE_SIZE,
   formatReferenceContext,
-  formatReferencePrice,
-  hasReferencePrice,
   modelReferenceSourceNeedsSync,
   modelReferenceFreshness,
   type ModelReferenceFreshness,
@@ -31,7 +29,6 @@ function ReferenceList({ references, freshness }: { references: ModelReferenceEn
           <span className="break-all font-semibold text-slate-950 dark:text-white">{upstreamModelId(reference.model_id, reference.provider_id)}</span>
           {freshness(reference) !== 'current' ? <span className="text-amber-800 dark:text-amber-200">{t(`admin.ai_resources.reference_record_${freshness(reference)}`)}</span> : null}
           <span>{t('admin.ai_resources.column_context_output')}: {formatReferenceContext(reference, t('admin.ai_resources.model_reference_missing_context'))}</span>
-          <span>{t('admin.ai_resources.column_reference_price')}: {formatReferencePrice(reference, t('admin.ai_resources.price_cache_label'), t('admin.ai_resources.model_reference_missing_price'))}{hasReferencePrice(reference) ? ` · ${t('admin.ai_resources.reference_price_unit')}` : ''}</span>
           <span>{reference.source_label} · {t('admin.ai_resources.reference_updated')}: {formatDate(reference.synced_at)}</span>
         </div>
       ))}

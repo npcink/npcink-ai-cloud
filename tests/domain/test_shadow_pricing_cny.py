@@ -60,9 +60,10 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
     assert "cost_currency" not in empty["package_fit.within_band"]
     add("historical", "small", usd=0.000273, cny=0.001966)
     old = commercial.get_commercial_shadow_pricing_summary(site_id="site_alpha", limit=1)
-    assert old["totals"]["provider_cost"] == 0.000273
+    rows = [old["totals"], *old["top_abilities"], *old["top_families"], *old["attention_items"]]
+    for row in rows:
+        assert not {"provider_cost", "margin_delta", "_legacy_rank"}.intersection(row)
     assert old["totals"]["provider_cost_cny"]["amount"] == 0.001966
-    assert old["totals"]["margin_delta"] == round(old["totals"]["shadow_revenue"] - 0.000273, 6)
     assert costs_at(0.0019)[over]["cost_currency"] == "CNY"
     assert headroom not in costs_at(0.0019)
     assert costs_at(1)[headroom]["cost_currency"] == "CNY"
@@ -74,7 +75,12 @@ def test_plan_shadow_cues_compare_only_owned_cny_before_family_truncation(
     add("native", "first", cny=6.0)
     add("native", "second", cny=7.0)
     data = commercial.get_commercial_shadow_pricing_summary(window_days=30, limit=3)
-    assert all(row["ability_family"] != "native" for row in data["top_families"])
+    assert data["top_families"][0]["ability_family"] == "native"
+    # Most active does not mean most expensive; keep the CNY comparison before truncation.
+    for i in range(3):
+        add("busy", f"busy-{i}", cny=0)
+    data = commercial.get_commercial_shadow_pricing_summary(window_days=30, limit=1)
+    assert [row["ability_family"] for row in data["top_families"]] == ["busy"]
     strongest = data["highest_cost_cny_family"]
     assert strongest["ability_family"] == "native"
     assert strongest["provider_cost_cny"]["amount"] == 13

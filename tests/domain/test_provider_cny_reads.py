@@ -101,6 +101,50 @@ def seed_read_costs(database_url: str, now: datetime = READ_NOW) -> dict[str, in
     return ids
 
 
+@pytest.mark.parametrize("sample,status,amount", [
+    ("zero", "complete", 0), ("unknown", "unknown", None),
+    ("micro", "complete", 0.00000004), ("all", "partial", 0.00378604),
+])
+def test_advisor_and_image_metrics_preserve_cny_coverage(
+    tmp_path: Path, sample: str, status: str, amount: float | None,
+) -> None:
+    from app.domain.advisor.service import InternalAIAdvisorService
+    from app.domain.image_sources.metrics import ImageSourceMetricsService
+
+    url = f"sqlite+pysqlite:///{tmp_path / 'old-readers.db'}"
+    init_schema(url)
+    ids = seed_read_costs(url, datetime.now(UTC))
+    with get_session(url) as session:
+        session.get_one(RunRecord, RUN_ID).ability_name = "npcink-toolbox/search-image-source"
+        if sample != "all":
+            session.execute(delete(ProviderCallRecord).where(ProviderCallRecord.id != ids[sample]))
+        session.commit()
+    advisor = InternalAIAdvisorService(url).get_operations_advisor(site_id="site_alpha")
+    provider = advisor["source"]["provider"]
+    signal = next(s for s in advisor["signals"] if s["code"] == "ops.usage_cost")
+    assert signal["provider_cost"] == (amount if status == "complete" else None)
+    assert signal["provider_cost_currency"] == "CNY" and signal["provider_cost_status"] == status
+    assert "reported_cost" not in signal
+    assert all("cost" not in row for row in [provider, *provider["providers"], *provider["models"]])
+    image = ImageSourceMetricsService(url).get_summary(site_id="site_alpha")
+    providers = image["providers"]
+    assert isinstance(providers, list)
+    (row,) = providers
+    assert "cost_total" not in row
+    assert row["calls"] == provider["call_count"] == (6 if sample == "all" else 1)
+    cost = row["provider_cost_cny"]
+    assert cost == provider["provider_cost_cny"]
+    if sample == "all":
+        metrics = InternalAIAdvisorService(url)._get_provider_operations_metrics
+        assert metrics(site_id=None, window_hours=24)["provider_cost_cny"] == cost
+        empty = metrics(site_id="site_other", window_hours=24)["provider_cost_cny"]
+        assert empty["status"] == "no_samples" and empty["amount"] is None
+    assert cost["status"] == status and cost["amount"] == amount
+    assert cost["unknown_count"] == signal["provider_cost_unknown_count"] == (
+        2 if sample == "all" else int(sample == "unknown")
+    )
+
+
 def test_ledger_cny_known_unknown_and_legacy_missing_survive_call_cleanup(tmp_path: Path) -> None:
     url = f"sqlite+pysqlite:///{tmp_path / 'cost-read-ledger.db'}"
     init_schema(url)

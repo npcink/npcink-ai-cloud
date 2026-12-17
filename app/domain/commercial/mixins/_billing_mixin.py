@@ -3046,7 +3046,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     ),
                 })
 
-        # Preserve the old reference family for the existing token/run cues.
+        # Activity ranking uses runs and tokens, never historical dollar amounts.
         top_family = (
             shadow_summary.get("top_families", [])[0]
             if isinstance(shadow_summary.get("top_families"), list)

@@ -2278,7 +2278,7 @@ export async function installAdminMocks(
       return;
     }
     if (pathname === '/api/admin/model-references/sync' && route.request().method() === 'POST') {
-      await fulfillJson(route, { surface: 'admin_model_reference_sync', source_id: 'models.dev', source_url: 'https://models.dev/api.json', synced_at: '2026-10-07T06:00:00Z', provider_count: 0, model_count: 0, price_unit: 'usd_per_1m_tokens', billing_truth: false, boundary: { owner: 'cloud_hosted_metadata', reference_only: true, billing_truth: false, routing_truth: false, direct_wordpress_write: false, not_a_control_plane: true } });
+      await fulfillJson(route, { surface: 'admin_model_reference_sync', source_id: 'models.dev', source_url: 'https://models.dev/api.json', synced_at: '2026-10-07T06:00:00Z', provider_count: 0, model_count: 0, billing_truth: false, boundary: { owner: 'cloud_hosted_metadata', reference_only: true, billing_truth: false, routing_truth: false, direct_wordpress_write: false, not_a_control_plane: true } });
       return;
     }
     if (pathname === '/api/admin/model-references' && route.request().method() === 'GET') {
