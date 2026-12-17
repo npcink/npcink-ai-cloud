@@ -11,6 +11,13 @@ import {
   writeAdminVisualReceipt,
 } from './helpers/admin-visual-receipt';
 
+const modelPresets = [
+  { id: 'deepseek', kind: 'openai_compatible', base_url: 'https://deepseek.example.test/v1' },
+  { id: 'qwen', kind: 'openai_compatible', base_url: 'https://dashscope.example.test/v1' },
+  { id: 'siliconflow', kind: 'siliconflow', base_url: 'https://siliconflow.example.test/v1' },
+  { id: 'ollama', kind: 'openai_compatible', base_url: 'http://localhost:11434/v1' },
+];
+
 const connections = [
   {
     connection_id: 'model_attention',
@@ -51,7 +58,7 @@ const connections = [
     config: { image_response_format: 'b64_json' },
     last_tested_at: '2026-07-12T00:25:00Z',
     managed_by: 'cloud_provider_connections',
-    metadata: {},
+    metadata: { website_url: 'https://supplier.example.test', docs_url: 'https://docs.example.test', status_url: 'https://status.example.test' },
   },
   {
     connection_id: 'model_disabled',
@@ -215,6 +222,7 @@ async function installProviderDirectoryHarness(
         buildAdminApiEnvelope({
           surface: 'admin_ai_resources',
           connections: fixtureConnections,
+          model_presets: modelPresets,
           provider_model_health: providerModelHealthFixture,
           capabilities: [],
           capability_matrix: [],
@@ -269,12 +277,12 @@ async function installProviderDirectoryHarness(
       contentType: 'application/json',
       body: JSON.stringify(
         buildAdminApiEnvelope({
-          connection_id: payload.connection_id || 'openai_compatible',
+          connection_id: payload.connection_id,
           provider_id: payload.provider_id || 'openai',
           receipt: {
             event_kind: 'provider_connection.save',
             scope_kind: 'provider_connection',
-            scope_id: payload.connection_id || 'openai_compatible',
+            scope_id: payload.connection_id,
             outcome: 'succeeded',
           },
         })
@@ -820,7 +828,7 @@ test('editing a provider separates dense connection settings from model manageme
   });
 });
 
-test('low-frequency provider settings open as compact panels and retain the draft', async ({ page }, testInfo) => {
+test('switching directory presets clears the key and keeps the address locked', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1056, height: 800 });
   await installProviderDirectoryHarness(page);
@@ -838,32 +846,15 @@ test('low-frequency provider settings open as compact panels and retain the draf
   await key.fill('fixture-only');
   await preset.selectOption('qwen');
   await expect(key).toHaveValue('');
-  await expect(dialog.getByLabel(/Base URL|基础 URL/i)).toHaveValue(/dashscope/);
-  await page.screenshot({ path: testInfo.outputPath('supplier-qwen-1056.png') });
-  await preset.selectOption('custom');
-  const trigger = dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/i });
-  await expect(trigger).toBeVisible();
-  await trigger.click();
-  await expect(dialog.locator('.admin-workbench-dialog-compact')).toHaveCSS('max-width', '960px');
-  await expect(dialog.getByLabel(/Connection ID|连接 ID/i)).toBeVisible();
-  await expect(dialog.locator('option[value="litellm_gateway"], option[value="vllm"], option[value="openrouter"]')).toHaveCount(0);
-  await testInfo.attach('provider-advanced-panel-pc', { body: await page.screenshot({ path: testInfo.outputPath('provider-advanced-panel-pc.png') }), contentType: 'image/png' });
-  await dialog.getByLabel(/Connection ID|连接 ID/i).fill('custom_runtime');
-  await dialog.getByLabel(/Connection ID|连接 ID/i).press('Enter');
-  await expect(dialog.getByLabel(/Connection ID|连接 ID/i)).toHaveValue('custom_runtime');
+  const address = dialog.locator('[data-configuration-row="base-url"]');
+  await expect(address).toContainText(modelPresets[1].base_url);
+  await expect(address.locator('input')).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/i })).toHaveCount(0);
   for (const width of [1440, 1056, 900]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-    await page.screenshot({ path: testInfo.outputPath(`runtime-advanced-${width}.png`) });
+    await page.screenshot({ path: testInfo.outputPath(`supplier-qwen-${width}.png`) });
   }
-  await dialog.getByRole('button', { name: /Back to connection settings|返回连接设置/i }).click();
-  await expect(dialog.getByLabel(/Connection ID|连接 ID/i)).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/i })).toBeFocused();
-  await page.screenshot({ path: testInfo.outputPath('runtime-connection-900.png') });
-  await dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/i }).click();
-  await expect(dialog.getByLabel(/Connection ID|连接 ID/i)).toHaveValue('custom_runtime');
-  await page.keyboard.press('Escape');
-  await expect(dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/i })).toBeFocused();
   expect(writes).toEqual([]);
 });
 
@@ -1060,8 +1051,8 @@ test('save and test clears the transient testing message when the test fails', a
           'provider connection catalog request failed',
           'provider_connection.upstream_error',
           {
-            connection_id: 'openai_compatible',
-            provider_id: 'openai',
+            connection_id: 'deepseek',
+            provider_id: 'deepseek',
             kind: 'openai_compatible',
             status: 'upstream_error',
             stage: 'catalog_fetch',
@@ -1416,7 +1407,7 @@ test('provider failures show one localized reason near the affected row', async 
 test('reference models are separate from account models and catalog fetch preserves explicit enabled choices', async ({ page }) => {
   await installProviderDirectoryHarness(page);
   const reference = {
-    source_id: 'models.dev', source_label: 'models.dev', provider_id: 'openai', provider_label: 'OpenAI',
+    source_id: 'models.dev', source_label: 'models.dev', provider_id: 'deepseek', provider_label: 'DeepSeek',
     model_id: 'reference-only', display_name: 'Reference only', family: 'reference', feature: 'text', status: 'active',
     modalities: { input: ['text'], output: ['text'] }, capability_flags: {}, price: { unit: 'USD', billing_truth: false },
     source_updated_at: '', synced_at: new Date().toISOString(), is_deprecated: false, override_present: false,
@@ -1436,7 +1427,7 @@ test('reference models are separate from account models and catalog fetch preser
     previews += 1;
     preview = route.request().postDataJSON();
     await route.fulfill({ json: buildAdminApiEnvelope({
-      provider_id: 'openai', model_count: 2, model_ids: ['account-one', 'account-two'],
+      provider_id: 'deepseek', model_count: 2, model_ids: ['account-one', 'account-two'],
       models: ['account-one', 'account-two'].map(model_id => ({ model_id, family: 'text', feature: 'text', status: 'active', capability_tags: ['text'], verified: true, runtime_supported: true, is_deprecated: false })),
     }) });
   });
@@ -1485,7 +1476,7 @@ test('reference models are separate from account models and catalog fetch preser
   await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(1);
   await dialog.getByRole('button', { name: /Save supplier|保存供应商/ }).click();
   await expect(dialog).toHaveCount(0);
-  expect(preview).toMatchObject({ config: { model_ids: [] }, metadata: { ui_source: 'ai_resources_catalog_preview' } });
+  expect(preview).toMatchObject({ provider_id: 'deepseek', kind: modelPresets[0].kind, base_url: modelPresets[0].base_url, config: { model_ids: [] }, metadata: { ui_source: 'ai_resources_catalog_preview' } });
   expect(preview?.metadata).not.toHaveProperty('model_catalog_preview');
   for (const field of ['connection_id', 'provider_id', 'kind', 'base_url', 'source_role', 'capability_ids', 'runtime_profile_ids']) {
     expect(submitted?.[field]).toEqual(preview?.[field]);
@@ -1835,30 +1826,49 @@ test('supplier model names hide only the system namespace and expose saved model
 });
 
 
-test('saved gateway remains editable with its original kind, role and configuration', async ({ page }, testInfo) => {
+test('unsupported gateway can be disabled without changing its original identity', async ({ page }, testInfo) => {
   const legacy = {
     ...connections[1], kind: 'vllm', provider_id: 'qwen-local', display_name: 'Local model',
     source_role: 'diagnostic_source', config: { secretless: true, model_ids: ['local'] },
-    model_ids: ['local'], enabled: false,
+    model_ids: ['local'], enabled: true, status: 'unsupported',
   };
   await installProviderDirectoryHarness(page, { connections: [legacy] });
+  await page.route('**/api/admin/ai-resources', route => route.fulfill({ json: buildAdminApiEnvelope({ connections: [legacy] }) }));
   let submitted: Record<string, unknown> | undefined;
   await page.route('**/api/admin/provider-connections/model_ready', async route => {
     submitted = route.request().postDataJSON();
     await route.fulfill({ json: buildAdminApiEnvelope({ connection_id: 'model_ready' }) });
   });
   await page.goto('/admin/ai-resources');
+  await expect(page.getByRole('button', { name: /Add model supplier|添加模型供应商/ })).toBeDisabled();
+  await expect(page.getByText(/No model suppliers are available|服务端未提供可新增/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath('supplier-no-presets.png') });
   await page.getByRole('button', { name: /^Configure$|^配置$/ }).click();
   const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(/This provider or address|不再支持此供应商或地址/)).toBeVisible();
+  await dialog.locator('[data-configuration-row="runtime-enabled"] input').uncheck();
   await expect(dialog.locator('[data-configuration-row="provider-type"]')).toContainText('vLLM');
+  await expect(dialog.locator('[data-configuration-row="base-url"]')).toContainText(legacy.base_url);
+  const advanced = dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/ });
+  await advanced.click();
+  await expect(dialog.locator('.admin-workbench-dialog-compact')).toHaveCSS('max-width', '960px');
+  await expect(dialog.getByText('qwen-local', { exact: true })).toBeVisible();
+  await dialog.getByLabel(/Capabilities|能力/).fill('text_generation, embedding');
+  await dialog.getByRole('button', { name: /Back to connection settings|返回连接设置/ }).click();
+  await expect(advanced).toBeFocused();
+  await advanced.click();
+  await expect(dialog.getByLabel(/Capabilities|能力/)).toHaveValue('text_generation, embedding');
+  await page.keyboard.press('Escape');
+  await expect(advanced).toBeFocused();
   await page.screenshot({ path: testInfo.outputPath('supplier-existing-vllm-1440.png') });
   await dialog.getByRole('button', { name: /Save supplier|保存供应商/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(submitted).toMatchObject({
-    kind: 'vllm', provider_id: 'qwen-local', enabled: false, source_role: 'diagnostic_source',
+    kind: 'vllm', provider_id: 'qwen-local', base_url: legacy.base_url, enabled: false, source_role: 'diagnostic_source',
     config: { secretless: true, model_ids: ['local'] },
   });
   expect(submitted).not.toHaveProperty('credential');
+  expect(submitted?.metadata).not.toHaveProperty('provider_preset');
 });
 
 test('supplier presets never preselect model IDs', async ({ page }) => {
@@ -1870,10 +1880,11 @@ test('supplier presets never preselect model IDs', async ({ page }) => {
   const modelsTab = dialog.getByRole('tab', { name: /Model management|模型管理/ });
   const preset = dialog.getByLabel(/Provider type|服务商类型/);
   const ids = await preset.locator('option').evaluateAll(options => options.map(option => (option as HTMLOptionElement).value));
-  expect(ids).toEqual(['openai_compatible', 'deepseek', 'qwen', 'siliconflow', 'minimax', 'ollama', 'custom']);
+  expect(ids).toEqual(modelPresets.map(preset => preset.id));
   for (const id of ids) {
     await connectionTab.click();
     await preset.selectOption(id);
+    await expect(dialog.locator('[data-configuration-row="base-url"]')).toContainText(modelPresets.find(p => p.id === id)!.base_url);
     await modelsTab.click();
     await expect(dialog).toContainText(/Enabled 0 · Account catalog 0|已启用 0 · 账户目录 0/);
     await expect(dialog.getByRole('switch', { checked: true })).toHaveCount(0);
@@ -2093,7 +2104,7 @@ test('existing supplier fetches account models without sending an empty key or s
   await page.screenshot({ path: testInfo.outputPath('supplier-saved-credential-preview-1056.png'), animations: 'disabled' });
 });
 
-test('changing a saved supplier address requires an explicit key for catalog preview', async ({ page }) => {
+test('a saved address stays locked and a fresh supplier cannot reuse its key', async ({ page }) => {
   await installProviderDirectoryHarness(page);
   let previews = 0;
   await page.route('**/api/admin/provider-connections/preview-catalog', (route) => {
@@ -2102,7 +2113,9 @@ test('changing a saved supplier address requires an explicit key for catalog pre
   });
   await page.goto('/admin/ai-resources');
   const dialog = await openReadySupplier(page);
-  await dialog.getByLabel(/Base URL|基础 URL|基础地址|接口地址/).fill('https://changed.example.test/v1');
+  await expect(dialog.locator('[data-configuration-row="base-url"] input')).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: /Add model supplier|添加模型供应商/ }).click();
   await dialog.getByRole('tab', { name: /Model management|模型管理/ }).click();
   await dialog.getByRole('button', { name: /Enter API Key first|先填写 API Key/ }).click();
   await expect(dialog.getByRole('tab', { name: /Connection settings|连接设置/ })).toHaveAttribute('aria-selected', 'true');
@@ -2129,7 +2142,8 @@ for (const outcome of ['success', 'failure', 'credential-change'] as const) {
     await expect.poll(() => requested).toBe(true);
     if (outcome === 'credential-change') {
       await dialog.getByRole('tab', { name: /Connection settings|连接设置/ }).click();
-      await dialog.getByLabel(/Base URL|基础 URL|基础地址|接口地址/).fill('https://changed.example.test/v1');
+      await dialog.getByRole('button', { name: /Replace credential|替换凭据|更换 Key/ }).click();
+      await dialog.getByLabel(/API Key|Credential|凭据/).fill('fixture-replacement');
       await dialog.getByRole('tab', { name: /Model management|模型管理/ }).click();
     } else {
       await page.keyboard.press('Escape');
@@ -2239,7 +2253,7 @@ test('M06 saving a disabled supplier skips automatic testing and catalog retries
 test('M07 malformed directory fails visibly instead of becoming an empty healthy directory', async ({ page }, testInfo) => {
   await installProviderDirectoryHarness(page);
   let malformed = true;
-  await page.route('**/api/admin/ai-resources', route => route.fulfill({ json: buildAdminApiEnvelope({ connections: malformed ? 'invalid' : [] }) }));
+  await page.route('**/api/admin/ai-resources', route => route.fulfill({ json: buildAdminApiEnvelope({ connections: malformed ? 'invalid' : [], model_presets: [modelPresets[1]] }) }));
   await page.goto('/admin/ai-resources');
   await expect(page.locator('main').getByRole('alert')).toContainText(/Failed to load|加载供应商管理失败/);
   await expect(page.getByRole('button', { name: /Add model supplier|添加模型供应商/ })).toHaveCount(0);
@@ -2247,7 +2261,10 @@ test('M07 malformed directory fails visibly instead of becoming an empty healthy
   await page.screenshot({ path: testInfo.outputPath('supplier-malformed-directory.png') });
   malformed = false;
   await page.getByRole('button', { name: /Retry|重试/ }).click();
-  await expect(page.getByRole('button', { name: /Add model supplier|添加模型供应商/ })).toBeEnabled();
+  await page.getByRole('button', { name: /Add model supplier|添加模型供应商/ }).click();
+  const preset = page.getByLabel(/Provider type|服务商类型/);
+  await expect(preset).toHaveValue('qwen');
+  await expect(preset.locator('option')).toHaveCount(1);
 });
 
 for (const locale of ['en', 'zh'] as const) {

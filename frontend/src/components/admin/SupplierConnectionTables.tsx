@@ -38,13 +38,14 @@ const TABLE_CONFIRM_DELETE_BUTTON_CLASS =
 
 function statusTone(status: ResourceStatus): 'success' | 'warning' | 'disabled' | 'info' {
   if (status === 'ready' || status === 'healthy') return 'success';
-  if (status === 'missing_secret' || status === 'missing_provider' || status === 'saved_credential_unreadable' || status === 'degraded') return 'warning';
+  if (status === 'unsupported' || status === 'missing_secret' || status === 'missing_provider' || status === 'saved_credential_unreadable' || status === 'degraded') return 'warning';
   if (status === 'disabled') return 'disabled';
   return 'info';
 }
 
 function resourceStatusLabel(status: ResourceStatus, translate: Translate): string {
   const labels: Record<string, string> = {
+    unsupported: translate('status_unsupported', 'Unsupported connection'),
     ready: translate('status_ready_label', 'Ready'),
     missing_secret: translate('status_missing_secret_label', 'Missing secret'),
     missing_provider: translate('status_missing_provider_label', 'Missing provider'),
@@ -177,7 +178,7 @@ function SupplierMoreActions({
     items.unshift({
       key: 'test-connection',
       label: isTesting ? translate('testing', 'Testing...') : translate('action_test', 'Test'),
-      disabled: isTesting || isDeleting,
+      disabled: connection.status === 'unsupported' || isTesting || isDeleting,
       onSelect: () => { onSelectConnection(); onTest(connection.connection_id); },
     });
     items.push({
@@ -338,7 +339,7 @@ export function ModelSupplierTable({
                         >
                           {translate('action_configure', 'Configure')}
                         </button>
-                        {connection.managed_by === 'cloud_provider_connections' && (catalogNeedsSync || Boolean(connection.last_error_code || connection.verification_status === 'failed' || testResult?.ok === false)) ? (
+                        {connection.managed_by === 'cloud_provider_connections' && connection.status !== 'unsupported' && (catalogNeedsSync || Boolean(connection.last_error_code || connection.verification_status === 'failed' || testResult?.ok === false)) ? (
                           <button
                             type="button"
                             className="btn btn-secondary btn-sm shrink-0 whitespace-nowrap"

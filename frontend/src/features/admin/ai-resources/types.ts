@@ -1,5 +1,11 @@
 import type { ProviderCostCny } from '../provider-cost-cny';
 
+export type ProviderModelPreset = {
+  id: string;
+  kind: string;
+  base_url: string;
+};
+
 export type ResourceStatus =
   | 'ready'
   | 'missing_secret'

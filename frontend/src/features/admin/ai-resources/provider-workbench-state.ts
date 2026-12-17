@@ -1,5 +1,5 @@
-import { NEW_PROVIDER_PRESETS, type ProviderPreset } from './provider-presets';
-import type { SupplierConnection } from './types';
+import { referenceProviderLabel } from './provider-presets';
+import type { ProviderModelPreset, SupplierConnection } from './types';
 import { modelIdentityKeys } from './model-reference-identity';
 import { modelMetadataOverrides, type ModelMetadataOverrides, type ImageCapabilityDeclarations } from './model-capabilities';
 
@@ -95,17 +95,20 @@ export type ProviderConnectionForm = {
   enabled: boolean;
 };
 
-export function newProviderForm(preset: ProviderPreset): ProviderConnectionForm {
+export function newProviderForm(preset: ProviderModelPreset): ProviderConnectionForm {
+  const image = preset.kind === 'siliconflow';
+  const embedding = image || preset.id === 'ollama';
   return {
     providerPreset: preset.id,
     connectionId: '',
-    providerId: preset.providerId,
-    displayName: preset.displayName,
+    providerId: preset.id,
+    displayName: referenceProviderLabel(preset.id),
     kind: preset.kind,
-    baseUrl: preset.baseUrl,
+    baseUrl: preset.base_url,
     sourceRole: 'execution_source',
-    capabilityIds: preset.capabilityIds,
-    runtimeProfileIds: preset.runtimeProfileIds,
+    capabilityIds: image ? 'text_generation, embedding, image_generation'
+      : embedding ? 'text_generation, embedding' : 'text_generation',
+    runtimeProfileIds: embedding ? 'text.ai, embed.default' : 'text.ai',
     modelIds: '',
     modelMetadataOverrides: {},
     imageResponseFormat: '',
@@ -115,7 +118,7 @@ export function newProviderForm(preset: ProviderPreset): ProviderConnectionForm 
   };
 }
 
-export const EMPTY_PROVIDER_CONNECTION_FORM = newProviderForm(NEW_PROVIDER_PRESETS[0]);
+export const EMPTY_PROVIDER_CONNECTION_FORM = newProviderForm({ id: '', kind: '', base_url: '' });
 
 export type ProviderWorkbenchState = {
   providerFormOpen: boolean;
@@ -154,7 +157,7 @@ export const INITIAL_PROVIDER_WORKBENCH_STATE: ProviderWorkbenchState = {
 };
 
 export type ProviderWorkbenchAction =
-  | { type: 'open_create'; referenceProviderId: string }
+  | { type: 'open_create'; form: ProviderConnectionForm }
   | {
       type: 'open_edit';
       form: ProviderConnectionForm;
@@ -171,7 +174,7 @@ export type ProviderWorkbenchAction =
       invalidateCatalog?: boolean;
     }
   | { type: 'apply_saved_image_delivery'; connectionId: string; imageResponseFormat: string; imageOutputHosts: string }
-  | { type: 'apply_preset'; form: ProviderConnectionForm; referenceProviderId: string }
+  | { type: 'apply_preset'; form: ProviderConnectionForm }
   | {
       type: 'set_model_ids';
       modelIds: string;
@@ -205,7 +208,9 @@ export function providerWorkbenchReducer(
       return {
         ...INITIAL_PROVIDER_WORKBENCH_STATE,
         providerFormOpen: true,
-        modelReferenceProviderId: action.referenceProviderId,
+        providerConnectionForm: action.form,
+        initialProviderConnectionForm: action.form,
+        modelReferenceProviderId: action.form.providerId,
         modelReferenceShowDeprecated: state.modelReferenceShowDeprecated,
         modelReferencePage: 1,
       };
@@ -288,7 +293,7 @@ export function providerWorkbenchReducer(
         ...state,
         providerConnectionForm: action.form,
         providerCatalogPreview: null,
-        modelReferenceProviderId: action.referenceProviderId,
+        modelReferenceProviderId: action.form.providerId,
         modelReferenceSearch: '',
         modelReferenceFeatureFilter: 'all',
         modelReferenceVisibilityFilter: 'all',
@@ -352,11 +357,10 @@ export function hasProviderWorkbenchDraftChanges(state: ProviderWorkbenchState):
 }
 
 export function buildProviderConnectionForm(
-  connection: SupplierConnection,
-  providerPreset: string
+  connection: SupplierConnection
 ): ProviderConnectionForm {
   return {
-    providerPreset,
+    providerPreset: typeof connection.metadata?.provider_preset === 'string' ? connection.metadata.provider_preset : '',
     connectionId: connection.connection_id,
     providerId: connection.provider_id,
     displayName: connection.display_name,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildProviderConnectionForm,
+  newProviderForm,
   computeModelReferenceCoverage,
   EMPTY_PROVIDER_CONNECTION_FORM,
   hasProviderWorkbenchDraftChanges,
@@ -15,9 +16,10 @@ import {
   type SupplierConnection,
 } from '@/features/admin/ai-resources/types';
 import {
-  inferProviderPreset,
   providerReferenceLinksForConnection,
 } from '@/features/admin/ai-resources/provider-presets';
+
+const createForm = newProviderForm({ id: 'qwen', kind: 'openai_compatible', base_url: 'https://fixture.test/v1' });
 
 const catalogPreview: ProviderCatalogPreview = {
   provider_id: 'anthropic',
@@ -145,16 +147,17 @@ describe('AI resources provider workbench state', () => {
   it('opens a clean create workflow without leaking the previous edit draft', () => {
     const state = providerWorkbenchReducer(staleWorkbench, {
       type: 'open_create',
-      referenceProviderId: 'openai',
+      form: createForm,
     });
 
     expect(state).toMatchObject({
       providerFormOpen: true,
       providerFormMode: 'create',
       credentialEditOpen: true,
-      providerConnectionForm: EMPTY_PROVIDER_CONNECTION_FORM,
+      providerConnectionForm: createForm,
+      initialProviderConnectionForm: createForm,
       providerCatalogPreview: null,
-      modelReferenceProviderId: 'openai',
+      modelReferenceProviderId: 'qwen',
       modelReferenceSearch: '',
       modelReferenceFeatureFilter: 'all',
       modelReferenceVisibilityFilter: 'all',
@@ -168,7 +171,7 @@ describe('AI resources provider workbench state', () => {
   it('keeps the list preference outside saved supplier drafts and preserves it when opening another supplier', () => {
     const preferred = providerWorkbenchReducer(INITIAL_PROVIDER_WORKBENCH_STATE, { type: 'set_show_deprecated', show: true });
     expect(hasProviderWorkbenchDraftChanges(preferred)).toBe(false);
-    const opened = providerWorkbenchReducer(preferred, { type: 'open_create', referenceProviderId: 'openai' });
+    const opened = providerWorkbenchReducer(preferred, { type: 'open_create', form: createForm });
     expect(opened.modelReferenceShowDeprecated).toBe(true);
     const edited = providerWorkbenchReducer(opened, { type: 'open_edit', form: editedForm, catalogPreview, referenceProviderId: 'openai' });
     expect(edited.modelReferenceShowDeprecated).toBe(true);
@@ -286,23 +289,13 @@ describe('AI resources provider workbench state', () => {
   });
 
   it('applies a preset as one transition and resets stale model controls', () => {
-    const nextForm = {
-      ...editedForm,
-      providerPreset: 'openai_compatible',
-      providerId: 'openai',
-      displayName: 'OpenAI Compatible',
-      kind: 'openai_compatible',
-      baseUrl: 'https://api.openai.com/v1',
-    };
     const state = providerWorkbenchReducer(staleWorkbench, {
-      type: 'apply_preset',
-      form: nextForm,
-      referenceProviderId: 'openai',
+      type: 'apply_preset', form: createForm,
     });
 
-    expect(state.providerConnectionForm).toEqual(nextForm);
+    expect(state.providerConnectionForm).toEqual(createForm);
     expect(state.providerCatalogPreview).toBeNull();
-    expect(state.modelReferenceProviderId).toBe('openai');
+    expect(state.modelReferenceProviderId).toBe('qwen');
     expect(state.modelReferenceSearch).toBe('');
     expect(state.modelReferenceFeatureFilter).toBe('all');
     expect(state.modelReferenceVisibilityFilter).toBe('all');
@@ -370,8 +363,8 @@ describe('AI resources provider form projection', () => {
       },
     };
 
-    expect(buildProviderConnectionForm(connection, 'anthropic')).toEqual({
-      providerPreset: 'anthropic',
+    expect(buildProviderConnectionForm(connection)).toEqual({
+      providerPreset: '',
       connectionId: 'anthropic_primary',
       providerId: 'anthropic',
       displayName: 'Anthropic Primary',
@@ -406,11 +399,10 @@ describe('AI resources provider reference ownership', () => {
   };
 
   it('does not project OpenAI links onto an Ollama-compatible connection', () => {
-    expect(inferProviderPreset(compatibleConnection)).toBe('ollama');
-    expect(providerReferenceLinksForConnection(compatibleConnection)).toMatchObject({
-      websiteUrl: 'https://ollama.com/',
-      docsUrl: 'https://docs.ollama.com/api/openai-compatibility',
+    expect(buildProviderConnectionForm(compatibleConnection)).toMatchObject({
+      providerId: 'openai', providerPreset: '', baseUrl: compatibleConnection.base_url,
     });
+    expect(providerReferenceLinksForConnection(compatibleConnection).docsUrl).toBeUndefined();
   });
 
   it('prefers saved supplier-specific links over inferred defaults', () => {
@@ -445,7 +437,7 @@ describe('supplier image capability drafts', () => {
     expect(patched[modelId].price_input).toBe(5);
     expect(patched[modelId].endpoint_variant).toBe('ollama_chat');
     expect(patched).not.toHaveProperty(`gateway/${modelId}`);
-    const initial = providerWorkbenchReducer(INITIAL_PROVIDER_WORKBENCH_STATE, { type: 'open_create', referenceProviderId: 'openai' });
+    const initial = providerWorkbenchReducer(INITIAL_PROVIDER_WORKBENCH_STATE, { type: 'open_create', form: createForm });
     const dirty = providerWorkbenchReducer(initial, { type: 'patch_form', patch: { modelMetadataOverrides: patched } });
     const fetched = providerWorkbenchReducer(dirty, { type: 'set_catalog_preview', preview: null });
     const reopened = providerWorkbenchReducer(providerWorkbenchReducer(fetched, { type: 'close' }), { type: 'reopen_draft' });
