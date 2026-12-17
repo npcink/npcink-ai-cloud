@@ -467,7 +467,6 @@
         "provider_errors": 0,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost": 0.0,
         "meter_events": 0,
         "meter_totals": {},
         "profile_ids": [
@@ -513,7 +512,6 @@
         "provider_errors": 0,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost": 0.0,
         "meter_events": 0,
         "meter_totals": {},
         "profile_ids": [
@@ -559,7 +557,6 @@
         "provider_errors": 0,
         "tokens_in": 0,
         "tokens_out": 0,
-        "cost": 0.0,
         "meter_events": 0,
         "meter_totals": {},
         "profile_ids": [
