@@ -194,7 +194,7 @@ def test_native_and_legacy_costs_stay_separate_on_replay_and_readback(
         claims = session.scalars(select(ProviderBudgetClaim))
         assert {claim.status for claim in claims} == {"reconciled"}
         assert commercial._aggregate_accounting_costs([*prior.values(), *native.values()]) == {
-            "cost_usd": 0.000273, "cost_cny": 0.003786, "cost_cny_snapshot_missing_count": 0,
+            "cost_cny": 0.003786, "cost_cny_snapshot_missing_count": 0,
             "cost_cny_known_count": 2, "cost_cny_unknown_count": 0,
         }
         now = datetime.now(UTC)
@@ -222,7 +222,7 @@ def test_legacy_zero_placeholder_keeps_usage_without_reading_fx(
             "input_tokens_uncached": 500, "cache_read_tokens": 500,
         }
         assert commercial._aggregate_accounting_costs(list(events.values())) == {
-            "cost_usd": 0, "cost_cny": 0, "cost_cny_snapshot_missing_count": 0,
+            "cost_cny": 0, "cost_cny_snapshot_missing_count": 0,
             "cost_cny_known_count": 0, "cost_cny_unknown_count": 1,
         }
         credits = session.scalars(select(CreditLedgerEntry).where(
@@ -251,7 +251,7 @@ def test_legacy_replay_does_not_backfill_absent_cny_snapshot(
         commercial.record_provider_call_usage(session=session, run=run, provider_call=call)
         events = _events(session, call_id)
         assert commercial._aggregate_accounting_costs(list(events.values())) == {
-            "cost_usd": 0.000273, "cost_cny": 0, "cost_cny_snapshot_missing_count": 1,
+            "cost_cny": 0, "cost_cny_snapshot_missing_count": 1,
             "cost_cny_known_count": 0, "cost_cny_unknown_count": 1,
         }
 

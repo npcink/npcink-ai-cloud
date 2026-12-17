@@ -117,12 +117,13 @@ def test_ledger_cny_known_unknown_and_legacy_missing_survive_call_cleanup(tmp_pa
         session.execute(delete(RunRecord))
         session.commit()
         events = list(session.scalars(select(UsageMeterEvent)))
-        totals = commercial._aggregate_accounting_costs(events)
+        totals = commercial._aggregate_meter_events(events)
     assert totals["cost_cny"] == 0.00378604
     assert totals["cost_cny_known_count"] == 4
     assert totals["cost_cny_unknown_count"] == 2
     assert totals["cost_cny_snapshot_missing_count"] == 1
-    assert totals["cost_usd"] == 0.000373
+    assert totals["cost"] == 0.000373
+    assert "cost_usd" not in totals
 
 
 def test_admin_account_period_preserves_subscription_scope_and_unbounded_rows(

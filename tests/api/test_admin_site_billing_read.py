@@ -207,6 +207,11 @@ def test_snapshot_projects_the_same_validated_cny_as_the_ledger(tmp_path, reques
     totals = snapshot["totals"]
     families = snapshot["breakdown"]["ability_families"]
     assert totals == inspection["ledger_totals"]
+    assert "cost_usd" not in totals
+    assert all("cost" not in group for group in families.values())
+    if sample == "mixed":
+        assert totals["cost"] == 0.000373
+        assert inspection["reconciliation"]["deltas"]["cost"] == 0
     assert "accounting_fx" not in snapshot["breakdown"]
     subscription = service.get_admin_subscription(snapshot["subscription_id"])
     assert "accounting_fx" not in subscription["budget_headroom"]
@@ -240,7 +245,7 @@ def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapsh
     snapshot = service.rebuild_billing_snapshot("site_alpha")
     with get_session(url) as session:
         row = session.get(BillingSnapshot, snapshot["snapshot_id"])
-        totals = dict(row.totals_json)
+        totals = {**row.totals_json, "cost_usd": 0.000373}
         breakdown = {**row.breakdown_json, "accounting_fx": {"source": "historical fixture"}}
         if difference == "tick":
             totals["cost_cny"] = 0.003786041
@@ -250,6 +255,9 @@ def test_reconciliation_requires_exact_cny_and_coverage_without_rewriting_snapsh
             totals["cost_cny_unknown_count"] = 3
         else:
             breakdown["ability_families"] = {"wrong-family": {"cost_cny": 0.00378604}}
+        breakdown["ability_families"] = {
+            **breakdown["ability_families"], "historic": {"cost": 0.000373},
+        }
         row.totals_json = totals
         row.breakdown_json = breakdown
         session.commit()
