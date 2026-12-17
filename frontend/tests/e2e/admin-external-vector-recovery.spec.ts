@@ -57,6 +57,13 @@ async function vectorHarness(page: Page, fault?: (route: Route, state: VectorSta
 }
 type VectorState = { profile: ReturnType<typeof vectorProfile>; reads: number; writes: { path: string; body: Record<string, unknown> }[]; failRead: boolean };
 
+async function openVectorForRecovery(page: Page, state: VectorState) {
+  await page.goto('/admin/vector-settings');
+  // Count recovery GETs from the first editable snapshot, not from mount effects.
+  await expect(page.getByRole('button', { name: /^(Save configuration|保存配置)$/ })).toBeEnabled();
+  return state.reads;
+}
+
 async function externalHarness(page: Page) {
   await installOnce(page);
   const state = { connections: [connection()] as unknown, writes: [] as Record<string, unknown>[] };
@@ -207,7 +214,7 @@ for (const operation of ['store', 'embedding', 'rebuild'] as const) test(`V03 lo
     await route.abort('failed');
     return true;
   });
-  await page.goto('/admin/vector-settings');
+  const initialReads = await openVectorForRecovery(page, state);
   if (operation === 'rebuild') await page.getByRole('button', { name: /Rebuild vector index|重建向量索引/ }).click();
   else {
     await page.getByLabel('Zilliz Endpoint', { exact: true }).fill('https://draft.example.zilliz.com');
@@ -217,17 +224,18 @@ for (const operation of ['store', 'embedding', 'rebuild'] as const) test(`V03 lo
     }
     await save(page);
   }
-  await expect.poll(() => state.reads).toBe(2);
+  await expect.poll(() => state.reads).toBe(initialReads + 1);
   await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toBeVisible();
   await expect(page.getByRole('button', { name: /^(Save configuration|保存配置)$/ })).toBeDisabled();
   await expect(page.getByRole('button', { name: /^(Rebuild vector index|重建向量索引)$/ })).toBeDisabled();
   const writes = state.writes.length;
   await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
-  await expect.poll(() => state.reads).toBe(3);
+  await expect.poll(() => state.reads).toBe(initialReads + 2);
   expect(state.writes).toHaveLength(writes);
   state.failRead = false;
   await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
   await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toHaveCount(0);
+  expect(state.reads).toBe(initialReads + 3);
   expect(state.writes).toHaveLength(writes);
   if (operation === 'rebuild') await expect(page.getByRole('button', { name: /Start automatic refresh|启动自动更新/ })).toBeDisabled();
   else await expect(receipt(page)).not.toContainText(/Configuration saved|配置已保存/);
@@ -264,7 +272,7 @@ for (const target of ['embedding', 'store', 'rebuild'] as const) test(`V05 malfo
     await route.fulfill({ json: ok({}) });
     return true;
   });
-  await page.goto('/admin/vector-settings');
+  const initialReads = await openVectorForRecovery(page, state);
   await page.getByLabel('Zilliz Endpoint', { exact: true }).fill('https://draft.example.zilliz.com');
   if (target === 'embedding') {
     await page.getByRole('button', { name: /Replace key|替换密钥/ }).click();
@@ -272,14 +280,16 @@ for (const target of ['embedding', 'store', 'rebuild'] as const) test(`V05 malfo
   }
   if (target === 'rebuild') await page.getByRole('button', { name: /Rebuild vector index|重建向量索引/ }).click();
   else await save(page);
-  await expect.poll(() => state.reads).toBe(2);
+  await expect.poll(() => state.reads).toBe(initialReads + 1);
   await expect(page.getByLabel('Zilliz Endpoint', { exact: true })).toHaveValue('https://draft.example.zilliz.com');
   if (target === 'embedding') await expect(page.getByLabel('SiliconFlow API Key', { exact: true })).toHaveValue('test-retained-key');
   await expect(page.locator('[data-vector-section="configuration"]')).toBeVisible();
+  await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toBeVisible();
   const count = state.writes.length;
   state.failRead = false;
   await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
-  await expect.poll(() => state.reads).toBe(3);
+  await expect.poll(() => state.reads).toBe(initialReads + 2);
+  await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toHaveCount(0);
   expect(state.writes).toHaveLength(count);
   expect(errors).toEqual([]);
 });
@@ -334,16 +344,16 @@ test('V03 a write deadline releases busy state into GET-only confirmation', asyn
     return true;
   });
   try {
-    await page.goto('/admin/vector-settings');
+    const initialReads = await openVectorForRecovery(page, state);
     await page.getByLabel('Zilliz Endpoint', { exact: true }).fill('https://pending.example.zilliz.com');
     await save(page);
     await expect(page.getByText(/The last read snapshot|以下为上次读取的快照/)).toBeVisible({ timeout: 17000 });
-    await expect.poll(() => state.reads).toBe(2);
+    await expect.poll(() => state.reads).toBe(initialReads + 1);
     await expect(receipt(page)).toContainText(/Result unconfirmed|结果待确认/);
     await expect(page.getByLabel('Zilliz Endpoint', { exact: true })).toBeEnabled();
     await expect(page.getByRole('button', { name: /^(Save configuration|保存配置)$/ })).toBeDisabled();
     await page.getByRole('button', { name: /Retry reading state|重试读取状态/ }).click();
-    await expect.poll(() => state.reads).toBe(3);
+    await expect.poll(() => state.reads).toBe(initialReads + 2);
     expect(state.writes).toHaveLength(2);
   } finally { release(); }
 });
