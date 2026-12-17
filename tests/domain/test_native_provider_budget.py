@@ -531,3 +531,31 @@ def test_native_chain_validation_requires_snapshot_order_and_protocol(
                 routes=[(attempt, "responses", None)],
             )
         session.rollback()
+
+
+@pytest.mark.parametrize("misuse", ["customer", "wrong_ability", "wrong_site", "no_flag"])
+def test_admin_trial_marker_cannot_replace_customer_metering(
+    native_budget_url: str, misuse: str,
+) -> None:
+    budget = ProviderBudgetService()
+    run, request = native_request("model_test_guard", endpoint="responses")
+    run.profile_id = "admin.model-test"
+    run.ability_name = "other" if misuse == "wrong_ability" else run.profile_id
+    run.site_id = "other" if misuse == "wrong_site" else "admin-model-test"
+    run.account_id = "customer" if misuse == "customer" else None
+    run.policy_json = {**(run.policy_json or {}), "admin_model_test": misuse != "no_flag"}
+    request = replace(request, site_id=run.site_id, profile_id=run.profile_id,
+                      ability_name=run.ability_name)
+    with get_session(native_budget_url) as session:
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
+        receipt = reserve(session, run, request, budget)
+        session.commit()
+        with pytest.raises(ValueError, match="call metering"), budget.native_text_settlement(
+            session=session, run=run, claim_ids=receipt.claim_ids, usage=None,
+            endpoint_variant="responses", dispatch_request=receipt.require_dispatch(),
+            attempt=NativeTextBudgetAttempt("openai", request.model_id, request.instance_id, 0),
+        ):
+            pass
+        assert [c.status for c in session.scalars(select(ProviderBudgetClaim))] == [
+            "claimed", "claimed",
+        ]

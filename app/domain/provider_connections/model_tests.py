@@ -2,22 +2,20 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
-import warnings
-from io import BytesIO
 from typing import Any, Literal
 from uuid import uuid4
 
-from PIL import Image, UnidentifiedImageError
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionError, ProviderExecutionRequest
-from app.adapters.providers.compatibility import single_user_input
+from app.adapters.providers.compatibility import NormalizedProviderUsage, single_user_input
 from app.adapters.providers.registry import (
     build_provider_adapter_from_connection,
+    execution_connections_by_provider,
 )
+from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import (
@@ -25,26 +23,28 @@ from app.core.models import (
     CatalogModel,
     ProviderConnection,
     RunRecord,
-    ServiceSetting,
 )
-from app.domain.catalog.pricing import catalog_cache_price, has_native_price
-from app.domain.provider_connections.cost_evidence import native_quote_overrides
+from app.domain.catalog.pricing import TEXT_PRICE_CNY, read_text_price_cny
+from app.domain.model_capabilities.evidence import (
+    text_dispatch_fingerprint,
+    verified_route_instance_ids,
+)
+from app.domain.provider_connections.cost_evidence import has_connection_cost_evidence
 from app.domain.provider_connections.model_allowlist import (
     provider_model_allowlist_from_connections,
 )
 from app.domain.provider_connections.model_identity import (
     connection_model_namespace,
     resolve_catalog_model_id,
+    resolve_runtime_model_id,
 )
 from app.domain.provider_connections.service import ProviderConnectionAdminError
+from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget import (
-    SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+    NativeTextBudgetAttempt,
     ProviderBudgetService,
 )
-from app.domain.runtime.provider_budget_policy import (
-    has_cny_budget_marker,
-    invalid_native_budget_container,
-)
+from app.domain.runtime.provider_budget_policy import has_cny_budget_marker
 
 MODEL_TEST_MAX_OUTPUT_TOKENS = 2048
 
@@ -55,55 +55,6 @@ class ModelTestInput(BaseModel):
     model_id: str = Field(min_length=1, max_length=191)
     capability: Literal["text", "vision"] = "text"
     prompt: str = Field(min_length=1, max_length=4000)
-    image_data_url: str | None = Field(default=None, max_length=700_000)
-
-    @model_validator(mode="after")
-    def validate_image_mode(self) -> ModelTestInput:
-        if self.capability == "text" and self.image_data_url is not None:
-            raise ValueError("Images are only accepted for vision tests")
-        return self
-
-
-def test_image_data_url(value: str | None) -> str:
-    """Decode and sanitize a bounded upload. Never fetch operator-supplied URLs."""
-    if value is None:
-        image = Image.new("RGB", (256, 256), (255, 0, 0))
-    else:
-        try:
-            header, encoded = value.split(",", 1)
-            if header not in {
-                "data:image/png;base64",
-                "data:image/jpeg;base64",
-                "data:image/webp;base64",
-            }:
-                raise ValueError("unsupported image")
-            raw = base64.b64decode(encoded, validate=True)
-            if len(raw) > 512 * 1024:
-                raise ValueError("image too large")
-            with warnings.catch_warnings():
-                warnings.simplefilter("error", Image.DecompressionBombWarning)
-                with Image.open(BytesIO(raw)) as uploaded:
-                    if uploaded.width * uploaded.height > 4_000_000:
-                        raise ValueError("image dimensions too large")
-                    uploaded.load()
-                    image = uploaded.convert("RGB")
-        except (
-            ValueError,
-            binascii.Error,
-            OSError,
-            UnidentifiedImageError,
-            Image.DecompressionBombError,
-            Image.DecompressionBombWarning,
-        ) as error:
-            raise ProviderConnectionAdminError(
-                "model_test.invalid_image",
-                "Use a PNG, JPEG or WebP up to 512 KB / 4 MP.",
-                status_code=422,
-            ) from error
-    image.thumbnail((1024, 1024))
-    buffer = BytesIO()
-    image.save(buffer, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
 
 
 def execute_model_test(
@@ -112,9 +63,6 @@ def execute_model_test(
     payload: ModelTestInput,
     test_id: str,
 ) -> dict[str, Any]:
-    image_url = (
-        test_image_data_url(payload.image_data_url) if payload.capability == "vision" else None
-    )
     with get_session(settings.database_url) as session:
         connection = session.get(ProviderConnection, connection_id)
         if connection is None:
@@ -145,7 +93,7 @@ def execute_model_test(
                 CatalogInstance.provider_id == provider_id,
                 CatalogInstance.model_id == model_id,
             )
-            .order_by(CatalogInstance.is_default.desc(), CatalogInstance.instance_id)
+            .limit(2)
         ).all()
         if (
             model is None
@@ -153,7 +101,7 @@ def execute_model_test(
             or model.status != "available"
             or model.is_deprecated
             or model.feature not in {"text", "vision"}
-            or len({row.endpoint_variant for row in instances}) != 1
+            or len(instances) != 1 or instances[0].health_status == "unhealthy"
         ):
             raise ProviderConnectionAdminError(
                 "model_test.catalog_unconfirmed",
@@ -161,59 +109,30 @@ def execute_model_test(
                 status_code=409,
             )
         instance = instances[0]
-        budget_setting = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        same_provider_connections = [
-            row for row in session.scalars(select(ProviderConnection))
-            if (
-                row.connection_id == provider_id
-                or (
-                    isinstance(row.config_json, dict)
-                    and str(row.config_json.get("provider_id") or row.connection_id).strip()
-                    == provider_id
-                )
-            )
-        ]
-        cost_containers = [config, metadata]
-        cost_containers.extend(
-            container
-            for row in same_provider_connections
-            for container in (row.config_json, row.metadata_json)
-            if isinstance(container, dict)
+        repository = CatalogRepository(session)
+        sources = execution_connections_by_provider(repository.list_enabled_provider_connections())
+        route = provider_connection_route(connection)
+        binding = text_dispatch_fingerprint(instance, route)
+        quote = read_text_price_cny(model.raw_json)
+        unavailable = ProviderConnectionAdminError(
+            "model_test.native_pricing_unavailable",
+            "Testing requires a verified Responses text route and a matching CNY budget.",
+            status_code=409,
         )
-        setting_config = budget_setting.config_json if budget_setting is not None else {}
-        has_native_budget = False
-        if invalid_native_budget_container(setting_config):
-            # A malformed native-shaped root is not a missing USD policy; fail
-            # closed for this attempted provider.
-            has_native_budget = True
-        else:
-            assert isinstance(setting_config, dict)
-            setting_providers = setting_config.get("providers", {})
-            if provider_id in setting_providers:
-                current_setting_budget = setting_providers[provider_id]
-                has_native_budget = (
-                    not isinstance(current_setting_budget, dict)
-                    or has_cny_budget_marker(current_setting_budget)
-                )
-        has_native_budget = has_native_budget or any(
-            has_cny_budget_marker(container)
-            or (
-                "spend_budget" in container
-                and not isinstance(container["spend_budget"], dict)
+        if (
+            payload.capability != "text" or model.feature != "text"
+            or instance.endpoint_variant != "responses" or not binding
+            or sources.get(provider_id) != [connection] or not (connection.base_url or "").strip()
+            or has_connection_cost_evidence(config, metadata)
+            or has_cny_budget_marker(config) or has_cny_budget_marker(metadata)
+            or not quote or quote.get("source") != "operator_text_price_cny"
+            or quote.get("revision") != model.revision or quote.get("route_fingerprint") != binding
+            or instance.instance_id not in verified_route_instance_ids(
+                repository, instances=[instance], capability="text",
+                route_identities={provider_id: route},
             )
-            for container in cost_containers
-            if isinstance(container, dict)
-        )
-        has_native_quote = (
-            has_native_price(model.raw_json)
-            or any(bool(native_quote_overrides(container)) for container in cost_containers)
-        )
-        if has_native_budget or has_native_quote:
-            raise ProviderConnectionAdminError(
-                "model_test.native_pricing_unavailable",
-                "Model tests do not estimate or dispatch native-priced calls yet.",
-                status_code=409,
-            )
+        ):
+            raise unavailable
         adapter = build_provider_adapter_from_connection(settings, connection)
         if adapter is None:
             raise ProviderConnectionAdminError(
@@ -221,6 +140,14 @@ def execute_model_test(
                 "Supplier is unavailable.",
                 status_code=409,
             )
+        if (
+            getattr(adapter, "provider_id", None) != provider_id
+            or getattr(adapter, "provider_connection_id", None) != connection_id
+            or getattr(adapter, "connection_route", None) != route
+            or str(getattr(adapter, "base_url", "")).rstrip("/")
+            != connection.base_url.strip().rstrip("/")
+        ):
+            raise unavailable
         request = ProviderExecutionRequest(
             run_id=test_id,
             site_id="admin-model-test",
@@ -232,59 +159,71 @@ def execute_model_test(
             endpoint_variant=instance.endpoint_variant,
             trace_id=uuid4().hex,
             input_payload={
-                **single_user_input(instance.endpoint_variant, payload.prompt, image_url),
+                **single_user_input(instance.endpoint_variant, payload.prompt, None),
                 "params": {"max_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS},
             },
             policy={
                 "allow_fallback": False,
                 "admin_model_test": True,
+                "retry_max": 0,
                 "max_output_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS,
             },
             timeout_ms=60_000,
             context_window=model.context_window,
-            price_input=model.price_input,
-            price_output=model.price_output,
-            price_cache_read=catalog_cache_price(model, "cache_read"),
-            price_cache_write=catalog_cache_price(model, "cache_write"),
         )
+        instance_id = instance.instance_id
+        attempt = NativeTextBudgetAttempt(provider_id, model_id, instance_id, 0)
         budget = ProviderBudgetService()
         run = RunRecord(
-            run_id=test_id,
-            site_id="admin-model-test",
-            ability_name="admin.model-test",
-            profile_id="admin.model-test",
-            execution_kind=payload.capability,
-            policy_json=request.policy,
+            run_id=test_id, site_id=request.site_id, ability_name=request.ability_name,
+            profile_id=request.profile_id, execution_kind="text",
+            policy_json={
+                **request.policy,
+                FROZEN_TEXT_ROUTES: {instance_id: binding},
+                "routing_explainability": {"candidate_order": [instance_id]},
+                "routing_candidates": [{
+                    "provider_id": provider_id, "model_id": model_id, "instance_id": instance_id,
+                    "endpoint_variant": request.endpoint_variant,
+                    "context_window": model.context_window,
+                    TEXT_PRICE_CNY: quote,
+                }],
+            },
         )
-        claim = budget.claim_for_dispatch(
-            session=session,
-            run=run,
-            provider_id=provider_id,
-            model_id=model_id,
-            request=request,
-        )
-        # Keep the dispatched catalog snapshot; commit must not cause a model
-        # refresh between the durable reservation and Provider I/O.
-        instance_id = instance.instance_id
-        session.expunge(model)
-        session.commit()
         try:
-            result = adapter.execute(request)
-        except Exception:
-            if claim:
-                budget.reconcile(session=session, claim_ids=claim.claim_ids, actual_cost_usd=None)
-                session.commit()
-            raise
-        if claim:
-            budget.reconcile(
-                session=session, claim_ids=claim.claim_ids, actual_cost_usd=result.budget_cost_usd()
+            claim = budget.claim_native_text(
+                session=session, run=run, provider_id=provider_id, request=request,
             )
+            dispatch = claim.require_dispatch()
+        except ProviderExecutionError as error:
+            if error.error_code == "provider.budget_configuration_missing":
+                raise unavailable from error
+            raise
+        session.commit()
+        usage = None
+        try:
+            result = adapter.execute(dispatch)
+            reported = result.output.get("reported_model_id")
+            reported_model = reported.strip() if isinstance(reported, str) else None
+            if reported_model and reported_model != resolve_runtime_model_id(model_id, prefix):
+                raise ProviderExecutionError(
+                    "model_test.model_mismatch", "Supplier returned a different model.",
+                )
+            usage = result.reported_usage
+        except ProviderExecutionError as error:
+            usage = error.reported_usage
+            raise
+        finally:
+            if not isinstance(usage, NormalizedProviderUsage) or not usage.is_complete():
+                usage = None
+            with budget.native_text_settlement(
+                session=session, run=run, attempt=attempt, claim_ids=claim.claim_ids,
+                usage=usage, endpoint_variant=dispatch.endpoint_variant, dispatch_request=dispatch,
+            ):
+                pass
             session.commit()
         output = str(result.output.get("output_text") or result.output.get("text") or "").strip()
         if not output and result.finish_reason != "length":
             raise ProviderExecutionError("model_test.empty_output", "No text was returned.")
-        reported_model = result.output.get("reported_model_id")
-        reported_model = reported_model.strip()[:191] if isinstance(reported_model, str) else None
         return {
             "test_id": test_id,
             "provider_id": provider_id,

@@ -1902,6 +1902,7 @@ test('supplier presets never preselect model IDs', async ({ page }) => {
 
 for (const width of [1056, 1440]) {
   test(`exact-model test preserves supplier draft and supports failure retry at PC ${width}`, async ({ page }, testInfo) => {
+    await page.addInitScript(value => localStorage.setItem('locale', value), width === 1056 ? 'zh-CN' : 'en');
     await page.setViewportSize({ width, height: width === 1440 ? 1050 : 733 });
     await installProviderDirectoryHarness(page);
     let patches = 0;
@@ -1911,12 +1912,18 @@ for (const width of [1056, 1440]) {
       await route.fallback();
     });
     await page.route('**/api/admin/provider-connections/preview-catalog', route => route.fulfill({ json: buildAdminApiEnvelope({
-      provider_id: 'openai', model_count: 2, model_ids: ['gpt-5.5', 'new-unsaved'],
-      models: ['gpt-5.5', 'new-unsaved'].map(model_id => ({ model_id, feature: 'text', capability_tags: model_id === 'gpt-5.5' ? ['text', 'vision'] : ['text'], status: 'available', runtime_supported: true, is_deprecated: false })),
+      provider_id: 'openai', model_count: 3, model_ids: ['gpt-5.5', 'new-unsaved', 'gpt-5.4-mini'],
+      models: [
+        { model_id: 'gpt-5.5', feature: 'text', capability_tags: ['text', 'vision'] },
+        { model_id: 'new-unsaved', feature: 'text', capability_tags: ['text'] },
+        { model_id: 'gpt-5.4-mini', feature: 'vision', capability_tags: ['vision'] },
+      ].map(model => ({ ...model, status: 'available', runtime_supported: true, is_deprecated: false })),
     }) }));
     await page.route('**/api/admin/provider-connections/model_ready/model-tests', async route => {
       calls.push(route.request().postDataJSON());
       if (calls.length === 1) return route.fulfill({ status: 502, json: buildAdminApiErrorEnvelope('private upstream details', 'model_test.failed') });
+      if (calls.length === 2) return route.fulfill({ status: 409, json: buildAdminApiErrorEnvelope('blocked', 'model_test.native_pricing_unavailable', { test_id: 'test_blocked' }) });
+      if (calls.length === 3) return route.fulfill({ status: 502, json: buildAdminApiErrorEnvelope('blocked', 'provider.budget_exceeded') });
       await route.fulfill({ json: buildAdminApiEnvelope({ test_id: 'model_test_browser', provider_id: 'openai', model_id: 'gpt-5.5', output_text: '**A clear model answer**\n\n- First\n- Second\n\n```js\nconst answer = 42;\n```\n\n| Input | Output |\n| - | - |\n| 18 | 8 |\n\n![tracking](https://tracker.invalid/pixel)\n\n[unsafe](javascript:alert%281%29)\n\n<script>window.injected = true</script>', latency_ms: 1234, tokens_in: 18, tokens_out: 8, finish_reason: 'stop' }) });
     });
     await page.goto('/admin/ai-resources');
@@ -1925,6 +1932,10 @@ for (const width of [1056, 1440]) {
     await dialog.getByLabel(/^Display name$|^显示名称$/).fill('Retained draft');
     await dialog.getByRole('tab', { name: /Model management|模型管理/ }).click();
     await dialog.locator('[data-ui="model-sync-primary"]').click();
+    const vision = dialog.getByRole('row').filter({ hasText: 'gpt-5.4-mini' });
+    await vision.locator('summary').click();
+    await expect(vision.getByRole('button', { name: /^Test |^测试 / })).toHaveCount(0);
+    await vision.locator('summary').click();
     const unsaved = dialog.getByRole('row').filter({ hasText: 'new-unsaved' });
     await unsaved.getByRole('switch').click();
     await expect(unsaved.getByRole('button', { name: /^Test |^测试 / })).toHaveCount(0);
@@ -1932,8 +1943,9 @@ for (const width of [1056, 1440]) {
     await dialog.getByRole('button', { name: /^Test gpt-5.5$|^测试 gpt-5.5$/ }).click();
     await expect(page.getByRole('dialog')).toHaveCount(1);
     await expect(dialog.getByRole('heading', { name: /^Model test$|^模型测试$/ })).toBeVisible();
-    await expect(dialog.getByLabel(/^Test type$|^测试类型$/)).toHaveValue('vision');
-    await dialog.getByLabel(/^Test type$|^测试类型$/).selectOption('text');
+    await expect(dialog.locator('select, input[type="file"]')).toHaveCount(0);
+    await expect(dialog).toContainText(/verified Responses text route, CNY pricing and a CNY budget|已验证的 Responses 文本线路，需配置人民币报价和预算/);
+    await expect(dialog.getByLabel(/^Test input$|^测试输入$/)).toHaveAttribute('maxlength', '4000');
     await dialog.getByLabel(/^Test input$|^测试输入$/).fill('Keep my input after failure');
     const run = dialog.getByRole('button', { name: /^Run test$|^开始测试$/ });
     await expect(run).toBeInViewport();
@@ -1941,8 +1953,13 @@ for (const width of [1056, 1440]) {
     await expect(dialog.getByRole('alert')).toBeVisible();
     await expect(dialog.getByRole('alert')).not.toContainText('private upstream details');
     await expect(dialog.getByLabel(/^Test input$|^测试输入$/)).toHaveValue('Keep my input after failure');
-    await dialog.getByLabel(/^Test type$|^测试类型$/).selectOption('vision');
-    await expect(dialog.getByRole('img', { name: /Default image|默认图片/ })).toBeVisible();
+    await run.click();
+    await expect(dialog.getByRole('alert')).toContainText(/No request was sent|未向供应商发送请求/);
+    await expect(dialog).toContainText('test_blocked');
+    await run.click();
+    await expect(dialog.getByRole('alert')).toContainText(/daily and monthly limits|日限额和月限额/);
+    await expect(dialog.getByLabel(/^Test input$|^测试输入$/)).toHaveValue('Keep my input after failure');
+    await page.screenshot({ path: testInfo.outputPath(`model-test-budget-${width}.png`) });
     await run.click();
     const output = dialog.locator('[data-ui="model-test-output"]');
     await expect(output.locator('strong')).toHaveText('A clear model answer');
@@ -1955,8 +1972,8 @@ for (const width of [1056, 1440]) {
     expect(await output.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     await expect(dialog).toContainText('model_test_browser');
     await expect(run).toBeInViewport();
-    expect(calls[1]).toMatchObject({ model_id: 'gpt-5.5', capability: 'vision' });
-    expect(calls[1]).not.toHaveProperty('image_data_url');
+    expect(calls).toHaveLength(4);
+    for (const call of calls) expect(call).toEqual({ model_id: 'gpt-5.5', capability: 'text', prompt: 'Keep my input after failure' });
     expect(patches).toBe(0);
     const rect = await dialog.boundingBox();
     expect(rect?.x).toBeGreaterThanOrEqual(0);
@@ -1964,8 +1981,8 @@ for (const width of [1056, 1440]) {
     const screenshotPath = testInfo.outputPath(`model-test-PC-${width}.png`);
     await page.screenshot({ path: screenshotPath });
     await testInfo.attach(`model-test-PC-${width}`, { path: screenshotPath, contentType: 'image/png' });
-    await dialog.getByLabel(/Use your image|使用自己的图片/).setInputFiles({ name: 'bad.svg', mimeType: 'image/svg+xml', buffer: Buffer.from('<svg/>') });
-    await expect(dialog.getByRole('alert')).toContainText(/PNG/);
+    await dialog.getByLabel(/^Test input$|^测试输入$/).fill('   ');
+    await expect(run).toBeDisabled();
     await expect(dialog.locator('[data-ui="model-test-output"]')).toHaveCount(0);
     await page.keyboard.press('Escape');
     await expect(dialog.getByRole('tab', { name: /Model management|模型管理/ })).toBeVisible();
@@ -2362,7 +2379,9 @@ for (const locale of ['en', 'zh'] as const) {
       await type.selectOption(feature);
       await expect(fields.getByRole('checkbox')).toHaveCount(0);
       await expect(type).toHaveValue(feature);
-      if (feature !== 'embedding') await expect(dialog.getByRole('button', { name: /^Test gpt-image-2.5-flare$|^测试 gpt-image-2.5-flare$/ })).toBeDisabled();
+      const trial = dialog.getByRole('button', { name: /^Test gpt-image-2.5-flare$|^测试 gpt-image-2.5-flare$/ });
+      if (feature === 'text') await expect(trial).toBeDisabled();
+      else await expect(trial).toHaveCount(0);
     }
     await type.selectOption('image_generation');
     await expect(generation).toBeChecked();

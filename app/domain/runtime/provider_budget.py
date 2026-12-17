@@ -993,11 +993,20 @@ class ProviderBudgetService:
                     and not consumed
                     and not (
                         estimate is not None
-                        and estimate.mode in QUERY_COST_MODES
-                        and run.profile_id == "admin.web_search_probe"
-                        and run.site_id == "admin_provider_connection_test"
-                        and run.execution_kind == "web_search"
                         and inspect(run).transient
+                        and (
+                            (estimate.mode in QUERY_COST_MODES
+                             and run.profile_id == "admin.web_search_probe"
+                             and run.site_id == "admin_provider_connection_test"
+                             and run.execution_kind == "web_search")
+                            or (estimate.mode not in QUERY_COST_MODES
+                                and run.account_id is None and run.subscription_id is None
+                                and run.profile_id == run.ability_name == "admin.model-test"
+                                and run.site_id == "admin-model-test"
+                                and run.execution_kind == "text"
+                                and run.run_id.startswith("model_test_")
+                                and (run.policy_json or {}).get("admin_model_test") is True)
+                        )
                     )
                 ):
                     raise ValueError("native CNY settlement completed without call metering")
