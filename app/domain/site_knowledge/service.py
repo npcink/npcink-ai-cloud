@@ -110,7 +110,7 @@ if TYPE_CHECKING:
     )
 from app.domain.site_knowledge.rerankers import (
     MAX_SEARCH_QUERY_CHARS,
-    SiteKnowledgeReranker,
+    SiliconFlowSiteKnowledgeReranker,
     SiteKnowledgeRerankError,
     build_site_knowledge_reranker,
 )
@@ -1784,7 +1784,7 @@ class SiteKnowledgeService:
         results: list[dict[str, object]],
         articles: bool = False,
     ) -> tuple[list[dict[str, object]], dict[str, object]]:
-        reranker: SiteKnowledgeReranker | None = self.reranker
+        reranker: SiliconFlowSiteKnowledgeReranker | None = self.reranker
         if articles and not results:
             return [], {"status": "skipped", "reason": "no_candidates"}
         if reranker is None:
@@ -1808,7 +1808,18 @@ class SiteKnowledgeService:
                 if articles and len(group) < 2:
                     ordered.extend(group)
                     continue
-                outcome = reranker.rerank(query=query, results=group)
+                if len(group) >= 2:
+                    if self.remote_execution is None or self.budget_run is None:
+                        raise SiteKnowledgeRerankError(
+                            "site_knowledge.rerank_unavailable", "No run"
+                        )
+                    outcome = self.remote_execution.execute_rerank_group(
+                        database_url=self.settings.database_url, parent=self.budget_run,
+                        reranker=reranker, query=query, results=group,
+                        group="exact" if group is exact_results else "semantic",
+                    )
+                else:
+                    outcome = reranker.rerank(query=query, results=group)
                 if articles:
                     info = outcome.metadata
                     if (

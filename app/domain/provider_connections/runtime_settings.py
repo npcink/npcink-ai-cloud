@@ -73,6 +73,7 @@ def apply_provider_connection_runtime_settings(
     except SQLAlchemyError:
         return projection
 
+    settings.site_knowledge_rerank_provider = "disabled"
     if not all_rows:
         return projection
 
@@ -88,7 +89,7 @@ def apply_provider_connection_runtime_settings(
         settings.image_source_pexels_api_key = None
     image_source_seen = False
     embedding_seen = False
-    rerank_seen = False
+    rerank_count = sum(row.provider_type == "rerank_provider" for row in rows)
     vector_store_seen = False
     applied_provider_channels: set[tuple[str, str]] = set()
     for row in rows:
@@ -105,6 +106,12 @@ def apply_provider_connection_runtime_settings(
             continue
         credential = _decrypt_connection_credential(settings, row)
         if not _string(credential) and not config.get("secretless"):
+            continue
+        if kind == "rerank_provider":
+            if rerank_count == 1 and credential and row.status == "ready":
+                settings.site_knowledge_rerank_provider = provider_id
+                projection.rerank_count += 1
+                projection.applied_count += 1
             continue
         if kind == "image_source_provider":
             applied = _apply_image_source_connection(
@@ -138,21 +145,6 @@ def apply_provider_connection_runtime_settings(
                 applied_provider_channels.add(provider_channel_key)
                 embedding_seen = True
             continue
-        if kind == "rerank_provider":
-            if rerank_seen:
-                continue
-            if _apply_rerank_connection(
-                settings,
-                row=row,
-                provider_id=provider_id,
-                credential=credential,
-                config=config,
-            ):
-                projection.rerank_count += 1
-                projection.applied_count += 1
-                applied_provider_channels.add(provider_channel_key)
-                rerank_seen = True
-            continue
         if kind == "vector_store_provider":
             if vector_store_seen:
                 continue
@@ -177,7 +169,6 @@ def _reset_managed_runtime_selections(settings: Settings) -> None:
     settings.site_knowledge_embedding_provider = DEFAULT_EMBEDDING_PROVIDER
     settings.site_knowledge_embedding_model = DEFAULT_EMBEDDING_MODEL
     settings.site_knowledge_embedding_dimensions = DEFAULT_EMBEDDING_DIMENSIONS
-    settings.site_knowledge_rerank_provider = "disabled"
     settings.site_knowledge_vector_backend = "postgres_json"
 
 
@@ -294,34 +285,6 @@ def _site_knowledge_embedding_model(config: dict[str, Any], *, fallback: object)
             return ""
         return requested
     return _string(config.get("model_id") or config.get("model") or fallback)
-
-
-def _apply_rerank_connection(
-    settings: Settings,
-    *,
-    row: ProviderConnection,
-    provider_id: str,
-    credential: str,
-    config: dict[str, Any],
-) -> bool:
-    if provider_id != "jina":
-        return False
-    settings.site_knowledge_rerank_provider = "jina"
-    settings.site_knowledge_jina_base_url = row.base_url or settings.site_knowledge_jina_base_url
-    if credential:
-        settings.site_knowledge_jina_api_key = credential
-    settings.site_knowledge_jina_rerank_model = _string(
-        config.get("model_id")
-        or config.get("rerank_model")
-        or settings.site_knowledge_jina_rerank_model
-    )
-    settings.site_knowledge_rerank_top_k = _int(
-        config.get("top_k"), settings.site_knowledge_rerank_top_k
-    )
-    settings.site_knowledge_rerank_timeout_seconds = _positive_float(
-        config.get("timeout_seconds"), settings.site_knowledge_rerank_timeout_seconds
-    )
-    return True
 
 
 def _apply_vector_store_connection(

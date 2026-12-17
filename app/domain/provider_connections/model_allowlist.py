@@ -49,6 +49,8 @@ def provider_model_allowlist_from_connections(
     fallback_execution_provider_ids = execution_provider_ids or set()
     allowed_model_ids_by_provider: dict[str, set[str]] = {}
     for row in rows:
+        if row.provider_type == "rerank_provider":
+            continue
         config = _dict(row.config_json)
         metadata = _dict(row.metadata_json)
         provider_id = str(config.get("provider_id") or row.connection_id or "").strip()

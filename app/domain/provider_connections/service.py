@@ -59,7 +59,11 @@ from app.domain.image_generation.provider_fetch import (
 )
 from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.model_capabilities.probes import execute_image_probe
-from app.domain.provider_connections.admission import connection_allowed, saved_connection_allowed
+from app.domain.provider_connections.admission import (
+    connection_allowed,
+    saved_connection_allowed,
+    valid_rerank_config,
+)
 from app.domain.provider_connections.cost_evidence import (
     has_connection_cost_evidence,
     native_quote_overrides,
@@ -1033,6 +1037,10 @@ class ProviderConnectionAdminService:
                 raise _unsupported_connection()
             if not same_provider and row.secret_ciphertext and draft["credential"] is None:
                 raise _unsupported_connection()
+        if not valid_rerank_config(
+            draft["provider_type"], draft["source_role"], draft["config_json"]
+        ):
+            raise _unsupported_connection()
         if not connection_allowed(
             self.settings.environment, draft["provider_id"], kind, draft["base_url"],
         ):
@@ -1664,7 +1672,6 @@ class ProviderConnectionAdminService:
         supported_image_ids = {"unsplash", "pixabay", "pexels"}
         singleton_kinds = {
             "embedding_provider",
-            "rerank_provider",
             "vector_store_provider",
         }
 
@@ -1702,6 +1709,9 @@ class ProviderConnectionAdminService:
                 item["reason"] = credential_error or "unavailable"
                 continue
 
+            if kind == "rerank_provider":
+                item["reason"] = "price_missing"
+                continue
             if kind == "web_search_provider":
                 if provider_id in SEARCH_ORIGINS:
                     if search_rows.get(provider_id) != [row] or not row.secret_ciphertext:

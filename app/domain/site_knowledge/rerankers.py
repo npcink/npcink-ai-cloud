@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from threading import BoundedSemaphore
-from typing import Any, Protocol
 
 import httpx
 
 from app.core.config import Settings
 from app.domain.provider_response import response_too_large
-from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_BASE_URL
+from app.domain.site_knowledge.vector_profile_contract import (
+    RERANK_MODEL,
+    SITE_KNOWLEDGE_VECTOR_BASE_URL,
+)
 
 MAX_SEARCH_QUERY_CHARS = 500
 MAX_SILICONFLOW_RERANK_CANDIDATES = 30
@@ -40,16 +41,14 @@ class RerankOutcome:
     metadata: dict[str, object]
 
 
-class SiteKnowledgeReranker(Protocol):
-    def rerank(self, *, query: str, results: list[dict[str, object]]) -> RerankOutcome: ...
-
-
-def build_site_knowledge_reranker(settings: Settings) -> SiteKnowledgeReranker | None:
+def build_site_knowledge_reranker(
+    settings: Settings,
+) -> SiliconFlowSiteKnowledgeReranker | None:
     provider = str(settings.site_knowledge_rerank_provider or "disabled").strip().lower()
     if provider == "disabled":
         return None
-    if provider == "jina":
-        return JinaSiteKnowledgeReranker(settings)
+    if provider == "siliconflow":
+        return SiliconFlowSiteKnowledgeReranker()
     raise SiteKnowledgeRerankError(
         "site_knowledge.rerank_provider_unsupported",
         f"site knowledge rerank provider '{provider}' is not supported",
@@ -58,27 +57,14 @@ def build_site_knowledge_reranker(settings: Settings) -> SiteKnowledgeReranker |
 
 @dataclass(frozen=True, slots=True)
 class SiliconFlowSiteKnowledgeReranker:
-    """Protocol only: no settings registration or default transport."""
+    """A managed connection alone never authorizes network access."""
 
-    transport: httpx.MockTransport
-    model = "Qwen/Qwen3-Reranker-0.6B"
+    transport: httpx.MockTransport | None = None
+    model = RERANK_MODEL
 
-    def __post_init__(self) -> None:
-        if not isinstance(self.transport, httpx.MockTransport):
-            raise TypeError("Offline rerank requires MockTransport")
-
-    def rerank(self, *, query: str, results: list[dict[str, object]]) -> RerankOutcome:
+    @staticmethod
+    def documents(query: str, results: list[dict[str, object]]) -> list[str]:
         count = len(results)
-        info: dict[str, object] = {
-            "provider": "siliconflow",
-            "model": self.model,
-            "candidate_count": count,
-        }
-        if count < 2:
-            return RerankOutcome(
-                results, {**info, "status": "skipped", "reason": "not_enough_candidates"}
-            )
-
         if (
             not isinstance(query, str)
             or not query.strip()
@@ -97,6 +83,27 @@ class SiliconFlowSiteKnowledgeReranker:
         documents = [_document_text(row) for row in results]
         if not all(documents):
             raise SiteKnowledgeRerankError("site_knowledge.rerank_invalid_input", "Missing text")
+        return documents
+
+    def __post_init__(self) -> None:
+        if self.transport is not None and not isinstance(self.transport, httpx.MockTransport):
+            raise TypeError("Offline rerank requires MockTransport")
+
+    def rerank(self, *, query: str, results: list[dict[str, object]]) -> RerankOutcome:
+        count = len(results)
+        info: dict[str, object] = {
+            "provider": "siliconflow",
+            "model": self.model,
+            "candidate_count": count,
+        }
+        if count < 2:
+            return RerankOutcome(
+                results, {**info, "status": "skipped", "reason": "not_enough_candidates"}
+            )
+
+        documents = self.documents(query, results)
+        if self.transport is None:
+            raise SiteKnowledgeRerankError("site_knowledge.rerank_unavailable", "No transport")
         try:
             with httpx.Client(transport=self.transport, trust_env=False) as client:
                 response = client.post(
@@ -152,6 +159,11 @@ class SiliconFlowSiteKnowledgeReranker:
             ):
                 values = meta.get(name)
                 if isinstance(values, dict):
+                    if name == "tokens" and any(
+                        type(values[k]) is not int or not 0 <= values[k] <= 2147483647
+                        for k in keys if k in values
+                    ):
+                        continue
                     counts = {
                         k: values[k] for k in keys if type(values.get(k)) is int and values[k] >= 0
                     }
@@ -172,151 +184,7 @@ class SiliconFlowSiteKnowledgeReranker:
         )
 
 
-class JinaSiteKnowledgeReranker:
-    def __init__(self, settings: Settings) -> None:
-        api_key = str(settings.site_knowledge_jina_api_key or "").strip()
-        base_url = str(settings.site_knowledge_jina_base_url or "").strip().rstrip("/")
-        model = str(settings.site_knowledge_jina_rerank_model or "").strip()
-        if not api_key or not base_url or not model:
-            raise SiteKnowledgeRerankError(
-                "site_knowledge.jina_rerank_config_missing",
-                "Jina API key, base URL, and rerank model are required",
-            )
-        self.api_key = api_key
-        self.base_url = base_url
-        self.model = model
-        self.timeout_seconds = float(settings.site_knowledge_rerank_timeout_seconds)
-        self.top_k = max(1, int(settings.site_knowledge_rerank_top_k))
-        self.request_semaphore = BoundedSemaphore(
-            max(1, int(settings.site_knowledge_rerank_max_concurrency))
-        )
-
-    def rerank(self, *, query: str, results: list[dict[str, object]]) -> RerankOutcome:
-        candidates = results[: self.top_k]
-        if len(candidates) <= 1:
-            return RerankOutcome(
-                results=results,
-                metadata={
-                    "status": "skipped",
-                    "provider": "jina",
-                    "model": self.model,
-                    "candidate_count": len(candidates),
-                    "reason": "not_enough_candidates",
-                },
-            )
-
-        documents = [_document_text(candidate) for candidate in candidates]
-        acquired = self.request_semaphore.acquire(timeout=self.timeout_seconds)
-        if not acquired:
-            raise SiteKnowledgeRerankError(
-                "site_knowledge.jina_rerank_overloaded",
-                "Jina rerank concurrency limit reached",
-            )
-        try:
-            response = httpx.post(
-                f"{self.base_url}/v1/rerank",
-                headers={
-                    "Authorization": f"Bearer {self.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": self.model,
-                    "query": query,
-                    "documents": documents,
-                    "return_documents": False,
-                    "top_n": len(documents),
-                },
-                timeout=self.timeout_seconds,
-            )
-            response.raise_for_status()
-            if response_too_large(response, max_bytes=MAX_RERANK_RESPONSE_BYTES):
-                raise ValueError("rerank response exceeded the accepted size limit")
-            payload = response.json()
-        except Exception as error:
-            raise SiteKnowledgeRerankError(
-                "site_knowledge.jina_rerank_failed",
-                "Jina rerank request failed",
-            ) from error
-        finally:
-            self.request_semaphore.release()
-
-        ranked_items = _parse_jina_results(
-            payload.get("results") if isinstance(payload, dict) else None,
-            candidate_count=len(candidates),
-        )
-        reranked_candidates: list[dict[str, object]] = []
-        seen: set[int] = set()
-        for index, score in ranked_items:
-            seen.add(index)
-            candidate = dict(candidates[index])
-            candidate["reranked"] = True
-            candidate["rerank_provider"] = "jina"
-            candidate["rerank_model"] = self.model
-            candidate["rerank_score"] = round(score, 4)
-            reranked_candidates.append(candidate)
-
-        for index, candidate in enumerate(candidates):
-            if index in seen:
-                continue
-            fallback_candidate = dict(candidate)
-            fallback_candidate["reranked"] = False
-            reranked_candidates.append(fallback_candidate)
-
-        return RerankOutcome(
-            results=[*reranked_candidates, *results[len(candidates) :]],
-            metadata={
-                "status": "succeeded",
-                "provider": "jina",
-                "model": self.model,
-                "candidate_count": len(candidates),
-                "reranked_count": len(reranked_candidates),
-            },
-        )
-
-
 def _document_text(result: dict[str, object]) -> str:
     title = str(result.get("title") or "").strip()
     context = str(result.get("match_context") or result.get("chunk") or "").strip()
     return "\n".join(part for part in (title, context) if part)[:MAX_RERANK_DOCUMENT_CHARS]
-
-
-def _parse_jina_results(value: Any, *, candidate_count: int) -> list[tuple[int, float]]:
-    if not isinstance(value, list):
-        raise SiteKnowledgeRerankError(
-            "site_knowledge.jina_rerank_invalid_response",
-            "Jina rerank response did not include results",
-        )
-    ranked: list[tuple[int, float]] = []
-    for item in value:
-        if not isinstance(item, dict):
-            continue
-        index = _coerce_int(item.get("index"), default=-1)
-        if index < 0 or index >= candidate_count:
-            continue
-        ranked.append(
-            (
-                index,
-                _coerce_float(item.get("relevance_score"), default=0.0),
-            )
-        )
-    if not ranked:
-        raise SiteKnowledgeRerankError(
-            "site_knowledge.jina_rerank_invalid_response",
-            "Jina rerank response did not include valid result indexes",
-        )
-    ranked.sort(key=lambda item: -item[1])
-    return ranked
-
-
-def _coerce_float(value: Any, *, default: float) -> float:
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return default
-
-
-def _coerce_int(value: Any, *, default: int) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default

@@ -3,6 +3,7 @@
 from app.core.models import ProviderConnection
 from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.site_knowledge.vector_profile_contract import (
+    RERANK_MODEL,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
@@ -42,7 +43,10 @@ def connection_allowed(environment: str, provider_id: str, kind: str, base_url: 
         return True  # Independent service contracts, not model adapters.
     url = (base_url or "").removesuffix("/")
     if kind == "rerank_provider":
-        return provider_id == "jina" and url == "https://api.jina.ai"
+        return (
+            provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+            and url == SITE_KNOWLEDGE_VECTOR_BASE_URL
+        )
     if provider_id in {"ollama-m4", SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID}:
         if url != SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL:
             return False
@@ -55,9 +59,27 @@ def connection_allowed(environment: str, provider_id: str, kind: str, base_url: 
     )
 
 
+def valid_rerank_config(provider_type: str, role: str, config: dict[str, object]) -> bool:
+    kind = str(config.get("kind") or provider_type).strip().lower()
+    if "rerank_provider" not in (kind, provider_type):
+        return True
+    return (
+        provider_type == kind == "rerank_provider"
+        and role == "execution_source"
+        and config.get("provider_id") == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        and config.get("model_id") == RERANK_MODEL
+        and config.get("capability_ids") == ["site_knowledge_rerank"]
+        and config.get("runtime_profile_ids") == ["site-knowledge.rerank"]
+        and not config.get("secretless")
+        and not config.keys() & {"model_ids", "model", "rerank_model", "rerank_price_cny"}
+    )
+
+
 def saved_connection_allowed(environment: str, row: ProviderConnection) -> bool:
     config = row.config_json if isinstance(row.config_json, dict) else {}
     kind = str(config.get("kind") or row.provider_type).strip().lower()
+    if not valid_rerank_config(row.provider_type, row.source_role, config):
+        return False
     return connection_allowed(
         environment,
         connection_runtime_provider_id(row.connection_id, config),

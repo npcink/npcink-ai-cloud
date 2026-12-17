@@ -3419,6 +3419,10 @@ class RuntimeService:
         remote = (
             run.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
             and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        ) or (
+            run.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+            and self.settings.site_knowledge_rerank_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+            and isinstance((run.policy_json or {}).get("rerank_price_cny"), dict)
         )
         if remote:
             repository.session.commit()
@@ -5985,6 +5989,7 @@ class RuntimeService:
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
+        policy.pop("rerank_price_cny", None)
         policy.pop(
             "embedding_price_cny", None
         )  # Only an admitted server snapshot can price segments.
