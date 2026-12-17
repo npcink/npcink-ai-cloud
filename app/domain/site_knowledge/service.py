@@ -1508,8 +1508,6 @@ class SiteKnowledgeService:
                 "site knowledge embedding provider is not configured",
             )
         model_id = self.embedding_model
-        if self.embedding_provider_id == "tei" and not model_id.lower().startswith("tei/"):
-            model_id = f"tei/{model_id}"
         provider_request = ProviderExecutionRequest(
             run_id=run_id,
             site_id=site_id,
@@ -1658,13 +1656,15 @@ class SiteKnowledgeService:
         )
 
     def _embedding_timeout_seconds(self) -> float:
-        if self.local_multimodal_embedding:
+        if self.embedding_provider_id == SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID:
             return float(self.settings.ollama_timeout_seconds)
         if self.embedding_provider_id == "siliconflow":
             return float(self.settings.siliconflow_timeout_seconds)
         if self.embedding_provider_id == "openai":
             return float(self.settings.openai_timeout_seconds)
-        return float(self.settings.tei_timeout_seconds)
+        raise SiteKnowledgeBackendError(
+            "site_knowledge.embedding_provider_missing", "unsupported embedding provider"
+        )
 
     def _prepare_search_results(
         self,

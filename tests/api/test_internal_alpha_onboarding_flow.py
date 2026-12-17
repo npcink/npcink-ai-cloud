@@ -69,7 +69,6 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, AlphaProviderAdapter
         portal_jwt_secret=TEST_PORTAL_JWT_SECRET,
         openai_api_key="",
         anthropic_api_key="",
-        tei_provider_enabled=False,
         siliconflow_provider_enabled=False,
         image_source_provider="disabled",
         site_knowledge_embedding_provider="deterministic",

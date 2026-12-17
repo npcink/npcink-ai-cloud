@@ -239,13 +239,7 @@ class Settings(BaseSettings):
     audio_generation_artifact_download_timeout_seconds: float = Field(default=20.0)
     litellm_api_key: str | None = Field(default=None)
     vllm_api_key: str | None = Field(default=None)
-    tei_provider_enabled: bool = Field(default=False)
-    tei_base_url: str | None = Field(default=None)
     tei_api_key: str | None = Field(default=None)
-    tei_timeout_seconds: float = Field(default=30.0)
-    tei_model_ids: str = Field(default="")
-    tei_region: str = Field(default="self-hosted")
-    tei_context_window: int = Field(default=8192)
     internal_ops_summarizer_provider_allowlist: str = Field(default="")
     site_knowledge_vector_backend: str = Field(default="postgres_json")
     site_knowledge_embedding_provider: str = Field(default=DEFAULT_EMBEDDING_PROVIDER)
@@ -596,10 +590,6 @@ class Settings(BaseSettings):
             raise ValueError("alert_worker_error_rate_threshold must be between 0.01 and 1.0")
         if self.alert_worker_latency_ms_threshold < 1:
             raise ValueError("alert_worker_latency_ms_threshold must be at least 1")
-        if self.tei_timeout_seconds <= 0:
-            raise ValueError("tei_timeout_seconds must be greater than 0")
-        if self.tei_context_window <= 0:
-            raise ValueError("tei_context_window must be greater than 0")
         if self.site_knowledge_embedding_dimensions <= 0:
             raise ValueError("site_knowledge_embedding_dimensions must be greater than 0")
         if self.site_knowledge_max_sync_documents_per_run <= 0:
@@ -664,12 +654,11 @@ class Settings(BaseSettings):
             "deterministic",
             "openai",
             "siliconflow",
-            "tei",
         }
         if site_knowledge_embedding_provider not in allowed_site_knowledge_embedding_providers:
             raise ValueError(
                 "site_knowledge_embedding_provider must be deterministic, "
-                "openai, siliconflow, or tei"
+                "openai, or siliconflow"
             )
         site_knowledge_backend = str(self.site_knowledge_vector_backend or "").strip()
         if site_knowledge_backend not in {"postgres_json", "zilliz_cloud"}:
@@ -714,18 +703,6 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "site_knowledge_zilliz_collection is required when zilliz_cloud is enabled"
                 )
-        if site_knowledge_embedding_provider == "tei":
-            if not self.tei_provider_enabled:
-                raise ValueError(
-                    "tei_provider_enabled is required when site knowledge uses tei embeddings"
-                )
-            model_id = str(self.site_knowledge_embedding_model or "").strip()
-            configured_model_ids = {
-                item.strip() for item in str(self.tei_model_ids or "").split(",") if item.strip()
-            }
-            configured_model_ids.update(f"tei/{item}" for item in list(configured_model_ids))
-            if model_id not in configured_model_ids:
-                raise ValueError("site_knowledge_embedding_model must be included in tei_model_ids")
         if site_knowledge_embedding_provider == "openai":
             if not str(self.openai_api_key or "").strip():
                 raise ValueError(
@@ -753,10 +730,6 @@ class Settings(BaseSettings):
             )
         if self.ollama_timeout_seconds <= 0:
             raise ValueError("ollama_timeout_seconds must be greater than 0")
-        if self.tei_provider_enabled and not str(self.tei_base_url or "").strip():
-            raise ValueError("tei_base_url is required when tei_provider_enabled is true")
-        if self.tei_provider_enabled and not str(self.tei_model_ids or "").strip():
-            raise ValueError("tei_model_ids is required when tei_provider_enabled is true")
         return self
 
 

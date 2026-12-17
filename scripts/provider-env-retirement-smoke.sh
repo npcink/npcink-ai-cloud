@@ -29,7 +29,7 @@ required_ids = [
     item.strip()
     for item in os.getenv(
         "NPCINK_CLOUD_PROVIDER_SMOKE_REQUIRED_IDS",
-        "image_unsplash,image_pixabay,image_pexels,tei_env,vector_zilliz",
+        "image_unsplash,image_pixabay,image_pexels,vector_zilliz",
     ).split(",")
     if item.strip()
 ]

@@ -114,7 +114,6 @@ Minimum field mapping:
 | Image source | `image_unsplash` | `unsplash` | `image_source_provider` | `https://api.unsplash.com` | `image-source.managed` |
 | Model provider with embeddings | `siliconflow_env` | `siliconflow` | `siliconflow` | `https://api.siliconflow.cn/v1` | `text.ai`, `embed.default` |
 | Model provider with embeddings | `openai_env` | `openai` | `openai_compatible` | upstream `/v1` URL | `text.ai`, `embed.default` |
-| Self-hosted embedding model provider | `tei_env` | `tei` | `tei` | TEI base URL | `embed.default` |
 | Vector store | `vector_zilliz` | `zilliz` | `vector_store_provider` | Zilliz URI | `site-knowledge.vector-store` |
 
 Use at least one configured provider for each required capability. Search IDs above are examples, not required row names. Use `/admin/external-services`
@@ -164,17 +163,9 @@ allowlist or the runtime projection fails closed. For Chinese-first and
 Chinese-English cross-language retrieval, use `BAAI/bge-m3`; do not use an
 English-only embedding model for Site Knowledge.
 
-TEI embedding:
-
-```json
-{
-  "model_id": "BAAI/bge-m3",
-  "model_ids": "BAAI/bge-m3",
-  "dimensions": 1024,
-  "timeout_seconds": 12,
-  "region": "self-hosted"
-}
-```
+TEI is retired. Disable historical connections and remove any explicit TEI
+embedding selection before startup. Do not relabel or reuse old `tei:` vectors;
+changing providers requires a separately approved rebuild.
 
 Zilliz vector store:
 

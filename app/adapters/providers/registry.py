@@ -12,7 +12,6 @@ from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
-from app.adapters.providers.tei import TEIProviderAdapter
 from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import ProviderConnection
@@ -377,27 +376,6 @@ def _instantiate_connection_adapter(
             display_name=display_name,
         )
 
-    if kind == "tei" and base_url:
-        model_ids = _coerce_string_list(config.get("model_ids") or config.get("models"))
-        if not model_ids:
-            return None
-        return _with_connection_identity(
-            TEIProviderAdapter(
-                base_url=base_url,
-                api_key=credential or None,
-                timeout_seconds=timeout_seconds,
-                model_ids=model_ids,
-                region=_coerce_string(config.get("region")) or settings.tei_region,
-                context_window=_coerce_int(
-                    config.get("context_window"),
-                    settings.tei_context_window,
-                ),
-                app_name=settings.project_name,
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
-        )
-
     if kind == "siliconflow":
         return _with_connection_identity(
             SiliconFlowProviderAdapter(
@@ -418,7 +396,7 @@ def _instantiate_connection_adapter(
 def _connection_kind_allows_secretless(kind: str, *, secretless: bool) -> bool:
     if not secretless:
         return False
-    return kind in OPENAI_COMPATIBLE_CONNECTION_KINDS or kind == "tei"
+    return kind in OPENAI_COMPATIBLE_CONNECTION_KINDS
 
 
 def _with_connection_identity(
@@ -440,8 +418,6 @@ def _default_timeout_seconds(settings: Settings, kind: str) -> float:
         return settings.minimax_timeout_seconds
     if kind == "anthropic":
         return settings.anthropic_timeout_seconds
-    if kind == "tei":
-        return settings.tei_timeout_seconds
     if kind == "siliconflow":
         return settings.siliconflow_timeout_seconds
     return 30.0
@@ -457,14 +433,6 @@ def _coerce_timeout(value: object) -> float:
     except (TypeError, ValueError):
         return 30.0
     return max(0.001, normalized)
-
-
-def _coerce_int(value: object, default: int) -> int:
-    try:
-        normalized = int(cast(Any, value))
-    except (TypeError, ValueError):
-        return default
-    return max(1, normalized)
 
 
 def _coerce_string_list(value: object) -> list[str]:

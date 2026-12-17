@@ -29,7 +29,7 @@ Cloud 支撑编辑业务，不经营模型聚合平台。多一层网关或自�
 
 `4988f25b` 已将注册改到连接记录，旧开关只会让缺地址或密钥的进程启动失败。移除 `NPCINK_CLOUD_{LITELLM,VLLM,OPENROUTER}_PROVIDER_ENABLED`、三组服务共九处透传和测试赋值。LiteLLM/vLLM 的环境 `BASE_URL` 也不参与执行，只有状态脚本拿它兜底，容易显示一个实际不使用的地址；同步去掉该回退和六处透传。仓库外旧值被忽略，外部直接读 Settings 属性须迁移。未改任何主机文件。
 
-排障查 [注册入口](../../app/adapters/providers/registry.py) 的实际连接地址和启用状态。保留超时、OpenRouter 默认地址及站点头、生产环境非空密钥拒绝和 TEI/SiliconFlow 消费路径。`bash -n deploy/remote-provider-status.sh` 及上游、注册、发布模式、配置安全、部署契约、引导和供应商 API 七个文件 190 项通过；旧环境变量设 true 且无地址和密钥也不应失败或注册。
+排障查 [注册入口](../../app/adapters/providers/registry.py) 的实际连接地址和启用状态。当时保留的网关与 TEI 专属配置已[另批退役](system-simplification.md#线上模型供应商收敛2026-12-17)；生产环境非空密钥拒绝仍有效。`bash -n deploy/remote-provider-status.sh` 及上游、注册、发布模式、配置安全、部署契约、引导和供应商 API 七个文件 190 项通过；旧环境变量设 true 且无地址和密钥也不应失败或注册。
 
 ### 2. 依赖盘点：不要把“开关已退役”当成“连接未使用”
 
