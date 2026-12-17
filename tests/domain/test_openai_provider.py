@@ -1694,7 +1694,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
     assert result.output == {
         "model_id": GROK_IMAGINE_IMAGE_MODEL_ID,
         "candidate_count": 1,
-        "usage": {"prompt_tokens": 12, "cost_in_usd_ticks": 130000},
+        "usage": {"prompt_tokens": 12},
     }
     assert len(result.media_candidates) == 1
     candidate = result.media_candidates[0]
@@ -1706,7 +1706,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
     assert "generated-one.png" not in repr(candidate)
     assert result.tokens_in == 12
     assert result.tokens_out == 0
-    assert result.cost == 0.0013
+    assert result.budget_cost_usd() is None
 
 
 @pytest.mark.parametrize("declared", [
@@ -1809,6 +1809,7 @@ def test_openai_adapter_executes_image_edit_as_bounded_multipart(
         return httpx.Response(
             200,
             json={
+                "usage": {"cost": 5, "prompt_tokens": 9},
                 "model": "grok-imagine-1",
                 "data": [
                     {
@@ -1841,10 +1842,11 @@ def test_openai_adapter_executes_image_edit_as_bounded_multipart(
         )
     )
 
+    assert result.budget_cost_usd() is None
     assert result.output == {
         "model_id": "grok-imagine-1",
         "candidate_count": 1,
-        "usage": {},
+        "usage": {"prompt_tokens": 9},
         "operation": "image.edit.v1",
     }
     assert len(result.media_candidates) == 1
@@ -1935,7 +1937,8 @@ def test_openai_adapter_rejects_incomplete_image_edit_multipart_input(
     assert error.value.error_code == "provider.input_contract_invalid"
 
 
-def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
+@pytest.mark.parametrize("field", ["cost_in_usd", "cost_usd", "cost", "cost_in_usd_ticks", None])
+def test_image_does_not_consume_provider_amount_or_text_rates(field: str | None) -> None:
     adapter = OpenAIProviderAdapter(
         base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
@@ -1950,7 +1953,8 @@ def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
                             ).decode("ascii")
                         }
                     ],
-                    "usage": {"prompt_tokens": 11, "cost_in_usd": 0.004321},
+                    "model": GROK_IMAGINE_IMAGE_MODEL_ID,
+                    "usage": {"prompt_tokens": 11, **({field: 0.004321} if field else {})},
                 },
             )
         ),
@@ -1966,13 +1970,9 @@ def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
     )
 
     assert result.tokens_in == 11
-    assert result.cost == 0.004321
-    assert result.cost_estimate_mode == "provider_reported"
-    assert result.budget_cost_usd() == result.cost
-    assert result.output["usage"] == {
-        "prompt_tokens": 11,
-        "cost_in_usd": 0.004321,
-    }
+    assert result.cost == 0 and result.budget_cost_usd() is None
+    assert result.output["usage"] == {"prompt_tokens": 11}
+    assert result.image_model_evidence == (None if field else "reported")
 
 
 def test_openai_adapter_discards_non_finite_image_usage_and_dimensions() -> None:
@@ -2285,7 +2285,8 @@ def test_openai_adapter_rejects_invalid_or_ambiguous_image_sources(
 
     assert error.value.error_code == "provider.output_contract_invalid"
     assert error.value.tokens_in == 7
-    assert error.value.cost == 0.0023
+    assert error.value.cost == 0
+    assert "cost_estimate_mode" not in (error.value.usage_context or {})
 
 
 def test_openai_adapter_enforces_decoded_image_limits(
@@ -2397,6 +2398,7 @@ def test_openai_adapter_sample_image_uses_typed_static_bytes() -> None:
         )
     )
 
+    assert result.budget_cost_usd() is None
     assert result.output == {
         "model_id": GROK_IMAGINE_IMAGE_MODEL_ID,
         "candidate_count": 1,

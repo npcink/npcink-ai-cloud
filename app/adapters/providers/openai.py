@@ -103,9 +103,6 @@ ALLOWED_MODEL_METADATA_OVERRIDE_FIELDS = frozenset(
 MAX_MODEL_METADATA_OVERRIDES = 100
 ALLOWED_PROVIDER_IMAGE_USAGE_FIELDS = frozenset(
     {
-        "cost",
-        "cost_in_usd",
-        "cost_in_usd_ticks",
         "image_count",
         "input_tokens",
         "output_tokens",
@@ -999,10 +996,7 @@ class OpenAIProviderAdapter:
                 input_field="prompt_tokens",
                 output_field="completion_tokens",
             )
-            cost = self._extract_image_generation_cost(usage)
-            cost_estimate = self._estimate_cost_details(request, normalized_usage)
-            if cost > 0:
-                cost_estimate = TokenCostEstimate(total_cost=cost, mode="provider_reported")
+            # Only the runtime's frozen per-image CNY quote can price an image.
             try:
                 media_candidates = self._build_image_media_candidates(response_json)
             except ProviderExecutionError as error:
@@ -1011,11 +1005,7 @@ class OpenAIProviderAdapter:
                     error.message,
                     retryable=error.retryable,
                     tokens_in=normalized_usage.total_input_tokens,
-                    cost=cost_estimate.total_cost,
-                    usage_context={
-                        **self._usage_context(normalized_usage),
-                        "cost_estimate_mode": cost_estimate.mode,
-                    },
+                    usage_context=self._usage_context(normalized_usage),
                 ) from error
             output = {
                 "model_id": self._optional_string(response_json.get("model")) or request.model_id,
@@ -1026,7 +1016,7 @@ class OpenAIProviderAdapter:
                 output["operation"] = "image.edit.v1"
             result = ProviderExecutionResult.from_usage(
                 output=output, latency_ms=latency_ms,
-                usage=normalized_usage, estimate=cost_estimate,
+                usage=normalized_usage, estimate=None,
                 media_candidates=media_candidates,
             )
 
@@ -1417,16 +1407,20 @@ class OpenAIProviderAdapter:
             latency_ms=latency_ms,
             tokens_in=tokens_in,
             tokens_out=tokens_out,
-            cost=(0.0 if request.skip_legacy_text_cost else self._estimate_cost_details(
-                request,
-                NormalizedProviderUsage(
-                    total_input_tokens=tokens_in,
-                    output_tokens=tokens_out,
-                    uncached_input_tokens=tokens_in,
-                    cache_read_tokens=0,
-                    cache_write_tokens=0,
-                ),
-            ).total_cost),
+            cost=(
+                0.0
+                if request.skip_legacy_text_cost or media_candidates
+                else self._estimate_cost_details(
+                    request,
+                    NormalizedProviderUsage(
+                        total_input_tokens=tokens_in,
+                        output_tokens=tokens_out,
+                        uncached_input_tokens=tokens_in,
+                        cache_read_tokens=0,
+                        cache_write_tokens=0,
+                    ),
+                ).total_cost
+            ),
             media_candidates=media_candidates,
         )
 
@@ -2226,18 +2220,6 @@ class OpenAIProviderAdapter:
             "quality": 120,
             "default": 100,
         }.get(tier, 100)
-
-    def _extract_image_generation_cost(self, usage: Any) -> float:
-        if not isinstance(usage, dict):
-            return 0.0
-        for key in ("cost_in_usd", "cost_usd", "cost"):
-            value = self._coerce_float(usage.get(key))
-            if value is not None and value > 0:
-                return round(value, 6)
-        ticks = self._coerce_float(usage.get("cost_in_usd_ticks"))
-        if ticks is not None and ticks > 0:
-            return round(ticks / 100_000_000, 6)
-        return 0.0
 
     def _estimate_cost_details(
         self,
