@@ -5,7 +5,6 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.anthropic import AnthropicProviderAdapter
 from app.adapters.providers.base import (
     ProviderCatalogRefreshError,
     ProviderExecutionError,
@@ -45,10 +44,6 @@ def _build_request(
     )
 
 
-@pytest.mark.parametrize(("adapter_type", "path"), [
-    (OpenAIProviderAdapter, "/models"),
-    (AnthropicProviderAdapter, "/v1/models"),
-])
 @pytest.mark.parametrize(("status", "body", "failure", "detail"), [
     (0, "", "timeout", "timed out"),
     (-1, "", "network_error", "offline"),
@@ -58,7 +53,7 @@ def _build_request(
     (200, '{"data":[null,{}]}', "invalid_response", "no usable models"),
 ])
 def test_catalog_failure_is_not_a_sample_or_execution_retry(
-    adapter_type: type[OpenAIProviderAdapter], path: str, status: int, body: str,
+    status: int, body: str,
     failure: str, detail: str,
 ) -> None:
     calls = []
@@ -71,16 +66,18 @@ def test_catalog_failure_is_not_a_sample_or_execution_retry(
             raise httpx.ConnectError("offline")
         return httpx.Response(status, text=body)
 
-    adapter = adapter_type(
+    adapter = OpenAIProviderAdapter(
         base_url="https://mock.invalid", api_key="test", transport=httpx.MockTransport(handler),
     )
     with pytest.raises(ProviderCatalogRefreshError, match=detail) as exc:
         adapter.fetch_catalog()
     assert (exc.value.provider_id, exc.value.failure_type) == (adapter.provider_id, failure)
-    assert calls == [("GET", path)]
+    assert calls == [("GET", "/models")]
 
 
-@pytest.mark.parametrize("kind", ["litellm", "litellm_gateway", "vllm", "openrouter", "tei"])
+@pytest.mark.parametrize(
+    "kind", ["litellm", "litellm_gateway", "vllm", "openrouter", "tei", "anthropic"]
+)
 def test_retired_gateway_has_no_adapter_even_with_explicit_endpoint(kind: str) -> None:
     assert _instantiate_connection_adapter(
         Settings(_env_file=None, environment="test"),

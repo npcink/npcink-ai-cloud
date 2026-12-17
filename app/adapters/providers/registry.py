@@ -6,7 +6,6 @@ from typing import Any, cast
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.adapters.providers.anthropic import AnthropicProviderAdapter
 from app.adapters.providers.base import ProviderAdapter
 from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
@@ -115,7 +114,6 @@ def build_provider_adapters(
     providers: dict[str, ProviderAdapter] = {}
     if _allow_sample_provider_fallback(settings):
         providers[OpenAIProviderAdapter.provider_id] = OpenAIProviderAdapter(
-            base_url=settings.openai_base_url,
             api_key=None,
             organization=None,
             timeout_seconds=settings.openai_timeout_seconds,
@@ -313,7 +311,6 @@ def _instantiate_connection_adapter(
         return _with_connection_identity(
             OpenAIProviderAdapter(
                 base_url=base_url,
-                environment_base_url=settings.openai_base_url,
                 api_key=credential or None,
                 organization=_coerce_string(config.get("organization")) or None,
                 timeout_seconds=timeout_seconds,
@@ -330,11 +327,7 @@ def _instantiate_connection_adapter(
                     config.get("default_reasoning_effort")
                 )
                 or None,
-                prompt_cache_affinity_enabled=(
-                    config["supports_prompt_cache_key"]
-                    if isinstance(config.get("supports_prompt_cache_key"), bool)
-                    else provider_id == "openai"
-                ),
+                prompt_cache_affinity_enabled=config.get("supports_prompt_cache_key") is True,
                 model_metadata_overrides=config.get("model_metadata_overrides"),
             ),
             provider_id=provider_id,
@@ -355,22 +348,6 @@ def _instantiate_connection_adapter(
                 allow_sample_catalog=allow_sample_fallback,
                 allow_sample_execution=allow_sample_fallback,
                 audio_output_hosts=tuple(audio_output_hosts),
-            ),
-            provider_id=provider_id,
-            display_name=display_name,
-        )
-
-    if kind == "anthropic":
-        return _with_connection_identity(
-            AnthropicProviderAdapter(
-                base_url=base_url or settings.anthropic_base_url,
-                api_key=credential or None,
-                api_version=_coerce_string(config.get("api_version"))
-                or settings.anthropic_version,
-                timeout_seconds=timeout_seconds,
-                app_name=settings.project_name,
-                allow_sample_catalog=allow_sample_fallback,
-                allow_sample_execution=allow_sample_fallback,
             ),
             provider_id=provider_id,
             display_name=display_name,
@@ -416,8 +393,6 @@ def _default_timeout_seconds(settings: Settings, kind: str) -> float:
         return settings.openai_timeout_seconds
     if kind in {"minimax", "audio_provider", "minimax_audio"}:
         return settings.minimax_timeout_seconds
-    if kind == "anthropic":
-        return settings.anthropic_timeout_seconds
     if kind == "siliconflow":
         return settings.siliconflow_timeout_seconds
     return 30.0

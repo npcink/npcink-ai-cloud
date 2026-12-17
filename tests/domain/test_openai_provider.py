@@ -114,6 +114,7 @@ def test_chat_completions_incomplete_or_missing_finish_reason_fails_closed(
     if finish_reason is not None:
         choice["finish_reason"] = finish_reason
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="mock-key",
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
@@ -141,6 +142,7 @@ def test_chat_completions_incomplete_or_missing_finish_reason_fails_closed(
 
 def test_chat_completions_complete_finish_reason_returns_result() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="mock-key",
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
@@ -221,6 +223,7 @@ def test_flash_responses_default_never_overwrites_explicit_options(
 @pytest.mark.parametrize("budget", [48, 140])
 def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int) -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="mock-key",
         transport=httpx.MockTransport(
             lambda _: httpx.Response(
@@ -262,7 +265,9 @@ def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int)
 
 
 def test_openai_chat_projection_prefers_complete_input_over_source_text() -> None:
-    adapter = OpenAIProviderAdapter(api_key="test-api-key")
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test-api-key")
 
     messages = adapter._resolve_chat_messages(
         {
@@ -312,6 +317,7 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -396,6 +402,7 @@ def test_catalog_declarations_precede_model_name_hints(payload: dict, feature: s
 
 def test_openai_adapter_classifies_qwen_vl_catalog_models_as_vision() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="",
         allow_http_without_api_key=True,
         transport=httpx.MockTransport(
@@ -421,6 +428,7 @@ def test_ollama_native_catalog_route_requires_operator_evidence_and_survives_ref
     if declared:
         override.update(source="m4_preview_operator_config", revision="native-chat-v1")
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         model_metadata_overrides={"qwen3.5:9b": override},
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
@@ -482,6 +490,7 @@ def test_openai_adapter_applies_bounded_operator_model_metadata_overrides() -> N
         return httpx.Response(200, json={"data": [{"id": "gateway-model"}]})
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         model_metadata_overrides={
             "gateway-model": {
@@ -551,6 +560,7 @@ def test_openai_adapter_requires_evidence_for_feature_override() -> None:
         return httpx.Response(200, json={"data": [{"id": "gateway-model"}]})
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         model_metadata_overrides={
             "gateway-model": {
@@ -587,6 +597,7 @@ def test_openai_adapter_classifies_bge_catalog_models_as_embeddings() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -606,6 +617,7 @@ def test_openai_adapter_classifies_kolors_catalog_models_as_image_generation() -
         return httpx.Response(200, json={"data": [{"id": "Kwai-Kolors/Kolors"}]})
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         model_namespace_prefix="siliconflow",
         transport=httpx.MockTransport(handler),
@@ -686,6 +698,7 @@ def test_openai_adapter_tags_free_gpt55_from_http_catalog() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -729,6 +742,7 @@ def test_openai_adapter_executes_chat_with_hosted_params_tools_and_thinking() ->
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -789,6 +803,7 @@ def test_openai_adapter_applies_provider_default_reasoning_effort() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         default_reasoning_effort="none",
         transport=httpx.MockTransport(handler),
@@ -824,6 +839,7 @@ def test_openai_adapter_does_not_emit_unverified_thinking_defaults() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         default_reasoning_effort="none",
         transport=httpx.MockTransport(handler),
@@ -862,6 +878,7 @@ def test_openai_adapter_does_not_apply_chat_reasoning_default_to_responses() -> 
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         default_reasoning_effort="none",
         transport=httpx.MockTransport(handler),
@@ -898,6 +915,7 @@ def test_openai_adapter_request_extra_overrides_provider_default_reasoning_effor
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         default_reasoning_effort="none",
         transport=httpx.MockTransport(handler),
@@ -981,7 +999,9 @@ def test_sol_chat_does_not_send_reasoning_without_an_explicit_choice(model_id: s
             },
         )
 
-    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(assert_outbound))
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test", transport=httpx.MockTransport(assert_outbound))
     adapter.execute(_build_request(
         execution_kind="text", endpoint_variant="chat_completions", model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "Answer"}]},
@@ -1072,6 +1092,7 @@ def test_openai_adapter_executes_chat_completions_over_http() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1094,6 +1115,7 @@ def test_openai_adapter_executes_chat_completions_over_http() -> None:
 @pytest.mark.parametrize("body", [b"[]", b"null", b"<html>upstream error</html>"])
 def test_openai_adapter_classifies_malformed_text_success_responses(body: bytes) -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(lambda _request: httpx.Response(200, content=body)),
     )
@@ -1156,6 +1178,7 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1179,6 +1202,7 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
 
 def test_legacy_rates_count_uncached_remainder_when_only_cache_hits_are_reported() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
             "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
@@ -1225,6 +1249,7 @@ def test_openai_adapter_executes_responses_over_http() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1263,6 +1288,7 @@ def test_openai_adapter_accepts_only_typed_responses_message_text() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1302,6 +1328,7 @@ def test_openai_adapter_rejects_reasoning_and_chat_completion_fallback_shapes() 
     )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(200, json=next(responses))
@@ -1322,6 +1349,7 @@ def test_openai_adapter_rejects_reasoning_and_chat_completion_fallback_shapes() 
 
 def test_openai_adapter_rejects_incomplete_responses_text() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -1381,6 +1409,7 @@ def test_openai_adapter_prefers_responses_message_over_reasoning_output() -> Non
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1423,7 +1452,9 @@ def test_responses_rejection_does_not_rewrite_or_resend_payload(
         sent.append(json.loads(request.content))
         return httpx.Response(status, json={"error": {"message": message}})
 
-    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(handler))
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test", transport=httpx.MockTransport(handler))
     request = _build_request(
         execution_kind="text", endpoint_variant="responses", model_id="compatible",
         input_payload={"input": "title", "metadata": {"task": "title"}, "temperature": 0.2},
@@ -1461,6 +1492,7 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1487,6 +1519,7 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
 
 def test_unknown_protocol_does_not_default_to_chat() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP")),
     )
     with pytest.raises(ProviderExecutionError) as error:
@@ -1509,6 +1542,7 @@ def test_openai_adapter_does_not_downgrade_responses_404_to_chat_completions() -
         return httpx.Response(404, json={"error": {"message": "not found"}})
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1551,6 +1585,7 @@ def test_openai_adapter_executes_embeddings_over_http() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -1635,6 +1670,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         image_output_hosts=["EXAMPLE.test."],
         image_response_format="url",
@@ -1738,7 +1774,9 @@ def test_paid_image_probe_or_edit_sends_rejected_request_once(
         },
     )
     request.policy["capability_probe"] = probe
-    adapter = OpenAIProviderAdapter(api_key="test-key", transport=httpx.MockTransport(handler))
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test-key", transport=httpx.MockTransport(handler))
     with pytest.raises(ProviderExecutionError) as error:
         adapter.execute(request)
     assert error.value.error_code == "provider.invalid_request"
@@ -1784,6 +1822,7 @@ def test_openai_adapter_executes_image_edit_as_bounded_multipart(
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
         extra_headers=extra_headers,
@@ -1881,7 +1920,9 @@ def test_openai_adapter_rejects_incomplete_image_edit_multipart_input(
         "image_mime_type": "image/png",
     }
     options[field] = value
-    adapter = OpenAIProviderAdapter(api_key="test-api-key")
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test-api-key")
     with pytest.raises(ProviderExecutionError) as error:
         adapter._build_http_request(
             _build_request(
@@ -1896,6 +1937,7 @@ def test_openai_adapter_rejects_incomplete_image_edit_multipart_input(
 
 def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -1935,6 +1977,7 @@ def test_openai_adapter_records_direct_image_cost_in_usd() -> None:
 
 def test_openai_adapter_discards_non_finite_image_usage_and_dimensions() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -1999,6 +2042,7 @@ def test_openai_adapter_never_exposes_image_generation_error_bodies(
         }
     }
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(status_code, json=leaked_body)
@@ -2038,6 +2082,7 @@ def test_openai_adapter_never_exposes_vision_error_bodies(
 ) -> None:
     leaked_marker = "c2Vuc2l0aXZlLWltYWdl"
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -2098,6 +2143,7 @@ def test_one_supplier_applies_each_image_models_wire_format_without_retry() -> N
         return httpx.Response(200, json={"data": [data]})
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-key",
         model_namespace_prefix="gateway",
         image_response_format="b64_json",
@@ -2138,6 +2184,7 @@ def test_one_supplier_applies_each_image_models_wire_format_without_retry() -> N
 ])
 def test_image_format_override_requires_valid_policy_and_evidence(override: dict) -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-key", model_metadata_overrides={"image-model": override}
     )
     _, payload = adapter._build_http_request(_build_request(
@@ -2170,6 +2217,7 @@ def test_openai_adapter_strictly_decodes_provider_base64_without_serializing_it(
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         image_response_format="b64_json",
         transport=httpx.MockTransport(handler),
@@ -2212,6 +2260,7 @@ def test_openai_adapter_rejects_invalid_or_ambiguous_image_sources(
     candidate_payload: dict[str, str],
 ) -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -2245,6 +2294,7 @@ def test_openai_adapter_enforces_decoded_image_limits(
     monkeypatch.setattr(openai_provider, "MAX_PROVIDER_IMAGE_BYTES", 4)
     monkeypatch.setattr(openai_provider, "MAX_PROVIDER_IMAGE_BASE64_CHARS", 8)
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -2280,6 +2330,7 @@ def test_openai_adapter_enforces_candidate_count_and_aggregate_image_limits(
     )
     monkeypatch.setattr(openai_provider, "MAX_PROVIDER_IMAGE_TOTAL_BYTES", 7)
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(lambda _request: httpx.Response(200, json=next(responses))),
     )
@@ -2309,6 +2360,7 @@ def test_openai_adapter_rejects_oversized_image_response_before_json_parsing(
             yield b"x" * 7
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(lambda _request: httpx.Response(
             200, stream=OversizedStream(),
@@ -2394,6 +2446,7 @@ def test_openai_adapter_executes_responses_with_hosted_params_tools_and_text_for
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -2455,6 +2508,7 @@ def test_openai_adapter_maps_http_errors_to_runtime_taxonomy() -> None:
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -2481,6 +2535,7 @@ def test_openai_adapter_bounds_upstream_error_text() -> None:
         return httpx.Response(500, text="x" * 5000)
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -2554,6 +2609,7 @@ def test_openai_adapter_applies_cache_affinity_and_normalizes_cached_usage() -> 
         )
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(handler),
     )
@@ -2614,7 +2670,9 @@ def test_prompt_cache_key_rejection_does_not_change_later_executions() -> None:
             "usage": {"input_tokens": 10, "output_tokens": 2},
         })
 
-    adapter = OpenAIProviderAdapter(api_key="test-api-key", transport=httpx.MockTransport(handler))
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test-api-key", transport=httpx.MockTransport(handler))
     stable_prefix = "Use this stable instruction and return only the final value.\n\nScene input:\n"
     request = _build_request(
         execution_kind="text", endpoint_variant="responses", model_id="compatible-model",
@@ -2643,7 +2701,9 @@ def test_response_format_rejection_does_not_drop_the_hint_and_resend() -> None:
             "message": "This response_format type is unavailable now",
         }})
 
-    adapter = OpenAIProviderAdapter(api_key="test-api-key", transport=httpx.MockTransport(handler))
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test-api-key", transport=httpx.MockTransport(handler))
     with pytest.raises(ProviderExecutionError) as error:
         adapter.execute(_build_request(
             execution_kind="text", endpoint_variant="chat_completions", model_id="compatible-model",
@@ -2659,6 +2719,7 @@ def test_response_format_rejection_does_not_drop_the_hint_and_resend() -> None:
 
 def test_openai_adapter_maps_context_overflow_separately_from_invalid_request() -> None:
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -2724,7 +2785,8 @@ def test_http_text_reported_usage_is_independent_of_legacy_error_cost(
             assert body_count == 1
             return super().json(**kwargs)
 
-    adapter = provider_cls(api_key="test", transport=httpx.MockTransport(
+    adapter = provider_cls(base_url="https://fixture.invalid/v1", api_key="test",
+                           transport=httpx.MockTransport(
         lambda _: FixtureResponse(status, json=body),
     ))
     if endpoint == "ollama_chat":
@@ -2761,7 +2823,9 @@ def test_http_text_reported_usage_is_independent_of_legacy_error_cost(
      "provider.context_overflow"),
 ])
 def test_http_error_without_message_does_not_echo_json(payload: object, code: str) -> None:
-    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test", transport=httpx.MockTransport(
         lambda _: httpx.Response(400, json=payload) if payload is not None
         else httpx.Response(400, content="null"),
     ))
@@ -2794,7 +2858,9 @@ def test_http_error_without_message_does_not_echo_json(payload: object, code: st
 ])
 @pytest.mark.parametrize("status", [200, 503])
 def test_invalid_or_missing_usage_is_not_reported_text_evidence(usage: object, status: int) -> None:
-    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test", transport=httpx.MockTransport(
         lambda _: httpx.Response(status, json={"usage": usage, "status": "completed",
                                                "output_text": "ok"}),
     ))
@@ -2813,7 +2879,9 @@ def test_invalid_or_missing_usage_is_not_reported_text_evidence(usage: object, s
     ("vision", "responses"), ("embedding", "embeddings"),
 ])
 def test_openai_non_text_does_not_create_text_evidence(kind: str, endpoint: str) -> None:
-    adapter = OpenAIProviderAdapter(api_key="test", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="test", transport=httpx.MockTransport(
         lambda _: httpx.Response(200, json={
             "usage": {"input_tokens": 100, "output_tokens": 50}, "status": "completed",
             "output_text": "ok", "data": [{"embedding": [0.1]}],
@@ -2893,7 +2961,9 @@ def test_responses_rejects_unpaired_history_before_transport(case: str) -> None:
         "two-chat-batches-before-results": [a, b, ob, oa],
         "invalid-assistant-content": [{**a, "content": {"reasoning": "private"}}, oa],
     }[case]
-    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="fixture", transport=httpx.MockTransport(
         lambda _: pytest.fail("invalid tool history was sent"),
     ))
     with pytest.raises(ProviderExecutionError) as raised:
@@ -2941,7 +3011,9 @@ def test_responses_rejects_bad_tool_or_incomplete_end_with_usage(case: str) -> N
         body["output"] = [{**valid, "status": case.removeprefix("child-").replace("-", "_")}]
     else:
         body["status"] = case
-    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="fixture", transport=httpx.MockTransport(
         lambda _: httpx.Response(200, json=body),
     ))
     with pytest.raises(ProviderExecutionError) as raised:
@@ -2982,7 +3054,9 @@ def test_responses_projects_only_typed_assistant_output_and_usage(with_assistant
             {"type": "reasoning_text", "text": "never echo content"},
             {"type": "output_text", "text": "Visible answer"},
         ]})
-    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="fixture", transport=httpx.MockTransport(
         lambda _: httpx.Response(200, json=body),
     ))
     request = _build_request(execution_kind="text", endpoint_variant="responses",
@@ -3005,7 +3079,9 @@ def test_responses_projects_only_typed_assistant_output_and_usage(with_assistant
     "state", [{"store": True}, {"previous_response_id": "previous"}, {"conversation": "thread"}]
 )
 def test_responses_tool_history_cannot_use_gateway_state(state: dict[str, Any]) -> None:
-    adapter = OpenAIProviderAdapter(api_key="fixture", transport=httpx.MockTransport(
+    adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
+        api_key="fixture", transport=httpx.MockTransport(
         lambda _: pytest.fail("stateful tool history was sent"),
     ))
     with pytest.raises(ProviderExecutionError, match="require stateless requests") as raised:
@@ -3016,3 +3092,12 @@ def test_responses_tool_history_cannot_use_gateway_state(state: dict[str, Any]) 
             ], "extra": state},
         ))
     assert raised.value.error_code == "provider.input_contract_invalid"
+
+
+def test_http_requires_explicit_address_even_with_legacy_environment(monkeypatch):
+    monkeypatch.setenv("NPCINK_CLOUD_OPENAI_BASE_URL", "https://ignored.invalid/v1")
+    assert OpenAIProviderAdapter().base_url == ""
+    with pytest.raises(ValueError, match="explicit base_url"):
+        OpenAIProviderAdapter(api_key="synthetic")
+    with pytest.raises(ValueError, match="explicit base_url"):
+        OpenAIProviderAdapter(allow_http_without_api_key=True)

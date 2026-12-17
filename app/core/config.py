@@ -225,7 +225,6 @@ class Settings(BaseSettings):
     otel_trace_query_url: str | None = Field(default=None)
     deployment_region: str = Field(default="unspecified")
     audit_retention_days_default: int = Field(default=90)
-    openai_base_url: str = Field(default="https://api.openai.com/v1")
     openai_api_key: str | None = Field(default=None)
     openai_timeout_seconds: float = Field(default=60.0)
     openai_sample_catalog_profile: str = Field(default="")
@@ -280,10 +279,7 @@ class Settings(BaseSettings):
     huggingface_api_token: str | None = Field(default=None)
     ollama_api_key: str | None = Field(default=None)
     ollama_timeout_seconds: float = Field(default=30.0)
-    anthropic_base_url: str = Field(default="https://api.anthropic.com")
     anthropic_api_key: str | None = Field(default=None)
-    anthropic_version: str = Field(default="2023-06-01")
-    anthropic_timeout_seconds: float = Field(default=30.0)
 
     @staticmethod
     def _normalize_origin(value: object) -> str:
@@ -652,13 +648,11 @@ class Settings(BaseSettings):
         ).strip()
         allowed_site_knowledge_embedding_providers = {
             "deterministic",
-            "openai",
             "siliconflow",
         }
         if site_knowledge_embedding_provider not in allowed_site_knowledge_embedding_providers:
             raise ValueError(
-                "site_knowledge_embedding_provider must be deterministic, "
-                "openai, or siliconflow"
+                "site_knowledge_embedding_provider must be deterministic or siliconflow"
             )
         site_knowledge_backend = str(self.site_knowledge_vector_backend or "").strip()
         if site_knowledge_backend not in {"postgres_json", "zilliz_cloud"}:
@@ -702,11 +696,6 @@ class Settings(BaseSettings):
             if not str(self.site_knowledge_zilliz_collection or "").strip():
                 raise ValueError(
                     "site_knowledge_zilliz_collection is required when zilliz_cloud is enabled"
-                )
-        if site_knowledge_embedding_provider == "openai":
-            if not str(self.openai_api_key or "").strip():
-                raise ValueError(
-                    "openai_api_key is required when site knowledge uses openai embeddings"
                 )
         if site_knowledge_embedding_provider == "siliconflow":
             if not self.siliconflow_provider_enabled:

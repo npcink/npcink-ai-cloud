@@ -3,13 +3,13 @@ from __future__ import annotations
 import pytest
 
 from app.adapters.providers.compatibility import (
+    NormalizedProviderUsage,
     assess_context_budget,
     build_prompt_cache_key,
     estimate_provider_input_tokens,
     estimate_text_tokens,
     estimate_token_cost,
     is_context_overflow_error,
-    normalize_anthropic_usage,
     normalize_openai_usage,
 )
 
@@ -56,33 +56,14 @@ def test_normalizes_deepseek_flat_cache_usage() -> None:
     assert usage.cache_write_tokens == 0
 
 
-def test_normalizes_anthropic_cache_usage_into_total_input() -> None:
-    usage = normalize_anthropic_usage(
-        {
-            "input_tokens": 100,
-            "output_tokens": 50,
-            "cache_read_input_tokens": 800,
-            "cache_creation_input_tokens": 100,
-        }
-    )
-
-    assert usage.total_input_tokens == 1000
-    assert usage.uncached_input_tokens == 100
-    assert usage.cache_read_tokens == 800
-    assert usage.cache_write_tokens == 100
-    assert usage.total_tokens == 1050
-
-
 def test_cache_aware_cost_uses_explicit_rates() -> None:
-    usage = normalize_anthropic_usage(
-        {
-            "input_tokens": 100,
-            "output_tokens": 50,
-            "cache_read_input_tokens": 800,
-            "cache_creation_input_tokens": 100,
-        }
+    usage = NormalizedProviderUsage(
+        total_input_tokens=1000,
+        output_tokens=50,
+        uncached_input_tokens=100,
+        cache_read_tokens=800,
+        cache_write_tokens=100,
     )
-
     estimate = estimate_token_cost(
         usage,
         price_input=10.0,
@@ -132,9 +113,13 @@ def test_cache_cost_is_conservative_when_cache_rates_are_unknown() -> None:
 def test_cache_fallback_preserves_missing_rate_priority_and_explicit_zero(
     exact, price_input, price_read, price_write, output, mode, cost,
 ) -> None:
-    usage = normalize_anthropic_usage({
-        "cache_read_input_tokens": 7, "cache_creation_input_tokens": 13, "output_tokens": output,
-    })
+    usage = NormalizedProviderUsage(
+        total_input_tokens=20,
+        output_tokens=output,
+        uncached_input_tokens=0,
+        cache_read_tokens=7,
+        cache_write_tokens=13,
+    )
     estimate = estimate_token_cost(
         usage,
         price_input=price_input, price_output=None,

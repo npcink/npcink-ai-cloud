@@ -1997,7 +1997,6 @@ def test_admin_provider_connections_env_import_route_is_retired(
         tmp_path,
         settings_overrides={
             "openai_api_key": "openai-env-secret",
-            "openai_base_url": "https://env-openai.test/v1",
             "minimax_api_key": "minimax-env-secret",
             "minimax_group_id": "minimax-env-group",
         },

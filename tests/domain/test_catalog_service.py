@@ -685,6 +685,7 @@ def test_evidence_backed_vision_override_survives_catalog_refresh(
         database_url,
         providers={
             "openai": OpenAIProviderAdapter(
+                base_url="https://fixture.invalid/v1",
                 api_key="test-api-key",
                 model_metadata_overrides={
                     "gpt-5.4-mini": {

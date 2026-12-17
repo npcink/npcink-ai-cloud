@@ -270,8 +270,7 @@ class OpenAIProviderAdapter:
     def __init__(
         self,
         *,
-        base_url: str = "https://api.openai.com/v1",
-        environment_base_url: str = "",
+        base_url: str = "",
         api_key: str | None = None,
         organization: str | None = None,
         timeout_seconds: float = 30.0,
@@ -290,8 +289,9 @@ class OpenAIProviderAdapter:
         model_metadata_overrides: object = None,
         transport: httpx.BaseTransport | None = None,
     ) -> None:
-        # Environment fallback is not part of the saved, verifiable connection.
-        self.base_url = (base_url or environment_base_url).rstrip("/")
+        self.base_url = base_url.strip().rstrip("/")
+        if not self.base_url and (api_key or allow_http_without_api_key):
+            raise ValueError("HTTP provider requires an explicit base_url")
         self._responses_nonthinking_model = responses_nonthinking_model(
             base_url, default_reasoning_effort,
         )
