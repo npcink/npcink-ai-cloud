@@ -39,6 +39,7 @@ from app.adapters.providers.registry import (
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.providers.siliconflow import VL_DIMENSIONS, VL_MODEL, SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
@@ -82,6 +83,15 @@ from app.domain.runtime.provider_budget_policy import (
     cny_budget_policy_view,
     has_cny_budget_marker,
     invalid_native_budget_container,
+)
+from app.domain.site_knowledge.contracts import (
+    SITE_KNOWLEDGE_SEARCH_ABILITY,
+    SITE_KNOWLEDGE_SYNC_ABILITY,
+)
+from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_VECTOR_BASE_URL,
+    SITE_KNOWLEDGE_VECTOR_CONNECTION_ID,
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
 )
 
 SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET = "provider_account_spend_budget"
@@ -467,6 +477,69 @@ class ProviderBudgetService:
             )
         ):
             raise self._native_budget_error("image quote does not match the active route")
+
+    def claim_embedding_segment(
+        self, *, session: Session, run: RunRecord, request: ProviderExecutionRequest,
+        provider: ProviderAdapter,
+    ) -> Callable[[NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]]:
+        """One fixed text segment; price and cap must come from the admitted run."""
+        provider_id = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        quote = run.policy_json.get("embedding_price_cny") if isinstance(run.policy_json, dict) else None
+        if (
+            run.status != "running" or run.cancel_requested_at is not None
+            or run.ability_name not in (SITE_KNOWLEDGE_SYNC_ABILITY, SITE_KNOWLEDGE_SEARCH_ABILITY)
+            or (request.run_id, request.site_id, request.ability_name) != (run.run_id, run.site_id, run.ability_name)
+            or request.execution_kind != "embedding" or request.endpoint_variant != "embeddings"
+            or request.model_id != VL_MODEL or request.instance_id != f"{provider_id}-site-knowledge-embedding"
+            or type(request.retry_count) is not int or request.retry_count != 0
+            or any(getattr(request, field) is not None for field in TEXT_PRICE_FIELDS)
+            or not isinstance(quote, dict) or set(quote) != {
+                "model_id", "route", "unit", "source", "revision", "price_input", "max_input_tokens",
+            }
+            or quote["model_id"] != VL_MODEL or quote["source"] != "operator_embedding_price_cny"
+            or type(quote["max_input_tokens"]) is not int or not 0 < quote["max_input_tokens"] <= 2147483647
+            or set(request.input_payload) != {"text"} or not isinstance(request.input_payload["text"], str)
+            or not request.input_payload["text"].strip()
+            or len(request.input_payload["text"].encode()) > quote["max_input_tokens"]
+        ):
+            raise self._native_budget_error("invalid embedding request or frozen quote")
+        row = session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID)
+        config = row.config_json if row and isinstance(row.config_json, dict) else {}
+        if (
+            not row or not row.enabled or row.status != "ready" or row.source_role != "execution_source"
+            or row.provider_type != provider_id or config.get("kind") != provider_id
+            or config.get("provider_id") != provider_id or not row.secret_ciphertext
+            or row.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL or config.get("dimensions") != VL_DIMENSIONS
+            or config.get("metric") != "COSINE" or config.get("site_knowledge_model_id") != VL_MODEL
+            or config.get("model_ids") != [VL_MODEL] or config.get("capability_ids") != ["embedding"]
+            or type(provider) is not SiliconFlowProviderAdapter or provider.provider_id != provider_id
+            or provider.base_url != row.base_url or provider.extra_headers or not provider.api_key
+            or getattr(provider, "provider_connection_id", None) != row.connection_id
+            or getattr(provider, "connection_route", None) != (route := provider_connection_route(row))
+            or quote["route"] != route.identity
+        ):
+            raise self._native_budget_error("embedding route is not verified")
+        attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, request.instance_id, 0)
+        key = self._dispatch_key(run, provider_id, VL_MODEL, 0, request.budget_attempt_id)
+        tag = self._stable_id(json.dumps((run.site_id, request.instance_id, request.endpoint_variant,
+                                         request.input_payload["text"], quote), sort_keys=True))
+        cap = quote["max_input_tokens"]
+        upper = estimate_cny_text_cost(NormalizedProviderUsage(cap, 0, cap, 0, 0), quote).amount_cny
+        if upper is None:
+            raise self._native_budget_error("invalid embedding price")
+        if not request.budget_attempt_id:
+            self.require_fresh_source_group(session=session, run=run, provider_ids=(provider_id,))
+        receipt = self._claim_native(session, run, provider_id, request, key, tag, lambda: upper)
+        receipt.require_dispatch()
+
+        def settle(usage: NormalizedProviderUsage | None) -> AbstractContextManager[NativeTextBudgetSettlement]:
+            return self._native_settlement(
+                session=session, run=run, attempt=attempt, dispatch_key=key, quote_tag=tag,
+                claim_ids=receipt.claim_ids, tokens=(usage.total_input_tokens, 0) if usage else None,
+                price_dispatch=lambda: estimate_cny_text_cost(usage, quote) if usage else CnyTextCostEstimate(None, "usage_missing"),
+            )
+
+        return settle
 
     def claim_native_query(
         self, *, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,

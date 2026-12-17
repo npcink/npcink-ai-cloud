@@ -5918,6 +5918,7 @@ class RuntimeService:
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
+        policy.pop("embedding_price_cny", None)  # Only an admitted server snapshot can price segments.
         if request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY:
             policy.setdefault("allow_fallback", False)
         if request.execution_pattern == "whole_run_offload":

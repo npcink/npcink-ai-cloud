@@ -20,6 +20,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.repositories.runtime_repository import RuntimeRepository
+from app.core.db import get_session
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.article_review.identity import ABILITY as ARTICLE_REVIEW_ABILITY
@@ -36,6 +37,7 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
+from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 
 
 @dataclass(frozen=True, slots=True)
@@ -284,6 +286,41 @@ class RuntimeProviderExecutionService:
         if isinstance(outcome, ProviderExecutionError):
             raise outcome
         return outcome
+
+    def execute_embedding_segment(
+        self, *, database_url: str, request: ProviderExecutionRequest,
+    ) -> ProviderExecutionResult:
+        provider_id = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        provider = self.providers.get(provider_id)
+        with get_session(database_url) as session:
+            run = session.get(RunRecord, request.run_id)
+            if run is None or provider is None:
+                raise ProviderExecutionError("provider.budget_configuration_missing", "missing embedding parent or provider", retryable=False)
+            settle = self.native_guard().claim_embedding_segment(
+                session=session, run=run, request=request, provider=provider,
+            )
+            session.commit()
+            try:
+                outcome: ProviderExecutionResult | ProviderExecutionError = provider.execute(request)
+            except ProviderExecutionError as error:
+                outcome = error
+            usage = outcome.reported_usage
+            if usage is not None and (not usage.is_complete() or usage.output_tokens):
+                usage = None
+            with settle(usage) as proof:
+                self.record_provider_call(
+                    repository=RuntimeRepository(session), run=run, native_settlement=proof,
+                    command=ProviderCallEvidenceCommand(
+                        provider_id, request.model_id, request.instance_id, "unspecified",
+                        outcome.latency_ms if isinstance(outcome, ProviderExecutionResult) else 0,
+                        usage.total_input_tokens if usage else 0, 0, 0, 0, False,
+                        outcome.error_code if isinstance(outcome, ProviderExecutionError) else None,
+                    ),
+                )
+            session.commit()
+            if isinstance(outcome, ProviderExecutionError):
+                raise outcome
+            return outcome
 
     def execute_provider(
         self,
