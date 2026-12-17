@@ -702,19 +702,28 @@ class SiteKnowledgeVectorProfileAdminService:
                 status_code=502,
             ) from error
 
-        reported_model_id = str(result.output.get("model_id") or "").strip()
-        if reported_model_id != SITE_KNOWLEDGE_VECTOR_MODEL_ID:
+        if result.output.get("reported_model_id") != SITE_KNOWLEDGE_VECTOR_MODEL_ID:
             raise SiteKnowledgeVectorProfileAdminError(
                 "site_knowledge_vector_profile.model_mismatch",
                 "Embedding probe returned an unexpected model",
                 status_code=502,
             )
-        vector = _validated_embedding(result.output.get("embedding"))
+        try:
+            vector = _validated_embedding(result.output.get("embedding"))
+            squared_norm = sum(component * component for component in vector)
+        except OverflowError:
+            squared_norm = math.inf
+        if not 0 < squared_norm < math.inf:
+            raise SiteKnowledgeVectorProfileAdminError(
+                "site_knowledge_vector_profile.embedding_invalid",
+                "Embedding probe requires a finite nonzero vector norm",
+                status_code=502,
+            )
         return {
             "status": "ready",
             "provider_id": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
             "model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-            "dimensions": len(vector),
+            "dimensions": SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
             "metric": SITE_KNOWLEDGE_VECTOR_METRIC,
             "latency_ms": max(0, int(result.latency_ms)),
             "credential_value_exposure": "none",

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
+import httpx
 import pytest
 from sqlalchemy import select
 
@@ -74,12 +76,55 @@ def _probe_result(
     model_id: str = SITE_KNOWLEDGE_VECTOR_MODEL_ID,
 ) -> ProviderExecutionResult:
     return ProviderExecutionResult(
-        output={"embedding": vector, "model_id": model_id},
+        output={"embedding": vector, "model_id": model_id, "reported_model_id": model_id},
         latency_ms=24,
         tokens_in=8,
         tokens_out=0,
         cost=0.0,
     )
+
+
+def test_fixed_probe_requires_reported_model_and_nonzero_finite_vector(tmp_path, monkeypatch):
+    url = _sqlite_url(tmp_path)
+    init_schema(url)
+    service = SiteKnowledgeVectorProfileAdminService(url, _settings(url))
+    model = SITE_KNOWLEDGE_VECTOR_MODEL_ID
+    vector = [0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS
+    body = {"model": model, "data": [{"index": 0, "embedding": vector}]}
+    requests = []
+
+    def respond(request):
+        requests.append((request.method, request.url.path, json.loads(request.content)["model"]))
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(
+        vector_profile_module, "SiliconFlowProviderAdapter",
+        lambda **kw: SiliconFlowProviderAdapter(**kw, transport=httpx.MockTransport(respond)),
+    )
+    assert service.save_and_verify("synthetic")["provider"]["verified"] is True
+    original = service._load_connection()
+    assert original is not None
+    errors = [
+        ({}, vector, "model_mismatch"),
+        ({"model": None}, vector, "model_mismatch"),
+        ({"model": VL_MODEL}, vector, "model_mismatch"),
+        ({"model": model}, [0] * len(vector), "embedding_invalid"),
+        ({"model": model}, [10**400, *vector[1:]], "embedding_invalid"),
+        ({"model": model}, [1e308] * len(vector), "embedding_invalid"),
+    ]
+    for identity, values, code in errors:
+        body = {**identity, "data": [{"index": 0, "embedding": values}]}
+        with pytest.raises(SiteKnowledgeVectorProfileAdminError) as caught:
+            service.save_and_verify("synthetic-replacement")
+        assert caught.value.status_code == 502
+        assert caught.value.error_code == f"site_knowledge_vector_profile.{code}"
+        saved = service._load_connection()
+        assert saved.config_json == original.config_json
+        assert saved.last_tested_at == original.last_tested_at
+        assert saved.secret_ciphertext == original.secret_ciphertext
+        assert service.get_profile()["provider"]["verified"] is True
+    assert requests == [("POST", "/v1/embeddings", model)] * (1 + len(errors))
+    dispose_engine(url)
 
 
 def test_fixed_vector_profile_saves_only_after_a_valid_probe(
