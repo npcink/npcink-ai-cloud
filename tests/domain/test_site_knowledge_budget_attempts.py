@@ -33,15 +33,15 @@ class FakeEmbeddingProvider:
 
 
 def _settings(database_url: str) -> Settings:
-    return Settings(
+    settings = Settings(
         _env_file=None,
         environment="test",
         database_url=database_url,
-        site_knowledge_embedding_provider="openai",
         site_knowledge_embedding_model="test-embedding-model",
-        openai_api_key="local-test-key",
         site_knowledge_embedding_dimensions=2,
     )
+    settings.site_knowledge_embedding_provider = "fixture"
+    return settings
 
 
 def _run(run_id: str) -> RunRecord:
@@ -64,7 +64,7 @@ def _budget_setting(*, daily: float, monthly: float) -> ServiceSetting:
         status="ready",
         config_json={
             "providers": {
-                "openai": {
+                "fixture": {
                     "daily_usd": daily,
                     "monthly_usd": monthly,
                 }
@@ -75,7 +75,7 @@ def _budget_setting(*, daily: float, monthly: float) -> ServiceSetting:
 
 
 def test_site_knowledge_embeddings_use_distinct_attempts_and_replay_stops_dispatch(
-    tmp_path: Path,
+    tmp_path: Path, offline_embedding,
 ) -> None:
     database_url = f"sqlite+pysqlite:///{tmp_path / 'site-knowledge-budget-attempts.sqlite3'}"
     init_schema(database_url)
@@ -88,7 +88,7 @@ def test_site_knowledge_embeddings_use_distinct_attempts_and_replay_stops_dispat
         service = SiteKnowledgeService(
             session,
             settings=_settings(database_url),
-            providers={"openai": provider},
+            providers={"fixture": provider},
             budget_guard=ProviderBudgetService(),
             budget_run=_run(run_id),
         )
@@ -112,7 +112,7 @@ def test_site_knowledge_embeddings_use_distinct_attempts_and_replay_stops_dispat
         replay_service = SiteKnowledgeService(
             session,
             settings=_settings(database_url),
-            providers={"openai": replay_provider},
+            providers={"fixture": replay_provider},
             budget_guard=ProviderBudgetService(),
             budget_run=_run(run_id),
         )
@@ -126,7 +126,7 @@ def test_site_knowledge_embeddings_use_distinct_attempts_and_replay_stops_dispat
 
 
 def test_site_knowledge_embedding_budget_rejects_second_attempt_before_provider(
-    tmp_path: Path,
+    tmp_path: Path, offline_embedding,
 ) -> None:
     database_url = f"sqlite+pysqlite:///{tmp_path / 'site-knowledge-budget-cap.sqlite3'}"
     init_schema(database_url)
@@ -138,7 +138,7 @@ def test_site_knowledge_embedding_budget_rejects_second_attempt_before_provider(
         service = SiteKnowledgeService(
             session,
             settings=_settings(database_url),
-            providers={"openai": provider},
+            providers={"fixture": provider},
             budget_guard=ProviderBudgetService(),
             budget_run=_run("site-knowledge-budget-cap"),
         )
@@ -219,7 +219,7 @@ def test_local_embedding_after_cny_budget_save(tmp_path, monkeypatch, case):
         run = _run("local")
         if case == "old-claim":
             budget = _budget_setting(daily=1, monthly=5)
-            budget.config_json["providers"][pid] = budget.config_json["providers"].pop("openai")
+            budget.config_json["providers"][pid] = budget.config_json["providers"].pop("fixture")
             session.add(budget)
             session.commit()
             guard.claim_for_dispatch(

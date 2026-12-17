@@ -159,7 +159,7 @@ class _FakeEmbeddingProvider:
     display_name = "Fake Embedding"
     adapter_type = "embedding"
 
-    def __init__(self, provider_id: str = "openai") -> None:
+    def __init__(self, provider_id: str = "fixture") -> None:
         self.provider_id = provider_id
         self.requests: list[ProviderExecutionRequest] = []
 
@@ -213,6 +213,8 @@ def _build_client(
     }
     settings_kwargs.update(settings_overrides or {})
     settings = Settings(_env_file=None, **settings_kwargs)
+    if providers and "fixture" in providers:
+        settings.site_knowledge_embedding_provider = "fixture"
     runtime_queue = InMemoryRuntimeQueue()
     client = TestClient(
         create_app(
@@ -760,21 +762,19 @@ def test_status_remains_evidence_only_after_ai_credits_are_exhausted(
     assert status_provider_calls == []
 
 
-def test_media_projection_sync_and_natural_language_search(tmp_path: Path) -> None:
+def test_media_projection_sync_and_natural_language_search(
+    tmp_path: Path, offline_embedding,
+) -> None:
     embedding_provider = _FakeEmbeddingProvider()
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "openai",
-            "openai_api_key": "synthetic",
-        },
-        providers={"openai": embedding_provider},
+        providers={"fixture": embedding_provider},
     )
     _execute(client, _sync_payload(), idempotency_key="legacy-post-space-sync")
     RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": embedding_provider},
+        providers={"fixture": embedding_provider},
         runtime_queue=runtime_queue,
     ).process_next_queued_run(timeout_seconds=0)
     with get_session(database_url) as session:
@@ -822,13 +822,13 @@ def test_media_projection_sync_and_natural_language_search(tmp_path: Path) -> No
         RuntimeService(
             database_url,
             settings=settings,
-            providers={"openai": embedding_provider},
+            providers={"fixture": embedding_provider},
             runtime_queue=runtime_queue,
         ).process_next_queued_run(timeout_seconds=0)
         return RuntimeService(
             database_url,
             settings=settings,
-            providers={"openai": embedding_provider},
+            providers={"fixture": embedding_provider},
         ).get_run_result(run_id, site_id="site_alpha")
 
     worker_result = sync_media(idempotency_key="media-library-sync")
@@ -925,6 +925,7 @@ def test_media_projection_sync_and_natural_language_search(tmp_path: Path) -> No
 
 def test_sync_then_search_and_status_coverage(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    offline_embedding,
 ) -> None:
     quota_lookups = []
     resolve_limits = RuntimeService._resolve_site_knowledge_account_limit
@@ -936,10 +937,7 @@ def test_sync_then_search_and_status_coverage(
     monkeypatch.setattr(RuntimeService, "_resolve_site_knowledge_account_limit", observed_limits)
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "openai", "openai_api_key": "synthetic",
-        },
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
     )
     sync_result = _execute(client, _sync_payload(), idempotency_key="sync-then-search")
     run_id = sync_result["json"]["data"]["run_id"]
@@ -977,7 +975,7 @@ def test_sync_then_search_and_status_coverage(
     worker = RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
         runtime_queue=runtime_queue,
     )
     processed = worker.process_next_queued_run(timeout_seconds=0)
@@ -990,7 +988,7 @@ def test_sync_then_search_and_status_coverage(
     worker_result = RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
     ).get_run_result(run_id, site_id="site_alpha")
     assert worker_result["result"]["contract_version"] == "site_knowledge_sync.v1"
     assert worker_result["result"]["ownership"]["index_lifecycle_owner"] == "cloud_service"
@@ -1135,13 +1133,11 @@ def test_sync_then_search_and_status_coverage(
 
 def test_related_content_defaults_to_unique_documents_and_excludes_current_post(
     tmp_path: Path,
+    offline_embedding,
 ) -> None:
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "openai", "openai_api_key": "synthetic",
-        },
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
     )
     payload = _sync_payload()
     sync_input = payload["input"]
@@ -1174,7 +1170,7 @@ def test_related_content_defaults_to_unique_documents_and_excludes_current_post(
     worker = RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
         runtime_queue=runtime_queue,
     )
     assert worker.process_next_queued_run(timeout_seconds=0) is not None
@@ -1287,16 +1283,12 @@ def test_internal_link_search_rejects_partial_ascii_word_anchor() -> None:
 
 
 def test_document_search_returns_each_post_once_with_bounded_chunk_refs(
-    tmp_path: Path,
+    tmp_path: Path, offline_embedding,
 ) -> None:
     embedding_provider = _FakeEmbeddingProvider()
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "openai",
-            "openai_api_key": "synthetic",
-        },
-        providers={"openai": embedding_provider},
+        providers={"fixture": embedding_provider},
     )
     sync_payload = _sync_payload()
     sync_input = sync_payload["input"]
@@ -1314,7 +1306,7 @@ def test_document_search_returns_each_post_once_with_bounded_chunk_refs(
     RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": embedding_provider},
+        providers={"fixture": embedding_provider},
         runtime_queue=runtime_queue,
     ).process_next_queued_run(timeout_seconds=0)
 
@@ -1344,7 +1336,7 @@ def test_document_search_returns_each_post_once_with_bounded_chunk_refs(
     assert result["result_grouping"]["returned_count"] == 1
 
 
-@pytest.mark.parametrize("indexed_provider", ["deterministic", "tei"])
+@pytest.mark.parametrize("indexed_provider", ["deterministic", "tei", "openai"])
 def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
     tmp_path: Path, indexed_provider: str,
 ) -> None:
@@ -1355,11 +1347,11 @@ def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
         settings=settings,
         runtime_queue=runtime_queue,
     ).process_next_queued_run(timeout_seconds=0)
-    if indexed_provider == "tei":
+    if indexed_provider != "deterministic":
         with get_session(database_url) as session:
-            session.execute(update(SiteKnowledgeChunk).values(embedding_model="tei:BAAI/bge-m3"))
+            session.execute(update(SiteKnowledgeChunk).values(embedding_model=f"{indexed_provider}:BAAI/bge-m3"))
             session.commit()
-    settings.site_knowledge_embedding_provider = "openai"
+    settings.site_knowledge_embedding_provider = "siliconflow"
 
     result = _execute(
         client,
@@ -1381,7 +1373,7 @@ def test_search_fails_closed_when_index_and_query_embedding_spaces_differ(
     }
     assert result["retrieval_readiness"] == {
         "status": "embedding_space_mismatch",
-        "query_embedding_model": "openai:BAAI/bge-m3",
+        "query_embedding_model": "siliconflow:BAAI/bge-m3",
         "indexed_embedding_models": [f"{indexed_provider}:BAAI/bge-m3"],
         "action": "rebuild_index_with_current_embedding_model",
     }
@@ -1525,19 +1517,17 @@ def test_search_intents_return_product_workflow_metadata(tmp_path: Path) -> None
 
 def test_search_intents_support_copilot_duplicate_and_cluster_workflows(
     tmp_path: Path,
+    offline_embedding,
 ) -> None:
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "openai", "openai_api_key": "synthetic",
-        },
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
     )
     _execute(client, _sync_payload(), idempotency_key="high-value-workflows-sync")
     RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": _FakeEmbeddingProvider()},
+        providers={"fixture": _FakeEmbeddingProvider()},
         runtime_queue=runtime_queue,
     ).process_next_queued_run(timeout_seconds=0)
 
@@ -2836,7 +2826,10 @@ def test_zilliz_connection_failure_finishes_run_and_worker_processes_next_run(
         assert list(session.scalars(select(CreditLedgerEntry))) == []
 
 
-def test_site_knowledge_rejects_retired_tei_even_with_matching_model(tmp_path: Path) -> None:
+@pytest.mark.parametrize("provider", ["tei", "openai"])
+def test_site_knowledge_rejects_retired_embedding_even_with_matching_model(
+    tmp_path: Path, provider: str,
+) -> None:
     with pytest.raises(ValidationError, match="site_knowledge_embedding_provider"):
         Settings(
             _env_file=None,
@@ -2844,7 +2837,8 @@ def test_site_knowledge_rejects_retired_tei_even_with_matching_model(tmp_path: P
             environment="test",
             database_url=_sqlite_url(tmp_path),
             redis_url="redis://localhost:6379/0",
-            site_knowledge_embedding_provider="tei",
+            site_knowledge_embedding_provider=provider,
+            openai_api_key="synthetic",
             site_knowledge_embedding_model="BAAI/bge-m3",
             tei_provider_enabled=True,
             tei_base_url="http://tei.local",
@@ -2868,17 +2862,11 @@ def test_site_knowledge_siliconflow_embedding_requires_cloud_managed_key(
         )
 
 
-def test_sync_records_injected_embedding_usage(tmp_path: Path) -> None:
+def test_sync_records_injected_embedding_usage(tmp_path: Path, offline_embedding) -> None:
     provider = _FakeEmbeddingProvider()
     database_url, settings, runtime_queue, client = _build_client(
         tmp_path,
-        settings_overrides={
-            "site_knowledge_embedding_provider": "openai",
-            "site_knowledge_embedding_model": "BAAI/bge-m3",
-            "site_knowledge_embedding_dimensions": 1024,
-            "openai_api_key": "synthetic",
-        },
-        providers={"openai": provider},
+        providers={"fixture": provider},
     )
     sync_payload = _sync_payload()
     sync_input = sync_payload["input"]
@@ -2889,7 +2877,7 @@ def test_sync_records_injected_embedding_usage(tmp_path: Path) -> None:
     RuntimeService(
         database_url,
         settings=settings,
-        providers={"openai": provider},
+        providers={"fixture": provider},
         runtime_queue=runtime_queue,
     ).process_next_queued_run(timeout_seconds=0)
 
@@ -2914,10 +2902,10 @@ def test_sync_records_injected_embedding_usage(tmp_path: Path) -> None:
         credit_entries = list(
             session.scalars(select(CreditLedgerEntry).where(CreditLedgerEntry.run_id == run_id))
         )
-    assert chunk.embedding_model == "openai:BAAI/bge-m3"
+    assert chunk.embedding_model == "fixture:BAAI/bge-m3"
     assert chunk.embedding_json == [0.25] * 1024
     assert provider_calls
-    assert provider_calls[0].provider_id == "openai"
+    assert provider_calls[0].provider_id == "fixture"
     assert provider_calls[0].model_id == "BAAI/bge-m3"
     assert provider_calls[0].tokens_in == 1
     assert [event.meter_key for event in meter_events] == [

@@ -241,25 +241,6 @@ def _present_usage_values(payload: dict[str, Any], *fields: str) -> tuple[object
     return tuple(payload[field] for field in fields if field in payload)
 
 
-def normalize_anthropic_usage(usage: object) -> NormalizedProviderUsage:
-    payload = usage if isinstance(usage, dict) else {}
-    uncached_input_tokens = _nonnegative_int(payload.get("input_tokens"))
-    cache_read_tokens = _nonnegative_int(payload.get("cache_read_input_tokens"))
-    cache_write_tokens = _nonnegative_int(payload.get("cache_creation_input_tokens"))
-    return NormalizedProviderUsage(
-        total_input_tokens=(
-            uncached_input_tokens + cache_read_tokens + cache_write_tokens
-        ),
-        output_tokens=_nonnegative_int(payload.get("output_tokens")),
-        uncached_input_tokens=uncached_input_tokens,
-        cache_read_tokens=cache_read_tokens,
-        cache_write_tokens=cache_write_tokens,
-        reasoning_tokens=_nonnegative_int(
-            _nested_value(payload, "output_tokens_details", "thinking_tokens")
-        ),
-    )
-
-
 def estimate_token_cost(
     usage: NormalizedProviderUsage,
     *,
@@ -573,15 +554,6 @@ def _estimate_content_tokens(value: object) -> int:
     if value is None:
         return 0
     return estimate_text_tokens(str(value))
-
-
-def _nested_value(payload: dict[str, Any], *path: str) -> object:
-    current: object = payload
-    for key in path:
-        if not isinstance(current, dict):
-            return None
-        current = current.get(key)
-    return current
 
 
 def _safe_json_dumps(value: object) -> str:

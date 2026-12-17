@@ -1660,8 +1660,6 @@ class SiteKnowledgeService:
             return float(self.settings.ollama_timeout_seconds)
         if self.embedding_provider_id == "siliconflow":
             return float(self.settings.siliconflow_timeout_seconds)
-        if self.embedding_provider_id == "openai":
-            return float(self.settings.openai_timeout_seconds)
         raise SiteKnowledgeBackendError(
             "site_knowledge.embedding_provider_missing", "unsupported embedding provider"
         )

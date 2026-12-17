@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 
 from app.adapters.callbacks.base import RuntimeCallbackDispatcher
 from app.adapters.callbacks.http import HttpRuntimeCallbackDispatcher
-from app.adapters.providers.anthropic import AnthropicProviderAdapter
 from app.adapters.providers.base import (
     IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE,
     ProviderAdapter,
@@ -1283,6 +1282,7 @@ def test_image_generation_provider_errors_never_publish_upstream_bodies(
     leaked_base64 = "c2Vuc2l0aXZlLWltYWdlLWJ5dGVz"
     leaked_prompt = "UPSTREAM-PRIVATE-PROMPT-ECHO"
     provider = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(
             lambda _request: httpx.Response(
@@ -4626,6 +4626,7 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
 
     providers: dict[str, ProviderAdapter] = {
         OpenAIProviderAdapter.provider_id: OpenAIProviderAdapter(
+            base_url="https://fixture.invalid/v1",
             api_key="test-api-key",
             transport=httpx.MockTransport(handler),
         )
@@ -4670,83 +4671,6 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
     else:
         assert result["status"] == "succeeded"
         assert result["result"]["output_text"] == "transport-backed response"
-
-    dispose_engine(database_url)
-
-
-def test_execute_route_can_use_anthropic_http_provider_transport(tmp_path: Path) -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        if request.url.path.endswith("/v1/models"):
-            assert request.headers["x-api-key"] == "test-api-key"
-            return httpx.Response(
-                200,
-                json={
-                    "data": [
-                        {"id": "claude-3-5-haiku-latest"},
-                        {"id": "claude-3-7-sonnet-latest"},
-                        {"id": "claude-3-opus-latest"},
-                    ]
-                },
-            )
-
-        if request.url.path.endswith("/v1/messages"):
-            payload = json.loads(request.content.decode("utf-8"))
-            assert payload["model"] == "claude-3-7-sonnet-latest"
-            assert payload["messages"][0]["content"] == "anthropic route request"
-            return httpx.Response(
-                200,
-                json={
-                    "model": "claude-3-7-sonnet-latest",
-                    "content": [{"type": "text", "text": "anthropic route response"}],
-                    "usage": {"input_tokens": 14, "output_tokens": 7},
-                    "stop_reason": "end_turn",
-                },
-            )
-
-        raise AssertionError(f"unexpected request path: {request.url.path}")
-
-    providers: dict[str, ProviderAdapter] = {
-        AnthropicProviderAdapter.provider_id: AnthropicProviderAdapter(
-            api_key="test-api-key",
-            transport=httpx.MockTransport(handler),
-        )
-    }
-    database_url, client = _build_client(tmp_path, providers=providers)
-    payload = {
-        "site_id": "site_alpha",
-        "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
-        "channel": "openapi",
-        "execution_kind": "text",
-        "profile_id": "text.balanced",
-        "idempotency_key": "idem-anthropic-http-001",
-        "trace_id": "traceanthropichttp001000000000000",
-        "input": {
-            "messages": [
-                {"role": "user", "content": "anthropic route request"},
-            ],
-            "max_tokens": 256,
-        },
-    }
-    body = json.dumps(payload).encode("utf-8")
-    headers = merge_json_headers(
-        build_auth_headers(
-            "POST",
-            "/v1/runtime/execute",
-            site_id="site_alpha",
-            idempotency_key="idem-anthropic-http-001",
-            trace_id="traceanthropichttp001000000000000",
-            body=body,
-        )
-    )
-
-    response = client.post("/v1/runtime/execute", content=body, headers=headers)
-
-    assert response.status_code == 200
-    response_payload = response.json()["data"]
-    assert response_payload["provider_id"] == "anthropic"
-    assert response_payload["model_id"] == "claude-3-7-sonnet-latest"
-    assert response_payload["result"]["output_text"] == "anthropic route response"
-    assert response_payload["provider_call_count"] == 1
 
     dispose_engine(database_url)
 

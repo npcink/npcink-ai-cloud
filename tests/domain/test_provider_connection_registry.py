@@ -94,7 +94,6 @@ def _settings(database_url: str) -> Settings:
         browser_origin_allowlist="https://cloud.example.com",
         trusted_host_allowlist="cloud.example.com",
         openai_api_key="env-openai-key",
-        openai_base_url="https://env-openai.example/v1",
     )
 
 
@@ -342,18 +341,16 @@ def test_connection_timeout_precedence_and_identity(
 def test_flash_responses_default_only_expires_evidence_for_changed_requests(
     url: str, model: str, endpoint: str, effort: str | None, changed: bool,
 ) -> None:
-    settings = _settings("sqlite+pysqlite:///:memory:")
-    settings.openai_base_url = "https://api.deepseek.com"
     connection = ProviderConnection(
         connection_id="direct", provider_type="openai_compatible", base_url=url,
         config_json={"secretless": True, "default_reasoning_effort": effort},
     )
     adapter = OpenAIProviderAdapter(
-        base_url=url, environment_base_url=settings.openai_base_url,
+        base_url=url,
         model_namespace_prefix="direct",
         default_reasoning_effort=effort,
     )
-    assert adapter.base_url == (url or settings.openai_base_url).rstrip("/")
+    assert adapter.base_url == url.rstrip("/")
     routes = provider_route_identities([connection])
     route = routes["direct"]
     instance = CatalogInstance(
@@ -1703,14 +1700,14 @@ def test_empty_provider_connection_registry_preserves_explicit_runtime_settings(
     settings = _settings(database_url)
     settings.image_source_unsplash_access_key = "unmanaged-key"
     settings.image_source_provider = "unsplash"
-    settings.site_knowledge_embedding_provider = "openai"
+    settings.site_knowledge_embedding_provider = "siliconflow"
     settings.site_knowledge_embedding_model = "BAAI/bge-m3"
 
     projection = apply_provider_connection_runtime_settings(settings)
 
     assert projection.applied_count == 0
     assert settings.image_source_provider == "unsplash"
-    assert settings.site_knowledge_embedding_provider == "openai"
+    assert settings.site_knowledge_embedding_provider == "siliconflow"
     assert settings.site_knowledge_embedding_model == "BAAI/bge-m3"
 
     with get_session(database_url) as session:

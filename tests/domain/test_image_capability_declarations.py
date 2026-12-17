@@ -170,6 +170,7 @@ def test_disabled_capability_rejects_stale_binding_before_upstream_dispatch() ->
         return httpx.Response(500)
 
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1",
         api_key="test-only-key",
         transport=httpx.MockTransport(dispatch),
         model_namespace_prefix="gateway",

@@ -1618,6 +1618,7 @@ def test_prod_env_files_use_canonical_admin_names_and_do_not_expose_ai_provider_
     assert "NPCINK_CLOUD_OPENAI_COMPATIBLE_" not in readme_text
     assert "NPCINK_CLOUD_OPENAI_API_KEY=" not in env_example_text
     assert "NPCINK_CLOUD_OPENAI_BASE_URL=" not in env_example_text
+    assert "NPCINK_CLOUD_OPENAI_BASE_URL" not in Path("docker-compose.prod.yml").read_text()
     assert "NPCINK_CLOUD_MINIMAX_API_KEY=" not in env_example_text
     assert "NPCINK_CLOUD_MINIMAX_BASE_URL=" not in env_example_text
     assert "NPCINK_CLOUD_ANTHROPIC_API_KEY=" not in env_example_text
@@ -1983,7 +1984,7 @@ def test_settings_ignore_retired_admin_and_openai_aliases(monkeypatch) -> None:
 
     assert settings.admin_session_secret == "a" * 32
     assert settings.openai_api_key in {None, ""}
-    assert settings.openai_base_url == "https://api.openai.com/v1"
+    assert not hasattr(settings, "openai_base_url")
     assert settings.site_knowledge_jina_api_key in {None, ""}
 
 
