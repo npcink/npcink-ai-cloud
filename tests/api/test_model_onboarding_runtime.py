@@ -10,18 +10,23 @@ from sqlalchemy import select
 from app.adapters.providers.base import ProviderCatalogSnapshot
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import build_enabled_connection_provider_adapters
+from app.adapters.providers.route_identity import provider_connection_route
 from app.core.db import get_session
 from app.core.models import (
     CatalogInstance,
     CatalogModel,
     CatalogRevision,
+    ProviderBudgetClaim,
     ProviderCallRecord,
     ProviderConnection,
     RoutingBinding,
+    ServiceSetting,
     Site,
 )
-from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT
+from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
+from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
+from app.domain.runtime.provider_budget import SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET
 from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
@@ -51,9 +56,16 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[str]], lis
             return httpx.Response(200, json={"data": [
                 {"id": model_id, "tier": "balanced"} for model_id in available
             ]})
-        model = json.loads(request.content)["model"]
+        payload = json.loads(request.content)
+        model = payload["model"]
         calls.append((key, model))
         assert model in available
+        if request.url.path.endswith("/responses"):
+            assert request.method == "POST" and "input" in payload and "messages" not in payload
+            return httpx.Response(200, json={
+                "model": model, "status": "completed", "output_text": "fixture response",
+                "usage": {"input_tokens": 12, "output_tokens": 8, "total_tokens": 20},
+            })
         return httpx.Response(200, json={
             "model": model,
             "choices": [{
@@ -116,6 +128,56 @@ def test_provider_id_collision_does_not_overwrite_existing_connection(
     }).is_success
 
 
+def seed_responses_trial(db: str, catalog_id: str, *, missing: str = "") -> None:
+    """Bind synthetic evidence and pricing to the actual saved account and catalog instance."""
+    with get_session(db) as session:
+        connection = session.get_one(ProviderConnection, "first-gateway")
+        model = session.get_one(CatalogModel, catalog_id)
+        instance = session.scalars(select(CatalogInstance).where(
+            CatalogInstance.model_id == catalog_id,
+            CatalogInstance.provider_id == model.provider_id,
+        )).one()
+        instance.endpoint_variant = "chat_completions" if missing == "responses" else "responses"
+        instance.capability_tags = ["text"]
+        binding = text_dispatch_fingerprint(instance, provider_connection_route(connection))
+        assert binding and model.revision
+        if missing != "quote":
+            model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
+                "unit": CNY_TEXT_PRICE_UNIT, "source": "operator_text_price_cny",
+                "revision": model.revision, "route_fingerprint": binding,
+                "price_input": 2, "price_output": 8,
+            }}
+        if missing != "budget":
+            session.add(ServiceSetting(
+                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
+                enabled=True, status="ready", config_json={"providers": {
+                    model.provider_id: {"daily_cny": 1, "monthly_cny": 10},
+                }},
+            ))
+        session.commit()
+    if missing != "evidence":
+        seed_verified_text_model_evidence(db)
+
+
+@pytest.mark.parametrize("missing", ["responses", "evidence", "quote", "budget"])
+def test_model_trial_requires_verified_priced_responses_and_budget(
+    tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]], missing: str,
+) -> None:
+    db, client = _build_client(tmp_path, providers={})
+    assert mutate(client, "POST", "", "create", supplier()).is_success
+    assert mutate(client, "POST", "/first-gateway/test", "sync").is_success
+    seed_responses_trial(db, "deepseek/zeta", missing=missing)
+    upstream[1].clear()
+    rejected = mutate(client, "POST", "/first-gateway/model-tests", f"missing-{missing}", {
+        "model_id": "zeta", "prompt": "fixture title",
+    })
+    assert rejected.status_code == 409, rejected.text
+    assert rejected.json()["error_code"] == "model_test.native_pricing_unavailable"
+    assert upstream[1] == []
+    with get_session(db) as session:
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+
+
 @pytest.mark.parametrize(("provider_id", "prefix", "upstream_id", "catalog_id"), [
     ("qwen", None, "Qwen/Max", "qwen/Qwen/Max"),
     ("deepseek", " /local/ ", "Vendor/Max", "local/Vendor/Max"),
@@ -142,13 +204,17 @@ def test_saved_model_id_round_trips_from_account_to_request(
         assert list(session.scalars(select(CatalogModel.model_id).where(
             CatalogModel.provider_id == provider_id,
         ))) == [catalog_id]
+    seed_responses_trial(db, catalog_id)
     calls.clear()
     for key, model_id in [("raw", upstream_id), ("catalog", catalog_id)]:
         result = mutate(client, "POST", "/first-gateway/model-tests", key, {
             "model_id": model_id, "prompt": "fixture title",
         })
         assert result.is_success, result.text
-        assert result.json()["data"]["model_id"] == catalog_id
+        data = result.json()["data"]
+        assert data["model_id"] == data["requested_model_id"] == catalog_id
+        assert data["reported_model_id"] == upstream_id
+        assert data["output_text"] == "fixture response"
     assert calls == [("fixture-key-a", upstream_id)] * 2
 
 
@@ -182,11 +248,14 @@ def test_replacement_key_proves_retained_models_before_switching_accounts(
     with get_session(db) as session:
         unchanged = session.get(ProviderConnection, "first-gateway")
         assert unchanged is not None and unchanged.secret_ciphertext == original_ciphertext
+    seed_responses_trial(db, "deepseek/zeta")
+    calls.clear()
     exact_test = mutate(client, "POST", "/first-gateway/model-tests", "still-old", {
         "model_id": "zeta", "prompt": "fixture title",
     })
     assert exact_test.is_success, exact_test.text
-    assert calls[-1] == ("fixture-key-a", "zeta")
+    assert exact_test.json()["data"]["output_text"] == "fixture response"
+    assert calls == [("fixture-key-a", "zeta")]
     accounts["fixture-key-b"] = ["zeta"]
     assert mutate(client, "PATCH", "/first-gateway", "replace-good", replacement).is_success
     assert calls[-1] == ("fixture-key-b", "catalog")

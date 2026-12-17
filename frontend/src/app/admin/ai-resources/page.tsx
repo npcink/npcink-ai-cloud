@@ -2304,10 +2304,10 @@ function AiResourcesContent() {
                                               modelMetadataOverrides: updateImageCapabilities(providerConnectionForm.modelMetadataOverrides, displayModelId, overrideKey, capabilities),
                                             } })}
                                           /> : null}
-                                      {savedProviderConnection?.enabled && savedProviderConnection.configured && row.selected && row.catalog && ['text', 'vision'].includes(row.feature || '') && (savedProviderConnection.model_ids || []).some(id => [...modelIdentityKeys(id, modelNamespacePrefix)].some(key => modelIdentityKeys(row.modelId, modelNamespacePrefix).has(key))) ? <button
+                                      {savedProviderConnection?.enabled && savedProviderConnection.configured && row.selected && row.catalog && row.feature === 'text' && (savedProviderConnection.model_ids || []).some(id => [...modelIdentityKeys(id, modelNamespacePrefix)].some(key => modelIdentityKeys(row.modelId, modelNamespacePrefix).has(key))) ? <button
                                         type="button" disabled={capabilityDraftDirty || directoryStale} className="mb-2 block text-xs font-semibold text-blue-700 underline disabled:opacity-50 dark:text-blue-300"
                                         aria-label={t('admin.model_test.named', { name: displayModelId })}
-                                        onClick={() => setModelTestTarget({ connectionId: savedProviderConnection.connection_id, supplierName: savedProviderConnection.display_name, modelId: row.catalog!.model_id, displayModelId, namespacePrefix: modelNamespacePrefix, capability: row.feature === 'vision' || row.catalog?.capability_tags?.includes('vision') ? 'vision' : 'text' })}
+                                        onClick={() => setModelTestTarget({ connectionId: savedProviderConnection.connection_id, supplierName: savedProviderConnection.display_name, modelId: row.catalog!.model_id, displayModelId, namespacePrefix: modelNamespacePrefix })}
                                       >{t('admin.model_test.title')}</button> : null}
                                           <div className="mt-2 grid gap-1 border-l border-slate-200 pl-3 text-[11px] leading-5 text-slate-500 dark:border-slate-700 dark:text-slate-400">
                                             {row.reference ? <p>{row.reference.source_label} · {aiText('reference_updated', 'Updated')}: {formatDate(row.reference.synced_at)}</p> : null}
