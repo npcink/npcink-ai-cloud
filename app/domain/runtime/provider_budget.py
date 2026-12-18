@@ -486,9 +486,9 @@ class ProviderBudgetService:
             or not row.secret_ciphertext
             or type(provider) is not SiliconFlowProviderAdapter
             or provider.provider_id != provider_id
-            or provider.base_url != row.base_url
-            or provider.extra_headers
-            or not provider.api_key
+            or getattr(provider, "base_url", None) != row.base_url
+            or getattr(provider, "extra_headers", None) != {}
+            or not getattr(provider, "api_key", None)
             or getattr(provider, "provider_connection_id", None) != row.connection_id
             or getattr(provider, "connection_route", None)
             != (route := provider_connection_route(row))
