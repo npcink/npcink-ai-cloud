@@ -33,7 +33,7 @@ export function severityLabel(severity: string, t: TranslationFn): string {
     ? t('admin.troubleshooting.severity_error', {}, 'Error')
     : statusTone(severity) === 'warning'
       ? t('admin.troubleshooting.severity_warning', {}, 'Warning')
-      : severity === 'notice' ? t('admin.troubleshooting.severity_notice') : t('common.unknown');
+      : severity === 'notice' || severity === 'info' ? t('admin.troubleshooting.severity_notice') : t('common.unknown');
 }
 
 export function issueImpact(code: string, t: TranslationFn): string {
