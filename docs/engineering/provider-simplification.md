@@ -1,5 +1,9 @@
 # 文本供应商简化决策与变更记录
 
+**2026-12-18｜M4 `4ffec9ad` 合成实测，不代表生产或 WordPress 体验。** DeepSeek 通搜和知乎内容各返回 3 条；Fetch 有正文但最终地址未验证，只能预览。Flash Responses 三轮工具配对及终答通过。热榜网络异常，未取得 HTTP 状态；Kolors 返回同时含 `data` 和 `images`，`ambiguous_lists` 不证明两者等价，不能随便选一组放行。8 次授权已关闭，不补发。
+
+**直接 `web_search.v1` 的 `no_store` 防回归。** 该版本的签名首答成功，但重放能取回搜索结果及网页片段。通搜、Fetch、知乎内容和热榜使用同一条临时首答路径；持久结果只留 `stored=false,status=omitted`，保留计量。用 `test_no_store_lookup_returns_content_only_once` 同查首答、重放、数据库和派发次数；不要另建缓存、在 WordPress 遮盖问题或据此承诺供应商零留存。服务声明 `deepseek_search` 和预算账户 `deepseek` 不是同一字段。
+
 **供应商不是能力（2026-12-18）。** 见[唯一凭据决策](simplification-decisions.md)。Search 找资料，Fetch 只读明确指定的网页，不隐式抓取；知乎不参与通搜。模型内置工具与独立接口不可混算。Kolors 单张探针在 5595dc73 返回 `capability_probe.image_invalid`，日月零元预占、实际金额未知；不能据此判定供应商扣费或图片已交付。不得重放授权。
 
 **2026-12-18｜新派发只认人民币，覆盖以下旧快照。** 保留 Responses 文本、原生单张生图、搜索／Fetch／图库及受管向量分段和重排的既有人民币链；支持不等于已配置。旧视觉与图片取证、编辑、MiniMax 语音、Advisor 摘要、旧 BGE-M3 保存验证等没有原生预算的外部步骤停止，返回 `provider.budget_configuration_missing`，不自动改投。前置翻译、脚本等独立已报价步骤可能已产生费用；零派发只指被拒步骤。Advisor 保留确定性结果。M4 本地 Ollama 不切换、不重建索引。

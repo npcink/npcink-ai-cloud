@@ -53,7 +53,7 @@ class RuntimeResultNormalizationService:
             )
 
         if command.connector_envelope is not None:
-            prepared_output = self._prepare_result_for_storage(
+            prepared_output = self.prepare_result_for_storage(
                 provider_output,
                 storage_mode=command.storage_mode,
             )
@@ -64,7 +64,7 @@ class RuntimeResultNormalizationService:
                 usage=command.usage,
             )
         else:
-            prepared_result = self._prepare_result_for_storage(
+            prepared_result = self.prepare_result_for_storage(
                 response_output,
                 storage_mode=command.storage_mode,
             )
@@ -91,7 +91,7 @@ class RuntimeResultNormalizationService:
         )
 
     @staticmethod
-    def _prepare_result_for_storage(
+    def prepare_result_for_storage(
         result_json: dict[str, Any],
         *,
         storage_mode: str,

@@ -547,3 +547,68 @@ def test_fetch_cannot_borrow_search_quote_or_change_source(
         assert not session.scalar(select(ProviderBudgetClaim)) and not session.scalar(
             select(ProviderCallRecord)
         )
+
+
+@pytest.mark.parametrize(
+    "source", ["deepseek_search", "deepseek_fetch", "zhihu_search", "zhihu_hot_list"]
+)
+def test_no_store_lookup_returns_content_only_once(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+) -> None:
+    db, client = _build_client(tmp_path)
+    fields = {}
+    if source == "deepseek_fetch":
+        url = "https://example.org/page"
+        fields.update(query=url, source_url=url, intent="source_extraction_preview", max_results=1)
+        mode, body = "page_content", {"title": "Title", "content": "unique-preview"}
+    elif source.startswith("zhihu"):
+        intent = "zhihu_research" if source == "zhihu_search" else "zhihu_hot_topics"
+        fields.update(provider="zhihu", intent=intent, managed_source=intent, source_type=source)
+        mode = source
+        body = {
+            "Code": 0,
+            "Data": {
+                "Items": [
+                    {
+                        "Title": "unique-preview",
+                        "Url": "https://example.org/a",
+                        "Summary": "Summary",
+                    }
+                ]
+            },
+        }
+    else:
+        mode = "ok"
+        body = {
+            "results": [
+                {
+                    "title": "unique-preview",
+                    "url": "https://example.org/a",
+                    "snippet": "text",
+                    "rerank_score": 2,
+                }
+            ]
+        }
+    seed_search(client.app.state.services.settings, mode)
+    sent = []
+
+    def send(self: object, request: httpx.Request) -> httpx.Response:
+        sent.append(request.method)
+        return httpx.Response(200, json=body)
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    payload = _payload(fields)
+    payload.update(storage_mode="no_store", retention_ttl=0, policy={"allow_fallback": False})
+    first = _execute(client, payload).json()["data"]
+    assert first["status"] == "succeeded" and "unique-preview" in json.dumps(first["result"])
+    replay = _execute(client, payload, nonce="lookup-replay").json()["data"]
+    assert replay["idempotent_replay"] and len(sent) == 1
+    assert "unique-preview" not in json.dumps(replay)
+    with get_session(db) as session:
+        run = session.get_one(RunRecord, first["run_id"])
+        assert run.result_json == {"stored": False, "status": "omitted"}
+        assert run.input_json == {} and run.execution_input_ciphertext is None
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
+        assert len(list(session.scalars(select(ProviderBudgetClaim)))) == 2

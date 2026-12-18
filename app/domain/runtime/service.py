@@ -3834,6 +3834,12 @@ class RuntimeService:
             run,
             usage_context=usage_context,
         )
+        storage_mode = self._get_storage_mode(run.policy_json or {})
+        if storage_mode == RUNTIME_STORAGE_MODE_NO_STORE:
+            set_transient_runtime_result(run, result_json)
+            result_json = self.result_normalization_service.prepare_result_for_storage(
+                result_json, storage_mode=storage_mode,
+            )
         self.run_lifecycle_service.succeed_run(
             repository,
             run,
