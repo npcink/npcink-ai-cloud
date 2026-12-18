@@ -12,7 +12,7 @@ from app.adapters.providers.base import ProviderExecutionError, ProviderExecutio
 from app.adapters.providers.compatibility import NormalizedProviderUsage
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
-from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
+from app.domain.hosted_model_defaults import CATALOG_IMAGE_GENERATION_MODEL_ID
 
 
 @pytest.mark.parametrize("endpoint", ["responses", "chat_completions"])
@@ -310,7 +310,7 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
                         "context_window": 8192,
                     },
                     {
-                        "id": GROK_IMAGINE_IMAGE_MODEL_ID,
+                        "id": CATALOG_IMAGE_GENERATION_MODEL_ID,
                     },
                 ]
             },
@@ -328,7 +328,7 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
     assert [model.model_id for model in snapshot.models] == [
         "gpt-4.1-mini",
         "gpt-4.1",
-        GROK_IMAGINE_IMAGE_MODEL_ID,
+        CATALOG_IMAGE_GENERATION_MODEL_ID,
         "text-embedding-3-small",
     ]
     assert snapshot.models[0].instances[0].endpoint_variant == "chat_completions"
@@ -667,7 +667,9 @@ def test_openai_adapter_sample_catalog_includes_hosted_image_generation() -> Non
     adapter = OpenAIProviderAdapter()
 
     snapshot = adapter.fetch_catalog()
-    model = next(item for item in snapshot.models if item.model_id == GROK_IMAGINE_IMAGE_MODEL_ID)
+    model = next(
+        item for item in snapshot.models if item.model_id == CATALOG_IMAGE_GENERATION_MODEL_ID
+    )
 
     assert model.feature == "image_generation"
     assert model.instances[0].endpoint_variant == "image_generations"
@@ -1654,7 +1656,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
         assert request.url.path.endswith("/images/generations")
         assert request.headers["accept-encoding"] == "identity"
         payload = json.loads(request.content.decode("utf-8"))
-        assert payload["model"] == GROK_IMAGINE_IMAGE_MODEL_ID
+        assert payload["model"] == CATALOG_IMAGE_GENERATION_MODEL_ID
         assert payload["prompt"] == "A clean product photo of a red running shoe"
         assert payload["aspect_ratio"] == "16:9"
         assert payload["resolution"] == "high"
@@ -1663,7 +1665,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
         return httpx.Response(
             200,
             json={
-                "model": GROK_IMAGINE_IMAGE_MODEL_ID,
+                "model": CATALOG_IMAGE_GENERATION_MODEL_ID,
                 "data": [
                     {
                         "url": "https://example.test/generated-one.png",
@@ -1693,7 +1695,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
         _build_request(
             execution_kind="image_generation",
             endpoint_variant="image_generations",
-            model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+            model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
             input_payload={
                 "prompt": "A clean product photo of a red running shoe",
                 "aspect_ratio": "16:9",
@@ -1704,7 +1706,7 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
     )
 
     assert result.output == {
-        "model_id": GROK_IMAGINE_IMAGE_MODEL_ID,
+        "model_id": CATALOG_IMAGE_GENERATION_MODEL_ID,
         "candidate_count": 1,
         "usage": {"prompt_tokens": 12},
     }
@@ -1909,7 +1911,7 @@ def test_image_does_not_consume_provider_amount_or_text_rates(field: str | None)
                             ).decode("ascii")
                         }
                     ],
-                    "model": GROK_IMAGINE_IMAGE_MODEL_ID,
+                    "model": CATALOG_IMAGE_GENERATION_MODEL_ID,
                     "usage": {"prompt_tokens": 11, **({field: 0.004321} if field else {})},
                 },
             )
@@ -1920,7 +1922,7 @@ def test_image_does_not_consume_provider_amount_or_text_rates(field: str | None)
         _build_request(
             execution_kind="image_generation",
             endpoint_variant="image_generations",
-            model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+            model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
             input_payload={"prompt": "A small web illustration"},
         )
     )
@@ -1965,7 +1967,7 @@ def test_openai_adapter_discards_non_finite_image_usage_and_dimensions() -> None
         _build_request(
             execution_kind="image_generation",
             endpoint_variant="image_generations",
-            model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+            model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
             input_payload={"prompt": "A small web illustration"},
         )
     )
@@ -2010,7 +2012,7 @@ def test_openai_adapter_never_exposes_image_generation_error_bodies(
             _build_request(
                 execution_kind="image_generation",
                 endpoint_variant="image_generations",
-                model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+                model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
                 input_payload={"prompt": "A private product concept"},
             )
         )
@@ -2182,13 +2184,13 @@ def test_openai_adapter_strictly_decodes_provider_base64_without_serializing_it(
         _build_request(
             execution_kind="image_generation",
             endpoint_variant="image_generations",
-            model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+            model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
             input_payload={"prompt": "A small web illustration"},
         )
     )
 
     assert result.output == {
-        "model_id": GROK_IMAGINE_IMAGE_MODEL_ID,
+        "model_id": CATALOG_IMAGE_GENERATION_MODEL_ID,
         "candidate_count": 1,
         "usage": {},
     }
@@ -2234,7 +2236,7 @@ def test_openai_adapter_rejects_invalid_or_ambiguous_image_sources(
             _build_request(
                 execution_kind="image_generation",
                 endpoint_variant="image_generations",
-                model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+                model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
                 input_payload={"prompt": "A small web illustration"},
             )
         )
@@ -2266,7 +2268,7 @@ def test_openai_adapter_enforces_decoded_image_limits(
             _build_request(
                 execution_kind="image_generation",
                 endpoint_variant="image_generations",
-                model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+                model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
                 input_payload={"prompt": "A small web illustration"},
             )
         )
@@ -2294,7 +2296,7 @@ def test_openai_adapter_enforces_candidate_count_and_aggregate_image_limits(
     request = _build_request(
         execution_kind="image_generation",
         endpoint_variant="image_generations",
-        model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+        model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
         input_payload={"prompt": "A small web illustration"},
     )
 
@@ -2330,7 +2332,7 @@ def test_openai_adapter_rejects_oversized_image_response_before_json_parsing(
             _build_request(
                 execution_kind="image_generation",
                 endpoint_variant=endpoint_variant,
-                model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+                model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
                 input_payload={
                     "prompt": "A small web illustration",
                     "image_bytes": b"reference", "image_mime_type": "image/png",
@@ -2349,14 +2351,14 @@ def test_openai_adapter_sample_image_uses_typed_static_bytes() -> None:
         _build_request(
             execution_kind="image_generation",
             endpoint_variant="image_generations",
-            model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+            model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
             input_payload={"prompt": "A sample image"},
         )
     )
 
     assert result.budget_cost_usd() is None
     assert result.output == {
-        "model_id": GROK_IMAGINE_IMAGE_MODEL_ID,
+        "model_id": CATALOG_IMAGE_GENERATION_MODEL_ID,
         "candidate_count": 1,
     }
     assert result.media_candidates[0].content_bytes == openai_provider.SAMPLE_IMAGE_PNG

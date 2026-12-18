@@ -1,6 +1,10 @@
 # Admin 信息层级逐页落实台账
 
-Status: active implementation ledger, updated 2026-12-17.
+Status: active implementation ledger, updated 2026-12-18.
+
+## 2026-12-18 模型供应商：退役连接退出
+
+`/admin/ai-resources` 常显身份、状态及停用开关，现役自定义配置按需查看，旧类型名称留作诊断。删除按旧网关名开放的参考来源选择和高级运行设置；不支持的连接没有替代编辑入口，仍可关闭运行开关。Apify、AnySearch、Bocha、Doubao、Tavily 的旧错误改用操作级本地提示。PC Chromium 1440px 模拟 API，`admin-provider-directory-v2.spec.ts` 退役行关闭开关、现役编辑、切换预设清密钥、失败原因四项通过，未实发或修改站点。
 
 ## 2026-12-17 模型供应商：人民币报价（本地候选）
 

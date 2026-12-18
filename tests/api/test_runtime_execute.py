@@ -63,10 +63,10 @@ from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
     AUDIO_NARRATION_PROFILE_ID,
+    CATALOG_IMAGE_GENERATION_MODEL_ID,
     FREE_GPT55_MODEL_ID,
     FREE_GPT55_TEXT_PROFILE_ID,
-    GROK_IMAGINE_IMAGE_MODEL_ID,
-    GROK_IMAGINE_IMAGE_PROFILE_ID,
+    LEGACY_IMAGE_GENERATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
 )
 from app.domain.media_artifacts.publication import (
@@ -157,7 +157,7 @@ def _build_client(
                 session.add(CatalogProvider(provider_id=image_id, display_name="Image fixture",
                                             adapter_type="openai"))
                 session.flush()
-                model = session.get_one(CatalogModel, GROK_IMAGINE_IMAGE_MODEL_ID)
+                model = session.get_one(CatalogModel, CATALOG_IMAGE_GENERATION_MODEL_ID)
                 model.provider_id = image_id
                 for instance in session.scalars(select(CatalogInstance).where(
                     CatalogInstance.model_id == model.model_id,
@@ -1158,8 +1158,8 @@ def test_execute_route_defaults_image_generation_to_grok_imagine(
     assert response.status_code == 200, response.text
     data = response.json()["data"]
     assert data["status"] == "succeeded"
-    assert data["profile_id"] == GROK_IMAGINE_IMAGE_PROFILE_ID
-    assert data["model_id"] == GROK_IMAGINE_IMAGE_MODEL_ID
+    assert data["profile_id"] == LEGACY_IMAGE_GENERATION_PROFILE_ID
+    assert data["model_id"] == CATALOG_IMAGE_GENERATION_MODEL_ID
     assert data["execution_context"]["ability_family"] == "vision"
     assert data["execution_context"]["data_classification"] == "internal"
     result = data["result"]

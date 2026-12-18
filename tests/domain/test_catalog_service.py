@@ -25,8 +25,8 @@ from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
     AUDIO_NARRATION_PROFILE_ID,
-    GROK_IMAGINE_IMAGE_MODEL_ID,
-    GROK_IMAGINE_IMAGE_PROFILE_ID,
+    CATALOG_IMAGE_GENERATION_MODEL_ID,
+    LEGACY_IMAGE_GENERATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
@@ -247,8 +247,8 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
                 all_models["recommended_sets"][profile_id]["instance_ids"]
             )
     assert balanced_models["items"][0]["recommended_rank"] == 1
-    assert all_models["recommended_sets"][GROK_IMAGINE_IMAGE_PROFILE_ID]["model_ids"] == [
-        GROK_IMAGINE_IMAGE_MODEL_ID
+    assert all_models["recommended_sets"][LEGACY_IMAGE_GENERATION_PROFILE_ID]["model_ids"] == [
+        CATALOG_IMAGE_GENERATION_MODEL_ID
     ]
     assert all_models["recommended_sets"][VISION_AI_PROFILE_ID] == {
         **all_models["recommended_sets"][TEXT_AI_PROFILE_ID],
@@ -501,7 +501,7 @@ def test_grok_image_quality_profile_filters_to_exact_image_model(
                 ],
             ),
             CatalogModelSeed(
-                model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+                model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
                 family="z-image",
                 feature="image_generation",
                 status="available",
@@ -538,13 +538,13 @@ def test_grok_image_quality_profile_filters_to_exact_image_model(
     )
 
     service.refresh_catalog()
-    models = service.list_models(recommended_for=GROK_IMAGINE_IMAGE_PROFILE_ID)
+    models = service.list_models(recommended_for=LEGACY_IMAGE_GENERATION_PROFILE_ID)
 
-    recommended_set = models["recommended_sets"][GROK_IMAGINE_IMAGE_PROFILE_ID]
-    assert recommended_set["model_ids"] == [GROK_IMAGINE_IMAGE_MODEL_ID]
+    recommended_set = models["recommended_sets"][LEGACY_IMAGE_GENERATION_PROFILE_ID]
+    assert recommended_set["model_ids"] == [CATALOG_IMAGE_GENERATION_MODEL_ID]
     assert recommended_set["instance_ids"] == ["openai-global-tongyi-mai-z-image-turbo"]
     assert models["total"] == 1
-    assert models["items"][0]["model_id"] == GROK_IMAGINE_IMAGE_MODEL_ID
+    assert models["items"][0]["model_id"] == CATALOG_IMAGE_GENERATION_MODEL_ID
 
     dispose_engine(database_url)
 
@@ -553,7 +553,7 @@ def test_hosted_image_prefers_exact_model_before_endpoint_filter(tmp_path: Path)
     db = _sqlite_url(tmp_path)
     init_schema(db)
     exact = CatalogModelSeed(
-        model_id=GROK_IMAGINE_IMAGE_MODEL_ID, family="image", feature="image_generation",
+        model_id=CATALOG_IMAGE_GENERATION_MODEL_ID, family="image", feature="image_generation",
         status="available", instances=[
             CatalogInstanceSeed(
                 f"edit-{n}", "image_edits", "global", ["image_generation", "quality"],

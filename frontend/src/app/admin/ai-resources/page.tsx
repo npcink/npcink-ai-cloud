@@ -1446,12 +1446,11 @@ function AiResourcesContent() {
     ...modelPresets.map(preset => preset.id),
     ...modelReferences.map(reference => reference.provider_id),
   ]);
-  const referenceProviderCanBeChanged = providerFormMode === 'edit' && (
-    !providerConnectionForm.providerPreset || ['openai_compatible', 'newapi', 'openrouter', 'custom'].includes(providerConnectionForm.providerPreset)
+  const referenceProviderCanBeChanged = providerFormMode === 'edit' && !retiredConnection && (
+    !providerConnectionForm.providerPreset || ['openai_compatible', 'custom'].includes(providerConnectionForm.providerPreset)
   );
-  const providerUsesCustomRuntimeFields = providerFormMode === 'edit' && (
-    providerConnectionForm.providerPreset === 'custom' || ['vllm', 'litellm_gateway', 'litellm'].includes(providerConnectionForm.kind)
-  );
+  const providerUsesCustomRuntimeFields = providerFormMode === 'edit' && !retiredConnection
+    && providerConnectionForm.providerPreset === 'custom';
   const providerUsesImageGeneration = splitList(
     providerConnectionForm.capabilityIds
   ).includes('image_generation');

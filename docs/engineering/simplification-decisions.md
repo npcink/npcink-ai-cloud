@@ -1,5 +1,7 @@
 # 系统简化决策与禁止重复建设清单
 
+**删除厂商特例，不删活合同（2026-12-18）。** 图片目录种子 `CATALOG_IMAGE_GENERATION_MODEL_ID` 不是实际选路；`LEGACY_IMAGE_GENERATION_PROFILE_ID` 的外部值仍被图库交接、默认图片请求及 Toolbox 状态引用，不可仅凭 Grok 字样删除或重建 xAI。旧搜索错误按操作显示本地失败提示，不透出厂商原文，不重建五家密钥指引。`compatibility.py` 的未声明目录默认值、`catalog_repository.py` 的刷新保留、MiniMax 和暂停的 Advisor 仍引用 Chat Completions；不要全局替换或据此给 Responses 增加失败回退。删除前须验证这些消费者已退出。
+
 **退役类型不再注册（2026-12-18）。** 不为 Anthropic、LiteLLM（含 gateway）、vLLM、TEI、OpenRouter 或未来退役类型维护第二份可解析名单。保存、目录预览和运行以 `provider_connections/admission.py` 为准。旧行按原身份和地址仅可停用、清凭据，不能借机改配置。环境凭据拒绝、历史诊断和目录来源过滤是安全边界，不是可用厂商。MiniMax 保留但不启用；删除 `api.x.ai` 主机特判和 JSON 内嵌图片编辑协议，因无准入连接；通用编辑只保留 multipart，不按主机猜协议。Grok 名称仍被图片交接合同引用，不是 xAI 连接。
 
 **连接模板退出（2026-12-18）。** 不再维护 `admin.provider_template_*` 旧模板说明；现有连接以受控预设为准。保留 LiteLLM、vLLM、OpenRouter、TEI 的历史类型显示及 Jina 历史错误解释。恢复模板前须先确认真实调用方、准入和预算，不能仅凭旧类型名恢复执行。

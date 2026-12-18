@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_PROFILE_ID
+from app.domain.hosted_model_defaults import LEGACY_IMAGE_GENERATION_PROFILE_ID
 
 IMAGE_GENERATION_CLOUD_ABILITY = "npcink-cloud/generate-image"
 IMAGE_GENERATION_TOOLBOX_ABILITY = "npcink-toolbox/generate-image"
@@ -11,7 +11,7 @@ IMAGE_GENERATION_ABILITIES = frozenset(
     {IMAGE_GENERATION_CLOUD_ABILITY, IMAGE_GENERATION_TOOLBOX_ABILITY}
 )
 IMAGE_GENERATION_CONTRACT = "image_generation_request.v1"
-IMAGE_GENERATION_PROFILE_ID = GROK_IMAGINE_IMAGE_PROFILE_ID
+IMAGE_GENERATION_PROFILE_ID = LEGACY_IMAGE_GENERATION_PROFILE_ID
 IMAGE_GENERATION_EXECUTION_KIND = "image_generation"
 IMAGE_GENERATION_ABILITY_FAMILY = "vision"
 IMAGE_GENERATION_DATA_CLASSIFICATION = "internal"
