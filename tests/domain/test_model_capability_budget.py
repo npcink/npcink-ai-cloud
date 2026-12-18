@@ -1,19 +1,23 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionRequest, ProviderExecutionResult
 from app.core.db import get_session, init_schema
 from app.core.models import ProviderBudgetClaim, ProviderBudgetCounter, ServiceSetting
-from app.domain.model_capabilities.probes import probe_embedding
-from app.domain.runtime.provider_budget import ProviderBudgetService
+from app.domain.model_capabilities.probes import (
+    probe_audio_generation,
+    probe_embedding,
+    probe_text_model,
+    probe_vision,
+)
 
 
 class FakeProbeProvider:
     provider_id = "fakeprobe"
+    allow_sample_execution: bool
+    _http_enabled: bool
 
     def __init__(self) -> None:
         self.calls = 0
@@ -25,97 +29,99 @@ class FakeProbeProvider:
             latency_ms=1,
             tokens_in=1,
             tokens_out=0,
-            cost=0.001,
+            cost=0,
         )
 
 
-def _setting(limit: float) -> ServiceSetting:
-    return ServiceSetting(
-        setting_id="provider_account_spend_budget",
-        setting_kind="runtime",
-        enabled=True,
-        status="ready",
-        config_json={
-            "providers": {
-                "fakeprobe": {
-                    "account_class": "paid",
-                    "daily_usd": limit,
-                    "monthly_usd": limit,
-                }
-            }
-        },
+def _probe(provider, probe=probe_embedding, endpoint="embeddings", **kwargs):
+    return probe(
+        provider=provider,
+        run_id="capability_probe_budget",
+        site_id="admin-capability-probe",
+        model_id="probe-test",
+        instance_id="fakeprobe-default",
+        endpoint_variant=endpoint,
+        trace_id="trace-capability-budget",
+        **kwargs,
     )
 
 
-def _probe(database_url: str, provider: FakeProbeProvider):
-    return probe_embedding(
-        provider=provider,
-        run_id="run-capability-budget",
-        site_id="admin-capability-probe",
-        model_id="embedding-test",
-        instance_id="fakeprobe-default",
-        endpoint_variant="embeddings",
-        trace_id="trace-capability-budget",
-        budget_guard=ProviderBudgetService(),
+@pytest.mark.parametrize(
+    "probe,endpoint",
+    [
+        (probe_embedding, "embeddings"),
+        (probe_vision, "responses"),
+        (probe_audio_generation, "t2a_v2"),
+    ],
+)
+@pytest.mark.parametrize("unit", ["usd", "cny"])
+def test_limits_alone_cannot_authorize_non_native_probes(tmp_path, probe, endpoint, unit):
+    database_url = f"sqlite+pysqlite:///{tmp_path / 'capability-budget.sqlite3'}"
+    init_schema(database_url)
+    provider = FakeProbeProvider()
+    provider.allow_sample_execution = True
+    provider._http_enabled = True
+    with get_session(database_url) as session:
+        session.add(
+            ServiceSetting(
+                setting_id="provider_account_spend_budget",
+                setting_kind="runtime",
+                enabled=True,
+                status="ready",
+                config_json={
+                    "providers": {
+                        "fakeprobe": {
+                            "account_class": "paid",
+                            f"daily_{unit}": 1,
+                            f"monthly_{unit}": 10,
+                        }
+                    }
+                },
+            )
+        )
+        session.commit()
+
+    result = _probe(
+        provider,
+        probe,
+        endpoint,
         budget_database_url=database_url,
     )
-
-
-def test_capability_probe_budget_blocks_provider_call(tmp_path: Path) -> None:
-    database_url = f"sqlite+pysqlite:///{tmp_path / 'capability-budget-blocked.sqlite3'}"
-    init_schema(database_url)
-    provider = FakeProbeProvider()
-    with get_session(database_url) as session:
-        session.add(_setting(0.000001))
-        session.commit()
-
-    result = _probe(database_url, provider)
-
     assert result.state == "verification_failed"
-    assert result.error_code == "provider.budget_exceeded"
+    assert result.error_code == "provider.budget_configuration_missing"
     assert provider.calls == 0
     with get_session(database_url) as session:
-        assert list(session.scalars(select(ProviderBudgetClaim))) == []
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+        assert session.scalar(select(ProviderBudgetCounter)) is None
 
 
-def test_capability_probe_budget_reconciles_provider_call(tmp_path: Path) -> None:
-    database_url = f"sqlite+pysqlite:///{tmp_path / 'capability-budget-reconciled.sqlite3'}"
-    init_schema(database_url)
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {},
+        {"allow_sample_execution": True},
+        {"_http_enabled": False},
+        {"allow_sample_execution": False, "_http_enabled": False},
+        {"allow_sample_execution": True, "_http_enabled": True},
+    ],
+)
+@pytest.mark.parametrize(
+    "probe,endpoint", [(probe_embedding, "embeddings"), (probe_text_model, "responses")]
+)
+def test_missing_database_does_not_authorize_dispatch(flags, probe, endpoint):
     provider = FakeProbeProvider()
-    with get_session(database_url) as session:
-        session.add(_setting(1.0))
-        session.commit()
+    vars(provider).update(flags)
+    result = _probe(provider, probe, endpoint)
+    assert result.error_code == "provider.budget_configuration_missing"
+    assert provider.calls == 0
 
-    result = _probe(database_url, provider)
 
+@pytest.mark.parametrize("guarded", [False, True])
+def test_explicit_offline_sample_needs_no_claim(guarded: bool) -> None:
+    provider = FakeProbeProvider()
+    provider.allow_sample_execution = True
+    provider._http_enabled = False
+    kwargs = {"budget_database_url": "sqlite://"}
+    result = _probe(provider, **(kwargs if guarded else {}))
     assert result.state == "verified"
     assert provider.calls == 1
-
-    replay = _probe(database_url, provider)
-    assert replay.state == "verification_failed"
-    assert replay.error_code == "provider.budget_dispatch_replayed"
-    assert provider.calls == 1
-
-    with get_session(database_url) as session:
-        claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert len(claims) == 2
-        assert {claim.status for claim in claims} == {"reconciled"}
-        counters = list(session.scalars(select(ProviderBudgetCounter)))
-        assert len(counters) == 2
-        assert all(round(float(counter.reserved_cost), 6) == 0.001 for counter in counters)
-
-
-def test_guarded_probe_requires_budget_database() -> None:
-    provider = FakeProbeProvider()
-    with pytest.raises(ValueError, match="budget database URL is required"):
-        probe_embedding(
-            provider=provider,
-            run_id="run-capability-budget",
-            site_id="admin-capability-probe",
-            model_id="embedding-test",
-            instance_id="fakeprobe-default",
-            endpoint_variant="embeddings",
-            trace_id="trace-capability-budget",
-            budget_guard=ProviderBudgetService(),
-        )
-    assert provider.calls == 0

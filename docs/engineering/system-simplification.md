@@ -9,6 +9,8 @@
 
 退出条件：常用型号只有一个配置源；文本只走 Responses；人民币缺价拒绝，失败不换源；无可执行旧档位和无主开关；剩余限制有明确记录。未来平台、生产迁移、自动化扩建和界面重做不在本轮。不要以历史快照中的待办重新打开已完成事项。
 
+**预算收尾（2026-12-18，取代下方旧预算待办）。** 移除旧预占、估价、核销及连接级预算回退。先查 `ProviderBudgetService.native_limits` 和任务的原生声明，再查派发、核销和计量，不要用旧配置解释新请求。回归覆盖日月限额、事务回滚、重放、并发、历史单位隔离和未接入能力零派发。范围与恢复条件见[供应商简化](provider-simplification.md)。代码验证、M4 和供应商实发分开记录。
+
 **四个旧文本档位退役（2026-12-18）。** `text.balanced` 与免费、经济、质量档均不再提供推荐或执行。通用请求默认 `text.ai`，WordPress 任务映射不变。历史记录仅供读取，不要恢复旧绑定。
 
 **文本档位清理（2026-12-18，覆盖下方旧快照）。** `text.economy`、`text.quality` 不再生成推荐或默认绑定，遗留绑定不再参与新路由解析。图片翻译、图库规划和通用 smoke 默认改用 `text.ai`。不改历史账目、向量索引或已冻结的一般任务。详见[供应商简化](provider-simplification.md)顶部。
@@ -25,7 +27,7 @@
 - `registry.py` 的 OpenAI 样例只在开发/测试装配，HTTP 须显式地址。当时的多协议默认已被本页顶部决定取代。LiteLLM、vLLM、OpenRouter、TEI、Jina 未见可执行专属路径；保留历史诊断、停用、目录过滤和生产凭据拒绝。
 - #1541（`19c11145`）已撤美元金额事件与自动换汇；`service_settings.py` 保留的保守预占下界用于下列旧守卫，不是 FX 写方。无原生金额凭证只记有效用量，不将旧正值换汇或把未知算免费。
 
-**P3 旧预算调用审计（2026-12-18，#1550 已合并 `1f1dad6e`）。** `runtime/provider_budget.py` 的 `reserve_legacy` 仍由 `claim_for_dispatch` 调用，非测试专用。`runtime/provider_execution.py` 未切换的非文本候选、`image_context_evidence/service.py` 专用视觉、`model_capabilities/probes.py` 的视觉、向量（含 `site_knowledge/vector_profile.py` 的 BGE 保存探测）及音频探测仍依赖旧保护；`advisor/service.py` 总结器暂停保留。文本与单张生成探测走人民币；`site_knowledge/service.py` 的 VL 分段走人民币，本地 Ollama 仍查旧回执防重。旧 USD 直调夹具验证历史、跨期与竞争，不是新业务入口。
+**P3 旧预算调用审计已由本批退役决定取代。** 不再等待全部非核心能力迁完再删美元派发。
 
 **P2 独立向量空间（2026-12-18，离线）。** `siliconflow:Qwen/Qwen3-VL-Embedding-8B` 独立于 BGE-M3 和本地开发 Ollama。仅验证单条文本、固定线路、4096 维 COSINE 合同和现有人民币分段账本；未验证目标账号实返维度、有效报价和含包装计费上界。不开通保存或真实派发，不切槽、不重建。
 

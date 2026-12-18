@@ -30,6 +30,8 @@ class _DraftProvider:
     provider_id = "fake_llm"
     display_name = "Fake LLM"
     adapter_type = "fake"
+    allow_sample_execution = True
+    _http_enabled = False
 
     def __init__(self) -> None:
         self.requests: list[ProviderExecutionRequest] = []
@@ -143,6 +145,26 @@ def test_ops_summary_llm_prompt_uses_redacted_advisor_context(tmp_path: Path) ->
     assert "must stay out" not in audit_text
 
     dispose_engine(database_url)
+
+
+def test_ops_summary_blocks_external_adapter_even_when_allowlisted(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    provider = _DraftProvider()
+    provider._http_enabled = True
+    service = InternalAIAdvisorService(
+        database_url, providers={provider.provider_id: provider},
+        allowed_summarizer_provider_ids={provider.provider_id},
+    )
+    try:
+        result = service.get_ops_summary(
+            scope="runtime", provider_id=provider.provider_id, model_id="draft", force_refresh=True,
+        )
+        assert result["generation"]["mode"] == "deterministic_fallback"
+        assert result["generation"]["error_code"] == "provider.budget_configuration_missing"
+        assert provider.requests == []
+    finally:
+        dispose_engine(database_url)
 
 
 def test_ops_summary_requires_explicit_model_even_for_allowed_provider(tmp_path: Path) -> None:

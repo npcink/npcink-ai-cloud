@@ -13,6 +13,7 @@ from app.core.config import Settings
 from app.core.db import dispose_engine, get_session, init_schema
 from app.core.models import (
     ProviderBudgetClaim,
+    ProviderBudgetCounter,
     ProviderConnection,
     ServiceSetting,
     Site,
@@ -97,10 +98,16 @@ def test_fixed_probe_requires_reported_model_and_nonzero_finite_vector(tmp_path,
         requests.append((request.method, request.url.path, json.loads(request.content)["model"]))
         return httpx.Response(200, json=body)
 
-    monkeypatch.setattr(
-        vector_profile_module, "SiliconFlowProviderAdapter",
-        lambda **kw: SiliconFlowProviderAdapter(**kw, transport=httpx.MockTransport(respond)),
-    )
+    def offline_probe(_adapter, request, *, budget_database_url):
+        assert budget_database_url == url
+        # Exercise response parsing only on a separate, transport-sealed adapter.
+        adapter = SiliconFlowProviderAdapter(
+            base_url=SITE_KNOWLEDGE_VECTOR_BASE_URL, api_key="synthetic",
+            transport=httpx.MockTransport(respond),
+        )
+        return adapter.execute(request)
+
+    monkeypatch.setattr(vector_profile_module, "execute_probe", offline_probe)
     assert service.save_and_verify("synthetic")["provider"]["verified"] is True
     original = service._load_connection()
     assert original is not None
@@ -127,7 +134,7 @@ def test_fixed_probe_requires_reported_model_and_nonzero_finite_vector(tmp_path,
     dispose_engine(url)
 
 
-def test_fixed_vector_profile_saves_only_after_a_valid_probe(
+def test_fixed_vector_profile_rejects_usd_before_dispatch_or_save(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -145,17 +152,10 @@ def test_fixed_vector_profile_saves_only_after_a_valid_probe(
         ))
         session.commit()
 
-    def execute(_adapter, request):
-        with get_session(database_url) as session:
-            claims = list(session.scalars(select(ProviderBudgetClaim)))
-            assert {claim.period_kind for claim in claims} == {"day", "month"}
-            assert {(claim.run_id, claim.status, claim.provider_id) for claim in claims} == {
-                (request.run_id, "claimed", SITE_KNOWLEDGE_VECTOR_PROVIDER_ID),
-            }
-            assert request.model_id == SITE_KNOWLEDGE_VECTOR_MODEL_ID
-        return _probe_result(vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS)
+    def unexpected_dispatch(*_args, **_kwargs):
+        pytest.fail("unpriced embedding probe reached the adapter")
 
-    monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", execute)
+    monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", unexpected_dispatch)
 
     initial = service.get_profile()
     assert initial["status"] == "not_configured"
@@ -168,6 +168,31 @@ def test_fixed_vector_profile_saves_only_after_a_valid_probe(
         "zilliz_token",
     ]
 
+    with pytest.raises(SiteKnowledgeVectorProfileAdminError) as caught:
+        service.save_and_verify("siliconflow-secret")
+    assert caught.value.status_code == 502
+    assert caught.value.error_code == "provider.budget_configuration_missing"
+    assert service.get_profile()["status"] == "not_configured"
+    assert settings.site_knowledge_embedding_provider == "deterministic"
+    with get_session(database_url) as session:
+        assert session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID) is None
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+        assert session.scalar(select(ProviderBudgetCounter)) is None
+    dispose_engine(database_url)
+
+
+def test_fixed_vector_profile_saves_only_after_valid_offline_response(tmp_path, monkeypatch):
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    settings = _settings(database_url)
+    service = SiteKnowledgeVectorProfileAdminService(database_url, settings)
+
+    def offline_probe(_adapter, request, *, budget_database_url):
+        assert budget_database_url == database_url
+        assert request.model_id == SITE_KNOWLEDGE_VECTOR_MODEL_ID
+        return _probe_result(vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS)
+
+    monkeypatch.setattr(vector_profile_module, "execute_probe", offline_probe)
     result = service.save_and_verify("siliconflow-secret")
 
     assert result["status"] == "ready"
@@ -218,9 +243,11 @@ def test_managed_embedding_never_infers_proof_from_defaults(tmp_path, monkeypatc
     settings = _settings(url)
     service = SiteKnowledgeVectorProfileAdminService(url, settings)
     monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda *_: _probe_result(vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS),
+        vector_profile_module,
+        "execute_probe",
+        lambda _adapter, _request, *, budget_database_url: _probe_result(
+            vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS
+        ),
     )
     assert service.save_and_verify("synthetic")["provider"]["verified"] is True
     with get_session(url) as session:
@@ -265,9 +292,9 @@ def test_fixed_vector_profile_rejects_invalid_vectors_before_persisting(
     settings = _settings(database_url)
     service = SiteKnowledgeVectorProfileAdminService(database_url, settings)
     monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda _adapter, _request: _probe_result(vector=vector),
+        vector_profile_module,
+        "execute_probe",
+        lambda _adapter, _request, *, budget_database_url: _probe_result(vector=vector),
     )
 
     with pytest.raises(SiteKnowledgeVectorProfileAdminError) as caught:
@@ -330,9 +357,9 @@ def test_fixed_vector_profile_rejects_unexpected_reported_model(
         _settings(database_url),
     )
     monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda _adapter, _request: _probe_result(
+        vector_profile_module,
+        "execute_probe",
+        lambda _adapter, _request, *, budget_database_url: _probe_result(
             vector=[0.0] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
             model_id="BAAI/bge-large-zh-v1.5",
         ),
@@ -702,9 +729,9 @@ def test_vector_store_requires_reindex_and_rebuilds_compatible_cloud_chunks(
         session.commit()
 
     monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda _adapter, _request: _probe_result(
+        vector_profile_module,
+        "execute_probe",
+        lambda _adapter, _request, *, budget_database_url: _probe_result(
             vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS
         ),
     )
@@ -790,9 +817,9 @@ def test_vector_rebuild_requests_automatic_site_sync_for_wrong_embedding_space(
         session.commit()
 
     monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda _adapter, _request: _probe_result(
+        vector_profile_module,
+        "execute_probe",
+        lambda _adapter, _request, *, budget_database_url: _probe_result(
             vector=[0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS
         ),
     )

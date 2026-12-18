@@ -42,9 +42,13 @@ from app.domain.runtime.provider_execution import (
     RuntimeProviderExecutionService,
 )
 from tests.conftest import seed_site_auth
-from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
+from tests.domain.test_native_provider_budget import (
+    native_request,
+    reserve,
+    seed_historical_usd_pair,
+    seed_native_budget,
+)
 from tests.domain.test_native_text_pricing import QUOTE, USAGE
-from tests.domain.test_provider_budget import _budget_run, _save_budget_limits
 from tests.domain.test_runtime_provider_execution import create_run
 
 RUN_ID = "run-native-call-metering"
@@ -462,24 +466,6 @@ def test_native_bad_or_unused_metering_leaves_original_claims(
         assert_single_native_write(session, call)
 
 
-def reserve_usd_then_set_cny(
-    session: Session, budget: ProviderBudgetService, run_id: str, *, cny_limit: float,
-) -> tuple[str, ...]:
-    _save_budget_limits(session)
-    old_run, old_request = _budget_run(run_id)
-    old = budget.reserve_legacy(
-        session=session, run=old_run, provider_id="openai", model_id=old_request.model_id,
-        request=replace(old_request, endpoint_variant="responses"),
-    )
-    assert old is not None
-    # Replace the policy, not the existing USD claims or their counters.
-    setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-    setting.config_json = {"providers": {"openai": {
-        "daily_cny": cny_limit, "monthly_cny": cny_limit,
-    }}}
-    return old.claim_ids
-
-
 def reserve_bound(
     session: Session, budget: ProviderBudgetService, *, quote: dict[str, object] = QUOTE,
     retry: int = 0,
@@ -553,7 +539,9 @@ def test_native_bound_cost_settles_original_period_and_never_charges_twice(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         before = _entitlements(session)
-        reserve_usd_then_set_cny(session, budget, "unchanged-usd-inflight", cny_limit=0.0001)
+        old_run, _ = native_request("unchanged-usd-inflight")
+        seed_historical_usd_pair(session, old_run, now=clock[0])
+        seed_native_budget(session, daily_cny=0.0001, monthly_cny=0.0001)
         command, receipt = reserve_bound(session, budget)
         ids, reserved = receipt.claim_ids, receipt.estimated_cost_cny
         assert reserved < 0.0001
@@ -733,10 +721,10 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
     commercial = CommercialService(database_url)
     with get_session(database_url) as session:
         if corruption == "usd-pair":
-            usd_ids = reserve_usd_then_set_cny(session, budget, RUN_ID, cny_limit=1)
+            usd_ids = seed_historical_usd_pair(session, session.get_one(RunRecord, RUN_ID))
         else:
-            seed_native_budget(session, daily_cny=1, monthly_cny=1)
             usd_ids = None
+        seed_native_budget(session, daily_cny=1, monthly_cny=1)
         command, receipt = reserve_bound(session, budget)
         ids = receipt.claim_ids
         run = session.get_one(RunRecord, RUN_ID)

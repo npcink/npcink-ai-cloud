@@ -127,7 +127,6 @@ from app.domain.runtime.models import (
 )
 from app.domain.runtime.provider_budget import (
     DEFAULT_WARNING_RATIO,
-    ProviderBudgetService,
 )
 from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.service import RuntimeRunNotFoundError, RuntimeService
@@ -6475,7 +6474,6 @@ async def probe_admin_hosted_runtime_capability(
         "endpoint_variant": endpoint_variant,
         "trace_id": extract_trace_id(request.headers.get("traceparent", "")),
         "timeout_ms": payload.timeout_ms,
-        "budget_guard": ProviderBudgetService(),
         "budget_database_url": services.settings.database_url,
     }
     probe_functions: dict[str, Callable[..., CapabilityProbeResult]] = {

@@ -28,7 +28,12 @@ from app.core.models import ProviderBudgetClaim
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.provider_execution import RuntimeProviderExecutionService
-from tests.domain.test_provider_budget import _budget_run, _counter_state, _save_budget_limits
+from tests.domain.test_provider_budget import (
+    _cny_run,
+    _counter_state,
+    _save_budget_limits,
+    _settle_cny,
+)
 
 
 @pytest.fixture
@@ -88,17 +93,16 @@ def test_concurrent_postgres_admission_preserves_identity_and_caps(
 
     def attempt(index: int) -> tuple[str, ...] | None:
         same = scenario.startswith("same_dispatch")
-        run, request = _budget_run(f"postgres-attempt-{0 if same else index}")
-        request = replace(request, endpoint_variant="responses")
+        run, request = _cny_run(f"postgres-attempt-{0 if same else index}")
         offset = 2 * index if scenario == "same_dispatch_rollover" else 0
         service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=offset))
         with get_session(disposable_pg) as session:
             session.execute(text("SET LOCAL lock_timeout = '8s'"))
             barrier.wait(timeout=10)
             try:
-                receipt = service.reserve_legacy(
+                receipt = service.claim_native_text(
                     session=session, run=run, request=request,
-                    provider_id="openai", model_id=request.model_id,
+                    provider_id="openai",
                 )
             except ProviderExecutionError as error:
                 assert error.error_code == "provider.budget_exceeded"
@@ -128,18 +132,17 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
     disposable_pg: str,
 ) -> None:
     service = ProviderBudgetService()
-    ids: list[tuple[str, ...]] = []
+    receipts = []
     with get_session(disposable_pg) as session:
         _save_budget_limits(session, day=0.12, month=0.12)
         for index in range(2):
-            run, request = _budget_run(f"first-reserve-{index}")
-            request = replace(request, endpoint_variant="responses")
-            first = service.reserve_legacy(
+            run, request = _cny_run(f"first-reserve-{index}")
+            first = service.claim_native_text(
                 session=session, run=run, request=request,
-                provider_id="openai", model_id=request.model_id,
+                provider_id="openai",
             )
             assert first is not None
-            ids.append(first.claim_ids)
+            receipts.append(first)
             session.commit()
     barrier = Barrier(4)
     # The application pool has only three checkout slots. Exercise four real
@@ -153,19 +156,20 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
             if index < 3:
                 # Two workers settle the first pair with opposite argument order,
                 # while a third settles the second attempt against the same scopes.
-                service.reconcile(
-                    session=session, claim_ids=(ids[0], ids[0][::-1], ids[1][::-1])[index],
-                    actual_cost_usd=0.02,
-                )
+                number = int(index == 2)
+                run, _ = _cny_run(f"first-reserve-{number}")
+                receipt = receipts[number]
+                if index:
+                    receipt = replace(receipt, claim_ids=receipt.claim_ids[::-1])
+                replayed = _settle_cny(session, service, run, receipt)
                 sleep(0.04)
                 session.commit()
-                return True
-            run, request = _budget_run("concurrent-reservation-versus-settlement")
-            request = replace(request, endpoint_variant="responses")
+                return not replayed
+            run, request = _cny_run("concurrent-reservation-versus-settlement")
             try:
-                receipt = service.reserve_legacy(
+                receipt = service.claim_native_text(
                     session=session, run=run, request=request,
-                    provider_id="openai", model_id=request.model_id,
+                    provider_id="openai",
                 )
             except ProviderExecutionError as error:
                 assert error.error_code == "provider.budget_exceeded"
@@ -179,7 +183,7 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
             *settled, reserved = list(threads.map(work, range(4)))
     finally:
         engine.dispose()
-    assert all(settled)
+    assert sorted(settled[:2]) == [False, True] and settled[2]
     with get_session(disposable_pg) as session:
         claims = list(session.scalars(select(ProviderBudgetClaim)))
         assert len(claims) == (6 if reserved else 4)
@@ -482,7 +486,6 @@ def test_postgres_cny_settlement_uses_only_usage_reported_by_actual_text_adapter
         assert outcome.cost == 0  # shared legacy slot: no estimate, not a free USD quote.
         if isinstance(outcome, ProviderExecutionResult):
             assert not outcome.cost_estimate_mode
-            assert outcome.budget_cost_usd() is None
         decision = (ProviderOutputDecision(False, {}, error_code=code or "",
                                            usage_context={"raw": "spoofed"})
                     if case == "rejected-output" else None)

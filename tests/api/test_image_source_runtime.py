@@ -68,6 +68,7 @@ from tests.conftest import (
     seed_text_pricing,
     seed_verified_text_model_evidence,
 )
+from tests.domain.test_native_provider_budget import seed_historical_usd_pair
 
 # Synthetic prices only, never provider defaults.
 _PRICES = {"pexels": 0, "pixabay": 1e-9, "unsplash": 0.03}
@@ -733,23 +734,13 @@ def test_image_source_existing_receipt_cannot_replay_with_another_provider(
             session.add(run)
             session.commit()
             budgets = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-            if legacy:
-                budgets.config_json = {"providers": {"unsplash": {"daily_usd": 1, "monthly_usd": 1}}}
-                session.commit()
             kwargs = dict(repository=RuntimeRepository(session), run=run, execution=RuntimeProviderExecutionService(
                 usage_recorder=CommercialService(database_url), budget_guard=ProviderBudgetService(),
             ))
             service = ImageSourceService(settings)
             if legacy:
-                ProviderBudgetService().claim_for_dispatch(
-                    session=session, run=run, provider_id="unsplash", model_id="image-source-search",
-                    request=ProviderExecutionRequest(
-                        run_id=run.run_id, site_id=run.site_id, ability_name=run.ability_name,
-                        profile_id=run.profile_id, execution_kind=run.execution_kind,
-                        model_id="image-source-search", instance_id="cloud-managed",
-                        endpoint_variant="unsplash", trace_id=run.run_id, input_payload={},
-                        policy={}, timeout_ms=0,
-                    ),
+                seed_historical_usd_pair(
+                    session, run, provider_id="unsplash", model_id="image-source-search",
                 )
             else:
                 service.execute(input_payload=payload["input"], **kwargs)

@@ -15,7 +15,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
     ProviderMediaCandidate,
-    known_provider_cost_usd,
+    is_offline_sample,
     require_request_context_budget,
 )
 from app.adapters.providers.compatibility import NormalizedProviderUsage, has_media_input
@@ -32,7 +32,6 @@ from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
     NativeTextBudgetClaimReceipt,
     NativeTextBudgetSettlement,
-    ProviderBudgetClaimReceipt,
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
@@ -57,13 +56,11 @@ class ProviderCallEvidenceCommand:
     retry_count: int
     fallback_used: bool
     error_code: str | None = None
-    budget_claim_ids: tuple[str, ...] = ()
 
     @classmethod
     def from_result(
         cls, candidate: ProviderCandidate, result: ProviderExecutionResult, *,
         retry_count: int = 0, fallback_used: bool = False, error_code: str | None = None,
-        budget_claim_ids: tuple[str, ...] = (),
     ) -> ProviderCallEvidenceCommand:
         # A rejected output is still a completed call with the original cost and latency.
         return cls(
@@ -71,14 +68,13 @@ class ProviderCallEvidenceCommand:
             instance_id=candidate.instance_id, region=candidate.region,
             latency_ms=result.latency_ms, tokens_in=result.tokens_in, tokens_out=result.tokens_out,
             cost=result.cost, retry_count=retry_count, fallback_used=fallback_used,
-            error_code=error_code, budget_claim_ids=budget_claim_ids,
+            error_code=error_code,
         )
 
     @classmethod
     def from_error(
         cls, candidate: ProviderCandidate, error: ProviderExecutionError, *,
         timeout_ms: int, retry_count: int = 0, fallback_used: bool = False,
-        budget_claim_ids: tuple[str, ...] = (),
     ) -> ProviderCallEvidenceCommand:
         return cls(
             provider_id=candidate.provider_id, model_id=candidate.model_id,
@@ -88,7 +84,7 @@ class ProviderCallEvidenceCommand:
             tokens_out=max(0, int(error.tokens_out or 0)),
             cost=max(0.0, float(error.cost or 0.0)),
             retry_count=retry_count, fallback_used=fallback_used,
-            error_code=error.error_code, budget_claim_ids=budget_claim_ids,
+            error_code=error.error_code,
         )
 
 
@@ -107,24 +103,6 @@ class ProviderUsageRecorder(Protocol):
 class ProviderBudgetGuard(Protocol):
     def require_fresh_source_group(
         self, *, session: Session, run: RunRecord, provider_ids: tuple[str, ...],
-    ) -> None: ...
-
-    def claim_for_dispatch(
-        self,
-        *,
-        session: Session,
-        run: RunRecord,
-        provider_id: str,
-        model_id: str,
-        request: ProviderExecutionRequest,
-    ) -> ProviderBudgetClaimReceipt | None: ...
-
-    def reconcile(
-        self,
-        *,
-        session: Session,
-        claim_ids: tuple[str, ...],
-        actual_cost_usd: float | None,
     ) -> None: ...
 
 
@@ -470,22 +448,6 @@ class RuntimeProviderExecutionService:
             usage_context=usage_context,
             native_settlement=native_settlement,
         )
-        if self.budget_guard is not None and command.budget_claim_ids:
-            unknown_cost = command.error_code in {
-                "provider.timeout",
-                "provider.network_error",
-                "provider.upstream_error",
-                "provider.upstream_unavailable",
-            }
-            self.budget_guard.reconcile(
-                session=repository.session,
-                claim_ids=command.budget_claim_ids,
-                actual_cost_usd=None
-                if unknown_cost
-                else known_provider_cost_usd(
-                    command.cost, str((usage_context or {}).get("cost_estimate_mode") or "")
-                ),
-            )
         return provider_call
 
     def native_guard(self) -> ProviderBudgetService:
@@ -642,18 +604,7 @@ class RuntimeProviderExecutionService:
         if controller.cancel_if_requested(repository=repository, run=run):
             return
 
-        first_instances: dict[tuple[str, str], str] = {}
         for candidate_index, candidate in enumerate(candidates):
-            # Keep the old key for the first slot of each provider/model, so a
-            # saved attempt cannot be revived. Other instances use bounded keys.
-            first_instance = first_instances.setdefault(
-                (candidate.provider_id, candidate.model_id), candidate.instance_id,
-            )
-            budget_attempt_id = (
-                ""
-                if candidate.instance_id == first_instance
-                else f"instance:{candidate.instance_id}"
-            )
             fallback_used = (
                 candidate.instance_id != connector_primary
                 if connector_primary else candidate_index > 0
@@ -697,37 +648,32 @@ class RuntimeProviderExecutionService:
                     price_cache_read=candidate.price_cache_read,
                     price_cache_write=candidate.price_cache_write,
                     retry_count=retry_count,
-                    budget_attempt_id=budget_attempt_id,
                 )
-                budget_claim: ProviderBudgetClaimReceipt | None = None
                 native_receipt: NativeTextBudgetClaimReceipt | None = None
-                if self.budget_guard is not None:
+                if native_budget is None and not is_offline_sample(provider):
+                    fail_candidate(
+                        candidate, fallback_used, "provider.budget_configuration_missing",
+                        "external dispatch requires a native CNY reservation",
+                    )
+                    return
+                if native_budget is not None:
                     try:
-                        if native_budget is not None:
-                            native_receipt = (
-                                native_budget.claim_native_image(
-                                    session=repository.session,
-                                    run=run,
-                                    adapter=provider,
-                                    request=provider_request,
-                                )
-                                if native_image
-                                else native_budget.claim_native_text(
-                                    session=repository.session,
-                                    run=run,
-                                    provider_id=candidate.provider_id,
-                                    request=provider_request,
-                                )
+                        native_receipt = (
+                            native_budget.claim_native_image(
+                                session=repository.session,
+                                run=run,
+                                adapter=provider,
+                                request=provider_request,
                             )
-                            provider_request = native_receipt.require_dispatch()
-                        else:
-                            budget_claim = self.budget_guard.claim_for_dispatch(
+                            if native_image
+                            else native_budget.claim_native_text(
                                 session=repository.session,
                                 run=run,
                                 provider_id=candidate.provider_id,
-                                model_id=candidate.model_id,
                                 request=provider_request,
                             )
+                        )
+                        provider_request = native_receipt.require_dispatch()
                     except ProviderExecutionError as error:
                         last_candidate, last_fallback_used = candidate, fallback_used
                         self._sanitize_review_error(run, error)
@@ -763,12 +709,6 @@ class RuntimeProviderExecutionService:
                                     candidate.instance_id,
                                     retry_count,
                                 ),
-                            )
-                        elif self.budget_guard is not None and budget_claim is not None:
-                            self.budget_guard.reconcile(
-                                session=repository.session,
-                                claim_ids=budget_claim.claim_ids,
-                                actual_cost_usd=0.0,
                             )
                         break
                     provider_request.timeout_ms = remaining_ms
@@ -826,7 +766,6 @@ class RuntimeProviderExecutionService:
                             command=ProviderCallEvidenceCommand.from_error(
                                 candidate, error, timeout_ms=provider_request.timeout_ms,
                                 retry_count=retry_count, fallback_used=fallback_used,
-                                budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
                             ),
                             usage_context=error.usage_context,
                         )
@@ -893,7 +832,6 @@ class RuntimeProviderExecutionService:
                             candidate, provider_result, retry_count=retry_count,
                             fallback_used=fallback_used,
                             error_code=None if decision.accepted else decision.error_code,
-                            budget_claim_ids=budget_claim.claim_ids if budget_claim else (),
                         ),
                         usage_context={
                             **(preflight_usage_context or {}), **provider_result.usage_context(),

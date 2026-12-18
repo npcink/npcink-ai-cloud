@@ -36,6 +36,7 @@ from app.domain.model_capabilities.evidence import (
     capability_route_fingerprint,
     text_dispatch_fingerprint,
 )
+from app.domain.model_capabilities.probes import probe_text_model
 from app.domain.provider_connections import model_tests
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 from app.domain.runtime.provider_budget import (
@@ -310,6 +311,50 @@ def test_verified_responses_model_test_cny(tmp_path: Path, monkeypatch: Any, cas
                 assert claim.reserved_cost >= 0.016384  # 2048 output tokens alone
             assert claim.actual_cost == expected
             assert counter.reserved_cost == (claim.reserved_cost if expected is None else expected)
+
+
+@pytest.mark.parametrize("case", ["usage", "usd", "no_quote"])
+def test_text_probe_requires_native_pricing_even_without_guard(
+    tmp_path: Path, monkeypatch: Any, case: str,
+) -> None:
+    database_url, client, requests = setup_model(tmp_path, monkeypatch)
+    configure_trial(database_url, case)
+    with get_session(database_url) as session:
+        connection = session.get_one(ProviderConnection, "local")
+        adapter = model_tests.build_provider_adapter_from_connection(
+            client.app.state.services.settings, connection,
+        )
+        assert adapter is not None
+
+    def execute(request: Any) -> ProviderExecutionResult:
+        requests.append(request)
+        return ProviderExecutionResult(
+            output={"reported_model_id": "model", "output_text": (
+                '{"status":"ready"}' if "response_format" in request.input_payload else "READY"
+            )},
+            latency_ms=1, tokens_in=12, tokens_out=8, cost=0, finish_reason="stop",
+            reported_usage=NormalizedProviderUsage(12, 8, 12, 0, 0),
+        )
+
+    monkeypatch.setattr(adapter, "execute", execute)
+    result = probe_text_model(
+        provider=adapter, run_id="capability_probe_local", site_id="admin-capability-probe",
+        model_id="local/model", instance_id="local-instance", endpoint_variant="responses",
+        trace_id="trace-probe", budget_database_url=database_url,
+    )
+    with get_session(database_url) as session:
+        claims = session.scalars(select(ProviderBudgetClaim)).all()
+        counters = session.scalars(select(ProviderBudgetCounter)).all()
+        if case != "usage":
+            assert result.error_code == "provider.budget_configuration_missing"
+            assert not requests and not claims and not counters
+            return
+        assert result.state == "verified", result
+        assert len(requests) == 2 and all(r.skip_legacy_text_cost for r in requests)
+        assert sorted(c.period_kind for c in claims) == ["day", "day", "month", "month"]
+        assert all(c.unit == "CNY" and c.status == "reconciled" and c.actual_cost == 0.000088
+                   for c in claims)
+        assert len(counters) == 2 and all(c.unit == "CNY" for c in counters)
 
 
 @pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat", "responses"])

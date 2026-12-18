@@ -26,7 +26,6 @@ from app.domain.provider_connections.cost_evidence import has_connection_cost_ev
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
-from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     ZillizCloudSiteKnowledgeBackend,
@@ -688,9 +687,7 @@ class SiteKnowledgeVectorProfileAdminService:
             result = execute_probe(
                 adapter,
                 request,
-                budget_guard=ProviderBudgetService(),
                 budget_database_url=self.database_url,
-                budget_provider_id=SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
             )
         except ProviderExecutionError as error:
             raise SiteKnowledgeVectorProfileAdminError(

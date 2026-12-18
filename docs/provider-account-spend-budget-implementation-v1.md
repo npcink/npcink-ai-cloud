@@ -31,10 +31,9 @@ The `provider_account_spend_budget` service setting is the single source of
 native CNY spend limits, with explicit daily and monthly limits per execution
 provider. Native pricing is required for the selected text and single-image
 profiles in [hosted model defaults](../app/domain/hosted_model_defaults.py).
-This does not enable every consumer or prove a deployment. The pre-switch USD paths still
-have their existing behavior for absent, disabled or permissive legacy
-settings, but the new editor cannot write any of those states or enable a
-CNY-budgeted provider to dispatch on the old USD path. Claims use the existing
+This does not enable every consumer or prove a deployment. Unpriced external steps stop before dispatch even with disabled, absent or
+permissive settings. See [current scope](engineering/provider-simplification.md).
+Claims use the existing
 attempt identity and separate UTC day/month scopes. Replay does not create
 another reservation or authorize another send. A provider timeout or unknown
 response retains the conservative reservation; this is not supplier billing
@@ -56,10 +55,8 @@ Saved entries are keyed by the exact execution provider ID. Revision checking
 and replacement happen under the same settings row lock; omitted saved
 providers, an unreadable saved provider map, mixed units, zero, disable requests,
 and stale revisions are rejected. Existing receipt and account scopes do not move. Old
-connections may still participate in legacy USD dispatch until it is retired;
-they supply neither CNY values nor a fallback to this editor. An existing USD
-unpriced reserve remains internal only for unswitched readers, never writable
-through this endpoint. Data cleanup and actual activation require separate approval.
+connections and USD limits never fund new dispatches.
+Data cleanup and actual activation require separate approval.
 The change has no schema migration. Before any real CNY save, source rollback
 can revert the API, service and page as a unit. After a save, reverting source
 is not a data rollback: never feed CNY limits to the old USD writer. Any

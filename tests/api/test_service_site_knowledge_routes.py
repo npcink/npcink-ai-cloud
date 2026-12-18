@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -22,7 +21,6 @@ from app.core.models import (
 from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.runtime.provider_budget import (
     SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-    ProviderBudgetService,
 )
 from app.domain.site_knowledge import vector_profile as vector_profile_module
 from app.domain.site_knowledge.vector_profile import SiteKnowledgeVectorProfileAdminService
@@ -48,9 +46,9 @@ def test_admin_site_knowledge_vector_profile_verifies_before_saving(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     monkeypatch.setattr(
-        SiliconFlowProviderAdapter,
-        "execute",
-        lambda _adapter, _request: ProviderExecutionResult(
+        vector_profile_module,
+        "execute_probe",
+        lambda _adapter, _request, *, budget_database_url: ProviderExecutionResult(
             output={
                 "embedding": [0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
                 "model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
@@ -300,73 +298,28 @@ def test_vector_put_rechecks_evidence_added_while_probe_was_running(
     assert competing_snapshot == [_vector_slot_snapshot(database_url, connection_id)]
 
 
-@pytest.mark.parametrize(
-    ("daily", "monthly", "advance_day", "second_key", "status", "error"),
-    [
-        pytest.param(0.03, 0.05, False, "second", 200, None, id="two-authorized-probes"),
-        pytest.param(0.015, 0.05, False, "second", 502, "provider.budget_exceeded", id="daily-cap"),
-        pytest.param(0.015, 0.05, True, "second", 200, None, id="new-utc-day"),
-        pytest.param(
-            0.015, 0.015, True, "second", 502, "provider.budget_exceeded", id="monthly-cap"
-        ),
-        pytest.param(0.03, 0.05, False, "first", 409, "auth.replay_blocked", id="same-auth-key"),
-    ],
-)
-def test_embedding_verification_budgets_each_authorized_attempt(
-    tmp_path,
-    monkeypatch,
-    daily,
-    monthly,
-    advance_day,
-    second_key,
-    status,
-    error,
+@pytest.mark.parametrize("limits", [
+    None,
+    {"daily_usd": 1, "monthly_usd": 7},
+    {"daily_cny": 1, "monthly_cny": 7},
+])
+def test_embedding_verification_rejects_non_native_probe_before_dispatch_or_save(
+    tmp_path, monkeypatch, limits,
 ):
     database_url, client = _build_client(tmp_path)
-    day = datetime(2026, 1, 7, 23, 59, tzinfo=UTC)
-    now = day
-    dispatched = []
 
-    def execute(_adapter, request):
-        dispatched.append(request.run_id)
-        return ProviderExecutionResult(
-            output={
-                "embedding": [0.01] * SITE_KNOWLEDGE_VECTOR_DIMENSIONS,
-                "model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-                "reported_model_id": SITE_KNOWLEDGE_VECTOR_MODEL_ID,
-            },
-            latency_ms=19,
-            tokens_in=8,
-            tokens_out=0,
-            cost=0.01,
-            cost_estimate_mode="provider_reported",
-        )
+    def unexpected_dispatch(*_args, **_kwargs):
+        pytest.fail("unpriced embedding probe reached the adapter")
 
-    monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", execute)
-    monkeypatch.setattr(
-        vector_profile_module,
-        "ProviderBudgetService",
-        lambda: ProviderBudgetService(now_factory=lambda: now),
-    )
-    with get_session(database_url) as session:
-        session.add(
-            ServiceSetting(
+    monkeypatch.setattr(SiliconFlowProviderAdapter, "execute", unexpected_dispatch)
+    if limits is not None:
+        with get_session(database_url) as session:
+            session.add(ServiceSetting(
                 setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
-                setting_kind="runtime",
-                enabled=True,
-                status="ready",
-                config_json={
-                    "providers": {
-                        SITE_KNOWLEDGE_VECTOR_PROVIDER_ID: {
-                            "daily_usd": daily,
-                            "monthly_usd": monthly,
-                        }
-                    },
-                    "conservative_unpriced_cost_usd": 0.01,
-                },
-            )
-        )
-        session.commit()
+                setting_kind="runtime", enabled=True, status="ready",
+                config_json={"providers": {SITE_KNOWLEDGE_VECTOR_PROVIDER_ID: limits}},
+            ))
+            session.commit()
 
     def verify(key):
         return client.put(
@@ -375,34 +328,18 @@ def test_embedding_verification_budgets_each_authorized_attempt(
             json={"credential": "probe-fixture-no-real-secret"},
         )
 
-    first = verify("first")
-    assert first.status_code == 200, first.text
-    if advance_day:
-        now += timedelta(minutes=2)
-    second = verify(second_key)
-    assert second.status_code == status, second.text
-    if error is not None:
-        assert second.json()["error_code"] == error
-
-    count = 2 if status == 200 else 1
-    assert len(dispatched) == len(set(dispatched)) == count
+    for key in ("first", "second"):
+        response = verify(key)
+        assert response.status_code == 502, response.text
+        assert response.json()["error_code"] == "provider.budget_configuration_missing"
+        assert "probe-fixture-no-real-secret" not in response.text
+    replay = verify("first")
+    assert replay.status_code == 409, replay.text
+    assert replay.json()["error_code"] == "auth.replay_blocked"
     with get_session(database_url) as session:
-        claims = list(session.scalars(select(ProviderBudgetClaim)))
-        totals = {
-            (row.period_kind, row.period_start_at.day): row.reserved_cost
-            for row in session.scalars(select(ProviderBudgetCounter))
-        }
-    assert len(claims) == 2 * count
-    assert {(c.run_id, c.period_kind) for c in claims} == {
-        (run_id, period) for run_id in dispatched for period in ("day", "month")
-    }
-    assert all(
-        c.unit == "USD" and c.status == "reconciled" and c.actual_cost == 0.01 for c in claims
-    )
-    expected = {("day", day.day): 0.01, ("month", 1): 0.01 * count}
-    if count == 2:
-        expected[("day", now.day)] = 0.01 if advance_day else 0.02
-    assert totals == pytest.approx(expected)
+        assert session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID) is None
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+        assert session.scalar(select(ProviderBudgetCounter)) is None
 
 
 def test_admin_site_knowledge_vector_rebuild_uses_fixed_server_contract(

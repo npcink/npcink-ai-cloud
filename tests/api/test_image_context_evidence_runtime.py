@@ -28,7 +28,6 @@ from app.core.models import (
     MediaArtifact,
     PlanVersion,
     ProviderBudgetClaim,
-    ProviderBudgetCounter,
     ProviderCallRecord,
     RunRecord,
     ServiceSetting,
@@ -64,6 +63,8 @@ class FakeVisionProvider:
     provider_id = "fakevision"
     display_name = "Fake Vision"
     adapter_type = "openai"
+    allow_sample_execution = True
+    _http_enabled = False
 
     def __init__(self, *, invalid_response: bool = False, attachment_id: str = "101") -> None:
         self.invalid_response = invalid_response
@@ -675,32 +676,13 @@ def test_image_context_worker_refuses_native_quote_before_dispatch(
         )))
 
 
-def test_image_context_evidence_budget_blocks_provider_call(
-    tmp_path: Path,
+@pytest.mark.parametrize("disabled_flag", ["allow_sample_execution", "_http_enabled"])
+def test_image_context_evidence_blocks_external_dispatch_without_native_cny(
+    tmp_path: Path, disabled_flag: str, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    database_url, client, provider = _build_client(tmp_path)
-    with get_session(database_url) as session:
-        session.add(
-            ServiceSetting(
-                setting_id="provider_account_spend_budget",
-                setting_kind="runtime",
-                enabled=True,
-                status="ready",
-                config_json={
-                    "providers": {
-                        "fakevision": {
-                            "account_class": "paid",
-                            "daily_usd": 0.000001,
-                            "monthly_usd": 0.000001,
-                        }
-                    }
-                },
-                secret_ciphertext_json={},
-                metadata_json={},
-            )
-        )
-        session.commit()
-
+    provider = FakeVisionProvider()
+    monkeypatch.delattr(FakeVisionProvider, disabled_flag)
+    database_url, client, provider = _build_client(tmp_path, provider=provider)
     response = _execute(
         client,
         _payload(),
@@ -711,7 +693,7 @@ def test_image_context_evidence_budget_blocks_provider_call(
     payload = response.json()
     assert payload["status"] == "error"
     assert payload["data"]["status"] == "failed"
-    assert payload["data"]["error_code"] == "provider.budget_exceeded"
+    assert payload["data"]["error_code"] == "provider.budget_configuration_missing"
     assert provider.requests == []
     with get_session(database_url) as session:
         run = session.get(RunRecord, payload["data"]["run_id"])
@@ -728,63 +710,15 @@ def test_image_context_evidence_budget_blocks_provider_call(
         ) == []
 
 
-def test_image_context_evidence_budget_claim_reconciles_after_provider_call(
-    tmp_path: Path,
-) -> None:
-    database_url, client, provider = _build_client(tmp_path)
-    with get_session(database_url) as session:
-        session.add(
-            ServiceSetting(
-                setting_id="provider_account_spend_budget",
-                setting_kind="runtime",
-                enabled=True,
-                status="ready",
-                config_json={
-                    "providers": {
-                        "fakevision": {
-                            "account_class": "paid",
-                            "daily_usd": 1.0,
-                            "monthly_usd": 1.0,
-                        }
-                    }
-                },
-                secret_ciphertext_json={},
-                metadata_json={},
-            )
-        )
-        session.commit()
-
-    response = _execute(
-        client,
-        _payload(),
-        idempotency_key="image-context-evidence-budget-reconciled",
-    )
-
+def test_image_context_evidence_local_adapter_needs_no_claim(tmp_path: Path) -> None:
+    provider = FakeVisionProvider()
+    database_url, client, provider = _build_client(tmp_path, provider=provider)
+    response = _execute(client, _payload(), idempotency_key="image-context-evidence-local")
     assert response.status_code == 200, response.json()
-    data = response.json()["data"]
-    assert data["status"] == "succeeded"
+    assert response.json()["data"]["status"] == "succeeded"
     assert len(provider.requests) == 1
     with get_session(database_url) as session:
-        claims = list(
-            session.scalars(
-                select(ProviderBudgetClaim).where(ProviderBudgetClaim.run_id == data["run_id"])
-            )
-        )
-        assert len(claims) == 2
-        assert {claim.status for claim in claims} == {"reconciled"}
-        assert {round(float(claim.actual_cost or 0.0), 6) for claim in claims} == {0.001}
-        counters = list(
-            session.scalars(
-                select(ProviderBudgetCounter).where(
-                    ProviderBudgetCounter.provider_id == "fakevision"
-                )
-            )
-        )
-        assert len(counters) == 2
-        assert all(
-            round(float(counter.reserved_cost or 0.0), 6) == 0.001
-            for counter in counters
-        )
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
 
 
 def test_background_media_recognition_requires_enabled_policy(tmp_path: Path) -> None:

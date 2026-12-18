@@ -1377,6 +1377,10 @@ def test_image_generation_provider_errors_never_publish_upstream_bodies(
             )
         ),
     )
+    # Exercise downstream error handling with a sealed MockTransport, not admission.
+    monkeypatch.setattr(
+        "app.domain.runtime.provider_execution.is_offline_sample", lambda item: item is provider,
+    )
     sample_catalog = OpenAIProviderAdapter().fetch_catalog()
     monkeypatch.setattr(provider, "fetch_catalog", lambda: sample_catalog)
 
@@ -1820,6 +1824,10 @@ def test_execute_route_fails_audio_generation_when_provider_url_cannot_materiali
         base_url="https://api.minimaxi.com",
     )
 
+    # Exercise downstream error handling with a sealed MockTransport, not admission.
+    monkeypatch.setattr(
+        "app.domain.runtime.provider_execution.is_offline_sample", lambda item: item is provider,
+    )
     from app.domain.audio_generation import artifacts as audio_artifacts
 
     def fail_download(*args: object, **kwargs: object) -> bytes:
@@ -5329,6 +5337,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
             return super().execute(request)
 
     provider = TranslatingImageProvider()
+    provider.allow_sample_execution = case != "strict-image"
     database_url, client = _build_client(
         tmp_path, providers={"openai": provider}, translation=True,
         strict_image_budget=case != "normal",

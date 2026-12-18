@@ -20,7 +20,12 @@ from app.domain.model_capabilities.probes import (
 )
 
 
-class _ProbeProvider:
+class _OfflineSample:
+    allow_sample_execution = True
+    _http_enabled = False
+
+
+class _ProbeProvider(_OfflineSample):
     def __init__(self, *, error: ProviderExecutionError | None = None) -> None:
         self.error = error
         self.request = None
@@ -129,7 +134,7 @@ def test_vision_probe_keeps_transient_provider_failures_retryable() -> None:
 def test_generation_probes_isolate_text_and_vision(
     probe, responses: list[str], expected_error: str | None,
 ) -> None:
-    class Provider:
+    class Provider(_OfflineSample):
         def __init__(self) -> None:
             self.requests = []
 
@@ -180,7 +185,7 @@ def test_generation_probes_isolate_text_and_vision(
     ],
 )
 def test_embedding_probe_requires_a_finite_numeric_vector(output, expected_state) -> None:
-    class _EmbeddingProvider:
+    class _EmbeddingProvider(_OfflineSample):
         def execute(self, request):
             self.request = request
             return ProviderExecutionResult(
@@ -207,7 +212,7 @@ def test_embedding_probe_requires_a_finite_numeric_vector(output, expected_state
 
 
 def test_image_generation_probe_requires_a_decodable_transient_artifact(monkeypatch) -> None:
-    class _ImageProvider:
+    class _ImageProvider(_OfflineSample):
         def execute(self, request):
             self.request = request
             return ProviderExecutionResult(
@@ -261,7 +266,7 @@ def test_image_generation_probe_rejects_edits_before_budget_or_dispatch() -> Non
 
 
 def test_audio_generation_probe_requires_a_valid_audio_candidate() -> None:
-    class _AudioProvider:
+    class _AudioProvider(_OfflineSample):
         def execute(self, request):
             self.request = request
             return ProviderExecutionResult(

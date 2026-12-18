@@ -47,9 +47,9 @@ CLAIMED_DISPATCH_FILES: dict[str, str] = {
     "app/domain/runtime/provider_execution.py": (
         "candidate chain, image prompt and embedding segment claims"
     ),
-    "app/domain/advisor/service.py": "internal advisor summarizer claims before dispatch",
+    "app/domain/advisor/service.py": "internal advisor only runs offline samples",
     "app/domain/image_context_evidence/service.py": (
-        "image context evidence execution claims before dispatch"
+        "image context evidence only runs offline samples"
     ),
     "app/domain/model_capabilities/probes.py": (
         "capability probes claim through execute_probe before dispatch"
@@ -168,9 +168,7 @@ def test_every_adapter_execute_call_site_is_a_claimed_dispatch_path() -> None:
         if relative.startswith(ADAPTER_INTERNAL_PREFIXES):
             continue
         text = path.read_text(encoding="utf-8")
-        assert ".reserve_legacy(" not in text or relative == (
-            "app/domain/runtime/provider_budget.py"
-        ), f"{relative}: dispatch must use claim_for_dispatch, not a replayable receipt"
+        assert ".reserve_legacy(" not in text and ".claim_for_dispatch(" not in text, relative
         has_call_site = _EXECUTE_CALL_PATTERN.search(text) is not None
         if has_call_site and relative not in CLAIMED_DISPATCH_FILES:
             unclaimed.append(relative)

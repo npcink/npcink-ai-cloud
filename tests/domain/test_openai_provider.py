@@ -442,7 +442,6 @@ def test_responses_preserves_structured_output_and_token_limit(
     assert result.output["output_text"] == '{"title":"clear"}'
     assert result.tokens_in == 20 and result.tokens_out == 8
     assert result.usage_context()["input_tokens_uncached"] == 20
-    assert result.budget_cost_usd() is None
     assert result.finish_reason == "stop"
 
 
@@ -1050,7 +1049,6 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
     assert result.tokens_out == 3000
     assert result.cost == cost
     assert result.cost_estimate_mode == mode
-    assert result.budget_cost_usd() == (None if mode == "unpriced" else cost)
     assert result.output["usage"]["prompt_cache_hit_tokens"] == 1000
 
 
@@ -1439,7 +1437,7 @@ def test_openai_adapter_executes_embeddings_over_http() -> None:
     assert result.usage_context()["input_tokens_uncached"] == 4
     assert result.tokens_in == 4
     assert result.tokens_out == 0
-    assert result.cost == 0 and result.budget_cost_usd() is None
+    assert result.cost == 0
 
 
 @pytest.mark.parametrize("image", [False, True])
@@ -1471,7 +1469,7 @@ def test_ollama_embeddings_use_native_multimodal_transport_and_usage(
     assert result.output["embedding"] == [0.1, 0.2]
     assert result.tokens_in == 7
     assert result.tokens_out == 0
-    assert result.cost == 0 and result.budget_cost_usd() is None
+    assert result.cost == 0
 
 
 def test_sample_embedding_does_not_apply_legacy_text_prices() -> None:
@@ -1481,7 +1479,7 @@ def test_sample_embedding_does_not_apply_legacy_text_prices() -> None:
     )
     result = OpenAIProviderAdapter().execute(request)
     assert result.tokens_in == 4
-    assert result.cost == 0 and result.budget_cost_usd() is None
+    assert result.cost == 0
 
 
 def test_openai_adapter_executes_image_generation_over_http() -> None:
@@ -1553,7 +1551,6 @@ def test_openai_adapter_executes_image_generation_over_http() -> None:
     assert "generated-one.png" not in repr(candidate)
     assert result.tokens_in == 12
     assert result.tokens_out == 0
-    assert result.budget_cost_usd() is None
 
 
 @pytest.mark.parametrize("declared", [
@@ -1689,7 +1686,6 @@ def test_openai_adapter_executes_image_edit_as_bounded_multipart(
         )
     )
 
-    assert result.budget_cost_usd() is None
     assert result.output == {
         "model_id": "grok-imagine-1",
         "candidate_count": 1,
@@ -1761,7 +1757,7 @@ def test_image_does_not_consume_provider_amount_or_text_rates(field: str | None)
     )
 
     assert result.tokens_in == 11
-    assert result.cost == 0 and result.budget_cost_usd() is None
+    assert result.cost == 0
     assert result.output["usage"] == {"prompt_tokens": 11}
     assert result.image_model_evidence == (None if field else "reported")
 
@@ -2189,7 +2185,6 @@ def test_openai_adapter_sample_image_uses_typed_static_bytes() -> None:
         )
     )
 
-    assert result.budget_cost_usd() is None
     assert result.output == {
         "model_id": CATALOG_IMAGE_GENERATION_MODEL_ID,
         "candidate_count": 1,
