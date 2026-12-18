@@ -7,7 +7,8 @@ from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import get_engine, get_session
 from app.core.models import Base, CatalogInstance, RoutingBinding, RoutingProfile
 from app.domain.catalog.service import CatalogService
-from scripts.simplify_m4_routes import INSTANCES, TARGETS, apply
+from app.domain.hosted_model_defaults import TEXT_MODEL_CONSUMER_PROFILE_IDS
+from scripts.simplify_m4_routes import DEEPSEEK_FLASH, INSTANCES, TARGETS, apply
 
 
 @pytest.fixture
@@ -52,6 +53,11 @@ def test_apply_refresh_reapply(config):
             == "image_generation"
         )
         assert session.get_one(RoutingBinding, "wp-ai.image-editing").candidate_instance_ids == []
+        for key in TEXT_MODEL_CONSUMER_PROFILE_IDS:
+            assert session.get_one(RoutingBinding, key).candidate_instance_ids == []
+            effective = CatalogRepository(session).get_runtime_routing_binding(key)
+            assert effective.profile_id == "wp-ai.short-text"
+            assert effective.candidate_instance_ids == [DEEPSEEK_FLASH]
         assert session.get_one(RoutingProfile, "text.ai").default_policy_json == {
             "allow_fallback": False,
             "max_retries": 0,
@@ -83,3 +89,17 @@ def test_wrong_target(config, field, value):
     setattr(config, field, value)
     with pytest.raises(RuntimeError):
         apply(settings=config, dry_run=False)
+
+
+def test_refresh_only_replaces_unpinned_routes(config):
+    apply(settings=config, dry_run=False)
+    with get_session(config.database_url) as session:
+        auto = session.get_one(RoutingBinding, "text.balanced")
+        auto.revision = "auto"
+        CatalogService(config.database_url, providers={}, settings=config)._sync_default_routing(
+            CatalogRepository(session), "refresh", []
+        )
+        session.commit()
+        assert auto.revision == "refresh"
+        assert auto.candidate_instance_ids == []
+        assert session.get_one(RoutingBinding, "embed.default").candidate_instance_ids

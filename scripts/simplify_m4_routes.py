@@ -18,6 +18,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import CatalogInstance, RoutingBinding, RoutingProfile
+from app.domain.hosted_model_defaults import TEXT_MODEL_CONSUMER_PROFILE_IDS
 from app.domain.wordpress_ai_connector.routing_profiles import (
     ADMIN_PROFILE_REVISION_PREFIX,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
@@ -42,6 +43,7 @@ TEXT_PROFILES = {
     "wp-ai.short-text",
 }
 VISION_PROFILES = {"vision.ai", "vision.default"}
+
 EMBEDDING_PROFILES = {"embed.default"}
 IMAGE_GENERATION_PROFILES = {"wp-ai.image-generation"}
 DISABLED_PROFILES = {
@@ -52,10 +54,12 @@ DISABLED_PROFILES = {
     "wp-ai.image-editing",
 }
 TARGETS = {
-    **dict.fromkeys(TEXT_PROFILES | VISION_PROFILES, DEEPSEEK_FLASH),
+    **dict.fromkeys(
+        (TEXT_PROFILES | VISION_PROFILES) - TEXT_MODEL_CONSUMER_PROFILE_IDS, DEEPSEEK_FLASH
+    ),
     **dict.fromkeys(EMBEDDING_PROFILES, OLLAMA_EMBEDDING),
     **dict.fromkeys(IMAGE_GENERATION_PROFILES, KOLORS),
-    **dict.fromkeys(DISABLED_PROFILES, None),
+    **dict.fromkeys(DISABLED_PROFILES | TEXT_MODEL_CONSUMER_PROFILE_IDS, None),
 }
 INSTANCES = {
     DEEPSEEK_FLASH: ("deepseek", "deepseek/deepseek-flash", "responses"),
@@ -75,6 +79,8 @@ def apply(*, settings: Settings, dry_run: bool = True) -> dict[str, Any]:
     ):
         raise RuntimeError("M4 development-only")
     url = make_url(settings.database_url)
+    if url.query or url.port not in (None, 5432):
+        raise RuntimeError("Unexpected database options")
     if (url.get_backend_name(), url.host, url.database) != (
         "postgresql",
         "postgres",

@@ -637,16 +637,6 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 
 ## M4 路由收敛与代码化（2026-12-18）
 
-本轮开发环境收尾将 M4 的运行路由收敛为少数明确候选，并保留可回滚证据。当前事实与代码化计划如下：
+在 M4 开发 API 容器内运行 `python -m scripts.simplify_m4_routes --dry-run`。核对 17 项策略、备份路由表并暂停并发编辑后，显式 `--apply`，再次预览应为零变化。仅适用于已配置的 M4，不作安装种子、生产迁移或自动启动步骤。回滚要恢复两张路由表，单切代码不会恢复数据库。
 
-- Cloud candidate SHA：`5289d4e2b900e63c46a29ceb617598eab8a5c862`。
-- M4 route revision：`runtime-profiles-admin-m4-route-simplification-20261218`。
-- 文本和视觉统一使用 `deepseek/deepseek-flash` 的 Responses 路径，单候选、`allow_fallback=false`、`max_retries=0`。
-- 开发期向量唯一使用 M4 本地 Ollama 的 `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8`；生产未来可评估 SiliconFlow `Qwen/Qwen3-VL-Embedding-8B`，不在本轮创建连接、价格或真实账单。
-- 图片生成保留 SiliconFlow/Kolors 单候选；图片编辑和旧 Grok 别名为空，不把图片生成模型冒充图片编辑。
-- 音频路由保持空；MiniMax 作为未来供应商边界保留，不虚构当前可派发实例。
-- 历史向量索引不重建、不混用向量空间。
-
-此前 M4 数据库已直接收敛并留有备份；后续由 `scripts/simplify_m4_routes.py` 以默认 dry-run、显式 `--apply`、仅 development/dev/test 环境、缺实例即失败的方式复现。该脚本不替代生产迁移，也不负责创建供应商连接。
-
-证据回执：`/Users/muze/.codex/task-receipts/npcink-ai-cloud/m4-routes-20261218/README.md`；数据库备份：`/Users/muze/.cache/npcink-ai-cloud-m4-dev/routes-before-20261218/db.dump`。M4 candidate、CI、人工体验和 production 仍是四种不同状态。
+目录刷新尊重已有 Admin 修订前缀（含空链），未固定项仍自动刷新。`text.ai`、`vision.ai`、`wp-ai.editorial`、`wp-ai.classification` 只保存技术策略，不存独立候选；统一从 `wp-ai.short-text` 取候选。文本和视觉不重试、不换源，视觉需另验能力和预算。供应商见[开发期清单](provider-simplification.md#m4-route-20261218开发期供应商最小集合)。开发候选不代表真实派发、人工体验或生产验收。

@@ -116,8 +116,6 @@ No change to published version floors, release order, or production status.
 
 ### M4 development route checkpoint (2026-12-18)
 
-| Cloud candidate | M4 route revision | Text/vision | Embedding | Image generation | Image editing | Status |
-| --- | --- | --- | --- | --- | --- | --- |
-| `5289d4e2b900e63c46a29ceb617598eab8a5c862` | `runtime-profiles-admin-m4-route-simplification-20261218` | DeepSeek Flash / Responses / no fallback | Local Ollama Qwen3-VL embedding | SiliconFlow/Kolors | Empty; execution kind remains `image_generation` per the shared connector contract | M4 development candidate only; not production or human acceptance |
-
-M4 route evidence and the database backup are recorded in `/Users/muze/.codex/task-receipts/npcink-ai-cloud/m4-routes-20261218/`. The code replay entry point is `scripts/simplify_m4_routes.py`; it is development-only and defaults to dry-run.
+| Cloud change | Contract | Compatibility |
+| --- | --- | --- |
+| PR #1554 | Existing WordPress v1; no new version floor | [M4 replay](engineering/system-simplification.md#m4-路由收敛与代码化2026-12-18) pins the shared text chain and keeps editing empty. No live provider or production acceptance implied. |
