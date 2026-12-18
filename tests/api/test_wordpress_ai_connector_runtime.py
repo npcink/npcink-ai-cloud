@@ -3609,10 +3609,10 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
         assert evidence.state == "verified"
 
 
-def _price_first_probe(database_url, client, provider, daily_limit=1):
+def _price_first_probe(database_url, client, provider, daily_limit=1, *, feature="text"):
     row = client.get(
         "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
-    ).json()["data"]["available_instances"]["text"][0]
+    ).json()["data"]["available_instances"][feature][0]
     assert row["connection_id"] == "openai" and row["text_price_cny"]["status"] == "missing"
     price = client.put(
         "/internal/service/admin/provider-connections/openai/text-price",
@@ -3637,15 +3637,18 @@ def _price_first_probe(database_url, client, provider, daily_limit=1):
         session.commit()
 
 
-def test_rebind_same_price_after_endpoint_change_requires_explicit_input(tmp_path: Path) -> None:
+@pytest.mark.parametrize("feature", ["text", "vision"])
+def test_rebind_same_price_after_endpoint_change_requires_explicit_input(
+    tmp_path: Path, feature: str,
+) -> None:
     url, client, provider = _build_client(tmp_path, qualify_text=False)
-    _price_first_probe(url, client, provider)
+    _price_first_probe(url, client, provider, feature=feature)
     with get_session(url) as session:
         session.get_one(ProviderConnection, "openai").base_url = "https://changed.test/v1"
         session.commit()
     row = client.get(
         "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
-    ).json()["data"]["available_instances"]["text"][0]
+    ).json()["data"]["available_instances"][feature][0]
     view = row["text_price_cny"]
     assert view["status"] == "invalid" and view["is_free"] is None
     assert set(view["rates"].values()) == {None}
@@ -6228,3 +6231,22 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
                 ]
                 == "image_prompt_translation"
             )
+
+
+def test_text_price_on_vision_model_does_not_authorize_image_input(tmp_path: Path) -> None:
+    url, client, provider = _build_client(tmp_path, qualify_text=False)
+    with get_session(url) as session:
+        session.query(CatalogCapabilityEvidence).filter_by(
+            instance_id="openai-wp-ai-vision-test", capability="vision",
+        ).delete()
+        session.commit()
+    _price_first_probe(url, client, provider, feature="vision")
+    response = client.post(
+        "/internal/service/admin/runtime-profiles/capability-probe",
+        headers=build_internal_headers(idempotency_key="vision-text-only"),
+        json={"capability": "vision", "instance_id": "openai-wp-ai-vision-test"},
+    )
+    assert not provider.requests
+    assert response.status_code == 400, response.text
+    assert response.json()["error_code"] == "provider.budget_configuration_missing"
+    assert response.json()["data"]["routing_eligible"] is False

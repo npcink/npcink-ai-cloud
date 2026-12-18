@@ -1528,7 +1528,8 @@ def _build_hosted_runtime_profile_projection(database_url: str) -> dict[str, Any
             # Reuse this Admin read for the existing version-checked price PUT.
             owners = sources.get(instance.provider_id, [])
             if (
-                model.feature == "text" and instance.endpoint_variant == "responses"
+                model_supports_execution_kind(model.feature, "text")
+                and instance.endpoint_variant == "responses"
                 and len(owners) == 1 and instance_counts[instance.model_id] == 1
             ):
                 route = route_identities.get(instance.provider_id)

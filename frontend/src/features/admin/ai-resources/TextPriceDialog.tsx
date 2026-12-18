@@ -11,8 +11,9 @@ import { priceBody, priceSlot, rateKeys, savedRates, type PriceDraft, type Price
 export type PriceTarget = { connectionId: string; modelId: string; supplierName: string };
 
 async function readSlot(target: PriceTarget) {
-  const { data } = await aiResourcesClient.request<{ available_instances: { text: PriceSlot[] } }>('/api/admin/runtime-profiles');
-  return priceSlot(data.available_instances.text, target.connectionId, target.modelId);
+  const { data } = await aiResourcesClient.request<{ available_instances: { text: PriceSlot[]; vision?: PriceSlot[] } }>('/api/admin/runtime-profiles');
+  const { text, vision = [] } = data.available_instances;
+  return priceSlot([...text, ...vision], target.connectionId, target.modelId);
 }
 
 export function TextPriceDialog({ target, onClose }: { target: PriceTarget; onClose: () => void }) {

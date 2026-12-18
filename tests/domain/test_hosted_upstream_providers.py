@@ -246,3 +246,20 @@ def test_provider_registry_omits_default_openai_without_credentials_outside_dev_
     providers = build_provider_adapters(production_settings)
 
     assert "openai" not in providers
+
+
+@pytest.mark.parametrize(("options", "expected"), [
+    ({}, "1024x1024"),
+    ({"aspect_ratio": "16:9"}, "1024x576"),
+    ({"resolution": "low"}, "512x512"),
+    ({"size": "768x768"}, "768x768"),
+    ({"aspect_ratio": "16:9", "resolution": "high"}, "1536x864"),
+])
+def test_kolors_default_preserves_explicit_dimensions(options: dict, expected: str) -> None:
+    adapter = SiliconFlowProviderAdapter(api_key="fixture")
+    _, payload = adapter._build_http_request(_build_request(
+        execution_kind="image_generation", endpoint_variant="image_generations",
+        model_id="siliconflow/Kwai-Kolors/Kolors",
+        input_payload={"prompt": "test", "n": 1, **options},
+    ))
+    assert payload == {"model": "Kwai-Kolors/Kolors", "prompt": "test", "image_size": expected}
