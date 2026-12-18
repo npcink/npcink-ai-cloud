@@ -2041,7 +2041,8 @@ def test_baseline_scripts_lock_migration_and_schema_checks() -> None:
     assert "deploy/remote-smoke.sh" in release_smoke_script
     assert "/internal/service/observability/summary" in remote_smoke_script
     assert "/health/operational-ready" in remote_smoke_script
-    assert '"policy":{"allow_fallback":true}}' in remote_smoke_script
+    assert 'NPCINK_CLOUD_PROFILE_ID:-text.ai' in remote_smoke_script
+    assert '"policy":{"allow_fallback":false}}' in remote_smoke_script
     assert 'openssl dgst -sha256 -hmac "${SECRET}"' not in remote_smoke_script
     assert 'NPCINK_CLOUD_HMAC_SECRET="${SECRET}" python3 -c' in remote_smoke_script
     assert 'os.environ.pop("NPCINK_CLOUD_HMAC_SECRET", "")' in remote_smoke_script
