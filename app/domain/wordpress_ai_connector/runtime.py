@@ -445,7 +445,7 @@ class WordPressOperationRuntime:
                     function = tool.get("function")
                     name = function.get("name") if isinstance(function, dict) else tool.get("name")
                     if isinstance(name, str) and name:
-                        declared.add(name)
+                        declared |= {name}
                 projected = []
                 seen_call_ids = {
                     call.get("id")
@@ -502,7 +502,7 @@ class WordPressOperationRuntime:
                     projected.append(
                         {"id": call["id"], "name": function["name"], "arguments": args}
                     )
-                    seen_call_ids.add(call["id"])
+                    seen_call_ids |= {call["id"]}
                 return ProviderOutputDecision(accepted=True, output={"function_calls": projected})
             text = self._extract_provider_output_text(provider_output)
             if not text or len(text) > 24000:
