@@ -2948,6 +2948,18 @@ def test_wordpress_ai_connector_runtime_rejects_timeout_above_scene_limit(
     assert provider.requests == []
 
 
+@pytest.mark.parametrize("field", ["tools", "tool_calls", "function_call"])
+def test_standard_text_rejects_workspace_fields_before_dispatch(
+    tmp_path: Path, field: str,
+) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    payload = _payload({"request": {"source_text": "fixture", field: [{"name": "probe"}]}})
+    response = _execute(client, payload)
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.chat_or_secret_field_forbidden"
+    assert not provider.requests
+
+
 def test_wordpress_ai_connector_runtime_rejects_generic_chat_shape(tmp_path: Path) -> None:
     _, client, provider = _build_client(tmp_path)
     payload = _payload(
