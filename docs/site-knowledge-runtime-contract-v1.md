@@ -1065,3 +1065,9 @@ Changes at this seam also owe the [cross-system receipt and interruption evidenc
 An incident recovered by hand or improved diagnostics does not close recurrence;
 the caller must demonstrate durable receipt recovery and subsequent safe progress,
 with unresolved delayed-sender windows stated explicitly.
+
+## M4 开发期向量运行边界（2026-12-18）
+
+Site Knowledge 在 M4 开发环境继续使用本地 Ollama 向量模型，不与未来线上 SiliconFlow/Qwen 向量空间混用。当前唯一开发候选为 `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8`；生产候选 `Qwen/Qwen3-VL-Embedding-8B` 仅作待评估目标，尚未创建连接或产生费用。
+
+切换向量供应商时必须先确认维度、距离度量、批处理和重建策略，并以新索引命名空间隔离；不得在旧索引上静默混入另一模型。重排序模型目前不参与默认链路，待有明确质量收益和预算证据后再单独引入。

@@ -113,3 +113,9 @@ posture changed.
 The local Addon acceptance tooling is checkpointed at `d8bd715`; it is not the
 installed 0.4.5 snapshot. See [observed runtimes and verification](history/engineering/2026/wordpress-ai-shared-model-qualification-2026-12-10.md#follow-up-native-image-generation-evidence--2026-12-11).
 No change to published version floors, release order, or production status.
+
+### M4 development route checkpoint (2026-12-18)
+
+| Cloud change | Contract | Compatibility |
+| --- | --- | --- |
+| PR #1554 | Existing WordPress v1; no new version floor | [M4 replay](engineering/system-simplification.md#m4-路由收敛与代码化2026-12-18) pins the shared text chain and keeps editing empty. No live provider or production acceptance implied. |

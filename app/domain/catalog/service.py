@@ -754,14 +754,14 @@ class CatalogService:
         )
 
         for profile_id, (execution_kind, ordered_tiers) in profile_specs.items():
+            binding = repository.get_routing_binding(profile_id)
+            if binding and str(binding.revision or "").startswith(
+                ADMIN_PROFILE_REVISION_PREFIX
+            ):
+                # An explicitly empty or development-pinned Admin chain is also a decision.
+                # This applies to non-WordPress profiles such as embed.default too.
+                continue
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(profile_id)
-            if spec is not None:
-                binding = repository.get_routing_binding(profile_id)
-                if binding and str(binding.revision or "").startswith(
-                    ADMIN_PROFILE_REVISION_PREFIX
-                ):
-                    # An explicitly empty Admin chain is also a decision.
-                    continue
 
             managed = spec.managed_policy_fields() if spec else {}
             repository.upsert_routing_profile(
