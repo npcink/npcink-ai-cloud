@@ -18,7 +18,7 @@ from app.core.models import (
 )
 from app.domain.catalog.service import CatalogService
 from app.domain.model_capabilities.probes import vision_probe_fingerprint
-from app.domain.routing.errors import RoutingNoCandidatesError
+from app.domain.routing.errors import RoutingNoCandidatesError, RoutingProfileNotFoundError
 from app.domain.routing.service import RoutingService
 from tests.conftest import (
     seed_provider_model_allowlist,
@@ -121,6 +121,35 @@ def test_text_ai_follows_current_text_chain_without_reviving_legacy_binding(
     dispose_engine(database_url)
 
 
+def test_retired_balanced_never_uses_saved_or_current_candidates(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    CatalogService(database_url).refresh_catalog()
+    seed_provider_model_allowlist(
+        database_url, provider_id="openai", kind="openai_compatible", model_ids=["gpt-4.1-mini"],
+    )
+    seed_verified_text_model_evidence(database_url)
+    router = RoutingService(database_url)
+    current = router.resolve(profile_id="text.ai", execution_kind="text")
+    with pytest.raises(RoutingProfileNotFoundError, match=r"text\.balanced"):
+        router.resolve(profile_id="text.balanced", execution_kind="text")
+
+    # An upgraded database may still contain a valid historical candidate.
+    with get_session(database_url) as session:
+        session.add(RoutingProfile(profile_id="text.balanced", execution_kind="text"))
+        session.add(
+            RoutingBinding(
+                profile_id="text.balanced",
+                candidate_instance_ids=[current.selected_candidate.instance_id],
+                revision="legacy",
+            )
+        )
+        session.commit()
+    with pytest.raises(RoutingNoCandidatesError, match=r"text\.balanced"):
+        router.resolve(profile_id="text.balanced", execution_kind="text")
+    dispose_engine(database_url)
+
+
 def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
@@ -146,7 +175,7 @@ def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.balanced"],
+                    "runtime_profile_ids": ["text.ai"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-in-test",
@@ -159,11 +188,11 @@ def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
 
     seed_verified_text_model_evidence(database_url)
     resolution = RoutingService(database_url).resolve(
-        profile_id="text.balanced",
+        profile_id="text.ai",
         execution_kind="text",
     )
 
-    assert resolution.profile_id == "text.balanced"
+    assert resolution.profile_id == "text.ai"
     assert resolution.default_policy["timeout_ms"] == 30000
     assert resolution.selected_candidate.instance_id == "openai-us-east-text-balanced"
     assert resolution.selected_candidate.context_window == 128000
@@ -172,7 +201,6 @@ def test_routing_service_prefers_balanced_text_instance(tmp_path: Path) -> None:
     assert [candidate.instance_id for candidate in resolution.candidates] == [
         "openai-us-east-text-balanced",
         "openai-us-east-text-economy",
-        "openai-us-east-text-quality",
     ]
 
     dispose_engine(database_url)
@@ -196,7 +224,7 @@ def test_routing_service_requires_runtime_execution_provider_when_supplied(
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.balanced"],
+                    "runtime_profile_ids": ["text.ai"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-in-test",
@@ -212,7 +240,7 @@ def test_routing_service_requires_runtime_execution_provider_when_supplied(
             database_url,
             execution_provider_ids={"anthropic"},
         ).resolve(
-            profile_id="text.balanced",
+            profile_id="text.ai",
             execution_kind="text",
         )
 
@@ -237,7 +265,7 @@ def test_routing_service_rejects_allowlisted_model_without_execution_adapter(
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.balanced"],
+                    "runtime_profile_ids": ["text.ai"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-but-not-decryptable",
@@ -250,7 +278,7 @@ def test_routing_service_rejects_allowlisted_model_without_execution_adapter(
 
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
-            profile_id="text.balanced",
+            profile_id="text.ai",
             execution_kind="text",
         )
 
@@ -268,10 +296,10 @@ def test_routing_service_accepts_allowlisted_model_with_saved_execution_credenti
     )
 
     with pytest.raises(RoutingNoCandidatesError):
-        RoutingService(database_url).resolve(profile_id="text.balanced", execution_kind="text")
+        RoutingService(database_url).resolve(profile_id="text.ai", execution_kind="text")
     seed_verified_text_model_evidence(database_url)
     resolution = RoutingService(database_url).resolve(
-        profile_id="text.balanced",
+        profile_id="text.ai",
         execution_kind="text",
     )
 
@@ -290,7 +318,7 @@ def test_routing_service_rejects_binding_outside_provider_model_allowlist(
 
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
-            profile_id="text.balanced",
+            profile_id="text.ai",
             execution_kind="text",
         )
 
@@ -318,7 +346,7 @@ def test_routing_service_rejects_deprecated_models_even_when_allowlisted(
                     "provider_id": "openai",
                     "kind": "openai_compatible",
                     "capability_ids": ["text_generation"],
-                    "runtime_profile_ids": ["text.balanced"],
+                    "runtime_profile_ids": ["text.ai"],
                     "model_ids": ["gpt-4.1-mini"],
                 },
                 secret_ciphertext="configured-in-test",
@@ -331,7 +359,7 @@ def test_routing_service_rejects_deprecated_models_even_when_allowlisted(
 
     with pytest.raises(RoutingNoCandidatesError):
         RoutingService(database_url).resolve(
-            profile_id="text.balanced",
+            profile_id="text.ai",
             execution_kind="text",
         )
 

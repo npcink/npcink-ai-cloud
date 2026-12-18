@@ -189,7 +189,7 @@ def test_automatic_search_preflight_uses_explicit_provider_component(
         ability_family="workflow",
         channel="openapi",
         execution_kind="text",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         input_payload={
             "topic": "latest WordPress AI search trends",
             "search_policy": {
@@ -213,7 +213,7 @@ def test_automatic_search_preflight_preserves_zhihu_deepsearch_component(
         ability_family="workflow",
         channel="openapi",
         execution_kind="text",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         input_payload={
             "topic": "latest WordPress AI search trends",
             "search_policy": {
@@ -237,7 +237,7 @@ def test_automatic_search_preflight_keeps_auto_provider_on_generic_rate(
         ability_family="workflow",
         channel="openapi",
         execution_kind="text",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         input_payload={
             "topic": "latest WordPress AI search trends",
             "search_policy": {

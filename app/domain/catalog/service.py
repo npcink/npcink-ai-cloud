@@ -38,7 +38,6 @@ from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_QUALITY_PROFILE_ID,
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     DEFAULT_MODEL_TIMEOUT_MS,
-    LEGACY_BALANCED_TEXT_PROFILE_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
@@ -69,7 +68,6 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
 
 DEFAULT_RECOMMENDED_PROFILE_IDS = (
     TEXT_AI_PROFILE_ID,
-    LEGACY_BALANCED_TEXT_PROFILE_ID,
     VISION_AI_PROFILE_ID,
     "vision.default",
     AUDIO_NARRATION_PROFILE_ID,
@@ -715,10 +713,8 @@ class CatalogService:
             )
 
         instances_by_id = {instance.instance_id: instance for instance in instances}
-        text_spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID]
         profile_specs: dict[str, tuple[str, list[str]]] = {
             TEXT_AI_PROFILE_ID: ("text", []),
-            LEGACY_BALANCED_TEXT_PROFILE_ID: ("text", list(text_spec.ordered_tiers)),
             "vision.default": ("vision", ["default", "quality"]),
             AUDIO_NARRATION_PROFILE_ID: (
                 "audio_generation",

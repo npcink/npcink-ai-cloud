@@ -47,7 +47,7 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient]:
 def test_orchestrated_execution_pattern_rejected_by_schema(tmp_path: Path):
     database_url, client = _build_client(tmp_path)
     try:
-        body = b'{"ability_name":"test.ability","execution_kind":"text","profile_id":"text.balanced","execution_pattern":"orchestrated","input":{"text":"hello"}}'
+        body = b'{"ability_name":"test.ability","execution_kind":"text","profile_id":"text.ai","execution_pattern":"orchestrated","input":{"text":"hello"}}'
         headers = merge_json_headers(
             build_auth_headers(
                 "POST",
@@ -73,7 +73,7 @@ def test_orchestrated_execution_pattern_rejected_by_schema(tmp_path: Path):
 def test_inline_execution_pattern_accepted(tmp_path: Path):
     database_url, client = _build_client(tmp_path)
     try:
-        body = b'{"ability_name":"test.ability","execution_kind":"text","profile_id":"text.balanced","execution_pattern":"inline","input":{"text":"hello"}}'
+        body = b'{"ability_name":"test.ability","execution_kind":"text","profile_id":"text.ai","execution_pattern":"inline","input":{"text":"hello"}}'
         headers = merge_json_headers(
             build_auth_headers(
                 "POST",
@@ -99,7 +99,7 @@ def test_inline_execution_pattern_accepted(tmp_path: Path):
 def test_whole_run_offload_accepted_with_task_backend(tmp_path: Path):
     database_url, client = _build_client(tmp_path)
     try:
-        body = b'{"ability_name":"test.ability","execution_kind":"text","profile_id":"text.balanced","execution_pattern":"whole_run_offload","task_backend":{"enabled":true},"input":{"text":"hello"}}'
+        body = b'{"ability_name":"test.ability","execution_kind":"text","profile_id":"text.ai","execution_pattern":"whole_run_offload","task_backend":{"enabled":true},"input":{"text":"hello"}}'
         headers = merge_json_headers(
             build_auth_headers(
                 "POST",

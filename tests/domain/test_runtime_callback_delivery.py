@@ -153,7 +153,7 @@ def _request(*, callback_url: str = "") -> RuntimeRequest:
         contract_version="callback-test.v1",
         channel="openapi",
         execution_kind="text",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         callback_url=callback_url,
         input_payload={"text": "callback delivery"},
     )
@@ -176,7 +176,7 @@ def _run(*, run_id: str = "run_callback") -> RunRecord:
         execution_tier="cloud",
         execution_pattern="inline",
         data_classification="internal",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         canonical_run_id="local_run_1",
         status="succeeded",
         idempotency_key="idem_callback",

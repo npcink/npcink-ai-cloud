@@ -51,7 +51,7 @@ def test_latency_probe_worker_generates_active_recent_instance_batches(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="worker-latency-probe-a",
             trace_id="worker-latency-probe-a",
             input_payload={"messages": [{"role": "user", "content": "worker batch"}]},
@@ -210,7 +210,7 @@ def test_latency_probe_selects_recent_instances_without_loading_call_history(
                     ability_name="test/probe",
                     channel="test",
                     execution_kind="text",
-                    profile_id="text.balanced",
+                    profile_id="text.ai",
                     trace_id=site_id,
                     status="succeeded",
                 )

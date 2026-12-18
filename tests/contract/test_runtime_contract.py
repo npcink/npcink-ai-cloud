@@ -156,7 +156,7 @@ def test_runtime_execute_response_shape_is_stable(tmp_path: Path) -> None:
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-001",
         "input": {"messages": [{"role": "user", "content": "contract shape"}]},
     }
@@ -409,7 +409,7 @@ def test_runtime_resolve_response_shape_includes_execution_context(tmp_path: Pat
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "input": {"messages": [{"role": "user", "content": "resolve shape"}]},
     }
     body = json.dumps(request_payload).encode("utf-8")
@@ -478,6 +478,11 @@ def test_runtime_resolve_response_shape_includes_execution_context(tmp_path: Pat
         "profile_revision": payload["data"]["revision"],
         "selection_policy": {
             "strategy": "ordered",
+            "managed_surface": "hosted_runtime_profiles",
+            "platform_kind": "wordpress",
+            "connector_id": "wordpress_ai_connector",
+            "operation_contract_version": "wordpress_operation.v1",
+            "task_group": "short_text",
             "ordered_tiers": ["balanced", "economy", "quality"],
         },
         "candidate_order": [
@@ -503,7 +508,7 @@ def test_runtime_public_ingress_rejects_step_offload(tmp_path: Path) -> None:
         "execution_tier": "cloud",
         "execution_pattern": "step_offload",
         "data_classification": "internal",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-step-offload-001",
         "input": {"messages": [{"role": "user", "content": "reject public ingress"}]},
     }
@@ -551,7 +556,7 @@ def test_runtime_execute_requires_signed_headers(tmp_path: Path) -> None:
             "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
             "channel": "openapi",
             "execution_kind": "text",
-            "profile_id": "text.balanced",
+            "profile_id": "text.ai",
             "idempotency_key": "contract-runtime-002",
             "input": {"messages": [{"role": "user", "content": "unsigned"}]},
         },
@@ -581,7 +586,7 @@ def test_runtime_cancel_response_shape_is_stable(tmp_path: Path) -> None:
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-cancel-001",
         "input": {"messages": [{"role": "user", "content": "cancel shape"}]},
     }
@@ -681,7 +686,7 @@ def test_runtime_request_policy_boundary_is_frozen(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-policy-001",
         "input": {"messages": [{"role": "user", "content": "blocked policy"}]},
         "policy": {
@@ -721,7 +726,7 @@ def test_runtime_request_policy_boundary_is_frozen(tmp_path: Path) -> None:
         "ability_name": "npcink-abilities-toolkit/build-article-block-plan",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-policy-002",
         "input": {"messages": [{"role": "user", "content": "allowed policy"}]},
         "policy": {"allow_fallback": True},
@@ -774,7 +779,7 @@ def test_runtime_internal_diagnostics_shape_exposes_pressure_and_stale_issue_kin
             "callback_mode": "polling_preferred",
             "polling_interval_sec": 120,
         },
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-diag-queued-001",
         "input": {"messages": [{"role": "user", "content": "queued stale shape"}]},
     }
@@ -804,7 +809,7 @@ def test_runtime_internal_diagnostics_shape_exposes_pressure_and_stale_issue_kin
         "execution_tier": "cloud",
         "execution_pattern": "inline",
         "data_classification": "internal",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-diag-callback-001",
         "task_backend": {
             "enabled": True,
@@ -1217,7 +1222,7 @@ def test_runtime_internal_backlog_diagnostics_contract_exposes_scope_layering(
         "execution_pattern": "whole_run_offload",
         "task_backend": {"enabled": True, "mode": "polling"},
         "data_classification": "internal",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-backlog-queued-001",
         "input": {"messages": [{"role": "user", "content": "queued backlog shape"}]},
     }
@@ -1228,7 +1233,7 @@ def test_runtime_internal_backlog_diagnostics_contract_exposes_scope_layering(
         "channel": "openapi",
         "execution_kind": "text",
         "data_classification": "internal",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-runtime-backlog-running-001",
         "input": {"messages": [{"role": "user", "content": "running backlog shape"}]},
     }
@@ -1421,7 +1426,7 @@ def test_runtime_execute_adapter_origin_analysis_shape(tmp_path: Path) -> None:
         "execution_tier": "cloud",
         "execution_pattern": "inline",
         "data_classification": "internal",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "contract-analysis-001",
         "trace_id": "trace-analysis-001",
         "input": {

@@ -708,6 +708,52 @@ _NATIVE_LIMITS = {"daily_cny": 1, "monthly_cny": 1}
 _TEST_ACCOUNT = {"account_class": "test"}
 
 
+@pytest.mark.parametrize("config", [
+    {"providers": {"elsewhere": _NATIVE_LIMITS}},
+    {"providers": {"elsewhere": _NATIVE_LIMITS, "openai": _LEGACY_LIMITS}},
+    {"providers": {"elsewhere": _NATIVE_LIMITS, "openai": _TEST_ACCOUNT}},
+    {"providers": [{"openai": _NATIVE_LIMITS}]},
+    {"providers": {"openai": _LEGACY_LIMITS}, "daily_cny": None},
+])
+def test_strict_cny_blocks_legacy_probe_before_dispatch(
+    tmp_path: Path, config: dict[str, object],
+) -> None:
+    from unittest.mock import Mock
+
+    from app.domain.model_capabilities.probes import execute_probe
+
+    url = f"sqlite+pysqlite:///{tmp_path / 'strict-cny.sqlite3'}"
+    init_schema(url)
+    adapter = Mock(provider_id="openai")
+    adapter.execute.side_effect = AssertionError("unexpected legacy dispatch")
+    _, request = _budget_run("strict-cny")
+    try:
+        with get_session(url) as session:
+            session.add(ServiceSetting(
+                setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET,
+                setting_kind="runtime", enabled=True, status="ready", config_json=config,
+            ))
+            session.add(ProviderConnection(
+                connection_id="openai", provider_type="openai_compatible",
+                display_name="Fixture", enabled=False, config_json={"spend_budget": _LEGACY_LIMITS},
+            ))
+            session.commit()
+        with pytest.raises(ProviderExecutionError) as blocked:
+            execute_probe(
+                adapter, replace(request, profile_id="vision.probe", execution_kind="vision",
+                                 endpoint_variant="responses"),
+                budget_guard=ProviderBudgetService(), budget_database_url=url,
+            )
+        assert blocked.value.error_code == "provider.budget_configuration_missing"
+        assert not blocked.value.retryable
+        adapter.execute.assert_not_called()
+        with get_session(url) as session:
+            assert session.scalar(select(ProviderBudgetClaim)) is None
+            assert session.scalar(select(ProviderBudgetCounter)) is None
+    finally:
+        dispose_engine(url)
+
+
 @pytest.mark.parametrize(
     "providers,metadata,config,strict,enabled,rejected,claimed",
     [
@@ -734,7 +780,9 @@ _TEST_ACCOUNT = {"account_class": "test"}
         pytest.param({"openai": ["old-shape"]}, None, _LEGACY_LIMITS,
                      True, True, False, True, id="unmarked-shape-keeps-fallback"),
         pytest.param({"elsewhere": _NATIVE_LIMITS}, None, _LEGACY_LIMITS,
-                     True, True, False, True, id="unrelated-provider"),
+                     True, True, True, False, id="unrelated-provider-strict"),
+        pytest.param({"elsewhere": _NATIVE_LIMITS}, None, _LEGACY_LIMITS,
+                     False, True, False, True, id="unrelated-provider-permissive"),
         pytest.param({"openai": _TEST_ACCOUNT}, None, None,
                      True, True, False, False, id="unpriced-legacy-test-account"),
         pytest.param({"openai": _NATIVE_LIMITS}, _NATIVE_LIMITS, _NATIVE_LIMITS,

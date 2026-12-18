@@ -480,7 +480,7 @@ def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-diag-callback-001",
         "retention_ttl": 60,
         "task_backend": {
@@ -526,7 +526,7 @@ def test_service_routes_runtime_diagnostics_summaries_and_abuse_guard(
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "input": {"messages": [{"role": "user", "content": "diag queue"}]},
     }
     queued_body = json.dumps({**queued_payload, "idempotency_key": "idem-diag-queued-001"}).encode(
@@ -932,7 +932,7 @@ def test_service_routes_runtime_callback_dispatch_recovery_is_operator_visible(
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-service-recover-001",
         "task_backend": {
             "enabled": True,
@@ -1039,7 +1039,7 @@ def test_service_routes_runtime_backlog_diagnostics_exposes_scope_and_stale_laye
         "ability_family": "automation",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-service-backlog-queued-001",
         "input": {"messages": [{"role": "user", "content": "queued backlog"}]},
     }
@@ -1049,7 +1049,7 @@ def test_service_routes_runtime_backlog_diagnostics_exposes_scope_and_stale_laye
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-service-backlog-running-001",
         "input": {"messages": [{"role": "user", "content": "running backlog"}]},
     }
@@ -1059,7 +1059,7 @@ def test_service_routes_runtime_backlog_diagnostics_exposes_scope_and_stale_laye
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-service-backlog-other-001",
         "input": {"messages": [{"role": "user", "content": "fresh second scope"}]},
     }

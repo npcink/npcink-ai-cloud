@@ -609,7 +609,6 @@ def _payload(input_overrides: dict[str, Any] | None = None) -> dict[str, Any]:
         "contract_version": "cloud_connector_runtime.v1",
         "channel": "editor",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
         "execution_pattern": "inline",
         "storage_mode": "result_only",
         "data_classification": "public_site_content",
@@ -719,7 +718,6 @@ def _alt_text_payload(input_overrides: dict[str, Any] | None = None) -> dict[str
         "contract_version": "cloud_connector_runtime.v1",
         "channel": "editor",
         "execution_kind": "vision",
-        "profile_id": "text.balanced",
         "execution_pattern": "inline",
         "storage_mode": "result_only",
         "data_classification": "internal",
@@ -782,14 +780,10 @@ def test_connector_text_does_not_depend_on_legacy_tier_bindings(
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, price_text=True)
     with get_session(database_url) as session:
-        for tier in ("text.economy", "text.quality"):
+        for tier in ("text.economy", "text.balanced", "text.quality"):
             assert session.get(RoutingBinding, tier) is None
-        session.delete(session.get_one(RoutingBinding, "text.balanced"))
-        session.commit()
     payload = _payload()
-    if legacy is None:
-        payload.pop("profile_id")
-    else:
+    if legacy is not None:
         payload["profile_id"] = legacy
     response = _execute(client, payload)
     assert response.status_code == 200, response.text
@@ -2922,7 +2916,7 @@ def test_toolbox_image_generation_derives_the_hosted_profile_in_cloud(
         }
     )
     payload["channel"] = "toolbox_image_generation"
-    payload["profile_id"] = "text.balanced"
+    payload["profile_id"] = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
 
     response = _execute(
         client,

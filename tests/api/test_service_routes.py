@@ -683,7 +683,7 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-service-billing-001",
         "input": {"messages": [{"role": "user", "content": "meter this run"}]},
     }
@@ -915,7 +915,7 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-admin-facade-001",
         "input": {"messages": [{"role": "user", "content": "exercise admin overview"}]},
     }
@@ -2564,7 +2564,7 @@ def test_service_routes_inspect_commercial_policy_and_reconciliation(
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": "text.ai",
         "idempotency_key": "idem-policy-run-001",
         "input": {"messages": [{"role": "user", "content": "policy run"}]},
     }

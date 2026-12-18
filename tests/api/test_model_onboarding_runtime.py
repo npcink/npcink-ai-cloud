@@ -482,7 +482,8 @@ def test_partial_catalog_does_not_turn_a_declared_embedding_into_text(
                 CatalogInstance.model_id == model.model_id,
             ))
             assert instance is not None and instance.endpoint_variant == "embeddings"
-            for profile in ["embed.default", "text.balanced", SHORT_TEXT]:
+            assert session.get(RoutingBinding, "text.balanced") is None
+            for profile in ["embed.default", SHORT_TEXT]:
                 binding = session.get(RoutingBinding, profile)
                 assert binding is not None
                 assert (instance.instance_id in binding.candidate_instance_ids) == (

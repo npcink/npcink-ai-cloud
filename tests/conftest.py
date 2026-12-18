@@ -351,7 +351,7 @@ def seed_openai_model_allowlist(
         connection_id=connection_id,
         display_name="OpenAI",
         capability_ids=["text_generation"],
-        runtime_profile_ids=["text.balanced"],
+        runtime_profile_ids=["text.ai"],
         base_url="https://api.openai.test/v1",
     )
 

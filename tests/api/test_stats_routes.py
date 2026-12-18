@@ -51,7 +51,7 @@ def _build_client(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="stats-api-run-a",
             trace_id="stats-api-trace-a",
             input_payload={"messages": [{"role": "user", "content": "direct success"}]},
@@ -63,7 +63,7 @@ def _build_client(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="stats-api-run-b",
             trace_id="stats-api-trace-b",
             input_payload={
@@ -226,10 +226,10 @@ def test_stats_routes_return_windowed_metrics_and_health(
         ),
     )
     profile_response = client.get(
-        "/v1/stats/profiles/text.balanced",
+        "/v1/stats/profiles/text.ai",
         headers=build_auth_headers(
             "GET",
-            "/v1/stats/profiles/text.balanced",
+            "/v1/stats/profiles/text.ai",
             site_id="site_alpha",
             trace_id="tracestatsapi0020000000000000000",
         ),
@@ -244,10 +244,10 @@ def test_stats_routes_return_windowed_metrics_and_health(
         ),
     )
     hosted_profile_metadata_response = client.get(
-        "/v1/stats/hosted/profiles/text.balanced/metadata",
+        "/v1/stats/hosted/profiles/text.ai/metadata",
         headers=build_auth_headers(
             "GET",
-            "/v1/stats/hosted/profiles/text.balanced/metadata",
+            "/v1/stats/hosted/profiles/text.ai/metadata",
             site_id="site_alpha",
             trace_id="tracestatsapi0023000000000000000",
         ),
@@ -358,11 +358,12 @@ def test_stats_routes_return_windowed_metrics_and_health(
 
     assert profile_payload["today_calls"] == 2
     assert profile_payload["fallback_rate"] == 0.5
-    assert profile_payload["health"]["healthy_total"] == 3
-    assert profile_payload["health"]["avg_score"] == 0.8333
+    assert profile_payload["health"]["instances_total"] == 2
+    assert profile_payload["health"]["healthy_total"] == 2
+    assert profile_payload["health"]["avg_score"] == 0.75
     assert discovery_payload["profiles"]
     assert discovery_payload["instances"]
-    assert hosted_profile_metadata_payload["profile_id"] == "text.balanced"
+    assert hosted_profile_metadata_payload["profile_id"] == "text.ai"
     assert hosted_profile_metadata_payload["candidate_total"] >= 1
     assert "pricing_cny" in hosted_profile_metadata_payload
     assert "pricing" not in hosted_profile_metadata_payload

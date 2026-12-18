@@ -94,7 +94,7 @@ def test_wrong_target(config, field, value):
 def test_refresh_only_replaces_unpinned_routes(config):
     apply(settings=config, dry_run=False)
     with get_session(config.database_url) as session:
-        auto = session.get_one(RoutingBinding, "text.balanced")
+        auto = session.get_one(RoutingBinding, "wp-ai.short-text")
         auto.revision = "auto"
         CatalogService(config.database_url, providers={}, settings=config)._sync_default_routing(
             CatalogRepository(session), "refresh", []
@@ -106,7 +106,7 @@ def test_refresh_only_replaces_unpinned_routes(config):
 
 
 def test_retired_tiers_are_inert_and_optional(config):
-    retired = ("text.economy", "text.quality", "text.free-gpt55")
+    retired = ("text.balanced", "text.economy", "text.quality", "text.free-gpt55")
     with get_session(config.database_url) as session:
         for key in retired:
             assert session.get_one(RoutingBinding, key).candidate_instance_ids
