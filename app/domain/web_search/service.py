@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
@@ -21,6 +21,7 @@ from app.domain.agent_workflow_metadata import (
     metadata_projection_tokens,
 )
 from app.domain.commercial.currency import source_query_price
+from app.domain.provider_connections.admission import saved_connection_allowed
 from app.domain.provider_response import provider_result_url, response_too_large
 from app.domain.runtime.provider_budget import (
     NativeTextBudgetAttempt,
@@ -55,6 +56,25 @@ MAX_DOMAIN_FILTERS = 10
 MAX_PROVIDER_RESPONSE_BYTES = 2_000_000
 MAX_READER_RESPONSE_BYTES = 500_000
 SEARCH_ORIGINS = {"deepseek_search": "https://api.deepseek.com", "zhihu": "https://developer.zhihu.com"}
+
+
+def deepseek_account(
+    rows: Iterable[ProviderConnection], environment: str,
+) -> ProviderConnection | None:
+    """Only the single admitted official model account can sign Search and Fetch."""
+    owners = execution_connections_by_provider(rows).get("deepseek", [])
+    if len(owners) != 1:
+        return None
+    owner = owners[0]
+    config = owner.config_json or {}
+    if (
+        owner.provider_type != "openai_compatible"
+        or config.get("kind", owner.provider_type) != owner.provider_type
+        or config.get("secretless") or not owner.secret_ciphertext
+        or not saved_connection_allowed(environment, owner)
+    ):
+        return None
+    return owner
 
 
 @dataclass(slots=True)
@@ -218,15 +238,16 @@ class WebSearchService:
     def _connection(
         self, session: Session, provider: str, source: str, probe_connection_id: str | None,
     ) -> tuple[str, float]:
-        rows = session.scalars(
+        rows = list(session.scalars(
             select(ProviderConnection)
             .where(
                 ProviderConnection.enabled.is_(True),
-                ProviderConnection.provider_type == "web_search_provider",
             )
             .execution_options(populate_existing=True)
-        )
-        matches = execution_connections_by_provider(rows).get(provider, [])
+        ))
+        matches = execution_connections_by_provider(
+            row for row in rows if row.provider_type == "web_search_provider"
+        ).get(provider, [])
         if len(matches) == 1:
             row = matches[0]
             config = row.config_json if isinstance(row.config_json, dict) else {}
@@ -234,9 +255,15 @@ class WebSearchService:
             if (price is not None and config.get("kind") == "web_search_provider"
                     and config.get("provider_id") == provider
                     and (probe_connection_id is None or probe_connection_id == row.connection_id)):
+                owner = (deepseek_account(rows, self.settings.environment)
+                         if provider == "deepseek_search" else row)
+                if owner is None:
+                    raise WebSearchProviderError(
+                        "web_search.source_unavailable", "DeepSeek account unavailable"
+                    )
                 try:
                     key = decrypt_provider_connection_secret(
-                        row.secret_ciphertext, settings=self.settings
+                        owner.secret_ciphertext, settings=self.settings
                     )
                     if key and key.isascii() and key.isprintable() and key.strip() == key:
                         return key, price

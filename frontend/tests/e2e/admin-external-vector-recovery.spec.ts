@@ -82,11 +82,11 @@ test('S01 Zhihu keeps its independent search role', async ({ page }) => {
   await page.goto('/admin/external-services');
   let dialog = await configure(page, 'zhihu');
   await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('synthetic');
-  await dialog.getByRole('checkbox').check();
+  await dialog.getByLabel(/Enable for runtime calls|启用于运行时调用/).check();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog).toHaveCount(0);
   dialog = await configure(page, 'zhihu');
-  await dialog.getByRole('checkbox').uncheck();
+  await dialog.getByLabel(/Enable for runtime calls|启用于运行时调用/).uncheck();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog).toHaveCount(0);
   expect(state.writes.map(body => body.enabled)).toEqual([true, false]);
@@ -96,9 +96,10 @@ test('S01 Zhihu keeps its independent search role', async ({ page }) => {
 test('S02 service draft survives cancelled refresh, history and link navigation', async ({ page }, testInfo) => {
   await vectorHarness(page);
   const state = await externalHarness(page);
+  state.connections = [connection('zhihu')];
   await page.goto('/admin/vector-settings');
   await page.getByRole('link', { name: /^(Search & images|搜索与图片)$/ }).click();
-  const dialog = await configure(page);
+  const dialog = await configure(page, 'zhihu');
   await dialog.getByRole('button', { name: /^(Replace credential|替换凭据)$/ }).click();
   await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('test-unsaved-key');
   let native = 0;
@@ -123,13 +124,14 @@ test('S02 service draft survives cancelled refresh, history and link navigation'
   expect(state.writes).toEqual([]);
 });
 
-for (const provider of ['zhihu', 'deepseek_search']) test(`S03 ${provider} rejects blank new or replacement credentials before any write`, async ({ page }) => {
+for (const replacement of [false, true]) test(`S03 Zhihu rejects blank ${replacement ? 'replacement' : 'new'} credentials before any write`, async ({ page }) => {
   const state = await externalHarness(page);
+  if (replacement) state.connections = [connection('zhihu')];
   await page.goto('/admin/external-services');
-  const dialog = await configure(page, provider);
-  if (provider === 'deepseek_search') await dialog.getByRole('button', { name: /Replace credential|替换凭据/ }).click();
+  const dialog = await configure(page, 'zhihu');
+  if (replacement) await dialog.getByRole('button', { name: /Replace credential|替换凭据/ }).click();
   await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('   ');
-  await dialog.getByRole('checkbox').check();
+  await dialog.getByLabel(/Enable for runtime calls|启用于运行时调用/).check();
   await dialog.getByRole('button', { name: /^(Save|保存)$/ }).click();
   await expect(dialog.getByRole('alert')).toContainText(/whitespace|空白/);
   expect(state.writes).toEqual([]);

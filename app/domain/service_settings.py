@@ -22,7 +22,6 @@ from app.domain.portal_registration import (
     SERVICE_SETTING_PORTAL_REGISTRATION,
     normalize_registration_policy,
 )
-from app.domain.provider_connections.model_identity import connection_runtime_provider_id
 from app.domain.routing.errors import RoutingError
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.provider_budget import (
@@ -31,6 +30,7 @@ from app.domain.runtime.provider_budget import (
 )
 from app.domain.runtime.provider_budget_policy import (
     CNY_BUDGET_LIMIT_KEYS,
+    budget_account_provider_id,
     cny_budget_policy_view,
     invalid_native_budget_container,
     native_budget_limit,
@@ -330,6 +330,8 @@ class ServiceSettingsAdminService:
                 raise invalid(
                     "provider_invalid", "an exact runtime provider ID is required",
                 )
+            if budget_account_provider_id(provider_id) != provider_id:
+                raise invalid("provider_invalid", "save the shared deepseek account budget")
             if provider_id in providers:
                 raise invalid(
                     "provider_duplicate", "provider budgets cannot be duplicated",
@@ -364,7 +366,7 @@ class ServiceSettingsAdminService:
                 )
             current = _dict(raw_config)
             saved = _dict(current.get("providers"))
-            if saved.keys() - providers.keys():
+            if {budget_account_provider_id(key) for key in saved} - providers.keys():
                 # Dropping an old scoped limit could expose a weaker connection fallback.
                 raise invalid(
                     "provider_required",
@@ -374,10 +376,7 @@ class ServiceSettingsAdminService:
             connections = session.scalars(select(ProviderConnection).where(
                 ProviderConnection.source_role.in_(EXECUTION_PROVIDER_SOURCE_ROLES),
             ).order_by(ProviderConnection.connection_id).with_for_update())
-            known_ids = {
-                connection_runtime_provider_id(c.connection_id, _dict(c.config_json))
-                for c in connections
-            }
+            known_ids = {ProviderBudgetService.connection_budget_id(c) for c in connections}
             if providers.keys() - known_ids:
                 raise invalid(
                     "provider_invalid", "select a configured execution provider ID",

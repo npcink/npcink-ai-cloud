@@ -1222,7 +1222,6 @@ def test_runtime_settings_project_capability_provider_connections(
                 "timeout_seconds": 9,
                 "api_key_labels": "primary",
             },
-            "credential": "deepseek-secret",
         }
     )
     service.save_connection(
@@ -1316,7 +1315,7 @@ def test_runtime_settings_project_capability_provider_connections(
     assert serialized_connections["search_deepseek"]["enabled"] is True
     assert serialized_connections["search_zhihu"]["enabled"] is True
     assert serialized_connections["search_deepseek"]["runtime_effective"] is False
-    assert serialized_connections["search_deepseek"]["runtime_effective_reason"] == "price_missing"
+    assert serialized_connections["search_deepseek"]["runtime_effective_reason"] == "unavailable"
     assert serialized_connections["search_zhihu"]["runtime_effective"] is False
     assert serialized_connections["search_zhihu"]["runtime_effective_reason"] == "price_missing"
     assert serialized_connections["image_unsplash"]["runtime_effective"] is True
@@ -1512,6 +1511,7 @@ def test_runtime_search_slots_do_not_share_credentials_or_disable_each_other(
     service = ProviderConnectionAdminService(database_url, settings)
     seed_search(settings)
     rows = {item["provider_id"]: item for item in service.list_connections()["connections"]}
+    assert rows.pop("deepseek")["configured"]
     assert set(rows) == {"deepseek_search", "zhihu"}
     assert all(row["enabled"] and row["runtime_effective"] for row in rows.values())
     assert all("priority" not in row for row in rows.values())
@@ -1620,7 +1620,7 @@ def test_retired_reader_cannot_become_an_execution_source(
     assert connections["search_tavily"]["runtime_effective"] is False
     assert connections["search_bocha"]["enabled"] is True
     assert connections["search_jina_reader"]["enabled"] is True
-    assert connections["search_jina_reader"]["configured"] is True
+    assert connections["search_jina_reader"]["configured"] is False
 
     projection = apply_provider_connection_runtime_settings(settings)
 

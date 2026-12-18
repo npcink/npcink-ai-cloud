@@ -263,3 +263,69 @@ def test_kolors_default_preserves_explicit_dimensions(options: dict, expected: s
         input_payload={"prompt": "test", "n": 1, **options},
     ))
     assert payload == {"model": "Kwai-Kolors/Kolors", "prompt": "test", "image_size": expected}
+
+
+@pytest.mark.parametrize(("extra", "reason"), [
+    ({"usage": None}, "usage_shape"),
+    ({"usage": {"image_count": True}}, "count_conflict"),
+    ({"model": "private-upstream-value"}, "model_conflict"),
+    ({"usage": {"model_id": "private-upstream-value"}}, "model_conflict"),
+    ({"usage": {"cost": 0}}, "cost_field"),
+    ({"data": ["https://example.test/private"]}, "ambiguous_lists"),
+    ({"images": ["https://example.test/private"] * 2}, "candidate_count"),
+    ({}, "direct_price_not_zero"),
+    ({}, "unconfirmed_origin"),
+])
+def test_kolors_probe_rejects_with_fixed_detail(monkeypatch, extra, reason):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+
+    from app.domain.model_capabilities import probes
+    from app.domain.runtime import provider_budget
+
+    body = {"images": ["https://example.test/private"], "private": "redact-me", **extra}
+    upstream = Mock(return_value=httpx.Response(200, json=body))
+    adapter = SiliconFlowProviderAdapter(
+        api_key="fixture", transport=httpx.MockTransport(upstream),
+        base_url="https://gateway.invalid/v1" if reason == "unconfirmed_origin"
+        else SiliconFlowProviderAdapter.direct_image_origin,
+    )
+    session = Mock()
+    session.get.return_value = None
+    monkeypatch.setattr(probes, "get_session", lambda _: nullcontext(session))
+    budget = Mock()
+    receipt = budget.claim_native_image.return_value
+    receipt.estimated_cost_cny = 0.1 if reason == "direct_price_not_zero" else 0
+    receipt.require_dispatch.side_effect = (
+        lambda: budget.claim_native_image.call_args.kwargs["request"]
+    )
+    budget.native_image_settlement.return_value = nullcontext()
+    monkeypatch.setattr(provider_budget, "ProviderBudgetService", lambda: budget)
+    monkeypatch.setattr(probes, "fetch_provider_image_url", lambda **kw: pytest.fail("download"))
+    result = probes.probe_image_generation(
+        provider=adapter, run_id="run_probe", site_id="site_probe", trace_id="trace_probe",
+        model_id="siliconflow/Kwai-Kolors/Kolors", instance_id="fixture",
+        endpoint_variant="image_generations", budget_database_url="sqlite://",
+    )
+    upstream.assert_called_once()
+    assert result.state == "verification_failed"
+    assert result.error_code == "capability_probe.image_invalid"
+    assert result.detail == f"image generation provider request failed ({reason})"
+    outcome = budget.native_image_settlement.call_args.kwargs["outcome"]
+    assert isinstance(outcome, ProviderExecutionError)
+    assert outcome.usage_context == {"image_probe_issue": reason}
+
+
+def test_kolors_free_direct_single_image_has_no_probe_issue():
+    adapter = SiliconFlowProviderAdapter(api_key="fixture")
+    request = _build_request(
+        execution_kind="image_generation", endpoint_variant="image_generations",
+        model_id="siliconflow/Kwai-Kolors/Kolors", input_payload={"prompt": "fixture", "n": 1},
+    )
+    request.profile_id = "image-generation.probe"
+    _, payload = adapter._build_http_request(request)
+    result = adapter._build_http_result(
+        request, {"images": ["https://example.test/private"]}, 1, sent_payload=payload,
+    )
+    assert result.confirms_single_image(0) and not result.confirms_single_image(0.1)
+    assert result.image_probe_issue is None

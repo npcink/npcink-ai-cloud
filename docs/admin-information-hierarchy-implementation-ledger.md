@@ -3587,3 +3587,11 @@ CNY-05c3a 后端补漏不新增元素或入口：合法运行别名的数据仍�
 运行观测、运行诊断、反馈、审计不另造页面。运行诊断删除无人消费的二次映射，仍校验调用、分组和时间线，缺失与无效证据不视为健康。CLI 白名单无媒体和向量专用查询，故未移除独有明细或扩权。插件和 Portal 仍依赖图表组件，不作全局删除。
 
 本地模拟 PC Playwright 36 项通过（媒体、向量、观测导航与正确性、运行诊断和证据校验）；复核 `media-problems-1056.png`、`vector-problems-1056.png`、`vector-light-1440.png`，核对首屏失败、窄窗操作、区间表与站点分布。另有 900px 空态和键盘滚动用例。前端 Vitest 1344 项通过，定向 ESLint、类型与契约通过。不是生产或人工验收。
+
+## 2026-12-18 · 外部服务：共用密钥与分项报价
+
+- 常显：`/admin/external-services` 按供应商列出凭据来源、分项可用性与缺价原因。状态及测试回执只标「仅通搜通过」「仅内容通过」，不证明 Fetch 或手动热榜；只有副项价时不能测试，旧通过状态不计入通过数。
+- 按需：原配置工作台勾选分项后可改人民币单价，保存才确认。通搜 0.005 元/次、Fetch 0.005 元/页、知乎内容 0.02 元/次、手动热榜 0.01 元/次仅为建议。保留已存价（含 0），拒绝空、负、非十进制、超过 9 位小数或 400 万元；取消勾选并保存移除该项价，暂停运行保价。保留草稿保护和知乎凭据清除确认。
+- 技术证据：服务地址在原配置表，错误码与诊断入口保留。目录沿用 `configured`、`priced_search_sources`，保存沿用 `config.query_price_cny`、`page_price_cny`、`query_prices_cny`，不另存分项开关。
+- 删除重复：DeepSeek 不收取、替换或清除密钥，转至 `/admin/ai-resources?q=deepseek`；知乎开放平台一份凭据。预算复用 `/admin/service-settings?tab=provider-budget`，不另选 `deepseek_search`。
+- 本地 Chromium Mock：外部服务 18 项、恢复 S01–S04 共 6 项、预算选项 1 项全部通过。1440/1056px 目录与弹窗、900px 窄窗回归；`frontend/test-results/one-key-final-pc/` 下 `probe-scope.png`、`deepseek-1056.png`、`zhihu-1440.png`、`custom-zero.png`。未改截图基线，不代表真实调用、部署或人工验收。

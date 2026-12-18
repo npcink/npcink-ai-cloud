@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 
 from app.adapters.providers.base import (
     IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE,
+    ImageProbeIssue,
     ProviderAdapter,
     ProviderExecutionError,
     ProviderExecutionRequest,
@@ -120,8 +121,15 @@ def execute_image_probe(
             result = provider.execute(dispatch)
             outcome: ProviderExecutionResult | ProviderExecutionError = result
             if not result.confirms_single_image(receipt.estimated_cost_cny):
+                issue = result.image_probe_issue
+                if result.cost != 0:
+                    issue = ImageProbeIssue.RESULT_COST
+                elif result.image_model_evidence == "direct_request" and issue is None:
+                    issue = ImageProbeIssue.DIRECT_PRICE
                 raise ProviderExecutionError(
                     "capability_probe.image_invalid", "Expected one confirmed image.",
+                    usage_context={"image_probe_issue": issue}
+                    if isinstance(issue, ImageProbeIssue) else None,
                 )
         except ProviderExecutionError as error:
             outcome = error
@@ -391,6 +399,11 @@ def probe_image_generation(
         # Never persist supplier response bodies, prompts or URLs in probe evidence.
         status = (error.usage_context or {}).get("upstream_http_status")
         detail = IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE
+        issue = (error.usage_context or {}).get("image_probe_issue")
+        if error.error_code == "capability_probe.image_invalid" and isinstance(
+            issue, ImageProbeIssue,
+        ):
+            detail += f" ({issue.value})"
         if type(status) is int and 400 <= status <= 599:
             detail += f" (HTTP {status})"
         return CapabilityProbeResult(

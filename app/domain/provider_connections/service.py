@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy import delete, select
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.adapters.providers.base import (
     ProviderExecutionError,
@@ -96,6 +96,7 @@ from app.domain.web_search.contracts import WEB_SEARCH_ABILITY, WEB_SEARCH_CONTR
 from app.domain.web_search.service import (
     SEARCH_ORIGINS,
     WebSearchService,
+    deepseek_account,
     search_price,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
@@ -353,6 +354,17 @@ class ProviderConnectionAdminService:
                     row.last_error_code = None
                     row.last_error_message = None
 
+            if normalized["provider_id"] == "deepseek" and credential is not None:
+                # A previous search probe did not test the replacement account key.
+                for dependent in session.scalars(select(ProviderConnection).where(
+                    ProviderConnection.provider_type == "web_search_provider",
+                )):
+                    if _dict(dependent.config_json).get("provider_id") == "deepseek_search":
+                        dependent.last_tested_at = None
+                        dependent.last_error_code = dependent.last_error_message = None
+            if search and normalized["provider_id"] == "deepseek_search":
+                # Search holds prices, never a second credential (including pre-cutover rows).
+                credential = ""
             if credential is not None:
                 try:
                     row.secret_ciphertext = (
@@ -1517,6 +1529,15 @@ class ProviderConnectionAdminService:
                 "provider_connection.credential_blank",
                 "credential must not contain only whitespace",
             )
+        if normalized_provider_id == "deepseek_search" and (
+            resolved_kind != "web_search_provider" or normalized_provider_type != resolved_kind
+            or normalized_credential or secretless
+            or base_url.rstrip("/") != SEARCH_ORIGINS[normalized_provider_id]
+        ):
+            raise ProviderConnectionAdminError(
+                "provider_connection.shared_credential_required",
+                "Search and Fetch use the official DeepSeek model connection, not a second key.",
+            )
         return {
             "connection_id": normalized_connection_id,
             "provider_id": normalized_provider_id,
@@ -1581,11 +1602,10 @@ class ProviderConnectionAdminService:
         metadata.pop("priority", None)
         model_ids = connection_model_ids(config, metadata, max_length=PROJECTED_ID_LIMIT)
         provider_id = _string(config.get("provider_id") or row.connection_id)
-        configured, credential_error = _credential_readiness(
-            self.settings,
-            row,
-            config=config,
-        )
+        if runtime_projection and "credential_readiness" in runtime_projection:
+            configured, credential_error = runtime_projection["credential_readiness"]
+        else:
+            configured, credential_error = _credential_readiness(self.settings, row, config=config)
         status = _connection_status(
             enabled=bool(row.enabled),
             configured=configured,
@@ -1692,17 +1712,16 @@ class ProviderConnectionAdminService:
                 ]
             projection[row.connection_id] = item
 
+            configured, credential_error = _credential_readiness(
+                self.settings, row, config=config, rows=rows,
+            )
+            item["credential_readiness"] = configured, credential_error
             if not row.enabled:
                 item["reason"] = "disabled"
                 continue
             if not saved_connection_allowed(self.settings.environment, row):
                 item["reason"] = "unsupported"
                 continue
-            configured, credential_error = _credential_readiness(
-                self.settings,
-                row,
-                config=config,
-            )
             if not configured:
                 item["reason"] = credential_error or "unavailable"
                 continue
@@ -1712,7 +1731,7 @@ class ProviderConnectionAdminService:
                 continue
             if kind == "web_search_provider":
                 if provider_id in SEARCH_ORIGINS:
-                    if search_rows.get(provider_id) != [row] or not row.secret_ciphertext:
+                    if search_rows.get(provider_id) != [row]:
                         item["reason"] = "unavailable"
                     elif item["priced_sources"]:
                         item.update(effective=True, reason="primary")
@@ -2054,9 +2073,21 @@ def _credential_readiness(
     row: ProviderConnection,
     *,
     config: dict[str, Any],
+    rows: list[ProviderConnection] | None = None,
 ) -> tuple[bool, str]:
     kind = _string(config.get("kind") or row.provider_type).lower()
-    if kind != "image_source_provider" and config.get("secretless"):
+    if kind == "web_search_provider" and config.get("provider_id") == "deepseek_search":
+        if rows is None:
+            session = object_session(row)
+            if session is None:
+                return False, ""
+            with session.no_autoflush:
+                rows = list(session.scalars(select(ProviderConnection)))
+        owner = deepseek_account(rows, settings.environment)
+        if owner is None:
+            return False, ""
+        row = owner
+    if kind not in {"image_source_provider", "web_search_provider"} and config.get("secretless"):
         return True, ""
     ciphertext = str(row.secret_ciphertext or "").strip()
     if not ciphertext:

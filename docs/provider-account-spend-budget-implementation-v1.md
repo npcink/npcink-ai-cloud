@@ -3,6 +3,12 @@
 Status: active implementation note. This document records the runtime contract
 implemented under ADR-055; it does not authorize a live provider call.
 
+## DeepSeek 共用账户（2026-12-18）
+
+在 AI 资源中只维护 `deepseek` 密钥，在外部服务中分别确认通搜和显式 Fetch 报价。搜索行不持有密钥。知乎开放平台用一份凭据，内容搜索和手动热榜分别确认。关闭分项移除相应报价；仅暂停连接保留报价。建议价来自 [DeepSeek 独立工具](https://api-docs.deepseek.com/zh-cn/guides/search/) 与 [知乎服务价格](https://developer.zhihu.com/docs?key=billing_price)，须核对当期合同，不覆盖自定义价格、不自动视限免为零价。
+
+`deepseek_search` 是派发标识，不是独立预算账户。文本、通搜和抓取共享 `deepseek` 的 UTC 日月计数器；声明、重放和调用明细仍按原能力区分。切换前先停发，确认当前周期没有旧搜索计数器、在途预占或独立限额；不满足则停止，不能用新账户变相重置旧占用。备份连接和预算，更新后保存搜索行清除旧密文，核对报价、账户和实际路由。回退须先停发，不能恢复已消费额度或复用失效密钥。
+
 ## 操作者说明：AI 调用估算预算
 
 配置入口：`/admin/service-settings?tab=provider-budget` → **AI 估算预算**。

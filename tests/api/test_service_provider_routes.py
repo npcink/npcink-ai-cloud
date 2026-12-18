@@ -55,6 +55,7 @@ from tests.api.service_routes_test_support import (
     _build_client,
     _sqlite_url,
 )
+from tests.api.web_search_support import seed_deepseek
 from tests.conftest import (
     build_internal_headers,
     merge_json_headers,
@@ -1452,6 +1453,7 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
     assert "search_deepseek_search" not in initial_connections
     assert "web_search_tavily" not in initial_connections
 
+    seed_deepseek(client.app.state.services.settings, "deepseek_search-provider-secret")
     create_response = client.post(
         "/internal/service/admin/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-deepseek_search-save"),
@@ -1465,7 +1467,6 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
             "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "deepseek_search-provider-secret",
         },
     )
     assert create_response.status_code == 200, create_response.text
@@ -1697,6 +1698,7 @@ def test_admin_provider_connection_test_redacts_web_search_exception(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client = _build_client(tmp_path)
+    seed_deepseek(client.app.state.services.settings, "search-probe-secret-value")
     create_response = client.post(
         "/internal/service/admin/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-search-failure-create"),
@@ -1710,7 +1712,6 @@ def test_admin_provider_connection_test_redacts_web_search_exception(
             "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "search-probe-secret-value",
         },
     )
     assert create_response.status_code == 200, create_response.text
@@ -1852,6 +1853,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client = _build_client(tmp_path)
+    seed_deepseek(client.app.state.services.settings, "deepseek_search-provider-secret")
     client.post(
         "/internal/service/admin/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-create"),
@@ -1865,7 +1867,6 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
             "base_url": "https://api.deepseek.com",
             "capability_ids": ["web_search"],
             "runtime_profile_ids": ["web-search.managed"],
-            "credential": "deepseek_search-provider-secret",
             "config": {"query_price_cny": {"unit": "CNY/query", "amount": 0.01,
                         "provider_id": "deepseek_search", "base_url": "https://api.deepseek.com"}},
         },
@@ -1910,7 +1911,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
             status="ready",
             config_json={
                 "providers": {
-                    "deepseek_search": {
+                    "deepseek": {
                         "account_class": "paid",
                         "daily_cny": 0.025,
                         "monthly_cny": 0.025,

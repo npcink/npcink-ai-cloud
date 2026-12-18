@@ -7,8 +7,18 @@ from app.domain.provider_connections.service import ProviderConnectionAdminServi
 from app.domain.service_settings import ServiceSettingsAdminService
 
 
+def seed_deepseek(settings: Settings, credential: str = "synthetic-search-only") -> None:
+    ProviderConnectionAdminService(settings.database_url, settings).save_connection({
+        "connection_id": "model_account", "provider_id": "deepseek",
+        "provider_type": "openai_compatible", "display_name": "DeepSeek",
+        "enabled": True, "base_url": "https://api.deepseek.com/v1",
+        "credential": credential,
+    })
+
+
 def seed_search(settings: Settings, mode: str = "ok") -> None:
     admin = ProviderConnectionAdminService(settings.database_url, settings)
+    seed_deepseek(settings)
     for key, origin in (
         ("deepseek_search", "https://api.deepseek.com"),
         ("zhihu", "https://developer.zhihu.com"),
@@ -43,7 +53,7 @@ def seed_search(settings: Settings, mode: str = "ok") -> None:
                 "provider_type": "web_search_provider",
                 "enabled": mode != "disabled",
                 "base_url": origin,
-                "credential": "synthetic-search-only",
+                "credential": "synthetic-search-only" if key == "zhihu" else None,
                 "capability_ids": ["web_search"],
                 "runtime_profile_ids": ["web-search.managed"],
                 "config": {} if mode == "unpriced" else config,
@@ -62,7 +72,7 @@ def seed_search(settings: Settings, mode: str = "ok") -> None:
             {
                 "expected_revision": None,
                 "providers": [
-                    {"provider_id": key, **limits} for key in ("deepseek_search", "zhihu")
+                    {"provider_id": key, **limits} for key in ("deepseek", "zhihu")
                 ],
             }
         )
@@ -82,7 +92,7 @@ def seed_search(settings: Settings, mode: str = "ok") -> None:
                     "providers": {}
                     if mode == "missing"
                     else {
-                        "deepseek_search": limits,
+                        "deepseek": limits,
                         "zhihu": limits,
                     },
                 },

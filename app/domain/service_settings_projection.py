@@ -17,6 +17,7 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
 )
 from app.domain.runtime.provider_budget_policy import (
+    budget_account_provider_id,
     cny_budget_policy_view,
     invalid_native_budget_container,
 )
@@ -177,12 +178,13 @@ def serialize_provider_account_spend_budget(
         }
 
     raw_config = _dict(row.config_json)
+    saved = _dict(raw_config.get("providers"))
     providers = [
         {
             "provider_id": provider_id,
-            **(cny_budget_policy_view(policy) or {"status": "missing_config"}),
+            **(cny_budget_policy_view(saved.get(provider_id)) or {"status": "missing_config"}),
         }
-        for provider_id, policy in sorted(_dict(raw_config.get("providers")).items())
+        for provider_id in sorted({budget_account_provider_id(key) for key in saved})
     ]
     serialized = {
         **serialize(row),
