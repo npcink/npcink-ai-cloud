@@ -185,3 +185,30 @@ test('media distinguishes no delivery records from missing delivery evidence', a
   await expect(summary).toContainText(/交付数据缺失|Delivery data unavailable/);
   await expect(summary).not.toContainText(/无交付记录|No delivery records/);
 });
+
+test('media history keeps interval counts, signed format changes and site evidence without charts', async ({ page }) => {
+  await installAdminMocks(page);
+  await page.route('**/api/admin/media-observability?*', route => route.fulfill({ json: buildAdminApiEnvelope({
+    ...mediaData,
+    formats: [
+      { target_format: 'webp', jobs_total: 15, failed_total: 2, bytes_saved_total: 9002048 },
+      { target_format: 'png', jobs_total: 3, failed_total: 0, bytes_saved_total: -2048 },
+    ],
+  }) }));
+  await page.goto('/admin/media-observability');
+  await expect(page.getByText(/新衍生及优化任务已暂停|optimization jobs are paused/)).toBeVisible();
+  const history = page.locator('details').filter({ hasText: /衍生历史统计|Derivative history statistics/ });
+  await history.locator(':scope > summary').click();
+  await expect(history).toContainText('N=18');
+  await expect(history.locator('[data-ui="media-formats"] tbody td')).toHaveText([
+    'webp', '15', '2', '8.6 MB', 'png', '3', '0', '-2.0 KB',
+  ]);
+  const site = history.locator('[data-ui="media-sites"] tbody tr');
+  await expect(site).toContainText('site_mvp');
+  await expect(site).toContainText('8.6 MB');
+  await history.locator('details > summary').filter({ hasText: /区间与计数|intervals and counts/i }).click();
+  const intervals = history.locator('[data-ui="observation-interval-table"] tbody');
+  await expect(intervals).toBeVisible();
+  await expect(intervals.locator('td:not(:first-child)')).toHaveText(['8', '1', '10', '1']);
+  await expect(page.locator('canvas, [_echarts_instance_], [data-ui="observation-trend"]')).toHaveCount(0);
+});

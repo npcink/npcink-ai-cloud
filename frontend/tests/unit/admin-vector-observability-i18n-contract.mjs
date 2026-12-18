@@ -63,3 +63,8 @@ assert.doesNotMatch(
   /onClick=\{[^}]*sync|onClick=\{[^}]*repair|onClick=\{[^}]*reindex/i,
   'Vector Observability must stay read-only and must not add sync, repair, or reindex actions'
 );
+
+assert.equal(pageSource.match(/<ObservationIntervals\b/g)?.length, 1, 'One interval table covers indexing and searches');
+assert.doesNotMatch(pageSource, /EChartsWrapper|ObservationTrend|AdminActionGuidance|getVectorGuidance|NEXT_PUBLIC_ENV/);
+assert.doesNotMatch(pageSource, /(?:noHitRate|p95SearchLatencyMs)\s*[<>]=?\s*\d/);
+assert.match(pageSource, /data-ui="vector-intents"[\s\S]*data\.intents\.map[\s\S]*item\.queriesTotal[\s\S]*item\.noHitTotal/);

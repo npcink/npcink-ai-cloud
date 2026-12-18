@@ -89,6 +89,12 @@ Before changing provider connections, pricing or model selection, read the
 [provider simplification decisions](docs/engineering/provider-simplification.md).
 Record removals and changed behavior there with rationale, replacement and verification.
 
+## 运行观测与诊断（改动前必读）
+
+遵守[运行观测与诊断开发规范](docs/engineering/diagnostics-development-standard-v1.md)。
+Cloud 提供事实，CLI 负责只读取数，Web 供人发现异常和确认操作，本地 AI 自主分析。
+已有数据能回答时，不新增分析面板、专用分析命令或固定排障流程。此规则不泛化到其他业务页。
+
 ## Cross-repo floors (最低配)
 
 跨仓发版/联调以 [docs/compatibility-matrix.md](docs/compatibility-matrix.md) 为单一真相源；Cloud 发版须更新该表一行；不做运行时硬拒。

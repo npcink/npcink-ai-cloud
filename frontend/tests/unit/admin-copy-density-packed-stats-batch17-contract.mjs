@@ -38,7 +38,7 @@ assert.match(specSource, /## 2\.17 运行诊断时段评估带与检查器布局
 const specCopy = specSource.slice(specSource.indexOf('## 2.19'), specSource.indexOf('## 2.20'));
 assert.match(specCopy, /不得再作为始终可见的单独正文/, '§2.19 forbids the vector history caveat as a solo body line');
 assert.match(specCopy, /查看运行诊断/, '§2.19 keeps 查看运行诊断 visible');
-assert.match(specCopy, /不得在检查器（`data-ui="vector-failure-guidance"`）再重复同一说明/, '§2.19 forbids inspector duplication of the same caveat');
+assert.match(specCopy, /不得在检查器重复同一说明/, '§2.19 forbids inspector duplication of the same caveat');
 assert.match(specCopy, /不证明 WordPress 保存或采纳/, '§2.19 retains the media WordPress-adoption meaning');
 assert.match(specCopy, /图片衍生处理为只读历史/, '§2.19 keeps the media pause/scope line once');
 assert.match(specCopy, /不得再把接受动作\/证据偏弱\/步骤错误的计数作为始终可见正文/, '§2.19 forbids restating MetricStrip counts');
@@ -80,7 +80,7 @@ assert.doesNotMatch(
 );
 assert.match(
   vectorSource,
-  /data-ui="vector-signal-scope"[^>]*>\{c\('历史信号，当前恢复未核实'/,
+  /data-ui="vector-signal-scope"[^>]*>\{c\('历史信号，当前恢复未核实/,
   'vector history caveat is visible without a tooltip'
 );
 assert.match(
@@ -88,51 +88,12 @@ assert.match(
   /<Link className="text-blue-700 underline dark:text-blue-300" href=\{diagnosticHref\}>\{c\('查看运行诊断', 'View runtime diagnostics'\)\}<\/Link>/,
   '查看运行诊断 remains a visible labeled action'
 );
-assert.doesNotMatch(
-  vectorSource,
-  /explanation=\{c\(\.\.\.guidance\.meaning\)\}/,
-  'vector handling guidance must not stack meaning as an always-visible explanation paragraph'
-);
-assert.match(
-  vectorSource,
-  /titleHint=\{\([\s\S]*data-ui="vector-handling-limits"[\s\S]*guidance\.hint \?\? guidance\.meaning/,
-  'vector handling meaning and recovery limits sit in a title-adjacent hint'
-);
-assert.match(
-  vectorSource,
-  /nextStep=\{<>\{c\('下一步：', 'Next: '\)\}\{c\(\.\.\.guidance\.next\)\}<\/>\}/,
-  'vector handling guidance keeps one visible next-step line'
-);
-assert.match(
-  vectorGuidanceSource,
-  /处理后用新的正常业务结果核实，刷新只重读记录。/,
-  'vector recovery caveat meaning remains in guidance copy'
-);
-assert.match(
-  vectorGuidanceSource,
-  /也不能说明当前仍不可用。/,
-  'vector current-availability caveat remains in failure guidance copy'
-);
-assert.match(
-  vectorSource,
-  /data-ui="vector-failure-limits"[\s\S]{0,200}selectedFailureGuidance\.meaning/,
-  'selected-error meaning is a hint, not a stacked inspector paragraph'
-);
-assert.doesNotMatch(
-  vectorSource,
-  /<p className="text-slate-600 dark:text-slate-300">\{c\(\.\.\.selectedFailureGuidance\.meaning\)\}<\/p>/,
-  'inspector must not restack failure meaning as an always-visible paragraph'
-);
-assert.match(
-  vectorSource,
-  /\{c\('下一步：', 'Next: '\)\}\{c\(\.\.\.selectedFailureGuidance\.next\)\}/,
-  'inspector keeps one error-specific next-step line'
-);
-assert.match(
-  vectorSource,
-  /selectedFailureGuidance\.settings \? <Link className="text-blue-700 underline dark:text-blue-300" href="\/admin\/vector-settings">\{c\('核对向量配置', 'Check vector configuration'\)\}<\/Link>/,
-  '核对向量配置 remains a visible labeled action when shown'
-);
+assert.doesNotMatch(vectorSource + vectorGuidanceSource, /getVectorGuidance|AdminActionGuidance|selectedFailureGuidance/,
+  'vector observations should not prescribe a diagnosis');
+assert.match(vectorSource, /vector-signal-scope[^\n]*不能说明当前仍不可用[^\n]*刷新只重读记录/,
+  'period evidence cannot prove current failure or recovery');
+assert.match(vectorSource, /hasVectorSettingsLink\(selectedError.errorCode\)[^\n]*href="\/admin\/vector-settings"[^\n]*核对向量配置/,
+  'configuration errors retain the visible settings action');
 assert.match(
   guidanceSource,
   /titleHint\?: ReactNode;/,

@@ -228,9 +228,9 @@ coverage metadata. Snapshot `captured_at` and `last_indexed_at` describe retaine
 stock, not activity inside the selected period. Period health signals explain
 the score and do not establish current recovery.
 
-Media and vector timelines add `bucket_end_at`. Count charts show explicit
-series and date/time intervals without smoothing; per-bucket tables preserve
-small failure counts. Media distinguishes paused derivative-processing history,
+Media and vector timelines add `bucket_end_at`. Admin shows the interval counts once, in tables rather than charts. Keep
+small failure counts, boundaries and units; leave ad hoc comparisons to local AI
+under the [diagnostics standard](engineering/diagnostics-development-standard-v1.md). Media distinguishes paused derivative-processing history,
 windowed deliveries and current unexpired artifact stock. A format filter limits
 delivery evidence to derivative-linked artifacts. Client receipt proves transfer,
 not WordPress saving or adoption. No paused execution is re-enabled.

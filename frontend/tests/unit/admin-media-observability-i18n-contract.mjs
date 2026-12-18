@@ -30,6 +30,14 @@ const mediaKeys = Array.from(pageSource.matchAll(/['`](admin\.media_obs\.[a-z0-9
 
 assert.ok(mediaKeys.length > 30, 'Media observability page must route visible copy through media_obs i18n keys');
 
+for (const key of ['jobs', 'failures', 'formats_label', 'saved', 'sites_title', 'p95_processing']) {
+  assert.ok(mediaKeys.includes(`admin.media_obs.${key}`), `Missing localized media fact: ${key}`);
+}
+assert.doesNotMatch(pageSource, /ObservationTrend|EChartsWrapper|Analytics\w+Chart|formatData|savingsData/);
+assert.match(pageSource, /<ObservationIntervals[\s\S]*point\.bucketStartAt[\s\S]*point\.bucketEndAt[\s\S]*\[point\.jobsTotal, point\.failedTotal\]/);
+assert.match(pageSource, /data\.formats\.map[\s\S]*item\.targetFormat[\s\S]*formatNumber\(item\.jobsTotal\)[\s\S]*formatNumber\(item\.failedTotal\)[\s\S]*formatBytes\(item\.bytesSavedTotal\)/);
+assert.match(pageSource, /data\.sites\.map[\s\S]*site\.siteId[\s\S]*formatBytes\(site\.bytesSavedTotal\)/);
+
 const workflowKeys = Array.from(metadataPanelSource.matchAll(/['`](workflow_metadata\.[a-z0-9_.]+)['`]/g))
   .map((match) => match[1])
   .filter((key, index, keys) => keys.indexOf(key) === index)
@@ -100,7 +108,11 @@ for (const field of [
   'stream_completion_rate',
   'acknowledgement_rate',
 ]) {
-  assert.match(pageSource, new RegExp(field), `${field} must be projected into the admin UI`);
+  if (field.endsWith('_count')) {
+    assert.match(pageSource, new RegExp(field), `${field} must be projected into the admin UI`);
+  } else {
+    assert.doesNotMatch(pageSource, new RegExp(field), 'Admin reads counts, not unused derived rates');
+  }
   assert.match(
     portalClientSource,
     new RegExp(field),

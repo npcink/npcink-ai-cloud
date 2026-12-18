@@ -48,10 +48,8 @@ test('vector totals include every failure and absent focus never selects another
   await page.locator('[data-ui="vector-error-item"]').first().getByRole('button', { name: /排查|Investigate/ }).click();
   await expect(page).toHaveURL(/focus=index%3A/);
   await expect(page.locator('#vector-error-inspector')).toContainText(/未提供错误码|No error code provided/);
-  await page.locator('[data-ui="vector-trends"] > summary').click();
   await page.getByText(/查看区间与计数|View intervals and counts/, { exact: true }).first().click();
-  const panels = page.locator('[data-ui="vector-trend-grid"] > section');
-  expect((await panels.first().boundingBox())!.height).toBeLessThan(800);
+  await expect(page.locator('[data-ui="observation-interval-table"]')).toHaveCount(1);
   const scroll = page.locator('[data-ui="observation-interval-scroll"]').first();
   await expect(scroll.locator('tbody tr')).toHaveCount(24);
   expect(await scroll.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
@@ -59,13 +57,11 @@ test('vector totals include every failure and absent focus never selects another
   await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
   await scroll.press('Home');
   await expect.poll(() => scroll.evaluate(el => el.scrollTop)).toBe(0);
-  expect((await panels.last().boundingBox())!.height).toBeLessThan(500);
-  await capture(page, testInfo.outputPath('vector-independent-panels-1440.png'));
-  await page.getByText(/查看区间与计数|View intervals and counts/, { exact: true }).last().click();
+  expect((await scroll.boundingBox())!.height).toBeLessThan(500);
   const intervals = page.getByRole('table', { name: /趋势区间与计数|Trend intervals and counts/ }).last();
   await expect(intervals).toContainText('2,000');
   await expect(intervals).toContainText('2026');
-  await expect(intervals.getByRole('cell', { name: '2', exact: true })).toBeVisible();
+  await expect(intervals.locator('tbody tr').first().getByRole('cell')).toHaveText([/2026/, '1', '0', '0', '2,000', '2']);
   await capture(page, testInfo.outputPath('vector-light-1440.png'));
   await page.emulateMedia({ colorScheme: 'dark' });
   await capture(page, testInfo.outputPath('vector-dark-1440.png'));
