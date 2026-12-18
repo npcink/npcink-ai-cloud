@@ -639,7 +639,7 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 
 本轮开发环境收尾将 M4 的运行路由收敛为少数明确候选，并保留可回滚证据。当前事实与代码化计划如下：
 
-- Cloud candidate SHA：`10342f3b97fea36b21a44c83dad63590ee9d0835`。
+- Cloud candidate SHA：`5289d4e2b900e63c46a29ceb617598eab8a5c862`。
 - M4 route revision：`m4-route-simplification-20261218`。
 - 文本和视觉统一使用 `deepseek/deepseek-flash` 的 Responses 路径，单候选、`allow_fallback=false`、`max_retries=0`。
 - 开发期向量唯一使用 M4 本地 Ollama 的 `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8`；生产未来可评估 SiliconFlow `Qwen/Qwen3-VL-Embedding-8B`，不在本轮创建连接、价格或真实账单。
