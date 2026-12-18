@@ -12,10 +12,9 @@ AUDIO_NARRATION_MODEL_ID = "speech-2.8-turbo"
 AUDIO_NARRATION_QUALITY_MODEL_ID = "speech-2.8-hd"
 AUDIO_NARRATION_PROFILE_ID = "audio.narration.default"
 AUDIO_NARRATION_QUALITY_PROFILE_ID = "audio.narration.quality"
-# The hosted image profile stays stable for clients; Cloud maps it to the
-# currently verified upstream image-generation model.
-GROK_IMAGINE_IMAGE_MODEL_ID = "Tongyi-MAI/Z-Image-Turbo"
-GROK_IMAGINE_IMAGE_PROFILE_ID = "grok-imagine-image-quality"
+# Catalog seed, not a live route. The old profile ID is still a client contract.
+CATALOG_IMAGE_GENERATION_MODEL_ID = "Tongyi-MAI/Z-Image-Turbo"
+LEGACY_IMAGE_GENERATION_PROFILE_ID = "grok-imagine-image-quality"
 
 WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID = "wp-ai.image-generation"
 WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID = "wp-ai.short-text"

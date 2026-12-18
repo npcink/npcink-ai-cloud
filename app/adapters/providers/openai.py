@@ -38,7 +38,7 @@ from app.adapters.providers.image_capabilities import (
     IMAGE_ENDPOINTS,
     image_capability_declarations,
 )
-from app.domain.hosted_model_defaults import GROK_IMAGINE_IMAGE_MODEL_ID
+from app.domain.hosted_model_defaults import CATALOG_IMAGE_GENERATION_MODEL_ID
 from app.domain.provider_connections.model_identity import (
     normalize_namespace,
     resolve_catalog_model_id,
@@ -430,7 +430,7 @@ class OpenAIProviderAdapter:
                 ],
             ),
             CatalogModelSeed(
-                model_id=GROK_IMAGINE_IMAGE_MODEL_ID,
+                model_id=CATALOG_IMAGE_GENERATION_MODEL_ID,
                 family="z-image",
                 feature="image_generation",
                 status="available",
@@ -444,7 +444,7 @@ class OpenAIProviderAdapter:
                 },
                 instances=[
                     CatalogInstanceSeed(
-                        instance_id=f"openai-global-{self._slugify(GROK_IMAGINE_IMAGE_MODEL_ID)}",
+                        instance_id=f"openai-global-{self._slugify(CATALOG_IMAGE_GENERATION_MODEL_ID)}",
                         endpoint_variant="image_generations",
                         region="global",
                         capability_tags=[

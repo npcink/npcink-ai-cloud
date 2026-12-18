@@ -20,10 +20,10 @@ from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_PROFILE_ID,
     AUDIO_NARRATION_QUALITY_MODEL_ID,
     AUDIO_NARRATION_QUALITY_PROFILE_ID,
+    CATALOG_IMAGE_GENERATION_MODEL_ID,
     FREE_GPT55_MODEL_ID,
     FREE_GPT55_TEXT_PROFILE_ID,
-    GROK_IMAGINE_IMAGE_MODEL_ID,
-    GROK_IMAGINE_IMAGE_PROFILE_ID,
+    LEGACY_IMAGE_GENERATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
 )
 from app.domain.provider_connections.admission import model_presets
@@ -48,7 +48,7 @@ def build_admin_ai_resource_projection(
             FREE_GPT55_TEXT_PROFILE_ID,
             AUDIO_NARRATION_PROFILE_ID,
             AUDIO_NARRATION_QUALITY_PROFILE_ID,
-            GROK_IMAGINE_IMAGE_PROFILE_ID,
+            LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "embed.default",
         ],
     )
@@ -152,7 +152,7 @@ def build_admin_ai_resource_projection(
             "status": "ready"
             if text_configured or managed_ready_by_capability.get("image_generation")
             else "missing_provider",
-            "default_profile_id": GROK_IMAGINE_IMAGE_PROFILE_ID,
+            "default_profile_id": LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "connection_ids": _merge_ids(
                 [image_generation_connection_id] if image_generation_connection_id else [],
                 managed_connection_ids_by_capability.get("image_generation", []),
@@ -271,16 +271,16 @@ def build_admin_ai_resource_projection(
             "selected_for": ["article_audio_summary"],
         },
         {
-            "profile_id": GROK_IMAGINE_IMAGE_PROFILE_ID,
+            "profile_id": LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "kind": "runtime_profile",
             "capability_id": "image_generation",
             "selected_connection_id": image_generation_connection_id,
             "selected_provider_id": image_generation_provider_id,
-            "selected_model_id": GROK_IMAGINE_IMAGE_MODEL_ID,
+            "selected_model_id": CATALOG_IMAGE_GENERATION_MODEL_ID,
             "status": "ready" if text_configured else "missing_provider",
             "selection_owner": "cloud_runtime_metadata",
             "used_by": ["Generated image candidates"],
-            "last_run": recent_runs.get(GROK_IMAGINE_IMAGE_PROFILE_ID, {}),
+            "last_run": recent_runs.get(LEGACY_IMAGE_GENERATION_PROFILE_ID, {}),
             "selected_for": ["image_generation"],
         },
         {
@@ -480,7 +480,7 @@ def _build_feature_model_usage(
             "feature_id": "generated_image_candidates",
             "label": "Generated image candidates",
             "capability_id": "image_generation",
-            "profile_id": GROK_IMAGINE_IMAGE_PROFILE_ID,
+            "profile_id": LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "surface": "Image generation",
         },
         {

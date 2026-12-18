@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**#1555 后续（基线 `a0f6041e`，2026-12-18）。** 删除旧网关编辑条件、五家退役搜索服务共 14 项错误翻译映射、无 Settings 读方的 `RERANK_TOP_K` / `RERANK_TIMEOUT_SECONDS` 示例。图片目录种子与旧 profile 改为按用途命名，未改值、报价或路由。定向 pytest 484、Vitest 80、PC Chromium 4 项通过；未同步环境。
+
 **连接准入收口（2026-12-18，基线 `7a2b406b`）。** 删除注册表重复类型名单和保存／预览前的第二次判断。未知类型与退役类型统一返回 HTTP 400 `provider_connection.unsupported_provider_kind`，不再单列 `provider_connection.kind_unsupported`。仓内前端、Addon、Toolbox 未见旧错误码读方。见 [禁止复建清单](simplification-decisions.md) 和 [向量决策](provider-simplification.md#vector-dev-20261218)。
 
 **供应商收尾审计（2026-12-18，#1551、#1552 已合并，基线 `719aa707`）。** 退役模板已清理；本次未发现可再删的独立运行开关。封网准入、注册、协议、安全、预算与计量回归 512 项通过，非环境验收。

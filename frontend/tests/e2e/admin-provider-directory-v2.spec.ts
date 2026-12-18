@@ -762,6 +762,20 @@ test('provider configuration dialog supports PC keyboard entry, focus loop, and 
 
 });
 
+test('retired connections retain the disable action without legacy runtime editing', async ({ page }) => {
+  await installProviderDirectoryHarness(page, { connections: [{
+    ...connections[1], kind: 'litellm', status: 'unsupported', metadata: { provider_preset: 'custom' },
+  }] });
+  await page.goto('/admin/ai-resources');
+  await page.locator('[data-connection-id="model_ready"]').getByRole('button', { name: /^Configure$|^配置$/i }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(/Disable this connection|关闭运行开关/);
+  await expect(dialog.locator('[data-ui="advanced-runtime-settings-trigger"]')).toHaveCount(0);
+  const enabled = dialog.locator('[data-configuration-row="runtime-enabled"]').getByRole('checkbox');
+  await enabled.uncheck();
+  await expect(enabled).not.toBeChecked();
+});
+
 test('editing a provider separates dense connection settings from model management', async ({ page }, testInfo) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.setViewportSize({ width: 1440, height: 1050 });

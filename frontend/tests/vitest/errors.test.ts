@@ -40,14 +40,19 @@ describe('localized UI errors', () => {
     ['provider_connection.catalog_empty', '没有返回可用模型'],
     ['provider_connection.catalog_sync_failed', '目录保存失败'],
     ['provider_connection.test_failed', '连接测试失败'],
-    ['web_search.tavily_api_key_missing', '凭据缺失'],
-    ['web_search.anysearch_endpoint_missing', '接口地址缺失'],
-    ['web_search.bocha_http_error', '供应商返回异常'],
+    ['web_search.zhihu_access_secret_missing', '凭据缺失'],
+    ['web_search.zhihu_endpoint_missing', '接口地址缺失'],
+    ['web_search.zhihu_http_error', '供应商返回异常'],
   ])('explains %s by code rather than backend prose', (code, expected) => {
     const error = apiError(code);
     expect(resolveUiErrorMessage(error, '操作失败。', translator('zh-CN'))).toContain(expected);
     expect(error.message).toBe('provider catalog request failed');
     expect(error.traceId).toBe('trace-preserved');
+  });
+
+  it('uses the local action message for retired search errors', () => {
+    const error = apiError('web_search.tavily_api_key_missing', 'untrusted upstream prose');
+    expect(resolveUiErrorMessage(error, '搜索失败', translator('zh-CN'))).toBe('搜索失败');
   });
 
   it('covers every public adapter test error in both languages', () => {
