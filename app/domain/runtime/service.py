@@ -6329,15 +6329,22 @@ class RuntimeService:
         resolution: RoutingResolution,
     ) -> dict[str, object]:
         """Filter candidates in place and return the matching dispatch limits."""
+        workspace = False
         if connector_envelope is not None:
-            if connector_envelope["operation_contract"]["task"] != "text_generation":
+            task = connector_envelope["operation_contract"]["task"]
+            workspace = task == "workspace_readonly"
+            if not workspace and task != "text_generation":
                 return {}
         elif not self._is_wordpress_ai_connector_managed_request(request):
             return {}
 
-        allow_fallback = resolution.default_policy.get("allow_fallback") is True
+        allow_fallback = not workspace and resolution.default_policy.get("allow_fallback") is True
         limit = 2 if allow_fallback else 1
-        by_id = {candidate.instance_id: candidate for candidate in resolution.candidates}
+        by_id = {
+            candidate.instance_id: candidate
+            for candidate in resolution.candidates
+            if not workspace or candidate.endpoint_variant == "responses"
+        }
         resolution.candidates = [
             by_id[instance_id]
             for instance_id in resolution.configured_candidate_ids[:limit]

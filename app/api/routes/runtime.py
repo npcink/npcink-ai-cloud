@@ -121,6 +121,7 @@ logger = get_logger(__name__)
 RUNTIME_EXECUTE_MAX_IN_FLIGHT = 40
 MAX_RUNTIME_JSON_DEPTH = 8
 MAX_RUNTIME_SCHEMA_JSON_DEPTH = 12
+MAX_WORKSPACE_JSON_DEPTH = 18
 MAX_RUNTIME_DICT_KEYS = 100
 MAX_RUNTIME_LIST_ITEMS = 200
 # Keep per-field shape validation above the total request limit so public
@@ -209,6 +210,7 @@ class RuntimePayload(BaseModel):
                 "execution_pattern=step_offload is only supported for managed "
                 "image-source runtime abilities"
             )
+        operation = self.input.get("operation_contract")
         _validate_runtime_json_shape(
             self.input,
             field_name="input",
@@ -222,6 +224,11 @@ class RuntimePayload(BaseModel):
                 )
             ),
             allow_wordpress_ai_output_schema=(self.ability_name in CONNECTOR_RUNTIME_ABILITIES),
+            workspace_readonly=(
+                self.ability_name in CONNECTOR_RUNTIME_ABILITIES
+                and isinstance(operation, dict)
+                and operation.get("task") == "workspace_readonly"
+            ),
         )
         _validate_runtime_json_shape(self.task_backend, field_name="task_backend")
         return self
@@ -235,9 +242,18 @@ def _validate_runtime_json_shape(
     path: tuple[str, ...] = (),
     list_item_limits: dict[tuple[str, ...], int] | None = None,
     allow_wordpress_ai_output_schema: bool = False,
+    workspace_readonly: bool = False,
 ) -> None:
     depth_limit = MAX_RUNTIME_JSON_DEPTH
-    if allow_wordpress_ai_output_schema and path[:4] in {
+    if workspace_readonly and (
+        path[:5] == ("operation_contract", "request", "tools", "[]", "parameters")
+        or (
+            path[:6] == ("operation_contract", "request", "messages", "[]", "parts", "[]")
+            and path[6:7] in {("arguments",), ("response",)}
+        )
+    ):
+        depth_limit = MAX_WORKSPACE_JSON_DEPTH
+    elif allow_wordpress_ai_output_schema and path[:4] in {
         (
             "operation_contract",
             "request",
@@ -267,6 +283,7 @@ def _validate_runtime_json_shape(
                 path=(*path, str(key)),
                 list_item_limits=list_item_limits,
                 allow_wordpress_ai_output_schema=allow_wordpress_ai_output_schema,
+                workspace_readonly=workspace_readonly,
             )
         return
     if isinstance(value, list):
@@ -281,6 +298,7 @@ def _validate_runtime_json_shape(
                 path=(*path, "[]"),
                 list_item_limits=list_item_limits,
                 allow_wordpress_ai_output_schema=allow_wordpress_ai_output_schema,
+                workspace_readonly=workspace_readonly,
             )
         return
     if isinstance(value, str) and len(value) > MAX_RUNTIME_STRING_CHARS:

@@ -75,6 +75,8 @@ from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import SiteKnowledgeService
 from app.domain.wordpress_ai_connector.contracts import (
     WP_AI_CONNECTOR_MAX_SOURCE_TEXT_CHARS,
+    WordPressOperationContractViolation,
+    validate_wordpress_operation_contract,
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
@@ -85,6 +87,7 @@ from app.domain.wordpress_ai_connector.routing_profiles import (
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
     WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
+from app.domain.wordpress_ai_connector.runtime import WordPressOperationRuntime
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_KEY_ID,
@@ -2948,6 +2951,18 @@ def test_wordpress_ai_connector_runtime_rejects_timeout_above_scene_limit(
     assert provider.requests == []
 
 
+@pytest.mark.parametrize("field", ["tools", "tool_calls", "function_call"])
+def test_standard_text_rejects_workspace_fields_before_dispatch(
+    tmp_path: Path, field: str,
+) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    payload = _payload({"request": {"source_text": "fixture", field: [{"name": "probe"}]}})
+    response = _execute(client, payload)
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.chat_or_secret_field_forbidden"
+    assert not provider.requests
+
+
 def test_wordpress_ai_connector_runtime_rejects_generic_chat_shape(tmp_path: Path) -> None:
     _, client, provider = _build_client(tmp_path)
     payload = _payload(
@@ -3171,7 +3186,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert "candidates" not in short_text
     assert "selection_policy" not in short_text
     assert short_text["note"] == ""
-    assert short_text["tasks"] == ["text_generation"]
+    assert short_text["tasks"] == ["text_generation", "workspace_readonly"]
     assert short_text["routing_intent"] == "content.short_text"
     alt_text_vision = next(
         profile for profile in data["profiles"] if profile["profile_id"] == VISION_AI_PROFILE_ID
@@ -6253,3 +6268,366 @@ def test_text_price_on_vision_model_does_not_authorize_image_input(tmp_path: Pat
     assert response.status_code == 400, response.text
     assert response.json()["error_code"] == "provider.budget_configuration_missing"
     assert response.json()["data"]["routing_eligible"] is False
+def test_signed_workspace_readonly_round_trip_projects_one_declared_call(tmp_path: Path) -> None:
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
+
+    def execute_workspace(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        assert request.endpoint_variant == "responses"
+        assert request.input_payload["tools"][0]["type"] == "function"
+        assert request.input_payload["tools"][0]["function"]["name"] == "wpab__ai__search-content"
+        return ProviderExecutionResult(
+            output={
+                "response_status": "completed",
+                "tool_calls": [
+                    {
+                        "id": "call_workspace_001",
+                        "type": "function",
+                        "function": {
+                            "name": "wpab__ai__search-content",
+                            "arguments": '{"search":"fixture"}',
+                        },
+                    }
+                ],
+            },
+            latency_ms=12,
+            tokens_in=14,
+            tokens_out=5,
+            cost=0,
+        )
+
+    provider.execute = execute_workspace  # type: ignore[method-assign]
+    payload = _payload()
+    payload["profile_id"] = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    payload["storage_mode"] = "no_store"
+    payload["retention_ttl"] = 0
+    payload["input"]["operation_contract"] = {
+        "contract_version": "wordpress_operation.v1",
+        "task": "workspace_readonly",
+        "request": {
+            "messages": [
+                {"role": "user", "parts": [{"type": "text", "text": "Find fixture content."}]}
+            ],
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "wpab__ai__search-content",
+                    "description": "Search public content.",
+                    "parameters": {"type": "object", "properties": {"search": {"type": "string"}}},
+                    "annotations": {"readonly": True, "destructive": False, "open_world": False},
+                }
+            ],
+            "system_instruction": "Use only the declared read-only tool.",
+            "max_tokens": 256,
+        },
+    }
+    response = _execute(client, payload, idempotency_key="workspace-round-trip")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    output = body["data"]["result"]["output"]
+    assert output["function_calls"] == [
+        {
+            "id": "call_workspace_001",
+            "name": "wpab__ai__search-content",
+            "arguments": {"search": "fixture"},
+        }
+    ]
+    assert body["data"]["result"]["operation_contract"]["task"] == "workspace_readonly"
+
+
+def test_workspace_readonly_rejects_unknown_tool_before_provider(tmp_path: Path) -> None:
+    database_url, client, provider = _build_client(tmp_path, price_text=True)
+    payload = _payload()
+    payload["profile_id"] = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    payload["storage_mode"] = "no_store"
+    payload["retention_ttl"] = 0
+    payload["input"]["operation_contract"] = {
+        "contract_version": "wordpress_operation.v1",
+        "task": "workspace_readonly",
+        "request": {
+            "messages": [{"role": "user", "parts": [{"type": "text", "text": "Do something."}]}],
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "wpab__npcink-abilities-toolkit__search-posts",
+                    "description": "",
+                    "parameters": {"type": "object"},
+                }
+            ],
+            "system_instruction": "",
+            "max_tokens": 128,
+        },
+    }
+    response = _execute(client, payload, idempotency_key="workspace-unknown-tool")
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.workspace_tool_invalid"
+    assert not provider.requests
+
+def test_workspace_readonly_rejects_missing_response_name_and_unresolved_call(
+    tmp_path: Path,
+) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    tool = {
+        "type": "function",
+        "name": "wpab__ai__get-site-info",
+        "description": "Read site info.",
+        "parameters": {"type": "object"},
+        "annotations": {"readonly": True, "destructive": False, "open_world": False},
+    }
+
+    def payload(messages: list[dict[str, object]]) -> dict[str, object]:
+        value = _payload()
+        value["profile_id"] = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+        value["storage_mode"] = "no_store"
+        value["retention_ttl"] = 0
+        value["input"]["operation_contract"] = {
+            "contract_version": "wordpress_operation.v1",
+            "task": "workspace_readonly",
+            "request": {"messages": messages, "tools": [tool], "max_tokens": 128},
+        }
+        return value
+
+    response = _execute(
+        client,
+        payload([
+            {
+                "role": "user",
+                "parts": [
+                    {
+                        "type": "function_response",
+                        "id": "unknown",
+                        "response": {"name": "demo"},
+                    }
+                ],
+            }
+        ]),
+        idempotency_key="workspace-missing-response-name",
+    )
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.workspace_response_invalid"
+
+    second_dir = tmp_path / "unresolved"
+    second_dir.mkdir()
+    _, second_client, second_provider = _build_client(second_dir, price_text=True)
+    response = _execute(
+        second_client,
+        payload([
+            {
+                "role": "model",
+                "parts": [
+                    {
+                        "type": "function_call",
+                        "id": "open",
+                        "name": "wpab__ai__get-site-info",
+                        "arguments": {},
+                    }
+                ],
+            }
+        ]),
+        idempotency_key="workspace-unresolved-call",
+    )
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.workspace_call_invalid"
+    assert not provider.requests
+    assert not second_provider.requests
+
+
+def test_workspace_readonly_accepts_two_wrapper_calls_and_discards_text(
+    tmp_path: Path,
+) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    names = [
+        "wpab__ai__search-content",
+        "wpab__ai__read-content-bodies",
+        "wpab__ai__get-site-info",
+        "wpab__ai__find-admin-screens",
+        "wpab__npcink-workspace__list-posts",
+        "wpab__npcink-workspace__check-post",
+        "wpab__npcink-workspace__list-terms",
+    ]
+    tools = [
+        {
+            "type": "function",
+            "name": name,
+            "description": "Read-only workspace wrapper.",
+            "parameters": {"type": "object"},
+            "annotations": {"readonly": True, "destructive": False, "open_world": False},
+        }
+        for name in names
+    ]
+
+    def execute_workspace(request: ProviderExecutionRequest) -> ProviderExecutionResult:
+        assert len(request.input_payload["tools"]) == 7
+        return ProviderExecutionResult(
+            output={
+                "response_status": "completed",
+                "output_text": "discard this explanatory text",
+                "tool_calls": [
+                    {
+                        "id": "call_workspace_001",
+                        "type": "function",
+                        "function": {
+                            "name": "wpab__npcink-workspace__list-posts",
+                            "arguments": "{}",
+                        },
+                    },
+                    {
+                        "id": "call_workspace_002",
+                        "type": "function",
+                        "function": {
+                            "name": "wpab__npcink-workspace__list-terms",
+                            "arguments": "{}",
+                        },
+                    },
+                ],
+            },
+            latency_ms=12,
+            tokens_in=14,
+            tokens_out=5,
+            cost=0,
+        )
+
+    provider.execute = execute_workspace  # type: ignore[method-assign]
+    payload = _payload()
+    payload["profile_id"] = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    payload["storage_mode"] = "no_store"
+    payload["retention_ttl"] = 0
+    payload["input"]["operation_contract"] = {
+        "contract_version": "wordpress_operation.v1",
+        "task": "workspace_readonly",
+        "request": {
+            "messages": [{"role": "user", "parts": [{"type": "text", "text": "Read site facts."}]}],
+            "tools": tools,
+            "system_instruction": "Use only declared read-only tools.",
+            "max_tokens": 256,
+        },
+    }
+    response = _execute(client, payload, idempotency_key="workspace-two-wrapper-calls")
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["result"]["output"]["function_calls"] == [
+        {
+            "id": "call_workspace_001",
+            "name": "wpab__npcink-workspace__list-posts",
+            "arguments": {},
+        },
+        {
+            "id": "call_workspace_002",
+            "name": "wpab__npcink-workspace__list-terms",
+            "arguments": {},
+        },
+    ]
+
+
+def test_workspace_readonly_rejects_more_than_seven_declarations(tmp_path: Path) -> None:
+    _, client, provider = _build_client(tmp_path, price_text=True)
+    tool = {
+        "type": "function",
+        "name": "wpab__ai__get-site-info",
+        "description": "Read site info.",
+        "parameters": {"type": "object"},
+        "annotations": {"readonly": True, "destructive": False, "open_world": False},
+    }
+    payload = _payload()
+    payload["profile_id"] = WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID
+    payload["storage_mode"] = "no_store"
+    payload["retention_ttl"] = 0
+    payload["input"]["operation_contract"] = {
+        "contract_version": "wordpress_operation.v1",
+        "task": "workspace_readonly",
+        "request": {
+            "messages": [{"role": "user", "parts": [{"type": "text", "text": "Read site facts."}]}],
+            "tools": [tool] * 8,
+            "system_instruction": "Use only declared read-only tools.",
+            "max_tokens": 256,
+        },
+    }
+    response = _execute(client, payload, idempotency_key="workspace-eight-declarations")
+    assert response.status_code == 400
+    assert response.json()["error_code"] == "wordpress_operation.workspace_request_invalid"
+    assert not provider.requests
+
+
+def test_workspace_readonly_rejects_truncated_provider_output() -> None:
+    decision = WordPressOperationRuntime().prepare_provider_output(
+        input_payload={"metadata": {"task": "workspace_readonly"}, "tools": []},
+        provider_output={"response_status": "completed", "output_text": "partial"},
+        finish_reason="length",
+    )
+    assert not decision.accepted
+    assert decision.error_code == "provider.output_incomplete"
+
+
+def test_workspace_readonly_rejects_unresolved_call_overflow_and_model_response() -> None:
+    tool = {
+        "type": "function",
+        "name": "wpab__ai__get-site-info",
+        "description": "Read site info.",
+        "parameters": {"type": "object"},
+        "annotations": {"readonly": True, "destructive": False, "open_world": False},
+    }
+
+    def contract(messages: list[dict[str, Any]]) -> dict[str, Any]:
+        return {
+            "contract_version": "wordpress_operation.v1",
+            "task": "workspace_readonly",
+            "request": {
+                "messages": messages,
+                "tools": [tool],
+                "system_instruction": "Use only the declared read-only tool.",
+                "max_tokens": 128,
+            },
+        }
+
+    def call(call_id: str) -> dict[str, Any]:
+        return {
+            "type": "function_call",
+            "id": call_id,
+            "name": "wpab__ai__get-site-info",
+            "arguments": {},
+        }
+    with pytest.raises(WordPressOperationContractViolation) as overflow:
+        validate_wordpress_operation_contract(
+            contract(
+                [
+                    {"role": "model", "parts": [call("one"), call("two")]},
+                    {"role": "model", "parts": [call("three")]},
+                ]
+            )
+        )
+    assert overflow.value.error_code == "wordpress_operation.workspace_call_invalid"
+
+    with pytest.raises(WordPressOperationContractViolation) as response:
+        validate_wordpress_operation_contract(
+            contract(
+                [
+                    {"role": "model", "parts": [call("one")]},
+                    {
+                        "role": "model",
+                        "parts": [
+                            {
+                                "type": "function_response",
+                                "id": "one",
+                                "name": "wpab__ai__get-site-info",
+                                "response": {},
+                            }
+                        ],
+                    },
+                ]
+            )
+        )
+    assert response.value.error_code == "wordpress_operation.workspace_response_invalid"
+
+    with pytest.raises(WordPressOperationContractViolation) as whitespace:
+        validate_wordpress_operation_contract(
+            contract([{"role": "model", "parts": [call(" ")]}])
+        )
+    assert whitespace.value.error_code == "wordpress_operation.workspace_call_invalid"
+
+
+def test_workspace_readonly_rejects_tool_calls_finish_without_calls() -> None:
+    decision = WordPressOperationRuntime().prepare_provider_output(
+        input_payload={"metadata": {"task": "workspace_readonly"}, "tools": []},
+        provider_output={"response_status": "completed", "output_text": "partial"},
+        finish_reason="tool_calls",
+    )
+    assert not decision.accepted
+    assert decision.error_code == "provider.workspace_tool_call_invalid"
