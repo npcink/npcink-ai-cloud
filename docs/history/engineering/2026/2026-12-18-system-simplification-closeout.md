@@ -36,9 +36,9 @@ release approval.
   failed because the test recomputed a TOTP code after the setup flow and could
   cross a 30-second boundary. This was a test race, not a production route
   change. The fix retains and replays the exact setup proof.
-- The fix is committed as `c50c788e` on `codex/totp-ci-fix` and is published in
-  Cloud PR #1571. The first two push attempts timed out, then connectivity
-  recovered; PR checks are pending. It is not yet a merged or CI-verified fix.
+- Cloud PR #1571 merged as `1587c6ca23ab5a6c80cba832be51db278ed23c01`.
+  Required PR checks passed, and the post-merge Cloud CI run
+  `50346726834` completed successfully. The fix is test-only.
 
 ## Documentation and non-goals
 
@@ -56,11 +56,8 @@ No production deployment or real paid provider call was part of this batch.
 
 ## Remaining actions
 
-1. Wait for Cloud PR #1571 checks, merge only after the required checks pass,
-   then record the merged SHA.
-2. Re-run the full Cloud master gate and record the resulting green SHA.
-3. Perform a read-only worktree/branch inventory. Delete only worktrees with
+1. Perform a read-only worktree/branch inventory. Delete only worktrees with
    no active owner, no unmerged work, no uncommitted work, and no open PR.
-4. Keep unrelated Dependabot and historical PRs out of this batch.
-5. Keep M4 at the verified development candidate until a separate human
+2. Keep unrelated Dependabot and historical PRs out of this batch.
+3. Keep M4 at the verified development candidate until a separate human
    experience or production authorization is given.
