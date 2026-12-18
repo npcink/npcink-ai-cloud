@@ -1871,17 +1871,7 @@ test('unsupported gateway can be disabled without changing its original identity
   await dialog.locator('[data-configuration-row="runtime-enabled"] input').uncheck();
   await expect(dialog.locator('[data-configuration-row="provider-type"]')).toContainText('vLLM');
   await expect(dialog.locator('[data-configuration-row="base-url"]')).toContainText(legacy.base_url);
-  const advanced = dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/ });
-  await advanced.click();
-  await expect(dialog.locator('.admin-workbench-dialog-compact')).toHaveCSS('max-width', '960px');
-  await expect(dialog.getByText('qwen-local', { exact: true })).toBeVisible();
-  await dialog.getByLabel(/Capabilities|能力/).fill('text_generation, embedding');
-  await dialog.getByRole('button', { name: /Back to connection settings|返回连接设置/ }).click();
-  await expect(advanced).toBeFocused();
-  await advanced.click();
-  await expect(dialog.getByLabel(/Capabilities|能力/)).toHaveValue('text_generation, embedding');
-  await page.keyboard.press('Escape');
-  await expect(advanced).toBeFocused();
+  await expect(dialog.locator('[data-ui="advanced-runtime-settings-trigger"]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('supplier-existing-vllm-1440.png') });
   await dialog.getByRole('button', { name: /Save supplier|保存供应商/ }).click();
   await expect(dialog).toHaveCount(0);
@@ -1891,6 +1881,28 @@ test('unsupported gateway can be disabled without changing its original identity
   });
   expect(submitted).not.toHaveProperty('credential');
   expect(submitted?.metadata).not.toHaveProperty('provider_preset');
+});
+
+test('supported custom settings preserve draft and focus', async ({ page }) => {
+  const custom = {
+    ...connections[1], provider_id: 'deepseek', base_url: modelPresets[0].base_url,
+    metadata: { provider_preset: 'custom' },
+  };
+  await installProviderDirectoryHarness(page, { connections: [custom] });
+  await page.goto('/admin/ai-resources');
+  await page.getByRole('button', { name: /^Configure$|^配置$/ }).click();
+  const dialog = page.getByRole('dialog');
+  const advanced = dialog.getByRole('button', { name: /Edit advanced settings|编辑高级设置/ });
+  await advanced.click();
+  await expect(dialog.locator('.admin-workbench-dialog-compact')).toHaveCSS('max-width', '960px');
+  await expect(dialog.getByText('deepseek', { exact: true })).toBeVisible();
+  await dialog.getByLabel(/Capabilities|能力/).fill('text_generation, embedding');
+  await dialog.getByRole('button', { name: /Back to connection settings|返回连接设置/ }).click();
+  await expect(advanced).toBeFocused();
+  await advanced.click();
+  await expect(dialog.getByLabel(/Capabilities|能力/)).toHaveValue('text_generation, embedding');
+  await page.keyboard.press('Escape');
+  await expect(advanced).toBeFocused();
 });
 
 test('supplier presets never preselect model IDs', async ({ page }) => {
