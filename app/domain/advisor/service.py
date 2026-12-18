@@ -30,7 +30,6 @@ from app.domain.agent_workflow_metadata import (
 )
 from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.commercial.service import CommercialService
-from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID
 from app.domain.observability.site_monitoring_overview import SiteMonitoringOverviewService
 from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.service import RuntimeService
@@ -705,7 +704,7 @@ class InternalAIAdvisorService:
         range_filter: str = "24h",
         limit: int = 25,
         provider_id: str = "",
-        model_id: str = FREE_GPT55_MODEL_ID,
+        model_id: str = "",
         record_audit: bool = True,
         force_refresh: bool = False,
         cache_ttl_seconds: int = 1800,
@@ -731,9 +730,15 @@ class InternalAIAdvisorService:
         normalized_scope = str(advisor.get("scope") or scope or "").strip()
         normalized_draft_kind = _normalize_draft_kind(draft_kind)
         requested_provider_id = str(provider_id or "").strip()
+        model_id = str(model_id or "").strip()
+        blocked_reason = ""
         if requested_provider_id and not self._is_summarizer_provider_allowed(
             requested_provider_id
         ):
+            blocked_reason = "provider_not_allowlisted"
+        elif requested_provider_id and not model_id:
+            blocked_reason = "model_not_selected"
+        if blocked_reason:
             self._maybe_record_summarizer_audit_event(
                 record_audit=record_audit,
                 event={
@@ -744,7 +749,7 @@ class InternalAIAdvisorService:
                     "model_id": model_id,
                     "generation_mode": "deterministic_fallback",
                     "outcome": "blocked",
-                    "error_code": "provider_not_allowlisted",
+                    "error_code": blocked_reason,
                 },
             )
             return {
@@ -753,7 +758,7 @@ class InternalAIAdvisorService:
                     "mode": "deterministic_fallback",
                     "provider_id": requested_provider_id,
                     "model_id": model_id,
-                    "error_code": "provider_not_allowlisted",
+                    "error_code": blocked_reason,
                 },
                 "ai_disclosure": _build_ai_disclosure("deterministic_fallback"),
             }
@@ -958,10 +963,11 @@ class InternalAIAdvisorService:
         range_filter: str = "24h",
         limit: int = 25,
         provider_id: str = "",
-        model_id: str = FREE_GPT55_MODEL_ID,
+        model_id: str = "",
         force_refresh: bool = False,
         cache_ttl_seconds: int = 1800,
     ) -> dict[str, Any]:
+        model_id = str(model_id or "").strip()
         baseline = self.get_ops_summary(
             scope=scope,
             site_id=site_id,
@@ -2663,6 +2669,8 @@ def _build_ops_summary_comparison(
         value_check = "review_ai_output"
     elif requested_provider_id and error_code == "provider_not_allowlisted":
         value_check = "configure_provider_allowlist"
+    elif error_code == "model_not_selected":
+        value_check = "pass_model_id_to_test_llm"
     elif requested_provider_id and error_code == "provider_not_configured":
         value_check = "configure_provider_adapter"
     elif not requested_provider_id:

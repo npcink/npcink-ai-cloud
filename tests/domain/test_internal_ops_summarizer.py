@@ -145,6 +145,30 @@ def test_ops_summary_llm_prompt_uses_redacted_advisor_context(tmp_path: Path) ->
     dispose_engine(database_url)
 
 
+def test_ops_summary_requires_explicit_model_even_for_allowed_provider(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    provider = _DraftProvider()
+    service = InternalAIAdvisorService(
+        database_url, providers={provider.provider_id: provider},
+        allowed_summarizer_provider_ids={provider.provider_id},
+    )
+    try:
+        summary = service.get_ops_summary(scope="runtime", provider_id=provider.provider_id)
+        preview = service.get_ops_summary_preview(
+            scope="runtime", provider_id=provider.provider_id, model_id="  ", force_refresh=True,
+        )
+        for result in (summary, preview["ai"]):
+            assert result["generation"]["mode"] == "deterministic_fallback"
+            assert result["generation"]["error_code"] == "model_not_selected"
+            assert result["generation"]["model_id"] == ""
+        assert preview["comparison"]["value_check"] == "pass_model_id_to_test_llm"
+        assert provider.requests == []
+        assert service.list_ops_summary_history()["items"] == []
+    finally:
+        dispose_engine(database_url)
+
+
 def test_ops_summary_provider_must_be_allowlisted(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)

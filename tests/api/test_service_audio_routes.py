@@ -226,7 +226,10 @@ def test_admin_ai_resources_reads_injected_runtime_provider_adapters(
     assert profiles[TEXT_AI_PROFILE_ID]["status"] == "ready"
     assert profiles["audio.narration.default"]["status"] == "ready"
     assert profiles["audio.summary.default"]["status"] == "ready"
-    assert profiles["grok-imagine-image-quality"]["status"] == "ready"
+    # Injected text and audio providers do not establish image readiness.
+    image = profiles["grok-imagine-image-quality"]
+    assert image["status"] == "missing_provider"
+    assert not image["selected_connection_id"] and not image["selected_provider_id"]
 
 
 def test_admin_audio_workbench_creates_narration_job_and_exposes_result(

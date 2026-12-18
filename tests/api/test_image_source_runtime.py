@@ -226,7 +226,7 @@ def _execute(
 
 class PromptPlannerProvider(OpenAIProviderAdapter):
     def __init__(self) -> None:
-        super().__init__(sample_catalog_profile="free-gpt55")
+        super().__init__()
         self.requests: list[ProviderExecutionRequest] = []
 
     def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -1191,7 +1191,7 @@ def test_image_source_fast_first_skips_heavy_enrichment_and_uses_short_query(
 
 
 def _bind_planner(url: str, provider: OpenAIProviderAdapter, *, case: str = "priced") -> None:
-    seed_openai_model_allowlist(url, model_ids=["gpt-5.5"])
+    seed_openai_model_allowlist(url, model_ids=["gpt-4.1-mini"])
     if case != "unverified":
         seed_verified_text_model_evidence(url)
     bind_fixture_provider_route(url, provider)
@@ -1202,7 +1202,7 @@ def _bind_planner(url: str, provider: OpenAIProviderAdapter, *, case: str = "pri
             session.delete(setting)
             session.flush()
             seed_text_pricing(
-                session, ["openai-global-free-gpt55"],
+                session, ["openai-us-east-text-balanced"],
                 daily_cny=0.000001 if case == "over-limit" else 1,
             )
             session.flush()
@@ -1228,7 +1228,7 @@ def test_signed_native_keyword_planning_is_not_a_second_stock_query(tmp_path, mo
                                             "usage": {"input_tokens": 100, "output_tokens": 10}})
         return httpx.Response(200, json={"results": []})
 
-    provider = OpenAIProviderAdapter(sample_catalog_profile="free-gpt55", transport=httpx.MockTransport(send))
+    provider = OpenAIProviderAdapter(transport=httpx.MockTransport(send))
     url, client = _build_client(tmp_path, providers={"openai": provider})
     _bind_planner(url, provider, case=case)
     provider.allow_http_without_api_key = True
@@ -1381,7 +1381,7 @@ def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_avail
             )
         )
         assert [call.provider_id for call in provider_calls] == ["openai", "unsplash"]
-        assert provider_calls[0].model_id == "gpt-5.5"
+        assert provider_calls[0].model_id == "gpt-4.1-mini"
 
 
 def test_image_source_query_suggestions_turn_abstract_topic_into_distinct_bilingual_angles() -> None:

@@ -6,6 +6,8 @@ from typing import Any, cast
 from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderAdapter
+from app.adapters.providers.registry import execution_connections_by_provider
+from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.core.config import (
     DEFAULT_EMBEDDING_MODEL,
@@ -21,11 +23,11 @@ from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_QUALITY_MODEL_ID,
     AUDIO_NARRATION_QUALITY_PROFILE_ID,
     CATALOG_IMAGE_GENERATION_MODEL_ID,
-    FREE_GPT55_MODEL_ID,
-    FREE_GPT55_TEXT_PROFILE_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
+    RETIRED_TEXT_PROFILES,
     TEXT_AI_PROFILE_ID,
 )
+from app.domain.model_capabilities.contracts import model_supports_execution_kind
 from app.domain.provider_connections.admission import model_presets
 from app.domain.provider_connections.service import ProviderConnectionAdminService
 
@@ -45,7 +47,6 @@ def build_admin_ai_resource_projection(
         resolved_database_url,
         profile_ids=[
             TEXT_AI_PROFILE_ID,
-            FREE_GPT55_TEXT_PROFILE_ID,
             AUDIO_NARRATION_PROFILE_ID,
             AUDIO_NARRATION_QUALITY_PROFILE_ID,
             LEGACY_IMAGE_GENERATION_PROFILE_ID,
@@ -55,17 +56,10 @@ def build_admin_ai_resource_projection(
     managed_connections = _managed_provider_connections(settings, resolved_database_url)
     managed_connection_ids_by_capability = _connection_ids_by_capability(managed_connections)
     managed_ready_by_capability = _ready_by_capability(managed_connections)
-    text_connection_id = _first_connection_id_for_capability(
-        managed_connections,
-        "text_generation",
-        fallback="openai" if "openai" in provider_adapters else "",
+    text_provider_id, text_model_id, text_connection_id = _shared_text_selection(
+        resolved_database_url
     )
-    text_provider_id = _provider_id_for_connection(
-        managed_connections,
-        text_connection_id,
-        fallback="openai" if "openai" in provider_adapters else "",
-    )
-    text_configured = bool(text_connection_id)
+    text_configured = bool(text_provider_id and text_provider_id in provider_adapters)
     audio_connection_id = _first_connection_id_for_capability(
         managed_connections,
         "audio_generation",
@@ -78,15 +72,13 @@ def build_admin_ai_resource_projection(
     )
     audio_status = "ready" if audio_connection_id else "missing_secret"
     image_generation_connection_id = _first_connection_id_for_capability(
-        managed_connections,
+        [row for row in managed_connections if row.get("status") == "ready"],
         "image_generation",
-        fallback=text_connection_id,
     )
     image_generation_provider_id = _provider_id_for_connection(
-        managed_connections,
-        image_generation_connection_id,
-        fallback=text_provider_id,
+        managed_connections, image_generation_connection_id,
     )
+    image_status = "ready" if image_generation_connection_id else "missing_provider"
     embedding_provider = str(
         settings.site_knowledge_embedding_provider or DEFAULT_EMBEDDING_PROVIDER
     )
@@ -99,13 +91,11 @@ def build_admin_ai_resource_projection(
 
     connections = _merge_connections([], managed_connections)
 
-    capabilities = [
+    capabilities: list[dict[str, Any]] = [
         {
             "capability_id": "text_generation",
             "label": "Text generation",
-            "status": "ready"
-            if text_configured or managed_ready_by_capability.get("text_generation")
-            else "missing_provider",
+            "status": "ready" if text_configured else "missing_provider",
             "default_profile_id": default_summary_script_profile_id,
             "connection_ids": _merge_ids(
                 [text_connection_id] if text_connection_id else [],
@@ -149,9 +139,7 @@ def build_admin_ai_resource_projection(
         {
             "capability_id": "image_generation",
             "label": "Image generation",
-            "status": "ready"
-            if text_configured or managed_ready_by_capability.get("image_generation")
-            else "missing_provider",
+            "status": image_status,
             "default_profile_id": LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "connection_ids": _merge_ids(
                 [image_generation_connection_id] if image_generation_connection_id else [],
@@ -182,40 +170,19 @@ def build_admin_ai_resource_projection(
         f"{audio_connection_id or default_summary_playback_profile_id}"
     )
     audio_summary_provider_label = f"{text_provider_id or 'text'} + {audio_provider_id or 'audio'}"
-    runtime_profiles = [
+    runtime_profiles: list[dict[str, Any]] = [
         {
             "profile_id": TEXT_AI_PROFILE_ID,
             "kind": "runtime_profile",
             "capability_id": "text_generation",
             "selected_connection_id": text_connection_id,
             "selected_provider_id": text_provider_id,
-            "selected_model_id": FREE_GPT55_MODEL_ID,
+            "selected_model_id": text_model_id,
             "status": "ready" if text_configured else "missing_provider",
             "selection_owner": "cloud_runtime_metadata",
             "used_by": ["Hosted Content Support", "Audio summary script"],
             "last_run": recent_runs.get(TEXT_AI_PROFILE_ID, {}),
-            "selected_for": (
-                ["audio_summary_script"]
-                if default_summary_script_profile_id == TEXT_AI_PROFILE_ID
-                else []
-            ),
-        },
-        {
-            "profile_id": FREE_GPT55_TEXT_PROFILE_ID,
-            "kind": "runtime_profile",
-            "capability_id": "text_generation",
-            "selected_connection_id": text_connection_id,
-            "selected_provider_id": text_provider_id,
-            "selected_model_id": FREE_GPT55_MODEL_ID,
-            "status": "ready" if text_configured else "missing_provider",
-            "selection_owner": "cloud_runtime_metadata",
-            "used_by": ["Audio summary script"],
-            "last_run": recent_runs.get(FREE_GPT55_TEXT_PROFILE_ID, {}),
-            "selected_for": (
-                ["audio_summary_script"]
-                if default_summary_script_profile_id == FREE_GPT55_TEXT_PROFILE_ID
-                else []
-            ),
+            "selected_for": ["audio_summary_script"],
         },
         {
             "profile_id": AUDIO_NARRATION_PROFILE_ID,
@@ -257,7 +224,9 @@ def build_admin_ai_resource_projection(
             "capability_id": "audio_generation",
             "selected_connection_id": audio_summary_connection_label,
             "selected_provider_id": audio_summary_provider_label,
-            "selected_model_id": (f"{FREE_GPT55_MODEL_ID} + {AUDIO_NARRATION_MODEL_ID}"),
+            "selected_model_id": (
+                f"{text_model_id} + {AUDIO_NARRATION_MODEL_ID}" if text_model_id else ""
+            ),
             "status": "ready"
             if text_configured and audio_status == "ready"
             else "missing_provider",
@@ -277,7 +246,7 @@ def build_admin_ai_resource_projection(
             "selected_connection_id": image_generation_connection_id,
             "selected_provider_id": image_generation_provider_id,
             "selected_model_id": CATALOG_IMAGE_GENERATION_MODEL_ID,
-            "status": "ready" if text_configured else "missing_provider",
+            "status": image_status,
             "selection_owner": "cloud_runtime_metadata",
             "used_by": ["Generated image candidates"],
             "last_run": recent_runs.get(LEGACY_IMAGE_GENERATION_PROFILE_ID, {}),
@@ -351,6 +320,34 @@ def build_admin_ai_resource_projection(
     }
 
 
+def _shared_text_selection(database_url: str) -> tuple[str, str, str]:
+    """Read the saved primary slot, not a dispatch decision or a historical run."""
+    if not database_url:
+        return "", "", ""
+    with get_session(database_url) as session:
+        repository = CatalogRepository(session)
+        binding = repository.get_runtime_routing_binding(TEXT_AI_PROFILE_ID)
+        if not binding or not binding.candidate_instance_ids:
+            return "", "", ""
+        # Missing primary slots must not silently promote a backup.
+        instances = repository.list_instances_by_ids(binding.candidate_instance_ids[:1])
+        if not instances or instances[0].endpoint_variant != "responses":
+            return "", "", ""
+        instance = instances[0]
+        model = repository.get_model(instance.model_id)
+        if (
+            not model or model.provider_id != instance.provider_id
+            or not model_supports_execution_kind(model.feature, "text")
+        ):
+            return "", "", ""
+        sources = execution_connections_by_provider(
+            repository.list_enabled_provider_connections()
+        ).get(instance.provider_id, [])
+        if len(sources) > 1:
+            return "", "", ""
+        return instance.provider_id, model.model_id, sources[0].connection_id if sources else ""
+
+
 def _string_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
@@ -390,16 +387,6 @@ def _build_runtime_resolution(
             for profile in runtime_profiles
             if str(profile.get("capability_id") or "") == capability_id
         ]
-        connection_ids = [
-            str(connection_id)
-            for connection_id in capability.get("connection_ids", [])
-            if str(connection_id)
-        ]
-        ready_connection_ids = [
-            connection_id
-            for connection_id in connection_ids
-            if _dict(connections_by_id.get(connection_id)).get("status") == "ready"
-        ]
         selected_profile_id = str(capability.get("default_profile_id") or "")
         selected_profiles = [
             profile
@@ -409,6 +396,18 @@ def _build_runtime_resolution(
         if not selected_profiles and profiles:
             selected_profiles = [profiles[0]]
         selected_profile = selected_profiles[0] if selected_profiles else {}
+        connection_ids = [
+            str(connection_id)
+            for connection_id in capability.get("connection_ids", [])
+            if str(connection_id)
+        ]
+        if capability_id == "text_generation":
+            connection_ids = _feature_connection_ids(capability, selected_profile)
+        ready_connection_ids = [
+            connection_id
+            for connection_id in connection_ids
+            if _dict(connections_by_id.get(connection_id)).get("status") == "ready"
+        ]
         provider_id = str(selected_profile.get("selected_provider_id") or "")
         model_id = str(selected_profile.get("selected_model_id") or "")
         rows.append(
@@ -566,6 +565,8 @@ def _feature_connection_ids(
     profile: dict[str, Any],
 ) -> list[str]:
     selected = str(profile.get("selected_connection_id") or "").strip()
+    if profile.get("profile_id") == TEXT_AI_PROFILE_ID:
+        return [selected] if selected else []
     if selected and " + " not in selected:
         return [selected]
     values = [str(item).strip() for item in capability.get("connection_ids", [])]
@@ -968,7 +969,19 @@ def _managed_provider_connections(
     connections = result.get("connections")
     if not isinstance(connections, list):
         return []
-    return [item for item in connections if isinstance(item, dict)]
+    # Saved legacy rows are historical data, not active runtime consumers.
+    rows = [item for item in connections if isinstance(item, dict)]
+    for row in rows:
+        row["runtime_profile_ids"] = [
+            key
+            for key in row.get("runtime_profile_ids", [])
+            if key not in RETIRED_TEXT_PROFILES
+        ]
+        row["model_usage_references"] = [
+            usage for usage in row.get("model_usage_references", [])
+            if usage.get("profile_id") not in RETIRED_TEXT_PROFILES
+        ]
+    return rows
 
 
 def _connection_ids_by_capability(

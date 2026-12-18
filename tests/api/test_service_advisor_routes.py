@@ -65,6 +65,31 @@ def _admin_session_token(*, principal_id: str) -> str:
     )
 
 
+@pytest.mark.parametrize("path", ["ops-summary", "ops-summary-preview"])
+def test_advisor_routes_do_not_supply_a_default_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, path: str,
+) -> None:
+    database_url, client = _build_client(tmp_path)
+
+    class AdvisorStub:
+        def get_ops_summary(self, **kwargs: object) -> dict[str, object]:
+            return {"model_id": kwargs["model_id"]}
+
+        get_ops_summary_preview = get_ops_summary
+
+    monkeypatch.setattr(service_routes, "_get_advisor_service", lambda _: AdvisorStub())
+    try:
+        response = client.get(
+            f"/internal/service/advisor/{path}?provider_id=fake_llm",
+            headers=build_internal_headers(),
+        )
+        assert response.status_code == 200
+        assert response.json()["data"]["model_id"] == ""
+    finally:
+        client.close()
+        dispose_engine(database_url)
+
+
 def test_ops_summary_review_uses_verified_admin_actor_and_blocks_replay(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

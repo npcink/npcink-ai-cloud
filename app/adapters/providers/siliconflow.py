@@ -39,7 +39,6 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             api_key=api_key,
             organization=None,
             timeout_seconds=timeout_seconds,
-            sample_catalog_profile="",
             app_name=app_name,
             allow_sample_catalog=False,
             allow_sample_execution=False,

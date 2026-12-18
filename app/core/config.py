@@ -227,6 +227,7 @@ class Settings(BaseSettings):
     audit_retention_days_default: int = Field(default=90)
     openai_api_key: str | None = Field(default=None)
     openai_timeout_seconds: float = Field(default=60.0)
+    # Rejection only: a stale production setting must still fail validation.
     openai_sample_catalog_profile: str = Field(default="")
     minimax_base_url: str = Field(default="https://api.minimaxi.com")
     minimax_api_key: str | None = Field(default=None)

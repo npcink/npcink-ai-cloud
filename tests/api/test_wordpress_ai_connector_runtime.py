@@ -163,7 +163,7 @@ def _seed_alt_text_artifact(
 def test_only_short_text_ranks_shared_models_and_consumers_keep_their_budgets() -> None:
     specs = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID
     assert specs[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID].ordered_tiers == (
-        "free-gpt55", "hosted-free", "balanced", "economy", "quality",
+        "balanced", "economy", "quality",
     )
     for profile_id, timeout, retries in (
         (WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID, 60_000, 1),
@@ -6129,10 +6129,6 @@ def test_signed_image_translation_uses_separate_frozen_text_receipt(tmp_path, mo
     url, client, provider = _build_client(tmp_path, price_text=True)
     _price_image(url, client, price=0.125, budget=False)
     with get_session(url) as session:
-        CatalogRepository(session).upsert_routing_binding(
-            profile_id="text.free-gpt55", candidate_instance_ids=[WP_TEXT_FIXTURE_INSTANCES[0]],
-            selection_policy_json={"strategy": "ordered"}, revision="fixture",
-        )
         model = session.get_one(CatalogModel, "gpt-wp-ai-connector-test")
         if case == "unpriced":
             model.raw_json = {}

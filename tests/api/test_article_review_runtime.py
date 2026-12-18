@@ -133,8 +133,9 @@ def test_signed_review_returns_verified_hints_without_durable_text(
     assert provider.calls[0].policy["max_retries"] == 0
     assert provider.calls[0].input_payload["messages"][1]["role"] == "user"
     provider_input = provider.calls[0].input_payload
-    assert set(provider_input) == {"messages", "params", "max_tokens"}
-    assert provider_input["max_tokens"] == 2400 and "max_tokens" not in provider_input["params"]
+    assert set(provider_input) == {"messages", "params", "max_output_tokens"}
+    assert provider_input["max_output_tokens"] == 2400
+    assert "max_tokens" not in provider_input["params"]
     if mode == "provider_error":
         assert data["status"] == "failed"
         assert data["error_code"] == "provider.timeout"

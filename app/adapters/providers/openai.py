@@ -268,7 +268,6 @@ class OpenAIProviderAdapter:
         api_key: str | None = None,
         organization: str | None = None,
         timeout_seconds: float = 30.0,
-        sample_catalog_profile: str = "",
         app_name: str = "npcink-ai-cloud",
         allow_http_without_api_key: bool = False,
         allow_sample_catalog: bool = True,
@@ -292,7 +291,6 @@ class OpenAIProviderAdapter:
         self.api_key = api_key
         self.organization = organization
         self.timeout_seconds = timeout_seconds
-        self.sample_catalog_profile = str(sample_catalog_profile or "").strip().lower()
         self.app_name = app_name
         self.allow_http_without_api_key = allow_http_without_api_key
         self.allow_sample_catalog = allow_sample_catalog
@@ -456,41 +454,6 @@ class OpenAIProviderAdapter:
                 ],
             ),
         ]
-
-        if self.sample_catalog_profile == "free-gpt55":
-            models.insert(
-                0,
-                CatalogModelSeed(
-                    model_id="gpt-5.5",
-                    family="gpt-5.5",
-                    feature="text",
-                    status="available",
-                    context_window=256000,
-                    price_input=0.0,
-                    price_output=0.0,
-                    fallback_candidate=True,
-                    raw_json={
-                        "tier": "quality",
-                        "commercial_tier": "free",
-                        "surface": "free_gpt55_tools",
-                    },
-                    instances=[
-                        CatalogInstanceSeed(
-                            instance_id="openai-global-free-gpt55",
-                            endpoint_variant="responses",
-                            region="global",
-                            capability_tags=[
-                                "text",
-                                "quality",
-                                "free-gpt55",
-                                "hosted-free",
-                            ],
-                            is_default=True,
-                            weight=140,
-                        )
-                    ],
-                ),
-            )
 
         return ProviderCatalogSnapshot(
             provider_id=self.provider_id,
@@ -1652,7 +1615,7 @@ class OpenAIProviderAdapter:
         )
         if any(item["supported"] for item in image_declarations.values()):
             feature = "image_generation"
-        tier = self._infer_catalog_tier(model_id, feature, effective_payload)
+        tier = self._infer_catalog_tier(feature, effective_payload)
         region = self._infer_catalog_region(effective_payload)
         status = self._infer_catalog_status(effective_payload)
         is_deprecated = self._infer_catalog_deprecated(status, effective_payload)
@@ -1751,7 +1714,6 @@ class OpenAIProviderAdapter:
                     endpoint_variant=variant,
                     region=region,
                     capability_tags=self._build_catalog_capability_tags(
-                        model_id,
                         feature,
                         tier,
                         effective_payload,
@@ -1892,7 +1854,6 @@ class OpenAIProviderAdapter:
 
     def _infer_catalog_tier(
         self,
-        model_id: str,
         feature: str,
         payload: dict[str, Any],
     ) -> str:
@@ -1912,30 +1873,6 @@ class OpenAIProviderAdapter:
         if feature in {"vision", "image_generation"}:
             return "quality"
 
-        model_key = model_id.lower()
-        economy_keywords = ("nano", "small", "haiku", "flash-lite", "chat")
-        balanced_keywords = ("mini", "medium", "flash", "turbo", "v3")
-        quality_keywords = (
-            "gpt-5",
-            "gpt-4.5",
-            "gpt-4.1",
-            "gpt-4o",
-            "o1",
-            "o3",
-            "opus",
-            "sonnet",
-            "pro",
-            "large",
-            "r1",
-            "reasoner",
-        )
-
-        if any(keyword in model_key for keyword in economy_keywords):
-            return "economy"
-        if any(keyword in model_key for keyword in balanced_keywords):
-            return "balanced"
-        if any(keyword in model_key for keyword in quality_keywords):
-            return "quality"
         return "balanced"
 
     def _infer_catalog_family(self, model_id: str) -> str:
@@ -2000,7 +1937,6 @@ class OpenAIProviderAdapter:
 
     def _build_catalog_capability_tags(
         self,
-        model_id: str,
         feature: str,
         tier: str,
         payload: dict[str, Any],
@@ -2031,22 +1967,6 @@ class OpenAIProviderAdapter:
                 ):
                     continue
                 tags.append(tag)
-
-        model_key = str(model_id or "").strip().lower()
-        commercial_tier = self._lookup_nested(
-            payload,
-            ("commercial_tier",),
-            ("metadata", "commercial_tier"),
-            ("billing", "tier"),
-        )
-        if model_key in {"gpt-5.5", "openai/gpt-5.5"} or (
-            model_key.startswith("gpt-5.5")
-            and isinstance(commercial_tier, str)
-            and commercial_tier.strip().lower() == "free"
-        ):
-            for tag in ("free-gpt55", "hosted-free"):
-                if tag not in tags:
-                    tags.append(tag)
 
         return tags
 

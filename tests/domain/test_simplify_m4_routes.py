@@ -106,7 +106,7 @@ def test_refresh_only_replaces_unpinned_routes(config):
 
 
 def test_retired_tiers_are_inert_and_optional(config):
-    retired = ("text.economy", "text.quality")
+    retired = ("text.economy", "text.quality", "text.free-gpt55")
     with get_session(config.database_url) as session:
         for key in retired:
             assert session.get_one(RoutingBinding, key).candidate_instance_ids

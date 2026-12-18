@@ -315,7 +315,7 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
             channel="openapi", storage_mode="result_only", retention_ttl=86400,
             input={"messages": [{"role": "user", "content": "Summarize this draft."}]},
         )
-    if use in {"text.balanced", "text.free-gpt55"}:
+    if use == "text.balanced":
         payload["profile_id"] = use
     return payload, payload["profile_id"], "Fixture answer"
 
@@ -347,7 +347,7 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
     ]
     + [
         pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
-        for use in ("text.balanced", "text.free-gpt55")
+        for use in ("text.balanced",)
         for mode in ("inline", "queue")
         for case in (
             "valid",
@@ -360,7 +360,7 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
     ]
     + [
         pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
-        for use in ("ordinary", "text.balanced", "text.free-gpt55")
+        for use in ("ordinary", "text.balanced")
         for mode, case in (("inline", "unverified"), ("queue", "unverified"), ("queue", "revoked"))
     ]
     + [
@@ -424,7 +424,7 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "fixture", settings=services.settings,
         )
         binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
-        if use in {"text.balanced", "text.free-gpt55"}:
+        if use == "text.balanced":
             binding = session.get_one(RoutingBinding, profile_id)
         has_backup = case in {"unpriced-backup", "bad-backup"}
         binding.candidate_instance_ids = [PRIMARY, BACKUP] if has_backup else [PRIMARY]

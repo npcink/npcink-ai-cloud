@@ -37,7 +37,7 @@ def _dict(value: object) -> dict[str, object]:
 
 class LifecycleRecordingProvider(OpenAIProviderAdapter):
     def __init__(self) -> None:
-        super().__init__(sample_catalog_profile="free-gpt55")
+        super().__init__()
         self.requests: list[ProviderExecutionRequest] = []
 
     def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:

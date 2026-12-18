@@ -221,7 +221,7 @@ def test_provider_registry_does_not_register_optional_upstreams_from_env_flags(
     providers = build_provider_adapters(settings)
 
     assert isinstance(providers["openai"], OpenAIProviderAdapter)
-    assert providers["openai"].sample_catalog_profile == "free-gpt55"
+    assert all(m.model_id != "gpt-5.5" for m in providers["openai"].fetch_catalog().models)
     assert "litellm" not in providers
     assert "vllm" not in providers
     assert "tei" not in providers
