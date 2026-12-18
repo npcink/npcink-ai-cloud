@@ -100,7 +100,9 @@ def test_standard_text_forwards_wordpress_contract_without_cloud_task_semantics(
         {"role": "system", "content": "Follow the WordPress Ability instruction."},
         {"role": "user", "content": "Native Ability content."},
     ]
-    assert provider_input["input"] == provider_input["messages"] == messages
+    assert provider_input["input"] == messages
+    assert {"messages", "max_tokens"}.isdisjoint(provider_input)
+    assert provider_input["max_output_tokens"] == 512
     assert provider_input["text"] == "Native Ability content."
     assert provider_input["metadata"]["task"] == "text_generation"
     assert provider_input["metadata"]["suggestion_only"] is True
@@ -228,16 +230,15 @@ def test_alt_text_provider_input_builds_transient_vision_shapes_from_artifact() 
     )
 
     responses_content = provider_input["input"][0]["content"]
-    chat_content = provider_input["messages"][0]["content"]
+    assert {"messages", "max_tokens"}.isdisjoint(provider_input)
     assert responses_content[-1] == {
         "type": "input_image",
         "image_url": "data:image/png;base64,aW1hZ2UtYnl0ZXM=",
     }
-    assert chat_content[-1] == {
-        "type": "image_url",
-        "image_url": {"url": "data:image/png;base64,aW1hZ2UtYnl0ZXM="},
-    }
-    assert provider_input["max_tokens"] == 1536
+    assert [item["type"] for item in responses_content] == [
+        "input_text", "input_text", "input_image",
+    ]
+    assert provider_input["max_output_tokens"] == 1536
     assert provider_input["temperature"] == 0.0
     assert "image-bytes" not in repr(source_artifact)
 
@@ -582,7 +583,8 @@ def test_registered_task_provider_input_projects_profile_metadata() -> None:
     }
     assert "Generate the requested value" in provider_input["input"]
     assert "Do not introduce a number" in provider_input["input"]
-    assert provider_input["max_tokens"] == 160
+    assert "max_tokens" not in provider_input
+    assert provider_input["max_output_tokens"] == 160
 
 
 def test_operation_output_decision_ignores_grounding_supplied_in_provider_input() -> None:
