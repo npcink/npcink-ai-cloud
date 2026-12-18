@@ -154,6 +154,8 @@ Prefer `pnpm run pr:publish` over ad-hoc bodies that drop headings.
 
 ## Verification commands
 
+先按[风险分级选择最小有效验证](docs/engineering/verification-commands.md)，同一改动不在本地机械重复整套 CI；范围不明或高风险时扩大。
+
 Admin 内容、版式或交互改动前，必读
 [信息层级评审规范](docs/cloud-admin-visual-information-architecture-review-standard-v1.md#admin-content-priority-contract)。
 先列出「常显 / 按需 / 技术证据 / 删除重复」清单；核心结论、阻塞原因、
