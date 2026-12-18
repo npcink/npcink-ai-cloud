@@ -119,7 +119,7 @@ assert.match(
 assert.match(
   settings,
   /data-ui="provider-budget-title-hint"[\s\S]*<AdminHelpTip label=\{t\('admin\.service_settings\.provider_budget_help_label'[\s\S]*provider_budget_provider_list_desc[\s\S]*provider_budget_warning_ratio_detail[\s\S]*<\/AdminHelpTip>/,
-  'the AI budget section must fold the supplier-limit and warn-at guidance into one section tip',
+  'the Supplier budget section must fold the supplier-limit and warn-at guidance into one section tip',
 );
 assert.match(
   settings,
@@ -219,8 +219,8 @@ assert.match(i18n, /'admin\.service_settings\.registration_help_label': 'About r
 assert.match(i18n, /'admin\.service_settings\.registration_help_label': '关于注册准入'/, 'ZH registration tip must have a label');
 assert.match(i18n, /'admin\.service_settings\.site_relink_help_label': 'About cross-account site relink'/, 'EN relink tip must have a label');
 assert.match(i18n, /'admin\.service_settings\.site_relink_help_label': '关于跨账号站点重连'/, 'ZH relink tip must have a label');
-assert.match(i18n, /'admin\.service_settings\.provider_budget_help_label': 'About AI call estimated budget'/, 'EN budget tip must have a label');
-assert.match(i18n, /'admin\.service_settings\.provider_budget_help_label': '关于 AI 调用估算预算'/, 'ZH budget tip must have a label');
+assert.match(i18n, /'admin\.service_settings\.provider_budget_help_label': 'About Supplier budget'/, 'EN budget tip must have a label');
+assert.match(i18n, /'admin\.service_settings\.provider_budget_help_label': '关于供应商预算'/, 'ZH budget tip must have a label');
 assert.match(i18n, /'admin\.site_detail\.relink_policy_help_label': 'About cross-account relink cooldown'/, 'EN site-cooldown tip must have a label');
 assert.match(i18n, /'admin\.site_detail\.relink_policy_help_label': '关于跨账号重连冷却'/, 'ZH site-cooldown tip must have a label');
 assert.match(i18n, /'admin\.credit_packs_edit_help_label': 'About editing this pack'/, 'EN pack-editor tip must have a label');

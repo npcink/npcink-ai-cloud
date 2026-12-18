@@ -801,7 +801,7 @@ test('SMTP test hides untranslated upstream details behind localized guidance', 
 });
 
 
-test('Provider budget dropdown uses runtime IDs and retains unavailable saved entries', async ({ page }) => {
+test('Provider budget dropdown uses runtime IDs and retains unavailable saved entries', async ({ page }, testInfo) => {
   const state = await installSettingsRecoveryHarness(page);
   const fixture = cnyBudgetFixture('legacy');
   fixture.config.providers = [{ provider_id: 'retired-provider', status: 'missing_config' }];
@@ -815,6 +815,8 @@ test('Provider budget dropdown uses runtime IDs and retains unavailable saved en
   await page.goto('/admin/service-settings?tab=provider-budget');
   const panel = page.getByRole('tabpanel');
   await expect(panel).toContainText('retired-provider');
+  await expect(panel.locator('[data-ui=provider-budget-estimate-boundary]')).toContainText(/共享人民币日、月限额|shares daily and monthly CNY limits/);
+  await page.screenshot({ path: testInfo.outputPath('supplier-budget.png') });
   await expect(panel.getByRole('spinbutton', { name: /Daily estimate limit|每日估算上限/ })).toHaveValue('');
   await panel.getByRole('button', { name: /Add supplier|添加服务商/i, exact: true }).click();
   const dialog = page.getByRole('dialog');
@@ -931,7 +933,7 @@ for (const invalid of ['connections', 'items'] as const) {
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('/admin/service-settings');
     await expect(page.getByRole('textbox', { name: /^Base URL$|^基础 URL$/i })).toBeEnabled();
-    await page.getByRole('tab', { name: /AI budget|AI 估算预算/i }).click();
+    await page.getByRole('tab', { name: /Supplier budget|供应商预算/i }).click();
     const warning = page.locator('[data-ui="provider-budget-runtime-unavailable"]');
     await expect(warning).toBeVisible();
     const threshold = page.getByRole('spinbutton').first();
@@ -1132,7 +1134,7 @@ for (const [width, kind] of [[1440, 'native'], [1024, 'partial']] as const) {
     const table = panel.locator('[data-ui="provider-budget-runtime-state"]').getByRole('table');
     await expect(table.getByRole('row')).toHaveCount(3);
     const header = page.locator('[data-ui="backoffice-page-header-summary"]');
-    const budgetMetric = /AI budget|AI 估算预算/i;
+    const budgetMetric = /Supplier budget|供应商预算/i;
     await expect(table).toContainText('¥0.00 / ¥10.00');
     if (kind === 'native') {
       await expect(table).toContainText('¥0.000000001 / ¥1.00');
@@ -1241,7 +1243,7 @@ test('CNY budget ignores a late scoped USD response after a newer full settings 
   await page.getByRole('textbox', { name: /^Base URL$|^基础 URL$/i }).fill('https://new.example.test');
   await page.getByRole('tabpanel').locator('button[type="submit"]').click();
   await expect(page.getByRole('tabpanel').locator('button[type="submit"]')).toBeDisabled();
-  await page.getByRole('tab', { name: /AI budget|AI 估算预算/i }).click();
+  await page.getByRole('tab', { name: /Supplier budget|供应商预算/i }).click();
   await expect(budgetTable).toContainText('¥0.000000001');
   unblock();
   await expect(refresh).toBeEnabled();

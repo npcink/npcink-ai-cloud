@@ -499,8 +499,11 @@ function AiResourcesContent() {
     : undefined;
   const retiredConnection = savedProviderConnection?.status === 'unsupported';
   const modelPresets = data?.modelPresets ?? [];
+  const matchesPreset = modelPresets.some(p => p.id === providerConnectionForm.providerId
+    && p.kind === providerConnectionForm.kind && p.base_url === providerConnectionForm.baseUrl);
+  const sharedDeepSeekKey = matchesPreset && providerConnectionForm.providerId === 'deepseek';
   const destinationChanged = providerFormMode === 'create'
-    ? !modelPresets.some(p => p.id === providerConnectionForm.providerId && p.kind === providerConnectionForm.kind && p.base_url === providerConnectionForm.baseUrl)
+    ? !matchesPreset
     : !savedProviderConnection || savedProviderConnection.provider_id !== providerConnectionForm.providerId
       || savedProviderConnection.kind !== providerConnectionForm.kind || savedProviderConnection.base_url !== providerConnectionForm.baseUrl;
   const modelNamespacePrefix = String(providerCatalogPreview?.model_namespace_prefix
@@ -1948,9 +1951,16 @@ function AiResourcesContent() {
                         hideLabel
                       />
                     )}
-                    detail={providerFormMode === 'edit'
-                      ? aiText('credential_keep_hint', 'Credential stays unchanged unless you replace it')
-                      : aiText('credential_create_hint', 'Stored securely after save')}
+                    detail={<>
+                      {providerFormMode === 'edit'
+                        ? aiText('credential_keep_hint', 'Credential stays unchanged unless you replace it')
+                        : aiText('credential_create_hint', 'Stored securely after save')}
+                      {sharedDeepSeekKey && <span className="mt-1 block">
+                        {aiText('shared_key_scope', 'Search and Fetch share this key.')}{' '}
+                        <Link className="underline" target="_blank" rel="noopener noreferrer" href="/admin/external-services">{aiText('search_prices', 'Search prices')}</Link>{' · '}
+                        <Link className="underline" target="_blank" rel="noopener noreferrer" href="/admin/service-settings?tab=provider-budget">{t('admin.service_settings.tab_provider_budget', {}, 'Supplier budget')}</Link>
+                      </span>}
+                    </>}
                   />
                   <AdminConfigurationRow
                     rowId="base-url"
