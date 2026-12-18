@@ -215,7 +215,6 @@ def test_minimax_adapter_executes_t2a_over_http() -> None:
     audio = _build_request()
     audio.price_input = 100
     result = adapter.execute(audio)
-    assert result.budget_cost_usd() is None
     assert result.cost == 0
 
     assert result.output["artifact_type"] == "audio_generation_candidates"
@@ -232,7 +231,7 @@ def test_sample_narration_does_not_price_characters_as_text_tokens() -> None:
     request.price_input = 100
     result = MiniMaxProviderAdapter(allow_sample_execution=True).execute(request)
     assert result.tokens_in == result.output["usage"]["characters"] == 9
-    assert result.cost == 0 and result.budget_cost_usd() is None
+    assert result.cost == 0
 
 
 def test_minimax_adapter_derives_audio_output_host_for_legacy_connections() -> None:

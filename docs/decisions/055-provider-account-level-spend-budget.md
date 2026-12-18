@@ -1,5 +1,12 @@
 # ADR-055: Provider Account-Level Spend Budget Kill Switch
 
+## 2026-12-18 amendment
+
+New hosted spend claims and settlements are CNY-only. The historical USD
+examples below are not an execution contract. Unsupported external steps
+stop before dispatch, not after a guessed charge. See the [current budget
+contract](../provider-account-spend-budget-implementation-v1.md#runtime-contract).
+
 ## Status
 
 Accepted. This decision records the design only; implementation, and any

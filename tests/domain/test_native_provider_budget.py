@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Iterator
 from copy import deepcopy
@@ -61,6 +62,32 @@ def native_request(
     return run, replace(
         request, execution_kind="text", endpoint_variant=endpoint, policy={"max_output_tokens": 1},
     )
+
+
+def seed_historical_usd_pair(
+    session: Session, run: RunRecord, *, provider_id: str = "openai",
+    model_id: str = "unpriced-model",
+    now: datetime | None = None, monthly_limit: float = 1, amount: float = 0.05,
+) -> tuple[str, ...]:
+    """Persist a pre-migration in-flight pair without invoking a dispatch or settlement."""
+    ids = []
+    for kind, start, end in ProviderBudgetService._periods(now or datetime.now(UTC)):
+        scope = f"{provider_id}:paid:{kind}:{start.isoformat()}"
+        dispatch = f"{run.run_id}:{provider_id}:{model_id}:0:{kind}"
+        claim_id = "pclaim_" + hashlib.sha256(dispatch.encode()).hexdigest()[:32]
+        session.add(ProviderBudgetCounter(
+            scope_key=scope, provider_id=provider_id, account_class="paid", period_kind=kind,
+            period_start_at=start, period_end_at=end, unit="USD", reserved_cost=amount,
+            limit_cost=monthly_limit if kind == "month" else 1,
+        ))
+        session.add(ProviderBudgetClaim(
+            claim_id=claim_id, dispatch_key=dispatch, scope_key=scope, run_id=run.run_id,
+            account_id=run.account_id, provider_id=provider_id, account_class="paid",
+            period_kind=kind, unit="USD", reserved_cost=amount, status="claimed",
+        ))
+        ids.append(claim_id)
+    session.flush()
+    return tuple(ids)
 
 
 def schema_bounded_request(run_id: str) -> tuple[RunRecord, ProviderExecutionRequest]:
@@ -151,7 +178,6 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
 ) -> None:
     free = {**QUOTE, "price_input": 0, "price_cache_read": 0, "price_output": 0}
     run, request = native_request("zero", quote=free)
-    service = ProviderBudgetService()
     with get_session(native_budget_url) as session:
         seed_native_budget(session, daily_usd=1, monthly_usd=1, daily_cny=1)
         with pytest.raises(ProviderExecutionError, match="CNY day and month limits"):
@@ -163,16 +189,9 @@ def test_native_limits_zero_and_attempt_identity_are_not_inherited_from_usd(
         }}}
         with pytest.raises(ProviderExecutionError, match="CNY day and month limits"):
             reserve(session, run, request)
-        # Exercise the supported USD path before the explicit CNY transition.
-        # Change only the policy fixture, never the existing counter.
-        setting.config_json = {"providers": {"openai": {"daily_usd": 1, "monthly_usd": 1}}}
-        old = service.reserve_legacy(
-            session=session, run=run, request=request, provider_id="openai",
-            model_id=request.model_id,
-        )
-        assert old is not None and len(old.claim_ids) == 2
+        old_ids = seed_historical_usd_pair(session, run)
         legacy_claims = session.scalars(select(ProviderBudgetClaim).where(
-            ProviderBudgetClaim.claim_id.in_(old.claim_ids),
+            ProviderBudgetClaim.claim_id.in_(old_ids),
         ))
         assert {
             (claim.period_kind, claim.unit, claim.reserved_cost) for claim in legacy_claims
@@ -247,23 +266,6 @@ def test_native_reservation_accepts_single_completion_and_normal_wp_options(
     with get_session(native_budget_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
         assert reserve(session, run, request).estimated_cost_cny == 0.000082
-
-
-@pytest.mark.parametrize("kind", ["text", "vision"])
-@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat"])
-def test_legacy_budget_rejects_old_protocol_before_dispatch(
-    native_budget_url: str, kind: str, endpoint: str,
-) -> None:
-    run, request = native_request("legacy-wire", endpoint=endpoint)
-    run.execution_kind = kind
-    with get_session(native_budget_url) as session:
-        with pytest.raises(ProviderExecutionError, match="unsupported text or vision endpoint"):
-            ProviderBudgetService().claim_for_dispatch(
-                session=session, run=run, provider_id="openai", model_id=request.model_id,
-                request=replace(request, execution_kind=kind),
-            )
-        assert not list(session.scalars(select(ProviderBudgetClaim)))
-        assert not list(session.scalars(select(ProviderBudgetCounter)))
 
 
 @pytest.mark.parametrize(("endpoint", "proof", "request_endpoint"), [
@@ -492,7 +494,7 @@ def test_native_dispatch_keeps_usage_without_legacy_estimation(
         session.commit()
         native = adapter.execute(dispatch)
         assert not calls and native.reported_usage is not None
-        assert native.budget_cost_usd() is None and not native.cost_estimate_mode
+        assert (native.cost, native.cost_estimate_mode) == (0, "")
         assert (
             delivered[0].keys().isdisjoint({"skip_legacy_text_cost", "price_input", "price_output"})
         )
@@ -500,7 +502,8 @@ def test_native_dispatch_keeps_usage_without_legacy_estimation(
         assert native.reported_usage == old.reported_usage and delivered[0] == delivered[1]
         assert len(calls) == 1
         assert (old.cost > 0) == (model == "deepseek-v4-flash")
-        assert (old.budget_cost_usd() is not None) == (model == "deepseek-v4-flash")
+        expected_mode = "provider_model_rates" if model == "deepseek-v4-flash" else "unpriced"
+        assert old.cost_estimate_mode == expected_mode
         replay = reserve(session, run, request)
         assert replay.replayed and replay.dispatch_request is None
 

@@ -530,7 +530,7 @@ def test_admin_audio_workbench_builds_summary_script_before_audio_job(
 ) -> None:
     audio_provider = MiniMaxProviderAdapter(
         allow_sample_catalog=True,
-        allow_sample_execution=True,
+        allow_sample_execution=not strict,
     )
     script_provider = FixedAudioSummaryScriptProvider()
     database_url, client = _build_client(

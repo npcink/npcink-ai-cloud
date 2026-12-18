@@ -12,6 +12,7 @@ from app.adapters.providers.base import (
     ProviderAdapter,
     ProviderExecutionError,
     ProviderExecutionRequest,
+    is_offline_sample,
 )
 from app.adapters.repositories.provider_cost_query import (
     provider_cost_cny_aggregates,
@@ -31,7 +32,6 @@ from app.domain.agent_workflow_metadata import (
 from app.domain.commercial.provider_cost import provider_cost_cny
 from app.domain.commercial.service import CommercialService
 from app.domain.observability.site_monitoring_overview import SiteMonitoringOverviewService
-from app.domain.runtime.provider_budget import ProviderBudgetService
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.metrics import SiteKnowledgeObservabilityService
 from app.domain.usage.service import UsageService
@@ -841,42 +841,14 @@ class InternalAIAdvisorService:
                 },
                 timeout_ms=12_000,
             )
-            budget_guard = ProviderBudgetService()
-            budget_run = RunRecord(
-                run_id=request.run_id,
-                site_id=request.site_id,
-                ability_name=request.ability_name,
-                profile_id=request.profile_id,
-                execution_kind=request.execution_kind,
-                policy_json=request.policy,
-            )
-            with get_session(self.database_url) as session:
-                budget_claim = budget_guard.claim_for_dispatch(
-                    session=session,
-                    run=budget_run,
-                    provider_id=provider.provider_id,
-                    model_id=model_id,
-                    request=request,
+            # This path has no native CNY reservation or settlement.
+            if not is_offline_sample(provider):
+                raise ProviderExecutionError(
+                    "provider.budget_configuration_missing",
+                    "Advisor requires native CNY budgeting for external dispatch.",
+                    retryable=False,
                 )
-                session.commit()
-                try:
-                    llm_result = provider.execute(request)
-                except ProviderExecutionError:
-                    if budget_claim is not None:
-                        budget_guard.reconcile(
-                            session=session,
-                            claim_ids=budget_claim.claim_ids,
-                            actual_cost_usd=None,
-                        )
-                    session.commit()
-                    raise
-                if budget_claim is not None:
-                    budget_guard.reconcile(
-                        session=session,
-                        claim_ids=budget_claim.claim_ids,
-                        actual_cost_usd=llm_result.budget_cost_usd(),
-                    )
-                session.commit()
+            llm_result = provider.execute(request)
         except ProviderExecutionError as error:
             self._maybe_record_summarizer_audit_event(
                 record_audit=record_audit,

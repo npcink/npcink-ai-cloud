@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from functools import partial
 from io import BytesIO
 from time import monotonic
-from typing import TYPE_CHECKING, Any
+from typing import Any
 from urllib.parse import urlsplit
 
 from PIL import Image, ImageDraw
@@ -20,6 +20,7 @@ from app.adapters.providers.base import (
     ProviderExecutionError,
     ProviderExecutionRequest,
     ProviderExecutionResult,
+    is_offline_sample,
 )
 from app.adapters.providers.compatibility import single_user_input
 from app.adapters.providers.openai import normalize_provider_image_output_hosts
@@ -43,9 +44,6 @@ from app.domain.model_capabilities.contracts import (
     build_route_fingerprint,
 )
 
-if TYPE_CHECKING:
-    from app.domain.runtime.provider_execution import ProviderBudgetGuard
-
 _UNSUPPORTED_VISION_ERROR = re.compile(
     r"(?:unsupported|not supported|does not support|cannot process).*(?:image|vision|modalit)",
     re.IGNORECASE,
@@ -64,11 +62,9 @@ def execute_probe(
     provider: ProviderAdapter,
     request: ProviderExecutionRequest,
     *,
-    budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
-    budget_provider_id: str | None = None,
 ) -> ProviderExecutionResult:
-    """Reserve, send once outside the DB session, then settle the adapter result."""
+    """Only native CNY probes or explicitly offline samples may dispatch."""
     if (
         request.profile_id in {"image-generation.probe", "admin.image_delivery_probe"}
         and request.endpoint_variant == "image_generations"
@@ -78,54 +74,17 @@ def execute_probe(
                 "provider.budget_configuration_missing", "Missing image probe budget.",
             )
         return execute_image_probe(budget_database_url, provider, request)[0]
-    if budget_guard is None:
-        return provider.execute(request)
-    if budget_database_url is None:
-        raise ValueError("budget database URL is required for provider probes")
-    if request.profile_id == "text.probe":
+    if request.profile_id == "text.probe" and budget_database_url is not None:
         from app.domain.provider_connections.model_tests import execute_text_probe
 
         return execute_text_probe(budget_database_url, provider, request)
-    run = RunRecord(
-        run_id=request.run_id,
-        site_id=request.site_id,
-        ability_name=request.ability_name,
-        profile_id=request.profile_id,
-        execution_kind=request.execution_kind,
-        policy_json=request.policy,
+    if is_offline_sample(provider):
+        return provider.execute(request)
+    raise ProviderExecutionError(
+        "provider.budget_configuration_missing",
+        "This probe requires native CNY dispatch and settlement.",
+        retryable=False,
     )
-    with get_session(budget_database_url) as session:
-        claim = budget_guard.claim_for_dispatch(
-            session=session,
-            run=run,
-            provider_id=(
-                str(getattr(provider, "provider_id", ""))
-                if budget_provider_id is None
-                else budget_provider_id
-            ),
-            model_id=request.model_id,
-            request=request,
-        )
-        session.commit()
-
-    adapter_error: ProviderExecutionError | None = None
-    try:
-        result = provider.execute(request)
-    except ProviderExecutionError as error:
-        adapter_error = error
-        result = None
-    if claim is not None and claim.claim_ids:
-        with get_session(budget_database_url) as session:
-            budget_guard.reconcile(
-                session=session,
-                claim_ids=claim.claim_ids,
-                actual_cost_usd=result.budget_cost_usd() if result is not None else None,
-            )
-            session.commit()
-    if adapter_error is not None:
-        raise adapter_error
-    assert result is not None
-    return result
 
 
 def execute_image_probe(
@@ -212,7 +171,6 @@ def _probe_generation(
     endpoint_variant: str,
     trace_id: str,
     timeout_ms: int = 30_000,
-    budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
 ) -> CapabilityProbeResult:
     """One capability, one deadline, separate reservations per physical request."""
@@ -272,7 +230,6 @@ def _probe_generation(
             result = execute_probe(
                 provider,
                 request,
-                budget_guard=budget_guard,
                 budget_database_url=budget_database_url,
             )
         except ProviderExecutionError as error:
@@ -325,7 +282,6 @@ def probe_embedding(
     endpoint_variant: str,
     trace_id: str,
     timeout_ms: int = 30_000,
-    budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
 ) -> CapabilityProbeResult:
     """Check that an embeddings route returns a finite, stable-dimension vector."""
@@ -348,7 +304,6 @@ def probe_embedding(
         result = execute_probe(
             provider,
             request,
-            budget_guard=budget_guard,
             budget_database_url=budget_database_url,
         )
     except ProviderExecutionError as error:
@@ -401,7 +356,6 @@ def probe_image_generation(
     endpoint_variant: str,
     trace_id: str,
     timeout_ms: int = 90_000,
-    budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
 ) -> CapabilityProbeResult:
     """Check one low-cost image route and decode its transient artifact."""
@@ -431,7 +385,6 @@ def probe_image_generation(
         result = execute_probe(
             provider,
             request,
-            budget_guard=budget_guard,
             budget_database_url=budget_database_url,
         )
     except ProviderExecutionError as error:
@@ -538,7 +491,6 @@ def probe_audio_generation(
     endpoint_variant: str,
     trace_id: str,
     timeout_ms: int = 90_000,
-    budget_guard: ProviderBudgetGuard | None = None,
     budget_database_url: str | None = None,
 ) -> CapabilityProbeResult:
     """Check one short audio route and validate its transient bytes."""
@@ -565,7 +517,6 @@ def probe_audio_generation(
         result = execute_probe(
             provider,
             request,
-            budget_guard=budget_guard,
             budget_database_url=budget_database_url,
         )
     except ProviderExecutionError as error:

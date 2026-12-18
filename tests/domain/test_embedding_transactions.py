@@ -38,6 +38,7 @@ from app.domain.site_knowledge.vector_profile_contract import (
     matches_vl_profile,
 )
 from tests.domain.test_native_call_metering import RUN_ID, seed_metering_run
+from tests.domain.test_native_provider_budget import seed_historical_usd_pair
 from tests.domain.test_provider_budget_postgres import disposable_pg_schema  # noqa: F401
 
 
@@ -332,20 +333,14 @@ def test_old_receipt_and_wrong_route_are_not_permission(vector_db):
         svc.execute_embedding_segment(database_url=url, request=req, frozen_quote=frozen_quote)
     provider.provider_connection_id = SLOT
     with get_session(url) as db:
-        setting = db.get(ServiceSetting, "provider_account_spend_budget")
-        original = setting.config_json
-        setting.config_json = {"providers": {"siliconflow": {"daily_usd": 1, "monthly_usd": 5}}}
-        db.commit()
-        guard = svc.native_guard()
-        run = db.get(RunRecord, RUN_ID)
-        guard.reserve_legacy(
-            session=db, run=run, provider_id="siliconflow", model_id=VL_MODEL, request=req
+        seed_historical_usd_pair(
+            db, db.get_one(RunRecord, RUN_ID), provider_id="siliconflow", model_id=VL_MODEL,
+            monthly_limit=5,
         )
         db.commit()
-        setting.config_json = original
-        db.commit()
-    with pytest.raises(ProviderExecutionError):
+    with pytest.raises(ProviderExecutionError) as rejected:
         svc.execute_embedding_segment(database_url=url, request=req, frozen_quote=frozen_quote)
+    assert rejected.value.error_code == "provider.budget_dispatch_replayed"
     with get_session(url) as db:
         assert [x.unit for x in db.scalars(select(ProviderBudgetClaim))] == ["USD", "USD"]
 
@@ -375,7 +370,6 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
     from app.core.models import SiteKnowledgeChunk, SiteKnowledgeDocument
     from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
     from app.domain.site_knowledge.repository import SiteKnowledgeRepository
-    from tests.api.test_site_knowledge_runtime import _search_payload, _sync_payload
 
     url, row, _ = vector_db
     delivered = []
@@ -437,13 +431,37 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
     worker = RuntimeService(
         url, settings=settings, providers={"siliconflow": adapter(row, respond)}
     )
-    payload = _sync_payload()["input"]
-    payload["post_ids"].append(124)
-    payload["documents"].append(
-        dict(
-            payload["documents"][0], post_id=124, content_hash="two", url="https://example.test/two"
-        )
-    )
+    document = {
+        "post_type": "post",
+        "post_status": "publish",
+        "title": "Cloud vector launch notes",
+        "modified_gmt": "2026-06-03 02:00:00",
+        "excerpt": "Notes about Cloud managed site knowledge.",
+        "content_excerpt": (
+            "Cloud managed site knowledge indexes public WordPress content "
+            "for semantic search and internal link suggestions."
+        ),
+        "taxonomies": {
+            "category": ["Cloud Runtime", "WordPress AI"],
+            "post_tag": ["Site Knowledge", "Writing"],
+        },
+    }
+    payload = {
+        "contract_version": "site_knowledge_sync.v1",
+        "sync_mode": "refresh",
+        "post_ids": [123, 124],
+        "max_posts": 20,
+        "write_posture": "suggestion_only",
+        "documents": [
+            dict(
+                document,
+                post_id=123,
+                content_hash="hash-cloud-vector-launch",
+                url="https://example.test/cloud-vector-launch",
+            ),
+            dict(document, post_id=124, content_hash="two", url="https://example.test/two"),
+        ],
+    }
     if fault == "media":
         payload["documents"][1]["attachment_id"] = 42
     if fault == "rebuild":
@@ -478,12 +496,21 @@ def test_sql_refresh_is_published_only_after_all_segments(vector_db, fault, monk
             )
         run.contract_version = "site_knowledge_sync.v1"
         if fault in ("search", "media_search"):
-            search = _search_payload(
-                "notes", intent="media_library_search" if fault == "media_search" else "site_search"
-            )
-            run.ability_name = search["ability_name"]
-            run.contract_version = search["contract_version"]
-            payload = search["input"]
+            run.ability_name = "npcink-cloud/site-knowledge-search"
+            run.contract_version = "site_knowledge_search.v1"
+            payload = {
+                "contract_version": run.contract_version,
+                "query": "notes",
+                "intent": "media_library_search" if fault == "media_search" else "site_search",
+                "current_post_id": 0,
+                "max_results": 8,
+                "write_posture": "suggestion_only",
+                "filters": {
+                    "post_types": ["post", "page"],
+                    "status": ["publish"],
+                    "language": "zh-CN",
+                },
+            }
         db.commit()
         worker._execute_site_knowledge_run(
             run, repository=RuntimeRepository(db), input_payload=payload

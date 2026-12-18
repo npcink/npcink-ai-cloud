@@ -18,7 +18,12 @@ from app.domain.runtime.provider_budget import (
 )
 from tests.api.test_service_settings_routes import _build_client
 from tests.conftest import build_internal_headers
-from tests.domain.test_native_provider_budget import native_request, reserve, seed_native_budget
+from tests.domain.test_native_provider_budget import (
+    native_request,
+    reserve,
+    seed_historical_usd_pair,
+    seed_native_budget,
+)
 
 SETTINGS_PATH = "/internal/service/admin/service-settings"
 BUDGET_PATH = SETTINGS_PATH + "/provider-account-spend-budget"
@@ -31,19 +36,9 @@ OLD_PAYLOAD = {
 def test_budget_views_read_current_cny_claim_at_explicit_unit_and_precision(tmp_path: Path) -> None:
     url, client = _build_client(tmp_path)
     with get_session(url) as session:
-        seed_native_budget(session, daily_usd=2, monthly_usd=20)
+        seed_native_budget(session, daily_cny=1, monthly_cny=10)
         run, request = native_request("read-cny-budget")
-        setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        # Seed the original USD in-flight counter as well, then isolate the explicit CNY policy.
-        usd = ProviderBudgetService().reserve_legacy(
-            session=session,
-            run=run,
-            request=request,
-            provider_id="openai",
-            model_id=request.model_id,
-        )
-        assert usd is not None
-        setting.config_json = {"providers": {"openai": {"daily_cny": 1, "monthly_cny": 10}}}
+        seed_historical_usd_pair(session, run, monthly_limit=20)
         claim = reserve(session, run, request)
         assert claim.estimated_cost_cny == 0.000014
         session.commit()
@@ -352,8 +347,7 @@ def test_cny_budget_patch_saves_exact_caps_and_rejects_stale_or_unsafe_edits(
 
 def test_cny_budget_save_cannot_remove_scoped_limits_or_reset_old_claims(tmp_path: Path) -> None:
     url, client = _build_client(tmp_path)
-    service = ProviderBudgetService()
-    run, request = native_request("before-budget-save")
+    run, _ = native_request("before-budget-save")
     with get_session(url) as session:
         seed_native_budget(session, daily_usd=1, monthly_usd=10)
         row = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
@@ -368,14 +362,7 @@ def test_cny_budget_save_cannot_remove_scoped_limits_or_reset_old_claims(tmp_pat
                 for provider_id in ("openai", "other")
             ]
         )
-        receipt = service.claim_for_dispatch(
-            session=session,
-            run=run,
-            request=request,
-            provider_id="openai",
-            model_id=request.model_id,
-        )
-        assert receipt is not None
+        old_ids = seed_historical_usd_pair(session, run, monthly_limit=10, amount=0.125)
         session.commit()
     budget = client.get(SETTINGS_PATH, headers=build_internal_headers()).json()["data"]["settings"][
         "provider_budget"
@@ -395,21 +382,14 @@ def test_cny_budget_save_cannot_remove_scoped_limits_or_reset_old_claims(tmp_pat
     assert saved.status_code == 200, saved.text
     assert client.patch(BUDGET_PATH, json=payload, headers=headers).status_code == 409
     with get_session(url) as session:
-        run, request = native_request("after-budget-save")
-        with pytest.raises(ProviderExecutionError) as rejected:
-            service.claim_for_dispatch(
-                session=session,
-                run=run,
-                request=request,
-                provider_id="openai",
-                model_id=request.model_id,
-            )
-        assert rejected.value.error_code == "provider.budget_configuration_missing"
-        session.commit()
         rows = list(session.scalars(select(ProviderBudgetClaim)))
-        assert {r.claim_id for r in rows} == set(receipt.claim_ids) and {r.unit for r in rows} == {
-            "USD"
+        assert {r.claim_id for r in rows} == set(old_ids)
+        assert {(r.unit, r.status, r.reserved_cost, r.actual_cost) for r in rows} == {
+            ("USD", "claimed", 0.125, None)
         }
+        assert {(r.period_kind, r.unit, r.reserved_cost) for r in session.scalars(
+            select(ProviderBudgetCounter)
+        )} == {("day", "USD", 0.125), ("month", "USD", 0.125)}
         row = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         assert row.config_json["conservative_unpriced_cost_usd"] == 0.125 and row.enabled
         assert "daily_usd" not in row.config_json["providers"]["openai"]

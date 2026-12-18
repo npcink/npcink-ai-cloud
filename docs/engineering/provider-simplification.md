@@ -1,5 +1,9 @@
 # 文本供应商简化决策与变更记录
 
+**2026-12-18｜新派发只认人民币，覆盖以下旧快照。** 保留 Responses 文本、原生单张生图、搜索／Fetch／图库及受管向量分段和重排的既有人民币链；支持不等于已配置。旧视觉与图片取证、编辑、MiniMax 语音、Advisor 摘要、旧 BGE-M3 保存验证等没有原生预算的外部步骤停止，返回 `provider.budget_configuration_missing`，不自动改投。前置翻译、脚本等独立已报价步骤可能已产生费用；零派发只指被拒步骤。Advisor 保留确定性结果。M4 本地 Ollama 不切换、不重建索引。
+
+恢复单项能力时，只接现有报价、日月预占和核销：覆盖缺价拒绝、重放、超时和已知零价，确认授权后再实发。不要在适配器、WordPress 或旧连接字段重建估价器。历史记录按原单位隔离，旧字段仅用于拒绝、诊断与历史证据。验收入口见 `test_provider_dispatch_contract.py`、`test_provider_budget*.py` 与 `test_model_capability_budget.py`。
+
 **2026-12-18｜取代第 12、16、20 节的旧档位结论。** 本地相邻 Addon、Toolbox、Toolkit 和 AI Client Adapter 的 PHP 未找到 economy/quality 实际请求；不据此推断外部客户。按内部开发取舍，移除两个旧推荐集合及初始化，两个目录 API 用旧名称筛选均返回空列表；旧库即便保留绑定，新 resolve 也不接纳。历史统计不删。普通任务已冻结的候选不在本次追溯改写范围。同日后续处理如下。
 
 **免费档退役，取代第 19 节旧结论。** text、workflow、automation、openclaw、mcp 缺省 profile 走 `text.ai`，可能使用付费模型，仍需按人民币报价和限额准入。显式 `text.free-gpt55` 不改投：新库无此档位，旧库即使有绑定也不返回可执行候选，目录筛选为空。删除样例注入、按型号打免费标签和关键词推断，保留明确档位和通用默认排序。资源投影的配置首槽不证明已验证或可计费。Advisor 仍暂停。

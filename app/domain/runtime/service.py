@@ -318,7 +318,6 @@ def _source_call_evidence(
     error_code: str | None,
     tokens_in: int = 0,
     tokens_out: int = 0,
-    budget_claim_ids: tuple[str, ...] = (),
 ) -> ProviderCallEvidenceCommand:
     """Managed sources report their own identity, not the parent run's model."""
     return ProviderCallEvidenceCommand(
@@ -326,7 +325,6 @@ def _source_call_evidence(
         instance_id=usage.instance_id, region=usage.region, latency_ms=usage.latency_ms,
         tokens_in=tokens_in, tokens_out=tokens_out, cost=usage.cost,
         retry_count=0, fallback_used=False, error_code=error_code,
-        budget_claim_ids=budget_claim_ids,
     )
 
 
@@ -4860,9 +4858,6 @@ class RuntimeService:
                 price_cache_read=selected_candidate.price_cache_read,
                 price_cache_write=selected_candidate.price_cache_write,
                 artifact_inputs=artifact_inputs,
-                budget_guard=self.provider_execution_service.budget_guard,
-                budget_session=repository.session,
-                budget_run=run,
             )
         except ImageContextEvidenceContractViolation as error:
             self.run_lifecycle_service.fail_run(
@@ -4884,7 +4879,6 @@ class RuntimeService:
                     command=_source_call_evidence(
                         error.usage, error_code=error.usage.error_code or error.error_code,
                         tokens_in=error.usage.tokens_in, tokens_out=error.usage.tokens_out,
-                        budget_claim_ids=error.usage.budget_claim_ids,
                     ),
                 )
             self.run_lifecycle_service.fail_run(
@@ -4905,7 +4899,6 @@ class RuntimeService:
             command=_source_call_evidence(
                 execution.usage, error_code=execution.usage.error_code,
                 tokens_in=execution.usage.tokens_in, tokens_out=execution.usage.tokens_out,
-                budget_claim_ids=execution.usage.budget_claim_ids,
             ),
         )
         result_json = execution.result_json

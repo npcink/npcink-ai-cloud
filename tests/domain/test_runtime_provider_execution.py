@@ -80,6 +80,8 @@ class Candidate:
 
 
 class SequenceProvider:
+    allow_sample_execution = True
+    _http_enabled = False
     display_name = "Sequence Provider"
     adapter_type = "test"
 
@@ -354,11 +356,8 @@ def execute_chain(
                 },
             } for c in candidates],
         }
-    if run.execution_kind in {"text", "vision"}:
-        limits = (
-            {"daily_cny": 1, "monthly_cny": 10} if run.execution_kind == "text"
-            else {"daily_usd": 1, "monthly_usd": 10}
-        )
+    if run.execution_kind == "text":
+        limits = {"daily_cny": 1, "monthly_cny": 10}
         repository.session.merge(ServiceSetting(
             setting_id=SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET, setting_kind="runtime",
             enabled=True, status="ready", config_json={"providers": {
@@ -630,10 +629,14 @@ def test_provider_result_passes_cache_usage_context_to_metering(
         }
         assert usage_recorder.amounts == ([0.000932] if kind == "text" else [])
         claims = list(session.scalars(select(ProviderBudgetClaim)))
-        assert len(claims) == 2
-        assert {(c.unit, c.status, c.actual_cost) for c in claims} == {
-            ("CNY", "reconciled", 0.000932) if kind == "text" else ("USD", "reconciled", 0.004)
-        }
+        if kind == "text":
+            assert len(claims) == 2
+            assert {(c.unit, c.status, c.actual_cost) for c in claims} == {
+                ("CNY", "reconciled", 0.000932),
+            }
+        else:
+            # Vision sample execution is offline-only until a native CNY quote exists.
+            assert claims == []
 
 
 def test_candidate_engine_stops_on_nonfallbackable_error(database_url: str) -> None:

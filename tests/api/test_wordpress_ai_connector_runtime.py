@@ -178,6 +178,8 @@ def test_only_short_text_ranks_shared_models_and_consumers_keep_their_budgets() 
 
 
 class WordPressAIConnectorTextProvider:
+    allow_sample_execution = True
+    _http_enabled = False
     provider_id = "openai"
     display_name = "WordPress AI Connector Text Provider"
     provider_connection_id = "openai"
@@ -3591,7 +3593,7 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
 
     assert len(calls) == 1
     assert calls[0]["provider"] is provider
-    assert calls[0]["budget_guard"] is not None
+    assert calls[0]["budget_database_url"] == database_url
     with get_session(database_url) as session:
         binding = session.get(RoutingBinding, "wp-ai.short-text")
         assert (binding.revision, list(binding.candidate_instance_ids)) == before
@@ -6235,6 +6237,7 @@ def test_text_price_on_vision_model_does_not_authorize_image_input(tmp_path: Pat
         ).delete()
         session.commit()
     _price_first_probe(url, client, provider, feature="vision")
+    provider._http_enabled = True
     response = client.post(
         "/internal/service/admin/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="vision-text-only"),
