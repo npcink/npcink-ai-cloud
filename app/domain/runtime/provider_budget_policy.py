@@ -9,6 +9,11 @@ CONNECTION_SPEND_BUDGET = "spend_budget"
 CNY_BUDGET_LIMIT_KEYS = ("daily_cny", "monthly_cny")
 
 
+def budget_account_provider_id(provider_id: str) -> str:
+    """Search and Fetch dispatch as deepseek_search but spend the text account's budget."""
+    return "deepseek" if provider_id == "deepseek_search" else provider_id
+
+
 def has_cny_budget_marker(value: object) -> bool:
     # Presence, not successful validation, protects an existing budget from a
     # USD form. Recognize damaged containers within the budget payload as well.

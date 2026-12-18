@@ -807,6 +807,8 @@ test('Provider budget dropdown uses runtime IDs and retains unavailable saved en
   fixture.config.providers = [{ provider_id: 'retired-provider', status: 'missing_config' }];
   fixture.runtime.connections.push(
     { provider_id: 'openai', connection_id: 'backup', display_name: 'Backup', enabled: false, budget_selectable: true },
+    { provider_id: 'deepseek', connection_id: 'model', display_name: 'DeepSeek', enabled: true, budget_selectable: true },
+    { provider_id: 'deepseek_search', connection_id: 'search', display_name: 'Search', enabled: true, budget_selectable: true },
     { provider_id: 'diagnostic', connection_id: 'check', display_name: 'Check', enabled: true, budget_selectable: false },
   );
   Object.assign(state.settings, { provider_budget: fixture });
@@ -819,6 +821,8 @@ test('Provider budget dropdown uses runtime IDs and retains unavailable saved en
   const options = dialog.getByRole('combobox');
   await expect(options.locator('option[value="openai"]')).toHaveCount(1);
   await expect(options.locator('option[value="openai"]')).toContainText('Fixture / Backup (openai)');
+  await expect(options.locator('option[value="deepseek"]')).toHaveCount(1);
+  await expect(options.locator('option[value="deepseek_search"]')).toHaveCount(0);
   await expect(options.locator('option[value="fixture-storage"], option[value="diagnostic"]')).toHaveCount(0);
   await dialog.getByRole('button', { name: /Cancel|取消/i, exact: true }).click();
   await expect(dialog).toHaveCount(0);

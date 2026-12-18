@@ -93,15 +93,15 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
     path = "/internal/service/admin/provider-connections"
     assert client.post(
         path, headers=build_internal_headers(idempotency_key="primary-create"),
-        json=_payload("deepseek_search", credential="  test-primary-key  "),
+        json=_payload("zhihu", credential="  test-primary-key  "),
     ).status_code == 200
     for index, (method, target, payload) in enumerate(
         [
-            (client.post, path, _payload("zhihu", **{field: blank})),
+            (client.post, path, _payload("deepseek_search", **{field: blank})),
             (
                 client.patch,
-                f"{path}/external_deepseek_search",
-                _payload("deepseek_search", **{field: blank}),
+                f"{path}/external_zhihu",
+                _payload("zhihu", **{field: blank}),
             ),
         ]
     ):
@@ -112,7 +112,7 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
         assert response.json()["error_code"] == "provider_connection.credential_blank"
     connections = client.get(path, headers=build_internal_headers()).json()["data"]["connections"]
     assert len(connections) == 1
-    assert connections[0]["provider_id"] == "deepseek_search"
+    assert connections[0]["provider_id"] == "zhihu"
     assert connections[0]["enabled"] is True
     settings = client.app.state.services.settings.model_copy(deep=True)
     assert apply_provider_connection_runtime_settings(settings).web_search_count == 0
@@ -123,16 +123,16 @@ def test_blank_replacement_never_stores_or_disables_the_primary(
 def test_absent_null_and_explicit_empty_credential_keep_distinct_meanings(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path, providers={})
     path = "/internal/service/admin/provider-connections"
-    payload = _payload("deepseek_search")
+    payload = _payload("zhihu")
     assert client.post(path, headers=build_internal_headers(idempotency_key="keep-create"),
                        json={**payload, "credential": "test-saved-key"}).status_code == 200
     for index, fields in enumerate([{}, {"credential": None}]):
-        response = client.patch(f"{path}/external_deepseek_search",
+        response = client.patch(f"{path}/external_zhihu",
                                 headers=build_internal_headers(idempotency_key=f"keep-{index}"),
                                 json={**payload, **fields})
         assert response.status_code == 200
         assert response.json()["data"]["configured"] is True
-    response = client.patch(f"{path}/external_deepseek_search",
+    response = client.patch(f"{path}/external_zhihu",
                             headers=build_internal_headers(idempotency_key="clear-key"),
                             json={**payload, "credential": "", "enabled": False})
     assert response.status_code == 200
@@ -159,3 +159,70 @@ def test_search_projection_distinguishes_zero_from_missing(
         ["zhihu_search", "zhihu_hot_list"] if expected else []
     )
     assert "synthetic-search-only" not in response.text
+
+
+@pytest.mark.parametrize("source", ["deepseek_search", "deepseek_fetch"])
+def test_deepseek_rotates_once_and_never_uses_the_old_search_key(
+    tmp_path: Path,
+    source: str,
+) -> None:
+    from app.domain.web_search.service import WebSearchProviderError, WebSearchService
+    from tests.api.web_search_support import seed_deepseek
+
+    db, client = _build_client(tmp_path, providers={})
+    settings = client.app.state.services.settings
+    seed_search(settings, "page_free")
+    service = WebSearchService(settings)
+    path = "/internal/service/admin/provider-connections/search_deepseek_search"
+    payload = _payload(
+        "deepseek_search",
+        connection_id="search_deepseek_search",
+        base_url="https://api.deepseek.com",
+        credential="must-not-save",
+    )
+    response = client.patch(
+        path, headers=build_internal_headers(idempotency_key="dup"), json=payload
+    )
+    assert response.json()["error_code"] == "provider_connection.shared_credential_required"
+    with get_session(db) as session:
+        search = session.get_one(ProviderConnection, "search_deepseek_search")
+        assert search.secret_ciphertext is None
+        search.last_tested_at = search.created_at
+        search.secret_ciphertext = session.get_one(
+            ProviderConnection, "model_account"
+        ).secret_ciphertext
+        session.commit()
+    seed_deepseek(settings, "rotated-fixture")
+    with get_session(db) as session:
+        assert session.get_one(ProviderConnection, "search_deepseek_search").last_tested_at is None
+        assert service._connection(session, "deepseek_search", source, None)[0] == "rotated-fixture"
+        account = session.get_one(ProviderConnection, "model_account")
+        other = ProviderConnection(
+            connection_id="duplicate",
+            provider_type=account.provider_type,
+            display_name="dup",
+            config_json=account.config_json,
+            enabled=True,
+            base_url=account.base_url,
+            secret_ciphertext=account.secret_ciphertext,
+        )
+        session.add(other)
+        session.commit()
+        with pytest.raises(WebSearchProviderError):
+            service._connection(session, "deepseek_search", source, None)
+        other.enabled = False
+        account.base_url = "https://api.deepseek.com.example.invalid/v1"
+        session.commit()
+        with pytest.raises(WebSearchProviderError):
+            service._connection(session, "deepseek_search", source, None)
+        account.base_url = "https://api.deepseek.com/v1"
+        account.enabled = False
+        session.commit()
+        with pytest.raises(WebSearchProviderError):
+            service._connection(session, "deepseek_search", source, None)
+    rows = client.get(
+        "/internal/service/admin/provider-connections", headers=build_internal_headers()
+    ).json()["data"]["connections"]
+    projected = next(row for row in rows if row["provider_id"] == "deepseek_search")
+    assert not projected["configured"] and not projected["runtime_effective"]
+    assert "rotated-fixture" not in str(rows)

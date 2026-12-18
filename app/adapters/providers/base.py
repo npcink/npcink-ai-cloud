@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Protocol
 
 from app.adapters.providers.compatibility import (
@@ -139,6 +140,18 @@ class ProviderMediaCandidate:
             raise TypeError("provider media candidate provider_connection_id must be a string")
 
 
+class ImageProbeIssue(StrEnum):
+    CANDIDATE_COUNT = "candidate_count"
+    AMBIGUOUS_LISTS = "ambiguous_lists"
+    USAGE_SHAPE = "usage_shape"
+    COUNT_CONFLICT = "count_conflict"
+    MODEL_CONFLICT = "model_conflict"
+    COST_FIELD = "cost_field"
+    ORIGIN = "unconfirmed_origin"
+    DIRECT_PRICE = "direct_price_not_zero"
+    RESULT_COST = "result_cost_not_zero"
+
+
 @dataclass(slots=True)
 class ProviderExecutionResult:
     output: dict[str, Any]
@@ -156,6 +169,7 @@ class ProviderExecutionResult:
     cache_affinity_applied: bool | None = None
     reported_usage: NormalizedProviderUsage | None = field(default=None, repr=False)
     image_model_evidence: str | None = None
+    image_probe_issue: ImageProbeIssue | None = None
 
     def confirms_single_image(self, price: float) -> bool:
         return self.cost == 0 and len(self.media_candidates) == 1 and (

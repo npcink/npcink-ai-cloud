@@ -74,12 +74,31 @@ type RowFeedback = {
 };
 
 const SERVICE_OPTIONS: ServiceOption[] = [
-  { id: 'deepseek_search', category: 'search', label: 'DeepSeek Search', description: 'Test checks general search only, not page previews.', descriptionZh: '测试仅验证通搜，不验证单页预览。', kind: 'web_search_provider', baseUrl: 'https://api.deepseek.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'API Key', credentialHelpUrl: 'https://platform.deepseek.com/api_keys' },
-  { id: 'zhihu', category: 'search', label: 'Zhihu Search', description: 'Test checks content search only, not the manual hot list.', descriptionZh: '测试仅验证内容搜索，不验证手动热榜。', kind: 'web_search_provider', baseUrl: 'https://developer.zhihu.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'Access Secret', credentialHelpUrl: 'https://developer.zhihu.com/docs' },
+  { id: 'deepseek_search', category: 'search', label: 'DeepSeek', description: 'Test checks general search only, not page previews.', descriptionZh: '测试仅验证通搜，不验证单页预览。', kind: 'web_search_provider', baseUrl: 'https://api.deepseek.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary' },
+  { id: 'zhihu', category: 'search', label: 'Zhihu Open Platform', description: 'Test checks content search only, not the manual hot list.', descriptionZh: '测试仅验证内容搜索，不验证手动热榜。', kind: 'web_search_provider', baseUrl: 'https://developer.zhihu.com', capabilityIds: ['web_search'], runtimeProfileIds: ['web-search.managed'], role: 'primary', credentialName: 'Access Secret', credentialHelpUrl: 'https://developer.zhihu.com/docs' },
   { id: 'unsplash', category: 'image', label: 'Unsplash', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://api.unsplash.com', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'Access Key', credentialHelpUrl: 'https://unsplash.com/oauth/applications' },
   { id: 'pixabay', category: 'image', label: 'Pixabay', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://pixabay.com/api', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'API Key', credentialHelpUrl: 'https://pixabay.com/api/docs/' },
   { id: 'pexels', category: 'image', label: 'Pexels', description: 'Search this source only when selected. No automatic fallback.', descriptionZh: '选中后只搜索此图库，不自动切换来源。', kind: 'image_source_provider', baseUrl: 'https://api.pexels.com/v1', capabilityIds: ['image_source'], runtimeProfileIds: ['image-source.managed'], role: 'selectable', credentialName: 'API Key', credentialHelpUrl: 'https://www.pexels.com/api/key/' },
 ];
+
+const searchItems = {
+  deepseek_search: [
+    { id: 'deepseek_search', field: 'query_price_cny', zh: '通搜', en: 'Search', price: 0.005 },
+    { id: 'deepseek_fetch', field: 'page_price_cny', zh: '单页', en: 'Page', price: 0.005 },
+  ],
+  zhihu: [
+    { id: 'zhihu_search', field: 'zhihu_search', zh: '内容', en: 'Content', price: 0.02 },
+    { id: 'zhihu_hot_list', field: 'zhihu_hot_list', zh: '手动热榜', en: 'Manual hot list', price: 0.01 },
+  ],
+};
+
+function itemsFor(id: string) {
+  return id === 'zhihu' || id === 'deepseek_search' ? searchItems[id] : [];
+}
+
+function quotesFor(id: string, config: Record<string, unknown> = {}) {
+  return (id === 'zhihu' ? config.query_prices_cny ?? {} : config) as Record<string, { amount: number }>;
+}
 
 function connectionFor(option: ServiceOption, connections: ProviderConnection[]) {
   return option.retired ?? connections.find((connection) => connection.kind === option.kind && connection.provider_id === option.id);
@@ -117,6 +136,7 @@ export default function ExternalServicesPage() {
   const [feedback, setFeedback] = useState<Record<string, RowFeedback>>({});
   const [editingId, setEditingId] = useState('');
   const [draftEnabled, setDraftEnabled] = useState(false);
+  const [draftPrices, setDraftPrices] = useState<Record<string, { checked: boolean; text: string }>>({});
   const [draftCredential, setDraftCredential] = useState('');
   const [credentialRevealed, setCredentialRevealed] = useState(false);
   const [dialogError, setDialogError] = useState('');
@@ -178,19 +198,37 @@ export default function ExternalServicesPage() {
     return options;
   }, [category, connections]);
   const editingOption = visibleOptions.find(option => option.id === editingId);
+  const providerName = (option: ServiceOption) => zh && option.id === 'zhihu' ? '知乎开放平台' : option.label;
+  const sharedKey = editingId === 'deepseek_search';
   function roleLabel(option: ServiceOption) {
     if (option.retired) return zh ? '已退役' : 'Retired';
     if (option.category === 'image') return copy('admin.external_services.role_selectable', '单选来源', 'Single source');
     return option.id === 'zhihu' ? (zh ? '内容与手动热榜' : 'Content & manual hot list') : (zh ? '通搜与单页预览' : 'Search & page preview');
   }
   function verified(row?: ProviderConnection) {
+    const probe = itemsFor(row?.provider_id ?? '')[0];
     return row?.enabled && row.configured && row.verification_status === 'passed'
-      && !row.attention_required && row.status === 'ready';
+      && !row.attention_required && row.status === 'ready'
+      && (!probe || row.priced_search_sources?.includes(probe.id));
+  }
+  function verifiedLabel(id: string) {
+    if (id === 'deepseek_search') return zh ? '仅通搜通过' : 'Verified: search only';
+    if (id === 'zhihu') return zh ? '仅内容通过' : 'Verified: content only';
+    return copy('admin.external_services.verification_passed', '验证通过', 'Verified');
   }
   const editingConnection = editingOption ? connectionFor(editingOption, connections) : undefined;
+  const priceRows = itemsFor(editingId).map(item => {
+    const saved = quotesFor(editingId, editingConnection?.config)[item.field]?.amount;
+    const priced = Boolean(editingConnection?.priced_search_sources?.includes(item.id));
+    const initial = typeof saved === 'number' ? saved.toFixed(9).replace(/\.?0+$/, '') : String(item.price);
+    const { checked, text } = draftPrices[item.id] ?? { checked: priced, text: initial };
+    return { ...item, saved, priced, checked, text, label: zh ? item.zh : item.en,
+      changed: checked !== priced || (checked && text !== initial) };
+  });
+  const priceChanged = priceRows.some(row => row.changed);
   const editorDirty = Boolean(
     editingOption
-    && ((!editingOption.retired && draftEnabled !== Boolean(editingConnection?.enabled)) || draftCredential)
+    && ((!editingOption.retired && draftEnabled !== Boolean(editingConnection?.enabled)) || draftCredential || priceChanged)
   );
   const { confirmNavigation, cancelNavigation } = useAdminNavigationGuard(
     editorDirty, setPendingNavigationHref, href => router.push(href),
@@ -205,6 +243,7 @@ export default function ExternalServicesPage() {
     if (actionsBlocked || mutationRunning.current) return;
     const connection = connectionFor(option, connections);
     setEditingId(option.id);
+    setDraftPrices({});
     setDraftEnabled(!option.retired && Boolean(connection?.enabled));
     setDraftCredential('');
     setCredentialRevealed(false);
@@ -234,14 +273,36 @@ export default function ExternalServicesPage() {
   async function saveOption(option: ServiceOption, enabled: boolean, clearCredential = false) {
     if (actionsBlocked || mutationRunning.current) return;
     const existing = connectionFor(option, connections);
-    const credential = clearCredential ? '' : draftCredential.trim() || undefined;
+    const credential = sharedKey ? undefined : clearCredential ? '' : draftCredential.trim() || undefined;
     if (!clearCredential && draftCredential !== '' && !credential) {
       setDialogError(copy('admin.external_services.credential_blank', '凭据不能只有空白字符。请填写新凭据，或取消替换以保留原值。', 'Credentials cannot contain only whitespace. Enter a new credential or cancel replacement to keep the saved value.'));
       return;
     }
-    if (enabled && !credential && !existing?.configured) {
+    if (enabled && !credential && !existing?.configured && (!sharedKey || existing)) {
+      if (sharedKey) {
+        setDialogError(zh ? '请先在 AI 资源中配置 DeepSeek 模型密钥。' : 'Configure the DeepSeek model key in AI resources first.');
+        return;
+      }
       setDialogError(copy('admin.external_services.credential_required', '启用前请填写 API Key 或 Token。', 'Enter an API key or token before enabling this service.'));
       return;
+    }
+    const config = { ...existing?.config };
+    if (priceChanged && !clearCredential) {
+      const quotes: Record<string, unknown> = sharedKey ? config : { ...quotesFor(option.id, config) };
+      for (const { field, checked, text, label, changed } of priceRows) {
+        if (!changed) continue;
+        if (!checked) {
+          delete quotes[field];
+          continue;
+        }
+        const amount = Number(text);
+        if (!/^\d+(?:\.\d{1,9})?$/.test(text.trim()) || amount > 4_000_000) {
+          setDialogError(zh ? `${label}单价须为 0 至 4000000 元，最多 9 位小数。` : `${label}: enter 0 to 4000000 CNY with up to 9 decimals.`);
+          return;
+        }
+        quotes[field] = { unit: field === 'page_price_cny' ? 'CNY/page' : 'CNY/query', amount, provider_id: option.id, base_url: option.baseUrl };
+      }
+      if (option.id === 'zhihu') config.query_prices_cny = quotes;
     }
     mutationRunning.current = true;
     readRevision.current += 1;
@@ -263,7 +324,7 @@ export default function ExternalServicesPage() {
             source_role: existing?.source_role ?? 'execution_source',
             capability_ids: option.capabilityIds,
             runtime_profile_ids: option.runtimeProfileIds,
-            config: existing?.config ?? {},
+            config,
             metadata: existing?.metadata ?? { ui_source: 'external_services', service_role: option.role },
             credential,
           },
@@ -304,7 +365,7 @@ export default function ExternalServicesPage() {
       if (result.data?.ok !== true) throw new Error(zh ? '连接测试未通过' : 'Connection test failed');
       setRowFeedback(option.id, {
         tone: 'success',
-        message: copy('admin.external_services.test_passed', '连接测试通过。', 'Connection test passed.'),
+        message: option.role === 'primary' ? verifiedLabel(option.id) : copy('admin.external_services.test_passed', '连接测试通过。', 'Connection test passed.'),
       });
       await loadConnections();
     } catch (testError) {
@@ -328,7 +389,7 @@ export default function ExternalServicesPage() {
         description={copy('admin.external_services.description', '从固定服务清单配置网页搜索和图库来源，无需创建供应商记录。', 'Configure web search and stock-image sources from a fixed service directory; no supplier records need to be created.')}
         secondaryAction={<Link href="/admin/troubleshooting" className="btn btn-secondary">{copy('admin.external_services.open_diagnostics', '查看运行诊断', 'Open runtime diagnostics')}</Link>}
         summaryItems={[
-          { label: copy('admin.external_services.verified_services', '验证通过服务', 'Verified services'), value: snapshotCurrent ? `${readyCount}/${SERVICE_OPTIONS.length}` : '—' },
+          { label: zh ? '连接测试通过' : 'Connection tests passed', value: snapshotCurrent ? `${readyCount}/${SERVICE_OPTIONS.length}` : '—' },
           { label: copy('admin.external_services.search_rule', '搜索规则', 'Search rule'), value: copy('admin.external_services.search_rule_value', '按用途独立计价', 'Priced by use') },
           { label: copy('admin.external_services.image_rule', '图片规则', 'Image rule'), value: copy('admin.external_services.image_rule_value', '每次只搜索一家', 'One source per search') },
         ]}
@@ -355,6 +416,9 @@ export default function ExternalServicesPage() {
               </button>
             ))}
           </div>
+          {category === 'search' && <Link href="/admin/service-settings?tab=provider-budget" className="text-sm font-medium underline">
+            {zh ? '供应商预算' : 'Provider budgets'}
+          </Link>}
         </div>
 
         <div data-external-category={category} role="tabpanel" id={`external-panel-${category}`} aria-labelledby={`external-tab-${category}`} tabIndex={0}>
@@ -393,9 +457,7 @@ export default function ExternalServicesPage() {
                   const configured = Boolean(connection?.configured);
                   const failed = connection?.verification_status === 'failed' || connection?.status === 'error';
                   const ready = !option.retired && verified(connection);
-                  const actions = option.role !== 'primary' ? [] : option.id === 'zhihu'
-                    ? [['zhihu_search', zh ? '内容' : 'Content'], ['zhihu_hot_list', zh ? '热榜' : 'Hot list']]
-                    : [['deepseek_search', zh ? '通搜' : 'Search'], ['deepseek_fetch', zh ? '单页' : 'Page']];
+                  const actions = itemsFor(option.id).map(item => [item.id, zh ? item.zh : item.en]);
                   const missing = actions.filter(([key]) => !connection?.priced_search_sources?.includes(key));
                   const canTest = enabled && !missing.includes(actions[0]);
                   const rowFeedback = feedback[option.id];
@@ -404,7 +466,7 @@ export default function ExternalServicesPage() {
                       <tr data-external-service-id={option.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/30">
                         <td className="px-4 py-3 align-top">
                           <button type="button" disabled={actionsBlocked} className="font-semibold text-slate-950 hover:text-blue-700 dark:text-white dark:hover:text-blue-300 disabled:cursor-not-allowed" onClick={() => openEditor(option)}>
-                            {option.label}
+                            {providerName(option)}
                           </button>
                           <AdminHelpTip label={copy('admin.external_services.service_details', '服务详情', 'Service details')}>
                             {!option.retired && <span className="block break-all">{option.baseUrl}</span>}
@@ -420,17 +482,21 @@ export default function ExternalServicesPage() {
                           <BackofficeStatusBadge
                             label={failed
                               ? copy('admin.external_services.verification_failed', '验证失败', 'Verification failed')
-                              : ready ? copy('admin.external_services.verification_passed', '验证通过', 'Verified')
+                              : ready ? verifiedLabel(option.id)
                               : enabled && configured ? copy('admin.external_services.not_verified', '未验证', 'Not verified')
                               : enabled
-                                ? copy('common.missing_config', '缺少凭据', 'Missing credential')
+                                ? option.id === 'deepseek_search' ? (zh ? '密钥不可用' : 'Key unavailable') : copy('common.missing_config', '缺少凭据', 'Missing credential')
                                 : copy('common.disabled', '已停用', 'Disabled')}
                             status={failed ? 'failed' : ready ? 'success' : enabled ? 'warning' : 'neutral'}
                           />
                           {failed && connection?.last_error_code ? <code className="mt-1 block break-all text-xs text-rose-700 dark:text-rose-300">{connection.last_error_code}</code> : null}
                         </td>
                         <td className="px-3 py-3 align-top text-slate-600 dark:text-slate-300">
-                          {connection?.configured
+                          {option.id === 'deepseek_search' ? (
+                            <Link href="/admin/ai-resources?q=deepseek" className="underline">
+                              {zh ? '模型密钥' : 'Model key'}{connection ? (configured ? (zh ? '可用' : ' available') : (zh ? '不可用' : ' unavailable')) : ''}
+                            </Link>
+                          ) : connection?.configured
                               ? copy('admin.external_services.credential_saved', '已保存', 'Saved')
                               : copy('admin.external_services.credential_missing', '未配置', 'Missing')}
                         </td>
@@ -481,7 +547,7 @@ export default function ExternalServicesPage() {
 
       <AdminWorkbenchDialog
         open={Boolean(editingOption) && !discardConfirmationOpen}
-        title={editingOption ? copy('admin.external_services.edit_title', `配置 ${editingOption.label}`, `Configure ${editingOption.label}`) : ''}
+        title={editingOption ? copy('admin.external_services.edit_title', `配置 ${providerName(editingOption)}`, `Configure ${providerName(editingOption)}`) : ''}
         titleId="external-service-workbench-title"
         error={dialogError}
         saving={busy.startsWith('save:') || busy.startsWith('clear:')}
@@ -489,7 +555,7 @@ export default function ExternalServicesPage() {
         cancelLabel={copy('common.cancel', '取消', 'Cancel')}
         saveLabel={editingOption?.retired ? (zh ? '停用' : 'Disable') : copy('common.save', '保存设置', 'Save settings')}
         savingLabel={copy('common.saving', '保存中…', 'Saving…')}
-        footerNotice={copy('admin.external_services.footer_notice', '保存后仅更新当前服务；连接测试需单独执行。', 'Saving updates this service only; connection tests run separately.')}
+        footerNotice={priceChanged ? (zh ? '保存即确认分项报价。取消勾选将移除该项报价，暂停整个供应商可保留报价。' : 'Save to confirm prices. Unchecking removes a price. Pause runtime calls to keep prices.') : copy('admin.external_services.footer_notice', '保存后仅更新当前服务；连接测试需单独执行。', 'Saving updates this service only; connection tests run separately.')}
         hideFooterActions={confirmingClear || Boolean(editingOption?.retired && !editingConnection?.enabled)}
         width="compact"
         onClose={closeEditor}
@@ -498,7 +564,7 @@ export default function ExternalServicesPage() {
         {editingOption ? (
           <fieldset disabled={busy !== '' || !snapshotCurrent} className="min-w-0">
           <AdminConfigurationTable
-            ariaLabel={copy('admin.external_services.configuration_table', `${editingOption.label} 配置`, `${editingOption.label} configuration`)}
+            ariaLabel={copy('admin.external_services.configuration_table', `${providerName(editingOption)} 配置`, `${providerName(editingOption)} configuration`)}
             itemHeading={copy('admin.external_services.configuration_item', '配置项', 'Setting')}
             valueHeading={copy('admin.external_services.current_value', '当前设置', 'Current setting')}
             detailHeading={copy('admin.external_services.action_or_note', '操作 / 说明', 'Action / note')}
@@ -517,7 +583,12 @@ export default function ExternalServicesPage() {
               value={<code className="break-all text-xs text-slate-700 dark:text-slate-200">{editingOption.baseUrl}</code>}
               detail={copy('admin.external_services.fixed_value', '系统固定', 'System fixed')}
             />
-            <AdminConfigurationRow
+            {sharedKey ? <AdminConfigurationRow
+              rowId="model-key"
+              label={zh ? '共用模型密钥' : 'Shared model key'}
+              value={!editingConnection ? (zh ? '未确认' : 'Unconfirmed') : editingConnection.configured ? (zh ? '可用' : 'Available') : (zh ? '不可用' : 'Unavailable')}
+              detail={<Link className="underline" href="/admin/ai-resources?q=deepseek">{zh ? '在 AI 资源管理密钥' : 'Manage key in AI resources'}</Link>}
+            /> : <AdminConfigurationRow
               rowId="credential"
               label={copy('admin.external_services.credential', 'API Key / Token', 'API key / token')}
               value={(
@@ -563,7 +634,26 @@ export default function ExternalServicesPage() {
                     ) : null}
                   </div>
                 )}
-            />
+            />}
+            {priceRows.map(({ id, field, label, saved, priced, checked, text, price }) => {
+              const perPage = field === 'page_price_cny';
+              const unit = perPage ? (zh ? '元/页' : 'CNY/page') : (zh ? '元/次' : 'CNY/query');
+              return <AdminConfigurationRow key={id} rowId={id}
+                label={sharedKey && (zh || perPage) ? `${label} (${perPage ? 'Fetch' : 'Search'})` : label}
+                value={<div className="flex flex-wrap items-center gap-2">
+                  <input aria-label={`${label}${zh ? '单价' : ' price'} (${unit})`} inputMode="decimal" disabled={!checked}
+                    className="input h-8 w-40 text-right" value={text}
+                    onChange={event => setDraftPrices({ ...draftPrices, [id]: { checked, text: event.target.value } })} />
+                  <span>{unit}</span>
+                  {saved == null && <span className="text-xs">{zh ? '建议' : 'Suggested'} ¥{price}</span>}
+                </div>}
+                detail={<label className="inline-flex items-center gap-2">
+                  <input type="checkbox" aria-label={label} checked={checked}
+                    onChange={event => setDraftPrices({ ...draftPrices, [id]: { checked: event.target.checked, text } })} />
+                  {priced && !checked ? (zh ? '保存后移除报价' : 'Remove price on save') : (zh ? '启用' : 'Enable')}
+                </label>}
+              />;
+            })}
             <AdminConfigurationRow
               rowId="runtime-enabled"
               label={copy('admin.external_services.enable_runtime', '运行调用', 'Runtime calls')}
@@ -576,12 +666,12 @@ export default function ExternalServicesPage() {
               )}
             />
             </>}
-            {editingConnection?.configured || editingOption.retired ? (
+            {!sharedKey && (editingConnection?.configured || editingOption.retired) ? (
               <AdminConfigurationRow
                 rowId="credential-clear"
                 label={copy('admin.external_services.credential_action', '凭据操作', 'Credential action')}
                 value={confirmingClear
-                  ? copy('admin.external_services.clear_confirm', `确认清除 ${editingOption.label} 的凭据并立即停用该服务？`, `Clear the credential for ${editingOption.label} and disable this service now?`)
+                  ? copy('admin.external_services.clear_confirm', `确认清除 ${providerName(editingOption)} 的凭据并立即停用该服务？`, `Clear the credential for ${providerName(editingOption)} and disable this service now?`)
                   : copy('admin.external_services.clear_effect', '清除凭据后立即停用服务', 'Clearing the credential disables the service immediately')}
                 detail={!confirmingClear ? (
                   <button type="button" className="font-semibold text-rose-700 hover:underline dark:text-rose-300" onClick={() => setConfirmingClear(true)}>

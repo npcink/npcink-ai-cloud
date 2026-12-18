@@ -79,6 +79,7 @@ from app.domain.provider_connections.model_identity import (
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.runtime.provider_budget_policy import (
     CONNECTION_SPEND_BUDGET,
+    budget_account_provider_id,
     cny_budget_policy_view,
     has_cny_budget_marker,
     invalid_native_budget_container,
@@ -228,7 +229,8 @@ class ProviderBudgetService:
         providers = config.get("providers", {})
         policies = {}
         for provider_id in dict.fromkeys(provider_ids):
-            policy = cny_budget_policy_view(providers.get(provider_id))
+            account_provider_id = budget_account_provider_id(provider_id)
+            policy = cny_budget_policy_view(providers.get(account_provider_id))
             if policy is None or policy["status"] != "ready":
                 raise self._native_budget_error(
                     "valid explicit CNY day and month limits are required",
@@ -708,6 +710,7 @@ class ProviderBudgetService:
     ) -> tuple[tuple[str, ...], bool]:
         now = self.now_factory().astimezone(UTC)
         periods = self._periods(now)
+        account_provider_id = budget_account_provider_id(provider_id)
 
         proposed: list[tuple[ProviderBudgetCounter, Decimal, Decimal]] = []
         for (period_kind, period_start, period_end), limit in zip(
@@ -716,7 +719,7 @@ class ProviderBudgetService:
             if limit <= 0:
                 continue
             scope_key = self._scope_key(
-                provider_id=provider_id,
+                provider_id=account_provider_id,
                 account_class=account_class,
                 period_kind=period_kind,
                 period_start=period_start,
@@ -724,7 +727,7 @@ class ProviderBudgetService:
             self._ensure_counter(
                 session,
                 scope_key=scope_key,
-                provider_id=provider_id,
+                provider_id=account_provider_id,
                 account_class=account_class,
                 period_kind=period_kind,
                 period_start=period_start,
@@ -750,7 +753,7 @@ class ProviderBudgetService:
         if any(total > limit for _, total, limit in proposed):
             raise ProviderExecutionError(
                 "provider.budget_exceeded",
-                f"provider spend budget exhausted for {provider_id}",
+                f"provider spend budget exhausted for {account_provider_id}",
                 retryable=False,
             )
 
@@ -789,7 +792,7 @@ class ProviderBudgetService:
 
             logging.getLogger(__name__).warning(
                 "provider spend budget reached warning threshold provider=%s account_class=%s",
-                provider_id,
+                account_provider_id,
                 account_class,
             )
         session.flush()
@@ -1039,7 +1042,7 @@ class ProviderBudgetService:
                 or claim.dispatch_key != f"{dispatch_key}:{claim.period_kind}"
                 or (claim.run_id, claim.account_id) != (run.run_id, run.account_id)
                 or claim.provider_id != attempt.provider_id
-                or counter.provider_id != claim.provider_id
+                or counter.provider_id != budget_account_provider_id(claim.provider_id)
                 or counter.account_class != claim.account_class
                 or counter.period_kind != claim.period_kind
             ):
@@ -1048,7 +1051,7 @@ class ProviderBudgetService:
             start = start.astimezone(UTC) if start.tzinfo else start.replace(tzinfo=UTC)
             starts.append(start)
             if start != start.replace(hour=0, minute=0, second=0, microsecond=0) or (
-                self._scope_key(provider_id=claim.provider_id, account_class=claim.account_class,
+                self._scope_key(provider_id=counter.provider_id, account_class=claim.account_class,
                                 period_kind=claim.period_kind, period_start=start)
                 != claim.scope_key
             ):
@@ -1113,7 +1116,7 @@ class ProviderBudgetService:
         )
         # Retired connection values can explain a missing configuration, not supply a CNY limit.
         retired_cny_ids = {
-            self._connection_provider_id(connection)
+            self.connection_budget_id(connection)
             for connection in connections
             if connection.enabled
             and connection.source_role in EXECUTION_PROVIDER_SOURCE_ROLES
@@ -1122,11 +1125,12 @@ class ProviderBudgetService:
 
         raw_providers = config.get("providers")
         providers = raw_providers if isinstance(raw_providers, dict) else {}
-        provider_ids = set(providers) | {
-            self._connection_provider_id(connection) for connection in connections
+        saved_ids = {budget_account_provider_id(key) for key in providers}
+        provider_ids = saved_ids | {
+            self.connection_budget_id(connection) for connection in connections
         }
         active_ids = {
-            self._connection_provider_id(connection)
+            self.connection_budget_id(connection)
             for connection in connections if connection.enabled
         }
         counters = list(
@@ -1193,7 +1197,7 @@ class ProviderBudgetService:
                 issue(provider_id, _CNY, status)
                 continue
             else:
-                if provider_id in active_ids or provider_id in providers:
+                if provider_id in active_ids or provider_id in saved_ids:
                     missing_ids.add(provider_id)
                 continue
             account_class = policy["account_class"]
@@ -1271,13 +1275,13 @@ class ProviderBudgetService:
         return {
             "status": status,
             "warning_ratio": warning_ratio,
-            "configured_provider_count": len(providers),
+            "configured_provider_count": len(saved_ids & providers.keys()),
             "missing_provider_ids": sorted(missing_ids),
             "configuration_issues": issues,
             "items": items,
             "connections": [
                 {
-                    "provider_id": self._connection_provider_id(connection),
+                    "provider_id": self.connection_budget_id(connection),
                     "connection_id": connection.connection_id,
                     "display_name": connection.display_name,
                     "enabled": bool(connection.enabled),
@@ -1294,9 +1298,10 @@ class ProviderBudgetService:
         return value.astimezone(UTC) if value.tzinfo else value.replace(tzinfo=UTC)
 
     @staticmethod
-    def _connection_provider_id(connection: ProviderConnection) -> str:
+    def connection_budget_id(connection: ProviderConnection) -> str:
         config = connection.config_json if isinstance(connection.config_json, dict) else {}
-        return connection_runtime_provider_id(connection.connection_id, config)
+        provider_id = connection_runtime_provider_id(connection.connection_id, config)
+        return budget_account_provider_id(provider_id)
 
     @staticmethod
     def _connection_budget_sources(metadata: object, config: object) -> tuple[object, ...]:

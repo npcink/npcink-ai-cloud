@@ -197,8 +197,9 @@ assert.doesNotMatch(pageSource, /overview_supplier_total/, 'the page header must
 for (const providerId of ['tavily', 'bocha', 'doubao_search', 'apify', 'anysearch', 'jina_reader']) {
   assert.doesNotMatch(externalServicesSource, new RegExp(`id: '${providerId}'`));
 }
+assert.doesNotMatch(externalServicesSource, /platform\.deepseek\.com/);
+assert.match(externalServicesSource, /ai-resources\?q=deepseek/);
 for (const [providerId, credentialName, credentialHelpUrl] of [
-  ['deepseek_search', 'API Key', 'https://platform.deepseek.com/api_keys'],
   ['zhihu', 'Access Secret', 'https://developer.zhihu.com/docs'],
   ['unsplash', 'Access Key', 'https://unsplash.com/oauth/applications'],
   ['pixabay', 'API Key', 'https://pixabay.com/api/docs/'],

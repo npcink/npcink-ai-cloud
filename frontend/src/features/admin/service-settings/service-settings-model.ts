@@ -391,7 +391,7 @@ export function projectServiceSettingsForms(
 export function providerBudgetOptions(connections: ProviderBudgetRuntime['connections']) {
   const groups = new Map<string, string[]>();
   for (const connection of connections) {
-    if (connection.budget_selectable !== true) continue;
+    if (connection.budget_selectable !== true || connection.provider_id === 'deepseek_search') continue;
     const id = connection.provider_id;
     if (!id) continue;
     const labels = groups.get(id) || [];

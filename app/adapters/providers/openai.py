@@ -16,6 +16,7 @@ from app.adapters.providers.base import (
     VISION_PROVIDER_ERROR_MESSAGE,
     CatalogInstanceSeed,
     CatalogModelSeed,
+    ImageProbeIssue,
     ProviderCatalogRefreshError,
     ProviderCatalogSnapshot,
     ProviderExecutionError,
@@ -931,27 +932,32 @@ class OpenAIProviderAdapter:
 
             # The display model_id above may be a local fallback, never billing evidence.
             model = resolve_runtime_model_id(request.model_id, self.model_namespace_prefix)
-            if (
-                request.endpoint_variant == "image_generations"
-                and len(media_candidates) == 1
-                and sent_payload.get("model") == model
-                and isinstance(usage, dict)
-                and not ("data" in response_json and "images" in response_json)
-                and all(
-                    type(info.get("image_count", 1)) is int
-                    and info.get("image_count", 1) == 1
-                    and info.get("model_id", model) == model
-                    and info.get("model", model) == model
-                    for info in (response_json, usage)
-                )
-                and not {"cost", "cost_in_usd", "cost_usd", "cost_in_usd_ticks"}.intersection(
+            if request.endpoint_variant == "image_generations":
+                # Classify the same gate that authorizes billing; never log upstream values.
+                if len(media_candidates) != 1:
+                    result.image_probe_issue = ImageProbeIssue.CANDIDATE_COUNT
+                elif sent_payload.get("model") != model:
+                    result.image_probe_issue = ImageProbeIssue.MODEL_CONFLICT
+                elif not isinstance(usage, dict):
+                    result.image_probe_issue = ImageProbeIssue.USAGE_SHAPE
+                elif "data" in response_json and "images" in response_json:
+                    result.image_probe_issue = ImageProbeIssue.AMBIGUOUS_LISTS
+                elif any(type(info.get("image_count", 1)) is not int
+                         or info.get("image_count", 1) != 1 for info in (response_json, usage)):
+                    result.image_probe_issue = ImageProbeIssue.COUNT_CONFLICT
+                elif any(info.get(field, model) != model for info in (response_json, usage)
+                         for field in ("model_id", "model")):
+                    result.image_probe_issue = ImageProbeIssue.MODEL_CONFLICT
+                elif {"cost", "cost_in_usd", "cost_usd", "cost_in_usd_ticks"}.intersection(
                     usage.keys() | response_json.keys()
-                )
-            ):
-                if response_json.get("model") == model:
+                ):
+                    result.image_probe_issue = ImageProbeIssue.COST_FIELD
+                elif response_json.get("model") == model:
                     result.image_model_evidence = "reported"
                 elif "model" not in response_json and self.base_url == self.direct_image_origin:
                     result.image_model_evidence = "direct_request"
+                else:
+                    result.image_probe_issue = ImageProbeIssue.ORIGIN
             return result
 
         usage, normalized_usage, reported_usage = self._read_text_usage(request, response_json)
