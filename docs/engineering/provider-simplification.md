@@ -951,3 +951,16 @@ NPCINK_TEST_PROVIDER_BUDGET_PG_SOCKET="$WORK" \
 - **反例：** 仅在本机签名测试进程模拟移开既有停止条件时，坏主／备用报价、旧新候选混合、无预算、只配 USD 五类在 inline 与 queue 共十组先记 `runs` 测试积分，再无出站失败。保持停止条件时未复现该影响，不是线上结论。
 - **收口：** 新运行的冻结候选验证复用隔离链的顺序、协议、实例及报价验证，预算配置复用原生预占的唯一读取器，保留明确设置优先及启用真实连接后备；冻结摘要数量必须与候选一一对应。先只读核对全部冻结候选及其供应商的显式 CNY 日／月配置，再到不依赖客户端或环境的硬停止边界；错误仍是原有 503，不产生 run、预算预占、用量或积分。只有实际派发预占才检查占用和估算，不承诺受理后的余额，也不改变运行中额度耗尽、配置漂移、在途和既有运行计费政策。worker 原拦截仍生效。
 - **验证：** 私有 PostgreSQL 签名 inline／queue 两组共 76 项通过，覆盖上述十组、原 503、连接兜底、重新装载预算、运行中漂移、旧 USD 与重放。仓内签名 MockTransport 新增 10 项通过，模拟仅替换最后的硬停止，不替换报价或预算判断。`check:changed -- --base ff746f83` 覆盖 h1–h3 源码、Ruff／mypy／发行策略及 115 项回归。未打开实际 CNY 保存、接纳或派发。
+
+## M4-ROUTE-20261218：开发期供应商最小集合
+
+M4 当前只验证以下真实开发候选：
+
+| 能力 | M4 候选 | 协议/策略 | 备注 |
+| --- | --- | --- | --- |
+| 文本、视觉 | DeepSeek Flash | Responses；单候选；无 fallback、无重试 | Smart Ask 以此为跨仓验收目标 |
+| 向量 | 本地 Ollama `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8` | 本地 OpenAI-compatible embedding | 生产未来可切 SiliconFlow Qwen VL Embedding 8B |
+| 图片生成 | SiliconFlow/Kolors | 单候选；不承担图片编辑语义 | 开发验证保留 |
+| 图片编辑、音频、旧 Grok 别名 | 空 | 不派发 | 不虚构实例 |
+
+Qwen Token Plan、SiliconFlow 付费向量/重排本轮均未接入；重排序默认关闭。后续接入必须先补 provider connection、能力证据、CNY 价格/预算、索引维度与回滚记录，再切换路由。

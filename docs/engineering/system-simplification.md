@@ -634,3 +634,19 @@ LAN 严格验证已知主机，核 M4 开发 Compose 项目、Postgres 服务和
 ### CNY-06r 收口当期计量查询，不改账期
 
 [供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)：订阅／账户共用当期事件筛选；站点轻读因必填过滤语义不同，保留独立查询。读数、SQL 和 ORM 语义未变。隔离复现恰在续期交界的一条事件可进入两期旧快照，不是重复扣款。当时建议等下一订阅期接管，现已由[开发期计划](#当前计划p0p7)取代；交界取证继续用于校验，不授权重写数据。
+
+## M4 路由收敛与代码化（2026-12-18）
+
+本轮开发环境收尾将 M4 的运行路由收敛为少数明确候选，并保留可回滚证据。当前事实与代码化计划如下：
+
+- Cloud candidate SHA：`10342f3b97fea36b21a44c83dad63590ee9d0835`。
+- M4 route revision：`m4-route-simplification-20261218`。
+- 文本和视觉统一使用 `deepseek/deepseek-flash` 的 Responses 路径，单候选、`allow_fallback=false`、`max_retries=0`。
+- 开发期向量唯一使用 M4 本地 Ollama 的 `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8`；生产未来可评估 SiliconFlow `Qwen/Qwen3-VL-Embedding-8B`，不在本轮创建连接、价格或真实账单。
+- 图片生成保留 SiliconFlow/Kolors 单候选；图片编辑和旧 Grok 别名为空，不把图片生成模型冒充图片编辑。
+- 音频路由保持空；MiniMax 作为未来供应商边界保留，不虚构当前可派发实例。
+- 历史向量索引不重建、不混用向量空间。
+
+此前 M4 数据库已直接收敛并留有备份；后续由 `scripts/simplify_m4_routes.py` 以默认 dry-run、显式 `--apply`、仅 development/dev/test 环境、缺实例即失败的方式复现。该脚本不替代生产迁移，也不负责创建供应商连接。
+
+证据回执：`/Users/muze/.codex/task-receipts/npcink-ai-cloud/m4-routes-20261218/README.md`；数据库备份：`/Users/muze/.cache/npcink-ai-cloud-m4-dev/routes-before-20261218/db.dump`。M4 candidate、CI、人工体验和 production 仍是四种不同状态。

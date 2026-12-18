@@ -113,3 +113,11 @@ posture changed.
 The local Addon acceptance tooling is checkpointed at `d8bd715`; it is not the
 installed 0.4.5 snapshot. See [observed runtimes and verification](history/engineering/2026/wordpress-ai-shared-model-qualification-2026-12-10.md#follow-up-native-image-generation-evidence--2026-12-11).
 No change to published version floors, release order, or production status.
+
+### M4 development route checkpoint (2026-12-18)
+
+| Cloud candidate | M4 route revision | Text/vision | Embedding | Image generation | Image editing | Status |
+| --- | --- | --- | --- | --- | --- | --- |
+| `10342f3b97fea36b21a44c83dad63590ee9d0835` | `m4-route-simplification-20261218` | DeepSeek Flash / Responses / no fallback | Local Ollama Qwen3-VL embedding | SiliconFlow/Kolors | Empty; execution kind corrected to `image_editing` | M4 development candidate only; not production or human acceptance |
+
+M4 route evidence and the database backup are recorded in `/Users/muze/.codex/task-receipts/npcink-ai-cloud/m4-routes-20261218/`. The code replay entry point is `scripts/simplify_m4_routes.py`; it is development-only and defaults to dry-run.
