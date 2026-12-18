@@ -36,9 +36,9 @@ release approval.
   failed because the test recomputed a TOTP code after the setup flow and could
   cross a 30-second boundary. This was a test race, not a production route
   change. The fix retains and replays the exact setup proof.
-- The fix is committed locally as `c50c788e` on `codex/totp-ci-fix`. GitHub push
-  and PR creation were attempted twice on 2026-12-18 but were blocked by a
-  GitHub HTTPS connection timeout. It is not yet a merged or CI-verified fix.
+- The fix is committed as `c50c788e` on `codex/totp-ci-fix` and is published in
+  Cloud PR #1571. The first two push attempts timed out, then connectivity
+  recovered; PR checks are pending. It is not yet a merged or CI-verified fix.
 
 ## Documentation and non-goals
 
@@ -56,8 +56,8 @@ No production deployment or real paid provider call was part of this batch.
 
 ## Remaining actions
 
-1. Restore GitHub connectivity, push `c50c788e`, open the PR, and wait for the
-   required checks. Merge only after the required checks pass.
+1. Wait for Cloud PR #1571 checks, merge only after the required checks pass,
+   then record the merged SHA.
 2. Re-run the full Cloud master gate and record the resulting green SHA.
 3. Perform a read-only worktree/branch inventory. Delete only worktrees with
    no active owner, no unmerged work, no uncommitted work, and no open PR.
