@@ -612,3 +612,44 @@ def test_no_store_lookup_returns_content_only_once(
         assert run.input_json == {} and run.execution_input_ciphertext is None
         assert len(list(session.scalars(select(ProviderCallRecord)))) == 1
         assert len(list(session.scalars(select(ProviderBudgetClaim)))) == 2
+
+
+@pytest.mark.parametrize(
+    ("error", "phase"),
+    [
+        (httpx.ConnectError, "connect"),
+        (httpx.ReadError, "read"),
+        (httpx.RemoteProtocolError, "remote_protocol"),
+        (httpx.WriteError, "transport"),
+    ],
+)
+def test_hot_list_transport_failure_is_sanitized_and_not_retried(
+    tmp_path, monkeypatch, error, phase
+):
+    db, client = _build_client(tmp_path)
+    seed_search(client.app.state.services.settings, "zhihu_hot_list")
+    sent = []
+
+    def send(self, request):
+        sent.append((request.method, request.url.path))
+        raise error("private-upstream-error")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    payload = _payload(
+        dict(
+            provider="zhihu",
+            intent="zhihu_hot_topics",
+            managed_source="zhihu_hot_topics",
+            source_type="zhihu_hot_list",
+        )
+    )
+    reply = _execute(client, payload)
+    assert "private-upstream-error" not in reply.text
+    assert _execute(client, payload, nonce="hot-replay").json()["data"]["idempotent_replay"]
+    assert sent == [("GET", "/api/v1/content/hot_list")]
+    with get_session(db) as session:
+        run = session.get_one(RunRecord, reply.json()["data"]["run_id"])
+        assert run.error_code == "provider.network_error"
+        assert run.error_message == f"Cloud-managed search failed ({phase})"
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 and all(c.actual_cost is None for c in claims)

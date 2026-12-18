@@ -5990,7 +5990,8 @@ def test_queued_image_stops_before_dispatch_on_drift(tmp_path, change):
 
 
 @pytest.mark.parametrize(
-    "case", ["free", "paid", "gateway", "conflict", "bad-media", "bad-host", "two"]
+    "case",
+    ["free", "mirror", "different", "paid", "gateway", "conflict", "bad-media", "bad-host", "two"]
 )
 def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
     tmp_path, monkeypatch, case
@@ -6076,6 +6077,10 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
         }
         target = 'other.example.org' if case == 'bad-host' else host
         body = {'images': [{'url': f'https://{target}/image.png'}], 'timings': {}, 'seed': 9}
+        if case == 'mirror':
+            body['data'] = body['images']
+        if case == 'different':
+            body['data'] = [{'url': f'https://{target}/different.png'}]
         if case == 'conflict':
             body['model'] = 'another'
         return httpx.Response(200, json=body)
@@ -6105,19 +6110,20 @@ def test_signed_kolors_no_model_echo_requires_direct_free_verified_image(
             )
         return
     assert response.status_code == 200, response.text
-    assert sent == ['POST'] and fetched == (['GET'] if case in ('free', 'bad-media') else [])
+    success = case in ('free', 'mirror')
+    assert sent == ['POST'] and fetched == (['GET'] if success or case == 'bad-media' else [])
     with get_session(url) as session:
         run = session.scalars(select(RunRecord)).one()
-        assert run.status == ('succeeded' if case == 'free' else 'failed'), run.error_code
-        assert bool(session.scalar(select(MediaArtifact))) is (case == 'free')
+        assert run.status == ('succeeded' if success else 'failed'), run.error_code
+        assert bool(session.scalar(select(MediaArtifact))) is success
         assert [c.actual_cost for c in session.scalars(select(ProviderBudgetClaim))] == [
-            0 if case == "free" else None
+            0 if success else None
         ] * 2
         costs = session.scalars(
             select(UsageMeterEvent).where(UsageMeterEvent.meter_key.in_(["cost", "cost_cny"]))
         ).all()
         assert [(e.meter_key, e.quantity) for e in costs] == (
-            [("cost_cny", 0)] if case == "free" else []
+            [("cost_cny", 0)] if success else []
         )
         if costs:
             assert costs[0].payload_json['image_model_evidence'] == 'direct_request'

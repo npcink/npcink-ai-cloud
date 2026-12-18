@@ -96,6 +96,19 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
         self, request: ProviderExecutionRequest, response_json: dict[str, Any], latency_ms: int,
         *, sent_payload: dict[str, Any],
     ) -> ProviderExecutionResult:
+        # Keep native images[].url only for a provably identical single-image alias.
+        # Any mismatch must still hit the shared ambiguous_lists gate before delivery.
+        if (
+            request.endpoint_variant == "image_generations"
+            and self.base_url == self.direct_image_origin
+            and sent_payload.get("model") == "Kwai-Kolors/Kolors"
+            and isinstance(images := response_json.get("images"), list)
+            and len(images) == 1 and isinstance(images[0], dict)
+            and images[0].keys() == {"url"} and isinstance(images[0]["url"], str)
+            and response_json.get("data") == images
+        ):
+            response_json = response_json.copy()
+            del response_json["data"]
         if request.endpoint_variant != "embeddings" or sent_payload.get("model") != VL_MODEL:
             return super()._build_http_result(
                 request, response_json, latency_ms, sent_payload=sent_payload,
