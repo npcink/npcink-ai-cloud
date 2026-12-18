@@ -1851,7 +1851,7 @@ def test_save_connection_rejects_unsupported_kind(
                 }
             )
         assert exc_info.value.status_code == 400
-        assert exc_info.value.error_code == "provider_connection.kind_unsupported"
+        assert exc_info.value.error_code == "provider_connection.unsupported_provider_kind"
         with get_session(database_url) as session:
             assert session.get(ProviderConnection, "invalid_kind") is None
     finally:

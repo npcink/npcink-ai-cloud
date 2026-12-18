@@ -37,6 +37,8 @@ COMPAT = "openai_compatible"
         ("siliconflow", "embedding_provider", "https://proxy.invalid"),
         ("ollama", COMPAT, "http://host.invalid:11434/v1"),
         ("openai", COMPAT, "https://api.openai.com/v1"),
+        ("xai", COMPAT, "https://api.x.ai/v1"),
+        ("archived", "unlisted_adapter", DS),
         ("router", "openrouter", ""),
         ("vllm", "vllm", DS),
         ("anthropic", "anthropic", "https://api.anthropic.com"),
@@ -89,9 +91,16 @@ def test_model_entry_blocks_writes_and_old_rows(tmp_path: Path, provider, kind, 
     with pytest.raises(ProviderConnectionAdminError):
         service.test_connection("custom_slot")
     assert service.list_connections()["connections"][0]["status"] == "unsupported"
+    with pytest.raises(ProviderConnectionAdminError):
+        service.save_connection({**body, "enabled": False}, operation="update")
     disabled = service.save_connection(
-        {**body, "enabled": False, "credential": ""}, operation="update"
+        {**body, "enabled": False, "credential": "", "display_name": "overwrite"},
+        operation="update",
     )
+    with get_session(db) as session:
+        row = session.get(ProviderConnection, "custom_slot")
+        assert row.display_name == "legacy" and row.secret_ciphertext is None
+        assert row.config_json == {"provider_id": provider, "kind": kind}
     assert disabled["status"] == "disabled" and not disabled["configured"]
 
 

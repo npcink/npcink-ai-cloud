@@ -708,7 +708,7 @@ class OpenAIProviderAdapter:
             return client.post(endpoint_path, json=payload)
 
         request_options: dict[str, Any] = {"json": payload}
-        if endpoint_path == "/images/edits" and not self._uses_xai_json_image_edits():
+        if endpoint_path == "/images/edits":
             files = payload.get("_multipart_files")
             if not isinstance(files, list) or not files:
                 raise ProviderExecutionError(
@@ -751,13 +751,6 @@ class OpenAIProviderAdapter:
                 request=streamed_response.request,
                 extensions=streamed_response.extensions,
             )
-
-    def _uses_xai_json_image_edits(self) -> bool:
-        """xAI's image edit endpoint uses JSON ImageUrl inputs, not multipart."""
-        try:
-            return urlsplit(self.base_url).hostname == "api.x.ai"
-        except ValueError:
-            return False
 
     def _build_client(self, request_timeout_ms: int, endpoint_variant: str = "") -> httpx.Client:
         timeout_seconds = min(
@@ -836,25 +829,17 @@ class OpenAIProviderAdapter:
                 "model": runtime_model_id,
                 "prompt": self._resolve_image_generation_prompt(options),
             }
-            if self._uses_xai_json_image_edits():
-                encoded_image = base64.b64encode(image_bytes).decode("ascii")
-                image_payload["image"] = {
-                    "url": f"data:{image_mime_type.strip()};base64,{encoded_image}"
-                }
-            else:
-                image_payload["_multipart_files"] = [
+            image_payload["_multipart_files"] = [
+                (
+                    "image",
                     (
-                        "image",
-                        (
-                            str(options.get("image_filename") or "source-image"),
-                            image_bytes,
-                            image_mime_type.strip(),
-                        ),
-                    )
-                ]
-            self._apply_image_edit_request_options(
-                image_payload, options, xai_json=self._uses_xai_json_image_edits()
-            )
+                        str(options.get("image_filename") or "source-image"),
+                        image_bytes,
+                        image_mime_type.strip(),
+                    ),
+                )
+            ]
+            self._apply_image_edit_request_options(image_payload, options)
             return "/images/edits", image_payload
 
         if request.endpoint_variant == "image_generations":
@@ -1610,12 +1595,10 @@ class OpenAIProviderAdapter:
     def _apply_image_edit_request_options(
         payload: dict[str, Any],
         options: dict[str, Any],
-        *,
-        xai_json: bool,
     ) -> None:
         if isinstance(options.get("n"), int):
             payload["n"] = max(1, min(MAX_PROVIDER_IMAGE_COUNT, int(options["n"])))
-        for key in (("user",) if xai_json else ("size", "quality", "user")):
+        for key in ("size", "quality", "user"):
             value = options.get(key)
             if isinstance(value, str) and value.strip():
                 payload[key] = value.strip()

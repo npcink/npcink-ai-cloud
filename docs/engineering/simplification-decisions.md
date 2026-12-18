@@ -1,5 +1,7 @@
 # 系统简化决策与禁止重复建设清单
 
+**退役类型不再注册（2026-12-18）。** 不为 Anthropic、LiteLLM（含 gateway）、vLLM、TEI、OpenRouter 或未来退役类型维护第二份可解析名单。保存、目录预览和运行以 `provider_connections/admission.py` 为准。旧行按原身份和地址仅可停用、清凭据，不能借机改配置。环境凭据拒绝、历史诊断和目录来源过滤是安全边界，不是可用厂商。MiniMax 保留但不启用；删除 `api.x.ai` 主机特判和 JSON 内嵌图片编辑协议，因无准入连接；通用编辑只保留 multipart，不按主机猜协议。Grok 名称仍被图片交接合同引用，不是 xAI 连接。
+
 **连接模板退出（2026-12-18）。** 不再维护 `admin.provider_template_*` 旧模板说明；现有连接以受控预设为准。保留 LiteLLM、vLLM、OpenRouter、TEI 的历史类型显示及 Jina 历史错误解释。恢复模板前须先确认真实调用方、准入和预算，不能仅凭旧类型名恢复执行。
 
 **P3 按调用方退役（2026-12-18）。** `probe_image_generation` 入口只接受 `image_generations`，移除不可达的编辑上传样本与重复判断；不影响图片编辑业务、单张人民币预占或输出主机校验。仅在批准独立编辑探测、明确输入安全与预算合同后再考虑恢复。旧 USD 派发守卫须等[剩余调用方](system-simplification.md)逐项迁移；保留暂停实现、缺价保护、在途和历史回执，不能把缺量当零。
