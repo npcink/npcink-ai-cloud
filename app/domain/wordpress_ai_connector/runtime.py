@@ -411,8 +411,27 @@ class WordPressOperationRuntime:
                     error_message="Workspace output is incomplete",
                 )
             calls = provider_output.get("tool_calls")
+            if finish_reason and finish_reason.lower() not in {
+                "stop", "end_turn", "stop_sequence", "completed", "complete", "end",
+                "tool_calls",
+            }:
+                return ProviderOutputDecision(
+                    accepted=False,
+                    output={},
+                    error_code="provider.output_incomplete",
+                    error_message="Workspace output is incomplete",
+                )
+            if finish_reason and finish_reason.lower() == "tool_calls" and (
+                not isinstance(calls, list) or not calls
+            ):
+                return ProviderOutputDecision(
+                    accepted=False,
+                    output={},
+                    error_code="provider.workspace_tool_call_invalid",
+                    error_message="Workspace tool call result is empty",
+                )
             if calls is not None:
-                if not isinstance(calls, list) or len(calls) > 1:
+                if not isinstance(calls, list) or not calls or len(calls) > 2:
                     return ProviderOutputDecision(
                         accepted=False,
                         output={},
@@ -428,11 +447,20 @@ class WordPressOperationRuntime:
                     if isinstance(name, str) and name:
                         declared.add(name)
                 projected = []
+                seen_call_ids = {
+                    call.get("id")
+                    for item in input_payload.get("input", [])
+                    if isinstance(item, dict)
+                    for call in item.get("tool_calls", [])
+                    if isinstance(call, dict) and isinstance(call.get("id"), str)
+                }
                 for call in calls:
                     if (
                         not isinstance(call, dict)
                         or call.get("type") != "function"
                         or not isinstance(call.get("id"), str)
+                        or not call.get("id").strip()
+                        or call.get("id") in seen_call_ids
                     ):
                         return ProviderOutputDecision(
                             accepted=False,
@@ -454,8 +482,10 @@ class WordPressOperationRuntime:
                             error_message="Workspace tool call is invalid",
                         )
                     try:
-                        args = json.loads(function["arguments"])
-                    except json.JSONDecodeError:
+                        args = json.loads(
+                            function["arguments"], parse_constant=_reject_non_json_constant
+                        )
+                    except (json.JSONDecodeError, ValueError):
                         return ProviderOutputDecision(
                             accepted=False,
                             output={},
@@ -472,13 +502,7 @@ class WordPressOperationRuntime:
                     projected.append(
                         {"id": call["id"], "name": function["name"], "arguments": args}
                     )
-                if self._extract_provider_output_text(provider_output):
-                    return ProviderOutputDecision(
-                        accepted=False,
-                        output={},
-                        error_code="provider.workspace_output_invalid",
-                        error_message="Workspace mixed tool call and text output",
-                    )
+                    seen_call_ids.add(call["id"])
                 return ProviderOutputDecision(accepted=True, output={"function_calls": projected})
             text = self._extract_provider_output_text(provider_output)
             if not text or len(text) > 24000:

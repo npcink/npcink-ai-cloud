@@ -79,6 +79,9 @@ WORKSPACE_ALLOWED_TOOLS = frozenset(
         "wpab__ai__read-content-bodies",
         "wpab__ai__get-site-info",
         "wpab__ai__find-admin-screens",
+        "wpab__npcink-workspace__list-posts",
+        "wpab__npcink-workspace__check-post",
+        "wpab__npcink-workspace__list-terms",
     }
 )
 
@@ -286,7 +289,7 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                 "wordpress_operation.workspace_request_invalid",
                 "Workspace read-only request requires bounded messages and tools",
             )
-        if not 1 <= len(request["messages"]) <= 24 or not 1 <= len(request["tools"]) <= 4:
+        if not 1 <= len(request["messages"]) <= 24 or not 1 <= len(request["tools"]) <= 7:
             raise WordPressOperationContractViolation(
                 "wordpress_operation.workspace_request_invalid",
                 "Workspace read-only history or tool count exceeds the limit",
@@ -350,6 +353,7 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
         pending: dict[str, str] = {}
         seen_call_ids: set[str] = set()
         for message in request["messages"]:
+            message_call_count = 0
             if (
                 not isinstance(message, dict)
                 or set(message) != {"role", "parts"}
@@ -382,9 +386,12 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                     )
                 if kind == "function_call":
                     call_id, name = part.get("id"), part.get("name")
+                    message_call_count += 1
                     if (
-                        not isinstance(call_id, str)
-                        or not call_id
+                        message_call_count > 2
+                        or message.get("role") != "model"
+                        or not isinstance(call_id, str)
+                        or not call_id.strip()
                         or call_id in seen_call_ids
                         or not isinstance(name, str)
                         or name not in declared_tools
@@ -394,12 +401,18 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
                             "wordpress_operation.workspace_call_invalid",
                             "Workspace function call is invalid",
                         )
+                    if len(pending) >= 2:
+                        raise WordPressOperationContractViolation(
+                            "wordpress_operation.workspace_call_invalid",
+                            "Workspace has too many unresolved function calls",
+                        )
                     pending[call_id] = name
                     seen_call_ids.add(call_id)
                 if kind == "function_response":
                     call_id, name = part.get("id"), part.get("name")
                     if (
-                        not isinstance(call_id, str)
+                        message.get("role") != "user"
+                        or not isinstance(call_id, str)
                         or call_id not in pending
                         or pending.get(call_id) != name
                         or not isinstance(part.get("response"), dict)
@@ -412,7 +425,7 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
         if pending:
             raise WordPressOperationContractViolation(
                 "wordpress_operation.workspace_call_invalid",
-                "Workspace may return at most one unresolved function call",
+                "Workspace function calls must have paired responses",
             )
         return {**value, "task": task, "request": request}
 
