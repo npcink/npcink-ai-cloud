@@ -65,8 +65,23 @@ WP_AI_CONNECTOR_IMAGE_BASE64_MAGIC_PATTERN = re.compile(
 )
 
 WP_AI_CONNECTOR_ALLOWED_TASKS = frozenset(
-    {"alt_text_suggest", "text_generation", "editorial_notes", "image_editing"}
+    {
+        "alt_text_suggest",
+        "text_generation",
+        "editorial_notes",
+        "image_editing",
+        "workspace_readonly",
+    }
 )
+WORKSPACE_ALLOWED_TOOLS = frozenset(
+    {
+        "wpab__ai__search-content",
+        "wpab__ai__read-content-bodies",
+        "wpab__ai__get-site-info",
+        "wpab__ai__find-admin-screens",
+    }
+)
+
 # A projected Ability must not reopen any of the old native editor routes.
 RETIRED_NATIVE_TEXT_TASKS = frozenset(
     {
@@ -259,6 +274,147 @@ def validate_wordpress_operation_contract(value: Any) -> dict[str, Any]:
         request = validate_alt_text_suggest_request(request)
     elif task == "image_editing":
         request = validate_image_editing_request(request)
+
+    if task == "workspace_readonly":
+        allowed = {"messages", "tools", "system_instruction", "max_tokens"}
+        if (
+            set(request) - allowed
+            or not isinstance(request.get("messages"), list)
+            or not isinstance(request.get("tools"), list)
+        ):
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.workspace_request_invalid",
+                "Workspace read-only request requires bounded messages and tools",
+            )
+        if not 1 <= len(request["messages"]) <= 24 or not 1 <= len(request["tools"]) <= 4:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.workspace_request_invalid",
+                "Workspace read-only history or tool count exceeds the limit",
+            )
+        if (
+            not isinstance(request.get("system_instruction", ""), str)
+            or len(request.get("system_instruction", "")) > 12000
+        ):
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.workspace_request_invalid",
+                "Workspace system instruction exceeds the limit",
+            )
+        if (
+            isinstance(request.get("max_tokens", 16384), bool)
+            or not isinstance(request.get("max_tokens", 16384), int)
+            or not 1 <= request.get("max_tokens", 16384) <= 16384
+        ):
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.workspace_request_invalid",
+                "Workspace max_tokens is outside the limit",
+            )
+        declared_tools = set()
+        for tool in request["tools"]:
+            if (
+                not isinstance(tool, dict)
+                or set(tool) - {"type", "name", "description", "parameters", "annotations"}
+                or tool.get("type", "function") != "function"
+            ):
+                raise WordPressOperationContractViolation(
+                    "wordpress_operation.workspace_tool_invalid",
+                    "Workspace tool declaration is invalid",
+                )
+            name = tool.get("name")
+            if (
+                not isinstance(name, str)
+                or name not in WORKSPACE_ALLOWED_TOOLS
+                or name in declared_tools
+            ):
+                raise WordPressOperationContractViolation(
+                    "wordpress_operation.workspace_tool_invalid",
+                    "Workspace tool is not in the read-only allowlist",
+                )
+            if not isinstance(tool.get("parameters"), dict) or not isinstance(
+                tool.get("description", ""), str
+            ):
+                raise WordPressOperationContractViolation(
+                    "wordpress_operation.workspace_tool_invalid", "Workspace tool schema is invalid"
+                )
+            annotations = tool.get("annotations")
+            if (
+                not isinstance(annotations, dict)
+                or annotations.get("readonly") is not True
+                or annotations.get("destructive") is not False
+                or annotations.get("open_world") is not False
+            ):
+                raise WordPressOperationContractViolation(
+                    "wordpress_operation.workspace_tool_invalid",
+                    "Workspace tool annotations are invalid",
+                )
+            declared_tools.add(name)
+        pending: dict[str, str] = {}
+        seen_call_ids: set[str] = set()
+        for message in request["messages"]:
+            if (
+                not isinstance(message, dict)
+                or set(message) != {"role", "parts"}
+                or not isinstance(message.get("role"), str)
+                or message["role"] not in {"user", "model"}
+                or not isinstance(message["parts"], list)
+                or not message["parts"]
+            ):
+                raise WordPressOperationContractViolation(
+                    "wordpress_operation.workspace_message_invalid",
+                    "Workspace message shape is invalid",
+                )
+            for part in message["parts"]:
+                if (
+                    not isinstance(part, dict)
+                    or not isinstance(part.get("type"), str)
+                    or part.get("type") not in {"text", "function_call", "function_response"}
+                ):
+                    raise WordPressOperationContractViolation(
+                        "wordpress_operation.workspace_part_invalid",
+                        "Workspace message part is invalid",
+                    )
+                kind = part.get("type")
+                if kind == "text" and (
+                    not isinstance(part.get("text"), str) or not part.get("text")
+                ):
+                    raise WordPressOperationContractViolation(
+                        "wordpress_operation.workspace_part_invalid",
+                        "Workspace text part is invalid",
+                    )
+                if kind == "function_call":
+                    call_id, name = part.get("id"), part.get("name")
+                    if (
+                        not isinstance(call_id, str)
+                        or not call_id
+                        or call_id in seen_call_ids
+                        or not isinstance(name, str)
+                        or name not in declared_tools
+                        or not isinstance(part.get("arguments"), dict)
+                    ):
+                        raise WordPressOperationContractViolation(
+                            "wordpress_operation.workspace_call_invalid",
+                            "Workspace function call is invalid",
+                        )
+                    pending[call_id] = name
+                    seen_call_ids.add(call_id)
+                if kind == "function_response":
+                    call_id, name = part.get("id"), part.get("name")
+                    if (
+                        not isinstance(call_id, str)
+                        or call_id not in pending
+                        or pending.get(call_id) != name
+                        or not isinstance(part.get("response"), dict)
+                    ):
+                        raise WordPressOperationContractViolation(
+                            "wordpress_operation.workspace_response_invalid",
+                            "Workspace function response does not match a prior call",
+                        )
+                    del pending[call_id]
+        if pending:
+            raise WordPressOperationContractViolation(
+                "wordpress_operation.workspace_call_invalid",
+                "Workspace may return at most one unresolved function call",
+            )
+        return {**value, "task": task, "request": request}
 
     task_contract = request.get("task_contract")
     if task_contract is not None:

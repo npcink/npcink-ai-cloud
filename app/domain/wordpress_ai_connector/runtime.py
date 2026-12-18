@@ -96,6 +96,81 @@ class WordPressOperationRuntime:
             return self._build_standard_text_generation_provider_input(
                 scene_request=scene_request,
             )
+        if task == "workspace_readonly":
+            tools = []
+            for tool in scene_request.get("tools", []):
+                if not isinstance(tool, dict):
+                    continue
+                name = str(tool.get("name") or "").strip()
+                if not name or not name.startswith("wpab__"):
+                    continue
+                tools.append(
+                    {
+                        "type": "function",
+                        "function": {
+                            "name": name,
+                            "description": str(tool.get("description") or "")[:1000],
+                            "parameters": tool.get("parameters")
+                            if isinstance(tool.get("parameters"), dict)
+                            else {"type": "object"},
+                            "strict": False,
+                        },
+                    }
+                )
+            responses_input = []
+            system_instruction = str(scene_request.get("system_instruction") or "").strip()
+            if system_instruction:
+                responses_input.append({"role": "system", "content": system_instruction})
+            for message in scene_request["messages"]:
+                role = "user" if message.get("role") == "user" else "assistant"
+                text_parts = []
+                calls = []
+                for part in message["parts"]:
+                    if part.get("type") == "text":
+                        text_parts.append(str(part.get("text") or ""))
+                    elif part.get("type") == "function_call":
+                        calls.append(
+                            {
+                                "type": "function",
+                                "id": part.get("id"),
+                                "function": {
+                                    "name": part.get("name"),
+                                    "arguments": json.dumps(
+                                        part.get("arguments") or {},
+                                        ensure_ascii=False,
+                                        separators=(",", ":"),
+                                    ),
+                                },
+                            }
+                        )
+                    elif part.get("type") == "function_response":
+                        responses_input.append(
+                            {
+                                "role": "tool",
+                                "tool_call_id": part.get("id"),
+                                "content": json.dumps(
+                                    part.get("response") or {},
+                                    ensure_ascii=False,
+                                    separators=(",", ":"),
+                                ),
+                            }
+                        )
+                if text_parts or calls:
+                    item = {"role": role, "content": "\n".join(text_parts)}
+                    if calls:
+                        item["tool_calls"] = calls
+                    responses_input.append(item)
+            return {
+                "input": responses_input,
+                "tools": tools,
+                "max_output_tokens": int(scene_request.get("max_tokens") or 16384),
+                "temperature": 0.0,
+                "metadata": {
+                    "source_surface": "wordpress_ai_connector",
+                    "task": "workspace_readonly",
+                    "suggestion_only": True,
+                },
+            }
 
         return self._build_registered_or_editorial_input(task, scene_request)
 
@@ -327,6 +402,93 @@ class WordPressOperationRuntime:
             normalization_input["_grounded_context"] = grounded_context
         metadata = self._dict_or_empty(input_payload.get("metadata"))
         task = metadata.get("task")
+        if task == "workspace_readonly":
+            if provider_output.get("response_status") in ("incomplete", "failed", "cancelled"):
+                return ProviderOutputDecision(
+                    accepted=False,
+                    output={},
+                    error_code="provider.output_incomplete",
+                    error_message="Workspace output is incomplete",
+                )
+            calls = provider_output.get("tool_calls")
+            if calls is not None:
+                if not isinstance(calls, list) or len(calls) > 1:
+                    return ProviderOutputDecision(
+                        accepted=False,
+                        output={},
+                        error_code="provider.workspace_tool_call_invalid",
+                        error_message="Workspace returned too many tool calls",
+                    )
+                declared = set()
+                for tool in input_payload.get("tools", []):
+                    if not isinstance(tool, dict):
+                        continue
+                    function = tool.get("function")
+                    name = function.get("name") if isinstance(function, dict) else tool.get("name")
+                    if isinstance(name, str) and name:
+                        declared.add(name)
+                projected = []
+                for call in calls:
+                    if (
+                        not isinstance(call, dict)
+                        or call.get("type") != "function"
+                        or not isinstance(call.get("id"), str)
+                    ):
+                        return ProviderOutputDecision(
+                            accepted=False,
+                            output={},
+                            error_code="provider.workspace_tool_call_invalid",
+                            error_message="Workspace tool call is invalid",
+                        )
+                    function = call.get("function")
+                    if (
+                        not isinstance(function, dict)
+                        or not isinstance(function.get("name"), str)
+                        or function.get("name") not in declared
+                        or not isinstance(function.get("arguments"), str)
+                    ):
+                        return ProviderOutputDecision(
+                            accepted=False,
+                            output={},
+                            error_code="provider.workspace_tool_call_invalid",
+                            error_message="Workspace tool call is invalid",
+                        )
+                    try:
+                        args = json.loads(function["arguments"])
+                    except json.JSONDecodeError:
+                        return ProviderOutputDecision(
+                            accepted=False,
+                            output={},
+                            error_code="provider.workspace_tool_call_invalid",
+                            error_message="Workspace tool arguments are invalid",
+                        )
+                    if not isinstance(args, dict):
+                        return ProviderOutputDecision(
+                            accepted=False,
+                            output={},
+                            error_code="provider.workspace_tool_call_invalid",
+                            error_message="Workspace tool arguments are invalid",
+                        )
+                    projected.append(
+                        {"id": call["id"], "name": function["name"], "arguments": args}
+                    )
+                if self._extract_provider_output_text(provider_output):
+                    return ProviderOutputDecision(
+                        accepted=False,
+                        output={},
+                        error_code="provider.workspace_output_invalid",
+                        error_message="Workspace mixed tool call and text output",
+                    )
+                return ProviderOutputDecision(accepted=True, output={"function_calls": projected})
+            text = self._extract_provider_output_text(provider_output)
+            if not text or len(text) > 24000:
+                return ProviderOutputDecision(
+                    accepted=False,
+                    output={},
+                    error_code="provider.workspace_output_invalid",
+                    error_message="Workspace returned no usable text",
+                )
+            return ProviderOutputDecision(accepted=True, output={"output_text": text})
         if task == "text_generation" and (
             provider_output.get("response_status") in ("incomplete", "failed", "cancelled")
             or (finish_reason and finish_reason.lower() not in {

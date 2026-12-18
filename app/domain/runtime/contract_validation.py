@@ -11,6 +11,7 @@ from app.domain.cloud_batch_runtime.contracts import (
     validate_cloud_batch_runtime_contract,
 )
 from app.domain.connector_runtime.contracts import (
+    CONNECTOR_RUNTIME_ABILITIES,
     CONNECTOR_RUNTIME_CHANNEL,
     ConnectorRuntimeContractViolation,
     validate_connector_runtime_envelope,
@@ -330,6 +331,30 @@ class RuntimeContractValidator:
             channel=request.channel,
             input_payload=request.input_payload,
         )
+        if envelope["operation_contract"]["task"] == "workspace_readonly":
+            if request.execution_pattern != "inline" or request.callback_url:
+                raise RuntimeExecutionContractError(
+                    "connector_runtime.workspace_inline_required",
+                    "Workspace read-only execution requires inline delivery",
+                )
+            if (
+                request.storage_mode != RUNTIME_STORAGE_MODE_NO_STORE
+                or request.retention_ttl != 0
+                or request.retry_max != 0
+            ):
+                raise RuntimeExecutionContractError(
+                    "connector_runtime.workspace_storage_invalid",
+                    (
+                        "Workspace read-only execution requires no_store, zero retention, "
+                        "and no retries"
+                    ),
+                )
+            if request.policy.get("allow_fallback") is True:
+                raise RuntimeExecutionContractError(
+                    "connector_runtime.workspace_fallback_forbidden",
+                    "Workspace read-only execution does not allow provider fallback",
+                )
+
         if request.timeout_seconds > WP_AI_CONNECTOR_MAX_TIMEOUT_SECONDS:
             raise RuntimeExecutionContractError(
                 "connector_runtime.timeout_exceeded",
@@ -440,6 +465,10 @@ class RuntimeContractValidator:
         # Toolbox's explicit zero with fallback disabled preserves a single
         # runtime attempt even if a later commercial policy offers more.
         if (
+            request.ability_name in CONNECTOR_RUNTIME_ABILITIES
+            and isinstance(request.input_payload.get("operation_contract"), dict)
+            and request.input_payload["operation_contract"].get("task") == "workspace_readonly"
+        ) or (
             request.ability_name == "npcink-toolbox/ai-content-support"
             and request.contract_version == "hosted_ai_content_support.v1"
             and request.explicit_zero_retries
