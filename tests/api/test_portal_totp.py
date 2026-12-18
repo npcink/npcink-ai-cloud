@@ -37,16 +37,20 @@ def enable(setup):
     start = client.post("/portal/v1/totp/setup/start")
     assert start.status_code == 200
     data = start.json()["data"]
+    setup_code = proof(url, client)
     response = client.post(
         "/portal/v1/totp/setup/confirm",
         json={
-            "code": proof(url, client),
+            "code": setup_code,
             "setup_id": data["setup_id"],
         },
     )
     assert response.status_code == 200
     codes = response.json()["data"]["recovery_codes"]
     assert len(codes) == len(set(codes)) == 8
+    # Keep the exact setup proof so the replay assertion cannot cross a 30-second
+    # TOTP boundary while the test is setting up the login challenge.
+    data["_setup_code"] = setup_code
     return old, codes, data
 
 
@@ -205,9 +209,9 @@ def test_recovery_login_single_use_and_no_hash_or_secrets_in_session(setup):
 
 def test_counter_across_setup_login_and_attempt_commit(setup):
     url, client, _ = setup
-    enable(setup)
+    _, _, setup_data = enable(setup)
     primary(setup)
-    reused = proof(url, client)
+    reused = setup_data["_setup_code"]
     failed = client.post("/portal/v1/totp/challenge/complete", json={"code": reused})
     assert failed.status_code == 401
     with get_session(url) as s:
