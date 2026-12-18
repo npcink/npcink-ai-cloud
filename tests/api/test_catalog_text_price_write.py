@@ -293,7 +293,10 @@ def test_retired_text_protocol_cannot_be_priced_even_with_evidence(quote_setup, 
 
 
 @pytest.mark.parametrize("case", ["missing", "expired", "failed", "different"])
-def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(quote_setup, case):
+@pytest.mark.parametrize("feature", ["text", "vision", "text_generation"])
+def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(
+    quote_setup, case, feature,
+):
     url, client, _, payload = quote_setup
     seed_site_auth(url, site_id="site_alpha", scopes=["runtime:execute", "runtime:read"])
     proof = select(CatalogCapabilityEvidence).where(
@@ -301,6 +304,7 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(quo
         CatalogCapabilityEvidence.capability == "text",
     )
     with get_session(url) as session:
+        session.get_one(CatalogModel, "beta/flash").feature = feature
         session.get_one(Site, "site_alpha").site_url = CONNECTOR_SITE_URL
         session.get_one(RoutingBinding, "wp-ai.short-text").candidate_instance_ids = ["beta_text"]
         session.add(ServiceSetting(
@@ -346,7 +350,10 @@ def test_responses_quote_does_not_qualify_shared_text_runtime_or_admin_trial(quo
         json={"model_id": "beta/flash", "prompt": "fixture"},
     )
     assert trial.status_code == 409, trial.text
-    assert trial.json()["error_code"] == "model_test.native_pricing_unavailable"
+    assert trial.json()["error_code"] == (
+        "model_test.catalog_unconfirmed" if feature == "text_generation"
+        else "model_test.native_pricing_unavailable"
+    )
     with get_session(url) as session:
         for table in (ProviderBudgetClaim, ProviderCallRecord, RunRecord):
             assert session.scalar(select(table)) is None

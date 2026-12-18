@@ -370,13 +370,11 @@ class CatalogService:
                 raise unverified()
             # Bootstrap one bound tariff for the first fixed text or image probe. A price
             # is not capability evidence; consumers must verify the route separately.
-            can_price_before_probe = (
-                len(instances) == 1
-                and (capability, model.feature, target.endpoint_variant) in {
-                    ("text", "text", "responses"),
-                    ("image_generation", "image_generation", "image_generations"),
-                }
-            )
+            # Model family compatibility was checked above; vision models can generate text.
+            can_price_before_probe = len(instances) == 1 and (capability, endpoint_variant) in {
+                ("text", "responses"),
+                ("image_generation", "image_generations"),
+            }
             if not can_price_before_probe and not capability_evidence_is_current(
                 repository.get_capability_evidence(
                     instance_id=instance_id, capability=capability, route_fingerprint=fingerprint,
