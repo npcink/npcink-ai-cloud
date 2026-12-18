@@ -448,7 +448,7 @@ def test_native_bad_or_unused_metering_leaves_original_claims(
                             0,
                         ),
                         dispatch_request=receipt.dispatch_request,
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                     ):
                         pass
                 else:
@@ -469,7 +469,7 @@ def reserve_usd_then_set_cny(
     old_run, old_request = _budget_run(run_id)
     old = budget.reserve_legacy(
         session=session, run=old_run, provider_id="openai", model_id=old_request.model_id,
-        request=old_request,
+        request=replace(old_request, endpoint_variant="responses"),
     )
     assert old is not None
     # Replace the policy, not the existing USD claims or their counters.
@@ -503,7 +503,7 @@ def finish_bound(
     usage: NormalizedProviderUsage | None = USAGE,
 ) -> ProviderCallRecord:
     candidate = RoutingCandidate(command.provider_id, command.model_id, command.instance_id,
-                                 "chat_completions", command.region, 100, "healthy")
+                                 "responses", command.region, 100, "healthy")
     bogus = {"provider_id": "spoofed", "reasoning_tokens": 999, "cache_read_tokens": 99,
              "cost": 99, "raw": "spoofed"}
     outcome: ProviderExecutionResult | ProviderExecutionError
@@ -772,7 +772,7 @@ def test_invalid_cny_pairs_do_not_leave_partial_accounting_on_caught_error(
             drift, _ = native_request(RUN_ID, quote={**QUOTE, "revision": "different"})
             run.policy_json = drift.policy_json
         elif corruption == "changed-endpoint":
-            drift, _ = native_request(RUN_ID, endpoint="responses")
+            drift, _ = native_request(RUN_ID, endpoint="ollama_chat")
             run.policy_json = drift.policy_json
         elif corruption == "changed-route":
             run.policy_json = {
@@ -844,8 +844,8 @@ def test_cny_route_evidence_cannot_reuse_or_release_an_existing_pair(
         assert replay.replayed and replay.claim_ids == ids
         assert replay.estimated_cost_cny == reserved
         if change == "endpoint":
-            route["endpoint_variant"] = "responses"
-            request = replace(request, endpoint_variant="responses")
+            route["endpoint_variant"] = "chat_completions"
+            request = replace(request, endpoint_variant=route["endpoint_variant"])
             run.policy_json = {**original.policy_json, "routing_candidates": [route]}
         else:
             run.policy_json = {
@@ -928,7 +928,7 @@ def test_native_reservation_rejects_invalid_retry_without_occupancy(
 @pytest.mark.parametrize(("field", "value"), [
     ("replayed", None), ("dispatch_request", None), ("run_id", "different-run"),
     ("site_id", "different-site"), ("model_id", "different-model"),
-    ("instance_id", "different-instance"), ("endpoint_variant", "responses"),
+    ("instance_id", "different-instance"), ("endpoint_variant", "ollama_chat"),
     ("execution_kind", "vision"), ("retry_count", 1), ("skip_legacy_text_cost", False),
 ])
 def test_first_native_result_requires_matching_fresh_dispatch_receipt(

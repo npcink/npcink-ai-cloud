@@ -67,7 +67,7 @@ candidate is useful evidence. None alone proves the complete chain.
 | Resolve and execute | Npcink AI Cloud | signed `/runtime/resolve` and `/runtime/execute` | Cloud run record |
 | Task/profile mapping | Npcink AI Cloud | `title_generation -> wp-ai.short-text / content.short_text` | Cloud runtime profile and binding |
 | Provider selection | Npcink AI Cloud | catalog instance plus enabled `ProviderConnection` | catalog, connection, health, and route evidence |
-| Provider request | Provider adapter | endpoint-specific Responses or Chat Completions contract | Provider-call record |
+| Provider request | Provider adapter | Responses only, no protocol fallback | Provider-call record |
 | Result normalization | Cloud and Addon | `cloud_connector_result.v1`, `suggestion_only=true` | Cloud evidence and Addon validation |
 | Adoption/final write | WordPress editor | Insert/Accept, then normal Save/Update | WordPress post and revision truth |
 

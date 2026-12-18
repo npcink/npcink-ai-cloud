@@ -204,7 +204,7 @@ def test_disabled_capability_rejects_stale_binding_before_upstream_dispatch() ->
 
 
 @pytest.mark.parametrize(("feature", "endpoint"), [
-    ("text", "chat_completions"), ("vision", "chat_completions"), ("embedding", "embeddings"),
+    ("text", "responses"), ("vision", "responses"), ("embedding", "embeddings"),
 ])
 def test_unified_feature_correction_replaces_conflicting_catalog_capabilities(
     feature: str, endpoint: str,

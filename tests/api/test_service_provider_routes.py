@@ -16,10 +16,12 @@ from app.adapters.providers.base import (
     CatalogModelSeed,
     ProviderCatalogSnapshot,
 )
+from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.api.routes import service as service_routes
 from app.core.db import get_session
 from app.core.models import (
+    CatalogInstance,
     CatalogModel,
     ModelReferenceModel,
     ModelReferenceOverride,
@@ -41,6 +43,7 @@ from app.domain.hosted_model_defaults import (
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
+from app.domain.model_capabilities.evidence import text_dispatch_fingerprint
 from app.domain.model_references import MODELS_DEV_API_URL
 from app.domain.provider_connections import service as provider_connection_service
 from app.domain.provider_connections.service import ProviderConnectionAdminService
@@ -575,7 +578,7 @@ def test_admin_provider_connection_catalog_preview_fetches_models_without_persis
                     instances=[
                         CatalogInstanceSeed(
                             instance_id="mqzj-gpt55",
-                            endpoint_variant="chat_completions",
+                            endpoint_variant="responses",
                             region="test",
                         )
                     ],
@@ -660,7 +663,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
                     instances=[
                         CatalogInstanceSeed(
                             instance_id=f"{provider_id}-global-deepseek-chat",
-                            endpoint_variant="chat_completions",
+                            endpoint_variant="responses",
                             region="global",
                             capability_tags=["text", "balanced"],
                             is_default=True,
@@ -722,13 +725,19 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert test_data["receipt"]["audit_filters"]["event_kind"] == "provider_connection.test"
     assert "deepseek-secret-value" not in json.dumps(test_response.json())
 
-    # Persist a synthetic quote directly; the real CNY writer remains closed.
+    # Bind the synthetic operator quote to the exact Responses route and catalog revision.
     with get_session(database_url) as session:
-        model = session.get(CatalogModel, "deepseek/deepseek-chat")
-        assert model is not None
+        model = session.get_one(CatalogModel, "deepseek/deepseek-chat")
+        instance = session.scalars(select(CatalogInstance).where(
+            CatalogInstance.model_id == model.model_id,
+        )).one()
+        route = provider_connection_route(session.get_one(ProviderConnection, "deepseek"))
+        fingerprint = text_dispatch_fingerprint(instance, route)
+        assert fingerprint and instance.endpoint_variant == "responses"
         model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {
-            "unit": "per_million_tokens_cny", "source": "quote-private-marker",
-            "revision": "quote-private-marker", "price_input": 0, "price_output": 0,
+            "unit": "per_million_tokens_cny", "source": "operator_text_price_cny",
+            "revision": model.revision, "route_fingerprint": fingerprint,
+            "price_input": 0, "price_output": 0,
             "price_cache_write": 5,
         }}
         session.commit()
@@ -749,7 +758,8 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert deepseek_instances[0]["provider_display_name"] == "DeepSeek"
     assert deepseek_instances[0]["adapter_type"] == "openai"
     assert deepseek_instances[0]["model_id"] == "deepseek/deepseek-chat"
-    assert "quote-private-marker" not in routing_response.text
+    assert fingerprint not in routing_response.text
+    assert "operator_text_price_cny" not in routing_response.text
     native = deepseek_instances[0][TEXT_PRICE_CNY]
     assert native["status"] == "ready"
     assert native["rates"]["price_input"] == 0
@@ -907,7 +917,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
             **row.config_json,
             "model_ids": ["gpt-5.4-mini", "gpt-5.5", "gpt-5.6-sol"],
             "model_metadata_overrides": {"gpt-5.4-mini": {
-                "endpoint_variant": "chat_completions", "source": "admin", "revision": "1",
+                "endpoint_variant": "responses", "source": "admin", "revision": "1",
                 "price_input": 1.25, "price_output": 2.5,
             }},
         }
@@ -933,7 +943,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         if item["provider_id"] == "openai"
     }
     assert set(candidates) == {"gpt-5.4-mini", "gpt-5.5"}
-    assert candidates["gpt-5.4-mini"]["endpoint_variant"] == "chat_completions"
+    assert candidates["gpt-5.4-mini"]["endpoint_variant"] == "responses"
     assert {"price_input", "price_output"}.isdisjoint(candidates["gpt-5.4-mini"])
     with get_session(database_url) as session:
         saved = session.get_one(ProviderConnection, "partial_gateway")

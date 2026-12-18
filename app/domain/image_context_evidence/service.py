@@ -243,9 +243,6 @@ def _build_provider_input(
     responses_content: list[dict[str, Any]] = [
         {"type": "input_text", "text": json.dumps(prompt_context, ensure_ascii=False)}
     ]
-    chat_content: list[dict[str, Any]] = [
-        {"type": "text", "text": json.dumps(prompt_context, ensure_ascii=False)}
-    ]
     for item in items:
         label = (
             f"attachment_id={item['attachment_id']} title={item['title']} "
@@ -267,19 +264,11 @@ def _build_provider_input(
                 {"type": "input_image", "image_url": image_url},
             ]
         )
-        chat_content.extend(
-            [
-                {"type": "text", "text": label},
-                {"type": "image_url", "image_url": {"url": image_url}},
-            ]
-        )
 
     return {
         "input": [{"role": "user", "content": responses_content}],
-        "messages": [{"role": "user", "content": chat_content}],
         "params": {
             "temperature": 0.0,
-            "max_tokens": 1400,
             "max_output_tokens": 1400,
             "response_format": {"type": "json_object"},
         },

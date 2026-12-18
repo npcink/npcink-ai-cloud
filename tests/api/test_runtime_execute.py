@@ -4663,8 +4663,9 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
 
         payload = json.loads(request.content.decode("utf-8"))
         assert request.method == "POST"
-        assert request.url.path.endswith("/chat/completions")
-        assert payload["messages"][0]["content"] == "real http path"
+        assert request.url.path == "/v1/responses"
+        assert "messages" not in payload
+        assert payload["input"] == [{"role": "user", "content": "real http path"}]
         seen_temperatures.append(payload.get("temperature"))
         if upstream_error is not None and len(seen_temperatures) == 1:
             return httpx.Response(
@@ -4675,19 +4676,9 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
             200,
             json={
                 "model": "gpt-4.1-mini",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {
-                            "role": "assistant",
-                            "content": "transport-backed response",
-                        },
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 7,
-                    "completion_tokens": 4,
-                },
+                "status": "completed",
+                "output_text": "transport-backed response",
+                "usage": {"input_tokens": 7, "output_tokens": 4, "total_tokens": 11},
             },
         )
 

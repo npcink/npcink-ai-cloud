@@ -156,10 +156,7 @@ def execute_model_test(
             instance_id=instance.instance_id,
             endpoint_variant=instance.endpoint_variant,
             trace_id=uuid4().hex,
-            input_payload={
-                **single_user_input(instance.endpoint_variant, payload.prompt, None),
-                "params": {"max_tokens": MODEL_TEST_MAX_OUTPUT_TOKENS},
-            },
+            input_payload=single_user_input(instance.endpoint_variant, payload.prompt),
             policy={
                 "allow_fallback": False,
                 "admin_model_test": True,

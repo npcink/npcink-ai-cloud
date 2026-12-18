@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**Responses 单协议（2026-12-18，替代下方早期快照）。** 文本和视觉只发 `/responses`，目录、运行路由、费用预占和适配器均拒绝退役协议。MiniMax 仅音频，Advisor 保持暂停，M4 Ollama 配置命令只处理向量。旧索引无需迁移。WordPress ALT、图片取证不再双份传图。历史记录不是重建指令，详见[决策清单](simplification-decisions.md)。
+
 **#1555 后续（基线 `a0f6041e`，2026-12-18）。** 删除旧网关编辑条件、五家退役搜索服务共 14 项错误翻译映射、无 Settings 读方的 `RERANK_TOP_K` / `RERANK_TIMEOUT_SECONDS` 示例。图片目录种子与旧 profile 改为按用途命名，未改值、报价或路由。定向 pytest 484、Vitest 80、PC Chromium 4 项通过；未同步环境。
 
 **连接准入收口（2026-12-18，基线 `7a2b406b`）。** 删除注册表重复类型名单和保存／预览前的第二次判断。未知类型与退役类型统一返回 HTTP 400 `provider_connection.unsupported_provider_kind`，不再单列 `provider_connection.kind_unsupported`。仓内前端、Addon、Toolbox 未见旧错误码读方。见 [禁止复建清单](simplification-decisions.md) 和 [向量决策](provider-simplification.md#vector-dev-20261218)。
@@ -7,7 +9,7 @@
 **供应商收尾审计（2026-12-18，#1551、#1552 已合并，基线 `719aa707`）。** 退役模板已清理；本次未发现可再删的独立运行开关。封网准入、注册、协议、安全、预算与计量回归 512 项通过，非环境验收。
 
 - `provider_connections/admission.py` 按身份、类型、完整地址放行 DeepSeek、百炼 Qwen、SiliconFlow；Ollama 仅开发/测试。MiniMax 保留音频实现，不放开旧连接或暂停入口。未见 Token Plan 接线；测试明确拒绝 Coding 地址，不能据此判断账号套餐。
-- `registry.py` 的 OpenAI 样例只在开发/测试装配，HTTP 须显式地址。`openai.py` 未声明目录仍默认 Chat，Ollama 原生协议须显式声明；不是向 OpenAI 或其他协议失败重发。LiteLLM、vLLM、OpenRouter、TEI、Jina 未见可执行专属路径；保留历史诊断、停用、目录过滤和生产凭据拒绝。
+- `registry.py` 的 OpenAI 样例只在开发/测试装配，HTTP 须显式地址。当时的多协议默认已被本页顶部决定取代。LiteLLM、vLLM、OpenRouter、TEI、Jina 未见可执行专属路径；保留历史诊断、停用、目录过滤和生产凭据拒绝。
 - #1541（`19c11145`）已撤美元金额事件与自动换汇；`service_settings.py` 保留的保守预占下界用于下列旧守卫，不是 FX 写方。无原生金额凭证只记有效用量，不将旧正值换汇或把未知算免费。
 
 **P3 旧预算调用审计（2026-12-18，#1550 已合并 `1f1dad6e`）。** `runtime/provider_budget.py` 的 `reserve_legacy` 仍由 `claim_for_dispatch` 调用，非测试专用。`runtime/provider_execution.py` 未切换的非文本候选、`image_context_evidence/service.py` 专用视觉、`model_capabilities/probes.py` 的视觉、向量（含 `site_knowledge/vector_profile.py` 的 BGE 保存探测）及音频探测仍依赖旧保护；`advisor/service.py` 总结器暂停保留。文本与单张生成探测走人民币；`site_knowledge/service.py` 的 VL 分段走人民币，本地 Ollama 仍查旧回执防重。旧 USD 直调夹具验证历史、跨期与竞争，不是新业务入口。

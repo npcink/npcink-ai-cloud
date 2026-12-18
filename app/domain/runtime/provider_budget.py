@@ -24,7 +24,6 @@ from app.adapters.providers.base import (
 from app.adapters.providers.compatibility import (
     DEFAULT_OUTPUT_TOKEN_BUDGET,
     OUTPUT_TOKEN_LIMIT_KEYS,
-    TEXT_ENDPOINTS,
     NormalizedProviderUsage,
     estimate_provider_input_tokens,
     estimate_token_cost,
@@ -238,6 +237,10 @@ class ProviderBudgetService:
         request: ProviderExecutionRequest,
     ) -> ProviderBudgetClaimReceipt | None:
         """Idempotent reservation; callers that may send must use claim_for_dispatch."""
+        if request.execution_kind in ("text", "vision") and request.endpoint_variant != "responses":
+            raise ProviderExecutionError(
+                "provider.invalid_request", "unsupported text or vision endpoint", retryable=False,
+            )
         row = session.get(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
         if row is None or not row.enabled:
             return None
@@ -1648,7 +1651,10 @@ class ProviderBudgetService:
             params = {}
         policy = dict(request.policy)
         output_tokens: int | None = None
-        wire_key = "max_output_tokens" if request.endpoint_variant == "responses" else "max_tokens"
+        if request.endpoint_variant != "responses":
+            raise ProviderBudgetService._native_budget_error(
+                "CNY text requests require the Responses protocol"
+            )
         for options in (payload, params, policy):
             # Arbitrary wire extras can override the only trusted bound.
             if options.get("extra") not in (None, {}) or (
@@ -1664,14 +1670,9 @@ class ProviderBudgetService:
                 if output_tokens is not None and output_tokens != value:
                     raise ProviderBudgetService._native_budget_error("conflicting CNY text options")
                 output_tokens = value
-                if (
-                    request.endpoint_variant == "chat_completions"
-                    and key == "max_completion_tokens"
-                ):
-                    wire_key = key
         if output_tokens is None:
             output_tokens = DEFAULT_OUTPUT_TOKEN_BUDGET
-        payload[wire_key] = output_tokens
+        payload["max_output_tokens"] = output_tokens
         return replace(
             request, input_payload=payload, policy=policy, skip_legacy_text_cost=True,
         ), output_tokens
@@ -1724,7 +1725,7 @@ class ProviderBudgetService:
         frozen = policy.get(FROZEN_TEXT_ROUTES)
         proof = frozen.get(attempt.instance_id) if isinstance(frozen, dict) else None
         if (
-            not isinstance(endpoint, str) or endpoint not in TEXT_ENDPOINTS
+            endpoint != "responses"
             or not isinstance(proof, str) or re.fullmatch(r"[0-9a-f]{64}", proof) is None
         ):
             raise self._native_budget_error("CNY attempt requires a frozen text protocol and route")

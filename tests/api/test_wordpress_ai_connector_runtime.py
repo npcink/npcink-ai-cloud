@@ -954,7 +954,6 @@ def test_wordpress_ai_connector_runtime_executes_standard_text(
     )
     assert provider_input["input"].count(provider_input["text"]) == 1
     assert provider_input["max_output_tokens"] == 512 and "max_tokens" not in provider_input
-    assert provider_input["max_output_tokens"] == 512
     assert provider_input["metadata"]["source_surface"] == "wordpress_ai_connector"
     assert provider_input["metadata"]["suggestion_only"] is True
     assert "site_url" not in provider_input
@@ -1247,7 +1246,8 @@ def test_standard_text_uses_signed_runtime_and_fixed_profile(tmp_path: Path, sit
     assert result["output"]["output_text"].endswith("short title rationale")
     assert len(provider.requests) == 1
     sent = provider.requests[0].input_payload
-    assert sent["messages"] == [
+    assert "messages" not in sent
+    assert sent["input"] == [
         {"role": "system", "content": "Use the local instruction."},
         {"role": "user", "content": "A WordPress-owned prompt with no mapped task."},
     ]
@@ -1864,6 +1864,7 @@ def test_wordpress_ai_connector_runtime_accepts_registered_task_projection(
     ]
     assert "Generate the requested value" in provider_input["input"]
     assert "Return exactly one value" in provider_input["input"]
+    assert "messages" not in provider_input
     assert provider_input["max_output_tokens"] == 160 and "max_tokens" not in provider_input
     assert "generation_context_reason" not in provider_input["metadata"]
 
@@ -1948,14 +1949,15 @@ def test_wordpress_ai_connector_runtime_executes_alt_text_as_vision(
     assert provider.requests[0].profile_id == VISION_AI_PROFILE_ID
     provider_input = provider.requests[0].input_payload
     assert provider_input["metadata"]["task"] == "alt_text_suggest"
-    assert provider_input["max_tokens"] == 1536
+    assert "max_tokens" not in provider_input
     assert provider_input["max_output_tokens"] == 1536
     assert provider_input["temperature"] == 0.0
     responses_content = provider_input["input"][0]["content"]
     image_part = responses_content[-1]
     assert image_part["type"] == "input_image"
     assert image_part["image_url"].startswith("data:image/png;base64,")
-    assert "messages" in provider_input
+    assert "messages" not in provider_input
+    assert json.dumps(provider_input).count("data:image/") == 1
     public_json = json.dumps(data, ensure_ascii=False)
     assert "data:image/" not in public_json
     assert repr(provider.requests[0]).find("data:image/") == -1

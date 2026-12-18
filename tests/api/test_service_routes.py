@@ -460,10 +460,8 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
             lambda _: httpx.Response(
                 200,
                 json={
-                    "choices": [
-                        {"message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}
-                    ],
-                    "usage": {"prompt_tokens": 10, "completion_tokens": 2},
+                    "status": "completed", "output_text": "ok",
+                    "usage": {"input_tokens": 10, "output_tokens": 2, "total_tokens": 12},
                 },
             )
         )

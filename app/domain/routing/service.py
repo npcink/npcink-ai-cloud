@@ -172,6 +172,8 @@ class RoutingService:
 
         candidates = []
         for instance in instances:
+            if execution_kind in {"text", "vision"} and instance.endpoint_variant != "responses":
+                continue
             model = models_by_id.get(instance.model_id)
             if model is None or hosted_candidate_catalog_block(instance, model, allowlist):
                 continue

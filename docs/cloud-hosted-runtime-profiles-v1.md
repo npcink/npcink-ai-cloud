@@ -159,16 +159,9 @@ probe. Text price bindings derive from the text fingerprint too. Do not deploy
 this change alone: drain in-flight tasks, establish first-probe CNY funding, requalify each desired
 route and reissue bound prices before cutover. Never copy old evidence forward.
 
-For the development M4 Ollama connection, the configured **Text model**
-persists `endpoint_variant: ollama_chat` in the existing per-model operator
-metadata override, with a nonempty `source` and `revision`. The same Text model
-chain handles plain text, structured JSON, and image-input understanding; it is
-not duplicated into a user-visible vision model. Catalog refreshes must preserve
-that declared native transport. Upstream `/models` fields and model names cannot
-select it. The native request explicitly disables thinking and translates JSON
-object/schema output formats; the WordPress task and prompt ownership remain
-unchanged. This configuration is development evidence, not production model
-acceptance or proof of editorial quality.
+Text and vision use Responses exclusively. Saved retired endpoints are not
+fallbacks. Explicitly correct the declaration and requalify before selection.
+M4 Ollama is for local embeddings, not WordPress text or vision generation.
 
 New or moved candidates must be available, enabled by the provider model
 allowlist, compatible with the execution kind, and limited to a primary plus

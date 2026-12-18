@@ -11,7 +11,7 @@ const primaryInstance = {
   provider_display_name: 'Text Provider',
   adapter_type: 'openai_compatible',
   model_id: 'text-model-v1',
-  endpoint_variant: 'chat_completions',
+  endpoint_variant: 'responses',
   region: 'global',
   health_status: 'healthy',
   weight: 100,

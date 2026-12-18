@@ -93,7 +93,7 @@ def test_refresh_catalog_uses_one_unique_revision_for_multi_provider_batch(
                     instances=[
                         CatalogInstanceSeed(
                             instance_id="openai-us-east-text-balanced",
-                            endpoint_variant="chat_completions",
+                            endpoint_variant="responses",
                             region="us-east",
                             capability_tags=["text", "balanced"],
                             weight=100,
@@ -396,7 +396,7 @@ def test_wordpress_text_profile_ignores_embedding_only_provider_candidates(
                 instances=[
                     CatalogInstanceSeed(
                         instance_id="ollama-embedding-global-qwen2-5-1-5b",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="global",
                         capability_tags=["text", "balanced"],
                         weight=100,
@@ -794,14 +794,14 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
                 instances=[
                     CatalogInstanceSeed(
                         instance_id="openai-us-east-text-economy",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="us-east",
                         capability_tags=["text", "economy"],
                         weight=80,
                     ),
                     CatalogInstanceSeed(
                         instance_id="openai-us-east-text-balanced",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="us-east",
                         capability_tags=["text", "balanced"],
                         is_default=True,
@@ -825,7 +825,7 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
                 instances=[
                     CatalogInstanceSeed(
                         instance_id="deepseek-us-east-text-balanced",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="us-east",
                         capability_tags=["text", "balanced"],
                         is_default=True,
@@ -842,7 +842,7 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
                 instances=[
                     CatalogInstanceSeed(
                         instance_id="deepseek-us-east-text-quality",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="us-east",
                         capability_tags=["text", "quality"],
                         is_default=True,
@@ -900,19 +900,77 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
     dispose_engine(database_url)
 
 
-def test_existing_responses_route_changes_only_for_explicit_chat(tmp_path: Path) -> None:
+def test_existing_responses_route_survives_refresh(tmp_path: Path) -> None:
     db = _sqlite_url(tmp_path)
     init_schema(db)
     service = CatalogService(db, providers={})
     for declaration, expected in [
-        ("responses", "responses"), (None, "responses"), ("chat_completions", "chat_completions"),
+        ("responses", "responses"), (None, "responses"),
     ]:
         adapter = OpenAIProviderAdapter(model_metadata_overrides={"example-pro": {
             "endpoint_variant": declaration, "source": "operator", "revision": "v1",
-        }})
+        }} if declaration else {})
         seed = adapter._build_catalog_model_seed({"id": "example-pro"})
         assert seed is not None
         snapshot = ProviderCatalogSnapshot("openai", "Fixture", "openai", [seed])
         service.store_provider_snapshot(snapshot)
         assert service.get_model(seed.model_id)["instances"][0]["endpoint_variant"] == expected
+    dispose_engine(db)
+
+
+@pytest.mark.parametrize("retired", ["chat_completions", "ollama_chat"])
+def test_refresh_never_promotes_a_retired_endpoint(tmp_path: Path, retired: str) -> None:
+    db = _sqlite_url(tmp_path)
+    init_schema(db)
+    service = CatalogService(db, providers={})
+
+    def publish(*, confirmed: bool = False, missing: bool = False) -> None:
+        overrides = {"example-pro": {
+            "endpoint_variant": "responses", "source": "operator", "revision": "v2",
+        }} if confirmed else {}
+        adapter = OpenAIProviderAdapter(model_metadata_overrides=overrides)
+        seed = adapter._build_catalog_model_seed({"id": "example-pro"})
+        assert seed is not None
+        if missing:
+            assert seed.raw_json is not None
+            seed.raw_json["upstream_status"] = "missing_from_latest_catalog"
+        service.store_provider_snapshot(ProviderCatalogSnapshot("openai", "Test", "openai", [seed]))
+
+    publish()
+    with get_session(db) as session:
+        instance, = CatalogRepository(session).list_instances_for_model("example-pro")
+        instance.endpoint_variant = retired
+        if retired == "ollama_chat":
+            instance.instance_id = "legacy-local"
+        session.commit()
+    for missing in (False, True, False):
+        publish(missing=missing)
+        assert not service.get_model("example-pro")["instances"]
+    publish(confirmed=True)
+    assert service.get_model("example-pro")["instances"][0]["endpoint_variant"] == "responses"
+    dispose_engine(db)
+
+
+@pytest.mark.parametrize("retired", ["chat_completions", "ollama_chat"])
+def test_partial_catalog_cannot_recreate_rejected_selection(tmp_path: Path, retired: str) -> None:
+    from app.domain.catalog.configured_candidates import merge_configured_catalog_candidates
+
+    db = _sqlite_url(tmp_path)
+    init_schema(db)
+    with get_session(db) as session:
+        session.add(ProviderConnection(
+            connection_id="deepseek", provider_type="openai_compatible", display_name="Test",
+            config_json={"model_ids": ["example-pro"], "model_metadata_overrides": {
+                "example-pro": {"endpoint_variant": retired, "source": "operator", "revision": "1"},
+            }}, metadata_json={},
+        ))
+        session.commit()
+    for _ in range(2):
+        with get_session(db) as session:
+            row = session.get_one(ProviderConnection, "deepseek")
+            adapter = OpenAIProviderAdapter(
+                model_metadata_overrides=row.config_json["model_metadata_overrides"],
+            )
+            snapshot = ProviderCatalogSnapshot("deepseek", "Test", "openai", [])
+            assert not merge_configured_catalog_candidates(row, snapshot, adapter=adapter).models
     dispose_engine(db)

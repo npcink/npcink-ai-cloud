@@ -524,10 +524,10 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
 @pytest.mark.parametrize("preferred_profile", [True, False], ids=["preferred", "legacy"])
-@pytest.mark.parametrize("case", ["stale-chat", "stale-host", None, {
+@pytest.mark.parametrize("case", ["stale-chat", "stale-ollama", "stale-host", None, {
     "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture",
     "price_input": 0, "price_output": 0,
-}], ids=["stale-chat", "stale-host", "damaged", "explicit-zero"])
+}], ids=["stale-chat", "stale-ollama", "stale-host", "damaged", "explicit-zero"])
 def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
     tmp_path: Path, image_stage: str, preferred_profile: bool, case: str | dict[str, object] | None,
 ) -> None:
@@ -558,9 +558,7 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                     **connection.config_json, "model_namespace_prefix": "",
                     "model_metadata_overrides": {primary.model_id: {
                         "source": "fixture", "revision": "1",
-                        "endpoint_variant": (
-                            "chat_completions" if case == "stale-chat" else "responses"
-                        ),
+                        "endpoint_variant": "responses",
                     }},
                 }
                 session.commit()
@@ -578,7 +576,14 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 connection = session.get_one(ProviderConnection, primary.provider_id)
                 if case == "stale-host":
                     connection.base_url = "https://replacement.test"
-                connection.config_json = {**connection.config_json, "model_metadata_overrides": {}}
+                else:
+                    valid_config = connection.config_json
+                    endpoint = "chat_completions" if case == "stale-chat" else "ollama_chat"
+                    connection.config_json = {
+                        **connection.config_json, "model_metadata_overrides": {primary.model_id: {
+                            "source": "fixture", "revision": "1", "endpoint_variant": endpoint,
+                        }},
+                    }
             else:
                 model = session.get_one(CatalogModel, primary.model_id)
                 model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: case}
@@ -622,6 +627,12 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 UsageMeterEvent.meter_key.in_(("cost", "cost_cny")),
             )))
         if isinstance(case, str):
+            if case != "stale-host":
+                # Re-verification must use the restored Responses route, not the rejected override.
+                with get_session(harness.database_url) as session:
+                    connection = session.get_one(ProviderConnection, primary.provider_id)
+                    connection.config_json = valid_config
+                    session.commit()
             bind_fixture_provider_route(
                 harness.database_url, primary, connection_id=primary.provider_id,
             )

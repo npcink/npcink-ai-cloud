@@ -172,7 +172,7 @@ class WordPressOperationRuntime:
             )
         provider_input: dict[str, Any] = {
             "input": "\n\n".join(fragments), "text": prompt, "metadata": metadata,
-            "max_tokens": tokens, "max_output_tokens": tokens,
+            "max_output_tokens": tokens,
         }
         if "json_object" in constraints:
             schema = self._provider_json_output_schema(
@@ -222,13 +222,12 @@ class WordPressOperationRuntime:
                 {"role": "system", "content": system_instruction},
                 {"role": "user", "content": source_text},
             ]
-            provider_input["messages"] = messages
             provider_input["input"] = messages
         max_tokens = scene_request.get("max_tokens") or min(
             WP_AI_STANDARD_TEXT_MAX_TOKENS,
             max(512, (estimate_text_tokens(source_text) * 5 + 3) // 4 + 256),
         )
-        provider_input.update(max_tokens=max_tokens, max_output_tokens=max_tokens)
+        provider_input["max_output_tokens"] = max_tokens
         if "temperature" in scene_request:
             provider_input["temperature"] = scene_request["temperature"]
         if output_schema:
@@ -638,12 +637,6 @@ class WordPressOperationRuntime:
             {"type": "input_text", "text": context_text},
             {"type": "input_image", "image_url": provider_image_url},
         ]
-        chat_content = [
-            {"type": "text", "text": instruction},
-            {"type": "text", "text": context_text},
-            {"type": "image_url", "image_url": {"url": provider_image_url}},
-        ]
-
         requested_max_tokens = cast(int, scene_request.get("max_tokens", 96))
         # Keep enough room for a small vision model to finish its visible
         # sentence after any bounded internal prefix. The image itself is
@@ -655,9 +648,7 @@ class WordPressOperationRuntime:
         max_tokens = max(requested_max_tokens, 1536)
         return {
             "input": [{"role": "user", "content": responses_content}],
-            "messages": [{"role": "user", "content": chat_content}],
             "text": prompt,
-            "max_tokens": max_tokens,
             "max_output_tokens": max_tokens,
             "temperature": 0.0,
             "metadata": {

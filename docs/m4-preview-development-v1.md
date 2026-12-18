@@ -858,11 +858,7 @@ configure the disposable M4 database:
 pnpm run m4:preview:ollama:configure
 ```
 
-This development-only command creates or updates the secretless `ollama-m4`
-provider at `http://host.docker.internal:11434/v1`, allows
-`qwen3.5:9b`, sets provider-default `reasoning_effort=none`, refreshes its
-catalog, and points the three WordPress text profiles at the resulting 9B
-instance. It also creates the development-only, secretless
+This development-only command configures only the secretless local
 `ollama_m4_embedding` connection for
 `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8` with 4096
 dimensions and the existing PostgreSQL JSON development vector backend. The
@@ -877,10 +873,9 @@ Media-library semantic search fails closed while only the deterministic
 placeholder embedding is active; it must not return random nearest-neighbor
 candidates.
 
-Ollama's OpenAI-compatible endpoint maps `reasoning_effort=none` to disabled
-thinking. This is required for `qwen3.5:9b` in the preview because an unbounded
-reasoning response may exhaust the output budget before returning visible
-content.
+A failed bootstrap probe leaves the connection disabled. This command does not
+publish catalogs, update text profiles, or rebuild indexes. Text and vision use
+Responses only; do not configure an Ollama chat fallback.
 
 `m4:preview:status` includes the managed job, listener, API version, and bounded
 model inventory. `m4:preview:recover` restarts Ollama when the managed
@@ -1056,14 +1051,13 @@ The prior small-pool experiment remains a failure against its original 200ms
 text-query P95 threshold (327.76ms); this is a new operating tradeoff, not a
 retroactive benchmark pass. No more candidate benchmarking is required.
 
-Keep the existing unified Ollama supplier, chat/vision model choices, PostgreSQL
+Keep the dedicated local Ollama embedding connection, PostgreSQL
 JSON vector database and `/admin/vector-settings` entry. The optional `runtime`
 readout shows actual environment/model/dimensions/backend/index compatibility;
 production credential forms still describe the separate production profile.
-For an already unified supplier, use the Python module
+For an existing ready embedding connection, use the Python module
 `scripts.configure_m4_ollama_preview --embedding-only` inside the development API
-container instead of rerunning the legacy full bootstrap. It probes before
-changing the embedding fields and preserves other supplier configuration.
+container. It probes before replacing the dedicated embedding settings.
 Changing selection alone does not convert existing vectors.
 
 First verify a small real text/image batch. Then snapshot the old connection
