@@ -64,8 +64,6 @@ from app.domain.hosted_model_defaults import (
     AUDIO_NARRATION_MODEL_ID,
     AUDIO_NARRATION_PROFILE_ID,
     CATALOG_IMAGE_GENERATION_MODEL_ID,
-    FREE_GPT55_MODEL_ID,
-    FREE_GPT55_TEXT_PROFILE_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
 )
@@ -279,7 +277,7 @@ class SequencedProviderAdapter(OpenAIProviderAdapter):
 
 class RecordingProviderAdapter(OpenAIProviderAdapter):
     def __init__(self) -> None:
-        super().__init__(sample_catalog_profile="free-gpt55")
+        super().__init__()
         self.requests: list[ProviderExecutionRequest] = []
 
     def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -1030,7 +1028,10 @@ def test_execute_route_runs_and_supports_idempotency(tmp_path: Path) -> None:
     dispose_engine(database_url)
 
 
-def test_execute_route_defaults_text_requests_to_free_gpt55(tmp_path: Path) -> None:
+@pytest.mark.parametrize("profile", [None, "text.free-gpt55", "text.economy", "text.quality"])
+def test_execute_route_only_defaults_omitted_text_profile(
+    tmp_path: Path, profile: str | None,
+) -> None:
     provider = RecordingProviderAdapter()
     database_url, client = _build_client(tmp_path, providers={"openai": provider})
     payload = {
@@ -1046,28 +1047,36 @@ def test_execute_route_defaults_text_requests_to_free_gpt55(tmp_path: Path) -> N
         "input": {"messages": [{"role": "user", "content": "write a short draft"}]},
         "policy": {"allow_fallback": False},
     }
+    if profile:
+        payload["profile_id"] = profile
     body = json.dumps(payload).encode("utf-8")
     headers = merge_json_headers(
         build_auth_headers(
             "POST",
             "/v1/runtime/execute",
             site_id="site_alpha",
-            idempotency_key="idem-free-gpt55-default-001",
-            nonce="nonce-free-gpt55-default-001",
-            trace_id="tracefreegpt55default0010000",
+            idempotency_key="idem-text-ai-default-001",
+            nonce="nonce-text-ai-default-001",
+            trace_id="tracetextaidefault0010000000",
             body=body,
         )
     )
 
     response = client.post("/v1/runtime/execute", content=body, headers=headers)
 
+    if profile:
+        assert response.status_code == 400, response.text
+        assert response.json()["error_code"] == "routing.profile_not_found"
+        assert not provider.requests
+        dispose_engine(database_url)
+        return
     assert response.status_code == 200, response.text
     data = response.json()["data"]
-    assert data["profile_id"] == FREE_GPT55_TEXT_PROFILE_ID
-    assert data["model_id"] == FREE_GPT55_MODEL_ID
+    assert data["profile_id"] == TEXT_AI_PROFILE_ID
+    assert data["model_id"] == "gpt-4.1-mini"
     assert provider.requests
-    assert provider.requests[0].profile_id == FREE_GPT55_TEXT_PROFILE_ID
-    assert provider.requests[0].model_id == FREE_GPT55_MODEL_ID
+    assert provider.requests[0].profile_id == TEXT_AI_PROFILE_ID
+    assert provider.requests[0].model_id == "gpt-4.1-mini"
 
     dispose_engine(database_url)
 
@@ -5292,7 +5301,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
 ) -> None:
     class TranslatingImageProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
-            super().__init__(sample_catalog_profile="free-gpt55")
+            super().__init__()
             self.requests: list[ProviderExecutionRequest] = []
 
         def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -5316,8 +5325,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
     database_url, client = _build_client(tmp_path, providers={"openai": provider}, translation=True)
     with get_session(database_url) as session:
         if case == "no-legacy":
-            for profile_id in (FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"):
-                session.delete(session.get_one(RoutingBinding, profile_id))
+            session.delete(session.get_one(RoutingBinding, "text.balanced"))
         elif case == "no-shared":
             session.delete(session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID))
         elif case == "bad-price":
@@ -5434,7 +5442,7 @@ def test_image_generation_stops_when_reviewed_prompt_translation_fails(
 ) -> None:
     class FailingTranslationProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
-            super().__init__(sample_catalog_profile="free-gpt55")
+            super().__init__()
             self.requests: list[ProviderExecutionRequest] = []
 
         def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -5548,7 +5556,7 @@ def test_image_generation_retries_prompt_translation_before_generation(
 ) -> None:
     class RetryTranslationProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
-            super().__init__(sample_catalog_profile="free-gpt55")
+            super().__init__()
             self.requests: list[ProviderExecutionRequest] = []
 
         def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:

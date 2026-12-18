@@ -35,7 +35,7 @@ from tests.conftest import (
 
 class AlphaProviderAdapter(OpenAIProviderAdapter):
     def __init__(self) -> None:
-        super().__init__(sample_catalog_profile="free-gpt55")
+        super().__init__()
         self.requests: list[ProviderExecutionRequest] = []
 
     def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
@@ -62,7 +62,7 @@ def _build_client(tmp_path: Path) -> tuple[str, TestClient, AlphaProviderAdapter
     init_schema(database_url)
     provider = AlphaProviderAdapter()
     CatalogService(database_url, providers={"openai": provider}).refresh_catalog()
-    seed_openai_model_allowlist(database_url, model_ids=["gpt-5.5"])
+    seed_openai_model_allowlist(database_url, model_ids=["gpt-4.1-mini"])
     bind_priced_text_fixture(database_url, provider)
     settings = Settings(
         _env_file=None,
@@ -315,7 +315,7 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
     assert execute_data["status"] == "succeeded"
     assert execute_data["provider_id"] == "openai"
     request, = provider.requests
-    assert request.profile_id == "text.free-gpt55" and request.skip_legacy_text_cost
+    assert request.profile_id == "text.ai" and request.skip_legacy_text_cost
     run_id = execute_data["run_id"]
 
     admin_account_response = client.get(

@@ -29,7 +29,7 @@ from app.domain.cloud_batch_runtime.contracts import (
     CLOUD_BATCH_RUNTIME_PROFILE_ID,
 )
 from app.domain.connector_runtime.contracts import CONNECTOR_RUNTIME_ABILITIES
-from app.domain.hosted_model_defaults import FREE_GPT55_TEXT_PROFILE_ID
+from app.domain.hosted_model_defaults import TEXT_AI_PROFILE_ID
 from app.domain.image_context_evidence.contracts import (
     IMAGE_CONTEXT_EVIDENCE_ABILITIES,
     IMAGE_CONTEXT_EVIDENCE_ABILITY_FAMILY,
@@ -488,7 +488,7 @@ def _resolve_runtime_fields(payload: RuntimePayload) -> _RuntimeFields:
         "automation",
         "mcp",
     }:
-        profile = FREE_GPT55_TEXT_PROFILE_ID
+        profile = TEXT_AI_PROFILE_ID
     return _RuntimeFields(payload.ability_family, kind, profile, payload.data_classification)
 
 

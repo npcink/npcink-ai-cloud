@@ -82,7 +82,6 @@ from app.domain.commercial.identity import (
 from app.domain.customer_journey.api_contracts import CustomerJourneyBatchPayload
 from app.domain.customer_journey.contracts import CustomerJourneyContractViolation
 from app.domain.customer_journey.service import CustomerJourneyService
-from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID
 from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.site_monitoring_overview import SiteMonitoringOverviewService
@@ -1801,16 +1800,6 @@ def _get_portal_advisor_service(request: Request) -> InternalAIAdvisorService:
             services.settings.internal_ops_summarizer_provider_allowlist
         ),
     )
-
-
-def _resolve_portal_ai_provider_id(request: Request) -> str:
-    services = get_cloud_services(request)
-    allowed_provider_ids = [
-        provider_id
-        for provider_id in _csv_set(services.settings.internal_ops_summarizer_provider_allowlist)
-        if provider_id in services.providers
-    ]
-    return sorted(allowed_provider_ids)[0] if allowed_provider_ids else ""
 
 
 @router.get("/auth/qq/start")
@@ -5719,8 +5708,7 @@ async def analyze_portal_site_ai_insight(
             audit_window_minutes=1440,
             range_filter="24h",
             limit=25,
-            provider_id=_resolve_portal_ai_provider_id(request),
-            model_id=FREE_GPT55_MODEL_ID,
+            # Portal has no explicit provider/model selection; use the rule-based summary.
             force_refresh=payload.force_refresh,
             cache_ttl_seconds=1800,
         )

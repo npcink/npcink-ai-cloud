@@ -35,7 +35,6 @@ KOLORS = "siliconflow-global-siliconflow-kwai-kolors-kolors"
 TEXT_PROFILES = {
     "text.ai",
     "text.balanced",
-    "text.free-gpt55",
     "wp-ai.classification",
     "wp-ai.editorial",
     "wp-ai.short-text",

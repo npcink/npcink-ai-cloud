@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**免费 GPT 退役（2026-12-18）。** 通用请求默认 `text.ai`，WordPress 任务映射不变。删除 `text.free-gpt55` 的初始化、目录推荐、开发样例和资源投影。`text.balanced` 只保留显式兼容，复用短文本排序声明，不覆盖已有绑定。下方历史记录不作为恢复理由。
+
 **文本档位清理（2026-12-18，覆盖下方旧快照）。** `text.economy`、`text.quality` 不再生成推荐或默认绑定，遗留绑定不再参与新路由解析。图片翻译、图库规划和通用 smoke 默认改用 `text.ai`。不改历史账目、向量索引或已冻结的一般任务。详见[供应商简化](provider-simplification.md)顶部。
 
 **Responses 单协议（2026-12-18，替代下方早期快照）。** 文本和视觉只发 `/responses`，目录、运行路由、费用预占和适配器均拒绝退役协议。MiniMax 仅音频，Advisor 保持暂停，M4 Ollama 配置命令只处理向量。旧索引无需迁移。WordPress ALT、图片取证不再双份传图。历史记录不是重建指令，详见[决策清单](simplification-decisions.md)。

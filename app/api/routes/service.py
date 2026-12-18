@@ -77,7 +77,6 @@ from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import (
     DEFAULT_MODEL_TIMEOUT_MS,
-    FREE_GPT55_MODEL_ID,
     TEXT_AI_PROFILE_ID,
 )
 from app.domain.image_sources.metrics import ImageSourceMetricsService
@@ -3541,7 +3540,7 @@ async def get_ops_summary_advisor(
     range_filter: str = Query(default="24h", alias="range", max_length=16),
     limit: int = Query(default=25, ge=1, le=1000),
     provider_id: str = Query(default="", max_length=64),
-    model_id: str = Query(default=FREE_GPT55_MODEL_ID, max_length=191),
+    model_id: str = Query(default="", max_length=191),
     force_refresh: bool = Query(default=False),
     cache_ttl_seconds: int = Query(default=1800, ge=0, le=86400),
 ) -> Any:
@@ -3606,7 +3605,7 @@ async def get_ops_summary_preview_advisor(
     range_filter: str = Query(default="24h", alias="range", max_length=16),
     limit: int = Query(default=25, ge=1, le=1000),
     provider_id: str = Query(default="", max_length=64),
-    model_id: str = Query(default=FREE_GPT55_MODEL_ID, max_length=191),
+    model_id: str = Query(default="", max_length=191),
     force_refresh: bool = Query(default=False),
     cache_ttl_seconds: int = Query(default=1800, ge=0, le=86400),
 ) -> Any:

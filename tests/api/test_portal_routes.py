@@ -66,7 +66,6 @@ from app.domain.commercial.identity import resolve_principal_allowed_actions
 from app.domain.commercial.mixins import _portal_mixin
 from app.domain.commercial.mixins._portal_mixin import _hash_external_identity
 from app.domain.commercial.service import CommercialService
-from app.domain.hosted_model_defaults import FREE_GPT55_MODEL_ID
 from app.domain.site_compliance import SiteComplianceAdminService
 from tests.alipay_test_support import alipay_test_keys, sign_alipay_payload
 from tests.api.portal_email_test_support import RecordingPortalEmailSender
@@ -3088,12 +3087,46 @@ def _build_portal_ai_insights_client(
     return database_url, client, provider, grant
 
 
+def _enable_fixture_advisor(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Only historical cache/replay fixtures have an explicit synthetic selection.
+    monkeypatch.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
+    summarize = portal_routes.InternalAIAdvisorService.get_ops_summary
+
+    def selected_summary(service, **kwargs):
+        assert not kwargs.get("provider_id") and not kwargs.get("model_id")
+        return summarize(service, **{
+            **kwargs, "provider_id": _PortalDraftProvider.provider_id, "model_id": "ops-fixture",
+        })
+
+    monkeypatch.setattr(portal_routes.InternalAIAdvisorService, "get_ops_summary", selected_summary)
+
+
+def test_portal_ai_insights_without_selection_never_dispatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database_url, client, provider, _ = _build_portal_ai_insights_client(tmp_path)
+    monkeypatch.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
+    try:
+        response = client.post(
+            "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
+            json={"force_refresh": True},
+            headers=build_portal_headers(idempotency_key="portal-no-model"),
+        )
+        assert response.status_code == 200, response.text
+        analysis = response.json()["data"]["analysis"]
+        assert analysis["generation"]["mode"] == "deterministic_fallback"
+        assert analysis["ai_disclosure"]["generated_by_ai"] is False
+        assert provider.requests == []
+    finally:
+        client.close()
+        dispose_engine(database_url)
+
+
 def test_portal_ai_insights_are_manual_cached_and_redacted(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url, client, provider, grant = _build_portal_ai_insights_client(tmp_path)
-    # Preserve coverage of retained behavior without reopening the source pause.
-    monkeypatch.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
+    _enable_fixture_advisor(monkeypatch)
 
     initial_history = client.get(
         "/portal/v1/sites/site_portal_ai/ai-insights/history",
@@ -3149,7 +3182,7 @@ def test_portal_ai_insights_are_manual_cached_and_redacted(
     assert '"cache_key":' not in serialized
     assert "source_context" not in serialized
     assert len(provider.requests) == 1
-    assert provider.requests[0].model_id == FREE_GPT55_MODEL_ID
+    assert provider.requests[0].model_id == "ops-fixture"
 
     replayed = client.post(
         "/portal/v1/sites/site_portal_ai/ai-insights/analyze",
@@ -3248,7 +3281,7 @@ def test_paused_portal_ai_insights_reject_new_requests_and_replay_but_keep_histo
     try:
         # Seed a genuine prior receipt and history projection with the fake provider.
         with monkeypatch.context() as unpaused:
-            unpaused.setattr(portal_routes, "OPERATIONS_ADVISOR_PAUSED", False)
+            _enable_fixture_advisor(unpaused)
             before_pause = client.post(
                 analyze_url,
                 json={"force_refresh": False},

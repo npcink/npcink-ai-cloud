@@ -238,7 +238,7 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
         assert binding.candidate_instance_ids == (
             all_models["recommended_sets"]["text.balanced"]["instance_ids"]
         )
-        for retired in ("text.economy", "text.quality"):
+        for retired in ("text.economy", "text.quality", "text.free-gpt55"):
             assert retired not in all_models["recommended_sets"]
             assert repository.get_routing_profile(retired) is None
             assert repository.get_routing_binding(retired) is None
@@ -285,29 +285,6 @@ def test_recommendations_read_bindings_and_instances_once_in_saved_order(tmp_pat
     finally:
         event.remove(engine, "before_cursor_execute", capture)
         dispose_engine(database_url)
-
-
-def test_free_gpt55_profile_filters_to_free_hosted_model(tmp_path: Path) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-
-    service = CatalogService(
-        database_url,
-        providers={"openai": OpenAIProviderAdapter(sample_catalog_profile="free-gpt55")},
-    )
-    service.refresh_catalog()
-
-    models = service.list_models(recommended_for="text.free-gpt55")
-
-    assert models["recommended_sets"]["text.free-gpt55"]["model_ids"] == ["gpt-5.5"]
-    assert models["recommended_sets"]["text.free-gpt55"]["instance_ids"] == [
-        "openai-global-free-gpt55"
-    ]
-    assert models["total"] == 1
-    assert models["items"][0]["model_id"] == "gpt-5.5"
-    assert "text.free-gpt55" in models["items"][0]["recommended_profiles"]
-
-    dispose_engine(database_url)
 
 
 def test_wordpress_text_profile_ignores_embedding_only_provider_candidates(

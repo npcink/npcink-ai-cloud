@@ -2,10 +2,8 @@ from __future__ import annotations
 
 DEFAULT_MODEL_TIMEOUT_MS = 30_000
 
-FREE_GPT55_MODEL_ID = "gpt-5.5"
-FREE_GPT55_TEXT_PROFILE_ID = "text.free-gpt55"
-# Legacy catalog and explicit requests only. Not a WordPress default.
-RETIRED_TEXT_PROFILES = frozenset({"text.economy", "text.quality"})
+RETIRED_TEXT_PROFILES = frozenset({"text.economy", "text.quality", "text.free-gpt55"})
+# Existing explicit requests and historical catalog reads, never a new default.
 LEGACY_BALANCED_TEXT_PROFILE_ID = "text.balanced"
 TEXT_AI_PROFILE_ID = "text.ai"
 VISION_AI_PROFILE_ID = "vision.ai"
