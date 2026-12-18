@@ -1,5 +1,9 @@
 # 文本供应商简化决策与变更记录
 
+**2026-12-18｜单图与热榜复核。** 硅基流动[生图说明](https://docs.siliconflow.cn/docs/api/images-generations-post)的成功示例是 `images[].url`，不能推出任意 `data` 与它等价。只在官方直连 Kolors、两个数组各为同一个仅含 `url` 的单项对象（含完整签名参数）时去掉重复 `data`；其余双字段继续拒绝。保留共用的型号、数量、报价、来源、下载白名单和解码检查，不在探针或 WordPress 另开例外。旧回执不含字段值，不能宣称旧失败已修复。
+
+知乎热榜和内容共用账户，不因一次网络错误新增密钥、重试或换源。`provider.network_error` 仅附固定分类（connect / read / remote_protocol / transport），不记录原异常、查询或 URL。未收到响应不等于免费，金额未知仍占预算。签名模拟只验证一次派发、错误脱敏与重放；上次实发的具体原因未知，实测须另行授权。
+
 **2026-12-18｜M4 `4ffec9ad` 合成实测，不代表生产或 WordPress 体验。** DeepSeek 通搜和知乎内容各返回 3 条；Fetch 有正文但最终地址未验证，只能预览。Flash Responses 三轮工具配对及终答通过。热榜网络异常，未取得 HTTP 状态；Kolors 返回同时含 `data` 和 `images`，`ambiguous_lists` 不证明两者等价，不能随便选一组放行。8 次授权已关闭，不补发。
 
 **直接 `web_search.v1` 的 `no_store` 防回归。** 该版本的签名首答成功，但重放能取回搜索结果及网页片段。通搜、Fetch、知乎内容和热榜使用同一条临时首答路径；持久结果只留 `stored=false,status=omitted`，保留计量。用 `test_no_store_lookup_returns_content_only_once` 同查首答、重放、数据库和派发次数；不要另建缓存、在 WordPress 遮盖问题或据此承诺供应商零留存。服务声明 `deepseek_search` 和预算账户 `deepseek` 不是同一字段。

@@ -329,3 +329,35 @@ def test_kolors_free_direct_single_image_has_no_probe_issue():
     )
     assert result.confirms_single_image(0) and not result.confirms_single_image(0.1)
     assert result.image_probe_issue is None
+
+
+@pytest.mark.parametrize(
+    ("mirror", "confirmed"),
+    [
+        ([{"url": "https://example.test/one?sign=1"}], True),
+        ([{"url": "https://example.test/one?sign=2"}], False),
+        ([{"url": "https://example.test/one?sign=1", "b64_json": "other"}], False),
+        ([{"url": "https://example.test/one?sign=1"}] * 2, False),
+        (None, False),
+    ],
+)
+def test_kolors_accepts_only_exact_single_url_mirror(mirror, confirmed):
+    adapter = SiliconFlowProviderAdapter(api_key="fixture")
+    request = _build_request(
+        execution_kind="image_generation",
+        endpoint_variant="image_generations",
+        model_id="siliconflow/Kwai-Kolors/Kolors",
+        input_payload={"prompt": "fixture", "n": 1},
+    )
+    _, payload = adapter._build_http_request(request)
+    body = {"data": [{"url": "https://example.test/one?sign=1"}], "images": mirror}
+    result = adapter._build_http_result(request, body, 1, sent_payload=payload)
+    assert result.confirms_single_image(0) is confirmed
+    assert not result.confirms_single_image(0.1)
+    assert len(result.media_candidates) == 1 and "data" in body
+    if confirmed:
+        for conflict in ({"usage": {"cost": 0}}, {"image_count": 2}, {"model": "other"}):
+            invalid = adapter._build_http_result(
+                request, {**body, **conflict}, 1, sent_payload=payload
+            )
+            assert not invalid.confirms_single_image(0)

@@ -55,6 +55,11 @@ MAX_RESULT_SNIPPET_CHARS = 600
 MAX_DOMAIN_FILTERS = 10
 MAX_PROVIDER_RESPONSE_BYTES = 2_000_000
 MAX_READER_RESPONSE_BYTES = 500_000
+_NETWORK_PHASES: dict[type[httpx.HTTPError], str] = {
+    httpx.ConnectError: "connect",
+    httpx.ReadError: "read",
+    httpx.RemoteProtocolError: "remote_protocol",
+}
 SEARCH_ORIGINS = {"deepseek_search": "https://api.deepseek.com", "zhihu": "https://developer.zhihu.com"}
 
 
@@ -193,6 +198,7 @@ class WebSearchService:
             started = time.monotonic()
             result: dict[str, Any] = {}
             billable = None
+            failure = "Cloud-managed search failed"
             try:
                 response = client.send(request)
                 if response.status_code != 200:
@@ -221,8 +227,11 @@ class WebSearchService:
                                                 results=_filter_domains(results, options)[:count])
             except httpx.TimeoutException:
                 usage.error_code = "provider.timeout"
-            except httpx.HTTPError:
+            except httpx.HTTPError as error:
                 usage.error_code = "provider.network_error"
+                # Never persist exception text: it may contain the URL or credentials.
+                phase = _NETWORK_PHASES.get(type(error), "transport")
+                failure = f"{failure} ({phase})"
             except (ValueError, TypeError, OverflowError, RecursionError):
                 usage.error_code = "provider.output_contract_invalid"
             usage.latency_ms = max(0, int((time.monotonic() - started) * 1000))
@@ -231,7 +240,7 @@ class WebSearchService:
                     record(usage, proof, result)
             if usage.error_code:
                 raise WebSearchProviderError(
-                    usage.error_code, "Cloud-managed search failed", usage=usage
+                    usage.error_code, failure, usage=usage
                 )
             return WebSearchExecutionResult(result, usage)
 
