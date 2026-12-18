@@ -49,3 +49,7 @@ When an Ability schema or write posture changes:
 5. Promote only the merged Cloud revision to M4 and verify `acceptance_state=accepted`.
 
 Cloud and Eval Lab must not become a replacement registry or approval plane.
+
+### Experimental WordPress Workspace read-only operation
+
+`workspace_readonly` is a separate signed WordPress operation on the existing execute route, not an extension to standard text generation. It admits 1–24 messages, up to seven explicitly enumerated read-only declarations and at most two outstanding calls, with unique IDs and matching user tool results. It uses inline Responses, no result storage, zero TTL, zero retries and no fallback. Cloud returns proposed calls; WordPress alone authorizes and executes them. The transport allowlist is not a disclosure policy. In particular native search can include drafts and tool provenance can contain user identifiers. Require a source-side restricted projection and fresh conversation before any external pilot. No production rollout is implied.
