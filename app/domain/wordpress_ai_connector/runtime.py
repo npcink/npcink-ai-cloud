@@ -156,7 +156,7 @@ class WordPressOperationRuntime:
                             }
                         )
                 if text_parts or calls:
-                    item = {"role": role, "content": "\n".join(text_parts)}
+                    item: dict[str, Any] = {"role": role, "content": "\n".join(text_parts)}
                     if calls:
                         item["tool_calls"] = calls
                     responses_input.append(item)
@@ -459,7 +459,7 @@ class WordPressOperationRuntime:
                         not isinstance(call, dict)
                         or call.get("type") != "function"
                         or not isinstance(call.get("id"), str)
-                        or not call.get("id").strip()
+                        or not call["id"].strip()
                         or call.get("id") in seen_call_ids
                     ):
                         return ProviderOutputDecision(
