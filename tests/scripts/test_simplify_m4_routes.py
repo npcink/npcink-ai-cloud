@@ -1,39 +1,85 @@
 from types import SimpleNamespace
 
 import pytest
+from sqlalchemy import select
 
-from scripts.simplify_m4_routes import (
-    DEEPSEEK_FLASH,
-    KOLORS,
-    OLLAMA_EMBEDDING,
-    _validate_environment,
-    plan_for,
+from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.core.db import get_engine, get_session
+from app.core.models import Base, CatalogInstance, RoutingBinding, RoutingProfile
+from app.domain.catalog.service import CatalogService
+from scripts.simplify_m4_routes import INSTANCES, TARGETS, apply
+
+
+@pytest.fixture
+def config(tmp_path):
+    url = f"sqlite:///{tmp_path}/routes.db"
+    Base.metadata.create_all(get_engine(url))
+    with get_session(url) as session:
+        for key, (provider, model, endpoint) in INSTANCES.items():
+            session.add(
+                CatalogInstance(
+                    instance_id=key,
+                    provider_id=provider,
+                    model_id=model,
+                    endpoint_variant=endpoint,
+                    region="global",
+                )
+            )
+        for key in TARGETS:
+            kind = "image_editing" if key == "wp-ai.image-editing" else "text"
+            session.add(
+                RoutingProfile(
+                    profile_id=key, execution_kind=kind, default_policy_json={"timeout_ms": 1234}
+                )
+            )
+            session.add(
+                RoutingBinding(profile_id=key, revision="old", candidate_instance_ids=["old"])
+            )
+        session.commit()
+    return SimpleNamespace(database_url=url, environment="test", deployment_release="m4-preview")
+
+
+def test_apply_refresh_reapply(config):
+    assert apply(settings=config)["changed_count"] == 17
+    assert apply(settings=config, dry_run=False)["changed_count"] == 17
+    with get_session(config.database_url) as session:
+        CatalogService(config.database_url, providers={}, settings=config)._sync_default_routing(
+            CatalogRepository(session), "refresh", []
+        )
+        session.commit()
+        assert (
+            session.get_one(RoutingProfile, "wp-ai.image-editing").execution_kind
+            == "image_generation"
+        )
+        assert session.get_one(RoutingBinding, "wp-ai.image-editing").candidate_instance_ids == []
+        assert session.get_one(RoutingProfile, "text.ai").default_policy_json == {
+            "allow_fallback": False,
+            "max_retries": 0,
+            "timeout_ms": 1234,
+        }
+    assert apply(settings=config, dry_run=False)["changed_count"] == 0
+
+
+@pytest.mark.parametrize("model", [CatalogInstance, RoutingBinding, RoutingProfile])
+def test_incomplete_inventory(config, model):
+    with get_session(config.database_url) as session:
+        session.delete(session.scalar(select(model)))
+        session.commit()
+    with pytest.raises(RuntimeError):
+        apply(settings=config, dry_run=False)
+    with get_session(config.database_url) as session:
+        assert set(session.scalars(select(RoutingBinding.revision))) == {"old"}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("environment", "production"),
+        ("deployment_release", "other"),
+        ("database_url", "postgresql://other/db"),
+    ],
 )
-
-
-def test_text_and_vision_share_one_strict_deepseek_route():
-    for profile in ("text.ai", "wp-ai.short-text", "vision.ai"):
-        plan = plan_for(profile, "vision" if profile == "vision.ai" else "text")
-        assert plan.candidate_instance_ids == (DEEPSEEK_FLASH,)
-        assert plan.allow_fallback is False
-        assert plan.max_retries == 0
-
-
-def test_development_embedding_is_one_local_ollama_route():
-    plan = plan_for("embed.default", "embedding")
-    assert plan.candidate_instance_ids == (OLLAMA_EMBEDDING,)
-
-
-def test_image_generation_is_kolors_and_editing_is_disabled():
-    assert (
-        plan_for("wp-ai.image-generation", "image_generation").candidate_instance_ids
-        == (KOLORS,)
-    )
-    plan = plan_for("wp-ai.image-editing", "image_generation")
-    assert plan.candidate_instance_ids == ()
-    assert plan.execution_kind == "image_generation"
-
-
-def test_route_simplification_rejects_non_development():
-    with pytest.raises(RuntimeError, match="development-only"):
-        _validate_environment(SimpleNamespace(environment="production"))
+def test_wrong_target(config, field, value):
+    setattr(config, field, value)
+    with pytest.raises(RuntimeError):
+        apply(settings=config, dry_run=False)
