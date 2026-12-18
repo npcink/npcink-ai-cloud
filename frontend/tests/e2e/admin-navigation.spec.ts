@@ -153,12 +153,12 @@ test('CLI tokens guide setup and upgrades and hide inactive history until reques
   const prompt = await page.evaluate(() => sessionStorage.getItem('test-clipboard-setup'));
   expect(prompt).toContain(`${new URL(page.url()).origin}${installer.path}`);
   expect(prompt).toContain(installer.sha256);
-  expect(prompt).toContain('if supports_diagnostics "$managed"; then');
-  expect(prompt).toContain('path_cli=$(type -P npcink) && supports_diagnostics "$path_cli"');
-  expect(prompt).toContain('diagnostics runs --help');
-  expect(prompt).toContain('diagnostics feedback --help');
-  expect(prompt).toContain('diagnostics runtime --recent-minutes 1440');
-  expect(prompt).toContain(`diagnostics runs --issue-code 'ISSUE_CODE' --recent-minutes 1440 --base-url '${new URL(page.url()).origin}'`);
+  expect(prompt).toContain('if is_current_cli "$managed"; then');
+  expect(prompt).toContain('path_cli=$(type -P npcink) && is_current_cli "$path_cli"');
+  expect(prompt).toContain(`npcink ${installer.version}`);
+  expect(prompt).not.toContain('diagnostics runs --help');
+  expect(prompt).toContain('capabilities --format json');
+  expect(prompt).not.toContain('--recent-minutes');
   expect(prompt).not.toContain('fixture-only-plaintext');
   expect(prompt).not.toContain('admintok_new');
   await plaintext.getByRole('button', { name: /^(Copy|复制)$/i }).click();

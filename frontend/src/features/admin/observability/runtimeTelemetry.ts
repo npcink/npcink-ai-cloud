@@ -4,6 +4,7 @@ import { readRuntimeTelemetry } from './telemetry-evidence';
 export type RuntimeTelemetryAlert = {
   code: string;
   severity: string;
+  lastSeenAt: string | null;
   title: string;
   summary: string;
   count: number;
@@ -112,6 +113,12 @@ function alertSortRank(severity: string): number {
 
 export function normalizeRuntimeTelemetry(value: unknown, requestKey?: string): RuntimeTelemetrySummary {
   const raw = readRuntimeTelemetry(value, requestKey), totals = raw.totals, gaps = raw.governance_gaps;
+  const lastSeen = (code: string) => {
+    const value = raw.issue_last_seen_at?.[code];
+    if (!value) return null;
+    const time = Date.parse(value);
+    return time >= Date.parse(raw.window.since) && time <= Date.parse(raw.window.until) ? value : null;
+  };
   return {
     issues: raw.issues,
     siteDisplay: raw.site_display,
@@ -141,7 +148,7 @@ export function normalizeRuntimeTelemetry(value: unknown, requestKey?: string): 
       reviewGuidance: gaps.review_guidance },
     alertSummary: { status: raw.alert_summary.status, summary: raw.alert_summary.summary,
       nextAction: raw.alert_summary.next_action, alertCount: raw.alert_summary.alert_count,
-      alerts: raw.alert_summary.alerts.map(item => ({ code: item.code, severity: item.severity, title: item.title,
+      alerts: raw.alert_summary.alerts.map(item => ({ code: item.code, lastSeenAt: lastSeen(item.code), severity: item.severity, title: item.title,
         summary: item.summary, count: item.count, capabilities: item.capabilities, suggestedAction: item.suggested_action,
         href: item.href, dailyCounts: item.daily_counts })).sort((a, b) =>
         alertSortRank(b.severity) - alertSortRank(a.severity) || b.count - a.count || a.code.localeCompare(b.code)),

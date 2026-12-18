@@ -2,20 +2,76 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
 from typing import Literal
 
-Format = Literal["json", "table", "raw"]
+Format = Literal["json", "table", "raw", "contract"]
 
 MAX_CELL_WIDTH = 48
+CONTRACT_VERSION = "npcink.cli.response.v1"
+CONTRACT_METHOD = "GET"
+CONTRACT_PATH_PREFIX = "/internal/service/"
 
 
-def render(envelope: Mapping[str, object], format_name: Format) -> str:
+def render(
+    envelope: Mapping[str, object],
+    format_name: Format,
+    *,
+    command: str = "",
+    path: str = "",
+    params: Mapping[str, str] | None = None,
+) -> str:
+    if format_name == "contract":
+        return json.dumps(
+            build_contract_payload(
+                envelope,
+                command=command,
+                path=path,
+                params=params or {},
+            ),
+            ensure_ascii=False,
+            indent=2,
+        )
     if format_name == "raw":
         return json.dumps(envelope, ensure_ascii=False, indent=2)
     data = envelope.get("data")
     if format_name == "table":
         return render_table(data)
     return json.dumps(data, ensure_ascii=False, indent=2)
+
+
+def build_contract_payload(
+    envelope: Mapping[str, object],
+    *,
+    command: str,
+    path: str,
+    params: Mapping[str, str],
+) -> dict[str, object]:
+    """Build the additive, machine-oriented CLI response contract.
+
+    ``json`` remains the historical data-only output. This contract keeps the
+    response envelope together with the exact request scope so a local AI can
+    cite what was actually queried without parsing shell arguments.
+    """
+    if not command.strip():
+        raise ValueError("contract command must not be empty")
+    if not path.startswith(CONTRACT_PATH_PREFIX) or "?" in path:
+        raise ValueError("contract path must be a restricted service path without a query")
+    if any(not str(key).strip() or not isinstance(value, str) for key, value in params.items()):
+        raise ValueError("contract query keys and values must be non-empty strings")
+    meta = envelope.get("meta")
+    data = envelope.get("data")
+    return {
+        "contract_version": CONTRACT_VERSION,
+        "received_at": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "command": command,
+        "request": {"method": CONTRACT_METHOD, "path": path, "query": dict(params)},
+        "status": str(envelope.get("status") or ""),
+        "error_code": str(envelope.get("error_code") or ""),
+        "message": str(envelope.get("message") or ""),
+        "data": data if isinstance(data, Mapping) else {},
+        "meta": meta if isinstance(meta, Mapping) else {},
+    }
 
 
 def render_table(data: object) -> str:

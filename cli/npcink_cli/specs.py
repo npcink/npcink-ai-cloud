@@ -13,6 +13,19 @@ class ArgSpec:
     help: str = ""
     requires: str = ""
     choices: tuple[str, ...] = ()
+    minimum: int | None = None
+    maximum: int | None = None
+    conflicts: tuple[str, ...] = ()
+    query_name: str = ""
+    fixed_query: tuple[tuple[str, str], ...] = ()
+
+    @property
+    def flag(self) -> str:
+        return "--" + self.name.replace("_", "-")
+
+    @property
+    def query_key(self) -> str:
+        return self.query_name or self.name
 
 
 @dataclass(frozen=True, slots=True)

@@ -10,8 +10,9 @@ EXIT_UPSTREAM = 5
 class CliError(Exception):
     """Operator-facing failure with a stable exit code and error code."""
 
-    def __init__(self, exit_code: int, error_code: str, message: str) -> None:
+    def __init__(self, exit_code: int, error_code: str, message: str, **details: object) -> None:
         super().__init__(message)
         self.exit_code = exit_code
         self.error_code = error_code
         self.message = message
+        self.details = details

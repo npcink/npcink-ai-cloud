@@ -134,6 +134,7 @@ test('editor quality keeps sample sufficiency separate from candidate status', a
 
 const anomalyCode = 'hosted_model.provider_call_gap';
 const since = '2026-10-27T09:00:00Z';
+const lastSeen = '2026-10-27T10:42:00.123456Z';
 const snapshotAt = '2026-10-27T12:00:00Z';
 const diagnostics = '[data-ui="runtime-anomaly-workspace"]';
 const anomalyTable = '[data-ui="runtime-anomaly-table"]';
@@ -144,6 +145,7 @@ const refresh = /^(Refresh|刷新)$/;
 function telemetry(params: URLSearchParams, extra: Record<string, unknown> = {}) {
   return buildRuntimeTelemetryFixture({
     generated_at: snapshotAt,
+    issue_last_seen_at: { [anomalyCode]: lastSeen, 'hosted_model.provider_errors': null },
     totals: { runs: 10, provider_evidence_pending_runs: 1 },
     alert_summary: { status: 'warning', alerts: [
       { code: anomalyCode, severity: 'warning', count: 2, capabilities: ['text'] },
@@ -163,6 +165,7 @@ function urlScope(url: string) {
 }
 
 test('one anomaly table keeps scope visible and hands off a precise read-only AI query', async ({ page, context }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'en'));
   await installAdminMocks(page);
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
   const browserEvidence = observeAdminBrowserEvidence(page);
@@ -187,7 +190,12 @@ test('one anomaly table keeps scope visible and hands off a precise read-only AI
   const scope = page.locator('[data-ui="runtime-diagnostic-scope-filters"]');
   await expect(workspace.getByRole('table')).toHaveCount(1);
   await expect(workspace.getByRole('tab')).toHaveCount(0);
-  await expect(table.getByRole('columnheader')).toHaveCount(5);
+  await expect(table.getByRole('columnheader')).toHaveCount(6);
+  await expect(table.getByRole('columnheader', { name: /Last seen|最近发生/ })).toBeVisible();
+  await expect(gap.locator('time')).toHaveAttribute('datetime', lastSeen);
+  await expect(gap).toContainText(/Run failure is not confirmed|不能据此判定运行失败/);
+  await expect(gap).toContainText(/Warning|警告/);
+  await expect(providerError).toContainText(/Unknown|未知/);
   await expect(gap.getByRole('rowheader')).toBeVisible();
   await expect(gap).toHaveAttribute('aria-current', 'true');
   await expect(workspace.locator('[data-ui="runtime-focus-selected"]')).toContainText(/Comparison records|对照记录/);
@@ -207,8 +215,9 @@ test('one anomaly table keeps scope visible and hands off a precise read-only AI
   await button.press('Enter');
   await expect(gap.getByRole('status')).toContainText(/Copied|已复制/);
   const copied = copyContext(await page.evaluate(() => navigator.clipboard.readText()));
-  expect(copied.prompt).toContain('--issue-code');
+  expect(copied.prompt).toContain('read-only Npcink Cloud Admin CLI');
   expect(copied.data).toEqual({ cloud_origin: new URL(page.url()).origin, issue_code: anomalyCode, site_id: 'site-alpha',
+    observed_count: 2, count_unit: 'runs', severity: 'warning', last_seen_at: lastSeen, sample_limited: false, pending_evidence_runs: 1,
     capability: 'text', evidence_scope: 'context', recent_minutes: 43200, since, observed_from: '2026-10-27T09:00:00.000Z', snapshot_at: snapshotAt });
   await page.reload();
   await expect(gap).toHaveAttribute('aria-current', 'true');
@@ -247,6 +256,37 @@ test('one anomaly table keeps scope visible and hands off a precise read-only AI
   await expect(table.getByRole('table')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1024);
   await page.screenshot({ path: testInfo.outputPath('diagnostics-1024.png'), animations: 'disabled' });
+});
+
+test('Chinese anomaly snapshots distinguish legacy, invalid and limited evidence', async ({ page, context }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem('locale', 'zh-CN'));
+  await installAdminMocks(page);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  let legacy = true;
+  await page.route('**/api/admin/runtime-telemetry?*', async route => {
+    const data = telemetry(urlScope(route.request().url()), {
+      issue_last_seen_at: legacy ? undefined : { [anomalyCode]: 'invalid', 'hosted_model.provider_errors': lastSeen },
+      evidence_limits: { provider_calls_truncated: true },
+    });
+    await route.fulfill({ json: buildAdminApiEnvelope(data) });
+  });
+  await page.goto('/admin/troubleshooting');
+  const table = page.locator(anomalyTable);
+  await expect(table.getByRole('cell', { name: '未知' })).toHaveCount(2);
+  legacy = false;
+  await page.getByRole('button', { name: refresh }).click();
+  const provider = table.getByRole('row').filter({ hasText: '供应商调用错误' });
+  await expect(provider.locator('time')).toHaveAttribute('datetime', lastSeen);
+  await expect(table.getByRole('cell', { name: '未知' })).toHaveCount(1);
+  await expect(page.locator(diagnostics)).toContainText(/样本.*上限/);
+  await provider.getByRole('button', { name: copyAi }).click();
+  await expect(provider.getByRole('status')).toBeVisible();
+  const copied = copyContext(await page.evaluate(() => navigator.clipboard.readText()));
+  expect(copied.prompt).toContain('只读');
+  expect(copied.data).toMatchObject({ observed_count: 3, count_unit: 'calls', sample_limited: true,
+    last_seen_at: lastSeen, snapshot_state: 'incomplete' });
+  await page.screenshot({ path: testInfo.outputPath('diagnostics-zh-1024.png'), animations: 'disabled' });
 });
 
 test('exact-run handoff stays site-bound and offers manual copy when clipboard is denied', async ({ page }) => {
