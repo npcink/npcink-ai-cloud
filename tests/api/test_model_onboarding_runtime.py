@@ -60,19 +60,13 @@ def upstream(monkeypatch: pytest.MonkeyPatch) -> tuple[dict[str, list[str]], lis
         model = payload["model"]
         calls.append((key, model))
         assert model in available
-        if request.url.path.endswith("/responses"):
-            assert request.method == "POST" and "input" in payload and "messages" not in payload
-            return httpx.Response(200, json={
-                "model": model, "status": "completed", "output_text": "fixture response",
-                "usage": {"input_tokens": 12, "output_tokens": 8, "total_tokens": 20},
-            })
+        assert request.url.path.endswith("/responses")
+        assert request.method == "POST" and "input" in payload and "messages" not in payload
         return httpx.Response(200, json={
-            "model": model,
-            "choices": [{
-                "finish_reason": "stop",
-                "message": {"content": '{"title":"Reviewable WordPress AI"}'},
-            }],
-            "usage": {"prompt_tokens": 12, "completion_tokens": 8},
+            "model": model, "status": "completed",
+            "output_text": ('{"title":"Reviewable WordPress AI"}'
+                            if "text" in payload else "fixture response"),
+            "usage": {"input_tokens": 12, "output_tokens": 8, "total_tokens": 20},
         })
 
     def client(adapter: OpenAIProviderAdapter) -> httpx.Client:
@@ -137,7 +131,7 @@ def seed_responses_trial(db: str, catalog_id: str, *, missing: str = "") -> None
             CatalogInstance.model_id == catalog_id,
             CatalogInstance.provider_id == model.provider_id,
         )).one()
-        instance.endpoint_variant = "chat_completions" if missing == "responses" else "responses"
+        assert instance.endpoint_variant == "responses"
         instance.capability_tags = ["text"]
         binding = text_dispatch_fingerprint(instance, provider_connection_route(connection))
         assert binding and model.revision
@@ -157,9 +151,18 @@ def seed_responses_trial(db: str, catalog_id: str, *, missing: str = "") -> None
         session.commit()
     if missing != "evidence":
         seed_verified_text_model_evidence(db)
+    if missing in {"chat_completions", "ollama_chat"}:
+        with get_session(db) as session:
+            row = session.scalars(select(CatalogInstance).where(
+                CatalogInstance.model_id == catalog_id,
+            )).one()
+            row.endpoint_variant = missing
+            session.commit()
 
 
-@pytest.mark.parametrize("missing", ["responses", "evidence", "quote", "budget"])
+@pytest.mark.parametrize(
+    "missing", ["chat_completions", "ollama_chat", "evidence", "quote", "budget"],
+)
 def test_model_trial_requires_verified_priced_responses_and_budget(
     tmp_path: Path, upstream: tuple[dict[str, list[str]], list[tuple[str, str]]], missing: str,
 ) -> None:
@@ -383,6 +386,8 @@ def test_title_dispatch_matches_enabled_model_after_catalog_sync(
 
 @pytest.mark.parametrize("declaration", [
     {"endpoint_variant": "responses"},
+    {"endpoint_variant": "chat_completions", "source": "ops", "revision": "v1"},
+    {"endpoint_variant": "ollama_chat", "source": "ops", "revision": "v1"},
     {"endpoint_variant": "unsupported", "source": "ops", "revision": "v1"},
 ])
 def test_invalid_endpoint_rejected_before_fetch(
@@ -444,7 +449,7 @@ def test_partial_catalog_preserves_exact_route_without_promoting_missing_model(
             model = session.get(CatalogModel, "deepseek/zeta")
             assert model is not None and model.status == "available"
             instance = session.get(CatalogInstance, "deepseek-global-deepseek-zeta")
-            assert instance is not None and instance.endpoint_variant == "chat_completions"
+            assert instance is not None and instance.endpoint_variant == "responses"
             if "zeta" not in models:
                 assert instance.health_status == "unknown" and not instance.is_default
                 assert not model.fallback_candidate

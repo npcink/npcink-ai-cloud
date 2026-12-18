@@ -15,12 +15,11 @@ from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.domain.hosted_model_defaults import CATALOG_IMAGE_GENERATION_MODEL_ID
 
 
-@pytest.mark.parametrize("endpoint", ["responses", "chat_completions"])
 @pytest.mark.parametrize("model", ["Qwen3-VL:2b", "qwen4-max"])
-def test_legacy_think_switch_is_specific_to_the_runtime_model(endpoint: str, model: str) -> None:
+def test_responses_projects_runtime_model_and_options(model: str) -> None:
     adapter = OpenAIProviderAdapter(model_namespace_prefix="qwen3-vl-gateway")
     path, payload = adapter._build_http_request(_build_request(
-        execution_kind="text", endpoint_variant=endpoint, model_id=f"qwen3-vl-gateway/{model}",
+        execution_kind="text", endpoint_variant="responses", model_id=f"qwen3-vl-gateway/{model}",
         input_payload={
             "input": "Describe", "temperature": 0, "max_tokens": 41, "max_output_tokens": 42,
             "extra": {"reasoning_effort": "low"},
@@ -28,24 +27,17 @@ def test_legacy_think_switch_is_specific_to_the_runtime_model(endpoint: str, mod
     ))
     assert payload["model"] == model and payload["temperature"] == 0
     assert payload["reasoning_effort"] == "low"
-    if model == "Qwen3-VL:2b":
-        assert payload["think"] is False
-    else:
-        assert "think" not in payload
-    if endpoint == "responses":
-        assert path == "/responses" and payload["max_output_tokens"] == 42
-        assert "max_tokens" not in payload and "messages" not in payload
-    else:
-        assert path == "/chat/completions" and payload["max_tokens"] == 41
-        assert "max_output_tokens" not in payload and "input" not in payload
+    assert "think" not in payload
+    assert path == "/responses" and payload["max_output_tokens"] == 42
+    assert "max_tokens" not in payload and "messages" not in payload
 
 
 @pytest.mark.parametrize("effort", ["none", "high"])
-def test_deepseek_chat_preserves_explicit_provider_reasoning_effort(effort: str) -> None:
+def test_deepseek_responses_ignores_connection_effort(effort: str) -> None:
     adapter = OpenAIProviderAdapter(default_reasoning_effort=effort)
     request = _build_request(
         execution_kind="text",
-        endpoint_variant="chat_completions",
+        endpoint_variant="responses",
         model_id="deepseek-v4-flash",
         input_payload={
             "input": "标题",
@@ -57,23 +49,17 @@ def test_deepseek_chat_preserves_explicit_provider_reasoning_effort(effort: str)
     )
     request.ability_name = "npcink-cloud/connector-runtime"
     _, payload = adapter._build_http_request(request)
-    assert payload["reasoning_effort"] == effort
+    assert "reasoning_effort" not in payload
     assert "thinking" not in payload
 
 
-@pytest.mark.parametrize(
-    "endpoint_variant,explicit",
-    [
-        ("responses", {"reasoning": {"effort": "high"}}),
-        ("chat_completions", {"thinking": {"type": "enabled"}}),
-    ],
-)
-def test_deepseek_preserves_explicit_request_reasoning(
-    endpoint_variant: str, explicit: dict[str, object]
-) -> None:
+@pytest.mark.parametrize("explicit", [
+    {"reasoning": {"effort": "high"}}, {"thinking": {"type": "enabled"}},
+])
+def test_deepseek_preserves_explicit_request_reasoning(explicit: dict[str, object]) -> None:
     request = _build_request(
         execution_kind="text",
-        endpoint_variant=endpoint_variant,
+        endpoint_variant="responses",
         model_id="deepseek-v4-flash",
         input_payload={
             "input": "标题",
@@ -90,11 +76,10 @@ def test_deepseek_preserves_explicit_request_reasoning(
     assert "reasoning_effort" not in payload
 
 
-@pytest.mark.parametrize("endpoint_variant", ["responses", "chat_completions"])
-def test_standard_wordpress_text_does_not_impose_deepseek_reasoning(endpoint_variant: str) -> None:
+def test_standard_wordpress_text_does_not_impose_deepseek_reasoning() -> None:
     request = _build_request(
         execution_kind="text",
-        endpoint_variant=endpoint_variant,
+        endpoint_variant="responses",
         model_id="deepseek-v4-flash",
         input_payload={
             "input": "Host-owned prompt",
@@ -106,13 +91,8 @@ def test_standard_wordpress_text_does_not_impose_deepseek_reasoning(endpoint_var
     assert not {"reasoning", "thinking", "reasoning_effort"} & payload.keys()
 
 
-@pytest.mark.parametrize("finish_reason", ["length", "max_tokens", "content_filter", None])
-def test_chat_completions_incomplete_or_missing_finish_reason_fails_closed(
-    finish_reason: str | None,
-) -> None:
-    choice = {"message": {"role": "assistant", "content": "partial answer"}}
-    if finish_reason is not None:
-        choice["finish_reason"] = finish_reason
+@pytest.mark.parametrize("status", ["incomplete", "failed", "cancelled", "in_progress"])
+def test_responses_rejects_partial_text_and_retains_usage(status: str) -> None:
     adapter = OpenAIProviderAdapter(
         base_url="https://fixture.invalid/v1",
         api_key="mock-key",
@@ -121,8 +101,8 @@ def test_chat_completions_incomplete_or_missing_finish_reason_fails_closed(
                 200,
                 json={
                     "model": "gpt-6.2-sol",
-                    "choices": [choice],
-                    "usage": {"prompt_tokens": 12, "completion_tokens": 34},
+                    "status": status, "output_text": "partial answer",
+                    "usage": {"input_tokens": 12, "output_tokens": 34},
                 },
             )
         ),
@@ -130,17 +110,17 @@ def test_chat_completions_incomplete_or_missing_finish_reason_fails_closed(
     with pytest.raises(ProviderExecutionError) as error:
         adapter.execute(_build_request(
             execution_kind="text",
-            endpoint_variant="chat_completions",
+            endpoint_variant="responses",
             model_id="gpt-6.2-sol",
             input_payload={"messages": [{"role": "user", "content": "Answer"}]},
         ))
     assert error.value.error_code == "provider.output_contract_invalid"
     assert error.value.tokens_in == 12
     assert error.value.tokens_out == 34
-    assert error.value.usage_context["finish_reason"] == (finish_reason or "missing")
+    assert error.value.usage_context["response_status"] == status
 
 
-def test_chat_completions_complete_finish_reason_returns_result() -> None:
+def test_completed_responses_result_reports_stop() -> None:
     adapter = OpenAIProviderAdapter(
         base_url="https://fixture.invalid/v1",
         api_key="mock-key",
@@ -149,18 +129,15 @@ def test_chat_completions_complete_finish_reason_returns_result() -> None:
                 200,
                 json={
                     "model": "gpt-6.2-sol",
-                    "choices": [{
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "complete"},
-                    }],
-                    "usage": {"prompt_tokens": 12, "completion_tokens": 3},
+                    "status": "completed", "output_text": "complete",
+                    "usage": {"input_tokens": 12, "output_tokens": 3},
                 },
             )
         ),
     )
     result = adapter.execute(_build_request(
         execution_kind="text",
-        endpoint_variant="chat_completions",
+        endpoint_variant="responses",
         model_id="gpt-6.2-sol",
         input_payload={"messages": [{"role": "user", "content": "Answer"}]},
     ))
@@ -264,24 +241,13 @@ def test_deepseek_incomplete_keeps_reasoning_usage_and_fails_closed(budget: int)
     assert error.value.cost > 0
 
 
-def test_openai_chat_projection_prefers_complete_input_over_source_text() -> None:
-    adapter = OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1",
-        api_key="test-api-key")
-
-    messages = adapter._resolve_chat_messages(
-        {
-            "input": "Apply the editorial notes.\n\nScene input:\nOriginal paragraph.",
-            "text": "Original paragraph.",
-        }
-    )
-
-    assert messages == [
-        {
-            "role": "user",
-            "content": "Apply the editorial notes.\n\nScene input:\nOriginal paragraph.",
-        }
-    ]
+def test_responses_prefers_complete_input_over_source_text() -> None:
+    prompt = "Apply the editorial notes.\n\nScene input:\nOriginal paragraph."
+    _, body = OpenAIProviderAdapter()._build_http_request(_build_request(
+        execution_kind="text", endpoint_variant="responses", model_id="model",
+        input_payload={"input": prompt, "text": "Original paragraph."},
+    ))
+    assert body["input"] == prompt
 
 
 def test_openai_adapter_fetches_catalog_over_http() -> None:
@@ -331,14 +297,14 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
         CATALOG_IMAGE_GENERATION_MODEL_ID,
         "text-embedding-3-small",
     ]
-    assert snapshot.models[0].instances[0].endpoint_variant == "chat_completions"
+    assert snapshot.models[0].instances[0].endpoint_variant == "responses"
     assert snapshot.models[0].instances[0].capability_tags == ["text", "balanced"]
     assert snapshot.models[0].raw_json["runtime_pricing"] == {
         "cache_read": 0.04,
         "cache_write": 0.4,
     }
     assert snapshot.models[1].feature == "vision"
-    assert snapshot.models[1].instances[0].endpoint_variant == "chat_completions"
+    assert snapshot.models[1].instances[0].endpoint_variant == "responses"
     assert snapshot.models[2].feature == "image_generation"
     assert snapshot.models[2].instances[0].endpoint_variant == "image_generations"
     assert snapshot.models[3].feature == "embedding"
@@ -349,40 +315,45 @@ def test_openai_adapter_fetches_catalog_over_http() -> None:
     ("sample-pro", "quality"), ("sample-flash", "balanced"), ("sample-mini", "quality"),
 ])
 def test_text_protocol_ignores_tier_name_and_upstream_endpoint(model_id: str, tier: str) -> None:
-    payload = {"id": model_id, "tier": tier, "endpoint_variant": "responses"}
-    for declaration, expected in [
-        ({}, "chat_completions"),
-        ({"endpoint_variant": "responses"}, "chat_completions"),
-        ({"endpoint_variant": "responses", "source": "operator", "revision": "1"}, "responses"),
+    payload = {"id": model_id, "tier": tier, "endpoint_variant": "chat_completions"}
+    for declaration in [
+        {}, {"endpoint_variant": "responses", "source": "operator", "revision": "1"},
     ]:
         adapter = OpenAIProviderAdapter(
             model_namespace_prefix="custom", model_metadata_overrides={model_id: declaration},
         )
         seed = adapter._build_catalog_model_seed(payload)
-        assert seed is not None and seed.instances[0].endpoint_variant == expected
+        assert seed is not None and seed.instances[0].endpoint_variant == "responses"
         assert tier in seed.instances[0].capability_tags
         path, body = adapter._build_http_request(_build_request(
             execution_kind="text", endpoint_variant=seed.instances[0].endpoint_variant,
             model_id=seed.model_id, input_payload={"input": "example"},
         ))
-        assert path.endswith("responses" if expected == "responses" else "chat/completions")
+        assert path == "/responses"
         assert body["model"] == model_id
 
 
-@pytest.mark.parametrize("endpoint", ["responses", "ollama_chat"])
-def test_stale_text_protocol_rejected_without_dispatch(endpoint: str) -> None:
+@pytest.mark.parametrize("legacy", ["chat_completions", "ollama_chat"])
+@pytest.mark.parametrize("declared", [False, True])
+def test_retired_endpoint_rejected_before_dispatch(legacy: str, declared: bool) -> None:
     overrides = {"custom/model": {
-        "endpoint_variant": "chat_completions", "source": "ops", "revision": "1",
-    }} if endpoint == "responses" else {}
+        "endpoint_variant": legacy, "source": "ops", "revision": "1",
+    }} if declared else {}
     adapter = OpenAIProviderAdapter(
+        base_url="https://fixture.invalid/v1", api_key="test",
+        transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP")),
         model_namespace_prefix="custom", model_metadata_overrides=overrides,
     )
-    with pytest.raises(ProviderExecutionError, match="endpoint") as error:
-        adapter.execute(_build_request(
-            execution_kind="text", endpoint_variant=endpoint, model_id="custom/model",
-            input_payload={"input": "example"},
-        ))
-    assert not error.value.retryable
+    if declared:
+        assert adapter._build_catalog_model_seed({"id": "model"}) is None
+    for endpoint in ([legacy, "responses"] if declared else [legacy]):
+        with pytest.raises(ProviderExecutionError) as error:
+            adapter.execute(_build_request(
+                execution_kind="text", endpoint_variant=endpoint, model_id="custom/model",
+                input_payload={"input": "example"},
+            ))
+        assert error.value.error_code == "provider.invalid_request"
+        assert not error.value.retryable
 
 
 @pytest.mark.parametrize(("payload", "feature"), [
@@ -416,70 +387,61 @@ def test_openai_adapter_classifies_qwen_vl_catalog_models_as_vision() -> None:
     model = adapter.fetch_catalog().models[0]
 
     assert model.feature == "vision"
-    assert model.instances[0].endpoint_variant == "chat_completions"
+    assert model.instances[0].endpoint_variant == "responses"
     assert model.instances[0].capability_tags[0] == "vision"
 
 
-@pytest.mark.parametrize("declared", [True, False])
-def test_ollama_native_catalog_route_requires_operator_evidence_and_survives_refresh(
-    declared: bool,
-) -> None:
-    override = {"endpoint_variant": "ollama_chat"}
-    if declared:
-        override.update(source="m4_preview_operator_config", revision="native-chat-v1")
+@pytest.mark.parametrize("legacy", ["chat_completions", "ollama_chat"])
+def test_catalog_refresh_never_revives_retired_endpoint(legacy: str) -> None:
     adapter = OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1",
-        api_key="test-api-key",
-        model_metadata_overrides={"qwen3.5:9b": override},
+        base_url="https://fixture.invalid/v1", api_key="test",
+        model_metadata_overrides={"qwen3.5:9b": {
+            "endpoint_variant": legacy, "source": "operator", "revision": "v1",
+        }},
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
-            "data": [{"id": "qwen3.5:9b", "endpoint_variant": "ollama_chat"}],
+            "data": [{"id": "qwen3.5:9b"}, {"id": "other", "endpoint_variant": legacy}],
         })),
     )
     for _ in range(2):
-        model = adapter.fetch_catalog().models[0]
-        assert model.instances[0].endpoint_variant == (
-            "ollama_chat" if declared else "chat_completions"
-        )
+        remaining, = adapter.fetch_catalog().models
+        assert remaining.model_id.endswith("other")
+        assert remaining.instances[0].endpoint_variant == "responses"
 
 
 @pytest.mark.parametrize("response_format,expected", [
-    ({"type": "json_object"}, "json"),
+    ({"type": "json_object"}, {"type": "json_object"}),
     ({"type": "json_schema", "json_schema": {"schema": {"type": "object"}}},
-     {"type": "object"}),
+     {"type": "json_schema", "schema": {"type": "object"}}),
 ])
-def test_ollama_native_text_disables_thinking_and_preserves_structured_output(
+def test_responses_preserves_structured_output_and_token_limit(
     response_format: dict[str, object], expected: object,
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path == "/api/chat"
+        assert request.url.path == "/v1/responses"
         payload = json.loads(request.content)
-        assert payload["think"] is False
-        assert payload["format"] == expected
-        assert payload["options"]["num_predict"] == 512
+        assert "think" not in payload
+        assert payload["text"]["format"] == expected
+        assert payload["max_output_tokens"] == 512
         assert "reasoning_effort" not in payload
         return httpx.Response(200, json={
-            "model": "qwen3.5:9b", "done": True, "done_reason": "stop",
-            "message": {"role": "assistant", "content": '{"title":"clear"}'},
-            "prompt_eval_count": 20, "eval_count": 8,
+            "model": "qwen3.5:9b", "status": "completed", "output_text": '{"title":"clear"}',
+            "usage": {"input_tokens": 20, "output_tokens": 8},
         })
     adapter = OpenAIProviderAdapter(
-        base_url="http://ollama.example/v1", api_key="test-api-key",
-        model_metadata_overrides={"qwen3.5:9b": {
-            "endpoint_variant": "ollama_chat", "source": "operator", "revision": "v1",
-        }},
+        base_url="https://fixture.invalid/v1", api_key="test-api-key",
         default_reasoning_effort="none", transport=httpx.MockTransport(handler),
     )
     result = adapter.execute(ProviderExecutionRequest(
         run_id="native-text", site_id="local", ability_name="rewrite",
         profile_id="wp-ai.editorial", execution_kind="text", model_id="qwen3.5:9b",
-        instance_id="local-qwen", endpoint_variant="ollama_chat", trace_id="native-text",
+        instance_id="local-qwen", endpoint_variant="responses", trace_id="native-text",
         input_payload={"messages": [{"role": "user", "content": "Rewrite clearly"}],
                        "params": {"max_tokens": 512, "response_format": response_format}},
         policy={}, timeout_ms=60000,
     ))
     assert result.output["output_text"] == '{"title":"clear"}'
     assert result.tokens_in == 20 and result.tokens_out == 8
-    assert "input_tokens_uncached" not in result.usage_context()
+    assert result.usage_context()["input_tokens_uncached"] == 20
     assert result.budget_cost_usd() is None
     assert result.finish_reason == "stop"
 
@@ -574,7 +536,7 @@ def test_openai_adapter_requires_evidence_for_feature_override() -> None:
     model = adapter.fetch_catalog().models[0]
 
     assert model.feature == "text"
-    assert model.instances[0].endpoint_variant == "chat_completions"
+    assert model.instances[0].endpoint_variant == "responses"
     assert model.instances[0].capability_tags == ["text", "balanced"]
     assert adapter.model_metadata_overrides == {
         "gateway-model": {"context_window": 64000}
@@ -712,18 +674,18 @@ def test_openai_adapter_tags_free_gpt55_from_http_catalog() -> None:
     assert "hosted-free" in snapshot.models[0].instances[0].capability_tags
 
 
-def test_openai_adapter_executes_chat_with_hosted_params_tools_and_thinking() -> None:
+def test_openai_adapter_executes_responses_with_hosted_params_tools_and_thinking() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content.decode("utf-8"))
-        assert request.url.path.endswith("/chat/completions")
+        assert request.url.path.endswith("/responses")
         assert payload["temperature"] == 0.2
-        assert payload["max_tokens"] == 123
+        assert payload["max_output_tokens"] == 123
         assert payload["top_p"] == 0.9
-        assert payload["response_format"] == {"type": "json_object"}
-        assert payload["tools"][0]["function"]["name"] == "lookup_docs"
+        assert payload["text"]["format"] == {"type": "json_object"}
+        assert payload["tools"][0]["name"] == "lookup_docs"
         assert payload["tool_choice"] == {
             "type": "function",
-            "function": {"name": "lookup_docs"},
+            "name": "lookup_docs",
         }
         assert payload["metadata"] == {"purpose": "contract"}
         assert payload["parallel_tool_calls"] is False
@@ -733,13 +695,8 @@ def test_openai_adapter_executes_chat_with_hosted_params_tools_and_thinking() ->
             200,
             json={
                 "model": "gpt-4.1-mini",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "ok"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 3},
+                "status": "completed", "output_text": "ok",
+                "usage": {"input_tokens": 8, "output_tokens": 3},
             },
         )
 
@@ -752,7 +709,7 @@ def test_openai_adapter_executes_chat_with_hosted_params_tools_and_thinking() ->
     result = adapter.execute(
         _build_request(
             execution_kind="text",
-            endpoint_variant="chat_completions",
+            endpoint_variant="responses",
             model_id="gpt-4.1-mini",
             input_payload={
                 "messages": [{"role": "user", "content": "hello"}],
@@ -786,80 +743,8 @@ def test_openai_adapter_executes_chat_with_hosted_params_tools_and_thinking() ->
     assert result.output["output_text"] == "ok"
 
 
-def test_openai_adapter_applies_provider_default_reasoning_effort() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["reasoning_effort"] == "none"
-        return httpx.Response(
-            200,
-            json={
-                "model": "qwen3.5:9b",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "正文"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 2},
-            },
-        )
-
-    adapter = OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1",
-        api_key="test-api-key",
-        default_reasoning_effort="none",
-        transport=httpx.MockTransport(handler),
-    )
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="qwen3.5:9b",
-            input_payload={"messages": [{"role": "user", "content": "给出正文"}]},
-        )
-    )
-
-    assert result.output["output_text"] == "正文"
-
-
-def test_openai_adapter_does_not_emit_unverified_thinking_defaults() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["reasoning_effort"] == "none"
-        assert "thinking" not in payload
-        assert "reasoning" not in payload
-        return httpx.Response(
-            200,
-            json={
-                "model": "gpt-5.5",
-                "choices": [
-                    {"finish_reason": "stop", "message": {"role": "assistant", "content": "正文"}}
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 2},
-            },
-        )
-
-    adapter = OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1",
-        api_key="test-api-key",
-        default_reasoning_effort="none",
-        transport=httpx.MockTransport(handler),
-    )
-
-    result = adapter.execute(
-        _build_request(
-            execution_kind="text",
-            endpoint_variant="chat_completions",
-            model_id="deepseek-flash",
-            input_payload={"messages": [{"role": "user", "content": "给出正文"}]},
-        )
-    )
-
-    assert result.output["output_text"] == "正文"
-
-
-def test_openai_adapter_does_not_apply_chat_reasoning_default_to_responses() -> None:
+@pytest.mark.parametrize("model_id", ["gpt-5.5", "deepseek-flash", "qwen3.5:9b"])
+def test_responses_ignores_unverified_connection_reasoning_default(model_id: str) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content.decode("utf-8"))
         assert "reasoning_effort" not in payload
@@ -890,7 +775,7 @@ def test_openai_adapter_does_not_apply_chat_reasoning_default_to_responses() -> 
         _build_request(
             execution_kind="text",
             endpoint_variant="responses",
-            model_id="gpt-5.5",
+            model_id=model_id,
             input_payload={"input": "给出正文"},
         )
     )
@@ -906,12 +791,7 @@ def test_openai_adapter_request_extra_overrides_provider_default_reasoning_effor
             200,
             json={
                 "model": "reasoning-model",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "ok"},
-                    }
-                ],
+                "status": "completed", "output_text": "ok",
                 "usage": {},
             },
         )
@@ -926,7 +806,7 @@ def test_openai_adapter_request_extra_overrides_provider_default_reasoning_effor
     adapter.execute(
         _build_request(
             execution_kind="text",
-            endpoint_variant="chat_completions",
+            endpoint_variant="responses",
             model_id="reasoning-model",
             input_payload={
                 "messages": [{"role": "user", "content": "think"}],
@@ -939,20 +819,18 @@ def test_openai_adapter_request_extra_overrides_provider_default_reasoning_effor
 @pytest.mark.parametrize(
     "model_id", ["gpt-6.1-sol", "gpt-6.1-sol-2026-10-29", "mqzj/gpt-6.1-sol"],
 )
-@pytest.mark.parametrize(
-    "default_effort,expected", [("none", "low"), ("high", "high"), (None, None)],
-)
-def test_gpt61_sol_uses_supported_connection_reasoning_default(
-    model_id: str, default_effort: str | None, expected: str | None,
+@pytest.mark.parametrize("default_effort", ["none", "high", None])
+def test_sol_responses_does_not_inherit_connection_reasoning(
+    model_id: str, default_effort: str | None,
 ) -> None:
     adapter = OpenAIProviderAdapter(
         default_reasoning_effort=default_effort, model_namespace_prefix="mqzj",
     )
     _, payload = adapter._build_http_request(_build_request(
-        execution_kind="text", endpoint_variant="chat_completions", model_id=model_id,
+        execution_kind="text", endpoint_variant="responses", model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "Answer from evidence"}]},
     ))
-    assert payload.get("reasoning_effort") == expected
+    assert "reasoning_effort" not in payload
 
 
 @pytest.mark.parametrize("explicit", [
@@ -964,7 +842,7 @@ def test_gpt61_sol_uses_supported_connection_reasoning_default(
 def test_gpt61_sol_preserves_explicit_reasoning_choices(explicit: dict[str, Any]) -> None:
     adapter = OpenAIProviderAdapter(default_reasoning_effort="none")
     _, payload = adapter._build_http_request(_build_request(
-        execution_kind="text", endpoint_variant="chat_completions", model_id="gpt-6.1-sol",
+        execution_kind="text", endpoint_variant="responses", model_id="gpt-6.1-sol",
         input_payload={"messages": [{"role": "user", "content": "Answer"}], "params": explicit},
     ))
     extra = explicit.get("extra", {})
@@ -979,14 +857,14 @@ def test_gpt61_sol_preserves_explicit_reasoning_choices(explicit: dict[str, Any]
 def test_gpt61_sol_default_does_not_change_other_models(model_id: str) -> None:
     adapter = OpenAIProviderAdapter(default_reasoning_effort="none")
     _, payload = adapter._build_http_request(_build_request(
-        execution_kind="text", endpoint_variant="chat_completions", model_id=model_id,
+        execution_kind="text", endpoint_variant="responses", model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "Answer"}]},
     ))
-    assert payload["reasoning_effort"] == "none"
+    assert "reasoning_effort" not in payload
 
 
 @pytest.mark.parametrize("model_id", ["gpt-6.1-sol", "gpt-6.2-sol"])
-def test_sol_chat_does_not_send_reasoning_without_an_explicit_choice(model_id: str) -> None:
+def test_sol_responses_does_not_send_reasoning_without_an_explicit_choice(model_id: str) -> None:
     def assert_outbound(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
         assert body["model"] == model_id
@@ -994,10 +872,7 @@ def test_sol_chat_does_not_send_reasoning_without_an_explicit_choice(model_id: s
         return httpx.Response(
             200,
             json={
-                "choices": [{
-                    "finish_reason": "stop",
-                    "message": {"content": "ok"},
-                }],
+                "status": "completed", "output_text": "ok",
             },
         )
 
@@ -1005,7 +880,7 @@ def test_sol_chat_does_not_send_reasoning_without_an_explicit_choice(model_id: s
         base_url="https://fixture.invalid/v1",
         api_key="test", transport=httpx.MockTransport(assert_outbound))
     adapter.execute(_build_request(
-        execution_kind="text", endpoint_variant="chat_completions", model_id=model_id,
+        execution_kind="text", endpoint_variant="responses", model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "Answer"}]},
     ))
 
@@ -1066,29 +941,21 @@ def test_provider_execution_request_repr_hides_input_payload() -> None:
     assert "c2Vuc2l0aXZlLWltYWdl" not in serialized
 
 
-def test_openai_adapter_executes_chat_completions_over_http() -> None:
+def test_openai_adapter_projects_messages_to_responses_over_http() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/chat/completions")
+        assert request.url.path.endswith("/responses")
         assert request.headers["Authorization"] == "Bearer test-api-key"
         payload = json.loads(request.content.decode("utf-8"))
         assert payload["model"] == "gpt-4.1-mini"
-        assert payload["messages"][0]["content"] == "write a short draft"
+        assert payload["input"][0]["content"] == "write a short draft"
         return httpx.Response(
             200,
             json={
                 "model": "gpt-4.1-mini",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {
-                            "role": "assistant",
-                            "content": "real hosted response",
-                        },
-                    }
-                ],
+                "status": "completed", "output_text": "real hosted response",
                 "usage": {
-                    "prompt_tokens": 10,
-                    "completion_tokens": 5,
+                    "input_tokens": 10,
+                    "output_tokens": 5,
                 },
             },
         )
@@ -1102,7 +969,7 @@ def test_openai_adapter_executes_chat_completions_over_http() -> None:
     result = adapter.execute(
         _build_request(
             execution_kind="text",
-            endpoint_variant="chat_completions",
+            endpoint_variant="responses",
             model_id="gpt-4.1-mini",
             input_payload={"messages": [{"role": "user", "content": "write a short draft"}]},
         )
@@ -1126,7 +993,7 @@ def test_openai_adapter_classifies_malformed_text_success_responses(body: bytes)
         adapter.execute(
             _build_request(
                 execution_kind="text",
-                endpoint_variant="chat_completions",
+                endpoint_variant="responses",
                 model_id="gpt-4.1-mini",
                 input_payload={"messages": [{"role": "user", "content": "hello"}]},
             )
@@ -1156,25 +1023,17 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
     mode: str,
 ) -> None:
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/chat/completions")
+        assert request.url.path.endswith("/responses")
         return httpx.Response(
             200,
             json={
                 "model": model_id,
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {
-                            "role": "assistant",
-                            "content": "deepseek response",
-                        },
-                    }
-                ],
+                "status": "completed", "output_text": "deepseek response",
                 "usage": {
-                    "prompt_tokens": 3000,
+                    "input_tokens": 3000,
                     "prompt_cache_hit_tokens": 1000,
                     "prompt_cache_miss_tokens": 2000,
-                    "completion_tokens": 3000,
+                    "output_tokens": 3000,
                 },
             },
         )
@@ -1187,7 +1046,7 @@ def test_openai_adapter_estimates_deepseek_cache_aware_pricing(
 
     request = _build_request(
         execution_kind="text",
-        endpoint_variant="chat_completions",
+        endpoint_variant="responses",
         model_id=model_id,
         input_payload={"messages": [{"role": "user", "content": "ops summary"}]},
     )
@@ -1207,12 +1066,12 @@ def test_legacy_rates_count_uncached_remainder_when_only_cache_hits_are_reported
         base_url="https://fixture.invalid/v1",
         api_key="test-api-key",
         transport=httpx.MockTransport(lambda _: httpx.Response(200, json={
-            "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
-            "usage": {"prompt_tokens": 3000, "prompt_cache_hit_tokens": 1000},
+            "status": "completed", "output_text": "ok",
+            "usage": {"input_tokens": 3000, "prompt_cache_hit_tokens": 1000},
         })),
     )
     request = _build_request(
-        execution_kind="text", endpoint_variant="chat_completions", model_id="deepseek-chat",
+        execution_kind="text", endpoint_variant="responses", model_id="deepseek-chat",
         input_payload={"messages": [{"role": "user", "content": "test"}]},
     )
     request.price_input = request.price_output = None
@@ -1309,44 +1168,30 @@ def test_openai_adapter_accepts_only_typed_responses_message_text() -> None:
     assert result.output["reported_model_id"] == "deepseek-flash"
 
 
-def test_openai_adapter_rejects_reasoning_and_chat_completion_fallback_shapes() -> None:
-    responses = iter(
-        [
-            {
-                "model": "gpt-5.5",
-                "output": [
-                    {
-                        "type": "reasoning",
-                        "status": "completed",
-                        "content": [{"type": "reasoning_text", "text": "internal plan"}],
-                    }
-                ],
-            },
-            {
-                "model": "gpt-5.5",
-                "choices": [{"message": {"role": "assistant", "content": "gateway text"}}],
-            },
-        ]
-    )
-
+@pytest.mark.parametrize("body", [
+    {"output": []},
+    {"status": "unknown", "output": []},
+    {"output": [{
+        "type": "reasoning", "status": "completed",
+        "content": [{"type": "reasoning_text", "text": "internal plan"}],
+    }]},
+    {"choices": [{"message": {"role": "assistant", "content": "gateway text"}}]},
+    {"message": {"role": "assistant", "content": "native text"}, "done": True},
+])
+def test_responses_rejects_unknown_status_without_usable_output(body: dict[str, Any]) -> None:
     adapter = OpenAIProviderAdapter(
-        base_url="https://fixture.invalid/v1",
-        api_key="test-api-key",
-        transport=httpx.MockTransport(
-            lambda _request: httpx.Response(200, json=next(responses))
-        ),
+        base_url="https://fixture.invalid/v1", api_key="test-api-key",
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body)),
     )
-
-    for _ in range(2):
-        result = adapter.execute(
-            _build_request(
-                execution_kind="text",
-                endpoint_variant="responses",
-                model_id="gpt-5.5",
-                input_payload={"input": "return one title"},
-            )
-        )
-        assert result.output["output_text"] == ""
+    with pytest.raises(ProviderExecutionError) as error:
+        adapter.execute(_build_request(
+            execution_kind="text", endpoint_variant="responses", model_id="gpt-5.5",
+            input_payload={"input": "return one title"},
+        ))
+    assert error.value.error_code == "provider.output_contract_invalid"
+    expected_status = "invalid" if "status" in body else "unknown"
+    assert error.value.usage_context["response_status"] == expected_status
+    assert not error.value.retryable
 
 
 def test_openai_adapter_rejects_incomplete_responses_text() -> None:
@@ -1483,13 +1328,8 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
             200,
             json={
                 "model": "kimi-k2.6",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {"role": "assistant", "content": "normalized"},
-                    }
-                ],
-                "usage": {"prompt_tokens": 8, "completion_tokens": 2},
+                "status": "completed", "output_text": "normalized",
+                "usage": {"input_tokens": 8, "output_tokens": 2},
             },
         )
 
@@ -1502,7 +1342,7 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
     result = adapter.execute(
         _build_request(
             execution_kind="text",
-            endpoint_variant="chat_completions",
+            endpoint_variant="responses",
             model_id="kimi-k2.6",
             input_payload={
                 "messages": [{"role": "user", "content": "hello"}],
@@ -1519,7 +1359,7 @@ def test_openai_adapter_normalizes_request_metadata_for_compatible_providers() -
     assert result.output["output_text"] == "normalized"
 
 
-def test_unknown_protocol_does_not_default_to_chat() -> None:
+def test_unknown_protocol_does_not_default_to_responses() -> None:
     adapter = OpenAIProviderAdapter(
         base_url="https://fixture.invalid/v1",
         api_key="test", transport=httpx.MockTransport(lambda _: pytest.fail("unexpected HTTP")),
@@ -2477,7 +2317,7 @@ def test_openai_adapter_maps_http_errors_to_runtime_taxonomy() -> None:
         adapter.execute(
             _build_request(
                 execution_kind="text",
-                endpoint_variant="chat_completions",
+                endpoint_variant="responses",
                 model_id="gpt-4.1-mini",
                 input_payload={"messages": [{"role": "user", "content": "rate limit me"}]},
             )
@@ -2504,7 +2344,7 @@ def test_openai_adapter_bounds_upstream_error_text() -> None:
         adapter.execute(
             _build_request(
                 execution_kind="text",
-                endpoint_variant="chat_completions",
+                endpoint_variant="responses",
                 model_id="gpt-4.1-mini",
                 input_payload={"messages": [{"role": "user", "content": "fail"}]},
             )
@@ -2527,7 +2367,7 @@ def test_openai_adapter_rejects_sample_execution_when_fallback_is_disabled() -> 
         adapter.execute(
             _build_request(
                 execution_kind="text",
-                endpoint_variant="chat_completions",
+                endpoint_variant="responses",
                 model_id="gpt-4.1-mini",
                 input_payload={"messages": [{"role": "user", "content": "hello"}]},
             )
@@ -2626,7 +2466,7 @@ def test_prompt_cache_key_rejection_does_not_change_later_executions() -> None:
                 "message": "unsupported parameter prompt_cache_key",
             }})
         return httpx.Response(200, json={
-            "model": "compatible-model", "output": [],
+            "model": "compatible-model", "status": "completed", "output_text": "ok",
             "usage": {"input_tokens": 10, "output_tokens": 2},
         })
 
@@ -2654,7 +2494,7 @@ def test_response_format_rejection_does_not_drop_the_hint_and_resend() -> None:
     sent = []
 
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/chat/completions")
+        assert request.url.path.endswith("/responses")
         sent.append(json.loads(request.content))
         return httpx.Response(400, json={"error": {
             "type": "invalid_request_error",
@@ -2666,14 +2506,14 @@ def test_response_format_rejection_does_not_drop_the_hint_and_resend() -> None:
         api_key="test-api-key", transport=httpx.MockTransport(handler))
     with pytest.raises(ProviderExecutionError) as error:
         adapter.execute(_build_request(
-            execution_kind="text", endpoint_variant="chat_completions", model_id="compatible-model",
+            execution_kind="text", endpoint_variant="responses", model_id="compatible-model",
             input_payload={
                 "messages": [{"role": "user", "content": "return JSON"}],
                 "params": {"response_format": {"type": "json_object"}},
             },
         ))
     payload, = sent
-    assert payload["response_format"] == {"type": "json_object"}
+    assert payload["text"]["format"] == {"type": "json_object"}
     assert error.value.error_code == "provider.invalid_request"
 
 
@@ -2708,32 +2548,21 @@ def test_openai_adapter_maps_context_overflow_separately_from_invalid_request() 
     assert error.value.retryable is False
 
 
-@pytest.mark.parametrize(("endpoint", "provider_cls"), [
-    ("responses", OpenAIProviderAdapter),
-    ("chat_completions", OpenAIProviderAdapter),
-    ("ollama_chat", OpenAIProviderAdapter),
-    ("chat_completions", SiliconFlowProviderAdapter),
-])
+@pytest.mark.parametrize("provider_cls", [OpenAIProviderAdapter, SiliconFlowProviderAdapter])
 @pytest.mark.parametrize("status", [200, 400, 429, 503])
 def test_http_text_reported_usage_is_independent_of_legacy_error_cost(
-    endpoint: str, provider_cls: type[OpenAIProviderAdapter], status: int,
+    provider_cls: type[OpenAIProviderAdapter], status: int,
 ) -> None:
     body: dict[str, Any] = {
-        "status": "completed", "output_text": "ok", "done": True,
-        "message": {"role": "assistant", "content": "ok"},
-        "choices": [{"finish_reason": "stop", "message": {"content": "ok"}}],
+        "status": "completed", "output_text": "ok",
+        "usage": {
+            "input_tokens": 1000, "output_tokens": 0, "total_tokens": 1000,
+            "input_tokens_details": {"cached_tokens": 500, "cache_write_tokens": 100},
+            "prompt_cache_hit_tokens": 500, "prompt_cache_miss_tokens": 400,
+            "cost": 9876, "untrusted": "do-not-project",
+        },
     }
-    if endpoint == "ollama_chat":
-        body.update(prompt_eval_count=1000, eval_count=0)
-        expected = NormalizedProviderUsage(1000, 0, 1000, 0, 0)
-    else:
-        input_key, output_key = (("input_tokens", "output_tokens") if endpoint == "responses"
-                                 else ("prompt_tokens", "completion_tokens"))
-        body["usage"] = {input_key: 1000, output_key: 0, "total_tokens": 1000,
-                         f"{input_key}_details": {"cached_tokens": 500, "cache_write_tokens": 100},
-                         "prompt_cache_hit_tokens": 500, "prompt_cache_miss_tokens": 400,
-                         "cost": 9876, "untrusted": "do-not-project"}
-        expected = NormalizedProviderUsage(1000, 0, 400, 500, 100)
+    expected = NormalizedProviderUsage(1000, 0, 400, 500, 100)
     if status != 200:
         body["error"] = {"message": "upstream rejected", "metadata": "do-not-project"}
     body_count = 0
@@ -2749,11 +2578,7 @@ def test_http_text_reported_usage_is_independent_of_legacy_error_cost(
                            transport=httpx.MockTransport(
         lambda _: FixtureResponse(status, json=body),
     ))
-    if endpoint == "ollama_chat":
-        adapter.model_metadata_overrides = {"gpt-4.1": {
-            "endpoint_variant": endpoint, "source": "operator", "revision": "fixture",
-        }}
-    request = _build_request(execution_kind="text", endpoint_variant=endpoint,
+    request = _build_request(execution_kind="text", endpoint_variant="responses",
                              model_id="gpt-4.1", input_payload={"input": "test"})
     if status == 200:
         result = adapter.execute(request)

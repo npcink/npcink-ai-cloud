@@ -35,6 +35,7 @@ from app.domain.model_capabilities.evidence import (
     image_dispatch_fingerprint,
     text_dispatch_fingerprint,
 )
+from app.domain.model_capabilities.probes import text_model_probe_fingerprint
 from app.domain.routing.models import FROZEN_TEXT_ROUTES
 from app.domain.routing.service import RoutingService
 from app.domain.runtime.provider_budget import NativeTextBudgetAttempt, ProviderBudgetService
@@ -208,10 +209,10 @@ def test_only_current_unique_text_route_can_be_priced(quote_setup, case):
         elif case == "multiple-text-variants":
             session.add(
                 CatalogInstance(
-                    instance_id="beta_chat",
+                    instance_id="beta_second_text",
                     model_id="beta/flash",
                     provider_id="beta",
-                    endpoint_variant="chat_completions",
+                    endpoint_variant="responses",
                     region="global",
                     health_status="healthy",
                     capability_tags=["text"],
@@ -261,33 +262,34 @@ def test_only_current_unique_text_route_can_be_priced(quote_setup, case):
 
 
 @pytest.mark.parametrize("case", ["expired", "failed", "different", "current"])
-def test_chat_price_still_requires_current_route_evidence(quote_setup, case):
-    url, client, _, _ = quote_setup
+@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat"])
+def test_retired_text_protocol_cannot_be_priced_even_with_evidence(quote_setup, case, endpoint):
+    url, client, _, payload = quote_setup
+    payload["endpoint_variant"] = endpoint
     with get_session(url) as session:
-        session.get_one(CatalogInstance, "beta_text").endpoint_variant = "chat_completions"
-        session.commit()
-    payload = _prepare_quote(url)
-    with get_session(url) as session:
-        rows = session.scalars(select(CatalogCapabilityEvidence).where(
-            CatalogCapabilityEvidence.instance_id == "beta_text",
+        instance = session.get_one(CatalogInstance, "beta_text")
+        instance.endpoint_variant = endpoint
+        route = provider_connection_route(session.get_one(ProviderConnection, "fixture_beta"))
+        evidence = session.scalars(select(CatalogCapabilityEvidence).where(
+            CatalogCapabilityEvidence.instance_id == instance.instance_id,
             CatalogCapabilityEvidence.capability == "text",
-        )).all()
-        for evidence in rows:
-            if case == "expired":
-                evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
-            elif case == "failed":
-                evidence.state = "verification_failed"
-            elif case == "different":
-                session.delete(evidence)
+        )).one()
+        # Reproduce a persisted pre-retirement proof without asking routing to admit it.
+        if case != "different":
+            evidence.route_fingerprint = text_model_probe_fingerprint(
+                provider_connection_id=route.text_identity, model_id=instance.model_id,
+                endpoint_variant=endpoint,
+            )
+        if case == "expired":
+            evidence.checked_at = datetime.now(UTC) - timedelta(days=31)
+        elif case == "failed":
+            evidence.state = "verification_failed"
         session.commit()
     before = _state(url)
     response = _put(client, payload)
-    if case == "current":
-        assert response.status_code == 200, response.text
-    else:
-        assert response.status_code == 409, response.text
-        assert response.json()["error_code"] == "catalog.text_price_route_unverified"
-        assert _state(url) == before
+    assert response.status_code == 409, response.text
+    assert response.json()["error_code"] == "catalog.text_price_route_unverified"
+    assert _state(url) == before
 
 
 @pytest.mark.parametrize("case", ["missing", "expired", "failed", "different"])

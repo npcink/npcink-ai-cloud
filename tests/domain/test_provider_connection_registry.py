@@ -360,7 +360,6 @@ def test_connection_timeout_precedence_and_identity(
     ("https://api.deepseek.com/v1/", "deepseek-flash", "responses", " NONE ", True),
     ("https://api.deepseek.com", "deepseek-flash", "responses", None, False),
     ("https://api.deepseek.com", "deepseek-flash", "responses", "high", False),
-    ("https://api.deepseek.com", "deepseek-flash", "chat_completions", "none", False),
     ("https://api.deepseek.com", "deepseek-v4-flash", "responses", "none", False),
     ("https://api.deepseek.com", "other/deepseek-flash", "responses", "none", False),
     ("https://api.deepseek.com.example", "deepseek-flash", "responses", "none", False),
@@ -400,8 +399,6 @@ def test_flash_responses_default_only_expires_evidence_for_changed_requests(
             assert body["reasoning"] == {"effort": "none"}
         else:
             assert "reasoning" not in body
-        if endpoint == "chat_completions":
-            assert body["reasoning_effort"] == "none"
         old = builder(
             provider_connection_id=old_identity, model_id=instance.model_id,
             endpoint_variant=endpoint,

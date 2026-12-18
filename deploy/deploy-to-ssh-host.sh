@@ -26,7 +26,7 @@ KEY_ID="${NPCINK_CLOUD_KEY_ID:-key_default}"
 SECRET="${NPCINK_CLOUD_SECRET:-}"
 export -n SECRET 2>/dev/null || true
 SCOPES="${NPCINK_CLOUD_SCOPES:-catalog:read,runtime:resolve,runtime:execute,runtime:read,stats:read}"
-PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.balanced}"
+PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.ai}"
 ABILITY_NAME="${NPCINK_CLOUD_ABILITY_NAME:-npcink-abilities-toolkit/build-article-block-plan}"
 EXECUTION_KIND="${NPCINK_CLOUD_EXECUTION_KIND:-text}"
 IDEMPOTENCY_SUFFIX="${NPCINK_CLOUD_IDEMPOTENCY_SUFFIX:-}"

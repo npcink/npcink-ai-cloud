@@ -4663,8 +4663,9 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
 
         payload = json.loads(request.content.decode("utf-8"))
         assert request.method == "POST"
-        assert request.url.path.endswith("/chat/completions")
-        assert payload["messages"][0]["content"] == "real http path"
+        assert request.url.path == "/v1/responses"
+        assert "messages" not in payload
+        assert payload["input"] == [{"role": "user", "content": "real http path"}]
         seen_temperatures.append(payload.get("temperature"))
         if upstream_error is not None and len(seen_temperatures) == 1:
             return httpx.Response(
@@ -4675,19 +4676,9 @@ def test_execute_route_honors_single_attempt_at_provider_http_transport(
             200,
             json={
                 "model": "gpt-4.1-mini",
-                "choices": [
-                    {
-                        "finish_reason": "stop",
-                        "message": {
-                            "role": "assistant",
-                            "content": "transport-backed response",
-                        },
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 7,
-                    "completion_tokens": 4,
-                },
+                "status": "completed",
+                "output_text": "transport-backed response",
+                "usage": {"input_tokens": 7, "output_tokens": 4, "total_tokens": 11},
             },
         )
 
@@ -5295,17 +5286,9 @@ def test_openclaw_write_like_analysis_returns_proposal_input_envelope(tmp_path: 
         dispose_engine(database_url)
 
 
-@pytest.mark.parametrize(("removed", "expected_profile", "cny_profile"), [
-    ((), FREE_GPT55_TEXT_PROFILE_ID, None),
-    ((FREE_GPT55_TEXT_PROFILE_ID,), "text.balanced", None),
-    ((FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"), None, None),
-    ((), None, None),  # Both profiles present, but no verified text route.
-    ((), None, FREE_GPT55_TEXT_PROFILE_ID),
-    ((FREE_GPT55_TEXT_PROFILE_ID,), None, "text.balanced"),
-])
+@pytest.mark.parametrize("case", ["normal", "no-legacy", "no-shared", "no-proof", "bad-price"])
 def test_image_generation_translates_reviewed_chinese_prompt_before_provider_call(
-    tmp_path: Path, removed: tuple[str, ...], expected_profile: str | None,
-    cny_profile: str | None,
+    tmp_path: Path, case: str,
 ) -> None:
     class TranslatingImageProvider(OpenAIProviderAdapter):
         def __init__(self) -> None:
@@ -5332,16 +5315,17 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
     provider = TranslatingImageProvider()
     database_url, client = _build_client(tmp_path, providers={"openai": provider}, translation=True)
     with get_session(database_url) as session:
-        for profile_id in removed:
-            binding = session.get(RoutingBinding, profile_id)
-            assert binding is not None
-            session.delete(binding)
-        if cny_profile:
-            binding = session.get_one(RoutingBinding, cny_profile)
+        if case == "no-legacy":
+            for profile_id in (FREE_GPT55_TEXT_PROFILE_ID, "text.balanced"):
+                session.delete(session.get_one(RoutingBinding, profile_id))
+        elif case == "no-shared":
+            session.delete(session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID))
+        elif case == "bad-price":
+            binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
             chosen = session.get_one(CatalogInstance, binding.candidate_instance_ids[0])
             model = session.get_one(CatalogModel, chosen.model_id)
             model.raw_json = {**(model.raw_json or {}), TEXT_PRICE_CNY: {}}
-        elif not removed and expected_profile is None:
+        elif case == "no-proof":
             proofs = list(session.scalars(select(CatalogCapabilityEvidence).where(
                 CatalogCapabilityEvidence.capability == "text",
             )))
@@ -5400,7 +5384,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
     assert response.status_code == 200, response.text
     assert replay.status_code == 200, replay.text
     assert replay.json()["data"]["idempotent_replay"] is True
-    if expected_profile is None:
+    if case not in {"normal", "no-legacy"}:
         data = response.json()["data"]
         assert data["status"] == "failed"
         assert replay.json()["data"]["run_id"] == data["run_id"]
@@ -5408,9 +5392,9 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
         with get_session(database_url) as session:
             run = session.get_one(RunRecord, data["run_id"])
             route = run.policy_json[IMAGE_PROMPT_ROUTE]
-            if cny_profile:
+            if case == "bad-price":
                 # The verified route resolves, but its damaged quote blocks the first claim.
-                assert route["profile_id"] == cny_profile
+                assert route["profile_id"] == TEXT_AI_PROFILE_ID
                 assert route["routing_candidates"][0][TEXT_PRICE_CNY] == {}
             else:
                 assert route == {}
@@ -5424,7 +5408,7 @@ def test_image_generation_translates_reviewed_chinese_prompt_before_provider_cal
         return
     assert response.json()["data"]["status"] == "succeeded"
     assert [request.execution_kind for request in provider.requests] == ["text", "image_generation"]
-    assert provider.requests[0].profile_id == expected_profile
+    assert provider.requests[0].profile_id == TEXT_AI_PROFILE_ID
     translation_messages = provider.requests[0].input_payload["messages"]
     assert translation_messages[1]["content"] == payload["input"]["prompt"]
     generated_prompt = provider.requests[1].input_payload["prompt"]

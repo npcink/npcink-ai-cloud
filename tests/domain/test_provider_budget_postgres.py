@@ -89,6 +89,7 @@ def test_concurrent_postgres_admission_preserves_identity_and_caps(
     def attempt(index: int) -> tuple[str, ...] | None:
         same = scenario.startswith("same_dispatch")
         run, request = _budget_run(f"postgres-attempt-{0 if same else index}")
+        request = replace(request, endpoint_variant="responses")
         offset = 2 * index if scenario == "same_dispatch_rollover" else 0
         service = ProviderBudgetService(now_factory=lambda: start + timedelta(minutes=offset))
         with get_session(disposable_pg) as session:
@@ -132,6 +133,7 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
         _save_budget_limits(session, day=0.12, month=0.12)
         for index in range(2):
             run, request = _budget_run(f"first-reserve-{index}")
+            request = replace(request, endpoint_variant="responses")
             first = service.reserve_legacy(
                 session=session, run=run, request=request,
                 provider_id="openai", model_id=request.model_id,
@@ -159,6 +161,7 @@ def test_postgres_reservation_and_reversed_duplicate_settlements_share_lock_orde
                 session.commit()
                 return True
             run, request = _budget_run("concurrent-reservation-versus-settlement")
+            request = replace(request, endpoint_variant="responses")
             try:
                 receipt = service.reserve_legacy(
                     session=session, run=run, request=request,
@@ -269,7 +272,7 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
     barrier = Barrier(3)
 
     def attempt(index: int) -> tuple[str, tuple[str, ...]]:
-        endpoint = "responses" if changed == "endpoint" and index else "chat_completions"
+        endpoint = "chat_completions" if changed == "endpoint" and index else "responses"
         run, request = native_request("pg-cny-month-replay", endpoint=endpoint)
         request = replace(request, input_payload={"input": "字"},
                           policy={"max_output_tokens": 50}, context_window=512)
@@ -285,15 +288,18 @@ def test_concurrent_native_cny_replay_across_months_does_not_reserve_again(
             try:
                 receipt = reserve(session, run, request, service)
             except ProviderExecutionError as exc:
-                assert "two frozen claims" in str(exc)
+                if changed == "endpoint" and index:
+                    assert "frozen text protocol" in str(exc)
+                else:
+                    assert "two frozen claims" in str(exc)
                 session.commit()
                 return "conflict", ()
             dispatch = receipt.dispatch_request
             if receipt.replayed:
                 assert dispatch is None
             else:
-                key = "max_output_tokens" if endpoint == "responses" else "max_tokens"
-                assert dispatch is not None and dispatch.input_payload == {"input": "字", key: 50}
+                assert dispatch is not None
+                assert dispatch.input_payload == {"input": "字", "max_output_tokens": 50}
             assert receipt.estimated_cost_cny == 0.000402
             session.commit()
             return ("replayed" if receipt.replayed else "new"), receipt.claim_ids

@@ -5,7 +5,11 @@ import json
 import httpx
 import pytest
 
-from app.adapters.providers.base import ProviderExecutionRequest
+from app.adapters.providers.base import (
+    ProviderCatalogRefreshError,
+    ProviderExecutionError,
+    ProviderExecutionRequest,
+)
 from app.adapters.providers.minimax import (
     MINIMAX_OFFICIAL_SCHEMA_SOURCES,
     MiniMaxProviderAdapter,
@@ -100,43 +104,14 @@ def test_minimax_adapter_fetches_official_model_catalog_and_enriches_metadata() 
             ],
             schema_models={
                 "speech_t2a_asyncapi": ["speech-2.8-turbo", "speech-2.8-hd"],
-                "image_text_to_image_openapi": ["image-01"],
-                "image_image_to_image_openapi": ["image-01", "image-01-live"],
-                "video_text_to_video_openapi": ["MiniMax-Hailuo-2.3", "T2V-01"],
-                "video_image_to_video_openapi": [
-                    "MiniMax-Hailuo-2.3",
-                    "MiniMax-Hailuo-2.3-Fast",
-                    "I2V-01",
-                ],
             },
         ),
     )
-
     snapshot = adapter.fetch_catalog()
-
     assert snapshot.provider_id == "minimax"
     assert snapshot.display_name == "MiniMax"
     models = {model.model_id: model for model in snapshot.models}
-    assert list(models) == [
-        "speech-2.8-turbo",
-        "MiniMax-M3",
-        "image-01",
-        "speech-2.8-hd",
-        "image-01-live",
-        "MiniMax-Hailuo-2.3",
-        "T2V-01",
-        "MiniMax-Hailuo-2.3-Fast",
-        "I2V-01",
-    ]
-    assert "speech-2.8-turbo" in models
-    assert "speech-2.8-hd" in models
-    assert "image-01" in models
-    assert "image-01-live" in models
-    assert "MiniMax-M3" in models
-    assert "MiniMax-Hailuo-2.3" in models
-    assert "MiniMax-Hailuo-2.3-Fast" in models
-    assert "T2V-01" in models
-    assert "I2V-01" in models
+    assert [model.model_id for model in snapshot.models] == ["speech-2.8-turbo", "speech-2.8-hd"]
     assert models["speech-2.8-turbo"].feature == "audio_generation"
     assert models["speech-2.8-turbo"].status == "available"
     assert models["speech-2.8-turbo"].instances[0].endpoint_variant == "t2a_v2"
@@ -147,185 +122,59 @@ def test_minimax_adapter_fetches_official_model_catalog_and_enriches_metadata() 
     assert models["speech-2.8-hd"].raw_json["official_schema_source_names"] == [
         "speech_t2a_asyncapi"
     ]
-    assert models["MiniMax-M3"].feature == "text"
-    assert models["MiniMax-M3"].status == "available"
-    assert models["MiniMax-M3"].instances[0].endpoint_variant == "chat_completions"
-    assert models["image-01"].feature == "image_generation"
-    assert models["image-01"].instances == []
-    assert models["image-01-live"].feature == "image_generation"
-    assert models["image-01-live"].raw_json["source"] == "official_schema_model_enum"
-    assert models["MiniMax-Hailuo-2.3"].feature == "video_generation"
-    assert models["MiniMax-Hailuo-2.3"].raw_json["source"] == "official_schema_model_enum"
-    assert models["MiniMax-Hailuo-2.3"].raw_json["official_schema_source_names"] == [
-        "video_text_to_video_openapi",
-        "video_image_to_video_openapi",
-    ]
-    assert models["T2V-01"].feature == "video_generation"
-    assert models["I2V-01"].feature == "video_generation"
 
 
-def test_minimax_adapter_adds_schema_models_without_inventing_text_models() -> None:
+def test_minimax_catalog_keeps_unverified_speech_only() -> None:
+    assert [source.name for source in MINIMAX_OFFICIAL_SCHEMA_SOURCES] == ["speech_t2a_asyncapi"]
     adapter = MiniMaxProviderAdapter(
         api_key="test-api-key",
         transport=_build_catalog_transport(
-            official_models=[{"id": "MiniMax-M2"}],
-            schema_models={
-                "speech_t2a_asyncapi": ["speech-2.8-turbo", "speech-2.8-hd"],
-                "image_image_to_image_openapi": ["image-01", "image-01-live"],
-                "video_image_to_video_openapi": [
-                    "MiniMax-Hailuo-2.3",
-                    "MiniMax-Hailuo-2.3-Fast",
-                ],
-            },
+            official_models=[{"id": "MiniMax-M2"}, {"id": "unknown"}],
+            schema_models={"speech_t2a_asyncapi": ["MiniMax-M3", "speech-01", "image-01"]},
         ),
     )
-
-    snapshot = adapter.fetch_catalog()
-
-    model_ids = [model.model_id for model in snapshot.models]
-    assert model_ids == [
-        "MiniMax-M2",
-        "speech-2.8-turbo",
-        "speech-2.8-hd",
-        "image-01",
-        "image-01-live",
-        "MiniMax-Hailuo-2.3",
-        "MiniMax-Hailuo-2.3-Fast",
-    ]
-    assert "MiniMax-M3" not in model_ids
-    models = {model.model_id: model for model in snapshot.models}
-    assert models["MiniMax-M2"].raw_json["source"] == "official_models_endpoint"
-    assert models["image-01-live"].raw_json["source"] == "official_schema_model_enum"
+    (model,) = adapter.fetch_catalog().models
+    assert model.model_id == "speech-01" and model.is_deprecated
+    assert model.feature == "audio_generation" and not model.instances
+    assert model.raw_json["runtime_support"] == "not_verified"
 
 
-def test_minimax_adapter_sample_catalog_is_only_for_unconfigured_dev_fallback() -> None:
-    adapter = MiniMaxProviderAdapter(allow_sample_catalog=True)
-
-    snapshot = adapter.fetch_catalog()
-
-    assert {model.model_id for model in snapshot.models} >= {
-        "speech-2.8-turbo",
-        "speech-2.8-hd",
-        "MiniMax-M3",
-    }
-    assert all(
-        model.raw_json and model.raw_json["source"] == "official_models_endpoint"
-        for model in snapshot.models
-    )
-
-
-def test_minimax_adapter_executes_text_over_openai_compatible_chat() -> None:
-    def handler(request: httpx.Request) -> httpx.Response:
-        assert request.url.path.endswith("/v1/chat/completions")
-        assert request.headers["Authorization"] == "Bearer test-api-key"
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["model"] == "MiniMax-M3"
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": "MiniMax text result",
-                        },
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 8,
-                    "completion_tokens": 4,
-                    "total_tokens": 12,
-                },
-            },
-        )
-
+def test_minimax_non_audio_catalog_fails_without_sample_fallback() -> None:
     adapter = MiniMaxProviderAdapter(
         api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
+        transport=_build_catalog_transport(
+            official_models=[{"id": "MiniMax-M2"}], schema_models={}
+        ),
+        allow_sample_catalog=True,
     )
-
-    result = adapter.execute(
-        ProviderExecutionRequest(
-            run_id="run_minimax_text_provider_test",
-            site_id="site_alpha",
-            ability_name="npcink-cloud/connector-runtime",
-            profile_id="wp-ai.short-text",
-            execution_kind="text",
-            model_id="MiniMax-M3",
-            instance_id="minimax-global-minimax-m3",
-            endpoint_variant="chat_completions",
-            trace_id="trace-minimax-text-provider",
-            input_payload={"messages": [{"role": "user", "content": "Say hi"}]},
-            policy={"allow_fallback": False},
-            timeout_ms=30000,
-        )
-    )
-
-    assert result.output["output_text"] == "MiniMax text result"
-    assert result.tokens_in == 8
-    assert result.tokens_out == 4
+    with pytest.raises(ProviderCatalogRefreshError, match="no usable models"):
+        adapter.fetch_catalog()
 
 
-def test_minimax_adapter_does_not_forward_chat_metadata() -> None:
-    original_input = {
-        "input": "Say hi",
-        "text": "Say hi",
-        "metadata": {
-            "source_surface": "wordpress_ai_connector",
-            "suggestion_only": True,
-        },
-    }
+def test_minimax_sample_catalog_is_audio_only() -> None:
+    models = MiniMaxProviderAdapter(allow_sample_catalog=True).fetch_catalog().models
+    assert {model.model_id for model in models} == {"speech-2.8-turbo", "speech-2.8-hd"}
+    assert all(model.feature == "audio_generation" for model in models)
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        payload = json.loads(request.content.decode("utf-8"))
-        assert payload["model"] == "MiniMax-M2.1"
-        assert payload["messages"] == [{"role": "user", "content": "Say hi"}]
-        assert "metadata" not in payload
-        return httpx.Response(
-            200,
-            json={
-                "choices": [
-                    {
-                        "message": {
-                            "role": "assistant",
-                            "content": "MiniMax metadata-safe result",
-                        },
-                        "finish_reason": "stop",
-                    }
-                ],
-                "usage": {
-                    "prompt_tokens": 3,
-                    "completion_tokens": 4,
-                    "total_tokens": 7,
-                },
-            },
-        )
+
+@pytest.mark.parametrize("api_key", [None, "test-api-key"])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("execution_kind", "text"), ("endpoint_variant", "responses"), ("model_id", "MiniMax-M3")],
+)
+def test_minimax_rejects_non_audio_before_dispatch(api_key, field, value) -> None:
+    def unexpected(request: httpx.Request) -> httpx.Response:
+        pytest.fail("unexpected provider dispatch")
 
     adapter = MiniMaxProviderAdapter(
-        api_key="test-api-key",
-        transport=httpx.MockTransport(handler),
+        api_key=api_key, transport=httpx.MockTransport(unexpected), allow_sample_execution=True
     )
-
-    result = adapter.execute(
-        ProviderExecutionRequest(
-            run_id="run_minimax_metadata_test",
-            site_id="site_alpha",
-            ability_name="npcink-cloud/connector-runtime",
-            profile_id="wp-ai.short-text",
-            execution_kind="text",
-            model_id="MiniMax-M2.1",
-            instance_id="minimax-global-minimax-m2-1",
-            endpoint_variant="chat_completions",
-            trace_id="trace-minimax-metadata-test",
-            input_payload=original_input,
-            policy={"allow_fallback": False},
-            timeout_ms=30000,
-        )
-    )
-
-    assert original_input["metadata"]["suggestion_only"] is True
-    assert result.output["output_text"] == "MiniMax metadata-safe result"
+    request = _build_request()
+    setattr(request, field, value)
+    with pytest.raises(ProviderExecutionError) as exc:
+        adapter.execute(request)
+    assert exc.value.error_code == "provider.unsupported_operation"
+    assert exc.value.retryable is False
 
 
 def test_minimax_adapter_executes_t2a_over_http() -> None:

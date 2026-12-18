@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -17,7 +17,7 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
-from app.adapters.providers.openai import OpenAIProviderAdapter, normalize_provider_output_hosts
+from app.adapters.providers.openai import normalize_provider_output_hosts
 from app.domain.audio_generation.contracts import (
     AUDIO_GENERATION_RESULT_CONTRACT,
     resolve_audio_generation_text,
@@ -32,79 +32,13 @@ from app.domain.hosted_model_defaults import (
 class _MiniMaxSchemaSource:
     name: str
     url: str
-    feature: str
-    surface: str
-
-
-@dataclass(slots=True)
-class _MiniMaxSchemaModelEvidence:
-    model_id: str
-    feature: str
-    surface: str
-    source_names: list[str]
-    source_urls: list[str]
 
 
 MINIMAX_OFFICIAL_SCHEMA_SOURCES: tuple[_MiniMaxSchemaSource, ...] = (
     _MiniMaxSchemaSource(
         name="speech_t2a_asyncapi",
         url="https://platform.minimax.io/docs/api-reference/speech/t2a/api/asyncapi.json",
-        feature="audio_generation",
-        surface="audio_generation",
     ),
-    _MiniMaxSchemaSource(
-        name="image_text_to_image_openapi",
-        url="https://platform.minimax.io/docs/api-reference/image/generation/api/text-to-image.json",
-        feature="image_generation",
-        surface="image_generation",
-    ),
-    _MiniMaxSchemaSource(
-        name="image_image_to_image_openapi",
-        url="https://platform.minimax.io/docs/api-reference/image/generation/api/image-to-image.json",
-        feature="image_generation",
-        surface="image_generation",
-    ),
-    _MiniMaxSchemaSource(
-        name="video_text_to_video_openapi",
-        url="https://platform.minimax.io/docs/api-reference/video/generation/api/text-to-video.json",
-        feature="video_generation",
-        surface="video_generation",
-    ),
-    _MiniMaxSchemaSource(
-        name="video_image_to_video_openapi",
-        url="https://platform.minimax.io/docs/api-reference/video/generation/api/image-to-video.json",
-        feature="video_generation",
-        surface="video_generation",
-    ),
-    _MiniMaxSchemaSource(
-        name="video_subject_reference_to_video_openapi",
-        url=(
-            "https://platform.minimax.io/docs/api-reference/video/generation/api/"
-            "subject-reference-to-video.json"
-        ),
-        feature="video_generation",
-        surface="video_generation",
-    ),
-    _MiniMaxSchemaSource(
-        name="video_start_end_to_video_openapi",
-        url=(
-            "https://platform.minimax.io/docs/api-reference/video/generation/api/"
-            "start-end-to-video.json"
-        ),
-        feature="video_generation",
-        surface="video_generation",
-    ),
-)
-
-MINIMAX_TEXT_MODEL_IDS = (
-    "MiniMax-M2",
-    "MiniMax-M2.1",
-    "MiniMax-M2.1-highspeed",
-    "MiniMax-M2.5",
-    "MiniMax-M2.5-highspeed",
-    "MiniMax-M2.7",
-    "MiniMax-M2.7-highspeed",
-    "MiniMax-M3",
 )
 
 MINIMAX_VERIFIED_AUDIO_MODELS: dict[str, dict[str, object]] = {
@@ -245,50 +179,21 @@ class MiniMaxProviderAdapter:
                 "MiniMax model catalog response did not include a model list",
             )
 
-        models: list[CatalogModelSeed] = []
-        seen_model_ids: set[str] = set()
+        models: dict[str, CatalogModelSeed] = {}
         for raw_model in raw_models:
             model_id = self._official_model_id(raw_model)
-            if not model_id or model_id in seen_model_ids:
-                continue
-            seen_model_ids.add(model_id)
-            models.append(self._model_from_official_id(model_id, raw_model))
-        for evidence in self._fetch_official_schema_models():
-            if evidence.model_id in seen_model_ids:
-                continue
-            seen_model_ids.add(evidence.model_id)
-            models.append(self._model_from_official_schema_evidence(evidence))
-        return models
-
-    def _sample_catalog_models(self) -> list[CatalogModelSeed]:
-        return [
-            self._model_from_official_id(AUDIO_NARRATION_MODEL_ID, {}),
-            self._model_from_official_id(AUDIO_NARRATION_QUALITY_MODEL_ID, {}),
-            *[self._model_from_official_id(model_id, {}) for model_id in MINIMAX_TEXT_MODEL_IDS],
-        ]
-
-    def _fetch_official_schema_models(self) -> list[_MiniMaxSchemaModelEvidence]:
-        by_model_id: dict[str, _MiniMaxSchemaModelEvidence] = {}
+            if model_id.lower().startswith("speech-") and model_id not in models:
+                models[model_id] = self._audio_model(model_id, raw_model)
         with self._build_official_schema_client() as client:
             for source in MINIMAX_OFFICIAL_SCHEMA_SOURCES:
                 schema = self._fetch_official_schema(client, source)
                 for model_id in self._extract_model_enum_values(schema):
-                    evidence = by_model_id.setdefault(
-                        model_id,
-                        _MiniMaxSchemaModelEvidence(
-                            model_id=model_id,
-                            feature=source.feature,
-                            surface=source.surface,
-                            source_names=[],
-                            source_urls=[],
-                        ),
-                    )
-                    if source.name not in evidence.source_names:
-                        evidence.source_names.append(source.name)
-                    if source.url not in evidence.source_urls:
-                        evidence.source_urls.append(source.url)
+                    if model_id.lower().startswith("speech-") and model_id not in models:
+                        models[model_id] = self._audio_model(model_id, source=source)
+        return list(models.values())
 
-        return list(by_model_id.values())
+    def _sample_catalog_models(self) -> list[CatalogModelSeed]:
+        return [self._audio_model(model_id) for model_id in MINIMAX_VERIFIED_AUDIO_MODELS]
 
     def _fetch_official_schema(
         self,
@@ -350,235 +255,57 @@ class MiniMaxProviderAdapter:
         visit(payload, ())
         return model_ids
 
-    def _model_from_official_id(self, model_id: str, raw_model: Any) -> CatalogModelSeed:
-        metadata = self._infer_model_metadata(model_id)
-        raw_payload = raw_model if isinstance(raw_model, dict) else {}
+    def _audio_model(
+        self, model_id: str, raw_model: Any = None, *, source: _MiniMaxSchemaSource | None = None
+    ) -> CatalogModelSeed:
+        audio = MINIMAX_VERIFIED_AUDIO_MODELS.get(model_id)
+        instances = []
+        if audio:
+            tags = audio["capability_tags"]
+            weight = audio["weight"]
+            instances.append(
+                CatalogInstanceSeed(
+                    instance_id=str(audio["instance_id"]),
+                    endpoint_variant="t2a_v2",
+                    region="global",
+                    capability_tags=[str(tag) for tag in tags] if isinstance(tags, list) else [],
+                    is_default=bool(audio["is_default"]),
+                    weight=int(weight) if isinstance(weight, int) else 0,
+                )
+            )
         raw_json: dict[str, object] = {
-            "source": "official_models_endpoint",
             "upstream_model_id": model_id,
-            "official_listed": True,
-            "surface": metadata["surface"],
-            "runtime_support": "verified" if metadata["instances"] else "not_verified",
+            "surface": "audio_generation",
+            "runtime_support": "verified" if instances else "not_verified",
             "enrichment_source": "minimax_local_rules",
         }
-        if metadata["tier"]:
-            raw_json["tier"] = metadata["tier"]
-        if raw_payload:
-            raw_json["upstream"] = raw_payload
-
+        if source:
+            raw_json.update(
+                source="official_schema_model_enum",
+                official_schema_listed=True,
+                official_schema_source_names=[source.name],
+                official_schema_source_urls=[source.url],
+            )
+        else:
+            raw_json.update(source="official_models_endpoint", official_listed=True)
+            if isinstance(raw_model, dict) and raw_model:
+                raw_json["upstream"] = raw_model
+        tier = audio["tier"] if audio else self._infer_tier(model_id)
+        if tier:
+            raw_json["tier"] = tier
         return CatalogModelSeed(
             model_id=model_id,
-            family=str(metadata["family"]),
-            feature=str(metadata["feature"]),
+            family=str(audio["family"]) if audio else ".".join(model_id.split("-")[:2]),
+            feature="audio_generation",
             status="available",
-            context_window=metadata["context_window"],
+            context_window=None,
             price_input=None,
             price_output=None,
-            is_deprecated=bool(metadata["deprecated"]),
-            fallback_candidate=bool(metadata["fallback_candidate"]),
+            is_deprecated=model_id.lower().startswith(("speech-01", "speech-02")),
+            fallback_candidate=False,
             raw_json=raw_json,
-            instances=metadata["instances"],
+            instances=instances,
         )
-
-    def _model_from_official_schema_evidence(
-        self,
-        evidence: _MiniMaxSchemaModelEvidence,
-    ) -> CatalogModelSeed:
-        metadata = self._infer_model_metadata(
-            evidence.model_id,
-            feature_hint=evidence.feature,
-            surface_hint=evidence.surface,
-        )
-        raw_json: dict[str, object] = {
-            "source": "official_schema_model_enum",
-            "upstream_model_id": evidence.model_id,
-            "official_schema_listed": True,
-            "official_schema_source_names": evidence.source_names,
-            "official_schema_source_urls": evidence.source_urls,
-            "surface": metadata["surface"],
-            "runtime_support": "verified" if metadata["instances"] else "not_verified",
-            "enrichment_source": "minimax_local_rules",
-        }
-        if metadata["tier"]:
-            raw_json["tier"] = metadata["tier"]
-
-        return CatalogModelSeed(
-            model_id=evidence.model_id,
-            family=str(metadata["family"]),
-            feature=str(metadata["feature"]),
-            status="available",
-            context_window=metadata["context_window"],
-            price_input=None,
-            price_output=None,
-            is_deprecated=bool(metadata["deprecated"]),
-            fallback_candidate=bool(metadata["fallback_candidate"]),
-            raw_json=raw_json,
-            instances=metadata["instances"],
-        )
-
-    def _infer_model_metadata(
-        self,
-        model_id: str,
-        *,
-        feature_hint: str | None = None,
-        surface_hint: str | None = None,
-    ) -> dict[str, Any]:
-        normalized = model_id.strip()
-        lowered = normalized.lower()
-        if normalized in MINIMAX_VERIFIED_AUDIO_MODELS:
-            audio = MINIMAX_VERIFIED_AUDIO_MODELS[normalized]
-            raw_capability_tags = audio.get("capability_tags", [])
-            capability_tags = (
-                [str(tag) for tag in raw_capability_tags]
-                if isinstance(raw_capability_tags, list)
-                else []
-            )
-            raw_weight = audio.get("weight", 0)
-            weight = int(raw_weight) if isinstance(raw_weight, int | float | str) else 0
-            return {
-                "family": str(audio["family"]),
-                "feature": "audio_generation",
-                "surface": "audio_generation",
-                "tier": str(audio["tier"]),
-                "context_window": None,
-                "deprecated": False,
-                "fallback_candidate": False,
-                "instances": [
-                    CatalogInstanceSeed(
-                        instance_id=str(audio["instance_id"]),
-                        endpoint_variant="t2a_v2",
-                        region="global",
-                        capability_tags=capability_tags,
-                        is_default=bool(audio["is_default"]),
-                        weight=weight,
-                    )
-                ],
-            }
-        if feature_hint == "audio_generation":
-            family = ".".join(normalized.split("-")[:2]) if "-" in normalized else "audio"
-            return {
-                "family": family,
-                "feature": "audio_generation",
-                "surface": surface_hint or "audio_generation",
-                "tier": self._infer_tier(normalized),
-                "context_window": None,
-                "deprecated": lowered.startswith(("speech-01", "speech-02")),
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        if feature_hint == "image_generation":
-            return {
-                "family": "image",
-                "feature": "image_generation",
-                "surface": surface_hint or "image_generation",
-                "tier": "",
-                "context_window": None,
-                "deprecated": False,
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        if feature_hint == "video_generation":
-            return {
-                "family": "video",
-                "feature": "video_generation",
-                "surface": surface_hint or "video_generation",
-                "tier": "",
-                "context_window": None,
-                "deprecated": False,
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        if lowered.startswith("speech-"):
-            family = ".".join(normalized.split("-")[:2]) if "-" in normalized else "speech"
-            return {
-                "family": family,
-                "feature": "audio_generation",
-                "surface": "audio_generation",
-                "tier": self._infer_tier(normalized),
-                "context_window": None,
-                "deprecated": lowered.startswith(("speech-01", "speech-02")),
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        if normalized in MINIMAX_TEXT_MODEL_IDS or lowered.startswith(("minimax-m", "abab")):
-            tier = "economy" if "highspeed" in lowered else "balanced"
-            return {
-                "family": (
-                    "MiniMax-M" if lowered.startswith("minimax-m") else normalized.split("-")[0]
-                ),
-                "feature": "text",
-                "surface": "text_generation",
-                "tier": tier,
-                "context_window": 200000,
-                "deprecated": False,
-                "fallback_candidate": True,
-                "instances": [
-                    CatalogInstanceSeed(
-                        instance_id=f"minimax-global-{self._slugify(normalized)}",
-                        endpoint_variant="chat_completions",
-                        region="global",
-                        capability_tags=["text", tier],
-                        is_default=normalized == "MiniMax-M3",
-                        weight=90 if tier == "economy" else 100,
-                    )
-                ],
-            }
-        if lowered.startswith("image"):
-            return {
-                "family": "image",
-                "feature": "image_generation",
-                "surface": "image_generation",
-                "tier": "",
-                "context_window": None,
-                "deprecated": False,
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        if (
-            "hailuo" in lowered
-            or lowered.startswith("video")
-            or lowered.startswith(("t2v-", "i2v-", "s2v-"))
-        ):
-            return {
-                "family": "video",
-                "feature": "video_generation",
-                "surface": "video_generation",
-                "tier": "",
-                "context_window": None,
-                "deprecated": False,
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        if lowered.startswith("music"):
-            return {
-                "family": "music",
-                "feature": "audio_generation",
-                "surface": "music_generation",
-                "tier": "",
-                "context_window": None,
-                "deprecated": False,
-                "fallback_candidate": False,
-                "instances": [],
-            }
-        return {
-            "family": normalized.split("-")[0] if "-" in normalized else normalized,
-            "feature": "text",
-            "surface": "text_generation",
-            "tier": "balanced",
-            "context_window": None,
-            "deprecated": False,
-            "fallback_candidate": True,
-            "instances": [
-                CatalogInstanceSeed(
-                    instance_id=f"minimax-global-{self._slugify(normalized)}",
-                    endpoint_variant="chat_completions",
-                    region="global",
-                    capability_tags=["text", "balanced"],
-                    is_default=False,
-                    weight=100,
-                )
-            ],
-        }
 
     def _official_model_id(self, raw_model: Any) -> str:
         if isinstance(raw_model, str):
@@ -591,12 +318,14 @@ class MiniMaxProviderAdapter:
         return ""
 
     def execute(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        if request.endpoint_variant == "chat_completions":
-            return self._execute_text(request)
-        if request.endpoint_variant != "t2a_v2":
+        if (
+            request.execution_kind != "audio_generation"
+            or request.endpoint_variant != "t2a_v2"
+            or not request.model_id.lower().startswith("speech-")
+        ):
             raise ProviderExecutionError(
                 "provider.unsupported_operation",
-                f"MiniMax endpoint variant is not supported: {request.endpoint_variant}",
+                "MiniMax only supports speech models for T2A audio generation",
                 retryable=False,
             )
         if self._http_enabled:
@@ -609,74 +338,9 @@ class MiniMaxProviderAdapter:
             )
         return self._execute_sample(request)
 
-    def _text_catalog_models(self) -> list[CatalogModelSeed]:
-        return [
-            CatalogModelSeed(
-                model_id=model_id,
-                family="MiniMax-M",
-                feature="text",
-                status="available",
-                context_window=200000,
-                price_input=None,
-                price_output=None,
-                fallback_candidate=True,
-                raw_json={
-                    "surface": "text_generation",
-                    "protocol": "openai_compatible",
-                    "tier": "economy" if "highspeed" in model_id.lower() else "balanced",
-                },
-                instances=[
-                    CatalogInstanceSeed(
-                        instance_id=f"minimax-global-{self._slugify(model_id)}",
-                        endpoint_variant="chat_completions",
-                        region="global",
-                        capability_tags=[
-                            "text",
-                            "economy" if "highspeed" in model_id.lower() else "balanced",
-                        ],
-                        is_default=model_id == "MiniMax-M3",
-                        weight=90 if "highspeed" in model_id.lower() else 100,
-                    )
-                ],
-            )
-            for model_id in MINIMAX_TEXT_MODEL_IDS
-        ]
-
-    def _execute_text(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
-        adapter = OpenAIProviderAdapter(
-            base_url=self._chat_base_url,
-            api_key=self.api_key or None,
-            timeout_seconds=self.timeout_seconds,
-            app_name="npcink-ai-cloud",
-            allow_sample_catalog=self.allow_sample_catalog,
-            allow_sample_execution=self.allow_sample_execution,
-            provider_label=self.display_name,
-            transport=self.transport,
-        )
-        adapter.provider_id = self.provider_id
-        adapter.display_name = self.display_name
-        request = self._without_openai_incompatible_chat_metadata(request)
-        return adapter.execute(request)
-
-    def _without_openai_incompatible_chat_metadata(
-        self,
-        request: ProviderExecutionRequest,
-    ) -> ProviderExecutionRequest:
-        if "metadata" not in request.input_payload:
-            return request
-        input_payload = dict(request.input_payload)
-        input_payload.pop("metadata", None)
-        return replace(request, input_payload=input_payload)
-
     @property
     def _http_enabled(self) -> bool:
         return bool(self.api_key)
-
-    @property
-    def _chat_base_url(self) -> str:
-        if self.base_url.endswith("/v1"):
-            return self.base_url
-        return f"{self.base_url}/v1"
 
     def _execute_http(self, request: ProviderExecutionRequest) -> ProviderExecutionResult:
         started_at = time.monotonic()
@@ -733,7 +397,7 @@ class MiniMaxProviderAdapter:
 
     def _build_model_catalog_client(self) -> httpx.Client:
         return httpx.Client(
-            base_url=self._chat_base_url,
+            base_url=f"{self.base_url.removesuffix('/v1')}/v1",
             headers={
                 "Authorization": f"Bearer {self.api_key}",
                 "Accept": "application/json",
@@ -944,12 +608,6 @@ class MiniMaxProviderAdapter:
         except (TypeError, ValueError):
             return default
 
-    def _coerce_float(self, value: Any, *, default: float) -> float:
-        try:
-            return float(value)
-        except (TypeError, ValueError):
-            return default
-
     def _infer_tier(self, model_id: str) -> str:
         lowered = model_id.lower()
         if "hd" in lowered:
@@ -957,12 +615,3 @@ class MiniMaxProviderAdapter:
         if "turbo" in lowered:
             return "balanced"
         return ""
-
-    def _slugify(self, value: str) -> str:
-        normalized = "".join(
-            character.lower() if character.isalnum() else "-"
-            for character in value.strip()
-        )
-        while "--" in normalized:
-            normalized = normalized.replace("--", "-")
-        return normalized.strip("-") or "model"

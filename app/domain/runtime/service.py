@@ -81,8 +81,7 @@ from app.domain.connector_runtime.contracts import (
 from app.domain.content_formatting.runtime import ABILITY as CONTENT_FORMAT_ABILITY
 from app.domain.content_formatting.runtime import execute_formatting
 from app.domain.hosted_model_defaults import (
-    FREE_GPT55_TEXT_PROFILE_ID,
-    LEGACY_BALANCED_TEXT_PROFILE_ID,
+    TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
     requires_native_image_pricing,
 )
@@ -3085,7 +3084,7 @@ class RuntimeService:
                     },
                     {"role": "user", "content": source_prompt},
                 ],
-                "params": {"temperature": 0.0, "max_tokens": 700, "max_output_tokens": 700},
+                "params": {"temperature": 0.0, "max_output_tokens": 700},
             },
         )
         policy = run.policy_json if isinstance(run.policy_json, dict) else {}
@@ -5688,17 +5687,10 @@ class RuntimeService:
         }
 
     def _image_prompt_snapshot(self) -> dict[str, object]:
-        # An invalid configured route must not silently switch to another profile.
-        with get_session(self.database_url) as session:
-            preferred = CatalogRepository(session).get_runtime_routing_binding(
-                FREE_GPT55_TEXT_PROFILE_ID,
-            )
-            profile = (
-                FREE_GPT55_TEXT_PROFILE_ID if preferred and preferred.candidate_instance_ids
-                else LEGACY_BALANCED_TEXT_PROFILE_ID
-            )
         try:
-            route = self.routing_service.resolve(profile_id=profile, execution_kind="text")
+            route = self.routing_service.resolve(
+                profile_id=TEXT_AI_PROFILE_ID, execution_kind="text",
+            )
         except RoutingError:
             return {}
         return {
@@ -5715,10 +5707,7 @@ class RuntimeService:
         snapshot = self._dict_or_empty((run.policy_json or {}).get(IMAGE_PROMPT_ROUTE))
         candidates = self._deserialize_routing_candidates(snapshot)
         profile = str(snapshot.get("profile_id") or "")
-        if len(candidates) != 1 or profile not in (
-            FREE_GPT55_TEXT_PROFILE_ID,
-            LEGACY_BALANCED_TEXT_PROFILE_ID,
-        ):
+        if len(candidates) != 1 or profile != TEXT_AI_PROFILE_ID:
             raise RoutingNoCandidatesError(profile)
         candidate, = candidates
         provider = self.providers.get(candidate.provider_id)

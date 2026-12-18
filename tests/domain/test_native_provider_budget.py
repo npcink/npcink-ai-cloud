@@ -44,7 +44,7 @@ def native_budget_url(tmp_path: Path) -> Iterator[str]:
 
 def native_request(
     run_id: str, *, quote: dict[str, object] | None = QUOTE,
-    endpoint: str = "chat_completions",
+    endpoint: str = "responses",
 ) -> tuple[RunRecord, ProviderExecutionRequest]:
     run, request = _budget_run(run_id)
     run.execution_kind = "text"
@@ -208,22 +208,21 @@ def test_native_grid_can_carry_a_tick_after_a_large_balance() -> None:
     assert cny_amount(Decimal("3999999.999999999")) == Decimal("3999999.999999999")
 
 
-@pytest.mark.parametrize(("endpoint", "payload", "wire_key", "value"), [
-    ("responses", {"input": "字", "extra": {"max_output_tokens": 4096}},
-     "max_output_tokens", 4096),
-    ("responses", {"input": "字", "params": {"extra": {"max_output_tokens": 4096}}},
-     "max_output_tokens", 4096),
-    ("chat_completions", {"input": "字", "max_tokens": 10, "n": 4}, "n", 4),
-    ("chat_completions", {"input": "字", "max_tokens": 10, "params": {"n": 4}}, "n", 4),
+@pytest.mark.parametrize("options", [
+    {"extra": {"max_output_tokens": 4096}},
+    {"params": {"extra": {"max_output_tokens": 4096}}},
+    {"n": 4}, {"params": {"n": 4}},
 ])
 def test_native_reservation_rejects_unbounded_wire_options(
-    native_budget_url: str, endpoint: str, payload: dict[str, object], wire_key: str, value: int,
+    native_budget_url: str, options: dict[str, object],
 ) -> None:
-    run, request = native_request("unsafe-wire", endpoint=endpoint)
-    request = replace(request, input_payload=payload)
-    adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture")
-    _, body = adapter._build_http_request(request)  # construct only, never send
-    assert body[wire_key] == value
+    run, request = native_request("unsafe-wire")
+    request = replace(request, input_payload={"input": "字", **options})
+    params = options.get("params")
+    if "extra" in (params if isinstance(params, dict) else options):
+        adapter = OpenAIProviderAdapter(base_url="https://fixture.invalid/v1", api_key="fixture")
+        _, body = adapter._build_http_request(request)  # construct only, never send
+        assert body["max_output_tokens"] == 4096
     with get_session(native_budget_url) as session:
         seed_native_budget(session, daily_cny=1, monthly_cny=1)
         with pytest.raises(ProviderExecutionError, match="unbounded CNY text options"):
@@ -250,8 +249,26 @@ def test_native_reservation_accepts_single_completion_and_normal_wp_options(
         assert reserve(session, run, request).estimated_cost_cny == 0.000082
 
 
+@pytest.mark.parametrize("kind", ["text", "vision"])
+@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat"])
+def test_legacy_budget_rejects_old_protocol_before_dispatch(
+    native_budget_url: str, kind: str, endpoint: str,
+) -> None:
+    run, request = native_request("legacy-wire", endpoint=endpoint)
+    run.execution_kind = kind
+    with get_session(native_budget_url) as session:
+        with pytest.raises(ProviderExecutionError, match="unsupported text or vision endpoint"):
+            ProviderBudgetService().claim_for_dispatch(
+                session=session, run=run, provider_id="openai", model_id=request.model_id,
+                request=replace(request, execution_kind=kind),
+            )
+        assert not list(session.scalars(select(ProviderBudgetClaim)))
+        assert not list(session.scalars(select(ProviderBudgetCounter)))
+
+
 @pytest.mark.parametrize(("endpoint", "proof", "request_endpoint"), [
     (None, "valid", "responses"), ("responses", "valid", ""),
+    ("chat_completions", "valid", "chat_completions"), ("ollama_chat", "valid", "ollama_chat"),
     ("chat", "valid", "chat"), ("image_generations", "valid", "image_generations"),
     ("embeddings", "valid", "embeddings"), ("responses", "valid", "chat_completions"),
     ("responses", "missing", "responses"), ("responses", "list", "responses"),
@@ -283,10 +300,6 @@ def test_native_reservation_rejects_unproven_protocol_before_creating_a_pair(
         assert not list(session.scalars(select(ProviderBudgetClaim)))
 
 
-@pytest.mark.parametrize(("endpoint", "path"), [
-    ("responses", "/v1/responses"), ("chat_completions", "/v1/chat/completions"),
-    ("ollama_chat", "/api/chat"),
-])
 @pytest.mark.parametrize(("input_options", "policy", "cap"), [
     ({}, {}, 1024),
     ({}, {"max_output_tokens": 10}, 10),
@@ -294,32 +307,29 @@ def test_native_reservation_rejects_unproven_protocol_before_creating_a_pair(
     ({"max_tokens": 45, "params": {"max_completion_tokens": 45}}, {"max_output_tokens": 45}, 45),
 ])
 def test_native_output_cap_is_one_value_on_the_wire_in_context_and_in_both_periods(
-    native_budget_url: str, endpoint: str, path: str,
+    native_budget_url: str,
     input_options: dict[str, object], policy: dict[str, object], cap: int,
 ) -> None:
     clock = [datetime(2026, 12, 31, 23, 59, tzinfo=UTC)]
     service = ProviderBudgetService(now_factory=lambda: clock[0])
-    run, request = native_request("bounded-request", endpoint=endpoint)
+    run, request = native_request("bounded-request")
     request = replace(request, input_payload={"input": "字", **input_options},
                       policy=policy, context_window=2048)
     original = deepcopy(request)
     sent: list[dict[str, object]] = []
 
     def respond(outbound: httpx.Request) -> httpx.Response:
-        assert outbound.url.host == "fixture.invalid" and outbound.url.path == path
+        assert outbound.url.host == "fixture.invalid" and outbound.url.path == "/v1/responses"
         sent.append(json.loads(outbound.content))
         return httpx.Response(200, json={
-            "status": "completed", "output_text": "OK", "done": True, "done_reason": "stop",
-            "choices": [{"finish_reason": "stop", "message": {"content": "OK"}}],
-            "message": {"role": "assistant", "content": "OK"},
-            "usage": {"input_tokens": 1, "output_tokens": 1,
-                      "prompt_tokens": 1, "completion_tokens": 1},
+            "status": "completed", "output_text": "OK",
+            "usage": {"input_tokens": 1, "output_tokens": 1},
         })
 
     adapter = OpenAIProviderAdapter(
         base_url="https://fixture.invalid/v1", api_key="fixture",
         transport=httpx.MockTransport(respond), model_metadata_overrides={request.model_id: {
-            "endpoint_variant": endpoint, "source": "fixture", "revision": "v1",
+            "endpoint_variant": "responses", "source": "fixture", "revision": "v1",
         }},
     )
     with get_session(native_budget_url) as session:
@@ -337,12 +347,7 @@ def test_native_output_cap_is_one_value_on_the_wire_in_context_and_in_both_perio
         body = sent[0]
         caps = {k: v for k, v in body.items()
                 if k in {"max_tokens", "max_output_tokens", "max_completion_tokens"}}
-        if endpoint == "responses":
-            assert caps == {"max_output_tokens": cap}
-        elif endpoint == "chat_completions":
-            assert caps == {"max_completion_tokens" if cap == 45 else "max_tokens": cap}
-        else:
-            assert caps == {} and body["options"] == {"num_predict": cap}
+        assert caps == {"max_output_tokens": cap}
         expected = float(Decimal(2 + cap * 8) / 1_000_000)
         assert receipt.estimated_cost_cny == expected
         session.commit()
@@ -447,27 +452,22 @@ def test_native_reservation_rejects_legacy_rates_without_occupancy(
         assert reserve(session, run, request).dispatch_request is not None
 
 
-@pytest.mark.parametrize("endpoint", ["responses", "chat_completions", "ollama_chat"])
 @pytest.mark.parametrize("model", ["deepseek-v4-flash", "plain-model"])
 def test_native_dispatch_keeps_usage_without_legacy_estimation(
-    native_budget_url: str, monkeypatch: pytest.MonkeyPatch, endpoint: str, model: str,
+    native_budget_url: str, monkeypatch: pytest.MonkeyPatch, model: str,
 ) -> None:
-    run, request = native_request("usage-only", endpoint=endpoint)
+    run, request = native_request("usage-only")
     request = replace(request, model_id=model, input_payload={"input": "short"})
     run.policy_json["routing_candidates"][0]["model_id"] = model
     delivered = []
-    replies = {
-        "responses": {"output_text": "ok", "status": "completed",
-                      "usage": {"input_tokens": 1000, "output_tokens": 100}},
-        "chat_completions": {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
-                             "usage": {"prompt_tokens": 1000, "completion_tokens": 100}},
-        "ollama_chat": {"message": {"content": "ok"}, "done": True,
-                        "prompt_eval_count": 1000, "eval_count": 100},
-    }
 
     def reply(sent: httpx.Request) -> httpx.Response:
+        assert sent.url.path == "/responses"
         delivered.append(json.loads(sent.content))
-        return httpx.Response(200, json=replies[endpoint])
+        return httpx.Response(200, json={
+            "output_text": "ok", "status": "completed",
+            "usage": {"input_tokens": 1000, "output_tokens": 100},
+        })
 
     real_estimate = openai_module.estimate_token_cost
     calls = []
@@ -480,7 +480,7 @@ def test_native_dispatch_keeps_usage_without_legacy_estimation(
     adapter = OpenAIProviderAdapter(
         api_key="fixture", base_url="https://fixture.invalid", transport=httpx.MockTransport(reply),
         model_metadata_overrides={model: {
-            "endpoint_variant": endpoint, "source": "operator", "revision": "v1",
+            "endpoint_variant": "responses", "source": "operator", "revision": "v1",
         }},
     )
     with get_session(native_budget_url) as session:

@@ -3,28 +3,13 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from datetime import UTC, datetime
-
-from sqlalchemy import select
 
 from app.adapters.providers.base import ProviderExecutionRequest
 from app.adapters.providers.registry import build_provider_adapter_from_connection
-from app.adapters.repositories.catalog_repository import (
-    CatalogRepository,
-    provider_route_identities,
-)
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
-from app.core.models import (
-    CatalogInstance,
-    ProviderConnection,
-    RoutingProfile,
-)
-from app.domain.hosted_model_defaults import VISION_AI_PROFILE_ID
-from app.domain.model_capabilities.evidence import capability_route_fingerprint
-from app.domain.model_capabilities.probes import probe_text_model
+from app.core.models import ProviderConnection
 from app.domain.provider_connections.service import ProviderConnectionAdminService
-from app.domain.routing.service import RoutingService
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID,
@@ -36,58 +21,8 @@ from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
     SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_NAME,
 )
-from app.domain.wordpress_ai_connector.routing_profiles import (
-    ADMIN_PROFILE_REVISION_PREFIX,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-)
 
-PROVIDER_ID = "ollama-m4"
-CONNECTION_ID = PROVIDER_ID
-LEGACY_CONNECTION_ID = "ollama_m4"
-MODEL_ID = "qwen3-vl:2b"
-CATALOG_MODEL_ID = f"{PROVIDER_ID}/{MODEL_ID}"
-BASE_URL = "http://host.docker.internal:11434/v1"
-TEXT_PROFILE_IDS = (
-    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-    WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
-    WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-)
-PROFILE_IDS = (*TEXT_PROFILE_IDS, VISION_AI_PROFILE_ID)
 ALLOWED_ENVIRONMENTS = frozenset({"development", "dev", "test"})
-CLASSIFICATION_TIMEOUT_MS = 60_000
-
-
-def _connection_payload() -> dict[str, object]:
-    return {
-        "connection_id": CONNECTION_ID,
-        "provider_id": PROVIDER_ID,
-        "provider_type": "openai_compatible",
-        "kind": "openai_compatible",
-        "display_name": "Ollama M4",
-        "enabled": True,
-        "base_url": BASE_URL,
-        "source_role": "execution_source",
-        "capability_ids": ["text_generation", "vision"],
-        "runtime_profile_ids": list(PROFILE_IDS),
-        "config": {
-            "model_ids": [MODEL_ID],
-            "model_metadata_overrides": {
-                MODEL_ID: {
-                    "feature": "vision",
-                    "endpoint_variant": "ollama_chat",
-                    "context_window": 262144,
-                    "source": "m4_preview_operator_config",
-                    "revision": "qwen3-vl-2b-text-model-v1",
-                },
-            },
-            "timeout_seconds": 60,
-            "default_reasoning_effort": "none",
-        },
-        "metadata": {"operator_surface": "m4_preview"},
-        "secretless": True,
-    }
 
 
 def _embedding_connection_payload() -> dict[str, object]:
@@ -124,6 +59,17 @@ def _validate_environment(settings: Settings) -> None:
         raise RuntimeError("M4 Ollama preview configuration is development-only")
 
 
+def _require_local(connection: ProviderConnection) -> None:
+    config = connection.config_json or {}
+    if (
+        connection.base_url != SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL
+        or config.get("provider_id") != SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID
+        or config.get("secretless") is not True
+        or connection.secret_ciphertext
+    ):
+        raise RuntimeError("Expected the secretless M4 Ollama embedding connection")
+
+
 def _probe_embedding(settings: Settings) -> int:
     with get_session(settings.database_url) as session:
         connection = session.get(
@@ -132,6 +78,7 @@ def _probe_embedding(settings: Settings) -> int:
         )
         if connection is None:
             raise RuntimeError("M4 Ollama embedding connection is missing")
+        _require_local(connection)
         adapter = build_provider_adapter_from_connection(settings, connection)
     if adapter is None:
         raise RuntimeError("M4 Ollama embedding adapter is unavailable")
@@ -162,193 +109,71 @@ def _probe_embedding(settings: Settings) -> int:
 
 
 def embedding_config(config: dict[str, object]) -> dict[str, object]:
-    """Replace only the embedding selection on the existing unified supplier."""
-    updated = dict(config)
-    previous = str(config.get("site_knowledge_model_id") or "")
-    raw_models = config.get("model_ids")
-    models = [str(model) for model in raw_models] if isinstance(raw_models, list) else []
-    updated["model_ids"] = list(dict.fromkeys([
-        model for model in models if model != previous
-    ] + [SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID]))
-    updated.update({
-        "site_knowledge_model_id": SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
-        "local_preview_profile_id": SITE_KNOWLEDGE_LOCAL_PREVIEW_PROFILE_ID,
-        "local_preview_probe_revision": SITE_KNOWLEDGE_LOCAL_PREVIEW_PROBE_REVISION,
-        "dimensions": SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
-        "metric": SITE_KNOWLEDGE_LOCAL_PREVIEW_METRIC,
-    })
-    return updated
+    """Keep only the dedicated local vector connection's settings."""
+    payload = _embedding_connection_payload()
+    options = payload["config"]
+    assert isinstance(options, dict)
+    return {
+        **options,
+        "provider_id": payload["provider_id"],
+        "kind": payload["kind"],
+        "capability_ids": payload["capability_ids"],
+        "runtime_profile_ids": payload["runtime_profile_ids"],
+        "secretless": True,
+        "timeout_seconds": config.get("timeout_seconds", options["timeout_seconds"]),
+    }
 
 
 def configure_embedding_only(settings: Settings) -> dict[str, object]:
     _validate_environment(settings)
-    # Probe before changing selection; a failed probe preserves the old row.
     latency = _probe_embedding(settings)
     with get_session(settings.database_url) as session:
         connection = session.get(ProviderConnection, SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID)
         if connection is None or not connection.enabled or connection.status != "ready":
-            raise RuntimeError("Existing unified Ollama supplier must be ready")
-        if connection.base_url != SITE_KNOWLEDGE_LOCAL_PREVIEW_BASE_URL:
-            raise RuntimeError("Existing supplier is not the M4 Ollama endpoint")
-        connection.config_json = embedding_config(dict(connection.config_json or {}))
+            raise RuntimeError("Existing Ollama embedding connection must be ready")
+        _require_local(connection)
+        connection.config_json = embedding_config(connection.config_json or {})
         session.commit()
-    return {"status": "configured", "embedding_model_id": SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
-            "dimensions": SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS, "probe_latency_ms": latency}
-
-
-def _probe_text_chain(settings: Settings, instance: CatalogInstance) -> None:
-    with get_session(settings.database_url) as session:
-        connection = session.get(ProviderConnection, CONNECTION_ID)
-        if connection is None:
-            raise RuntimeError("M4 Ollama text model connection is missing")
-        fingerprint = capability_route_fingerprint(
-            capability="text", instance=instance,
-            route_identities=provider_route_identities(
-                CatalogRepository(session).list_enabled_provider_connections(),
-            ),
-        )
-        adapter = build_provider_adapter_from_connection(settings, connection)
-    if adapter is None or not fingerprint:
-        raise RuntimeError("M4 Ollama text model adapter is unavailable")
-    result = probe_text_model(
-        provider=adapter,
-        run_id="m4-preview-ollama-text-probe",
-        site_id="m4_preview",
-        model_id=instance.model_id,
-        instance_id=instance.instance_id,
-        endpoint_variant=instance.endpoint_variant,
-        trace_id="m4-preview-ollama-text-probe",
-        timeout_ms=120_000,
-    )
-    with get_session(settings.database_url) as session:
-        repository = CatalogRepository(session)
-        repository.upsert_capability_evidence(
-            instance_id=instance.instance_id,
-            capability="text",
-            state=result.state,
-            route_fingerprint=fingerprint,
-            source="m4_preview_configure",
-            revision=f"m4-preview-ollama-{datetime.now(UTC).isoformat()}",
-            checked_at=datetime.now(UTC),
-            error_code=result.error_code,
-            error_detail=result.detail[:500] if result.detail else None,
-        )
-        session.commit()
-
-    if result.state != "verified":
-        raise RuntimeError(
-            f"M4 Ollama text model capability probe failed: {result.error_code or result.state}"
-        )
-
-
-def _apply_classification_timeout(profile: RoutingProfile) -> None:
-    policy = dict(profile.default_policy_json or {})
-    policy["timeout_ms"] = CLASSIFICATION_TIMEOUT_MS
-    profile.default_policy_json = policy
+    return {
+        "status": "configured",
+        "embedding_model_id": SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
+        "dimensions": SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
+        "probe_latency_ms": latency,
+    }
 
 
 def configure(settings: Settings) -> dict[str, object]:
     _validate_environment(settings)
     with get_session(settings.database_url) as session:
-        unified_connection = session.get(
-            ProviderConnection, SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID,
-        )
-        config = dict(unified_connection.config_json or {}) if unified_connection else {}
-    if {"text_generation", "vision", "embedding"}.issubset(
-        set(config.get("capability_ids") or [])
-    ):
-        # Do not recreate the former split text/embedding suppliers when
-        # an operator reruns bootstrap on an already unified installation.
+        connection = session.get(ProviderConnection, SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID)
+        if connection is not None:
+            _require_local(connection)
+            ready = connection.enabled and connection.status == "ready"
+        else:
+            ready = False
+    if ready:
         return configure_embedding_only(settings)
+
     service = ProviderConnectionAdminService(settings.database_url, settings)
-    # Keep the route identity stable: capability evidence fingerprints use the
-    # provider id when the connection id is identical. Disable the earlier
-    # underscore-named candidate so stale evidence cannot shadow this route.
-    with get_session(settings.database_url) as session:
-        legacy = session.get(ProviderConnection, LEGACY_CONNECTION_ID)
-        if legacy is not None:
-            legacy.enabled = False
-            session.commit()
-    service.save_connection(_connection_payload())
-    test_result = service.test_connection(CONNECTION_ID)
-    if test_result.get("status") != "ready":
-        raise RuntimeError("M4 Ollama provider catalog test did not become ready")
-    embedding_connection_payload = _embedding_connection_payload()
-    service.save_connection(
-        {
-            **embedding_connection_payload,
-            "enabled": False,
-        }
-    )
-    embedding_probe_latency_ms: int | None = None
-    embedding_probe_error: str | None = None
-    try:
-        embedding_probe_latency_ms = _probe_embedding(settings)
-    except Exception as exc:  # noqa: BLE001 - embedding is an independent preview seam
-        # The WordPress AI provider route must remain configurable when the
-        # optional Site Knowledge embedding probe is temporarily unavailable.
-        # Keep the connection enabled so the failure is observable without
-        # blocking text/vision routing configuration.
-        embedding_probe_error = str(exc)[:500]
-    finally:
-        service.save_connection(embedding_connection_payload)
-    embedding_test_result = service.test_connection(
-        SITE_KNOWLEDGE_LOCAL_PREVIEW_CONNECTION_ID
-    )
-    if embedding_test_result.get("status") != "ready":
-        raise RuntimeError("M4 Ollama embedding catalog test did not become ready")
-
-    revision = f"{ADMIN_PROFILE_REVISION_PREFIX}m4-ollama-{datetime.now(UTC):%Y%m%d%H%M%S}"
-    with get_session(settings.database_url) as session:
-        text_instance = session.scalar(select(CatalogInstance).where(
-            CatalogInstance.provider_id == PROVIDER_ID,
-            CatalogInstance.model_id == CATALOG_MODEL_ID,
-        ))
-        if text_instance is None or text_instance.endpoint_variant != "ollama_chat":
-            raise RuntimeError("M4 Ollama text model is missing its native chat route")
-        # Fail before changing model bindings if this exact model does not pass
-        # all text, JSON and image-input checks. No independent vision binding.
-        _probe_text_chain(settings, text_instance)
-        text_instance.health_status = "healthy"
-        classification_profile = session.get(
-            RoutingProfile, WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
-        )
-        if classification_profile is None:
-            raise RuntimeError("M4 Ollama classification routing profile is missing")
-        _apply_classification_timeout(classification_profile)
-        CatalogRepository(session).upsert_routing_binding(
-            profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
-            candidate_instance_ids=[text_instance.instance_id],
-            selection_policy_json={"strategy": "ordered"},
-            revision=revision,
-        )
-        session.commit()
-
-    resolution = RoutingService(
-        settings.database_url, execution_provider_ids={PROVIDER_ID},
-    ).resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
-
+    payload = _embedding_connection_payload()
+    service.save_connection({**payload, "enabled": False})
+    latency = _probe_embedding(settings)  # Failure leaves the new connection disabled.
+    # A catalog test republishes global default routes, including unrelated suppliers.
+    result = service.save_connection(payload)
+    if result.get("status") != "ready":
+        raise RuntimeError("M4 Ollama embedding connection did not become ready")
     return {
         "status": "configured",
-        "provider_id": PROVIDER_ID,
-        "model_id": MODEL_ID,
-        "text_model_candidate_instance_ids": [item.instance_id for item in resolution.candidates],
         "embedding_provider_id": SITE_KNOWLEDGE_LOCAL_PREVIEW_PROVIDER_ID,
         "embedding_model_id": SITE_KNOWLEDGE_LOCAL_PREVIEW_MODEL_ID,
         "embedding_dimensions": SITE_KNOWLEDGE_LOCAL_PREVIEW_DIMENSIONS,
-        "embedding_probe_latency_ms": embedding_probe_latency_ms,
-        "embedding_probe_error": embedding_probe_error,
-        "reasoning_effort": "none",
-        "classification_timeout_ms": CLASSIFICATION_TIMEOUT_MS,
-        "profile_ids": list(PROFILE_IDS),
-        "revision": revision,
-        "secretless": True,
+        "embedding_probe_latency_ms": latency,
     }
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--embedding-only", action="store_true")
+    parser = argparse.ArgumentParser(description="Configure local Ollama embeddings only")
+    parser.add_argument("--embedding-only", action="store_true", help="Update a ready connection")
     args = parser.parse_args()
     action = configure_embedding_only if args.embedding_only else configure
     print(json.dumps(action(get_settings()), ensure_ascii=False, sort_keys=True))

@@ -25,6 +25,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import (
     DEFAULT_TEXT_ENDPOINT,
+    OUTPUT_TOKEN_LIMIT_KEYS,
     TEXT_ENDPOINTS,
     NormalizedProviderUsage,
     TokenCostEstimate,
@@ -78,12 +79,6 @@ MAX_PROVIDER_IMAGE_RESPONSE_BYTES = (((MAX_PROVIDER_IMAGE_TOTAL_BYTES + 2) // 3)
 )
 ALLOWED_PROVIDER_IMAGE_RESPONSE_FORMATS = frozenset({"url", "b64_json"})
 ALLOWED_REASONING_EFFORTS = frozenset({"none", "low", "medium", "high", "max"})
-# Chat Completions providers use a small family of compatible terminal reasons.
-# Anything else is treated as an incomplete/unknown provider result so a partial
-# answer cannot be published as a successful runtime result.
-CHAT_COMPLETIONS_COMPLETE_FINISH_REASONS = frozenset(
-    {"stop", "tool_calls", "function_call", "end_turn", "eos_token", "stop_sequence"}
-)
 ALLOWED_MODEL_METADATA_OVERRIDE_FIELDS = frozenset(
     {
         "context_window",
@@ -200,6 +195,8 @@ def normalize_model_metadata_overrides(
             override.pop("endpoint_variant", None)
             override.pop("endpoint_variants", None)
             override.pop("image_response_format", None)
+        if "endpoint_variant" in raw_override and "endpoint_variant" not in override:
+            override["unsupported_endpoint"] = True
         if override:
             normalized[model_id] = override
     return normalized
@@ -213,10 +210,10 @@ def model_metadata_override(
 
 
 def text_endpoint_matches(endpoint: str, override: dict[str, object]) -> bool:
-    declared = override.get("endpoint_variant")
-    if declared in TEXT_ENDPOINTS:
-        return endpoint == declared
-    return endpoint != "ollama_chat"  # Native Ollama always needs an explicit declaration.
+    return (
+        endpoint == "responses" and not override.get("unsupported_endpoint")
+        and override.get("endpoint_variant", endpoint) == endpoint
+    )
 
 
 def responses_nonthinking_model(base_url: str, default_effort: object) -> str | None:
@@ -363,7 +360,7 @@ class OpenAIProviderAdapter:
                 instances=[
                     CatalogInstanceSeed(
                         instance_id="openai-us-east-text-economy",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="us-east",
                         capability_tags=["text", "economy"],
                         is_default=False,
@@ -371,7 +368,7 @@ class OpenAIProviderAdapter:
                     ),
                     CatalogInstanceSeed(
                         instance_id="openai-us-east-text-balanced",
-                        endpoint_variant="chat_completions",
+                        endpoint_variant="responses",
                         region="us-east",
                         capability_tags=["text", "balanced"],
                         is_default=True,
@@ -578,7 +575,7 @@ class OpenAIProviderAdapter:
         override = model_metadata_override(
             self.model_metadata_overrides, upstream_id, request.model_id,
         )
-        if request.endpoint_variant in TEXT_ENDPOINTS and not text_endpoint_matches(
+        if request.execution_kind in {"text", "vision"} and not text_endpoint_matches(
             request.endpoint_variant, override,
         ):
             raise ProviderExecutionError(
@@ -691,12 +688,7 @@ class OpenAIProviderAdapter:
                 "provider response must be a JSON object",
             )
         latency_ms = max(1, int((time.monotonic() - started_at) * 1000))
-        result = self._build_http_result(request, response_json, latency_ms, sent_payload=payload)
-        if request.endpoint_variant in {"chat_completions", "ollama_chat"}:
-            result.cache_affinity_applied = bool(payload.get("prompt_cache_key"))
-        if request.endpoint_variant == "chat_completions":
-            self._validate_chat_completion_finish_reason(result)
-        return result
+        return self._build_http_result(request, response_json, latency_ms, sent_payload=payload)
 
     def _post_provider_request(
         self,
@@ -759,7 +751,7 @@ class OpenAIProviderAdapter:
         )
 
         base_url = self.base_url
-        if endpoint_variant in {"ollama_chat", "ollama_embeddings"} and base_url.endswith("/v1"):
+        if endpoint_variant == "ollama_embeddings" and base_url.endswith("/v1"):
             base_url = base_url[:-3]
         headers = self._build_http_headers()
         if endpoint_variant == "image_edits":
@@ -850,40 +842,17 @@ class OpenAIProviderAdapter:
             self._apply_image_generation_request_options(image_payload, options)
             return "/images/generations", image_payload
 
-        if request.endpoint_variant == "ollama_chat":
-            native_options: dict[str, Any] = {"num_predict": int(options.get("max_tokens", 512))}
-            if isinstance(options.get("temperature"), (int, float)):
-                native_options["temperature"] = options["temperature"]
-            native_payload: dict[str, Any] = {
-                "model": runtime_model_id,
-                "messages": self._resolve_ollama_messages(options),
-                "stream": False,
-                "think": False,
-                "options": native_options,
-            }
-            response_format = options.get("response_format")
-            if isinstance(response_format, dict):
-                if response_format.get("type") == "json_object":
-                    native_payload["format"] = "json"
-                elif response_format.get("type") == "json_schema":
-                    schema = response_format.get("json_schema")
-                    if isinstance(schema, dict) and isinstance(schema.get("schema"), dict):
-                        native_payload["format"] = schema["schema"]
-            return "/api/chat", native_payload
-
         payload: dict[str, Any] = {"model": runtime_model_id}
-        # Preserve the legacy Ollama Qwen3-VL switch before merging extra options.
-        # This does not select the protocol or discard explicit reasoning options.
-        if "qwen3-vl" in runtime_model_id.lower():
-            payload["think"] = False
         if isinstance(options.get("temperature"), (int, float)):
             payload["temperature"] = options["temperature"]
 
         if request.endpoint_variant == "responses":
             path = "/responses"
             payload["input"] = self._resolve_responses_input(options)
-            if isinstance(options.get("max_output_tokens"), int):
-                payload["max_output_tokens"] = options["max_output_tokens"]
+            for key in OUTPUT_TOKEN_LIMIT_KEYS:
+                if isinstance(options.get(key), int):
+                    payload["max_output_tokens"] = options[key]
+                    break
             self._apply_responses_request_options(payload, options)
             if (payload.keys() & {"previous_response_id", "conversation"}
                     or payload.get("store", False) is not False):
@@ -900,12 +869,6 @@ class OpenAIProviderAdapter:
                         "provider.input_contract_invalid",
                         "Responses function calls require stateless requests",
                     )
-        elif request.endpoint_variant == "chat_completions":
-            path = "/chat/completions"
-            payload["messages"] = self._resolve_chat_messages(options)
-            if isinstance(options.get("max_tokens"), int):
-                payload["max_tokens"] = options["max_tokens"]
-            self._apply_chat_request_options(payload, options)
         else:
             raise ProviderExecutionError(
                 "provider.invalid_request", "unsupported text endpoint", retryable=False,
@@ -1033,120 +996,63 @@ class OpenAIProviderAdapter:
             None if request.skip_legacy_text_cost
             else self._estimate_cost_details(request, normalized_usage)
         )
-        if request.endpoint_variant == "ollama_chat":
-            message = response_json.get("message")
-            output_text = self._extract_message_content(message)
-            return ProviderExecutionResult(
-                output={
-                    "output_text": output_text,
-                    "messages": [message] if isinstance(message, dict) else [],
-                    "model_id": response_json.get("model", request.model_id),
-                    "requested_model_id": request.model_id,
-                    "reported_model_id": self._optional_string(response_json.get("model")),
-                    "usage": {"prompt_tokens": 0, "completion_tokens": 0, **usage},
-                },
-                latency_ms=latency_ms,
-                tokens_in=normalized_usage.total_input_tokens,
-                tokens_out=normalized_usage.output_tokens,
-                cost=cost_estimate.total_cost if cost_estimate is not None else 0.0,
-                finish_reason=str(
-                    response_json.get("done_reason")
-                    or ("stop" if response_json.get("done") is True else "unknown")
-                ),
-                reasoning_tokens=normalized_usage.reasoning_tokens,
-                cost_estimate_mode=cost_estimate.mode if cost_estimate is not None else "",
-                reported_usage=reported_usage,
-            )
-
-        if request.endpoint_variant == "responses":
-            response_status = self._extract_responses_status(response_json)
-            reported_model_id = self._optional_string(response_json.get("model"))
-            result = ProviderExecutionResult.from_usage(
-                output={}, latency_ms=latency_ms, usage=normalized_usage,
-                estimate=cost_estimate, reported_usage=reported_usage,
-            )
-            result.cache_affinity_applied = bool(sent_payload.get("prompt_cache_key"))
-            try:
-                if response_status not in {"completed", "unknown"}:
-                    details = response_json.get("incomplete_details")
-                    reason = details.get("reason") if isinstance(details, dict) else None
-                    label = reason if response_status == "incomplete" and reason in (
-                        "max_output_tokens", "content_filter",
-                    ) else response_status
-                    raise ValueError(f"Responses response ended with {label}")
-                response_output = response_json.get("output")
-                safe_output = self._sanitize_responses_output(response_output)
-                tool_calls = self._extract_responses_tool_calls(
-                    safe_output, sent_payload.get("input")
-                )
-                output_text = self._extract_responses_output_text(response_json, safe_output)
-                if response_status == "completed" and not (tool_calls or output_text.strip()):
-                    raise ValueError("Completed Responses reply has no usable assistant output")
-            except ValueError as error:
-                raise ProviderExecutionError(
-                    "provider.output_contract_invalid", str(error), retryable=False,
-                    tokens_in=result.tokens_in, tokens_out=result.tokens_out, cost=result.cost,
-                    usage_context={**result.usage_context(), "response_status": response_status},
-                    reported_usage=reported_usage,
-                ) from error
-            assistant: dict[str, Any] = {"role": "assistant", "content": output_text}
-            result.output = {
-                "output_text": output_text, "messages": [assistant],
-                "model_id": reported_model_id or request.model_id,
-                "requested_model_id": request.model_id,
-                "reported_model_id": reported_model_id,
-                "response_status": response_status,
-                "usage": self._sanitize_responses_usage(usage),
-            }
-            if isinstance(response_output, list):
-                result.output["output"] = safe_output
-            if tool_calls:
-                result.output["tool_calls"] = assistant["tool_calls"] = tool_calls
-            result.finish_reason = (
-                "tool_calls" if tool_calls else "stop" if output_text else "unknown"
-            )
-            return result
-
-        choices = response_json.get("choices")
-        first_choice = choices[0] if isinstance(choices, list) and choices else {}
-        message = first_choice.get("message") if isinstance(first_choice, dict) else {}
-        output_text = self._extract_message_content(message)
-        output = {
-            "output_text": output_text,
-            "messages": [message] if isinstance(message, dict) else [],
-            "model_id": response_json.get("model", request.model_id),
-            "requested_model_id": request.model_id,
-            "reported_model_id": self._optional_string(response_json.get("model")),
-            "usage": usage,
-        }
-        return ProviderExecutionResult.from_usage(
-            output=output, latency_ms=latency_ms,
-            usage=normalized_usage, estimate=cost_estimate,
-            finish_reason=self._extract_chat_completion_finish_reason(first_choice),
-            reported_usage=reported_usage,
+        response_status = self._extract_responses_status(response_json)
+        reported_model_id = self._optional_string(response_json.get("model"))
+        result = ProviderExecutionResult.from_usage(
+            output={}, latency_ms=latency_ms, usage=normalized_usage,
+            estimate=cost_estimate, reported_usage=reported_usage,
         )
+        result.cache_affinity_applied = bool(sent_payload.get("prompt_cache_key"))
+        try:
+            if response_status not in {"completed", "unknown"}:
+                details = response_json.get("incomplete_details")
+                reason = details.get("reason") if isinstance(details, dict) else None
+                label = reason if response_status == "incomplete" and reason in (
+                    "max_output_tokens", "content_filter",
+                ) else response_status
+                raise ValueError(f"Responses response ended with {label}")
+            response_output = response_json.get("output")
+            safe_output = self._sanitize_responses_output(response_output)
+            tool_calls = self._extract_responses_tool_calls(
+                safe_output, sent_payload.get("input")
+            )
+            output_text = self._extract_responses_output_text(response_json, safe_output)
+            if not (tool_calls or output_text.strip()):
+                raise ValueError("Completed Responses reply has no usable assistant output")
+        except ValueError as error:
+            raise ProviderExecutionError(
+                "provider.output_contract_invalid", str(error), retryable=False,
+                tokens_in=result.tokens_in, tokens_out=result.tokens_out, cost=result.cost,
+                usage_context={**result.usage_context(), "response_status": response_status},
+                reported_usage=reported_usage,
+            ) from error
+        assistant: dict[str, Any] = {"role": "assistant", "content": output_text}
+        result.output = {
+            "output_text": output_text, "messages": [assistant],
+            "model_id": reported_model_id or request.model_id,
+            "requested_model_id": request.model_id,
+            "reported_model_id": reported_model_id,
+            "response_status": response_status,
+            "usage": self._sanitize_responses_usage(usage),
+        }
+        if isinstance(response_output, list):
+            result.output["output"] = safe_output
+        if tool_calls:
+            result.output["tool_calls"] = assistant["tool_calls"] = tool_calls
+        result.finish_reason = (
+            "tool_calls" if tool_calls else "stop" if output_text else "unknown"
+        )
+        return result
 
     @staticmethod
     def _read_text_usage(
         request: ProviderExecutionRequest, response_json: dict[str, Any],
     ) -> tuple[dict[str, Any], NormalizedProviderUsage, NormalizedProviderUsage | None]:
-        endpoint = request.endpoint_variant
-        if endpoint == "ollama_chat":
-            usage = {
-                key: response_json[source] for key, source in (
-                    ("prompt_tokens", "prompt_eval_count"), ("completion_tokens", "eval_count"),
-                ) if source in response_json
-            }
-        else:
-            reported = response_json.get("usage")
-            usage = reported if isinstance(reported, dict) else {}
-        input_field, output_field = (
-            ("input_tokens", "output_tokens") if endpoint == "responses"
-            else ("prompt_tokens", "completion_tokens")
-        )
+        reported = response_json.get("usage")
+        usage = reported if isinstance(reported, dict) else {}
         normalized, evidence = read_openai_usage(
-            usage, input_field=input_field, output_field=output_field,
-            verify_reported=request.execution_kind == "text" and endpoint in TEXT_ENDPOINTS,
+            usage, input_field="input_tokens", output_field="output_tokens",
+            verify_reported=request.execution_kind == "text",
         )
         return usage, normalized, evidence
 
@@ -1455,25 +1361,6 @@ class OpenAIProviderAdapter:
 
         return options
 
-    def _apply_chat_request_options(
-        self,
-        payload: dict[str, Any],
-        options: dict[str, Any],
-    ) -> None:
-        self._apply_common_request_options(
-            payload,
-            options,
-            include_provider_reasoning_defaults=True,
-        )
-        if isinstance(options.get("response_format"), dict):
-            payload["response_format"] = options["response_format"]
-        tools = self._normalize_chat_tools(options.get("tools"))
-        if tools:
-            payload["tools"] = tools
-            tool_choice = self._normalize_chat_tool_choice(options.get("tool_choice"))
-            if tool_choice is not None:
-                payload["tool_choice"] = tool_choice
-
     def _apply_responses_request_options(
         self,
         payload: dict[str, Any],
@@ -1502,8 +1389,6 @@ class OpenAIProviderAdapter:
         self,
         payload: dict[str, Any],
         options: dict[str, Any],
-        *,
-        include_provider_reasoning_defaults: bool = False,
     ) -> None:
         for numeric_key in ("top_p", "presence_penalty", "frequency_penalty"):
             if isinstance(options.get(numeric_key), (int, float)):
@@ -1527,29 +1412,8 @@ class OpenAIProviderAdapter:
             for key, value in options["extra"].items():
                 if isinstance(key, str) and key not in payload:
                     payload[key] = value
-        if (
-            include_provider_reasoning_defaults
-            and self.default_reasoning_effort
-            and "reasoning_effort" not in payload
-        ):
-            effort = self.default_reasoning_effort
-            # GPT-6.1 Sol rejects the connection-wide non-reasoning default.
-            # Adapt only that inherited default; explicit request choices must
-            # remain visible to the upstream, including invalid choices.
-            is_gpt61_sol = re.fullmatch(
-                r"gpt-6\.1-sol(?:-\d{4}-\d{2}-\d{2})?", str(payload.get("model", ""))
-            ) is not None
-            explicit_mode = options.get("thinking") is not None or any(
-                key in payload for key in ("reasoning", "thinking")
-            )
-            if not (is_gpt61_sol and explicit_mode):
-                payload["reasoning_effort"] = "low" if is_gpt61_sol and effort == "none" else effort
         if "parallel_tool_calls" in options:
             payload["parallel_tool_calls"] = bool(options.get("parallel_tool_calls"))
-        if isinstance(options.get("max_completion_tokens"), int):
-            payload["max_completion_tokens"] = options["max_completion_tokens"]
-        if isinstance(options.get("n"), int):
-            payload["n"] = options["n"]
         if isinstance(options.get("user"), str) and options["user"].strip():
             payload["user"] = options["user"].strip()
 
@@ -1663,18 +1527,6 @@ class OpenAIProviderAdapter:
         if isinstance(max_reasoning_tokens, int) and max_reasoning_tokens > 0:
             reasoning["max_reasoning_tokens"] = max_reasoning_tokens
         return reasoning or None
-
-    def _normalize_chat_tools(self, value: object) -> list[dict[str, Any]]:
-        if not isinstance(value, list):
-            return []
-        return [tool for tool in value if isinstance(tool, dict)]
-
-    def _normalize_chat_tool_choice(self, value: object) -> str | dict[str, Any] | None:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-        if isinstance(value, dict):
-            return value
-        return None
 
     def _normalize_responses_tools(self, value: object) -> list[dict[str, Any]]:
         if not isinstance(value, list):
@@ -1815,6 +1667,8 @@ class OpenAIProviderAdapter:
         elif feature == "embedding":
             endpoint_variants = ["embeddings"]
         else:
+            if metadata_override.get("unsupported_endpoint"):
+                return None
             declared = metadata_override.get("endpoint_variant")
             if isinstance(declared, str) and declared in TEXT_ENDPOINTS:
                 endpoint_source, endpoint_variants = "operator", [declared]
@@ -2292,62 +2146,6 @@ class OpenAIProviderAdapter:
                 f"simulated provider failure for {request.model_id}",
             )
 
-    def _resolve_chat_messages(
-        self,
-        payload: dict[str, Any],
-    ) -> list[dict[str, Any]]:
-        messages = payload.get("messages")
-        if isinstance(messages, list):
-            normalized = [message for message in messages if isinstance(message, dict)]
-            if normalized:
-                return normalized
-
-        # Runtime projections use `input` for the complete, instruction-bearing
-        # prompt and `text` for the bounded source text. Prefer the complete
-        # input for chat providers; falling back to `text` silently discarded
-        # task instructions and made editorial/translation models ask for the
-        # source content again.
-        explicit_input = payload.get("input")
-        if isinstance(explicit_input, str) and explicit_input.strip():
-            return [{"role": "user", "content": explicit_input}]
-
-        source_text = self._collect_source_text(payload)
-        return [{"role": "user", "content": source_text or "empty input"}]
-
-    def _resolve_ollama_messages(self, payload: dict[str, Any]) -> list[dict[str, Any]]:
-        messages = self._resolve_chat_messages(payload)
-        native: list[dict[str, Any]] = []
-        for message in messages:
-            role = str(message.get("role") or "user")
-            content = message.get("content")
-            if isinstance(content, str):
-                native.append({"role": role, "content": content})
-                continue
-            text_parts: list[str] = []
-            images: list[str] = []
-            if isinstance(content, list):
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    block_type = str(block.get("type") or "")
-                    if block_type in {"text", "input_text"} and isinstance(block.get("text"), str):
-                        text_parts.append(block["text"])
-                    image = block.get("image_url")
-                    image_url = ""
-                    if block_type == "input_image" and isinstance(image, str):
-                        image_url = image
-                    elif isinstance(image, dict) and isinstance(image.get("url"), str):
-                        image_url = image["url"]
-                    if isinstance(image_url, str) and image_url.startswith("data:"):
-                        encoded = image_url.split(",", 1)[1] if "," in image_url else ""
-                        if encoded:
-                            images.append(encoded)
-            item: dict[str, Any] = {"role": role, "content": " ".join(text_parts)}
-            if images:
-                item["images"] = images
-            native.append(item)
-        return native
-
     def _resolve_responses_input(self, payload: dict[str, Any]) -> Any:
         items = payload.get("input", payload.get("messages"))
         if "input" not in payload and not (isinstance(items, list) and items):
@@ -2459,55 +2257,6 @@ class OpenAIProviderAdapter:
 
         source_text = self._collect_source_text(payload)
         return source_text or payload
-
-    def _extract_message_content(self, message: Any) -> str:
-        if not isinstance(message, dict):
-            return ""
-
-        content = message.get("content")
-        if isinstance(content, str):
-            return content
-
-        if isinstance(content, list):
-            fragments: list[str] = []
-            for block in content:
-                if not isinstance(block, dict):
-                    continue
-                if isinstance(block.get("text"), str):
-                    fragments.append(block["text"])
-                    continue
-                if isinstance(block.get("content"), str):
-                    fragments.append(block["content"])
-
-            return " ".join(fragment for fragment in fragments if fragment).strip()
-
-        return ""
-
-    @staticmethod
-    def _extract_chat_completion_finish_reason(choice: Any) -> str:
-        if not isinstance(choice, dict):
-            return ""
-        reason = choice.get("finish_reason")
-        return reason.strip().lower() if isinstance(reason, str) else ""
-
-    @staticmethod
-    def _validate_chat_completion_finish_reason(result: ProviderExecutionResult) -> None:
-        reason = result.finish_reason
-        if reason in CHAT_COMPLETIONS_COMPLETE_FINISH_REASONS:
-            return
-        reason_label = reason or "missing"
-        raise ProviderExecutionError(
-            "provider.output_contract_invalid",
-            f"Chat Completions response ended with {reason_label}",
-            tokens_in=result.tokens_in,
-            tokens_out=result.tokens_out,
-            cost=result.cost,
-            usage_context={
-                **result.usage_context(),
-                "finish_reason": reason_label,
-            },
-            reported_usage=result.reported_usage,
-        )
 
     @staticmethod
     def _extract_responses_output_text(

@@ -231,7 +231,6 @@ def _probe_generation(
         image_url = _probe_shape(expected) if kind == "vision" else None
         payload: dict[str, Any] = {
             **single_user_input(endpoint_variant, prompt, image_url),
-            "max_tokens": 512,
             "max_output_tokens": 512,
             "temperature": 0,
         }

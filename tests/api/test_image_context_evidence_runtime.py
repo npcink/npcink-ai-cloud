@@ -536,6 +536,9 @@ def test_image_context_evidence_runtime_calls_vision_provider(tmp_path: Path) ->
 
     assert len(provider.requests) == 1
     provider_input = provider.requests[0].input_payload
+    assert {"messages", "max_tokens"}.isdisjoint(provider_input)
+    assert "max_tokens" not in provider_input["params"]
+    assert provider_input["params"]["max_output_tokens"] == 1400
     assert provider_input["input"][0]["content"][2] == {
         "type": "input_image",
         "image_url": "https://example.com/uploads/notebook.jpg",
@@ -1002,7 +1005,12 @@ def test_image_context_evidence_accepts_same_site_artifact_without_persisting_by
     data = response.json()["data"]
     assert data["status"] == "succeeded"
     assert data["execution_context"]["data_classification"] == "internal"
-    provider_image = provider.requests[0].input_payload["input"][0]["content"][2]
+    provider_input = provider.requests[0].input_payload
+    assert {"messages", "max_tokens"}.isdisjoint(provider_input)
+    assert "max_tokens" not in provider_input["params"]
+    assert provider_input["params"]["max_output_tokens"] == 1400
+    assert json.dumps(provider_input).count("data:image/") == 1
+    provider_image = provider_input["input"][0]["content"][2]
     assert provider_image["type"] == "input_image"
     assert provider_image["image_url"].startswith("data:image/png;base64,")
 

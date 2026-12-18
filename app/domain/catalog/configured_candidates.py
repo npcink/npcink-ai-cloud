@@ -59,9 +59,10 @@ def merge_configured_catalog_candidates(
             candidate = adapter.build_configured_catalog_candidate(
                 selected_model_id, preview=preview_model,
             )
-            if candidate is not None and (
-                adapter.adapter_type == "openai" or candidate.feature == "image_generation"
-            ):
+            if candidate is None:
+                # Never replace an adapter rejection with a guessed endpoint.
+                continue
+            if adapter.adapter_type == "openai" or candidate.feature == "image_generation":
                 configured_candidates.append(candidate)
                 continue
         feature = _configured_candidate_feature(selected_model_id, preview_model)

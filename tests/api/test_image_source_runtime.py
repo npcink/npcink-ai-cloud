@@ -1358,7 +1358,7 @@ def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_avail
     assert result["visual_brief"]["llm_prompt_planner"]["status"] == "ready"
     assert result["visual_brief"]["localized_title"] == "可选配图方向"
     assert result["prompt_candidates"][0]["source"] == "cloud_llm_prompt_planner"
-    assert result["prompt_candidates"][0]["planner_profile_id"] == "text.free-gpt55"
+    assert result["prompt_candidates"][0]["planner_profile_id"] == "text.ai"
     assert result["prompt_candidates"][0]["direction_type"] == "editorial_scene"
     assert "selected paragraph" in result["prompt_candidates"][0]["reason"]
     assert "answer quality planning" in result["prompt_candidates"][0]["prompt"]
@@ -1368,7 +1368,7 @@ def test_image_source_runtime_uses_llm_prompt_planner_when_text_profile_is_avail
         "适合需要一张可作为特色图的文章配图。"
     )
     assert planner_provider.requests
-    assert planner_provider.requests[0].profile_id == "text.free-gpt55"
+    assert planner_provider.requests[0].profile_id == "text.ai"
     assert planner_provider.requests[0].execution_kind == "text"
 
     with get_session(database_url) as session:

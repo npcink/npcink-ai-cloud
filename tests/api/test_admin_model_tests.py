@@ -112,7 +112,7 @@ def setup_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, .
                 instance_id="local-instance",
                 provider_id="local",
                 model_id="local/model",
-                endpoint_variant="chat_completions",
+                endpoint_variant="responses",
                 region="local",
                 health_status="healthy",
             )
@@ -182,7 +182,7 @@ def configure_trial(database_url: str, case: str = "usage") -> None:
         connection.status = "ready"
         route = provider_connection_route(connection)
         instance = session.get_one(CatalogInstance, "local-instance")
-        instance.endpoint_variant = "responses"
+        assert instance.endpoint_variant == "responses"
         instance.capability_tags = ["text"]
         model = session.get_one(CatalogModel, instance.model_id)
         fingerprint = capability_route_fingerprint(
@@ -213,8 +213,8 @@ def configure_trial(database_url: str, case: str = "usage") -> None:
             model.raw_json = {}
         if case == "wrong_route":
             connection.base_url = "http://localhost:11435/v1"
-        if case == "wrong_protocol":
-            instance.endpoint_variant = "chat_completions"
+        if case in {"chat_completions", "ollama_chat"}:
+            instance.endpoint_variant = case
         if case == "usd":
             limits.clear()
             limits.update(daily_usd=1, monthly_usd=10)
@@ -227,7 +227,8 @@ def configure_trial(database_url: str, case: str = "usage") -> None:
 
 @pytest.mark.parametrize("case", [
     "usage", "missing", "timeout", "limit", "stale", "vision", "mixed", "revision",
-    "no_quote", "wrong_route", "wrong_protocol", "usd", "adapter", "free", "length",
+    "no_quote", "wrong_route", "chat_completions", "ollama_chat", "usd", "adapter",
+    "free", "length",
     "mismatch", "incomplete",
 ])
 def test_verified_responses_model_test_cny(tmp_path: Path, monkeypatch: Any, case: str) -> None:
@@ -311,7 +312,7 @@ def test_verified_responses_model_test_cny(tmp_path: Path, monkeypatch: Any, cas
             assert counter.reserved_cost == (claim.reserved_cost if expected is None else expected)
 
 
-@pytest.mark.parametrize("endpoint", ["chat_completions", "responses"])
+@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat", "responses"])
 def test_model_test_never_guesses_between_instances(
     tmp_path: Path, monkeypatch: Any, endpoint: str,
 ) -> None:

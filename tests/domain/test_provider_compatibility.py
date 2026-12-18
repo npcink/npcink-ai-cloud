@@ -11,6 +11,7 @@ from app.adapters.providers.compatibility import (
     estimate_token_cost,
     is_context_overflow_error,
     normalize_openai_usage,
+    single_user_input,
 )
 
 
@@ -41,13 +42,13 @@ def test_normalizes_openai_cache_usage_without_double_counting_input() -> None:
 def test_normalizes_deepseek_flat_cache_usage() -> None:
     usage = normalize_openai_usage(
         {
-            "prompt_tokens": 3000,
-            "completion_tokens": 500,
+            "input_tokens": 3000,
+            "output_tokens": 500,
             "prompt_cache_hit_tokens": 1000,
             "prompt_cache_miss_tokens": 2000,
         },
-        input_field="prompt_tokens",
-        output_field="completion_tokens",
+        input_field="input_tokens",
+        output_field="output_tokens",
     )
 
     assert usage.total_input_tokens == 3000
@@ -301,8 +302,14 @@ def test_context_budget_counts_cjk_and_rejects_before_the_provider_limit() -> No
     assert accepted.fits is True
 
 
-@pytest.mark.parametrize("endpoint", ["chat_completions", "responses", "ollama_chat"])
-def test_text_estimate_counts_only_the_effective_structured_schema(endpoint: str) -> None:
+@pytest.mark.parametrize("endpoint", ["chat_completions", "ollama_chat"])
+@pytest.mark.parametrize("image", [None, "https://fixture.invalid/image.png"])
+def test_diagnostic_turn_rejects_legacy_protocols(endpoint: str, image: str | None) -> None:
+    with pytest.raises(ValueError, match="Responses"):
+        single_user_input(endpoint, "字", image)
+
+
+def test_text_estimate_counts_only_the_effective_structured_schema() -> None:
     def response_format(description: str) -> dict:
         return {"type": "json_schema", "json_schema": {
             "name": "answer", "schema": {"type": "object", "description": description},
@@ -311,11 +318,11 @@ def test_text_estimate_counts_only_the_effective_structured_schema(endpoint: str
     small = response_format("字")
     large = response_format("字" * 600)
     request = {"input": "字", "tools": [{"type": "function", "name": "lookup"}]}
-    baseline = estimate_provider_input_tokens(request, endpoint_variant=endpoint)
+    baseline = estimate_provider_input_tokens(request, endpoint_variant="responses")
     assert baseline > 1  # the existing tool estimate still contributes
 
     def estimate(**options: object) -> int:
-        return estimate_provider_input_tokens({**request, **options}, endpoint_variant=endpoint)
+        return estimate_provider_input_tokens({**request, **options}, endpoint_variant="responses")
 
     # 34 ASCII JSON characters (9 estimated tokens), plus one token per Chinese character.
     assert estimate(response_format=small) == baseline + 10
@@ -338,8 +345,6 @@ def test_responses_estimate_recognizes_flat_schema_without_double_counting_wrapp
     both = {**flat, "json_schema": {"schema": {**schema, "description": "字" * 600}}}
     assert estimate_provider_input_tokens({"input": "字", "response_format": both},
                                           endpoint_variant="responses") == 610
-    assert estimate_provider_input_tokens({"input": "字", "response_format": flat},
-                                          endpoint_variant="ollama_chat") == 1
 
 
 @pytest.mark.parametrize(("kind", "endpoint"), [

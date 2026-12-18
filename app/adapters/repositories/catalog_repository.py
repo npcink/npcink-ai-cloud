@@ -24,6 +24,7 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
+from app.domain.hosted_model_defaults import RETIRED_TEXT_PROFILES
 from app.domain.wordpress_ai_connector.routing_profiles import (
     runtime_candidate_source_profile_id,
 )
@@ -303,6 +304,8 @@ class CatalogRepository:
         return self.session.get(RoutingBinding, profile_id)
 
     def get_runtime_routing_binding(self, profile_id: str) -> RoutingBinding | None:
+        if profile_id in RETIRED_TEXT_PROFILES:
+            return None
         return self.get_routing_binding(runtime_candidate_source_profile_id(profile_id))
 
     def _resolve_text_endpoints(
@@ -321,6 +324,7 @@ class CatalogRepository:
             candidate = model.instances[0]
             previous = None
             missing = metadata.get("upstream_status") == "missing_from_latest_catalog"
+            saved_routes = routes.get(model.model_id, [])
             prior = prior_models.get(model.model_id)
             if prior is not None:
                 previous = existing.get(candidate.instance_id)
@@ -328,8 +332,8 @@ class CatalogRepository:
                 if missing:
                     model.is_deprecated |= prior.is_deprecated
                     model.status = prior.status
-                    if len(routes[model.model_id]) == 1:
-                        previous = routes[model.model_id][0]
+                    if len(saved_routes) == 1:
+                        previous = saved_routes[0]
                         candidate.instance_id = previous.instance_id
                         candidate.region = previous.region
                 # Legacy partial entries hardcoded Responses, not an observed protocol.
@@ -341,11 +345,14 @@ class CatalogRepository:
                 continue
             if (
                 previous is not None and previous.model_id == model.model_id
-                and previous.endpoint_variant in {"chat_completions", "responses"}
+                and previous.endpoint_variant == "responses"
             ):
                 candidate.endpoint_variant = previous.endpoint_variant
                 metadata["text_endpoint_source"] = "stored"
-            elif missing:
+            elif missing or saved_routes or (
+                prior is not None
+                and (prior.raw_json or {}).get("text_endpoint_source") == "unconfirmed"
+            ):
                 # Keep the saved choice visible, without inventing a callable endpoint.
                 metadata["text_endpoint_source"] = "unconfirmed"
                 model.status = "unavailable"
@@ -387,15 +394,13 @@ class CatalogRepository:
         )
         self.session.flush()
 
-        saved = select(CatalogInstance, CatalogModel).join(CatalogModel).where(
-            CatalogInstance.provider_id == snapshot.provider_id,
-        )
-        existing: dict[str, CatalogInstance] = {}
-        prior_models: dict[str, CatalogModel] = {}
-        for instance, prior in self.session.execute(saved):
-            existing[instance.instance_id] = instance
-            if prior.provider_id == snapshot.provider_id:
-                prior_models[prior.model_id] = prior
+        existing = {row.instance_id: row for row in self.list_instances_for_provider(
+            snapshot.provider_id,
+        )}
+        # A rejected route has no instance. Keep its decision on subsequent refreshes.
+        prior_models = {row.model_id: row for row in self.session.scalars(
+            select(CatalogModel).where(CatalogModel.provider_id == snapshot.provider_id)
+        )}
         self._resolve_text_endpoints(snapshot, existing, prior_models)
         incoming_instance_ids = {
             item.instance_id for model in snapshot.models for item in model.instances
@@ -403,16 +408,8 @@ class CatalogRepository:
         for stale_id in existing.keys() - incoming_instance_ids:
             self.session.delete(existing[stale_id])
 
-        stale_models_statement = select(CatalogModel).where(
-            CatalogModel.provider_id == snapshot.provider_id
-        )
-        if incoming_model_ids:
-            stale_models_statement = stale_models_statement.where(
-                CatalogModel.model_id.not_in(incoming_model_ids)
-            )
-        stale_models = list(self.session.scalars(stale_models_statement))
-        for model in stale_models:
-            self.session.delete(model)
+        for stale_id in prior_models.keys() - set(incoming_model_ids):
+            self.session.delete(prior_models[stale_id])
 
         for model_seed in snapshot.models:
             self.session.merge(

@@ -824,7 +824,7 @@ class InternalAIAdvisorService:
                 execution_kind="text",
                 model_id=model_id,
                 instance_id=f"{provider.provider_id}:internal-ops-summarizer",
-                endpoint_variant="chat_completions",
+                endpoint_variant="responses",
                 trace_id="internal_ops_summarizer",
                 input_payload=self._build_summarizer_input_payload(
                     redacted_context,
@@ -1732,7 +1732,7 @@ class InternalAIAdvisorService:
             ],
             "params": {
                 "temperature": 0.2,
-                "max_tokens": 900,
+                "max_output_tokens": 900,
                 "response_format": {"type": "json_object"},
             },
         }

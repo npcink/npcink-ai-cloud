@@ -10,8 +10,8 @@ from typing import Any
 
 WORDPRESS_SCENE_MARKER = "\n\nScene input:\n"
 PROMPT_CACHE_KEY_VERSION = "npcink-pc-v1"
-DEFAULT_TEXT_ENDPOINT = "chat_completions"
-TEXT_ENDPOINTS = (DEFAULT_TEXT_ENDPOINT, "responses", "ollama_chat")
+DEFAULT_TEXT_ENDPOINT = "responses"
+TEXT_ENDPOINTS = (DEFAULT_TEXT_ENDPOINT,)
 DEFAULT_OUTPUT_TOKEN_BUDGET = 1024
 OUTPUT_TOKEN_LIMIT_KEYS = ("max_output_tokens", "max_completion_tokens", "max_tokens")
 ESTIMATED_IMAGE_TOKENS = 1200
@@ -133,16 +133,16 @@ def has_media_input(payload: dict[str, Any]) -> bool:
 
 
 def single_user_input(endpoint: str, prompt: str, image_url: str | None = None) -> dict[str, Any]:
-    """Build a diagnostic turn for the selected route, not a tool history."""
-    responses = endpoint == "responses"
+    """Build a Responses diagnostic turn; legacy text protocols are unsupported."""
+    if endpoint != "responses":
+        raise ValueError("Responses API is the only supported text protocol")
     content: str | list[dict[str, Any]] = prompt
     if image_url:
         content = [
-            {"type": "input_text" if responses else "text", "text": prompt},
-            {"type": "input_image", "image_url": image_url}
-            if responses else {"type": "image_url", "image_url": {"url": image_url}},
+            {"type": "input_text", "text": prompt},
+            {"type": "input_image", "image_url": image_url},
         ]
-    return {"input" if responses else "messages": [{"role": "user", "content": content}]}
+    return {"input": [{"role": "user", "content": content}]}
 
 
 def normalize_openai_usage(
