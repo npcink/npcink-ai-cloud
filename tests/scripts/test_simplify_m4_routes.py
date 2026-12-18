@@ -31,7 +31,7 @@ def test_image_generation_is_kolors_and_editing_is_disabled():
     )
     plan = plan_for("wp-ai.image-editing", "image_generation")
     assert plan.candidate_instance_ids == ()
-    assert plan.corrected_execution_kind == "image_editing"
+    assert plan.execution_kind == "image_generation"
 
 
 def test_route_simplification_rejects_non_development():

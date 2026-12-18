@@ -170,4 +170,4 @@ SEO/AEO/GEO 专项、巡检、文章音频、高级媒体，以及各自的非�
 
 **执行边界**：M4 数据库收敛回执和备份不等于代码已发布。`scripts/simplify_m4_routes.py` 是 M4 开发专用、幂等、默认只读的复现入口；不在生产运行，不创建凭据，不重建历史向量索引。
 
-**兼容结论**：`wp-ai.image-editing` 的历史 `execution_kind=image_generation` 已被视为语义错误，代码化脚本将其修正为 `image_editing`，同时保持候选为空；WordPress/Addon 不得把该 profile 当作生图入口。
+**兼容结论**：`wp-ai.image-editing` 的历史 `execution_kind=image_generation` is retained by the shared connector contract; the route remains empty and endpoint filtering prevents generation from masquerading as editing；WordPress/Addon 不得把该 profile 当作生图入口。

@@ -19,7 +19,7 @@ from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import CatalogInstance, RoutingBinding, RoutingProfile
 
-REVISION = "m4-route-simplification-20261218"
+REVISION = "runtime-profiles-admin-m4-route-simplification-20261218"
 ALLOWED_ENVIRONMENTS = frozenset({"development", "dev", "test"})
 DEEPSEEK_FLASH = "deepseek-global-deepseek-deepseek-flash"
 OLLAMA_EMBEDDING = (
@@ -52,7 +52,6 @@ class RoutePlan:
     candidate_instance_ids: tuple[str, ...]
     allow_fallback: bool
     max_retries: int
-    corrected_execution_kind: str | None = None
 
 
 def plan_for(profile_id: str, execution_kind: str) -> RoutePlan:
@@ -74,8 +73,7 @@ def plan_for(profile_id: str, execution_kind: str) -> RoutePlan:
         }
     else:
         raise ValueError(f"unclassified M4 routing profile: {profile_id}")
-    corrected = "image_editing" if profile_id == "wp-ai.image-editing" else None
-    return RoutePlan(profile_id, execution_kind, ids, not strict, 0, corrected)
+    return RoutePlan(profile_id, execution_kind, ids, not strict, 0)
 
 
 def _validate_environment(settings: Settings) -> None:
@@ -117,7 +115,7 @@ def plan_changes(session) -> dict[str, Any]:
         after_policy = dict(before_policy)
         if profile.profile_id in TEXT_PROFILES or profile.profile_id in VISION_PROFILES:
             after_policy.update(allow_fallback=False, max_retries=0)
-        after_kind = plan.corrected_execution_kind or profile.execution_kind
+        after_kind = profile.execution_kind
         changed = (
             before_ids != list(plan.candidate_instance_ids)
             or before_policy != after_policy
