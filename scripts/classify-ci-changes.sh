@@ -42,9 +42,24 @@ authoritative_cve_required=false
 static_terms_only=true
 docs_only=true
 frontend_only=true
+observation_only=true
+has_observation_source=false
+has_markdown=false
+source_or_tests=true
 frontend_required=false
 frontend_backend_contracts_required=false
 frontend_e2e_required=false
+
+# The dictionary is shared. Accept only literal observation entries; code,
+# other keys, missing revisions and unreadable diffs select the broad lane.
+observation_labels_only() {
+	[[ ${BASE_SHA:-} =~ ^[0-9a-f]{40}$ && ${HEAD_SHA:-} =~ ^[0-9a-f]{40}$ ]] || return 1
+	git diff --no-ext-diff --no-textconv -U0 "${BASE_SHA}...${HEAD_SHA}" -- frontend/src/lib/i18n.ts |
+		python3 -c 'import re, sys
+lines = [line for line in sys.stdin if line.startswith(("+", "-"))]
+entry = re.compile(r"[+-] +\x27admin\.(media_obs|vector_obs)\.\w+\x27: \x27[^\x27\\]*\x27,\n")
+sys.exit(not (len(lines) > 2 and all(map(entry.fullmatch, lines[2:]))))'
+}
 
 for changed_file in "$@"; do
 	case "${changed_file}" in
@@ -64,8 +79,17 @@ for changed_file in "$@"; do
 	esac
 
 	case "${changed_file}" in
-		frontend/*) ;;
-		*) frontend_only=false ;;
+		frontend/src/app/admin/media-observability/page.tsx|frontend/src/app/admin/vector-observability/page.tsx|frontend/src/app/admin/troubleshooting/page.tsx)
+			has_observation_source=true ;;
+		frontend/src/features/admin/observability/ObservationIntervals.tsx|frontend/src/features/admin/observability/runtimeTelemetry.ts|frontend/src/features/admin/observability/telemetry-evidence.ts|frontend/src/features/admin/observability/vector-guidance.ts)
+			has_observation_source=true ;;
+		frontend/src/lib/i18n.ts)
+			observation_labels_only || observation_only=false ;;
+		frontend/tests/e2e/admin-media-observability-v2.spec.ts|frontend/tests/e2e/admin-vector-observability-v2.spec.ts|frontend/tests/e2e/admin-observation-correctness.spec.ts|frontend/tests/e2e/admin-observation-navigation.spec.ts|frontend/tests/e2e/admin-runtime-diagnostics-v2.spec.ts|frontend/tests/e2e/admin-diagnostic-evidence-validation.spec.ts|frontend/tests/unit/*.mjs|frontend/tests/vitest/*.test.ts) ;;
+		frontend/src/*|frontend/tests/*) observation_only=false ;;
+		frontend/*) observation_only=false; source_or_tests=false ;;
+		docs/*.md|AGENTS.md|README.md) has_markdown=true ;;
+		*) frontend_only=false; observation_only=false ;;
 	esac
 
 	case "${changed_file}" in
@@ -80,7 +104,7 @@ for changed_file in "$@"; do
 	esac
 
 	case "${changed_file}" in
-		.github/workflows/ci.yml|app/api/main.py|app/api/routes/portal_totp.py|frontend/*|package.json|pnpm-lock.yaml|scripts/run-cloud-frontend-playwright.js|scripts/admin-visual-plan.mjs|scripts/run-admin-visual-checks.mjs)
+		.github/workflows/ci.yml|app/api/main.py|app/api/routes/portal_totp.py|frontend/*|package.json|pnpm-lock.yaml|scripts/classify-ci-changes.sh|scripts/run-cloud-frontend-playwright.js|scripts/admin-visual-plan.mjs|scripts/run-admin-visual-checks.mjs)
 			deploy_required=true
 			static_terms_only=false
 			docs_only=false
@@ -109,6 +133,15 @@ for changed_file in "$@"; do
 			;;
 	esac
 done
+
+# Narrow only development PRs. Push, production, unknown scope and docs alone
+# keep the original gates. The workflow also checks policy for mixed Markdown.
+if [[ ${EVENT_NAME:-} == pull_request && ${GITHUB_BASE_REF:-} == master && $frontend_only == true && $source_or_tests == true && $frontend_e2e_required == true ]]; then
+	if [[ $has_markdown == true ]]; then echo 'frontend_with_docs=true'; fi
+	if [[ $observation_only == true && $has_observation_source == true ]]; then echo 'observation_only=true'; fi
+elif [[ $has_markdown == true ]]; then
+	frontend_only=false
+fi
 
 printf 'deploy_required=%s\n' "${deploy_required}"
 printf 'authoritative_cve_required=%s\n' "${authoritative_cve_required}"

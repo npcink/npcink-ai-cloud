@@ -498,6 +498,7 @@ jobs:
       static_terms_only: ${{ steps.changed.outputs.static_terms_only }}
       docs_only: ${{ steps.changed.outputs.docs_only }}
       frontend_only: ${{ steps.changed.outputs.frontend_only }}
+      observation_only: ${{ steps.changed.outputs.observation_only }}
       frontend_required: ${{ steps.changed.outputs.frontend_required }}
       frontend_backend_contracts_required: ${{ steps.changed.outputs.frontend_backend_contracts_required }}
       frontend_e2e_required: ${{ steps.changed.outputs.frontend_e2e_required }}
@@ -545,6 +546,15 @@ jobs:
           )"
           echo "specialized_quality_required=${specialized_quality_required}" \
             | tee -a "${GITHUB_OUTPUT}"
+
+      - name: Keep documentation checks for frontend PRs with Markdown
+        if: steps.changed.outputs.frontend_with_docs == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          NPCINK_CLOUD_RELEASE_POLICY_COMPOSE_GUARD=skip bash scripts/check-release-policy.sh
+          git diff --check "${BASE_SHA}...${HEAD_SHA}"
 
   specialized-quality:
     name: Specialized changed-domain quality gates
@@ -1201,13 +1211,23 @@ jobs:
           sudo python3 scripts/ci-configure-ubuntu-archive.py
           pnpm --dir frontend exec playwright install --with-deps chromium
 
+      - name: Read-only observation paths
+        if: needs.classify.outputs.frontend_e2e_required == 'true' && needs.classify.outputs.observation_only == 'true'
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
+        run: >-
+          node scripts/run-cloud-frontend-playwright.js test -c playwright.config.ts
+          tests/e2e/admin-media-observability-v2.spec.ts tests/e2e/admin-vector-observability-v2.spec.ts
+          tests/e2e/admin-observation-correctness.spec.ts tests/e2e/admin-observation-navigation.spec.ts
+          tests/e2e/admin-runtime-diagnostics-v2.spec.ts tests/e2e/admin-diagnostic-evidence-validation.spec.ts
+
       # The admin operator-path spec runs in full: title-filter selection hid
       # return-context link drift from CI for seven weeks until #1020.
       # Manifest-selected pilot states are included.
       # The portal spec stays title-filtered for runtime; the CI efficiency
       # contract keeps every grep alternative matched to a real test title.
       - name: Critical frontend paths
-        if: needs.classify.outputs.frontend_e2e_required == 'true'
+        if: needs.classify.outputs.frontend_e2e_required == 'true' && needs.classify.outputs.observation_only != 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
           NPCINK_CLOUD_CI_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -1218,7 +1238,7 @@ jobs:
           node scripts/run-cloud-frontend-playwright.js test -c playwright.config.ts tests/e2e/portal-workspace-path.spec.ts --grep 'portal workspace interaction path|Alipay return polls|account projections remain available|account-level support stays available'
 
       - name: TOTP activation contracts and compiled BFF
-        if: needs.classify.outputs.frontend_e2e_required == 'true'
+        if: needs.classify.outputs.frontend_e2e_required == 'true' && needs.classify.outputs.observation_only != 'true'
         env:
           PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers
           PLAYWRIGHT_NO_COPY_PROMPT: '1'

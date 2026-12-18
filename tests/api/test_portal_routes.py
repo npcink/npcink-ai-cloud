@@ -281,6 +281,8 @@ class FakePortalEmailSender(RecordingPortalEmailSender):
 
 
 class _PortalDraftProvider:
+    allow_sample_execution = True
+    _http_enabled = False
     provider_id = "fake_llm"
     display_name = "Fake LLM"
     adapter_type = "fake"

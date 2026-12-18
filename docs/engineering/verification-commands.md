@@ -8,6 +8,20 @@ If a command’s environment is unclear, open its `owner_doc` via
 [engineering-command-inventory-standard-v1.md](../engineering-command-inventory-standard-v1.md)
 and `config/engineering-command-inventory-v1.json`. Do not invent aliases.
 
+## 按影响验证，避免重复交付成本
+
+业务复杂度决定实现，实际风险决定验证范围。临时分析优先让本地 AI 通过只读 CLI 完成；无需改代码时不启动开发验收。先看变更计划，选能发现本次回归的最小检查。沿用[现有分级](../ai-development-validation-tiers-v1.md)，不另建一套等级。下列时间是本地反馈目标，不是超时跳过条件，也不是 CI 耗时承诺。
+
+| 风险 | 本地默认检查 | 反馈目标 |
+| --- | --- | --- |
+| 文档说明 | 差异与相关链接；先排除可执行指令和契约变化 | 10 秒 |
+| L0 局部外观 | 相关静态检查、受影响 PC 页面与宽度 | 30 秒 |
+| L1 独立页面、只读交互 | 相关单测与页面行为，含错误和空状态 | 1–3 分钟 |
+| L2 共享组件、跨模块接口 | 受影响消费者与集成测试；范围不明扩大检查 | 3–8 分钟 |
+| L2 权限、凭据、费用、数据写入、发布 | 保留相关风险门禁和授权 | 不限时 |
+
+一次连贯变更集中验证，不逐项叠加整套流程。相同版本已有可信结果时，不为凑数在本地复制 CI；不同环境、真实数据和人工验收不能互相代替。前端细则见 [PC 选择检查](../frontend-pc-scope-and-selective-verification-v1.md)。保留快速单测和真实缺陷回归。新增长期检查须说明能捕获什么、为何现有检查不足；移除前核实替代覆盖。优化慢路径先看实际步骤耗时，再考虑缓存或并行，不新建测试平台。不得绕过 required checks 或生产门禁。
+
 ## Routine local verification
 
 ```bash

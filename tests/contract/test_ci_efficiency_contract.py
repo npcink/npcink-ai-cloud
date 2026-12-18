@@ -577,14 +577,91 @@ def test_docs_only_scripts_and_workflow_are_fail_closed() -> None:
     assert "Select frontend-only backend gate" in workflow
     assert "pnpm --dir frontend exec playwright install --with-deps chromium" in workflow
     assert "node scripts/run-cloud-frontend-playwright.js" in workflow
-    assert workflow.count("PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers") == 3
     assert "tests/e2e/admin-operator-path.spec.ts" in workflow
     assert "tests/e2e/portal-workspace-path.spec.ts" in workflow
     assert (
         "portal workspace interaction path|Alipay return polls|"
         "account projections remain available|account-level support stays available"
     ) in workflow
-    assert workflow.count("if: needs.classify.outputs.frontend_e2e_required == 'true'") == 3
+    for name, condition in (
+        ("Read-only observation paths", "=="),
+        ("Critical frontend paths", "!="),
+        ("TOTP activation contracts and compiled BFF", "!="),
+    ):
+        step = workflow.split(f"- name: {name}\n", 1)[1].split("- name:", 1)[0]
+        assert "PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/playwright-browsers" in step
+        assert (
+            "if: needs.classify.outputs.frontend_e2e_required == 'true' && "
+            f"needs.classify.outputs.observation_only {condition} 'true'"
+        ) in step
+
+
+def test_observation_pr_scope(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_BASE_REF", "master")
+    page = "frontend/src/app/admin/media-observability/page.tsx"
+    docs = "docs/admin-information-hierarchy-implementation-ledger.md"
+    result = _classify(page, docs, "AGENTS.md")
+    assert result["frontend_only"] == result["frontend_with_docs"] == "true"
+    assert result["observation_only"] == result["frontend_e2e_required"] == "true"
+    assert _classify(docs)["frontend_only"] == "false"
+    for path in (
+        "frontend/src/app/portal/page.tsx",
+        "frontend/src/app/admin/layout.tsx",
+        "frontend/src/app/admin/accounts/page.tsx",
+        "frontend/src/lib/i18n.ts",
+        "frontend/tests/e2e/helpers/admin-operator-fixture.ts",
+        "frontend/package.json",
+        "app/api/auth.py",
+        "migrations/versions/change.py",
+        "unknown",
+    ):
+        mixed = _classify(page, docs, path)
+        assert mixed.get("observation_only") != "true"
+        if not path.startswith("frontend/src/") and not path.startswith("frontend/tests/"):
+            assert mixed["frontend_only"] == "false"
+
+    # Check real Git hunks without depending on repository history or a network fetch.
+    def git(*args: str) -> str:
+        return subprocess.check_output(["git", *args], cwd=tmp_path, text=True).strip()
+
+    git("init", "-q")
+    dictionary = "frontend/src/lib/i18n.ts"
+    file = tmp_path / dictionary
+    file.parent.mkdir(parents=True)
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tmp_path))
+    for key in ("media_obs.old", "vector_obs.new", "portal.fee"):
+        file.write_text(f"    'admin.{key}': 'label',\n")
+        git("add", dictionary)
+        git(
+            "-c",
+            "commit.gpgSign=false",
+            "-c",
+            "user.name=CI",
+            "-c",
+            "user.email=ci@example.org",
+            "commit",
+            "-qm",
+            key,
+        )
+        if key == "media_obs.old":
+            monkeypatch.setenv("BASE_SHA", git("rev-parse", "HEAD"))
+            continue
+        monkeypatch.setenv("HEAD_SHA", git("rev-parse", "HEAD"))
+        narrow = _classify(page, dictionary).get("observation_only") == "true"
+        assert narrow == (key == "vector_obs.new")
+
+    monkeypatch.setenv("NPCINK_CLOUD_CI_BASE_SHA", git("rev-parse", "HEAD^"))
+    rejected = subprocess.run(["/bin/bash", str(DOCS_GATE)], capture_output=True, text=True)
+    assert rejected.returncode and "non-documentation change" in rejected.stderr
+
+    for event, base in (("push", "master"), ("pull_request", "production")):
+        monkeypatch.setenv("EVENT_NAME", event)
+        monkeypatch.setenv("GITHUB_BASE_REF", base)
+        result = _classify(page, docs)
+        assert result.get("observation_only") != "true"
+        assert result["frontend_only"] == "false"
 
 
 def test_critical_frontend_paths_run_admin_operator_spec_without_title_filter() -> None:
@@ -636,7 +713,8 @@ def test_portal_quota_recovery_runs_without_a_title_filter() -> None:
 )
 def test_docs_only_gate_runs_fail_closed_with_system_bash() -> None:
     environment = os.environ.copy()
-    environment["NPCINK_CLOUD_CI_BASE_SHA"] = "origin/master"
+    # Use a deterministic empty diff, not the developer's current branch contents.
+    environment["NPCINK_CLOUD_CI_BASE_SHA"] = "HEAD"
     environment["NPCINK_CLOUD_CI_HEAD_SHA"] = "HEAD"
 
     completed = subprocess.run(
@@ -649,10 +727,7 @@ def test_docs_only_gate_runs_fail_closed_with_system_bash() -> None:
     )
 
     assert completed.returncode != 0
-    assert (
-        "docs-only gate received no changed files" in completed.stderr
-        or "docs-only gate received a non-documentation change" in completed.stderr
-    )
+    assert "docs-only gate received no changed files" in completed.stderr
     assert "command not found" not in completed.stderr
 
 

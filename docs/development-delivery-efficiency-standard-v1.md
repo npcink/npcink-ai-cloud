@@ -106,6 +106,26 @@ one sustained slow test file, imbalance, and duplicated work. Use natural
 successful runs to distinguish hosted-runner variance from a repeatable
 bottleneck.
 
+### Admin observation PR scope
+
+Use the [local verification guide](engineering/verification-commands.md) for feedback.
+On PRs into `master`, frontend source/tests accompanied only by `docs/*.md`,
+`README.md` or `AGENTS.md` keep the frontend backend exemption plus policy and
+whitespace checks. A Markdown file alone cannot select this lane. The classifier
+restricts browser narrowing to the named read-only observation pages, their
+known projections, related tests and simple media/vector labels. Run the six
+complete observation specs, not a title filter. Keep lint, types, unit tests,
+contracts and required check names. Shared UI, other translations, mixed scopes
+and uncertain browser ownership keep broad E2E. Push and production retain
+the existing selection. Revert the selector and workflow together on a missed
+regression; do not extend the allowlist without evidence of consumer coverage.
+
+Baseline (successful PR runs #1559–1564, frontend job / critical paths, seconds):
+5/skipped, 775/598, 800/645, 314/169, 819/639, 92/skipped. These are different
+scopes, not a before/after benchmark. #1563 also ran three concurrent contract
+shards (231/237/189 seconds), not additive wall time. Compare the next natural
+matching PR against #1563 before claiming savings. No cache or shard changes.
+
 ## 5. Build and Scan Once per Artifact Identity
 
 An application image should be built once for an exact content identity, then
