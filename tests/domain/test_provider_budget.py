@@ -710,6 +710,8 @@ _TEST_ACCOUNT = {"account_class": "test"}
 
 @pytest.mark.parametrize("config", [
     {"providers": {"elsewhere": _NATIVE_LIMITS}},
+    {"providers": {"elsewhere": _NATIVE_LIMITS}, "require_provider_configuration": None},
+    {"providers": {"elsewhere": _NATIVE_LIMITS}, "require_provider_configuration": 0},
     {"providers": {"elsewhere": _NATIVE_LIMITS, "openai": _LEGACY_LIMITS}},
     {"providers": {"elsewhere": _NATIVE_LIMITS, "openai": _TEST_ACCOUNT}},
     {"providers": [{"openai": _NATIVE_LIMITS}]},

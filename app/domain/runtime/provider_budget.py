@@ -245,9 +245,7 @@ class ProviderBudgetService:
         if row is None or not row.enabled:
             return None
         config = row.config_json if isinstance(row.config_json, dict) else {}
-        strict = config.get(
-            "require_provider_configuration", DEFAULT_REQUIRE_PROVIDER_CONFIGURATION,
-        )
+        strict = config.get("require_provider_configuration") is not False
         # Strict CNY settings must not fall through to USD for an omitted provider.
         if strict and has_cny_budget_marker(row.config_json):
             raise self._native_budget_error("CNY budgets require a native reservation")
