@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**连接准入收口（2026-12-18，基线 `7a2b406b`）。** 删除注册表重复类型名单和保存／预览前的第二次判断。未知类型与退役类型统一返回 HTTP 400 `provider_connection.unsupported_provider_kind`，不再单列 `provider_connection.kind_unsupported`。仓内前端、Addon、Toolbox 未见旧错误码读方。见 [禁止复建清单](simplification-decisions.md) 和 [向量决策](provider-simplification.md#vector-dev-20261218)。
+
 **供应商收尾审计（2026-12-18，#1551、#1552 已合并，基线 `719aa707`）。** 退役模板已清理；本次未发现可再删的独立运行开关。封网准入、注册、协议、安全、预算与计量回归 512 项通过，非环境验收。
 
 - `provider_connections/admission.py` 按身份、类型、完整地址放行 DeepSeek、百炼 Qwen、SiliconFlow；Ollama 仅开发/测试。MiniMax 保留音频实现，不放开旧连接或暂停入口。未见 Token Plan 接线；测试明确拒绝 Coding 地址，不能据此判断账号套餐。

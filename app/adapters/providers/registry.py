@@ -35,25 +35,6 @@ _RUNTIME_CONFIG_CONNECTION_KINDS = frozenset(
         "vector_store_provider",
     }
 )
-# Parsing includes historical rows for disable/clear; admission controls execution.
-KNOWN_CONNECTION_KINDS = (
-    OPENAI_COMPATIBLE_CONNECTION_KINDS
-    | _RUNTIME_CONFIG_CONNECTION_KINDS
-    | frozenset(
-        {
-            "siliconflow",
-            "minimax",
-            "audio_provider",
-            "minimax_audio",
-            "anthropic",
-            "litellm",
-            "litellm_gateway",
-            "vllm",
-            "tei",
-            "openrouter",
-        }
-    )
-)
 ALLOWED_IMAGE_RESPONSE_FORMATS = frozenset({"url", "b64_json"})
 
 

@@ -27,7 +27,6 @@ from app.adapters.providers.openai import (
 )
 from app.adapters.providers.registry import (
     _RUNTIME_CONFIG_CONNECTION_KINDS,
-    KNOWN_CONNECTION_KINDS,
     build_provider_adapter_from_connection,
     execution_connections_by_provider,
 )
@@ -321,6 +320,11 @@ class ProviderConnectionAdminService:
                     updated_at=now,
                 )
                 session.add(row)
+            elif not editable:
+                # Historical connections can exit without registering their obsolete kinds.
+                row.enabled = False
+                row.updated_at = now
+                config = _dict(row.config_json)
             else:
                 existing_metadata = dict(_dict(row.metadata_json))
                 verification_inputs_changed = (
@@ -366,7 +370,7 @@ class ProviderConnectionAdminService:
             configured, credential_error = _credential_readiness(
                 self.settings,
                 row,
-                config=normalized["config_json"],
+                config=config,
             )
             row.status = _connection_status(
                 enabled=row.enabled,
@@ -1442,12 +1446,6 @@ class ProviderConnectionAdminService:
                     if same_provider:
                         secretless = bool(existing_config.get("secretless"))
         resolved_kind = _string(payload.get("kind") or normalized_provider_type)
-        if resolved_kind.lower() not in KNOWN_CONNECTION_KINDS:
-            raise ProviderConnectionAdminError(
-                "provider_connection.kind_unsupported",
-                f"unsupported provider kind: {resolved_kind!r}",
-                status_code=400,
-            )
         if (
             resolved_kind.lower() == "web_search_provider"
             and normalized_provider_id in SEARCH_ORIGINS
