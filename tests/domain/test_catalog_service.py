@@ -209,22 +209,21 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     service.refresh_catalog()
 
     all_models = service.list_models()
-    balanced_models = service.list_models(recommended_for="text.balanced")
+    text_models = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
 
     assert "recommended_sets" in all_models
     assert all_models["platform_models"]["surface"] == "platform_models"
     assert all_models["platform_models"]["total"] == 4
-    assert all_models["recommended_sets"]["text.balanced"]["model_ids"] == ["gpt-4.1-mini"]
-    assert balanced_models["recommended_for"] == "text.balanced"
-    assert balanced_models["platform_models"]["recommended_for"] == "text.balanced"
-    assert balanced_models["total"] == 1
-    assert balanced_models["items"][0]["model_id"] == "gpt-4.1-mini"
-    assert balanced_models["items"][0]["recommended_profiles"] == [
-        "text.ai",
-        "text.balanced",
+    assert all_models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"] == ["gpt-4.1-mini"]
+    assert text_models["recommended_for"] == TEXT_AI_PROFILE_ID
+    assert text_models["platform_models"]["recommended_for"] == TEXT_AI_PROFILE_ID
+    assert text_models["total"] == 1
+    assert text_models["items"][0]["model_id"] == "gpt-4.1-mini"
+    assert text_models["items"][0]["recommended_profiles"] == [
+        TEXT_AI_PROFILE_ID,
         "vision.ai",
     ]
-    # Public legacy recommendations and persisted selection order must stay aligned.
+    # Public text recommendations and persisted selection order must stay aligned.
     with get_session(database_url) as session:
         repository = CatalogRepository(session)
         source = repository.get_routing_binding(WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
@@ -233,16 +232,16 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
             assert repository.get_routing_profile(consumer) is not None
             assert repository.get_routing_binding(consumer) is None
             assert repository.get_runtime_routing_binding(consumer) is source
-        binding = session.get_one(RoutingBinding, "text.balanced")
-        assert binding.selection_policy_json["ordered_tiers"] == ["balanced", "economy", "quality"]
-        assert binding.candidate_instance_ids == (
-            all_models["recommended_sets"]["text.balanced"]["instance_ids"]
+        assert source.selection_policy_json["ordered_tiers"] == ["balanced", "economy", "quality"]
+        assert source.candidate_instance_ids == (
+            all_models["recommended_sets"][TEXT_AI_PROFILE_ID]["instance_ids"]
         )
-        for retired in ("text.economy", "text.quality", "text.free-gpt55"):
+        for retired in ("text.balanced", "text.economy", "text.quality", "text.free-gpt55"):
             assert retired not in all_models["recommended_sets"]
             assert repository.get_routing_profile(retired) is None
             assert repository.get_routing_binding(retired) is None
-    assert balanced_models["items"][0]["recommended_rank"] == 1
+    assert service.list_models(recommended_for="text.balanced")["items"] == []
+    assert text_models["items"][0]["recommended_rank"] == 1
     assert all_models["recommended_sets"][LEGACY_IMAGE_GENERATION_PROFILE_ID]["model_ids"] == [
         CATALOG_IMAGE_GENERATION_MODEL_ID
     ]
@@ -718,7 +717,7 @@ def test_scan_provider_health_degrades_instance_after_failures(tmp_path: Path) -
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id=TEXT_AI_PROFILE_ID,
             input_payload={
                 "messages": [{"role": "user", "content": "degrade me"}],
                 "simulate_error_for_instances": [
@@ -853,22 +852,22 @@ def test_refresh_catalog_replaces_stale_provider_models_and_bindings(
     service.refresh_catalog()
 
     all_models = service.list_models()
-    balanced_models = service.list_models(recommended_for="text.balanced")
+    text_models = service.list_models(recommended_for=TEXT_AI_PROFILE_ID)
 
     assert [item["model_id"] for item in all_models["items"]] == [
         "deepseek-chat",
         "deepseek-reasoner",
     ]
     assert all_models["total"] == 2
-    assert balanced_models["recommended_sets"]["text.balanced"]["model_ids"] == [
+    assert text_models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"] == [
         "deepseek-chat",
         "deepseek-reasoner",
     ]
-    assert balanced_models["recommended_sets"]["text.balanced"]["instance_ids"] == [
+    assert text_models["recommended_sets"][TEXT_AI_PROFILE_ID]["instance_ids"] == [
         "deepseek-us-east-text-balanced",
         "deepseek-us-east-text-quality",
     ]
-    assert "gpt-4.1-mini" not in balanced_models["recommended_sets"]["text.balanced"]["model_ids"]
+    assert "gpt-4.1-mini" not in text_models["recommended_sets"][TEXT_AI_PROFILE_ID]["model_ids"]
 
     dispose_engine(database_url)
 

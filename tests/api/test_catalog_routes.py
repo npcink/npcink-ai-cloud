@@ -187,7 +187,7 @@ def test_catalog_routes_support_recommended_profile_filter(
     payload = response.json()
     assert payload["data"]["recommended_for"] == profile
     assert payload["data"]["platform_models"]["recommended_for"] == profile
-    if profile in {"text.economy", "text.quality", "text.free-gpt55"}:
+    if profile in {"text.balanced", "text.economy", "text.quality", "text.free-gpt55"}:
         assert payload["data"]["total"] == 0
         assert payload["data"]["items"] == []
     else:

@@ -37,7 +37,7 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="usage-domain-run-a",
             trace_id="usage-domain-trace-a",
             input_payload={"messages": [{"role": "user", "content": "direct success"}]},
@@ -50,7 +50,7 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="usage-domain-run-b",
             trace_id="usage-domain-trace-b",
             input_payload={
@@ -69,7 +69,7 @@ def _seed_runtime_activity(database_url: str, now: datetime) -> None:
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="usage-domain-run-c",
             trace_id="usage-domain-trace-c",
             input_payload={"messages": [{"role": "user", "content": "rolling only"}]},
@@ -197,7 +197,7 @@ def test_usage_service_aggregates_instance_profile_and_summary_windows(tmp_path:
 
     service = UsageService(database_url, now_factory=lambda: fixed_now)
     instance_stats = service.get_instance_stats("openai-us-east-text-balanced")
-    profile_stats = service.get_profile_stats("text.balanced")
+    profile_stats = service.get_profile_stats("text.ai")
     usage_summary = service.get_usage_summary()
 
     assert instance_stats["today_calls"] == 2
@@ -219,9 +219,9 @@ def test_usage_service_aggregates_instance_profile_and_summary_windows(tmp_path:
     assert profile_stats["fallback_rate"] == 0.5
     assert profile_stats["windows"]["rolling_24h"]["calls_total"] == 3
     assert profile_stats["windows"]["rolling_24h"]["fallback_rate"] == 0.3333
-    assert profile_stats["health"]["healthy_total"] == 3
-    assert profile_stats["health"]["avg_score"] == 0.8889
-    assert profile_stats["health"]["scored_instances_total"] == 3
+    assert profile_stats["health"]["healthy_total"] == 2
+    assert profile_stats["health"]["avg_score"] == round((0.6667 + 1.0) / 2, 4)
+    assert profile_stats["health"]["scored_instances_total"] == 2
 
     assert usage_summary["windows"]["today"]["runs_total"] == 2
     assert usage_summary["windows"]["today"]["provider_calls_total"] == 3
@@ -288,7 +288,7 @@ def test_usage_health_consumers_preserve_history_results_with_bounded_reads(
     instance_id = "openai-us-east-text-balanced"
     with get_session(database_url) as session:
         repository = StatsRepository(session)
-        binding = repository.get_routing_binding("text.balanced")
+        binding = repository.get_routing_binding("text.ai")
         assert binding is not None
         missing_id = next(value for value in binding.candidate_instance_ids if value != instance_id)
         session.execute(delete(HealthSnapshot).where(HealthSnapshot.instance_id == missing_id))
@@ -349,7 +349,7 @@ def test_usage_health_consumers_preserve_history_results_with_bounded_reads(
         if consumer == "instance":
             return service.get_instance_stats(instance_id, site_id="site_alpha")
         if consumer == "profile":
-            return service.get_profile_stats("text.balanced", site_id="site_alpha")
+            return service.get_profile_stats("text.ai", site_id="site_alpha")
         return service.get_alert_provider_degradation_projection(
             site_id="site_alpha",
             window_minutes=60,
@@ -416,7 +416,7 @@ def test_alert_provider_calls_are_site_scoped_and_sql_window_bounded(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="window-beta",
             trace_id="window-beta",
             input_payload={"messages": [{"role": "user", "content": "fixture"}]},
@@ -592,7 +592,7 @@ def test_usage_service_window_aggregations_avoid_full_history_list_scans(
 
     service = UsageService(database_url, now_factory=lambda: fixed_now)
     instance_stats = service.get_instance_stats("openai-us-east-text-balanced")
-    profile_stats = service.get_profile_stats("text.balanced")
+    profile_stats = service.get_profile_stats("text.ai")
     usage_summary = service.get_usage_summary()
 
     assert instance_stats["windows"]["today"]["calls_total"] == 2

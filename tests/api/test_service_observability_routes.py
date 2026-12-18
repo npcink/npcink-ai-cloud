@@ -302,7 +302,7 @@ def test_service_routes_cleanup_retention_and_record_audit(tmp_path: Path) -> No
         "ability_family": "workflow",
         "channel": "openapi",
         "execution_kind": "text",
-        "profile_id": "text.balanced",
+        "profile_id": TEXT_AI_PROFILE_ID,
         "idempotency_key": "idem-cleanup-001",
         "retention_ttl": 60,
         "input": {"messages": [{"role": "user", "content": "expire this result"}]},

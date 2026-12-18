@@ -200,7 +200,7 @@ def runtime_request(
         ability_family=ability_family,
         channel="openapi",
         execution_kind="text",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         input_payload=input_payload
         or {"messages": [{"role": "user", "content": "characterize provider execution"}]},
         idempotency_key=idempotency_key,

@@ -118,12 +118,13 @@ class FixedAudioSummaryScriptProvider:
         )
 
 
-def _bind_audio_summary_script_profile(database_url: str, *, revision: str) -> None:
+def _bind_audio_summary_script_profile(
+    database_url: str, *, revision: str, strict: bool = True,
+) -> None:
     with get_session(database_url) as session:
         setting = session.get_one(ServiceSetting, SERVICE_SETTING_PROVIDER_ACCOUNT_SPEND_BUDGET)
-        setting.config_json = {"providers": {
-            **setting.config_json["providers"], "minimax": {"daily_usd": 1, "monthly_usd": 1},
-        }}
+        # Only the offline happy path permits a sample voice without a CNY tariff.
+        setting.config_json = {**setting.config_json, "require_provider_configuration": strict}
         CatalogRepository(session).upsert_routing_binding(
             profile_id=WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
             candidate_instance_ids=["openai-global-hosted-free-next"],
@@ -523,8 +524,9 @@ def test_admin_audio_workbench_recent_runs_are_lightweight_runtime_evidence(
     dispose_engine(database_url)
 
 
+@pytest.mark.parametrize("strict", [True, False])
 def test_admin_audio_workbench_builds_summary_script_before_audio_job(
-    tmp_path: Path,
+    tmp_path: Path, strict: bool,
 ) -> None:
     audio_provider = MiniMaxProviderAdapter(
         allow_sample_catalog=True,
@@ -549,7 +551,7 @@ def test_admin_audio_workbench_builds_summary_script_before_audio_job(
     )
     _bind_audio_summary_script_profile(
         database_url,
-        revision="audio-summary-script-test",
+        revision="audio-summary-script-test", strict=strict,
     )
 
     response = client.post(
@@ -585,6 +587,11 @@ def test_admin_audio_workbench_builds_summary_script_before_audio_job(
 
     assert status_response.status_code == 200, status_response.text
     status_data = status_response.json()["data"]
+    if strict:
+        assert status_data["status"] == "failed"
+        assert status_data["error_code"] == "provider.budget_configuration_missing"
+        dispose_engine(database_url)
+        return
     assert status_data["status"] == "succeeded"
     assert status_data["result"]["audios"][0]["duration_seconds"] > 0
 

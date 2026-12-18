@@ -186,7 +186,7 @@ def test_prompt_cache_key_is_stable_site_isolated_and_prompt_free() -> None:
 
     first_key = build_prompt_cache_key(
         site_id="site_alpha",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         model_id="gpt-4.1-mini",
         ability_name="npcink/title-generation",
         contract_version="wordpress_operation.v1",
@@ -194,7 +194,7 @@ def test_prompt_cache_key_is_stable_site_isolated_and_prompt_free() -> None:
     )
     second_key = build_prompt_cache_key(
         site_id="site_alpha",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         model_id="gpt-4.1-mini",
         ability_name="npcink/title-generation",
         contract_version="wordpress_operation.v1",
@@ -202,7 +202,7 @@ def test_prompt_cache_key_is_stable_site_isolated_and_prompt_free() -> None:
     )
     other_site_key = build_prompt_cache_key(
         site_id="site_beta",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         model_id="gpt-4.1-mini",
         ability_name="npcink/title-generation",
         contract_version="wordpress_operation.v1",
@@ -222,7 +222,7 @@ def test_prompt_cache_key_requires_a_recognized_stable_prefix() -> None:
     assert (
         build_prompt_cache_key(
             site_id="site_alpha",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             model_id="gpt-4.1-mini",
             ability_name="npcink/title-generation",
             contract_version="wordpress_operation.v1",

@@ -275,6 +275,12 @@
         }
       ]
     },
+    "issue_last_seen_at": {
+      "hosted_model.unmetered_runs": null,
+      "hosted_model.provider_call_gap": null,
+      "hosted_model.provider_errors": null,
+      "hosted_model.failed_runs": null
+    },
     "boundary": {
       "surface": "internal_operator_diagnostics",
       "cloud_role": "hosted_runtime_detail",
@@ -642,6 +648,12 @@
         }
       ]
     },
+    "issue_last_seen_at": {
+      "hosted_model.unmetered_runs": "2026-11-02T05:55:00+00:00",
+      "hosted_model.provider_call_gap": "2026-11-02T05:55:00+00:00",
+      "hosted_model.provider_errors": null,
+      "hosted_model.failed_runs": "2026-11-02T05:55:00+00:00"
+    },
     "boundary": {
       "surface": "internal_operator_diagnostics",
       "cloud_role": "hosted_runtime_detail",
@@ -755,6 +767,10 @@
       "limit": 25
     },
     "generated_at": "2026-11-02T06:00:00+00:00",
+    "window": {
+      "since": "2026-11-01T06:00:00+00:00",
+      "until": "2026-11-02T06:00:00+00:00"
+    },
     "freshness": "snapshot",
     "sampled": false,
     "truncated": false,

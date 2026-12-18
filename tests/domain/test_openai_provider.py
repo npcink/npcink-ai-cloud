@@ -894,7 +894,7 @@ def _build_request(
         run_id="run_http_provider_test",
         site_id="site_alpha",
         ability_name="npcink-abilities-toolkit/build-article-block-plan",
-        profile_id="text.balanced",
+        profile_id="text.ai",
         execution_kind=execution_kind,
         model_id=model_id,
         instance_id=f"{endpoint_variant}-instance",

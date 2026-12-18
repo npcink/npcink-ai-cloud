@@ -431,7 +431,9 @@ def test_internal_ai_advisor_routes_are_internal_and_evidence_backed(
     routing_payload = routing_response.json()["data"]
     assert routing_payload["scope"] == "routing_operations"
     assert routing_payload["status"] == "ready"
-    assert "text.balanced" in routing_payload["signals"][0]["recommended_profile_ids"]
+    recommended = routing_payload["signals"][0]["recommended_profile_ids"]
+    assert "text.ai" in recommended
+    assert "text.balanced" not in recommended
     assert routing_payload["evidence"][0]["kind"] == "router_recommendation_summary"
 
     assert operations_response.status_code == 200

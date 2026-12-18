@@ -43,7 +43,7 @@ def test_alert_worker_generates_active_provider_degradation_batches(
             ability_name="npcink-abilities-toolkit/build-article-block-plan",
             channel="openapi",
             execution_kind="text",
-            profile_id="text.balanced",
+            profile_id="text.ai",
             idempotency_key="worker-alert-provider-a",
             trace_id="worker-alert-provider-a",
             input_payload={"messages": [{"role": "user", "content": "worker batch"}]},

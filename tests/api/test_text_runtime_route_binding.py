@@ -315,9 +315,33 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
             channel="openapi", storage_mode="result_only", retention_ttl=86400,
             input={"messages": [{"role": "user", "content": "Summarize this draft."}]},
         )
-    if use == "text.balanced":
-        payload["profile_id"] = use
     return payload, payload["profile_id"], "Fixture answer"
+
+
+@pytest.mark.parametrize("mode", ["resolve", "inline", "queue"])
+def test_retired_balanced_cannot_use_stale_binding_or_shared_route(
+    tmp_path: Path, mode: str,
+) -> None:
+    url, client, provider = _build_client(tmp_path, price_text=True)
+    with get_session(url) as session:
+        session.add(RoutingProfile(profile_id="text.balanced", execution_kind="text"))
+        session.add(RoutingBinding(
+            profile_id="text.balanced", candidate_instance_ids=[PRIMARY], revision="legacy",
+        ))
+        session.commit()
+    payload, _, _ = _shared_text_request("ordinary")
+    payload.update(profile_id="text.balanced", policy={"allow_fallback": True})
+    if mode == "queue":
+        payload.update(execution_pattern="whole_run_offload", task_backend={"enabled": True})
+    send = _resolve if mode == "resolve" else _execute
+    response = send(client, payload, idempotency_key="retired-balanced")
+    assert response.status_code == 400, response.text
+    assert response.json()["error_code"] == "routing.no_candidates"
+    assert not provider.requests
+    with get_session(url) as session:
+        for table in (RunRecord, ProviderBudgetClaim, ProviderCallRecord, UsageMeterEvent,
+                      CreditLedgerEntry):
+            assert not list(session.scalars(select(table)))
 
 
 @pytest.mark.parametrize(
@@ -346,26 +370,17 @@ def _shared_text_request(use: str) -> tuple[dict, str, str]:
         for use in ("ordinary", "smart-ask", "classification")
     ]
     + [
-        pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
-        for use in ("text.balanced",)
+        pytest.param("ordinary", mode, "free", id=f"ordinary-{mode}-free")
         for mode in ("inline", "queue")
-        for case in (
-            "valid",
-            "free",
-            "unpriced",
-            "usd-limits",
-            "unpriced-legacy",
-            *(["quote-lost"] if mode == "queue" else []),
-        )
     ]
     + [
-        pytest.param(use, mode, case, id=f"{use}-{mode}-{case}")
-        for use in ("ordinary", "text.balanced")
+        pytest.param("ordinary", mode, case, id=f"ordinary-{mode}-{case}")
         for mode, case in (("inline", "unverified"), ("queue", "unverified"), ("queue", "revoked"))
     ]
     + [
         pytest.param("ordinary", "inline", "wrong-source"),
         pytest.param("ordinary", "queue", "old-revision"),
+        pytest.param("ordinary", "queue", "unpriced-legacy"),
         pytest.param("smart-ask", "queue", "valid-postgres", id="smart-ask-queue-valid-postgres"),
         pytest.param(
             "ordinary", "inline", "unpriced-legacy", id="ordinary-unpriced-with-legacy-limits"
@@ -424,8 +439,6 @@ def test_native_text_static_preflight_before_commercial_acceptance(
             "fixture", settings=services.settings,
         )
         binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
-        if use == "text.balanced":
-            binding = session.get_one(RoutingBinding, profile_id)
         has_backup = case in {"unpriced-backup", "bad-backup"}
         binding.candidate_instance_ids = [PRIMARY, BACKUP] if has_backup else [PRIMARY]
         if has_backup:

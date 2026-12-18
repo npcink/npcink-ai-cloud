@@ -219,7 +219,7 @@ def test_provider_model_allowlist_enforces_enabled_execution_connection_models(
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
             "capability_ids": ["text_generation"],
-            "runtime_profile_ids": ["text.balanced"],
+            "runtime_profile_ids": ["text.ai"],
             "config": {"model_namespace_prefix": "", "model_ids": ["gpt-4.1-mini"]},
             "credential": "db-openai-key",
         }
