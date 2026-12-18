@@ -63,7 +63,7 @@ test('vector observability keeps scope and selected error URL-backed', async ({ 
   await expect(page.locator('[data-ui="admin-primary-nav"] a[href="/admin/usage-statistics"]')).toHaveAttribute('aria-current', 'page');
   await expect(page.locator('[data-ui="backoffice-page-header"]')).toContainText(/Vector Observability|向量观测/);
 
-  await expect(page.locator('[data-ui="vector-handling-guidance"]')).toContainText(/inspect the records first|先核对失败记录/);
+  await expect(page.locator('[data-ui="vector-observability-metrics"]')).toContainText(/失败 4|Failures 4/);
   const row = page.locator('[data-ui="vector-error-item"]');
   await expect(row).toHaveCount(1);
   await expect(row).not.toContainText('vector_search_timeout');
@@ -71,7 +71,7 @@ test('vector observability keeps scope and selected error URL-backed', async ({ 
   await row.getByRole('button', { name: /排查|Investigate/ }).press('Enter');
   await expect(page).toHaveURL(/focus=search%3Avector_search_timeout/);
   await expect(page.locator('#vector-error-inspector')).toContainText('vector_search_timeout');
-  await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /cannot distinguish|无法区分/);
+  await expect(page.locator('#vector-error-inspector a[href="/admin/vector-settings"]')).toHaveCount(0);
 
   await page.getByRole('button', { name: /^14 天$|^14 days$/ }).click();
   await expect(page).toHaveURL(/window=336/);
@@ -87,8 +87,6 @@ test('vector observability keeps scope and selected error URL-backed', async ({ 
   await expect(page.locator('#vector-error-inspector')).toBeVisible();
   harness.failNextRequest();
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
-  await expect(page.locator('[data-ui="vector-handling-guidance"]')).toHaveCount(0);
-  await expect(page.locator('[data-ui="vector-failure-guidance"]')).toContainText(/older failure records only|仅解释保留的旧失败记录/);
   await expect(page.getByText(/last successfully loaded vector snapshot|最近一次成功加载的向量观测快照/i)).toBeVisible();
   await expect(page.locator('[data-ui="vector-error-item"]')).toHaveCount(1);
 
@@ -117,31 +115,37 @@ test('vector errors lead the PC workspace while methods and distributions are av
   const queue = page.locator('[data-ui="vector-error-workspace"]');
   await expect(queue).toBeVisible();
   await expect(queue).toContainText(/部分失败没有分组明细|Group details are missing for some failures/);
-  await expect(page.locator('[data-ui="vector-signal-scope"]')).toContainText(/recovery is unverified|当前恢复未核实/);
+  const limits = page.locator('[data-ui="vector-signal-scope"]');
+  await expect(limits).toBeVisible();
+  await expect(limits).toContainText(/Historical signal; current recovery is unverified|历史信号，当前恢复未核实/);
+  await expect(limits).toContainText(/do not establish continued unavailability|不能说明当前仍不可用/);
+  await expect(limits).toContainText(/Refresh only reloads records|刷新只重读记录/);
   const method = page.locator('details').filter({ has: page.locator('summary', { hasText: /Health scoring method|健康评分口径/ }) });
   await expect(method).not.toHaveAttribute('open', '');
   const distributions = page.locator('[data-ui="vector-distributions"]');
   await expect(distributions).not.toHaveAttribute('open', '');
-  const trend = page.getByRole('heading', { name: /Searches and no-hit|搜索与无命中/ });
+  const intervals = page.locator('[data-ui="observation-interval-table"]');
   for (const [width, height] of [[1440, 1050], [1056, 640]]) {
     await page.setViewportSize({ width, height });
     await page.reload();
     await expect(queue.getByRole('row').last()).toBeInViewport();
-    await expect(trend).toBeHidden();
+    await expect(intervals).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     await page.screenshot({ path: testInfo.outputPath(`vector-problems-${width}.png`) });
   }
-  await page.locator('[data-ui="vector-trends"] > summary').press('Enter');
-  await expect(trend).toBeVisible();
+  await page.getByText(/查看区间与计数|View intervals and counts/, { exact: true }).press('Enter');
+  await expect(intervals).toHaveCount(1);
+  await expect(intervals.locator('tbody td:not(:first-child)')).toHaveText(['48', '14', '12', '1,280', '4']);
   await distributions.locator('summary').press('Enter');
   await expect(distributions.getByText('site_mvp', { exact: true })).toBeVisible();
+  await expect(distributions.locator('[data-ui="vector-intents"] tbody td')).toHaveText(['product_support', '48', '14']);
   await method.locator('summary').press('Enter');
   await expect(method).toContainText(/Score deductions|评分依据/);
   await expect(method).toContainText('71');
 });
 
 
-test('slow development guidance retains time and scoped diagnostic action on PC', async ({ page }) => {
+test('search metrics retain time and scoped diagnostic action on PC', async ({ page }) => {
   const harness = await installVectorHarness(page, {
     ...vectorData,
     window: { hours: 336, start_at: '2026-10-20T00:00:00Z', end_at: '2026-11-03T00:00:00Z' },
@@ -150,20 +154,21 @@ test('slow development guidance retains time and scoped diagnostic action on PC'
     index_snapshots: [{ ...vectorData.index_snapshots[0], embedding_provider: 'ollama-m4-embedding', vector_backend: 'postgres_json' }],
   });
   await page.goto('/admin/vector-observability?window=336&site=site_mvp');
-  const guidance = page.locator('[data-ui="vector-handling-guidance"]');
-  await expect(guidance).toContainText(/Slow (?:development searches|searches in this period)|开发检索较慢|所选时段检索较慢/);
-  await expect(guidance.locator('[data-ui="vector-handling-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not establish (?:the current runtime|a model or vector database failure)|不代表当前运行配置|不能证明模型或向量数据库故障/);
-  await expect(guidance).toContainText(/Last search|最近检索/);
-  await expect(guidance.getByRole('link')).toHaveAttribute('href', '/admin/troubleshooting?window=336&site=site_mvp');
+  const metrics = page.locator('[data-ui="vector-observability-metrics"]');
+  await expect(metrics).toContainText('5,391 ms');
+  await expect(metrics).not.toContainText(/检索较慢|Slow searches|Slow development searches/);
+  await expect(metrics).toContainText(/Last search|最近检索/);
+  await expect(metrics.getByRole('link')).toHaveAttribute('href', '/admin/troubleshooting?window=336&site=site_mvp');
   for (const width of [1440, 900]) {
     await page.setViewportSize({ width, height: 1050 });
-    await expect(guidance.getByRole('link')).toBeVisible();
+    await expect(metrics.getByRole('link')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
     await page.screenshot({ path: `/tmp/admin-vector-slow-${width}.png` });
   }
   await page.getByRole('button', { name: /Language|语言/ }).click();
   await page.getByRole('option', { name: 'English' }).click();
-  await expect(guidance).toContainText(/Slow (?:development searches|searches in this period)/);
+  await expect(metrics).toContainText('5,391 ms');
+  await expect(metrics).not.toContainText(/检索较慢|Slow searches|Slow development searches/);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
   await page.screenshot({ path: '/tmp/admin-vector-slow-en-900.png' });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -171,30 +176,27 @@ test('slow development guidance retains time and scoped diagnostic action on PC'
   harness.failNextRequest();
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
   await expect(page.getByText(/last successfully loaded vector snapshot|最近一次成功加载的向量观测快照/i)).toBeVisible();
-  await expect(guidance).toHaveCount(0);
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
-  await expect(guidance).toBeVisible();
-  await guidance.getByRole('link').click();
+  await expect(metrics).toBeVisible();
+  await metrics.getByRole('link').click();
   await expect(page).toHaveURL(/admin\/troubleshooting\?window=336&site=site_mvp/);
 });
 
-test('incomplete evidence and unknown errors retain uncertainty and a next step', async ({ page }) => {
+test('incomplete evidence and unknown errors retain uncertainty and scoped diagnostics', async ({ page }) => {
   await installVectorHarness(page, {
     ...vectorData,
     totals: { ...vectorData.totals, index_failed_total: null, search_failed_total: null },
     errors: [],
   });
   await page.goto('/admin/vector-observability?window=336');
-  await expect(page.locator('[data-ui="vector-handling-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not mean zero failures|不能按零失败处理/);
-  await expect(page.locator('[data-ui="vector-observability-metrics"]')).toContainText(/Counts unverified|计数未核实/);
+  await expect(page.locator('[data-ui="vector-observability-metrics"]')).toContainText(/counts unverified|计数未核实/);
   await expect(page.getByText(/No index or search failures in this period|所选时段没有索引或搜索失败/)).toHaveCount(0);
-  await expect(page.locator('[data-ui="vector-handling-guidance"] a')).toHaveAttribute('href', '/admin/troubleshooting?window=336');
+  await expect(page.locator('[data-ui="vector-observability-metrics"] a')).toHaveAttribute('href', '/admin/troubleshooting?window=336');
   await page.unroute('**/api/admin/vector-observability?*');
   await page.route('**/api/admin/vector-observability?*', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(buildAdminApiEnvelope({ ...vectorData, errors: [{ error_code: 'future_error', count: 1, last_seen_at: '2026-07-12T11:58:00Z' }] })) }));
   await page.getByRole('button', { name: /^Refresh$|^刷新$/i }).click();
   await page.locator('[data-ui="vector-error-item"]').getByRole('button', { name: /排查|Investigate/ }).click();
-  await expect(page.locator('[data-ui="vector-failure-limits"] [data-ui="admin-help-tip-trigger"]')).toHaveAttribute('aria-label', /does not establish the root cause|不足以确认根因/);
-  await expect(page.locator('[data-ui="vector-failure-guidance"]')).toContainText(/run_id/);
+  await expect(page.locator('#vector-error-inspector a[href="/admin/vector-settings"]')).toHaveCount(0);
 });
 
 test('vector combines readable issues without mixing index and search or losing exact groups', async ({ page }) => {
@@ -218,4 +220,31 @@ test('vector combines readable issues without mixing index and search or losing 
   await page.reload();
   await expect(original).toHaveValue('search:unknown-b');
   await expect(page.locator('[data-ui="vector-error-kind"]')).toHaveText('unknown-b');
+});
+
+test('vector keeps truncation, configuration access and all returned intents', async ({ page }) => {
+  await installVectorHarness(page, {
+    ...vectorData,
+    sites_truncated: true,
+    failure_groups_truncated: true,
+    failure_groups: [{ kind: 'index', error_code: 'site_knowledge.embedding_dimension_mismatch', count: 1 }],
+    intents: Array.from({ length: 6 }, (_, i) => ({ intent: `intent_${i}`, queries_total: 8, no_hit_total: i })),
+  });
+  await page.goto('/admin/vector-observability');
+  await expect(page.getByText(/前 25 个原始分组|first 25 returned groups/)).toBeVisible();
+  await expect(page.getByText(/前 50 个站点|first 50 sites/)).toBeVisible();
+  await page.locator('[data-ui="vector-error-item"] button').click();
+  await expect(page.locator('#vector-error-inspector a[href="/admin/vector-settings"]')).toBeVisible();
+  await page.locator('[data-ui="vector-distributions"] > summary').click();
+  await expect(page.locator('[data-ui="vector-intents"] tbody tr').last().locator('td')).toHaveText(['intent_5', '8', '5']);
+});
+
+test('empty activity does not establish normal service', async ({ page }) => {
+  await installVectorHarness(page, {
+    totals: { index_jobs_total: 0, search_queries_total: 0, current_document_count: 0, current_chunk_count: 0, index_failed_total: 0, search_failed_total: 0 },
+  });
+  await page.goto('/admin/vector-observability');
+  await expect(page.getByText(/没有业务样本|No activity samples/)).toBeVisible();
+  await expect(page.getByText(/只读排查项|Read-only checks/)).toBeVisible();
+  await expect(page.locator('[data-ui="vector-error-workspace"]')).toHaveCount(0);
 });

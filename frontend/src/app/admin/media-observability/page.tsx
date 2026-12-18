@@ -24,12 +24,11 @@ import {
   normalizeCloudWorkflowMetadata,
   type CloudWorkflowMetadata,
 } from '@/components/backoffice/CloudWorkflowMetadataPanel';
-import { AnalyticsBarChart } from '@/components/ui/EChartsWrapper';
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber } from '@/lib/utils';
 
-import { ObservationTrend } from '@/features/admin/observability/ObservationTrend';
+import { ObservationIntervals } from '@/features/admin/observability/ObservationIntervals';
 import { AdminRefreshButton } from '@/components/admin/AdminIcon';
 
 const mediaObservabilityClient = createApiClient({ idempotencyPrefix: 'media_observability' });
@@ -38,32 +37,22 @@ type MediaObservabilityData = {
   generatedAt: string;
   hasDeliveryCounts: boolean;
   workflowMetadata: CloudWorkflowMetadata;
-  window: { hours: number; startAt: string; endAt: string };
   totals: {
     jobsTotal: number;
-    succeededTotal: number;
     failedTotal: number;
     successRate: number;
     avgProcessingDurationMs: number;
     p95ProcessingDurationMs: number;
     avgQueueWaitMs: number;
-    sourceBytesTotal: number;
-    outputBytesTotal: number;
     bytesSavedTotal: number;
-    compressionRatio: number;
     deliveryStartedCount: number;
     deliveryStreamCompletedCount: number;
     deliveryAcknowledgedCount: number;
-    streamCompletionRate: number;
-    acknowledgementRate: number;
     lastFinishedAt: string;
-    activeSiteCount: number;
-    activeAccountCount: number;
-    watermarkJobCount: number;
     activeArtifactCount: number;
     activeArtifactBytes: number;
   };
-  health: { status: string; score: number; summary: string };
+  health: { status: string };
   timeline: Array<{
     bucketStartAt: string;
     bucketEndAt: string;
@@ -74,25 +63,17 @@ type MediaObservabilityData = {
   formats: Array<{
     targetFormat: string;
     jobsTotal: number;
-    succeededTotal: number;
     failedTotal: number;
     successRate: number;
-    sourceBytesTotal: number;
-    outputBytesTotal: number;
     bytesSavedTotal: number;
-    compressionRatio: number;
     avgProcessingDurationMs: number;
   }>;
   sites: Array<{
     siteId: string;
     jobsTotal: number;
-    succeededTotal: number;
     failedTotal: number;
     successRate: number;
-    sourceBytesTotal: number;
-    outputBytesTotal: number;
     bytesSavedTotal: number;
-    compressionRatio: number;
     avgProcessingDurationMs: number;
     lastFinishedAt: string;
   }>;
@@ -130,39 +111,23 @@ function normalizeMediaObservability(raw: any): MediaObservabilityData {
     hasDeliveryCounts: ['delivery_started_count', 'delivery_stream_completed_count', 'delivery_acknowledged_count']
       .every((field) => Number.isSafeInteger(totals[field]) && totals[field] >= 0),
     workflowMetadata: normalizeCloudWorkflowMetadata(raw?.workflow_metadata ?? {}),
-    window: {
-      hours: Number(window.hours ?? 24),
-      startAt: String(window.start_at ?? ''),
-      endAt: String(window.end_at ?? ''),
-    },
     totals: {
       jobsTotal: Number(totals.jobs_total ?? 0),
-      succeededTotal: Number(totals.succeeded_total ?? 0),
       failedTotal: Number(totals.failed_total ?? 0),
       successRate: Number(totals.success_rate ?? 0),
       avgProcessingDurationMs: Number(totals.avg_processing_duration_ms ?? 0),
       p95ProcessingDurationMs: Number(totals.p95_processing_duration_ms ?? 0),
       avgQueueWaitMs: Number(totals.avg_queue_wait_ms ?? 0),
-      sourceBytesTotal: Number(totals.source_bytes_total ?? 0),
-      outputBytesTotal: Number(totals.output_bytes_total ?? 0),
       bytesSavedTotal: Number(totals.bytes_saved_total ?? 0),
-      compressionRatio: Number(totals.compression_ratio ?? 0),
       deliveryStartedCount: Number(totals.delivery_started_count ?? 0),
       deliveryStreamCompletedCount: Number(totals.delivery_stream_completed_count ?? 0),
       deliveryAcknowledgedCount: Number(totals.delivery_acknowledged_count ?? 0),
-      streamCompletionRate: Number(totals.stream_completion_rate ?? 0),
-      acknowledgementRate: Number(totals.acknowledgement_rate ?? 0),
       lastFinishedAt: String(totals.last_finished_at ?? ''),
-      activeSiteCount: Number(totals.active_site_count ?? 0),
-      activeAccountCount: Number(totals.active_account_count ?? 0),
-      watermarkJobCount: Number(totals.watermark_job_count ?? 0),
       activeArtifactCount: Number(totals.active_artifact_count ?? 0),
       activeArtifactBytes: Number(totals.active_artifact_bytes ?? 0),
     },
     health: {
       status: String(health.status ?? 'inactive'),
-      score: Number(health.score ?? 0),
-      summary: String(health.summary ?? ''),
     },
     timeline: Array.isArray(raw?.timeline)
       ? raw.timeline.map((item: any, index: number) => ({
@@ -177,13 +142,9 @@ function normalizeMediaObservability(raw: any): MediaObservabilityData {
       ? raw.formats.map((item: any) => ({
           targetFormat: String(item.target_format ?? ''),
           jobsTotal: Number(item.jobs_total ?? 0),
-          succeededTotal: Number(item.succeeded_total ?? 0),
           failedTotal: Number(item.failed_total ?? 0),
           successRate: Number(item.success_rate ?? 0),
-          sourceBytesTotal: Number(item.source_bytes_total ?? 0),
-          outputBytesTotal: Number(item.output_bytes_total ?? 0),
           bytesSavedTotal: Number(item.bytes_saved_total ?? 0),
-          compressionRatio: Number(item.compression_ratio ?? 0),
           avgProcessingDurationMs: Number(item.avg_processing_duration_ms ?? 0),
         }))
       : [],
@@ -191,13 +152,9 @@ function normalizeMediaObservability(raw: any): MediaObservabilityData {
       ? raw.sites.map((item: any) => ({
           siteId: String(item.site_id ?? ''),
           jobsTotal: Number(item.jobs_total ?? 0),
-          succeededTotal: Number(item.succeeded_total ?? 0),
           failedTotal: Number(item.failed_total ?? 0),
           successRate: Number(item.success_rate ?? 0),
-          sourceBytesTotal: Number(item.source_bytes_total ?? 0),
-          outputBytesTotal: Number(item.output_bytes_total ?? 0),
           bytesSavedTotal: Number(item.bytes_saved_total ?? 0),
-          compressionRatio: Number(item.compression_ratio ?? 0),
           avgProcessingDurationMs: Number(item.avg_processing_duration_ms ?? 0),
           lastFinishedAt: String(item.last_finished_at ?? ''),
         }))
@@ -242,12 +199,6 @@ function formatBytes(value: number): string {
 
 function formatPercent(value: number): string {
   return `${(Number(value || 0) * 100).toFixed(1)}%`;
-}
-
-function statusForSuccess(successRate: number, failures: number): string {
-  if (failures > 0 && successRate < 0.95) return 'error';
-  if (failures > 0 || successRate < 0.99) return 'warning';
-  return 'ok';
 }
 
 function mediaStatusLabel(
@@ -346,24 +297,6 @@ function AdminMediaObservabilityContent() {
     setSiteIdInput(siteIdFilter);
   }, [siteIdFilter]);
 
-  const formatData = useMemo(
-    () =>
-      (data?.formats || []).map((item) => ({
-        label: item.targetFormat || t('common.unknown', {}, 'Unknown'),
-        value: item.jobsTotal,
-        color: item.failedTotal > 0 ? '#f59e0b' : '#2563eb',
-      })),
-    [data, t]
-  );
-  const savingsData = useMemo(
-    () =>
-      (data?.formats || []).map((item) => ({
-        label: item.targetFormat || t('common.unknown', {}, 'Unknown'),
-        value: item.bytesSavedTotal,
-        color: item.bytesSavedTotal < 0 ? '#f59e0b' : '#10b981',
-      })),
-    [data, t]
-  );
   const failureGroups = useMemo(() => groupFailureSamples(data?.recentFailures ?? []), [data]);
   const selectedFailure = data?.recentFailures.find((item) => item.runId === focusedRunId) ?? null;
   const selectedGroup = selectedFailure
@@ -529,7 +462,7 @@ function AdminMediaObservabilityContent() {
             {[
               { label: t('admin.media_obs.jobs', {}, 'Jobs'), value: formatNumber(data.totals.jobsTotal) },
               { label: t('admin.media_obs.failures', {}, 'Failures'), value: formatNumber(data.totals.failedTotal), warn: data.totals.failedTotal > 0 },
-              { label: t('admin.media_obs.success_rate', {}, 'Success rate'), value: formatPercent(data.totals.successRate), warn: statusForSuccess(data.totals.successRate, data.totals.failedTotal) !== 'ok' },
+              { label: t('admin.media_obs.success_rate', {}, 'Success rate'), value: formatPercent(data.totals.successRate) },
               { label: t('admin.media_obs.avg_processing', {}, 'Avg processing'), value: `${formatNumber(data.totals.avgProcessingDurationMs)}ms` },
               { label: t('admin.media_obs.p95_processing', {}, 'P95 processing'), value: `${formatNumber(data.totals.p95ProcessingDurationMs)}ms` },
               { label: t('admin.media_obs.saved', {}, 'Size change'), value: formatBytes(data.totals.bytesSavedTotal), warn: data.totals.bytesSavedTotal < 0 },
@@ -540,38 +473,47 @@ function AdminMediaObservabilityContent() {
               </div>
             ))}
           </div>
-          <section className="admin-tier-card overflow-hidden p-3">
-            <h2 className="text-sm font-semibold text-slate-950 dark:text-white">{t('admin.media_obs.trend_title', {}, 'Jobs and failures')}</h2>
-            <div className="mt-2">
-              <ObservationTrend points={data.timeline.map(point => ({ startAt: point.bucketStartAt, endAt: point.bucketEndAt, values: [point.jobsTotal, point.failedTotal] }))} series={[
-                { name: t('admin.media_obs.jobs'), color: '#2563eb' }, { name: t('admin.media_obs.failures'), color: '#f59e0b' },
-              ]} />
+          <ObservationIntervals
+            points={data.timeline.map(point => ({
+              startAt: point.bucketStartAt,
+              endAt: point.bucketEndAt,
+              values: [point.jobsTotal, point.failedTotal],
+            }))}
+            columns={[t('admin.media_obs.jobs'), t('admin.media_obs.failures')]}
+          />
+          {data.formats.length > 0 ? (
+            <div className="overflow-x-auto">
+              <table data-ui="media-formats" className="text-right text-sm tabular-nums [&_th]:px-3 [&_td]:px-3 [&_th]:py-2 [&_td]:py-2">
+                <thead>
+                  <tr>
+                    <th className="text-left">{t('admin.media_obs.formats_label')}</th>
+                    <th>{t('admin.media_obs.jobs')}</th>
+                    <th>{t('admin.media_obs.failures')}</th>
+                    <th>{t('admin.media_obs.saved')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {data.formats.map(item => (
+                    <tr key={item.targetFormat} className="border-t border-slate-200 dark:border-slate-800">
+                      <td className="text-left">{item.targetFormat || t('common.unknown', {}, 'Unknown')}</td>
+                      <td>{formatNumber(item.jobsTotal)}</td>
+                      <td>{formatNumber(item.failedTotal)}</td>
+                      <td>{formatBytes(item.bytesSavedTotal)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </section>
+          ) : null}
 
-          <div className="grid gap-3 xl:grid-cols-2">
-            <section className="admin-tier-card overflow-hidden p-3">
-              <h2 className="text-sm font-semibold text-slate-950 dark:text-white">{t('admin.media_obs.format_mix', {}, 'Format mix')}</h2>
-              <div className="mt-2">
-                <AnalyticsBarChart data={formatData} height={200} barColor="#2563eb" />
-              </div>
-            </section>
-            <section className="admin-tier-card overflow-hidden p-3">
-              <h2 className="text-sm font-semibold text-slate-950 dark:text-white">{t('admin.media_obs.savings_title', {}, 'Size change by format')}</h2>
-              <div className="mt-2">
-                <AnalyticsBarChart data={savingsData} height={200} barColor="#10b981" />
-              </div>
-            </section>
-          </div>
-
-          {(data?.sites || []).length > 1 ? <section className="admin-tier-card overflow-hidden p-0">
+          {data.sites.length > 0 ? <section className="admin-tier-card overflow-hidden p-0">
             <div className="border-b border-slate-200/80 px-4 py-3 dark:border-slate-800">
               <h2 className="text-sm font-semibold text-slate-950 dark:text-white">
                 {t('admin.media_obs.sites_title', {}, 'Site breakdown')}
               </h2>
             </div>
             <div className="overflow-x-auto">
-              <table className="min-w-full divide-y divide-slate-200/80 text-sm dark:divide-slate-800">
+              <table data-ui="media-sites" className="min-w-full divide-y divide-slate-200/80 text-sm dark:divide-slate-800">
                 <thead className="bg-slate-50/80 admin-meta-label text-slate-500 dark:bg-slate-950/30 dark:text-slate-400">
                   <tr>
                     <th className="px-5 py-3 text-left font-semibold">{t('common.site', {}, 'Site')}</th>
@@ -583,7 +525,7 @@ function AdminMediaObservabilityContent() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800">
-                  {(data?.sites || []).map((site) => (
+                  {data.sites.map((site) => (
                     <tr key={site.siteId} className="bg-white/55 dark:bg-slate-950/20">
                       <td className="px-5 py-3">
                         <BackofficeIdentifier value={site.siteId} />

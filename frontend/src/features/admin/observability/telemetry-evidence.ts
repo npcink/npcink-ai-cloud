@@ -59,23 +59,19 @@ export function readRuntimeTelemetry(value: unknown, requestKey?: string) {
       || Math.abs(start - expectedSince(params)) > 1) throw new Error('Runtime diagnostics do not match the requested scope');
   }
   const issues: string[] = [];
-  const capability_groups: z.infer<typeof group>[] = [];
-  const provider_failures: z.infer<typeof failure>[] = [];
   for (const [i, value] of raw.capability_groups.entries()) {
     const parsed = group.safeParse(value);
     if (!parsed.success || parsed.data.failed > parsed.data.runs_total) issues.push(`capability_groups[${i + 1}]`);
-    else capability_groups.push(parsed.data);
   }
   for (const [i, value] of raw.provider_failures.entries()) {
     const parsed = failure.safeParse(value);
     if (!parsed.success || (raw.filters.site_id && parsed.data.site_id !== raw.filters.site_id)
       || Date.parse(parsed.data.occurred_at) < start || Date.parse(parsed.data.occurred_at) > end) issues.push(`provider_failures[${i + 1}]`);
-    else provider_failures.push(parsed.data);
   }
   for (const p of raw.usage_statistics.timeline) {
     if (p.succeeded + p.failed > p.runs || (p.runs === 0 ? p.success_rate !== null
       : p.success_rate === null || Math.abs(p.success_rate - p.succeeded / p.runs) > 0.0001)
       || p.day < raw.window.since.slice(0, 10) || p.day > raw.window.until.slice(0, 10)) throw new Error('Invalid runtime usage timeline');
   }
-  return { ...raw, capability_groups, provider_failures, issues };
+  return { ...raw, issues };
 }

@@ -2,7 +2,6 @@ import { translate } from '@/lib/i18n';
 import serializers from '../fixtures/admin-diagnostic-serializers.json';
 import { describe, expect, it } from 'vitest';
 import {
-  formatRate,
   normalizeRuntimeTelemetry,
   statusTone,
 } from '@/features/admin/observability/runtimeTelemetry';
@@ -59,10 +58,14 @@ describe('normalizeRuntimeTelemetry alert ordering', () => {
     expect(summary.totals.runs).toBe(0);
   });
 
-  it('keeps optional group gaps unavailable and discloses capped evidence', () => {
+  it('accepts omitted optional gaps without projecting unused detail and discloses capped evidence', () => {
     const value = structuredClone(serializers.telemetry);
     delete (value.capability_groups[0] as { provider_call_gap_runs?: number }).provider_call_gap_runs;
-    expect(normalizeRuntimeTelemetry(value).capabilityGroups[0].providerGapRuns).toBeNull();
+    const summary = normalizeRuntimeTelemetry(value);
+    expect(summary.issues).toEqual([]);
+    for (const field of ['capabilityGroups', 'usageTimeline', 'providerFailures', 'governanceGaps']) {
+      expect(summary).not.toHaveProperty(field);
+    }
     value.evidence_limits.provider_calls_truncated = true;
     expect(normalizeRuntimeTelemetry(value).sampleLimited).toBe(true);
     expect(normalizeRuntimeTelemetry(serializers.telemetryEmpty).totals.providerEvidenceRequiredRuns).toBe(0);
@@ -90,14 +93,13 @@ describe('runtime issue catalog copy mappings', () => {
     expect(runStatusLabel('RUNNING', identityT)).toBe('RUNNING');
   });
 
-  it('keeps severity labels textual and rates rounded', () => {
+  it('keeps severity labels textual', () => {
     expect(severityLabel('critical', identityT)).toBe('Error');
     expect(severityLabel('warning', identityT)).toBe('Warning');
     expect(severityLabel('info', en)).toBe('Notice');
     expect(severityLabel('notice', zh)).toBe('提示');
     expect(severityLabel('future', zh)).toBe('未知');
     expect(statusTone('Succeeded')).toBe('success');
-    expect(formatRate(0.8333)).toBe('83%');
   });
 });
 

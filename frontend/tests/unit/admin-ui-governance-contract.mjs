@@ -387,7 +387,7 @@ for (const [path, marker] of [
   ['src/app/admin/media-observability/page.tsx', 'media-delivery-comparison'],
   ['src/app/admin/runtime-profiles/page.tsx', 'probe-summary-comparison'],
   ['src/components/admin/AdminAuditSummaryPanel.tsx', 'audit-summary-groups'],
-  ['src/features/admin/observability/ObservationTrend.tsx', 'observation-interval-table'],
+  ['src/features/admin/observability/ObservationIntervals.tsx', 'observation-interval-table'],
 ]) {
   const source = readFileSync(fromFrontendRoot(path), 'utf8');
   const table = source.match(new RegExp(`<table[^>]*data-ui="${marker}"[^>]*>`))?.[0];
