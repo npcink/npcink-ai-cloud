@@ -58,6 +58,16 @@ def _reference(storage_key: str, *, status: str, now: datetime) -> MediaArtifact
     )
 
 
+def _after_safety_window(database_url: str, storage_key: str) -> datetime:
+    # The safety window starts at completion, not when a potentially slow scan began.
+    with get_session(database_url) as session:
+        candidate = session.get(MediaArtifactOrphanCandidate, storage_key)
+        assert candidate is not None
+        first = session.get(MediaArtifactReconciliationPass, candidate.first_pass_id)
+        assert first is not None and first.completed_at is not None
+        return first.completed_at.replace(tzinfo=UTC) + timedelta(seconds=3601)
+
+
 def _prepare_eligible_candidate(
     database_url: str,
     root: Path,
@@ -76,12 +86,10 @@ def _prepare_eligible_candidate(
         artifact_store=store,
     )
     service.reconcile(now=started_at, safety_window_seconds=3600)
-    second = service.reconcile(
-        now=started_at + timedelta(seconds=3601),
-        safety_window_seconds=3600,
-    )
+    second_at = _after_safety_window(database_url, stored.storage_key)
+    second = service.reconcile(now=second_at, safety_window_seconds=3600)
     assert second.cleanup_candidates_eligible == 1
-    return service, store, stored.storage_key, started_at + timedelta(seconds=3601)
+    return service, store, stored.storage_key, second_at
 
 
 def test_two_complete_generations_are_required_before_delete(
@@ -109,7 +117,7 @@ def test_two_complete_generations_are_required_before_delete(
     assert store.contains(stored.storage_key) is True
 
     second = service.reconcile(
-        now=started_at + timedelta(seconds=3601),
+        now=_after_safety_window(reconciliation_database, stored.storage_key),
         safety_window_seconds=3600,
         cleanup_enabled=True,
     )
@@ -363,7 +371,7 @@ def test_cleanup_uses_one_nonblocking_exclusive_session_per_candidate(
     service.reconcile(now=started_at, safety_window_seconds=3600)
 
     result = service.reconcile(
-        now=started_at + timedelta(seconds=3601),
+        now=_after_safety_window(reconciliation_database, stored[0].storage_key),
         safety_window_seconds=3600,
         cleanup_enabled=True,
     )
