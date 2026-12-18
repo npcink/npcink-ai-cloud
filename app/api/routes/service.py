@@ -7173,6 +7173,29 @@ async def get_nightly_inspection_observability(
     )
 
 
+def _telemetry_window_error(
+    request: Request, since: datetime | None, until: datetime | None,
+) -> JSONResponse | None:
+    # A lone since remains a lower bound inside the legacy rolling window.
+    if until is None:
+        return None
+    if (
+        "recent_minutes" in request.query_params
+        or since is None
+        or since.tzinfo is None
+        or until.tzinfo is None
+        or not since < until <= datetime.now(UTC)
+        or until - since > timedelta(days=90)
+    ):
+        return JSONResponse(
+            status_code=422,
+            content={"detail": (
+                "Use timezone-aware since < until <= now, at most 90 days, without recent_minutes"
+            )},
+        )
+    return None
+
+
 @router.get("/admin/runtime-telemetry")
 @router.get("/runtime/diagnostics/runtime-telemetry")
 async def get_runtime_telemetry_diagnostics(
@@ -7181,11 +7204,15 @@ async def get_runtime_telemetry_diagnostics(
     capability: str | None = Query(default=None, max_length=191),
     recent_minutes: int = Query(default=60, ge=1, le=129600),
     since: datetime | None = None,
+    until: datetime | None = None,
     limit: int = Query(default=20, ge=1, le=100),
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
     if auth is not None:
         return auth
+    window_error = _telemetry_window_error(request, since, until)
+    if window_error is not None:
+        return window_error
     services = get_cloud_services(request)
     result = await run_in_threadpool(
         RuntimeService(services.settings.database_url).get_runtime_telemetry_diagnostics,
@@ -7193,6 +7220,7 @@ async def get_runtime_telemetry_diagnostics(
         capability=capability,
         recent_minutes=recent_minutes,
         since=since,
+        until=until,
         limit=limit,
     )
     return build_envelope(
@@ -7214,6 +7242,7 @@ async def get_runtime_run_evidence(
     evidence_scope: Literal["affected", "context"] = Query(default="affected"),
     recent_minutes: int = Query(default=60, ge=1, le=129600),
     since: datetime | None = None,
+    until: datetime | None = None,
     limit: int = Query(default=25, ge=1, le=100),
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=False)
@@ -7223,6 +7252,9 @@ async def get_runtime_run_evidence(
         return JSONResponse(
             status_code=422, content={"detail": "site_id is required for exact run evidence"}
         )
+    window_error = _telemetry_window_error(request, since, until)
+    if window_error is not None:
+        return window_error
     services = get_cloud_services(request)
     result = await run_in_threadpool(
         RuntimeService(services.settings.database_url).get_runtime_run_evidence,
@@ -7233,6 +7265,7 @@ async def get_runtime_run_evidence(
         evidence_scope=evidence_scope,
         recent_minutes=recent_minutes,
         since=since,
+        until=until,
         limit=limit,
     )
     return build_envelope(

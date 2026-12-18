@@ -49,7 +49,8 @@ def test_commands_match_the_server_allowlist_and_actual_filters() -> None:
                 ):
                     get_args[route.args[0].value] = {arg.arg for arg in handler.args.args}
     for name, spec in specs.items():
-        filters = {arg.name for arg in spec.args}
+        filters = {arg.query_key for arg in spec.args}
+        filters.update(key for arg in spec.args for key, _ in arg.fixed_query)
         assert filters <= get_args[spec.path], name
         assert "include_payload" not in filters, name
 

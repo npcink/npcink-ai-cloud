@@ -16,15 +16,16 @@ export function scopeLabel(capabilities: string[], t: TranslationFn): string {
   }).join(', ') || t('admin.troubleshooting.runtime_scope', {}, 'Cloud runtime');
 }
 
+const issues = new Map<string, { title: string; impact: string; unit: 'calls' | 'runs' }>([
+  ['hosted_model.unmetered_runs', { title: 'admin.troubleshooting.issue_meter_gap', impact: 'admin.troubleshooting.issue_meter_gap_desc', unit: 'runs' }],
+  ['hosted_model.provider_errors', { title: 'admin.troubleshooting.issue_provider_errors', impact: 'admin.troubleshooting.issue_provider_errors_impact', unit: 'calls' }],
+  ['hosted_model.failed_runs', { title: 'admin.troubleshooting.issue_runtime_failed', impact: 'admin.troubleshooting.issue_runtime_failed_impact', unit: 'runs' }],
+  ['hosted_model.provider_call_gap', { title: 'admin.troubleshooting.issue_provider_gap', impact: 'admin.troubleshooting.issue_provider_gap_impact', unit: 'runs' }],
+]);
+
 export function issueTitle(issue: { code: string; title: string }, t: TranslationFn): string {
-  const knownTitles: Record<string, [string, string]> = {
-    'hosted_model.unmetered_runs': ['admin.troubleshooting.issue_meter_gap', 'Usage records missing'],
-    'hosted_model.provider_errors': ['admin.troubleshooting.issue_provider_errors', 'Provider call errors'],
-    'hosted_model.failed_runs': ['admin.troubleshooting.issue_runtime_failed', 'Runtime runs failed'],
-    'hosted_model.provider_call_gap': ['admin.troubleshooting.issue_provider_gap', 'Provider call coverage gap'],
-  };
-  const known = knownTitles[issue.code];
-  return known ? t(known[0], {}, known[1]) : issue.title || t('admin.troubleshooting.issue_other');
+  const known = issues.get(issue.code);
+  return known ? t(known.title) : issue.title || t('admin.troubleshooting.issue_other');
 }
 
 export function severityLabel(severity: string, t: TranslationFn): string {
@@ -32,13 +33,20 @@ export function severityLabel(severity: string, t: TranslationFn): string {
     ? t('admin.troubleshooting.severity_error', {}, 'Error')
     : statusTone(severity) === 'warning'
       ? t('admin.troubleshooting.severity_warning', {}, 'Warning')
-      : t('admin.troubleshooting.severity_notice', {}, 'Notice');
+      : severity === 'notice' || severity === 'info' ? t('admin.troubleshooting.severity_notice') : t('common.unknown');
+}
+
+export function issueImpact(code: string, t: TranslationFn): string {
+  return t(issues.get(code)?.impact ?? 'admin.troubleshooting.impact_unknown');
+}
+
+export function issueUnit(code: string) {
+  return issues.get(code)?.unit ?? 'unknown';
 }
 
 export function issueCount(issue: { code: string; count: number }, t: TranslationFn): string {
-  return t(issue.code === 'hosted_model.provider_errors'
-    ? 'admin.troubleshooting.count_calls'
-    : 'admin.troubleshooting.count_runs', { count: formatNumber(issue.count) });
+  const keys = { calls: 'admin.troubleshooting.count_calls', runs: 'admin.troubleshooting.count_runs', unknown: 'admin.troubleshooting.count_unknown' };
+  return t(keys[issueUnit(issue.code)], { count: formatNumber(issue.count) });
 }
 
 export function runStatusLabel(status: string, t: TranslationFn): string {

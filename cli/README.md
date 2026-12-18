@@ -30,6 +30,15 @@ M4 是开发预览；只读试用、合入开发主线、M4 受理与生产发�
 
 ## Commands
 
+Check the installed client before handing a query to a local AI:
+
+```bash
+npcink --version
+npcink capabilities --format json
+```
+
+`capabilities` 从本地命令定义生成只读 GET 路由、参数、范围、依赖、互斥项和查询映射，不读取令牌或请求 Cloud。它描述 CLI 能力，不代表目标 Cloud 已支持这些参数。
+
 | Command | What it reads |
 | --- | --- |
 | `npcink overview` | Operational overview |
@@ -47,9 +56,31 @@ npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
 
+### 0.1.3：精确时间与参数纠错
+
+```bash
+npcink --format contract diagnostics runtime --from 2026-12-12T08:00:00Z --to 2026-12-12T09:00:00Z
+npcink diagnostics runs --from 2026-12-12T16:00:00+08:00 --to 2026-12-12T17:00:00+08:00 --limit 100
+npcink audit events --run-id run_example
+```
+
+两个诊断命令将 `--from/--to` 映射为 `since/until`。须成对提供带时区的 RFC3339 时间（精确到微秒），起点早于终点、跨度不超过 90 天、不得在未来，不能同时传 `--recent-minutes` 或 `--since`。旧 `--since` 单用或搭配滚动窗口的语义不变。精确查询逐项核对 `data.window.since/until`，等价时区可接受；旧 Cloud 忽略上界、缺字段或边界不符时，退出 5，stderr 返回 `cli.window_mismatch`，不输出数据。固定时间不冻结历史记录。
+
+诊断和 `audit summary` 的 `--limit` 为 1–100，`audit events` 保留 1–200。超限时不发请求，退出 2，stderr JSON 提供 `cli.invalid_argument`、`parameter`、`provided`、`minimum` 和 `maximum`。
+
+`audit events --run-id ID` 等价于 `--scope-kind runtime_run --scope-id ID`，不能与这两个参数混用。空结果只说明筛选范围内无匹配审计事件，不能据此判断运行不存在或成功；运行事实以 `diagnostics runs` 为准。
+
+本地 AI 可在本机按需提取字段，避免把整份总览送进上下文。下面只是一种示例，需要 `jq`，请检查管道退出码并保留范围、截断与采样标记：
+
+```bash
+set -o pipefail
+npcink --format contract diagnostics runs --issue-code hosted_model.failed_runs --recent-minutes 1440 |
+  jq -ce '{request, status, window: .data.window, sampled: .data.sampled, truncated: .data.truncated, items: [.data.items[] | {site_id,run_id,error_code,duration_ms}]}'
+```
+
 ### 从 Web 异常交给本地 AI
 
-运行诊断的「复制给 AI」可直接粘贴到已连接的本地 AI。它只包含选中的异常、站点、能力、时间范围和网页快照口径，不包含令牌或运行内容。AI 先查 `diagnostics runtime`，再用同范围的 `diagnostics runs --issue-code …` 查对应证据。若当前 CLI 不支持 `--issue-code`，升级 CLI（当前版本为 0.1.2）。将令牌页的「复制接入指令」发给本地 AI，它会复用或升级兼容的 CLI，并用只读查询验证已有授权；已有授权有效时无需新令牌。不要用无筛选的运行列表代替异常证据。
+运行诊断的「复制给 AI」可直接粘贴到已连接的本地 AI。它只包含选中的异常、站点、能力、时间范围和网页快照口径，不包含令牌或运行内容。AI 可根据自身判断使用 CLI 的任意只读命令和筛选；`--issue-code` 只是可用的精确过滤能力，不是强制工作流。若当前 CLI 不支持该过滤器，升级 CLI。将令牌页的「复制接入指令」发给本地 AI，它会复用或升级兼容的 CLI，并用只读查询验证已有授权；已有授权有效时无需新令牌。
 
 | `--issue-code` | 返回的运行 |
 | --- | --- |
@@ -58,7 +89,9 @@ npcink audit summary --window-minutes 60
 | `hosted_model.provider_call_gap` | 缺少调用证据的运行；仅加 `--evidence-scope context` 时查询有调用的对照运行 |
 | `hosted_model.unmetered_runs` | 应有计量但未找到计量事件的运行 |
 
-趋势取 `diagnostics runtime` 的 `alert_summary.alerts[].daily_counts`，供应商错误汇总取 `provider_failures`，逐条运行取 `diagnostics runs`。复核可对两个命令使用同一个 `--since`（RFC3339 时间下限）及时间窗；旧问题不再出现但缺少新的可比样本时，不得确认恢复。`observed_from`、`snapshot_at` 是 Web 快照说明，不是 CLI 参数。查询结果受时间窗口和条数上限约束，并非全量归档。
+注意：`provider_failures[].latency_ms` 不是统一的实测耗时。`ProviderCallEvidenceCommand.from_error` 对 `provider.timeout` 写入超时预算，其他异常写 0；不能把它当成网络耗时或首字节时间。运行总耗时另看 `diagnostics runs` 的 `duration_ms`。
+
+趋势取 `diagnostics runtime` 的 `alert_summary.alerts[].daily_counts`，供应商错误汇总取 `provider_failures`，逐条运行取 `diagnostics runs`。复核同一异常可将网页的 `observed_from`、`snapshot_at` 分别作为 `--from`、`--to` 的值，保留原筛选；`--since` 单用不能复现历史上界；旧问题不再出现但缺少新的可比样本时，不得确认恢复。`observed_from`、`snapshot_at` 是 Web 快照说明，不是 CLI 参数。查询结果受时间窗口和条数上限约束，并非全量归档。
 
 On M4 development preview, the existing `http://127.0.0.1:18010` tunnel
 forwards only the GET routes listed above with a CLI bearer token; other internal
@@ -74,8 +107,11 @@ It matches on the server before the list limit is applied. Use
 `audit events --site-id … --scope-kind runtime_run --scope-id …` to look for
 recorded audit events for the same run.
 
-Use `<command> --help` for supported filters. `--format json` (default) prints
-`data`, `raw` prints the response envelope, and `table` is for human reading.
+Use `<command> --help` for supported filters. `--format json` (default) prints `data`, `raw` prints the response envelope, and
+`table` is for human reading. `contract` prints the versioned
+`npcink.cli.response.v1` object with the exact command, restricted request path,
+query scope, server data and metadata. It is intended for local AI/tool
+consumption; it does not change the default JSON output.
 Exit codes: `0` success, `2` usage or credential configuration, `3` authentication
 or authorization, `4` rate limited, `5` upstream or network error.
 

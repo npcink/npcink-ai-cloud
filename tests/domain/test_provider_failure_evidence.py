@@ -18,6 +18,9 @@ def _row(
 ) -> tuple[SimpleNamespace, SimpleNamespace]:
     call = SimpleNamespace(
         error_code=error_code,
+        latency_ms=15009,
+        retry_count=1,
+        fallback_used=False,
         provider_id=provider_id,
         model_id=model_id,
         created_at=datetime(2026, 9, 26, tzinfo=UTC),
@@ -56,6 +59,9 @@ def test_failure_evidence_skips_successful_calls_and_classifies_reasons() -> Non
         "output_schema_invalid",
         "unknown",
     ]
+    assert evidence[0]["latency_ms"] == 15009
+    assert evidence[0]["retry_count"] == 1
+    assert evidence[0]["fallback_used"] is False
     assert evidence[0]["recovery"] == "unverified"
     assert evidence[0]["occurred_at"] == "2026-09-26T00:00:00+00:00"
 

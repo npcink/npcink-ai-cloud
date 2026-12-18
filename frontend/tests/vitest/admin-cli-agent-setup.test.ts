@@ -4,18 +4,16 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { expect, test } from 'vitest';
 import { getCliAgentSetup } from '@/features/admin/cli-tokens/agent-setup';
+import manifest from '@/features/admin/cli-tokens/macos-installer.json';
 
 const cliFixture = `#!/bin/bash
 set -u
 [ -z "\${NPCINK_CLOUD_TOKEN:-}" ] || exit 40
-case "$*" in
-  'login --help'|'diagnostics feedback --help') exit 0;;
-  'diagnostics runs --help') printf '%s\n' '  --issue-code CODE';;
-  *) exit 41;;
-esac
+[ "$*" = '--version' ] || exit 41
+echo 'npcink ${manifest.version}'
 `;
 
-test.each(['managed', 'PATH', 'installed', 'incompatible'])('setup checks the %s launcher without credentials', (kind) => {
+test.each(['managed', 'PATH', 'installed', 'legacy', 'incompatible'])('setup checks the %s launcher without credentials', (kind) => {
   const home = mkdtempSync(join(tmpdir(), 'npcink-setup-'));
   try {
     const setup = getCliAgentSetup('http://127.0.0.1:1')!;
@@ -31,7 +29,10 @@ test.each(['managed', 'PATH', 'installed', 'incompatible'])('setup checks the %s
     else {
       const installerFixture = join(home, 'installer');
       mkdirSync(dirname(managed), { recursive: true });
-      writeFileSync(installerFixture, kind === 'installed' ? cliFixture : '#!/bin/bash\nexit 1\n', { mode: 0o700 });
+      if (kind === 'legacy') {
+        writeFileSync(managed, cliFixture.replace(manifest.version, '0.0.0'), { mode: 0o700 });
+      }
+      writeFileSync(installerFixture, kind === 'incompatible' ? '#!/bin/bash\nexit 1\n' : cliFixture, { mode: 0o700 });
       // Substitute only the verified installer block: run the same shell
       // selection and post-install checks without touching the network or Keychain.
       const block = `${setup.installCommand} >&2`.split('\n').map((line) => `  ${line}`).join('\n');
@@ -45,7 +46,7 @@ test.each(['managed', 'PATH', 'installed', 'incompatible'])('setup checks the %s
     });
     if (kind === 'incompatible') {
       expect(result.status).toBe(1);
-      expect(result.stderr).toContain('does not support the required diagnostics commands');
+      expect(result.stderr).toContain('version mismatch');
       expect(result.stderr).not.toContain('unbound variable');
       expect(result.stdout).toBe('');
     } else {

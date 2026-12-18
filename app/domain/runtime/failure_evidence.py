@@ -9,8 +9,8 @@ from app.core.models import ProviderCallRecord, RunRecord
 
 def provider_failure_evidence(
     rows: Iterable[tuple[ProviderCallRecord, RunRecord]], *, limit: int
-) -> list[dict[str, str]]:
-    failures = []
+) -> list[dict[str, object]]:
+    failures: list[dict[str, object]] = []
     for call, run in rows:
         if not call.error_code:
             continue
@@ -32,6 +32,9 @@ def provider_failure_evidence(
                 "model_id": call.model_id,
                 "error_code": call.error_code,
                 "reason": reason,
+                "latency_ms": call.latency_ms,
+                "retry_count": call.retry_count,
+                "fallback_used": call.fallback_used,
                 "occurred_at": call.created_at.isoformat() if call.created_at else "",
                 "recovery": "unverified",
             }

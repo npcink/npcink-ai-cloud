@@ -22,8 +22,7 @@ export function CliAgentSetup() {
     t('admin.cli_tokens.agent_prompt_login'),
     `\`\`\`bash\n${setup.loginCommand}\n\`\`\``,
     t('admin.cli_tokens.agent_prompt_summary'),
-    `\`\`\`bash\n${setup.diagnosticsCommand}\n\`\`\``,
-    `\`\`\`bash\n${setup.issueRunsCommand}\n\`\`\``,
+    `\`\`\`bash\n${setup.capabilitiesCommand}\n\`\`\``,
   ].join('\n\n') : '';
 
   const copy = async () => {

@@ -17,6 +17,7 @@ const alert = z.object({ code: text.min(1), severity: text.min(1), title: text, 
 const telemetry = z.object({
   site_display: z.unknown().optional().transform(readSiteDisplay),
   generated_at: timestamp,
+  issue_last_seen_at: z.record(text, timestamp.nullable().catch(null)).optional().catch(undefined),
   window: z.object({ since: timestamp, until: timestamp }),
   filters: z.object({ site_id: text, capability: text, recent_minutes: count.positive(), since: timestamp, limit: count.positive() }),
   evidence_limits: z.object({ runs_truncated: z.boolean(), provider_calls_truncated: z.boolean(),

@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useLocale } from '@/contexts/LocaleContext';
 
-type QueryContext = Record<string, string | number | undefined>;
+type QueryContext = Record<string, string | number | boolean | null | undefined>;
 
 export function DiagnosticAiCopy({ query, exact = false }: { query: QueryContext; exact?: boolean }) {
   const { t } = useLocale();

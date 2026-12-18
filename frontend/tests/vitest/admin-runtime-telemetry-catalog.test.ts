@@ -71,8 +71,11 @@ describe('normalizeRuntimeTelemetry alert ordering', () => {
 });
 
 describe('runtime issue catalog copy mappings', () => {
+  const en = (key: string) => translate('en', key);
+  const zh = (key: string) => translate('zh-CN', key);
   it('maps known codes to localized titles and falls back to the server title', () => {
-    expect(issueTitle({ code: 'hosted_model.unmetered_runs', title: '' }, identityT)).toBe('Usage records missing');
+    expect(issueTitle({ code: 'hosted_model.unmetered_runs', title: '' }, en)).toBe('Usage records missing');
+    expect(issueTitle({ code: 'hosted_model.unmetered_runs', title: '' }, zh)).toBe('计量记录缺失');
     expect(issueTitle({ code: 'future.code', title: 'Server title' }, identityT)).toBe('Server title');
     expect(issueTitle({ code: 'future.code', title: '' }, identityT)).toBe('admin.troubleshooting.issue_other');
   });
@@ -90,7 +93,9 @@ describe('runtime issue catalog copy mappings', () => {
   it('keeps severity labels textual and rates rounded', () => {
     expect(severityLabel('critical', identityT)).toBe('Error');
     expect(severityLabel('warning', identityT)).toBe('Warning');
-    expect(severityLabel('info', identityT)).toBe('Notice');
+    expect(severityLabel('info', en)).toBe('Notice');
+    expect(severityLabel('notice', zh)).toBe('提示');
+    expect(severityLabel('future', zh)).toBe('未知');
     expect(statusTone('Succeeded')).toBe('success');
     expect(formatRate(0.8333)).toBe('83%');
   });

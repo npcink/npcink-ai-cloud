@@ -35,3 +35,35 @@ def test_table_format_renders_list_rows() -> None:
     assert "account_id" in lines[0]
     assert "acc_1" in table
     assert "Alpha" in table
+
+
+def test_contract_format_keeps_scope_and_response_metadata() -> None:
+    payload = json.loads(
+        render(
+            ENVELOPE,
+            "contract",
+            command="diagnostics runs",
+            path="/internal/service/admin/runtime-telemetry/runs",
+            params={"site_id": "site_1", "limit": "20"},
+        )
+    )
+    assert payload["contract_version"] == "npcink.cli.response.v1"
+    assert payload["command"] == "diagnostics runs"
+    assert payload["request"] == {
+        "method": "GET",
+        "path": "/internal/service/admin/runtime-telemetry/runs",
+        "query": {"site_id": "site_1", "limit": "20"},
+    }
+    assert payload["data"] == ENVELOPE["data"]
+    assert payload["meta"]["revision"] == "m6"
+    assert payload["received_at"].endswith("Z")
+
+
+def test_contract_format_rejects_unscoped_request_metadata() -> None:
+    import pytest
+
+    with pytest.raises(ValueError, match="restricted service path"):
+        render(ENVELOPE, "contract", command="diagnostics runs", path="/admin/runtime", params={})
+
+    with pytest.raises(ValueError, match="must not be empty"):
+        render(ENVELOPE, "contract", command="", path="/internal/service/admin/overview", params={})

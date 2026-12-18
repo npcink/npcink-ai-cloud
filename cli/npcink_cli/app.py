@@ -8,13 +8,15 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 
+from . import __version__
 from .commands import DOMAINS
 from .config import resolve_base_url
 from .credentials import resolve_token
 from .errors import EXIT_OK, EXIT_USAGE, CliError
 from .http import ApiClient, Transport, UrllibTransport
 from .login import login
-from .output import Format, render
+from .output import CONTRACT_METHOD, CONTRACT_VERSION, Format, render
+from .query import query_params, verify_window
 from .specs import CommandSpec
 
 KeychainLookup = Callable[[str], str] | None
@@ -33,7 +35,7 @@ def build_parser(context: RuntimeContext) -> argparse.ArgumentParser:
     common.add_argument("--base-url", help="Cloud API base URL")
     common.add_argument(
         "--format",
-        choices=("json", "table", "raw"),
+        choices=("json", "table", "raw", "contract"),
         help="output format (default: json)",
     )
     common.add_argument("--timeout", type=float, help="request timeout seconds")
@@ -43,7 +45,13 @@ def build_parser(context: RuntimeContext) -> argparse.ArgumentParser:
         description="Read-only CLI for the Npcink AI Cloud admin API.",
         parents=[common],
     )
+    parser.add_argument("--version", action="version", version=f"npcink {__version__}")
     domains = parser.add_subparsers(dest="domain", required=True)
+    discovery = domains.add_parser(
+        "capabilities", help="List local read-only command definitions as JSON"
+    )
+    discovery.add_argument("--format", choices=("json",), default=argparse.SUPPRESS)
+    discovery.set_defaults(handler=_capabilities)
     login_parser = domains.add_parser(
         "login", help="Connect this Mac to Cloud", description="Connect this Mac to Cloud."
     )
@@ -77,6 +85,51 @@ def build_parser(context: RuntimeContext) -> argparse.ArgumentParser:
     return parser
 
 
+def _capabilities(args: argparse.Namespace) -> int:
+    if _format(args) != "json":
+        raise CliError(
+            EXIT_USAGE, "cli.invalid_argument", "capabilities supports --format json only"
+        )
+    commands = []
+    for module in DOMAINS:
+        for spec in module.SPECS:
+            commands.append(
+                {
+                    "command": f"{module.DOMAIN} {spec.name}".rstrip(),
+                    "summary": spec.summary,
+                    "path": SERVICE_PATH_PREFIX + spec.path,
+                    "method": CONTRACT_METHOD,
+                    "arguments": [
+                        {
+                            "name": arg.name,
+                            "flag": arg.flag,
+                            "type": arg.kind,
+                            "help": arg.help,
+                            "query": arg.query_key,
+                            "fixed_query": dict(arg.fixed_query),
+                            "minimum": arg.minimum,
+                            "maximum": arg.maximum,
+                            "choices": arg.choices,
+                            "requires": arg.requires or None,
+                            "conflicts": arg.conflicts,
+                        }
+                        for arg in spec.args
+                    ],
+                }
+            )
+    print(
+        json.dumps(
+            {
+                "cli_version": __version__,
+                "contract_version": CONTRACT_VERSION,
+                "read_only": True,
+                "commands": commands,
+            }
+        )
+    )
+    return EXIT_OK
+
+
 def _login(context: RuntimeContext, args: argparse.Namespace) -> int:
     return login(
         base_url=resolve_base_url(getattr(args, "base_url", ""), environ=context.environ),
@@ -88,22 +141,14 @@ def _login(context: RuntimeContext, args: argparse.Namespace) -> int:
 def _add_spec_arguments(parser: argparse.ArgumentParser, spec: CommandSpec) -> None:
     for arg in spec.args:
         parser.add_argument(
-            f"--{arg.name.replace('_', '-')}",
-            type=int if arg.kind == "int" else str,
+            arg.flag,
             help=arg.help,
             choices=arg.choices or None,
         )
 
 
 def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespace) -> int:
-    for arg in spec.args:
-        if arg.requires and getattr(args, arg.name, None) is not None:
-            if not getattr(args, arg.requires, ""):
-                raise CliError(
-                    EXIT_USAGE,
-                    "cli.argument_required",
-                    f"--{arg.name.replace('_', '-')} requires --{arg.requires.replace('_', '-')}",
-                )
+    params = query_params(spec, args)
     base_url = resolve_base_url(getattr(args, "base_url", ""), environ=context.environ)
     token = resolve_token(
         base_url=base_url,
@@ -111,13 +156,21 @@ def _execute(spec: CommandSpec, context: RuntimeContext, args: argparse.Namespac
         keychain_lookup=context.keychain_lookup,
     )
     client = ApiClient(base_url, token, context.transport, timeout=getattr(args, "timeout", 30.0))
-    params = {
-        arg.name: str(value)
-        for arg in spec.args
-        if (value := getattr(args, arg.name, None)) is not None
-    }
-    envelope = client.get(f"{SERVICE_PATH_PREFIX}{spec.path}", params)
-    print(render(envelope, _format(args)))
+    request_path = f"{SERVICE_PATH_PREFIX}{spec.path}"
+    envelope = client.get(request_path, params)
+    verify_window(envelope, params)
+    command = str(getattr(args, "domain", ""))
+    if getattr(args, "command", None):
+        command = f"{command} {args.command}"
+    print(
+        render(
+            envelope,
+            _format(args),
+            command=command,
+            path=request_path,
+            params=params,
+        )
+    )
     return EXIT_OK
 
 
@@ -127,6 +180,8 @@ def _format(args: argparse.Namespace) -> Format:
         return "table"
     if value == "raw":
         return "raw"
+    if value == "contract":
+        return "contract"
     return "json"
 
 
@@ -159,7 +214,7 @@ def run(
             return error.exit_code
         print(
             json.dumps(
-                {"error_code": error.error_code, "message": error.message},
+                {"error_code": error.error_code, "message": error.message, **error.details},
                 ensure_ascii=False,
             ),
             file=sys.stderr,

@@ -224,10 +224,10 @@ from app.domain.runtime.telemetry_evidence import (
     PENDING_PROVIDER_EVIDENCE_STATUSES,
     ai_evidence_condition,
     capability_condition,
-    confirmed_index_cleanup_condition,
     metered_runs,
     observation_since,
     observed_runs,
+    provider_evidence_exempt_condition,
     provider_evidence_state,
     requires_ai_evidence,
 )
@@ -1488,16 +1488,23 @@ class RuntimeService:
         capability: str | None = None,
         recent_minutes: int = 60,
         since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 20,
     ) -> dict[str, object]:
-        current_time = datetime.now(UTC)
-        recent_since = observation_since(current_time, recent_minutes, since)
+        generated_at = datetime.now(UTC)
+        current_time = until.astimezone(UTC) if until else generated_at
+        recent_since = (
+            since.astimezone(UTC) if until and since
+            else observation_since(current_time, recent_minutes, since)
+        )
         max_items = max(1, min(100, limit))
         run_scope = observed_runs(
             since=recent_since, until=current_time, site_id=site_id, capability=capability,
         )
         with get_session(self.database_url) as session:
-            run_statement = select(RunRecord, confirmed_index_cleanup_condition()).where(run_scope)
+            run_statement = select(RunRecord, provider_evidence_exempt_condition()).where(
+                run_scope
+            )
             run_rows = session.execute(
                 run_statement.order_by(
                     RunRecord.started_at.desc(),
@@ -1505,7 +1512,7 @@ class RuntimeService:
                 ).limit(5000)
             ).all()
             runs = [run for run, _ in run_rows]
-            index_cleanup_run_ids = {run.run_id for run, is_cleanup in run_rows if is_cleanup}
+            exempt_run_ids = {run.run_id for run, is_exempt in run_rows if is_exempt}
 
             # Optional display-only projection over this bounded cohort plus the
             # explicit site filter. Names do not establish historical ownership.
@@ -1541,7 +1548,8 @@ class RuntimeService:
             provider_call_pairs = [(row[0], row[1]) for row in provider_call_rows]
 
             meter_statement = select(UsageMeterEvent).where(
-                UsageMeterEvent.created_at >= recent_since
+                UsageMeterEvent.created_at >= recent_since,
+                UsageMeterEvent.created_at <= current_time,
             )
             if site_id:
                 meter_statement = meter_statement.where(UsageMeterEvent.site_id == site_id)
@@ -1582,7 +1590,7 @@ class RuntimeService:
             if run.run_id in ai_evidence_required_run_ids
             and run.status in PENDING_PROVIDER_EVIDENCE_STATUSES
         }
-        provider_evidence_exempt_run_ids = ai_evidence_required_run_ids & index_cleanup_run_ids
+        provider_evidence_exempt_run_ids = ai_evidence_required_run_ids & exempt_run_ids
         provider_evidence_required_run_ids = (
             ai_evidence_required_run_ids
             - provider_evidence_pending_run_ids
@@ -1640,7 +1648,7 @@ class RuntimeService:
         governance_gaps = self._build_hosted_governance_gap_summary(
             capability_items=capability_items, **coverage,
         )
-        issue_daily_counts = self._build_hosted_governance_issue_daily_counts(
+        issue_daily_counts, last_seen = self._build_hosted_governance_issue_daily_counts(
             runs=runs,
             provider_call_rows=provider_call_pairs,
             **coverage,
@@ -1651,11 +1659,11 @@ class RuntimeService:
             "filters": {
                 "site_id": site_id or "",
                 "capability": capability or "",
-                "recent_minutes": recent_minutes,
+                "recent_minutes": None if until else recent_minutes,
                 "since": recent_since.isoformat(),
                 "limit": max_items,
             },
-            "generated_at": self.run_projector.serialize_timestamp(current_time),
+            "generated_at": generated_at.isoformat(),
             "window": {
                 "since": self.run_projector.serialize_timestamp(recent_since),
                 "until": self.run_projector.serialize_timestamp(current_time),
@@ -1695,6 +1703,7 @@ class RuntimeService:
             "provider_model_groups": finalize("provider_model"),
             "governance_gaps": governance_gaps,
             "issue_daily_counts": issue_daily_counts,
+            "issue_last_seen_at": last_seen,
             "boundary": {
                 "surface": "internal_operator_diagnostics",
                 "cloud_role": "hosted_runtime_detail",
@@ -1718,17 +1727,22 @@ class RuntimeService:
         evidence_scope: str = "affected",
         recent_minutes: int = 60,
         since: datetime | None = None,
+        until: datetime | None = None,
         limit: int = 25,
     ) -> dict[str, object]:
         """Return bounded, payload-free run evidence for operator diagnostics."""
         if run_id and not site_id:
             raise ValueError("site_id is required for exact run evidence")
-        current_time = datetime.now(UTC)
-        recent_since = observation_since(current_time, recent_minutes, since)
+        generated_at = datetime.now(UTC)
+        current_time = until.astimezone(UTC) if until else generated_at
+        recent_since = (
+            since.astimezone(UTC) if until and since
+            else observation_since(current_time, recent_minutes, since)
+        )
         max_items = max(1, min(100, limit))
         with get_session(self.database_url) as session:
-            is_index_cleanup = confirmed_index_cleanup_condition()
-            statement = select(RunRecord, is_index_cleanup).where(
+            is_exempt = provider_evidence_exempt_condition()
+            statement = select(RunRecord, is_exempt).where(
                 observed_runs(
                     since=recent_since, until=current_time, site_id=site_id, capability=capability,
                 )
@@ -1743,6 +1757,9 @@ class RuntimeService:
                         select(ProviderCallRecord.id).where(
                             ProviderCallRecord.run_id == RunRecord.run_id,
                             ProviderCallRecord.error_code.is_not(None),
+                            ProviderCallRecord.error_code != "",
+                            ProviderCallRecord.created_at >= recent_since,
+                            ProviderCallRecord.created_at <= current_time,
                         )
                     )
                 )
@@ -1761,7 +1778,7 @@ class RuntimeService:
                 ))
                 statement = statement.where(
                     ai_evidence_condition(),
-                    ~is_index_cleanup,
+                    ~is_exempt,
                     has_call if evidence_scope == "context" else ~has_call,
                 )
                 if evidence_scope != "context":
@@ -1788,10 +1805,10 @@ class RuntimeService:
                 metered_run_ids = metered_runs(session, run_ids)
 
         def timestamp(value: datetime | None) -> str | None:
-            return value.astimezone(UTC).isoformat() if value else None
+            return self.run_projector.serialize_timestamp(value)
 
         items: list[dict[str, object]] = []
-        for run, is_cleanup in run_rows:
+        for run, is_exempt in run_rows:
             duration_ms = None
             if run.started_at and run.finished_at:
                 duration_ms = max(
@@ -1811,7 +1828,7 @@ class RuntimeService:
                     "duration_ms": duration_ms,
                     "provider_call_count": calls_by_run.get(run.run_id, 0),
                     "provider_evidence_state": provider_evidence_state(
-                        run, calls_by_run.get(run.run_id, 0), confirmed_index_cleanup=is_cleanup
+                        run, calls_by_run.get(run.run_id, 0), confirmed_exempt=is_exempt
                     ),
                     "has_meter_event": run.run_id in metered_run_ids,
                     "selected_provider_id": run.selected_provider_id or None,
@@ -1825,11 +1842,12 @@ class RuntimeService:
                 "capability": capability or "",
                 "issue_code": issue_code or "",
                 "evidence_scope": evidence_scope,
-                "recent_minutes": recent_minutes,
+                "recent_minutes": None if until else recent_minutes,
                 "since": recent_since.isoformat(),
                 "limit": max_items,
             },
-            "generated_at": current_time.isoformat(),
+            "generated_at": generated_at.isoformat(),
+            "window": {"since": recent_since.isoformat(), "until": current_time.isoformat()},
             "freshness": "snapshot",
             "sampled": has_more,
             "truncated": has_more,
@@ -2063,7 +2081,7 @@ class RuntimeService:
         meter_run_ids: set[str],
         since: datetime,
         until: datetime,
-    ) -> dict[str, list[dict[str, object]]]:
+    ) -> tuple[dict[str, list[dict[str, object]]], dict[str, str | None]]:
         # Per-issue daily series share the usage-statistics day convention:
         # dense UTC calendar days across the requested window, so the Admin
         # inspector can draw an issue-scoped trend aligned with the window
@@ -2075,14 +2093,6 @@ class RuntimeService:
             day += timedelta(days=1)
         day_index = {value: index for index, value in enumerate(days)}
 
-        def day_key(value: datetime | None) -> int | None:
-            if value is None:
-                return None
-            aware = (
-                value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
-            )
-            return day_index.get(aware.date().isoformat())
-
         counts = {
             "hosted_model.unmetered_runs": [0] * len(days),
             "hosted_model.provider_call_gap": [0] * len(days),
@@ -2093,28 +2103,39 @@ class RuntimeService:
             meter_run_ids & ai_evidence_required_run_ids
         )
         provider_gap_ids = provider_evidence_required_run_ids - provider_call_run_ids
-        for run in runs:
-            index = day_key(run.started_at)
-            if index is None:
-                continue
-            if run.run_id in unmetered_ids:
-                counts["hosted_model.unmetered_runs"][index] += 1
-            if run.run_id in provider_gap_ids:
-                counts["hosted_model.provider_call_gap"][index] += 1
-            if str(run.status or "") == "failed":
-                counts["hosted_model.failed_runs"][index] += 1
-        for call, _run in provider_call_rows:
-            if not call.error_code:
-                continue
-            index = day_key(call.created_at)
+        latest: dict[str, datetime] = {}
+
+        def observe(code: str, value: datetime | None) -> None:
+            if value is None:
+                return
+            stamp = self.run_projector.normalize_timestamp(value)
+            index = day_index.get(stamp.date().isoformat())
             if index is not None:
-                counts["hosted_model.provider_errors"][index] += 1
-        return {
+                counts[code][index] += 1
+                if code not in latest or stamp > latest[code]:
+                    latest[code] = stamp
+
+        # Match the daily buckets: run start for run issues, call time for errors.
+        for run in runs:
+            if run.run_id in unmetered_ids:
+                observe("hosted_model.unmetered_runs", run.started_at)
+            if run.run_id in provider_gap_ids:
+                observe("hosted_model.provider_call_gap", run.started_at)
+            if run.status == "failed":
+                observe("hosted_model.failed_runs", run.started_at)
+        for call, _run in provider_call_rows:
+            if call.error_code:
+                observe("hosted_model.provider_errors", call.created_at)
+        daily_counts: dict[str, list[dict[str, object]]] = {
             code: [
                 {"day": day_value, "count": daily[index]}
                 for index, day_value in enumerate(days)
             ]
             for code, daily in counts.items()
+        }
+
+        return daily_counts, {
+            code: latest[code].isoformat() if code in latest else None for code in counts
         }
 
     def _build_hosted_governance_alert_summary(

@@ -5,7 +5,7 @@ import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusB
 import { useLocale } from '@/contexts/LocaleContext';
 import { formatDate } from '@/lib/utils';
 import { DiagnosticAiCopy } from './DiagnosticAiCopy';
-import { issueCount, issueTitle, scopeLabel, severityLabel } from './runtimeIssueCatalog';
+import { issueCount, issueImpact, issueTitle, issueUnit, scopeLabel, severityLabel } from './runtimeIssueCatalog';
 import { statusTone, type RuntimeTelemetrySummary } from './runtimeTelemetry';
 
 const heading = 'px-3 py-2 text-left text-xs font-medium text-slate-500 dark:text-slate-400';
@@ -54,16 +54,28 @@ export function RuntimeAnomalyTable({ data, failed, focus, comparison, onClearFo
           <th scope="col" className={heading}>{t('admin.troubleshooting.compact_col_scope')}</th>
           <th scope="col" className={heading}>{t('admin.troubleshooting.compact_col_count')}</th>
           <th scope="col" className={heading}>{t('admin.troubleshooting.compact_col_status')}</th>
+          <th scope="col" className={heading}>{t('admin.troubleshooting.last_seen')}</th>
           <th scope="col" className={heading}><span className="sr-only">{t('admin.troubleshooting.compact_copy')}</span></th>
         </tr></thead>
         <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
           {issues.map(row => <tr key={row.code} data-ui="runtime-anomaly-row" aria-current={row.code === focus || undefined}>
-            <th scope="row" className={`${cell} text-left font-semibold`}>{issueTitle(row, t)}</th>
+            <th scope="row" className={`${cell} text-left font-semibold`}>{issueTitle(row, t)}
+              <span className="block text-xs font-normal text-slate-600 dark:text-slate-400">{issueImpact(row.code, t)}</span>
+            </th>
             <td className={cell}>{scopeLabel(row.capabilities, t)}</td>
             <td className={`${cell} whitespace-nowrap tabular-nums`}>{issueCount(row, t)}</td>
             <td className={cell}><BackofficeStatusBadge label={severityLabel(row.severity, t)} status={statusTone(row.severity)} /></td>
+            <td className={`${cell} whitespace-nowrap text-xs tabular-nums`}>{row.lastSeenAt
+              ? <time dateTime={row.lastSeenAt}>{formatDate(row.lastSeenAt)}</time>
+              : t('common.unknown')}</td>
             <td className={cell}><DiagnosticAiCopy query={{
               issue_code: row.code,
+              observed_count: row.count,
+              count_unit: issueUnit(row.code),
+              last_seen_at: row.lastSeenAt,
+              severity: row.severity,
+              sample_limited: data.sampleLimited,
+              pending_evidence_runs: data.totals.providerEvidencePendingRuns,
               site_id: site || undefined,
               capability: capability || undefined,
               evidence_scope: comparison && row.code === focus ? 'context' : undefined,
@@ -74,7 +86,7 @@ export function RuntimeAnomalyTable({ data, failed, focus, comparison, onClearFo
               snapshot_state: failed ? 'stale' : unavailable ? 'incomplete' : undefined,
             }} /></td>
           </tr>)}
-          {!issues.length ? <tr><td colSpan={5} className={`${cell} text-slate-500`}>{t(tone === 'success' ? 'admin.troubleshooting.compact_no_issue_rows' : 'admin.troubleshooting.compact_no_issue_assessment')}</td></tr> : null}
+          {!issues.length ? <tr><td colSpan={6} className={`${cell} text-slate-500`}>{t(tone === 'success' ? 'admin.troubleshooting.compact_no_issue_rows' : 'admin.troubleshooting.compact_no_issue_assessment')}</td></tr> : null}
         </tbody>
       </table>
     </AdminDataTableFrame> : null}
