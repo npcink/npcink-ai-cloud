@@ -221,9 +221,7 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
     assert balanced_models["items"][0]["model_id"] == "gpt-4.1-mini"
     assert balanced_models["items"][0]["recommended_profiles"] == [
         "text.ai",
-        "text.economy",
         "text.balanced",
-        "text.quality",
         "vision.ai",
     ]
     # Public legacy recommendations and persisted selection order must stay aligned.
@@ -235,17 +233,15 @@ def test_list_models_returns_recommended_sets_and_profile_filter(tmp_path: Path)
             assert repository.get_routing_profile(consumer) is not None
             assert repository.get_routing_binding(consumer) is None
             assert repository.get_runtime_routing_binding(consumer) is source
-        for profile_id, tiers in {
-            "text.economy": ["economy", "balanced"],
-            "text.balanced": ["balanced", "economy", "quality"],
-            "text.quality": ["quality", "balanced"],
-        }.items():
-            binding = session.get(RoutingBinding, profile_id)
-            assert binding is not None
-            assert binding.selection_policy_json["ordered_tiers"] == tiers
-            assert binding.candidate_instance_ids == (
-                all_models["recommended_sets"][profile_id]["instance_ids"]
-            )
+        binding = session.get_one(RoutingBinding, "text.balanced")
+        assert binding.selection_policy_json["ordered_tiers"] == ["balanced", "economy", "quality"]
+        assert binding.candidate_instance_ids == (
+            all_models["recommended_sets"]["text.balanced"]["instance_ids"]
+        )
+        for retired in ("text.economy", "text.quality"):
+            assert retired not in all_models["recommended_sets"]
+            assert repository.get_routing_profile(retired) is None
+            assert repository.get_routing_binding(retired) is None
     assert balanced_models["items"][0]["recommended_rank"] == 1
     assert all_models["recommended_sets"][LEGACY_IMAGE_GENERATION_PROFILE_ID]["model_ids"] == [
         CATALOG_IMAGE_GENERATION_MODEL_ID

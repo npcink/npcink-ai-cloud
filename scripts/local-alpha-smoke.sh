@@ -24,7 +24,7 @@ KEY_ID="${NPCINK_CLOUD_KEY_ID:-${NPCINK_CLOUD_ALPHA_KEY_ID:-key_ec8ba4d6ac914507
 SECRET="${NPCINK_CLOUD_SECRET:-${NPCINK_CLOUD_SITE_KEY_SECRET:-${NPCINK_CLOUD_ALPHA_SITE_SECRET:-}}}"
 IDEMPOTENCY_SUFFIX="${NPCINK_CLOUD_LOCAL_ALPHA_SMOKE_SUFFIX:-$(date -u '+%Y%m%d%H%M%S')}"
 MEMBER_EMAIL="${NPCINK_CLOUD_LOCAL_ALPHA_SMOKE_MEMBER_EMAIL:-${NPCINK_CLOUD_MEMBER_EMAIL:-admin+local-alpha-${IDEMPOTENCY_SUFFIX}@npcink.local}}"
-PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.balanced}"
+PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.ai}"
 ABILITY_NAME="${NPCINK_CLOUD_ABILITY_NAME:-npcink-abilities-toolkit/build-article-block-plan}"
 CHANNEL="${NPCINK_CLOUD_CHANNEL:-openapi}"
 EXECUTION_KIND="${NPCINK_CLOUD_EXECUTION_KIND:-text}"
@@ -554,7 +554,7 @@ CATALOG_MODELS_BODY="${HTTP_BODY}"
 
 PROMPT_TEXT_JSON="$(json_quote "${PROMPT_TEXT}")"
 EXECUTE_BODY="$(cat <<JSON
-{"site_id":"${SITE_ID}","ability_name":"${ABILITY_NAME}","channel":"${CHANNEL}","execution_kind":"${EXECUTION_KIND}","profile_id":"${PROFILE_ID}","input":{"messages":[{"role":"user","content":${PROMPT_TEXT_JSON}}]},"policy":{"allow_fallback":true}}
+{"site_id":"${SITE_ID}","ability_name":"${ABILITY_NAME}","channel":"${CHANNEL}","execution_kind":"${EXECUTION_KIND}","profile_id":"${PROFILE_ID}","input":{"messages":[{"role":"user","content":${PROMPT_TEXT_JSON}}]},"policy":{"allow_fallback":false}}
 JSON
 )"
 signed_request "POST" "/v1/runtime/execute" "" "${EXECUTE_BODY}" "idem-local-alpha-execute-${IDEMPOTENCY_SUFFIX}" "nonce-local-alpha-execute-${IDEMPOTENCY_SUFFIX}"

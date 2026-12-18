@@ -18,7 +18,7 @@ from sqlalchemy.engine import make_url
 from app.core.config import Settings, get_settings
 from app.core.db import get_session
 from app.core.models import CatalogInstance, RoutingBinding, RoutingProfile
-from app.domain.hosted_model_defaults import TEXT_MODEL_CONSUMER_PROFILE_IDS
+from app.domain.hosted_model_defaults import RETIRED_TEXT_PROFILES, TEXT_MODEL_CONSUMER_PROFILE_IDS
 from app.domain.wordpress_ai_connector.routing_profiles import (
     ADMIN_PROFILE_REVISION_PREFIX,
     WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID,
@@ -35,9 +35,7 @@ KOLORS = "siliconflow-global-siliconflow-kwai-kolors-kolors"
 TEXT_PROFILES = {
     "text.ai",
     "text.balanced",
-    "text.economy",
     "text.free-gpt55",
-    "text.quality",
     "wp-ai.classification",
     "wp-ai.editorial",
     "wp-ai.short-text",
@@ -47,6 +45,7 @@ VISION_PROFILES = {"vision.ai", "vision.default"}
 EMBEDDING_PROFILES = {"embed.default"}
 IMAGE_GENERATION_PROFILES = {"wp-ai.image-generation"}
 DISABLED_PROFILES = {
+    *RETIRED_TEXT_PROFILES,
     "audio.narration.default",
     "audio.narration.quality",
     "wp-ai.audio-generation",
@@ -90,14 +89,18 @@ def apply(*, settings: Settings, dry_run: bool = True) -> dict[str, Any]:
     with get_session(settings.database_url) as session:
         profiles = {r.profile_id: r for r in session.scalars(select(RoutingProfile))}
         bindings = {r.profile_id: r for r in session.scalars(select(RoutingBinding))}
-        if profiles.keys() != TARGETS.keys() or bindings.keys() != TARGETS.keys():
+        targets = {
+            key: value for key, value in TARGETS.items()
+            if key not in RETIRED_TEXT_PROFILES or key in profiles
+        }
+        if profiles.keys() != targets.keys() or bindings.keys() != targets.keys():
             raise RuntimeError("Unexpected M4 profile or binding inventory")
         for key, expected in INSTANCES.items():
             row = session.get(CatalogInstance, key)
             if not row or (row.provider_id, row.model_id, row.endpoint_variant) != expected:
                 raise RuntimeError(f"Missing or inconsistent instance: {key}")
         changes = []
-        for key, target in sorted(TARGETS.items()):
+        for key, target in sorted(targets.items()):
             profile, binding = profiles[key], bindings[key]
             spec = WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID.get(key)
             kind = spec.execution_kind if spec else profile.execution_kind

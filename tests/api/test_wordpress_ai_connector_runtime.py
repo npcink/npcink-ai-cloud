@@ -782,10 +782,9 @@ def test_connector_text_does_not_depend_on_legacy_tier_bindings(
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, price_text=True)
     with get_session(database_url) as session:
-        for tier in ("text.economy", "text.balanced", "text.quality"):
-            binding = session.get(RoutingBinding, tier)
-            assert binding is not None
-            session.delete(binding)
+        for tier in ("text.economy", "text.quality"):
+            assert session.get(RoutingBinding, tier) is None
+        session.delete(session.get_one(RoutingBinding, "text.balanced"))
         session.commit()
     payload = _payload()
     if legacy is None:

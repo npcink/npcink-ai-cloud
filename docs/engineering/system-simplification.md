@@ -1,5 +1,7 @@
 # Cloud 全仓简化：单一进度表
 
+**文本档位清理（2026-12-18，覆盖下方旧快照）。** `text.economy`、`text.quality` 不再生成推荐或默认绑定，遗留绑定不再参与新路由解析。图片翻译、图库规划和通用 smoke 默认改用 `text.ai`。不改历史账目、向量索引或已冻结的一般任务。详见[供应商简化](provider-simplification.md)顶部。
+
 **Responses 单协议（2026-12-18，替代下方早期快照）。** 文本和视觉只发 `/responses`，目录、运行路由、费用预占和适配器均拒绝退役协议。MiniMax 仅音频，Advisor 保持暂停，M4 Ollama 配置命令只处理向量。旧索引无需迁移。WordPress ALT、图片取证不再双份传图。历史记录不是重建指令，详见[决策清单](simplification-decisions.md)。
 
 **#1555 后续（基线 `a0f6041e`，2026-12-18）。** 删除旧网关编辑条件、五家退役搜索服务共 14 项错误翻译映射、无 Settings 读方的 `RERANK_TOP_K` / `RERANK_TIMEOUT_SECONDS` 示例。图片目录种子与旧 profile 改为按用途命名，未改值、报价或路由。定向 pytest 484、Vitest 80、PC Chromium 4 项通过；未同步环境。

@@ -27,9 +27,9 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import CNY_TEXT_PRICE_UNIT, TEXT_PRICE_CNY
 from app.domain.hosted_model_defaults import (
-    FREE_GPT55_TEXT_PROFILE_ID,
-    LEGACY_BALANCED_TEXT_PROFILE_ID,
+    WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
 )
+from app.domain.routing.errors import RoutingNoCandidatesError
 from app.domain.runtime.errors import (
     RuntimeConcurrencyExceededError,
     RuntimeExecutionContractError,
@@ -523,13 +523,12 @@ def test_saved_budget_receipt_does_not_retry_or_fall_back(
 
 
 @pytest.mark.parametrize("image_stage", ["translation", "planner"])
-@pytest.mark.parametrize("preferred_profile", [True, False], ids=["preferred", "legacy"])
 @pytest.mark.parametrize("case", ["stale-chat", "stale-ollama", "stale-host", None, {
     "unit": CNY_TEXT_PRICE_UNIT, "source": "fixture", "revision": "fixture",
     "price_input": 0, "price_output": 0,
 }], ids=["stale-chat", "stale-ollama", "stale-host", "damaged", "explicit-zero"])
 def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
-    tmp_path: Path, image_stage: str, preferred_profile: bool, case: str | dict[str, object] | None,
+    tmp_path: Path, image_stage: str, case: str | dict[str, object] | None,
 ) -> None:
     primary = provider()
     primary.endpoint_variant = "responses"
@@ -566,12 +565,8 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
                 harness.database_url, primary, connection_id=primary.provider_id,
             )
         with get_session(harness.database_url) as session:
-            preferred = session.get_one(RoutingBinding, FREE_GPT55_TEXT_PROFILE_ID)
-            balanced = session.get_one(RoutingBinding, LEGACY_BALANCED_TEXT_PROFILE_ID)
-            preferred.candidate_instance_ids = [primary.instance_id] if preferred_profile else []
-            balanced.candidate_instance_ids = [
-                backup.instance_id if preferred_profile else primary.instance_id,
-            ]
+            shared = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+            shared.candidate_instance_ids = [primary.instance_id]
             if isinstance(case, str):
                 connection = session.get_one(ProviderConnection, primary.provider_id)
                 if case == "stale-host":
@@ -591,10 +586,8 @@ def test_image_prompt_unsafe_candidate_is_unavailable_without_dispatch(
             run.ability_name = "npcink-cloud/generate-image"
             run.execution_kind = "image_generation"
             session.commit()  # Resolution reads the edited fixture through a separate session.
-            run.policy_json = {
-                **run.policy_json,
-                IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot(),
-            }
+            snapshot = service._image_prompt_snapshot()
+            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: snapshot}
             session.commit()
             repository = RuntimeRepository(session)
             if image_stage == "translation":
@@ -676,14 +669,20 @@ def test_replayed_image_prompt_stage_never_records_a_provider_call(
         with get_session(harness.database_url) as session:
             run = session.get_one(RunRecord, queued.run_id)
             run.ability_name = "npcink-cloud/generate-image"
-            run.policy_json = {
-                **run.policy_json,
-                IMAGE_PROMPT_ROUTE: service._image_prompt_snapshot(),
-            }
+            snapshot = service._image_prompt_snapshot()
+            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: snapshot}
             candidate, chosen, _, _ = service._resolve_image_prompt_planner_candidate(
                 run, RuntimeRepository(session)
             )
             assert chosen is adapter
+
+            for old in ("text.balanced", "text.free-gpt55"):
+                run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: {
+                    **snapshot, "profile_id": old,
+                }}
+                with pytest.raises(RoutingNoCandidatesError):
+                    service._resolve_image_prompt_planner_candidate(run, RuntimeRepository(session))
+            run.policy_json = {**run.policy_json, IMAGE_PROMPT_ROUTE: snapshot}
             _, seed_request = _budget_run(run.run_id)
             run.execution_kind = "image_generation"
             seed_request = replace(

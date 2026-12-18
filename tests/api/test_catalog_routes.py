@@ -150,7 +150,7 @@ def test_catalog_routes_return_seeded_models(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("route", ["models", "platform-models"])
-@pytest.mark.parametrize("profile", ["text.economy", "text.balanced", "text.quality"])
+@pytest.mark.parametrize("profile", ["text.ai", "text.economy", "text.balanced", "text.quality"])
 def test_catalog_routes_support_recommended_profile_filter(
     tmp_path: Path, route: str, profile: str,
 ) -> None:
@@ -185,9 +185,13 @@ def test_catalog_routes_support_recommended_profile_filter(
     payload = response.json()
     assert payload["data"]["recommended_for"] == profile
     assert payload["data"]["platform_models"]["recommended_for"] == profile
-    assert payload["data"]["total"] == 1
-    assert payload["data"]["items"][0]["model_id"] == "gpt-4.1-mini"
-    assert payload["data"]["items"][0]["recommended_rank"] == 1
+    if profile in {"text.economy", "text.quality"}:
+        assert payload["data"]["total"] == 0
+        assert payload["data"]["items"] == []
+    else:
+        assert payload["data"]["total"] == 1
+        assert payload["data"]["items"][0]["model_id"] == "gpt-4.1-mini"
+        assert payload["data"]["items"][0]["recommended_rank"] == 1
 
     dispose_engine(database_url)
 

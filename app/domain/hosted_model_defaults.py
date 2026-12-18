@@ -4,7 +4,8 @@ DEFAULT_MODEL_TIMEOUT_MS = 30_000
 
 FREE_GPT55_MODEL_ID = "gpt-5.5"
 FREE_GPT55_TEXT_PROFILE_ID = "text.free-gpt55"
-# Legacy catalog, image prompt fallback and generic smoke only. Not a WordPress default.
+# Legacy catalog and explicit requests only. Not a WordPress default.
+RETIRED_TEXT_PROFILES = frozenset({"text.economy", "text.quality"})
 LEGACY_BALANCED_TEXT_PROFILE_ID = "text.balanced"
 TEXT_AI_PROFILE_ID = "text.ai"
 VISION_AI_PROFILE_ID = "vision.ai"

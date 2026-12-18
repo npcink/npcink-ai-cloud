@@ -22,7 +22,7 @@ fi
 SITE_ID="${NPCINK_CLOUD_SITE_ID:-site_smoke}"
 KEY_ID="${NPCINK_CLOUD_KEY_ID:-key_default}"
 SECRET="${NPCINK_CLOUD_SECRET:-}"
-PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.balanced}"
+PROFILE_ID="${NPCINK_CLOUD_PROFILE_ID:-text.ai}"
 ABILITY_NAME="${NPCINK_CLOUD_ABILITY_NAME:-npcink-abilities-toolkit/build-article-block-plan}"
 CHANNEL="${NPCINK_CLOUD_CHANNEL:-openapi}"
 EXECUTION_KIND="${NPCINK_CLOUD_EXECUTION_KIND:-text}"
@@ -753,7 +753,7 @@ assert_json_non_empty "${HTTP_BODY}" "data.items" "catalog/models should return 
 
 PROMPT_TEXT_JSON="$(json_quote "${PROMPT_TEXT}")"
 EXECUTE_BODY="$(cat <<JSON
-{"site_id":"${SITE_ID}","ability_name":"${ABILITY_NAME}","channel":"${CHANNEL}","execution_kind":"${EXECUTION_KIND}","profile_id":"${PROFILE_ID}","input":{"messages":[{"role":"user","content":${PROMPT_TEXT_JSON}}]},"policy":{"allow_fallback":true}}
+{"site_id":"${SITE_ID}","ability_name":"${ABILITY_NAME}","channel":"${CHANNEL}","execution_kind":"${EXECUTION_KIND}","profile_id":"${PROFILE_ID}","input":{"messages":[{"role":"user","content":${PROMPT_TEXT_JSON}}]},"policy":{"allow_fallback":false}}
 JSON
 )"
 

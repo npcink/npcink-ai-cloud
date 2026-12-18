@@ -103,3 +103,22 @@ def test_refresh_only_replaces_unpinned_routes(config):
         assert auto.revision == "refresh"
         assert auto.candidate_instance_ids == []
         assert session.get_one(RoutingBinding, "embed.default").candidate_instance_ids
+
+
+def test_retired_tiers_are_inert_and_optional(config):
+    retired = ("text.economy", "text.quality")
+    with get_session(config.database_url) as session:
+        for key in retired:
+            assert session.get_one(RoutingBinding, key).candidate_instance_ids
+            assert CatalogRepository(session).get_runtime_routing_binding(key) is None
+    apply(settings=config, dry_run=False)
+    with get_session(config.database_url) as session:
+        for key in retired:
+            binding = session.get_one(RoutingBinding, key)
+            assert binding.candidate_instance_ids == []
+            session.delete(binding)
+        session.flush()
+        for key in retired:
+            session.delete(session.get_one(RoutingProfile, key))
+        session.commit()
+    assert apply(settings=config)["changed_count"] == 0

@@ -24,6 +24,7 @@ from app.core.models import (
     RoutingProfile,
     RunRecord,
 )
+from app.domain.hosted_model_defaults import RETIRED_TEXT_PROFILES
 from app.domain.wordpress_ai_connector.routing_profiles import (
     runtime_candidate_source_profile_id,
 )
@@ -303,6 +304,8 @@ class CatalogRepository:
         return self.session.get(RoutingBinding, profile_id)
 
     def get_runtime_routing_binding(self, profile_id: str) -> RoutingBinding | None:
+        if profile_id in RETIRED_TEXT_PROFILES:
+            return None
         return self.get_routing_binding(runtime_candidate_source_profile_id(profile_id))
 
     def _resolve_text_endpoints(

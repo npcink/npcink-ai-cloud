@@ -787,8 +787,8 @@ def test_required_image_translation_needs_live_text_evidence(tmp_path: Path, mod
     url, client, provider = _build_client(tmp_path, price_text=True)
     _price_image(url, client, price=0.125, budget=False)
     with get_session(url) as session:
-        for profile in ("text.free-gpt55", "text.balanced"):
-            session.get_one(RoutingBinding, profile).candidate_instance_ids = [PRIMARY]
+        binding = session.get_one(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
+        binding.candidate_instance_ids = [PRIMARY]
         session.commit()
 
     def remove_proof() -> None:
