@@ -324,3 +324,23 @@ def test_negative_evidence_requires_error_code(state: str) -> None:
             source="provider_probe",
             revision="2026-08-26",
         )
+
+
+@pytest.mark.parametrize(("status", "detail"), [
+    (422, "image generation provider request failed (HTTP 422)"),
+    ("422 private", "image generation provider request failed"),
+    (600, "image generation provider request failed"),
+])
+def test_image_probe_keeps_only_safe_upstream_status(monkeypatch, status, detail):
+    def fail(*args):
+        raise ProviderExecutionError("provider.invalid_request", "private supplier message",
+                                     usage_context={"upstream_http_status": status})
+
+    monkeypatch.setattr("app.domain.model_capabilities.probes.execute_image_probe", fail)
+    result = probe_image_generation(
+        provider=_ProbeProvider(), budget_database_url="sqlite://", run_id="run_probe",
+        site_id="site_probe", model_id="image-model", instance_id="image-instance",
+        endpoint_variant="image_generations", trace_id="trace_probe",
+    )
+    assert result.error_code == "provider.invalid_request"
+    assert result.detail == detail

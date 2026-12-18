@@ -151,7 +151,8 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             )
         ratio = str(options.get("aspect_ratio") or "1:1")
         match = re.fullmatch(r"([1-9][0-9]?):([1-9][0-9]?)", ratio)
-        resolution = str(options.get("resolution") or "low")
+        default = "medium" if payload.get("model") == "Kwai-Kolors/Kolors" else "low"
+        resolution = str(options.get("resolution") or default)
         edge = {"low": 512, "medium": 1024, "high": 1536}.get(resolution)
         if match is None or edge is None:
             raise ProviderExecutionError(

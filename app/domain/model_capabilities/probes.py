@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 from PIL import Image, ImageDraw
 
 from app.adapters.providers.base import (
+    IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE,
     ProviderAdapter,
     ProviderExecutionError,
     ProviderExecutionRequest,
@@ -434,6 +435,11 @@ def probe_image_generation(
             budget_database_url=budget_database_url,
         )
     except ProviderExecutionError as error:
+        # Never persist supplier response bodies, prompts or URLs in probe evidence.
+        status = (error.usage_context or {}).get("upstream_http_status")
+        detail = IMAGE_GENERATION_PROVIDER_ERROR_MESSAGE
+        if type(status) is int and 400 <= status <= 599:
+            detail += f" (HTTP {status})"
         return CapabilityProbeResult(
             state=(
                 "unsupported"
@@ -441,7 +447,7 @@ def probe_image_generation(
                 else "verification_failed"
             ),
             error_code=error.error_code,
-            detail=error.message,
+            detail=detail,
         )
 
     candidates = result.media_candidates
