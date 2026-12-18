@@ -24,8 +24,8 @@
     "quota": {
       "cloud": [
         "tests/api/test_runtime_execute.py::test_execute_route_rejects_budget_exhaustion",
-        "tests/domain/test_provider_budget.py::test_provider_budget_claim_is_idempotent_and_fails_closed",
-        "tests/domain/test_provider_budget.py::test_provider_budget_rolls_day_and_month_counters_forward",
+        "tests/domain/test_provider_budget.py::test_rejected_claim_leaves_budget_unchanged_when_failed_run_is_committed",
+        "tests/domain/test_provider_budget.py::test_fully_reserved_dispatch_replays_in_day_month_order_across_rollover",
         "tests/domain/test_provider_budget.py::test_provider_budget_policy_edit_updates_limit_without_resetting_usage",
         "tests/domain/test_commercial_runtime_defaults.py::test_authorize_runtime_request_still_rejects_exhausted_finite_credit_limit"
       ],
