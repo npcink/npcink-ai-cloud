@@ -25,7 +25,10 @@ def test_development_embedding_is_one_local_ollama_route():
 
 
 def test_image_generation_is_kolors_and_editing_is_disabled():
-    assert plan_for("wp-ai.image-generation", "image_generation").candidate_instance_ids == (KOLORS,)
+    assert (
+        plan_for("wp-ai.image-generation", "image_generation").candidate_instance_ids
+        == (KOLORS,)
+    )
     plan = plan_for("wp-ai.image-editing", "image_generation")
     assert plan.candidate_instance_ids == ()
     assert plan.corrected_execution_kind == "image_editing"

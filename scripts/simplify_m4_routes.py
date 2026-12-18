@@ -67,7 +67,11 @@ def plan_for(profile_id: str, execution_kind: str) -> RoutePlan:
         strict = False
     elif profile_id in DISABLED_PROFILES:
         ids = ()
-        strict = profile_id not in {"audio.narration.default", "audio.narration.quality", "wp-ai.audio-generation"}
+        strict = profile_id not in {
+            "audio.narration.default",
+            "audio.narration.quality",
+            "wp-ai.audio-generation",
+        }
     else:
         raise ValueError(f"unclassified M4 routing profile: {profile_id}")
     corrected = "image_editing" if profile_id == "wp-ai.image-editing" else None
