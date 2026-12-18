@@ -856,9 +856,14 @@ test('switching directory presets clears the key and keeps the address locked', 
   const dialog = page.getByRole('dialog');
   const preset = dialog.getByLabel(/Provider type|服务商类型/i);
   await preset.selectOption('deepseek');
+  const prices = dialog.locator('a[href="/admin/external-services"]');
+  await expect(prices).toHaveAttribute('target', '_blank');
+  await expect(dialog.locator('a[href="/admin/service-settings?tab=provider-budget"]')).toHaveAttribute('target', '_blank');
+  await page.screenshot({ path: testInfo.outputPath('supplier-deepseek.png') });
   const key = dialog.getByLabel(/API Key|Credential|凭据/i);
   await key.fill('fixture-only');
   await preset.selectOption('qwen');
+  await expect(prices).toHaveCount(0);
   await expect(key).toHaveValue('');
   const address = dialog.locator('[data-configuration-row="base-url"]');
   await expect(address).toContainText(modelPresets[1].base_url);

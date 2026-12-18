@@ -571,7 +571,7 @@ export default function AdminServiceSettingsPage() {
       ['portal_email', t('admin.service_settings.metric_email', {}, 'Email delivery')],
       ['alipay_payment', t('admin.service_settings.metric_payment', {}, 'Payment')],
       ['site_relink_policy', t('admin.service_settings.metric_site_relink', {}, 'Site relink')],
-      ['provider_budget', t('admin.service_settings.metric_provider_budget', {}, 'AI budget')],
+      ['provider_budget', t('admin.service_settings.metric_provider_budget', {}, 'Supplier budget')],
     ] as const;
     const attention = groups.filter(([id]) => {
       if (id === 'provider_budget') return budgetHasConfigIssues || ['unknown', 'error', 'missing_config', 'exceeded'].includes(budgetStatus);
@@ -897,7 +897,7 @@ export default function AdminServiceSettingsPage() {
         })),
       },
       'provider-budget',
-      t('admin.service_settings.provider_budget_saved', {}, 'Estimated AI budget saved.')
+      t('admin.service_settings.provider_budget_saved', {}, 'Supplier budget saved.')
     );
   }
 
@@ -1301,7 +1301,7 @@ export default function AdminServiceSettingsPage() {
     },
     {
       id: 'provider-budget',
-      label: t('admin.service_settings.tab_provider_budget', {}, 'AI 估算预算'),
+      label: t('admin.service_settings.tab_provider_budget', {}, '供应商预算'),
       description: activeTab === 'provider-budget' && activeGroupDirty
         ? t('admin.service_settings.unsaved_short', {}, 'Unsaved')
         : budgetStatus === 'ok' ? t('common.enabled', {}, 'Enabled') : providerBudgetRuntimeStatus(budgetStatus, t),
@@ -1668,10 +1668,10 @@ export default function AdminServiceSettingsPage() {
           <div id="service-settings-provider-budget" aria-labelledby="service-settings-tab-provider-budget" className="grid gap-3" role="tabpanel">
             <div className="flex min-w-0 items-center gap-1.5">
               <h2 className="shrink-0 text-base font-semibold text-slate-950 dark:text-white">
-                {t('admin.service_settings.provider_budget_title', {}, 'AI call estimated budget')}
+                {t('admin.service_settings.provider_budget_title', {}, 'Supplier budget')}
               </h2>
               <span data-ui="provider-budget-title-hint" className="inline-flex items-center">
-                <AdminHelpTip label={t('admin.service_settings.provider_budget_help_label', {}, 'About AI call estimated budget')}>
+                <AdminHelpTip label={t('admin.service_settings.provider_budget_help_label', {}, 'About Supplier budget')}>
                   <span className="block">
                     {t('admin.service_settings.provider_budget_provider_list_title', {}, 'Supplier limits')}
                     {': '}
@@ -1686,7 +1686,7 @@ export default function AdminServiceSettingsPage() {
               </span>
             </div>
             <p data-ui="provider-budget-estimate-boundary" className="text-xs text-slate-600 dark:text-slate-300">
-              {t('admin.service_settings.provider_budget_desc', {}, 'Costs are estimated from model prices and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
+              {t('admin.service_settings.provider_budget_desc', {}, 'Each supplier account shares daily and monthly CNY limits across capabilities. Estimates use each capability’s price and usage. Actual charges follow your API supplier bill; this limit cannot guarantee the same cap on actual charges.')}
               {' '}{t('admin.service_settings.provider_budget_save_scope', {}, 'Saving limits does not turn on CNY-priced calls.')}
             </p>
             {activeStateNotice}
@@ -1704,7 +1704,7 @@ export default function AdminServiceSettingsPage() {
               onFocusCapture={handleValidationInput} onInputCapture={handleValidationInput}
               onBlurCapture={handleValidationBlur} onSubmit={submitProviderBudget}>
               <AdminConfigurationTable
-                ariaLabel={t('admin.service_settings.provider_budget_title', {}, 'AI call estimated budget')}
+                ariaLabel={t('admin.service_settings.provider_budget_title', {}, 'Supplier budget')}
                 itemHeading={t('admin.service_settings.configuration_item', {}, 'Setting')}
                 valueHeading={t('admin.service_settings.current_value', {}, 'Current value')}
                 detailHeading={t('admin.service_settings.action_or_note', {}, 'Action / note')}

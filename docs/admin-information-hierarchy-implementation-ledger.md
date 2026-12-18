@@ -3595,3 +3595,10 @@ CNY-05c3a 后端补漏不新增元素或入口：合法运行别名的数据仍�
 - 技术证据：服务地址在原配置表，错误码与诊断入口保留。目录沿用 `configured`、`priced_search_sources`，保存沿用 `config.query_price_cny`、`page_price_cny`、`query_prices_cny`，不另存分项开关。
 - 删除重复：DeepSeek 不收取、替换或清除密钥，转至 `/admin/ai-resources?q=deepseek`；知乎开放平台一份凭据。预算复用 `/admin/service-settings?tab=provider-budget`，不另选 `deepseek_search`。
 - 本地 Chromium Mock：外部服务 18 项、恢复 S01–S04 共 6 项、预算选项 1 项全部通过。1440/1056px 目录与弹窗、900px 窄窗回归；`frontend/test-results/one-key-final-pc/` 下 `probe-scope.png`、`deepseek-1056.png`、`zhihu-1440.png`、`custom-zero.png`。未改截图基线，不代表真实调用、部署或人工验收。
+
+## 2026-12-18 · 供应商配置：分清报价、预算和验证
+
+- 常显：AI 资源仅在匹配 DeepSeek 预设时显示共用范围、搜索报价和供应商预算入口。搜索与图片页显示「已启用并报价」，不据此推断额度足够；按钮指明测试通搜或内容搜索，仅有单页或热榜报价时主项缺价并禁测。知乎内容与手动热榜使用同一个 Access Secret。供应商预算页保留人民币日月共享、分项估算和非实扣保证。
+- 按需：更换凭据、分项确认价格仍在原配置弹窗；弹窗内跨页链接新开，避免丢草稿。停用搜索服务不会停用模型。
+- 技术证据：固定地址、失败代码与运行诊断沿用原入口。删除重复：不再把配置写成「可用」，不再以通用 Token 称呼知乎凭据；预算原路由和保存合同不变。
+- 本地 Chromium 模拟：26 项通过，另跑预算 11 项（重叠 1 项），覆盖 1440、1056、1024、900px PC，含替换取消、草稿、显式零价、仅副项有价、预算去重和切换预设。截图 `supplier-deepseek.png`、`deepseek-1056.png`、`zhihu-1440.png`、`supplier-budget.png` 由对应 Playwright 用例输出。未改截图基线，非供应商实测。

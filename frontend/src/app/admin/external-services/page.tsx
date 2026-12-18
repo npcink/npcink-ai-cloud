@@ -199,6 +199,8 @@ export default function ExternalServicesPage() {
   }, [category, connections]);
   const editingOption = visibleOptions.find(option => option.id === editingId);
   const providerName = (option: ServiceOption) => zh && option.id === 'zhihu' ? '知乎开放平台' : option.label;
+  const credentialLabel = editingOption?.id === 'zhihu' && editingOption.credentialName
+    ? editingOption.credentialName : copy('admin.external_services.credential', 'API Key / Token', 'API key / token');
   const sharedKey = editingId === 'deepseek_search';
   function roleLabel(option: ServiceOption) {
     if (option.retired) return zh ? '已退役' : 'Retired';
@@ -283,7 +285,7 @@ export default function ExternalServicesPage() {
         setDialogError(zh ? '请先在 AI 资源中配置 DeepSeek 模型密钥。' : 'Configure the DeepSeek model key in AI resources first.');
         return;
       }
-      setDialogError(copy('admin.external_services.credential_required', '启用前请填写 API Key 或 Token。', 'Enter an API key or token before enabling this service.'));
+      setDialogError(copy('admin.external_services.credential_required', '启用前请填写凭据。', 'Enter the credential before enabling this service.'));
       return;
     }
     const config = { ...existing?.config };
@@ -505,7 +507,7 @@ export default function ExternalServicesPage() {
                             <span className="block text-xs font-medium text-emerald-700 dark:text-emerald-300">
                               {option.category === 'image'
                                 ? copy('admin.external_services.runtime_selectable', '可选用', 'Available for selection')
-                                : actions.filter(a => !missing.includes(a)).map(([, label]) => label).join(' / ') + (zh ? '可用' : ' available')}
+                                : actions.filter(a => !missing.includes(a)).map(([, label]) => label).join(' / ') + (zh ? '已启用并报价' : ' enabled and priced')}
                             </span>
                           ) : connection?.runtime_effective_reason === 'restricted' ? (
                             <span>{copy('admin.external_services.restricted', '受配置限制，不可选用', 'Restricted by configuration')}</span>
@@ -520,7 +522,10 @@ export default function ExternalServicesPage() {
                           <div className="flex flex-wrap justify-end gap-2">
                             {!option.retired && connection?.configured ? (
                               <button type="button" className="btn btn-secondary btn-sm" disabled={actionsBlocked || !canTest} title={!enabled ? copy('admin.external_services.save_before_test', '先启用并保存，再测试连接。', 'Enable and save before testing the connection.') : undefined} onClick={() => void testOption(option)}>
-                                {busy === `test:${option.id}` ? copy('common.testing', '测试中…', 'Testing…') : copy('common.test_connection', '测试', 'Test')}
+                                {busy === `test:${option.id}` ? copy('common.testing', '测试中…', 'Testing…')
+                                  : option.id === 'deepseek_search' ? (zh ? '测试通搜' : 'Test search')
+                                  : option.id === 'zhihu' ? (zh ? '测试内容搜索' : 'Test content search')
+                                  : copy('common.test_connection', '测试', 'Test')}
                               </button>
                             ) : null}
                             <button type="button" className="btn btn-secondary btn-sm" disabled={actionsBlocked} onClick={() => openEditor(option)}>
@@ -587,16 +592,16 @@ export default function ExternalServicesPage() {
               rowId="model-key"
               label={zh ? '共用模型密钥' : 'Shared model key'}
               value={!editingConnection ? (zh ? '未确认' : 'Unconfirmed') : editingConnection.configured ? (zh ? '可用' : 'Available') : (zh ? '不可用' : 'Unavailable')}
-              detail={<Link className="underline" href="/admin/ai-resources?q=deepseek">{zh ? '在 AI 资源管理密钥' : 'Manage key in AI resources'}</Link>}
+              detail={<>{zh ? '无需重复填写。' : 'No separate key needed. '}<Link target="_blank" rel="noopener noreferrer" className="underline" href="/admin/ai-resources?q=deepseek">{zh ? '在 AI 资源管理密钥' : 'Manage key in AI resources'}</Link></>}
             /> : <AdminConfigurationRow
               rowId="credential"
-              label={copy('admin.external_services.credential', 'API Key / Token', 'API key / token')}
+              label={credentialLabel}
               value={(
                 <AdminCredentialField
                   mode={editingConnection?.configured ? 'edit' : 'create'}
                   revealed={credentialRevealed}
                   value={draftCredential}
-                  label={copy('admin.external_services.credential', 'API Key / Token', 'API key / token')}
+                  label={credentialLabel}
                   unchangedLabel={copy('admin.external_services.credential_unchanged', '保留当前已保存凭据', 'Current saved credential remains unchanged')}
                   replaceLabel={copy('admin.external_services.replace_credential', '替换凭据', 'Replace credential')}
                   cancelReplacementLabel={copy('admin.external_services.cancel_replace', '取消替换', 'Cancel replacement')}
@@ -618,6 +623,7 @@ export default function ExternalServicesPage() {
                         ? copy('admin.external_services.credential_saved', '已保存，不会显示原值', 'Saved; the original value is never shown')
                         : copy('admin.external_services.credential_missing', '尚未配置', 'Not configured')}
                     </span>
+                    {editingOption.id === 'zhihu' && <span>{zh ? '内容搜索与手动热榜共用此凭据。' : 'Shared by content search and the manual hot list.'}</span>}
                     {editingOption.credentialHelpUrl && editingOption.credentialName ? (
                       <a
                         data-external-credential-link={editingOption.id}
@@ -650,7 +656,7 @@ export default function ExternalServicesPage() {
                 detail={<label className="inline-flex items-center gap-2">
                   <input type="checkbox" aria-label={label} checked={checked}
                     onChange={event => setDraftPrices({ ...draftPrices, [id]: { checked: event.target.checked, text } })} />
-                  {priced && !checked ? (zh ? '保存后移除报价' : 'Remove price on save') : (zh ? '启用' : 'Enable')}
+                  {priced && !checked ? (zh ? '保存后移除报价' : 'Remove price on save') : (zh ? '启用此项并确认报价' : 'Enable and confirm price')}
                 </label>}
               />;
             })}
@@ -661,7 +667,7 @@ export default function ExternalServicesPage() {
               detail={(
                 <label className="inline-flex cursor-pointer items-center gap-2 font-medium text-slate-700 dark:text-slate-200">
                   <input type="checkbox" checked={draftEnabled} disabled={busy !== ''} onChange={(event) => setDraftEnabled(event.target.checked)} />
-                  {copy('admin.external_services.enable_runtime_action', '启用于运行时调用', 'Enable for runtime calls')}
+                  {editingOption.category === 'search' ? (zh ? '允许该供应商的搜索服务运行' : 'Allow this supplier’s search services to run') : copy('admin.external_services.enable_runtime_action', '启用于运行时调用', 'Enable for runtime calls')}
                 </label>
               )}
             />

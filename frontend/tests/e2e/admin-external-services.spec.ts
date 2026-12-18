@@ -100,7 +100,7 @@ test('fixed service directory uses a table and one configuration workbench', asy
 
   await expect(page.locator('[data-ui="external-service-table"]')).toBeVisible();
   await expect(page.locator('[data-external-service-id="deepseek_search"]')).toBeVisible();
-  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toContainText(/Search available|通搜可用/i);
+  await expect(page.locator('[data-external-service-id="deepseek_search"]')).toContainText(/Search enabled and priced|通搜已启用并报价/i);
   await expect(page.locator('[data-external-service-id="zhihu"]')).toBeVisible();
   await expect(page.locator('[data-external-service-id]')).toHaveCount(2);
   await expect(page.locator('[data-external-service-id="deepseek_search"]')).toContainText(/Page: missing price|单页缺有效报价/);
@@ -224,7 +224,7 @@ for (const width of [1440, 1056]) test(`shared model key and per-source quotes a
     page_price_cny: { provider_id: 'deepseek_search', base_url: 'https://api.deepseek.com', unit: 'CNY/page', amount: 0.005 } });
   const zhihu = page.locator('[data-external-service-id="zhihu"]');
   await zhihu.getByRole('button', { name: /Configure|配置/ }).click();
-  await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('synthetic');
+  await dialog.getByLabel(/Access Secret/).fill('synthetic');
   await expect(dialog.getByRole('checkbox', { checked: true })).toHaveCount(0);
   for (const box of await dialog.getByRole('checkbox').all()) await box.check();
   await page.screenshot({ path: testInfo.outputPath(`zhihu-${width}.png`) });
@@ -237,11 +237,11 @@ for (const width of [1440, 1056]) test(`shared model key and per-source quotes a
   await expect(dialog.getByText(/Current saved credential remains unchanged|保留当前已保存凭据/i)).toBeVisible();
   await expect(dialog.locator('[data-external-credential-link="zhihu"]')).toHaveText(/Manage Access Secret|管理 Access Secret/);
   await expect(dialog.locator('[data-external-credential-link="zhihu"]')).toHaveAttribute('href', 'https://developer.zhihu.com/docs');
-  await expect(dialog.getByLabel(/API key|API Key|Token/i)).toHaveCount(0);
+  await expect(dialog.getByLabel(/Access Secret/i)).toHaveCount(0);
   await dialog.getByRole('button', { name: /Replace credential|替换凭据/i }).click();
-  await expect(dialog.getByLabel(/API key|API Key|Token/i)).toBeVisible();
+  await expect(dialog.getByLabel(/Access Secret/i)).toBeVisible();
   await dialog.getByRole('button', { name: /Cancel replacement|取消替换/i }).click();
-  await expect(dialog.getByLabel(/API key|API Key|Token/i)).toHaveCount(0);
+  await expect(dialog.getByLabel(/Access Secret/i)).toHaveCount(0);
 
   await dialog.getByRole('button', { name: /Clear credential and disable|清除凭据并停用/ }).click();
   await expect(save).toHaveCount(0);
@@ -262,7 +262,7 @@ test('new DeepSeek only quotes Search and existing Zhihu retains its custom rate
   const save = dialog.getByRole('button', { name: /^(Save|保存)$/ });
   await page.locator('[data-external-service-id="deepseek_search"]').getByRole('button', { name: /Configure|配置/ }).click();
   await dialog.getByRole('checkbox', { name: /^(通搜|Search)$/ }).check();
-  await dialog.getByLabel(/Enable for runtime calls|启用于运行时调用/).check();
+  await dialog.getByLabel(/Allow this supplier|允许该供应商/).check();
   await save.click();
   await expect(dialog).toHaveCount(0);
   expect(writes[0]).not.toHaveProperty('credential');
@@ -297,7 +297,7 @@ test('edited prices reject invalid decimals, allow zero and never enable untouch
   await expect(dialog).toHaveCount(0);
   expect(writes[0].config).toEqual({ query_price_cny: { ...connections[0].config.query_price_cny, amount: 1e-9 } });
   await page.locator('[data-external-service-id="zhihu"]').getByRole('button', { name: /Configure|配置/ }).click();
-  await dialog.getByLabel(/API [Kk]ey \/ [Tt]oken/).fill('synthetic');
+  await dialog.getByLabel(/Access Secret/).fill('synthetic');
   await dialog.getByRole('checkbox', { name: /手动热榜|Manual hot list/ }).check();
   await dialog.getByRole('textbox', { name: /手动热榜单价|Manual hot list price/ }).fill('0');
   await page.screenshot({ path: testInfo.outputPath('custom-zero.png'), animations: 'disabled' });
@@ -330,7 +330,7 @@ test('shared key missing blocks enable and a paused provider retains custom pric
   await page.goto('/admin/external-services');
   await page.locator('[data-external-service-id="deepseek_search"]').getByRole('button', { name: /Configure|配置/ }).click();
   const dialog = page.getByRole('dialog');
-  const runtime = dialog.getByLabel(/Enable for runtime calls|启用于运行时调用/);
+  const runtime = dialog.getByLabel(/Allow this supplier|允许该供应商/);
   await runtime.check();
   const save = dialog.getByRole('button', { name: /^(Save|保存)$/ });
   await save.click();
@@ -348,7 +348,7 @@ test('connection test feedback stays with the affected service row', async ({ pa
   await page.goto('/admin/external-services');
 
   const deepseek_search = page.locator('[data-external-service-id="deepseek_search"]');
-  await deepseek_search.getByRole('button', { name: /^Test$|^测试$/i }).click();
+  await deepseek_search.getByRole('button', { name: /^Test search$|^测试通搜$/i }).click();
   await expect(page.locator('[data-external-service-feedback="deepseek_search"]')).toContainText(/Verified: search only|仅通搜通过/i);
 });
 
@@ -362,7 +362,7 @@ test('external supplier test translates network failures in row feedback', async
     ) });
   });
   await page.goto('/admin/external-services');
-  await page.locator('[data-external-service-id="deepseek_search"]').getByRole('button', { name: '测试', exact: true }).click();
+  await page.locator('[data-external-service-id="deepseek_search"]').getByRole('button', { name: '测试通搜', exact: true }).click();
   await expect(page.locator('[data-external-service-feedback="deepseek_search"]')).toContainText('无法连接供应商');
   await expect(page.getByText('web search provider request failed')).toHaveCount(0);
 });
@@ -398,14 +398,14 @@ test('saved changes with failed readback freeze the stale snapshot and retry onl
   const row = page.locator('[data-external-service-id="deepseek_search"]');
   await row.getByRole('button', { name: /Configure|配置/ }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByLabel(/Enable for runtime calls|启用于运行时调用/).uncheck();
+  await dialog.getByLabel(/Allow this supplier|允许该供应商/).uncheck();
   failRead = true;
   await dialog.getByRole('button', { name: /^Save$|^保存$/ }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.locator('[data-external-service-feedback="deepseek_search"]')).toContainText(/do not save again|无需再次保存/);
   await expect(page.locator('[data-ui="external-stale-snapshot"]')).toBeVisible();
   await expect(row.getByRole('button', { name: /Configure|配置/ })).toBeDisabled();
-  await expect(row.getByRole('button', { name: /^Test$|^测试$/ })).toBeDisabled();
+  await expect(row.getByRole('button', { name: /^Test search$|^测试通搜$/ })).toBeDisabled();
   expect(writes).toHaveLength(1);
   failRead = false;
   await page.getByRole('button', { name: /Retry|重试/ }).click();
@@ -504,7 +504,7 @@ test('secondary prices never authorize a probe; retired rows allow disable and c
     { ...connections[0], connection_id: 'old', provider_id: 'jina_reader', display_name: 'Jina Reader', runtime_effective: false },
   ] }) }));
   await page.goto('/admin/external-services');
-  for (const id of ['deepseek_search', 'zhihu']) await expect(page.locator(`[data-external-service-id="${id}"]`).getByRole('button', { name: /^(Test|测试)$/ })).toBeDisabled();
+  for (const id of ['deepseek_search', 'zhihu']) await expect(page.locator(`[data-external-service-id="${id}"]`).getByRole('button', { name: id === 'zhihu' ? /^(Test content search|测试内容搜索)$/ : /^(Test search|测试通搜)$/ })).toBeDisabled();
   await expect(page.locator('[data-external-service-id="deepseek_search"]')).toContainText(/未验证|Not verified/);
   const row = page.locator('[data-external-service-id="retired:old"]');
   await expect(row.getByRole('button', { name: /^(Test|测试)$/ })).toHaveCount(0);
