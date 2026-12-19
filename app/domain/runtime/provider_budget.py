@@ -507,7 +507,10 @@ class ProviderBudgetService:
                 and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY):
             change = article_policy.get("article_revision")
             if (not isinstance(change, list) or len(change) != 2
-                    or not article_fence(session, self.article_grant, change[0], change[1])):
+                    # Serialize with withdrawal admission until the budget commit, never HTTP.
+                    or not article_fence(
+                        session, self.article_grant, change[0], change[1], lock=True
+                    )):
                 raise self._native_budget_error("superseded article segment")
         slot = getattr(provider, "provider_connection_id", None) if shared else VL_CONNECTION_ID
         row = session.get(ProviderConnection, slot) if slot else None

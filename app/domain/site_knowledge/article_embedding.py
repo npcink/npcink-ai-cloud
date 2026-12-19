@@ -284,11 +284,11 @@ def article_fence(
     revision: int,
     *,
     admit: bool = False,
-    finish: bool = False,
+    lock: bool = False,
 ) -> bool:
     """Keep the source high-water mark even after withdrawal or a failed run."""
     site = session.get(
-        Site, grant.read_index, with_for_update=admit or finish, populate_existing=True
+        Site, grant.read_index, with_for_update=admit or lock, populate_existing=True
     )
     if not site or not grant.owns_index(session, grant.site_id):
         return False

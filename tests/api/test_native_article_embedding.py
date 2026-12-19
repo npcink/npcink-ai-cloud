@@ -688,7 +688,12 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
     enqueue("multi-segment", "a" * 1700)
     with monkeypatch.context() as patch:
         checks = iter((True, False))
-        patch.setattr("app.domain.runtime.provider_budget.article_fence", lambda *_: next(checks))
+
+        def segment_check(*args, lock=False):
+            assert lock is True
+            return next(checks)
+
+        patch.setattr("app.domain.runtime.provider_budget.article_fence", segment_check)
         process(True, 4, "failed")
     assert list(checks) == []
     with get_session(url) as session:

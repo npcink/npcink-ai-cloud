@@ -3597,7 +3597,7 @@ class RuntimeService:
             )
             if change and (not vl or _configured_for_change(repository.session, run.site_id) != vl
                            or not article_fence(repository.session, vl,
-                                                *article_policy["article_revision"], finish=True)):
+                                                *article_policy["article_revision"], lock=True)):
                 raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Superseded change")
         except (SiteKnowledgeContractViolation, SiteKnowledgeBackendError) as error:
             if remote:
