@@ -1,0 +1,220 @@
+from datetime import UTC, datetime, timedelta
+from io import BytesIO
+
+import pytest
+
+from app.core.db import get_session
+from app.core.models import (
+    MediaArtifact,
+    ProviderBudgetClaim,
+    RunRecord,
+    ServiceSetting,
+    SiteKnowledgeChunk,
+)
+from app.domain.media_artifacts.store import LocalVolumeArtifactStore
+from app.domain.site_knowledge.native_media import SURFACE
+from tests.api.test_site_knowledge_runtime import (
+    _build_client,
+    _execute,
+    _search_payload,
+    _sync_payload,
+)
+from tests.domain.test_native_media import DIGEST, INDEX, JPEG, SITE, seed_media
+
+
+@pytest.fixture
+def media(tmp_path, monkeypatch):
+    root = tmp_path / "artifacts"
+    url, settings, _, client = _build_client(
+        tmp_path, settings_overrides={"artifact_store_root": str(root)}
+    )
+    sent, options = seed_media(url, settings, monkeypatch)
+    stored = LocalVolumeArtifactStore(root).put(BytesIO(JPEG), max_bytes=1024 * 1024)
+    with get_session(url) as db:
+        db.add(
+            MediaArtifact(
+                artifact_id="art_" + "1" * 32,
+                run_id="upload",
+                site_id=SITE,
+                media_kind="image",
+                operation="image.upload.v1",
+                content_type="image/jpeg",
+                byte_size=stored.byte_size,
+                storage_key=stored.storage_key,
+                status="available",
+                format="jpeg",
+                width=128,
+                height=128,
+                checksum=stored.checksum,
+                expires_at=datetime.now(UTC) + timedelta(minutes=30),
+            )
+        )
+        db.commit()
+    return client, url, sent, options
+
+
+def body(action):
+    b = _search_payload("snow") if action == "search" else _sync_payload()
+    d = dict(
+        media_surface=SURFACE,
+        action=action,
+        write_posture="suggestion_only",
+        direct_wordpress_write=False,
+    )
+    if action == "search":
+        d.update(query="snow")
+    elif action == "withdraw":
+        d.update(items={"7": DIGEST}, generation="g1")
+    else:
+        d.update(attachment_id=7, sha256=DIGEST)
+    if action == "index":
+        d.update(source_artifact_id="art_" + "1" * 32)
+    b.update(
+        input=d,
+        execution_pattern="inline",
+        data_classification="internal",
+        retry_max=0,
+        policy={"allow_fallback": False},
+    )
+    return b
+
+
+def test_signed_search(media):
+    client, url, sent, _ = media
+    for action in ("index", "search", "withdraw"):
+        resp = _execute(client, body(action), idempotency_key=action)
+        assert resp["status_code"] == 200, resp
+        data = resp["json"]["data"]
+        assert data["status"] == "succeeded", data
+        with get_session(url) as s:
+            run = s.get(RunRecord, data["run_id"])
+            assert not run.input_json and not run.execution_input_ciphertext
+            assert run.data_classification == "internal"
+            assert data["result"] == run.result_json
+            assert run.result_json == dict(
+                media_surface=SURFACE,
+                site_id=SITE,
+                action=action,
+                direct_wordpress_write=False,
+                write_posture="suggestion_only",
+                results=[] if action == "withdraw" else [{"attachment_id": 7, "sha256": DIGEST}],
+            )
+        replay = _execute(client, body(action), idempotency_key=action, nonce="re-" + action)
+        assert replay["json"]["data"]["run_id"] == data["run_id"]
+    assert len(sent) == 2
+    assert (
+        _execute(client, body("search"), idempotency_key="search", nonce="stale")["status_code"]
+        == 403
+    )
+    with get_session(url) as s:
+        assert not s.query(SiteKnowledgeChunk).count()
+        assert s.query(ProviderBudgetClaim).filter_by(status="reconciled").count() == 4
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "extra",
+        "scope",
+        "generation",
+        "posture",
+        "id",
+        "retry",
+        "fallback",
+        "classification",
+        "queued",
+        "storage",
+        "foreign",
+        "expired",
+        "hash",
+        "wrong_site",
+        "tampered",
+        "usage",
+    ],
+)
+def test_rejected(media, bad):
+    client, url, sent, options = media
+    b = body("index")
+    d = b["input"]
+    if bad == "extra":
+        d["url"] = "https://example.test/x.jpg"
+    if bad == "scope":
+        d["media_surface"] = "wordpress_native_articles_v1"
+    if bad == "posture":
+        d.pop("direct_wordpress_write")
+    if bad == "id":
+        d["attachment_id"] = True
+    if bad == "retry":
+        b.pop("retry_max")
+    if bad == "fallback":
+        b["policy"]["allow_fallback"] = True
+    if bad == "classification":
+        b["data_classification"] = "public_site_content"
+    if bad == "queued":
+        b["execution_pattern"] = "whole_run_offload"
+    if bad == "storage":
+        b["storage_mode"] = "full_store_with_ttl"
+    if bad == "hash":
+        d["sha256"] = "a" * 64
+    if bad == "usage":
+        options["usage"] = {"total_tokens": 1}
+    with get_session(url) as s:
+        if bad == "generation":
+            s.get(ServiceSetting, INDEX).enabled = False
+        art = s.get(MediaArtifact, "art_" + "1" * 32)
+        if bad == "expired":
+            art.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        if bad == "foreign":
+            art.site_id = "site_beta"
+        if bad == "tampered":
+            art.checksum = "sha256:" + "1" * 64
+        s.commit()
+    kwargs = {"site_id": "site_beta", "key_id": "key_beta"} if bad == "wrong_site" else {}
+    resp = _execute(client, b, **kwargs)
+    if bad in ("foreign", "expired", "tampered", "usage"):
+        assert resp["json"]["data"]["status"] == "failed", resp
+    else:
+        assert resp["status_code"] in (400, 403), resp
+    assert len(sent) == int(bad == "usage")
+    with get_session(url) as s:
+        assert not s.query(SiteKnowledgeChunk).count()
+
+
+def test_empty_and_changed_grant(media):
+    client, url, sent, _ = media
+    result = _execute(client, body("search"))["json"]["data"]
+    assert result["status"] == "succeeded" and result["result"]["results"] == []
+    with get_session(url) as session:
+        row = session.get(ServiceSetting, INDEX)
+        row.config_json = dict(row.config_json, generation="new")
+        session.commit()
+    assert _execute(client, body("search"), nonce="changed")["status_code"] == 409
+    assert len(sent) == 1
+
+
+def test_missing_signature(media):
+    client, _, sent, _ = media
+    assert client.post("/v1/runtime/execute", json=body("index")).status_code in (401, 403)
+    assert not sent
+
+
+def test_withdraw_generation_and_batch(media):
+    client, url, sent, _ = media
+    assert _execute(client, body("index"))["json"]["data"]["status"] == "succeeded"
+    b = body("withdraw")
+    b["input"]["generation"] = "old"
+    assert _execute(client, b, idempotency_key="old")["json"]["data"]["status"] == "failed"
+    with get_session(url) as db:
+        assert db.query(SiteKnowledgeChunk).count() == 1
+        row = db.get(ServiceSetting, INDEX)
+        row.config_json = dict(row.config_json, items={"7": DIGEST, "8": DIGEST, "9": DIGEST})
+        db.commit()
+    b = body("withdraw")
+    b["input"]["items"]["08"] = DIGEST
+    assert _execute(client, b, idempotency_key="bad")["status_code"] == 400
+    b["input"]["items"] = {"7": DIGEST, "8": DIGEST}
+    assert _execute(client, b, idempotency_key="batch")["json"]["data"]["status"] == "succeeded"
+    with get_session(url) as db:
+        assert not db.query(SiteKnowledgeChunk).count()
+        assert db.get(ServiceSetting, INDEX).config_json["items"] == {"9": DIGEST}
+    assert len(sent) == 1

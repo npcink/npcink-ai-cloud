@@ -1,0 +1,297 @@
+import json
+from hashlib import sha256
+from io import BytesIO
+
+import httpx
+import pytest
+from PIL import Image
+from sqlalchemy import select
+
+from app.adapters.providers.base import ProviderExecutionError
+from app.adapters.providers.siliconflow import VL_MODEL, SiliconFlowProviderAdapter
+from app.core.db import get_session, init_schema
+from app.core.models import (
+    ProviderBudgetClaim,
+    ProviderConnection,
+    RunRecord,
+    ServiceSetting,
+    Site,
+    SiteKnowledgeChunk,
+    UsageMeterEvent,
+)
+from app.core.secrets import encrypt_provider_connection_secret
+from app.domain.runtime.service import RuntimeService
+from app.domain.site_knowledge.article_embedding import account_revision
+from app.domain.site_knowledge.contracts import (
+    SITE_KNOWLEDGE_SEARCH_ABILITY,
+    SITE_KNOWLEDGE_SYNC_ABILITY,
+)
+from app.domain.site_knowledge.native_media import (
+    MEDIA,
+    PREFIX,
+    execute_media,
+    media_index_id,
+    media_policy,
+    withdraw_media,
+)
+from tests.domain.test_native_call_metering import RUN_ID, seed_metering_run
+from tests.domain.test_site_knowledge_vector_profile import _settings
+
+SITE = "site_alpha"
+INDEX = media_index_id(SITE)
+QUERY = "snow"
+
+
+def sample():
+    buf = BytesIO()
+    Image.new("RGB", (128, 128), "red").save(buf, "JPEG", comment=b"private")
+    return buf.getvalue()
+
+
+JPEG = sample()
+DIGEST = sha256(JPEG).hexdigest()
+
+
+@pytest.fixture
+def pilot(tmp_path, monkeypatch):
+    url = f"sqlite+pysqlite:///{tmp_path}/media.db"
+    init_schema(url)
+    seed_metering_run(url)
+    settings = _settings(url).model_copy(update={"site_knowledge_vector_backend": "postgres_json"})
+    sent, options = seed_media(url, settings, monkeypatch)
+    with get_session(url) as db:
+        run = db.get(RunRecord, RUN_ID)
+        source = db.get(Site, SITE)
+        cfg = db.get(ServiceSetting, INDEX).config_json
+        run.status = "running"
+        run.ability_name = SITE_KNOWLEDGE_SYNC_ABILITY
+        run.policy_json = media_policy(cfg, DIGEST, 7)
+        db.add(
+            RunRecord(
+                run_id="query",
+                site_id=SITE,
+                account_id=source.account_id,
+                status="running",
+                ability_name=SITE_KNOWLEDGE_SEARCH_ABILITY,
+                execution_kind="knowledge",
+                channel="internal",
+                profile_id="test",
+                trace_id="test",
+                policy_json=media_policy(cfg, sha256(QUERY.encode()).hexdigest(), 0),
+            )
+        )
+        db.commit()
+    service = RuntimeService(url, settings=settings).provider_execution_service
+
+    def send():
+        return execute_media(settings, service, RUN_ID, attachment_id=7, jpeg=JPEG)
+
+    return settings, service, send, sent, options
+
+
+def test_image_search_withdraw(pilot):
+    settings, service, send, sent, _ = pilot
+    assert send() == [7]
+    assert send() == [7]  # unchanged fingerprint: no second dispatch
+    assert execute_media(settings, service, "query", query=QUERY) == [7]
+    assert (
+        list(sent[0]) == ["image"]
+        and sent[0]["image"].startswith("data:image/jpeg;base64,")
+        and sent[1] == PREFIX + QUERY
+        and len(sent) == 2
+    )
+    with get_session(settings.database_url) as s:
+        chunk = s.scalars(select(SiteKnowledgeChunk)).one()
+        assert chunk.site_id == INDEX and not chunk.url and not chunk.title and not chunk.chunk_text
+        assert s.query(ProviderBudgetClaim).filter_by(status="reconciled").count() == 4
+        assert sorted(
+            s.scalars(
+                select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
+            )
+        ) == pytest.approx([0.000009, 0.0000826])
+    withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
+    with get_session(settings.database_url) as s:
+        assert not s.query(SiteKnowledgeChunk).count()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "site",
+        "digest",
+        "price",
+        "article",
+        "disabled",
+        "production",
+        "rotation",
+        "no_budget",
+        "withdraw",
+    ],
+)
+def test_fail_closed(pilot, bad):
+    settings, _, send, sent, options = pilot
+    with get_session(settings.database_url) as s:
+        g = s.get(ServiceSetting, INDEX)
+        run = s.get(RunRecord, RUN_ID)
+        if bad == "site":
+            s.get(Site, INDEX).account_id = "different"
+        if bad == "digest":
+            g.config_json = {**g.config_json, "items": {"7": "0" * 64}}
+        if bad == "disabled":
+            g.enabled = False
+        if bad == "rotation":
+            s.get(ProviderConnection, "sf").secret_ciphertext = "changed"
+        if bad == "price":
+            g.config_json = {**g.config_json, "image_price": None}
+            run.policy_json = media_policy(g.config_json, DIGEST, 7)
+        if bad == "article":
+            run.policy_json = {"native_article_embedding_space": {}}
+        if bad == "production":
+            settings.environment = "production"
+        if bad == "no_budget":
+            s.delete(s.get(ServiceSetting, "provider_account_spend_budget"))
+        if bad == "withdraw":
+            options["withdraw"] = True
+        s.commit()
+    with pytest.raises(ProviderExecutionError):
+        send()
+    assert len(sent) == int(bad == "withdraw")
+    with get_session(settings.database_url) as s:
+        assert not s.query(SiteKnowledgeChunk).count()
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"usage": {"image_tokens": True}},
+        {"usage": {"total_tokens": 18}},
+        {"usage": {"completion_tokens": 1}},
+        {"dim": 4095},
+    ],
+)
+def test_invalid_usage_or_vector(pilot, options):
+    settings, _, send, sent, fields = pilot
+    fields.update(options)
+    with pytest.raises(ProviderExecutionError):
+        send()
+    assert len(sent) == 1
+    with get_session(settings.database_url) as s:
+        assert not s.query(SiteKnowledgeChunk).count()
+        claims = s.query(ProviderBudgetClaim).filter_by(status="reconciled").all()
+        assert len(claims) == 2
+        assert all((c.actual_cost is not None) == ("dim" in options) for c in claims)
+
+
+def test_failed_attempt_cannot_be_charged_twice(pilot):
+    _, _, send, sent, options = pilot
+    options["dim"] = 4095
+    for _ in range(2):
+        with pytest.raises(ProviderExecutionError):
+            send()
+    assert len(sent) == 1
+
+
+def test_stale_removal_cannot_delete_new_version(pilot):
+    settings, service, send, _, _ = pilot
+    send()
+    withdraw_media(settings, SITE, {"7": "a" * 64}, "g1")
+    assert execute_media(settings, service, "query", query=QUERY) == [7]
+
+
+def test_bad_jpeg_before_claim(pilot):
+    settings, service, _, sent, _ = pilot
+    data = b"not an image"
+    digest = sha256(data).hexdigest()
+    with get_session(settings.database_url) as s:
+        g = s.get(ServiceSetting, INDEX)
+        g.config_json = {**g.config_json, "items": {"7": digest}}
+        s.get(RunRecord, RUN_ID).policy_json = media_policy(g.config_json, digest, 7)
+        s.commit()
+    with pytest.raises(ProviderExecutionError):
+        execute_media(settings, service, RUN_ID, attachment_id=7, jpeg=data)
+    assert not sent
+    with get_session(settings.database_url) as s:
+        assert not s.query(ProviderBudgetClaim).count()
+
+
+def seed_media(url, settings, monkeypatch):
+    sent = []
+    options = {}
+
+    def reply(request):
+        assert str(request.url) == "https://api.siliconflow.cn/v1/embeddings"
+        data = json.loads(request.content)
+        assert set(data) == {"model", "input"} and data["model"] == VL_MODEL
+        sent.append(data["input"])
+        if options.get("withdraw"):
+            withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
+        u = {"prompt_tokens": 18, "completion_tokens": 0, "total_tokens": 18}
+        if isinstance(sent[-1], dict):
+            u.update(image_tokens=100, total_tokens=118)
+        return httpx.Response(
+            200,
+            json={
+                "model": VL_MODEL,
+                "usage": {**u, **options.get("usage", {})},
+                "data": [{"index": 0, "embedding": [1] * options.get("dim", 4096)}],
+            },
+        )
+
+    original = SiliconFlowProviderAdapter.__init__
+
+    def init(self, **kw):
+        kw["transport"] = httpx.MockTransport(reply)
+        original(self, **kw)
+
+    monkeypatch.setattr(SiliconFlowProviderAdapter, "__init__", init)
+    with get_session(url) as db:
+        row = ProviderConnection(
+            connection_id="sf",
+            provider_type="siliconflow",
+            display_name="shared",
+            enabled=True,
+            status="ready",
+            source_role="execution_source",
+            base_url="https://api.siliconflow.cn/v1",
+            secret_ciphertext=encrypt_provider_connection_secret("fixture", settings=settings),
+            config_json={
+                "kind": "siliconflow",
+                "provider_id": "siliconflow",
+                "capability_ids": ["embedding"],
+            },
+        )
+        db.add(row)
+        source = db.get(Site, SITE)
+        cfg = dict(
+            generation="g1",
+            probe="vl8b-pixels-4096.v1",
+            items={"7": DIGEST},
+            image_price=0.7,
+            query_price=0.5,
+            revision="test",
+            account_revision=account_revision(row),
+        )
+        db.add(
+            Site(
+                site_id=INDEX,
+                name="isolated",
+                account_id=source.account_id,
+                metadata_json={"media_source_site": SITE},
+            )
+        )
+        db.add(
+            ServiceSetting(
+                setting_id=INDEX, setting_kind=MEDIA, enabled=True, status="ready", config_json=cfg
+            )
+        )
+        db.add(
+            ServiceSetting(
+                setting_id="provider_account_spend_budget",
+                setting_kind="runtime",
+                enabled=True,
+                status="ready",
+                config_json={"providers": {"siliconflow": {"daily_cny": 1, "monthly_cny": 5}}},
+            )
+        )
+        db.commit()
+    return sent, options

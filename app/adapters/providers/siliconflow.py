@@ -12,8 +12,9 @@ from app.adapters.providers.base import (
     ProviderExecutionRequest,
     ProviderExecutionResult,
 )
-from app.adapters.providers.compatibility import read_openai_usage
+from app.adapters.providers.compatibility import NormalizedProviderUsage, read_openai_usage
 from app.adapters.providers.openai import OpenAIProviderAdapter
+from app.domain.provider_response import response_too_large
 from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL, VL_DIMENSIONS, VL_MODEL
 
 
@@ -22,6 +23,79 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
     provider_id = "siliconflow"
     display_name = "SiliconFlow"
     adapter_type = "siliconflow"
+
+    @staticmethod
+    def _vl_vector(response_json: dict[str, Any]) -> tuple[list[float], float]:
+        # One segment per call. Never take row zero from a malformed batch.
+        rows = response_json.get("data")
+        row = rows[0] if isinstance(rows, list) and len(rows) == 1 else None
+        raw = row.get("embedding") if isinstance(row, dict) else None
+        invalid = ProviderExecutionError(
+            "provider.output_contract_invalid", "Invalid VL embedding response", retryable=False,
+        )
+        if (
+            response_json.get("model") != VL_MODEL or not isinstance(row, dict)
+            or type(row.get("index")) is not int or row["index"] != 0
+            or not isinstance(raw, list) or len(raw) != VL_DIMENSIONS
+            or any(type(x) not in (int, float) for x in raw)
+        ):
+            raise invalid
+        try:
+            norm = math.hypot(*raw)
+        except OverflowError:
+            raise invalid from None
+        if not math.isfinite(norm) or not norm:
+            raise invalid
+
+        return raw, norm
+
+    def embed_media(
+        self, source: str | dict[str, str]
+    ) -> tuple[list[float], NormalizedProviderUsage]:
+        """Only for the independently metered media path. Never expose upstream bodies."""
+        invalid = ProviderExecutionError(
+            "provider.output_contract_invalid", "Invalid media embedding", retryable=False
+        )
+        if self.base_url != self.direct_image_origin or not self.api_key or self.extra_headers:
+            raise invalid
+        try:
+            with httpx.Client(
+                transport=self.transport, trust_env=False, timeout=15, follow_redirects=False
+            ) as client:
+                response = client.post(
+                    self.direct_image_origin + "/embeddings",
+                    headers=self._build_http_headers(),
+                    json={"model": VL_MODEL, "input": source},
+                ).raise_for_status()
+            if response_too_large(response, max_bytes=2_000_000):
+                raise invalid
+            body = response.json()
+        except (httpx.HTTPError, ValueError, RecursionError):
+            raise invalid from None
+        if not isinstance(body, dict) or body.get("model") != VL_MODEL:
+            raise invalid
+        u = body.get("usage")
+        if not isinstance(u, dict) or any(type(v) is not int or v < 0 for v in u.values()):
+            raise invalid
+        image = isinstance(source, dict)
+        if (
+            set(u) - {"prompt_tokens", "total_tokens", "completion_tokens", "image_tokens"}
+            or "prompt_tokens" not in u
+            or u.get("completion_tokens", 0) != 0
+            or (u.get("image_tokens", 0) > 0) != image
+            or (image and "completion_tokens" not in u)
+            or u.get("total_tokens") != u["prompt_tokens"] + u.get("image_tokens", 0)
+            or not 0 < u["total_tokens"] <= 32768
+        ):
+            raise invalid
+        tokens = u["total_tokens"]
+        usage = NormalizedProviderUsage(tokens, 0, tokens, 0, 0)
+        try:
+            raw, norm = self._vl_vector(body)
+        except ProviderExecutionError as exc:
+            exc.reported_usage = usage
+            raise
+        return [x / norm for x in raw], usage
 
     def rank_articles(self, query: str, documents: list[str]) -> httpx.Response:
         """Only called after the managed reader's independent rerank budget claim."""
@@ -122,27 +196,7 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
             return super()._build_http_result(
                 request, response_json, latency_ms, sent_payload=sent_payload,
             )
-        # One segment per call. Never take row zero from a malformed batch.
-        rows = response_json.get("data")
-        row = rows[0] if isinstance(rows, list) and len(rows) == 1 else None
-        raw = row.get("embedding") if isinstance(row, dict) else None
-        invalid = ProviderExecutionError(
-            "provider.output_contract_invalid", "Invalid VL embedding response", retryable=False,
-        )
-        if (
-            response_json.get("model") != VL_MODEL or not isinstance(row, dict)
-            or type(row.get("index")) is not int or row["index"] != 0
-            or not isinstance(raw, list) or len(raw) != VL_DIMENSIONS
-            or any(type(x) not in (int, float) for x in raw)
-        ):
-            raise invalid
-        try:
-            norm = math.hypot(*raw)
-        except OverflowError:
-            raise invalid from None
-        if not math.isfinite(norm) or not norm:
-            raise invalid
-
+        raw, norm = self._vl_vector(response_json)
         usage = response_json.get("usage")
         # Embeddings have no generated tokens; an explicit contradiction is not evidence.
         _, reported = read_openai_usage(

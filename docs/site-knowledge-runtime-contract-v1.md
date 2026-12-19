@@ -1128,3 +1128,53 @@ with unresolved delayed-sender windows stated explicitly.
 Site Knowledge 在 M4 开发环境继续使用本地 Ollama 向量模型，不与未来线上 SiliconFlow/Qwen 向量空间混用。当前唯一开发候选为 `npcink-qwen3-vl-embedding:8b-q4_k_m-mmproj-q8`；生产候选 `Qwen/Qwen3-VL-Embedding-8B` 仅作待评估目标，尚未创建连接或产生费用。
 
 切换向量供应商时必须先确认维度、距离度量、批处理和重建策略，并以新索引命名空间隔离；不得在旧索引上静默混入另一模型。重排序模型目前不参与默认链路，待有明确质量收益和预算证据后再单独引入。
+
+### Native media pixels — signed development candidate
+
+`native_media.execute_media` is for an already admitted, authenticated single
+run on the source site. No automatic Addon listener, grant provisioning,
+production activation, auto-enrolment or migration is included. Do not pass a
+WP-supplied policy to it. Do not re-send previous pilot images to populate it.
+The host owns run admission, entitlement, completion, cancellation and keeping
+raw inputs out of persistence. One sync or query per run, no fallback or retry.
+Only test/development `postgres_json` is eligible. No new table or credential.
+
+* A separate active same-account Site at `media_index_id(source_site_id)` has
+  exactly `media_source_site` in metadata. Its ready enabled ServiceSetting
+  `native_media_pixels.v1` uses that ID. A trusted host freezes a fresh unique
+  `generation` on each grant or regrant, `probe=vl8b-pixels-4096.v1`, shared
+  `account_revision`, price `revision`, `image_price` and `query_price` in CNY
+  per million input tokens, and `items` mapping up to 100 canonical decimal
+  attachment IDs to SHA-256 of approved JPEG bytes. Not an article grant.
+  The run policy binds the full grant digest and exact input via `media_policy`;
+  use attachment ID zero for UTF-8 query digests. No automatic regrant.
+* WP must confirm current attachment and parent, file version and sharing
+  permission before delivery. Only a JPEG derivative (≤768px, ≤1 MiB) reaches
+  Cloud, re-encoded without metadata. No source URL, title, ALT or original.
+  An unchanged indexed fingerprint skips dispatch. The trusted withdrawal
+  caller uses the previous digest, not a replacement's digest. Removal shrinks the manifest, changing its policy hash without rotating
+  the generation. Old generations cannot remove regranted bytes. Recheck under
+  the index lock before publishing; never hold that lock over provider HTTP.
+* Only 4096D finite, nonzero single vectors are eligible. Require explicit
+  image usage and total = prompt + image, with zero output. No guessing missing
+  usage. The shared day/month budget reserves the full 32768-token ceiling.
+  Trustworthy usage on invalid vectors still settles, without indexing.
+* The current bounded SQL cosine scan returns up to ten candidate IDs, not
+  evidence of a match or authorization. The signed result binds IDs to the thumbnail SHA-256 and source site. WP must check
+  current object/parent visibility and file revision again before showing results.
+  No text reranking or query-centering heuristic is enabled. Keep the existing
+  local pixel and native article contracts unchanged. Offline evidence:
+  `tests/domain/test_native_media.py` and `tests/api/test_native_media_runtime.py`;
+  PostgreSQL concurrency, real provider and live WP remain separate gates.
+
+Signed `POST /v1/runtime/execute` reuses `site_knowledge_sync.v1` (index or
+withdraw) and `site_knowledge_search.v1` (search). Require inline, internal,
+result_only, explicit retry_max=0, allow_fallback=false and an idempotency key.
+Input: `media_surface=wordpress_native_media_v1`, `action`, suggestion_only
+write_posture and direct_wordpress_write=false. Search adds only `query`;
+withdraw adds `generation` (1-64 ASCII alphanumerics, `_` or `-`) and `items`
+(mapping 1-100 canonical IDs to old JPEG digests) in one locked transaction.
+Index adds `attachment_id`, `sha256` and a
+site-owned unexpired JPEG `source_artifact_id`. No arbitrary URL or raw media.
+The WP transport excludes password-protected attachments and parents, including
+unlocked sessions. A media grant is not evidence that a draft is public.

@@ -239,6 +239,7 @@ from app.domain.service_settings import (
     media_recognition_window_is_open,
     resolve_media_recognition_policy,
 )
+from app.domain.site_knowledge import native_media
 from app.domain.site_knowledge.article_embedding import (
     ARTICLE_SPACE,
     ArticleEmbeddingGrant,
@@ -806,8 +807,13 @@ class RuntimeService:
                 idempotency_key=request.idempotency_key,
                 request_fingerprint=request_fingerprint,
             )
+            media = "media_surface" in request.input_payload
+            if media:
+                merged_policy[native_media.MEDIA] = native_media.admit_media(
+                    session, self.settings, request,
+                )
             # Scope a verified shared account to one isolated site, not global Settings.
-            vl = self.article_embedding_grant
+            vl = None if media else self.article_embedding_grant
             change = "index_surface" in request.input_payload
             if change and not (
                 request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
@@ -850,6 +856,10 @@ class RuntimeService:
                 ]
             if existing is not None:
                 previous = existing.policy_json or {}
+                if media and previous.get(native_media.MEDIA) != merged_policy[native_media.MEDIA]:
+                    raise RuntimeErrorBase(
+                        409, "site_knowledge.scope_invalid", "Media grant changed"
+                    )
                 if ARTICLE_SPACE in previous or ARTICLE_SPACE in merged_policy:
                     if (previous.get(ARTICLE_SPACE) != merged_policy.get(ARTICLE_SPACE)
                             or previous.get("rerank_price_cny")
@@ -866,7 +876,7 @@ class RuntimeService:
                 )
 
             if (
-                ARTICLE_SPACE not in merged_policy
+                not media and ARTICLE_SPACE not in merged_policy
                 and self.settings.site_knowledge_embedding_provider
                 == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
                 and self.settings.site_knowledge_embedding_model == VL_MODEL
@@ -968,11 +978,12 @@ class RuntimeService:
                 self.run_lifecycle_service.publish_queue_signal(run.run_id)
                 return response
 
-            self._execute_site_knowledge_run(
-                run,
-                repository=repository,
-                input_payload=request.input_payload,
-            )
+            if media:
+                self._execute_native_media(run, repository, request.input_payload)
+            else:
+                self._execute_site_knowledge_run(
+                    run, repository=repository, input_payload=request.input_payload,
+                )
             session.commit()
             return self._build_execution_response(
                 run,
@@ -3495,6 +3506,32 @@ class RuntimeService:
         flag_modified(run, "policy_json")
         policy.clear()
         policy.update(updated_policy)
+
+    def _execute_native_media(
+        self, run: RunRecord, repository: RuntimeRepository, payload: dict[str, Any],
+    ) -> None:
+        repository.session.commit()
+        try:
+            limit = None
+            if payload["action"] == "index":
+                _, _, limit = self._resolve_site_knowledge_account_limit(
+                    repository=repository, site_id=run.site_id,
+                )
+                repository.session.commit()
+            result = native_media.dispatch_media(
+                self.settings, self.provider_execution_service, self.artifact_store,
+                run, payload, limit,
+            )
+        except (ProviderExecutionError, ArtifactInputError) as error:
+            self.run_lifecycle_service.fail_run(
+                repository, run, error_code=error.error_code,
+                error_message="Media operation unavailable", fallback_used=False,
+            )
+            return
+        self.run_lifecycle_service.succeed_run(
+            repository, run, result_json=result, provider_id="site_knowledge",
+            model_id="site-knowledge-managed", instance_id="cloud-runtime", fallback_used=False,
+        )
 
     def _execute_site_knowledge_run(
         self,

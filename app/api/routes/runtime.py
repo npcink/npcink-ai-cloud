@@ -469,7 +469,8 @@ def _resolve_runtime_fields(payload: RuntimePayload) -> _RuntimeFields:
             SITE_KNOWLEDGE_ABILITY_FAMILY,
             kind or SITE_KNOWLEDGE_EXECUTION_KIND,
             profile or SITE_KNOWLEDGE_PROFILE_ID,
-            SITE_KNOWLEDGE_DATA_CLASSIFICATION,
+            payload.data_classification if "media_surface" in payload.input
+            else SITE_KNOWLEDGE_DATA_CLASSIFICATION,
         )
     if name in WEB_SEARCH_ABILITIES:
         return _RuntimeFields(
