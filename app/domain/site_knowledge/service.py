@@ -64,6 +64,7 @@ from app.domain.site_knowledge.contracts import (
     normalize_media_source_page,
     normalize_source_items,
     normalize_source_passages,
+    valid_article_change,
     validate_site_knowledge_runtime_contract,
 )
 from app.domain.site_knowledge.delivery_evidence import normalize_delivery_evidence
@@ -265,8 +266,14 @@ class SiteKnowledgeService:
             )
         # Refuse before maintenance, withdrawals or rebuild can touch an existing index.
         pending: list[dict[str, Any]] | None = None
+        article_change = bool(self.article_index and site_id == self.article_index)
+        if (self.article_index or "index_surface" in input_payload) and not (
+            article_change and valid_article_change(input_payload)
+        ):
+            raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Unbound change")
         if (
             sync_mode != "delete"
+            and not (article_change and input_payload.get("withdrawn_post_ids"))
             and self.embedding_provider_id == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
         ):
             self._require_embedding_pricing()
@@ -558,8 +565,8 @@ class SiteKnowledgeService:
                 source_id=source_id,
             )
             if (
-                incremental_media_refresh
-                and source_type == "media"
+                ((incremental_media_refresh and source_type == "media")
+                 or (article_change and source_type == "post"))
                 and existing_document
                 and self.repository.document_content_hash(
                     site_id=site_id,
@@ -639,7 +646,7 @@ class SiteKnowledgeService:
             accepted_documents += 1
             chunks = self._build_chunks(
                 normalized,
-                site_id=site_id,
+                site_id=self.budget_run.site_id if article_change and self.budget_run else site_id,
                 run_id=run_id,
                 ability_name=SITE_KNOWLEDGE_SYNC_ABILITY,
                 max_chunks=allowed_chunks,

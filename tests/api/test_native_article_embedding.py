@@ -542,3 +542,174 @@ def test_managed_article_top_three(pilot, mode):
             assert calls[0].tokens_in == 33
             claims = session.query(ProviderBudgetClaim).filter_by(run_id=calls[0].run_id).all()
             assert len(claims) == 4 and all(c.status == "reconciled" for c in claims)
+
+
+def test_automatic_article_lifecycle(pilot, monkeypatch):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import (
+        AccountEntitlementSnapshot,
+        PlanVersion,
+        RunRecord,
+        Site,
+        SiteKnowledgeChunk,
+        SiteKnowledgeDocument,
+    )
+    from app.domain.site_knowledge.article_embedding import reader_key
+
+    url, settings, queue, client, grant, sent = pilot
+    client.app.state.services.article_embedding_grant = None
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+    )
+
+    revision = 0
+
+    def enqueue(key, text="", *, status=200, **extra):
+        nonlocal revision
+        revision += 1
+        body = safe(_sync_payload())
+        body["input"] = dict(
+            contract_version="native_article_change.v1",
+            source_revision=revision,
+            index_surface="wordpress_native_articles_v1",
+            sync_mode="refresh",
+            post_ids=[123],
+            withdrawn_post_ids=[] if text else [123],
+            documents=[
+                dict(
+                    post_id=123,
+                    post_type="post",
+                    post_status="publish",
+                    title="Public",
+                    content_excerpt=text,
+                )
+            ]
+            if text
+            else [],
+            direct_wordpress_write=False,
+            write_posture="suggestion_only",
+        )
+        body["input"].update(extra)
+        resp = _execute(client, body, nonce=key, idempotency_key=key)
+        assert resp["status_code"] == status, str(resp)[:600]
+        if status == 200:
+            assert resp["json"]["data"]["status"] == "queued"
+
+    def process(visible, calls, status="succeeded"):
+        result = worker.process_next_queued_run(timeout_seconds=0)
+        assert result["status"] == status, result
+        assert len(sent) == calls
+        with get_session(url) as session:
+            for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+                rows = session.query(model).all()
+                assert [(r.site_id, r.post_id) for r in rows] == (
+                    [("site_beta", 123)] if visible else []
+                )
+            if status == "succeeded":
+                assert session.get(Site, "site_beta").metadata_json["article_revisions"] == {
+                    "123": revision
+                }
+
+    enqueue("no-binding", "test", status=403)
+    with get_session(url) as session:
+        src = session.get(Site, "site_alpha")
+        dst = session.get(Site, "site_beta")
+        dst.account_id = src.account_id
+        dst.metadata_json = {"article_source_site": src.site_id, "digest": "current"}
+        session.add(
+            ServiceSetting(
+                setting_id=reader_key(src.site_id),
+                setting_kind="native_article_reader",
+                enabled=True,
+                status="ready",
+                config_json=dict(
+                    site_id=src.site_id,
+                    index=dst.site_id,
+                    manifest="current",
+                    incremental=True,
+                    account_revision=grant.account_revision,
+                    price_revision="fixture",
+                    price_input=0.7,
+                    probe_revision=VL_PROBE_REVISION,
+                ),
+            )
+        )
+        session.commit()
+    enqueue("invalid-revision", status=400, source_revision=True)
+    enqueue("legacy", "test", status=400, contract_version="site_knowledge_sync.v1")
+    enqueue("mismatch", status=400, withdrawn_post_ids=[124])
+    enqueue("overlap", "test", status=400, withdrawn_post_ids=[123])
+    enqueue("rebuild", "test", status=400, sync_mode="rebuild")
+    enqueue("hidden", "[hide]example[/hide]", status=400)
+    enqueue("extra", "test", status=400, comments=[])
+    enqueue("revoked", "must not dispatch")
+    with get_session(url) as session:
+        row = session.get(ServiceSetting, reader_key("site_alpha"))
+        row.config_json = dict(row.config_json, incremental=False)
+        session.commit()
+    process(False, 0, "failed")
+    enqueue("disabled", "test", status=403)
+    with get_session(url) as session:
+        row = session.get(ServiceSetting, reader_key("site_alpha"))
+        row.config_json = dict(row.config_json, incremental=True)
+        target = session.get(Site, "site_beta")
+        target.metadata_json = dict(target.metadata_json, article_source_site="other")
+        session.commit()
+    enqueue("wrong-source", status=403)
+    with get_session(url) as session:
+        target = session.get(Site, "site_beta")
+        target.metadata_json = dict(target.metadata_json, article_source_site="site_alpha")
+        session.commit()
+    enqueue("publish", "first")
+    process(True, 1)
+    enqueue("unchanged", "first")
+    process(True, 1)
+    enqueue("edit", "second")
+    process(True, 2)
+    assert "second" in sent[-1]
+
+    with get_session(url) as session:
+        for model in (AccountEntitlementSnapshot, PlanVersion):
+            session.query(model).update({"concurrency_json": {"max_active_runs": 2}})
+        session.commit()
+    enqueue("obsolete", "old")
+    enqueue("private")
+    process(True, 2, "failed")
+    process(False, 2)
+    enqueue("delayed", "late public request", status=409, source_revision=revision - 1)
+    enqueue("trash")
+    process(False, 2)
+    enqueue("restore", "third")
+    process(True, 3)
+    # Simulate a withdrawal admitted between two chunk budget transactions.
+    enqueue("multi-segment", "a" * 1700)
+    with monkeypatch.context() as patch:
+        checks = iter((True, False))
+
+        def segment_check(*args, lock=False):
+            assert lock is True
+            return next(checks)
+
+        patch.setattr("app.domain.runtime.provider_budget.article_fence", segment_check)
+        process(True, 4, "failed")
+    assert list(checks) == []
+    with get_session(url) as session:
+        session.query(ProviderConnection).update({"enabled": False})
+        session.commit()
+    enqueue("backend-drift")
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.settings, "site_knowledge_vector_backend", "zilliz")
+        process(True, 4, "failed")
+    enqueue("password")
+    process(False, 4)
+    with get_session(url) as session:
+        calls = session.query(ProviderCallRecord).filter_by(model_id=VL_MODEL).all()
+        runs = (
+            session.query(RunRecord).filter(RunRecord.run_id.in_([c.run_id for c in calls])).all()
+        )
+        assert len(calls) == len(runs) == 4 and all(r.site_id == "site_alpha" for r in runs)
+        claims = session.query(ProviderBudgetClaim).all()
+        assert len(claims) == 8 and all(c.status == "reconciled" for c in claims)

@@ -15,6 +15,7 @@ from app.core.db import get_session
 from app.core.models import ProviderConnection, ServiceSetting, Site
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge.article_vectors import ArticleVectors
+from app.domain.site_knowledge.contracts import valid_article_change
 from app.domain.site_knowledge.vector_profile_contract import (
     RERANK_MODEL,
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
@@ -54,6 +55,7 @@ class ArticleEmbeddingGrant:
     read_index: str = ""
     manifest: str = ""
     managed: bool = False
+    incremental: bool = False
     rank_price: float | None = None
     rank_revision: str = ""
 
@@ -68,7 +70,9 @@ class ArticleEmbeddingGrant:
             binding.update(index=self.read_index, manifest=self.manifest)
         return binding
 
-    def quote(self, session: Session, site_id: str) -> dict[str, object] | None:
+    def quote(
+        self, session: Session, site_id: str, *, sync: bool = False
+    ) -> dict[str, object] | None:
         if (
             site_id != self.site_id
             or not site_id
@@ -89,23 +93,8 @@ class ArticleEmbeddingGrant:
                 return None
             if current != self:
                 return None
-        if self.read_index:
-            source = session.get(Site, site_id, populate_existing=True)
-            target = session.get(Site, self.read_index, populate_existing=True)
-            if (
-                not source
-                or not target
-                or source is target
-                or self.refresh_ids
-                or not source.account_id
-                or source.account_id != target.account_id
-                or source.status != "active"
-                or target.status != "active"
-                or not self.manifest
-                or (target.metadata_json or {}).get("digest") != self.manifest
-                or (target.metadata_json or {}).get("article_source_site") != site_id
-            ):
-                return None
+        if self.read_index and not self.owns_index(session, site_id):
+            return None
         rows = session.scalars(
             select(ProviderConnection)
             .where(ProviderConnection.enabled.is_(True))
@@ -133,8 +122,29 @@ class ArticleEmbeddingGrant:
             "model_id": VL_MODEL,
             "price_input": self.price_input,
             "route": provider_connection_route(row).identity,
-            "max_input_tokens": self.max_input_tokens,
+            "max_input_tokens": 3600 if sync and self.incremental else self.max_input_tokens,
         }
+
+    def owns_index(self, session: Session, site_id: str) -> bool:
+        if self.site_id != site_id or not self.read_index:
+            return False
+        source = session.get(Site, site_id, populate_existing=True)
+        target = session.get(Site, self.read_index, populate_existing=True)
+        if (
+            not source
+            or not target
+            or source is target
+            or self.refresh_ids
+            or not source.account_id
+            or source.account_id != target.account_id
+            or source.status != "active"
+            or target.status != "active"
+            or not self.manifest
+            or (target.metadata_json or {}).get("digest") != self.manifest
+            or (target.metadata_json or {}).get("article_source_site") != site_id
+        ):
+            return False
+        return True
 
     def rank_quote(self, embedding: dict[str, object]) -> dict[str, object] | None:
         if not (self.managed and self.read_index and self.rank_price and self.rank_revision):
@@ -149,6 +159,8 @@ class ArticleEmbeddingGrant:
         }
 
     def permits_refresh(self, payload: dict) -> bool:
+        if self.managed:
+            return self.incremental and bool(self.read_index) and valid_article_change(payload)
         docs = payload.get("documents")
         return (
             not self.read_index
@@ -196,6 +208,7 @@ def _reader(
     probe: str,
     rank_price: float | None,
     rank_revision: str,
+    incremental: bool,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -204,6 +217,7 @@ def _reader(
         price_id,
         price,
         1024,
+        incremental=incremental,
         read_index=index,
         manifest=digest,
         managed=True,
@@ -254,9 +268,47 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg["probe_revision"],
         rank["price_input"] if rank else None,
         rank["revision"] if rank else "",
+        cfg.get("incremental") is True,
     )
 
 
 def configured_reader(database_url: str, site_id: str) -> ArticleEmbeddingGrant | None:
     with get_session(database_url) as session:
         return _configured_reader(session, site_id)
+
+
+def article_fence(
+    session: Session,
+    grant: ArticleEmbeddingGrant,
+    post_id: int,
+    revision: int,
+    *,
+    admit: bool = False,
+    lock: bool = False,
+) -> bool:
+    """Keep the source high-water mark even after withdrawal or a failed run."""
+    site = session.get(
+        Site, grant.read_index, with_for_update=admit or lock, populate_existing=True
+    )
+    if not site or not grant.owns_index(session, grant.site_id):
+        return False
+    metadata = dict(site.metadata_json or {})
+    versions = dict(metadata.get("article_revisions", {}))
+    key = str(post_id)
+    if not admit:
+        return versions.get(key) == revision
+    if revision <= versions.get(key, 0):
+        return False
+    # One integer per changed post, not a pending-run buffer. Same-key retries
+    # return the previously admitted run before entering this transaction.
+    versions[key] = revision
+    site.metadata_json = {**metadata, "article_revisions": versions}
+    session.flush()
+    return True
+
+
+def _configured_for_change(session: Session, site_id: str) -> ArticleEmbeddingGrant | None:
+    try:
+        return _configured_reader(session, site_id)
+    except RuntimeErrorBase:
+        return None

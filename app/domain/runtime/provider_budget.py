@@ -91,6 +91,7 @@ from app.domain.site_knowledge.article_embedding import (
     ARTICLE_SPACE,
     ArticleEmbeddingGrant,
     account_revision,
+    article_fence,
 )
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -497,8 +498,20 @@ class ProviderBudgetService:
         shared = ARTICLE_SPACE in article_policy
         if shared and (self.article_grant is None
                        or self.article_grant.binding != article_policy[ARTICLE_SPACE]
-                       or self.article_grant.quote(session, run.site_id) != quote):
+                       or self.article_grant.quote(
+                           session, run.site_id,
+                           sync=run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                       ) != quote):
             raise self._native_budget_error("article embedding authorization changed")
+        if (shared and self.article_grant and self.article_grant.managed
+                and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY):
+            change = article_policy.get("article_revision")
+            if (not isinstance(change, list) or len(change) != 2
+                    # Serialize with withdrawal admission until the budget commit, never HTTP.
+                    or not article_fence(
+                        session, self.article_grant, change[0], change[1], lock=True
+                    )):
+                raise self._native_budget_error("superseded article segment")
         slot = getattr(provider, "provider_connection_id", None) if shared else VL_CONNECTION_ID
         row = session.get(ProviderConnection, slot) if slot else None
         if (
@@ -577,7 +590,7 @@ class ProviderBudgetService:
                 # Allow at most 4KiB per pair including repeated query, leaving
                 # most of each prepaid 32K context for protocol/template overhead.
                 or any(len(query.encode()) + len(d.encode()) > 4096 for d in documents)
-                or type(provider) is not SiliconFlowProviderAdapter
+                or provider is None or type(provider) is not SiliconFlowProviderAdapter
             ):
                 raise self._native_budget_error("article rerank authorization changed")
             slot = getattr(provider, "provider_connection_id", None)

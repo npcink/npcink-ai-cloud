@@ -89,6 +89,14 @@ New searches and non-delete syncs (inline or queued) return HTTP 503
 CNY limits set. No run, debit, queue signal or dispatch is created. Existing matching
 runs (including failures) replay first. Status, delete and local queries are unaffected.
 
+### WordPress native article incremental lifecycle (development opt-in)
+
+The native article reader may be enabled only with an explicit development binding. WordPress Addon is the change producer; Cloud owns the isolated index, provider calls, metering and atomic last-change fence. The producer records a durable per-post marker and debounces delivery without blocking the editor save. It reads only the anonymous public REST view, never administrator `post_content`; hidden, password/member/download and other protected material is removed or the delivery is refused.
+
+Each change is a single-post `native_article_change.v1` input under the outer `site_knowledge_sync.v1` ability. It contains only `contract_version=native_article_change.v1`, `source_revision` (strictly increasing positive signed 64-bit WordPress event number), `index_surface=wordpress_native_articles_v1`, `sync_mode=refresh`, one `post_ids` entry, either one sanitized published document or one `withdrawn_post_ids` entry, `write_posture=suggestion_only`, and `direct_wordpress_write=false`. The isolated index is updated only when the hash changes. Publish-to-private, draft, password, trash and deletion send an ID-only withdrawal and do not call an embedding model. Re-publication sends a fresh document. Set `incremental: true` on the verified reader only after both API and worker have upgraded. The index retains one high-water integer per changed post including withdrawals; do not reset the source counter or roll back an index independently. An idempotent retry uses the same key and version. Check the revision at admission, before each segment budget claim and at SQL commit. Already in-flight provider requests cannot be recalled. Cloud rejects stale/superseded changes; a late old refresh cannot resurrect a withdrawn article. Failed delivery remains durable for local retry, while a terminal paid refresh is not blindly repeated.
+
+This lifecycle is separate from the existing generic site-knowledge sync buffer. Historical missing IDs in that buffer are not interpreted as native article withdrawals and are not purged by this feature. Media and frontend search remain outside this contract.
+
 ### WordPress native article list (explicit opt-in)
 
 For the same signed search, set `input.search_surface=wordpress_native_articles_v1`,
