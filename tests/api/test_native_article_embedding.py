@@ -98,7 +98,17 @@ def pilot(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "mode", ["success", "revoked", "price", "rotation", "regrant", "unfunded", "wrong_ids"]
+    "mode",
+    [
+        "success",
+        "revoked",
+        "price",
+        "rotation",
+        "regrant",
+        "stale_adapter",
+        "unfunded",
+        "wrong_ids",
+    ],
 )
 def test_signed_article_vl(pilot, mode):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
@@ -136,6 +146,8 @@ def test_signed_article_vl(pilot, mode):
         runtime_queue=queue,
         article_embedding_grant=grant,
     )
+    if mode == "stale_adapter":
+        worker.providers["siliconflow"].api_key = "obsolete-fixture"
     result = worker.process_next_queued_run(timeout_seconds=0)
     if mode != "success":
         assert result["status"] == "failed" and not sent
@@ -374,4 +386,21 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
         assert response["status_code"] == 503 and not sent
     else:
         assert response["json"]["data"]["result"]["results"][0]["post_id"] == 123
+        assert sent == ["needle"]
+
+        query = safe(_native_articles())
+        assert _execute(client, query, nonce="repeat")["json"]["data"]["idempotent_replay"]
+        if fault == "none":
+            client.app.state.services.article_embedding_grant = None
+            assert _execute(client, query, nonce="removed")["status_code"] == 409
+            client.app.state.services.article_embedding_grant = replace(reader, manifest="new")
+            with get_session(url) as session:
+                target = session.get(Site, "site_beta")
+                target.metadata_json = {**target.metadata_json, "digest": "new"}
+                session.commit()
+            assert _execute(client, query, nonce="rebound")["status_code"] == 409
+        with get_session(url) as session:
+            session.get(Site, "site_beta").account_id = "other"
+            session.commit()
+        assert _execute(client, query, nonce="transferred")["status_code"] == 503
         assert sent == ["needle"]

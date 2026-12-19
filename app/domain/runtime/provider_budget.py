@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -33,12 +34,14 @@ from app.adapters.providers.openai import (
 )
 from app.adapters.providers.registry import (
     EXECUTION_PROVIDER_SOURCE_ROLES,
+    _decrypt_connection_credential,
     connection_can_supply_credential,
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.core.config import Settings
 from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
@@ -182,7 +185,9 @@ class ProviderBudgetService:
     """Single pre-dispatch spend fuse for every hosted provider attempt."""
 
     def __init__(self, now_factory: Callable[[], datetime] | None = None, *,
-                 article_grant: ArticleEmbeddingGrant | None = None) -> None:
+                 article_grant: ArticleEmbeddingGrant | None = None,
+                 article_settings: Settings | None = None) -> None:
+        self.article_settings = article_settings
         self.article_grant = article_grant
         self.now_factory = now_factory or (lambda: datetime.now(UTC))
 
@@ -511,6 +516,10 @@ class ProviderBudgetService:
             or getattr(provider, "connection_route", None)
             != (route := provider_connection_route(row))
             or quote["route"] != route.identity
+            or (shared and (self.article_settings is None or not hmac.compare_digest(
+                str(provider.api_key).encode(),
+                _decrypt_connection_credential(self.article_settings, row).encode(),
+            )))
         ):
             raise self._native_budget_error("embedding route is not verified")
         attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, request.instance_id, 0)

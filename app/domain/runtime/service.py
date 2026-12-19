@@ -454,7 +454,9 @@ class RuntimeService:
             input_preprocessor=self._preprocess_provider_input,
             output_preparer=self._prepare_provider_output,
             output_finalizer=self._finalize_provider_output,
-            budget_guard=ProviderBudgetService(article_grant=article_embedding_grant),
+            budget_guard=ProviderBudgetService(
+                article_grant=article_embedding_grant, article_settings=self.settings
+            ),
         )
 
     def _validate_runtime_ingress(self, request: RuntimeRequest) -> None:
@@ -799,14 +801,6 @@ class RuntimeService:
                 idempotency_key=request.idempotency_key,
                 request_fingerprint=request_fingerprint,
             )
-            if existing is not None:
-                session.commit()
-                return self._build_execution_response(
-                    existing,
-                    repository=repository,
-                    idempotent_replay=True,
-                )
-
             # Scope a verified shared account to one isolated site, not global Settings.
             vl = self.article_embedding_grant
             if (vl is not None and vl.site_id == request.site_id
@@ -831,8 +825,25 @@ class RuntimeService:
                                            "Verified article embedding price required")
                 merged_policy[ARTICLE_SPACE] = vl.binding
                 merged_policy["embedding_price_cny"] = quote
-            elif (
-                self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+
+            if existing is not None:
+                previous = existing.policy_json or {}
+                if ARTICLE_SPACE in previous or ARTICLE_SPACE in merged_policy:
+                    if (previous.get(ARTICLE_SPACE) != merged_policy.get(ARTICLE_SPACE)
+                            or previous.get("embedding_price_cny")
+                            != merged_policy.get("embedding_price_cny")):
+                        raise RuntimeErrorBase(409, "site_knowledge.scope_invalid",
+                                               "Article authorization changed")
+                session.commit()
+                return self._build_execution_response(
+                    existing,
+                    repository=repository,
+                    idempotent_replay=True,
+                )
+
+            if (
+                ARTICLE_SPACE not in merged_policy
+                and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
                 and self.settings.site_knowledge_embedding_model == VL_MODEL
                 and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
                 and not (
