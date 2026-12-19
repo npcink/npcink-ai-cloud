@@ -1152,8 +1152,9 @@ Only test/development `postgres_json` is eligible. No new table or credential.
   permission before delivery. Only a JPEG derivative (≤768px, ≤1 MiB) reaches
   Cloud, re-encoded without metadata. No source URL, title, ALT or original.
   An unchanged indexed fingerprint skips dispatch. The trusted withdrawal
-  caller uses the previous digest, not a replacement's digest. Removal shrinks the manifest, changing its policy hash without rotating
-  the generation. Old generations cannot remove regranted bytes. Recheck under
+  caller uses the previous digest, not a replacement's digest. Manual removal changes the policy hash without rotating the generation.
+  Host removal rotates it; a stale host must refresh and collect a new snapshot.
+  Disabling host sync preserves unchanged attachment billing epochs. Old generations cannot remove regranted bytes. Recheck under
   the index lock before publishing; never hold that lock over provider HTTP.
 * Only 4096D finite, nonzero single vectors are eligible. Require explicit
   image usage and total = prompt + image, with zero output. No guessing missing

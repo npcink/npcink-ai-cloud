@@ -29,6 +29,7 @@ from app.core.db import begin_sqlite_write, get_session
 from app.core.models import ProviderConnection, RunRecord, ServiceSetting, Site, SiteKnowledgeChunk
 from app.domain.media_artifacts.input_loading import load_artifact_input
 from app.domain.media_artifacts.store import ArtifactStore
+from app.domain.runtime.data_guard import find_runtime_data_guard_finding
 from app.domain.runtime.errors import RuntimeErrorBase, RuntimeExecutionContractError
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.provider_execution import (
@@ -167,7 +168,7 @@ def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -
     if grant is None:
         raise ProviderExecutionError("provider.invalid_request", "Missing grant", retryable=False)
     metadata = grant.metadata_json or {}
-    epochs = cfg.get("host_epochs", {}) if cfg.get("host_sync_v1") else {}
+    epochs = cfg.get("host_epochs", {})
     keys = {
         k: sha256(f"{k}:{epochs.get(k, cfg['generation'])}:{digest}".encode()).hexdigest()
         for k, digest in cfg["items"].items()
@@ -427,6 +428,9 @@ def _withdrawal_valid(items: Any, generation: Any, *, allow_empty: bool = False)
 
 def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
     generation = uuid4().hex
+    # Generate a value that the signed withdrawal guard will accept unchanged.
+    while find_runtime_data_guard_finding(generation):
+        generation = uuid4().hex
     previous = cfg["generation"]
     epochs = cfg.get("host_epochs", {})
     return {

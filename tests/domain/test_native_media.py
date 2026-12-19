@@ -35,6 +35,7 @@ from app.domain.site_knowledge.native_media import (
     VL_SPACE_ID,
     _rank_media,
     execute_media,
+    host_revision,
     media_index_id,
     media_policy,
     withdraw_media,
@@ -514,6 +515,17 @@ def test_image_claim_spans_distinct_runs(pilot, ambiguous):
         if ambiguous:
             with pytest.raises(ProviderExecutionError):
                 pending.result()
+            # Unrelated rotation followed by disabling host enrollment must not
+            # let the second run re-bill the unchanged first attachment.
+            with get_session(settings.database_url) as s:
+                grant = s.get(ServiceSetting, INDEX)
+                cfg = host_revision(
+                    dict(grant.config_json, host_sync_v1="a" * 64), {"7": DIGEST, "8": "b" * 64}
+                )
+                del cfg["host_sync_v1"]
+                grant.config_json = cfg
+                s.get(RunRecord, "query").policy_json = media_policy(cfg, DIGEST, 7)
+                s.commit()
             with pytest.raises(ProviderExecutionError):
                 second()
         else:
@@ -525,3 +537,11 @@ def test_image_claim_spans_distinct_runs(pilot, ambiguous):
         assert len(claims) == 2  # daily and monthly for one call
         assert all(c.run_id == RUN_ID and c.status == "reconciled" for c in claims)
         assert all((c.actual_cost is None) == ambiguous for c in claims)
+
+
+def test_host_revision_avoids_phone_like_generation(monkeypatch):
+    from uuid import UUID
+
+    values = iter([UUID("1234567890" + "a" * 22), UUID("b" * 32)])
+    monkeypatch.setattr("app.domain.site_knowledge.native_media.uuid4", lambda: next(values))
+    assert host_revision({"generation": "g1", "items": {}}, {})["generation"] == "b" * 32
