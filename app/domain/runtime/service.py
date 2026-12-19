@@ -843,7 +843,8 @@ class RuntimeService:
 
             if (
                 ARTICLE_SPACE not in merged_policy
-                and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                and self.settings.site_knowledge_embedding_provider
+                == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
                 and self.settings.site_knowledge_embedding_model == VL_MODEL
                 and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
                 and not (
