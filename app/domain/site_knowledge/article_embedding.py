@@ -16,6 +16,7 @@ from app.core.models import ProviderConnection, ServiceSetting, Site
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.vector_profile_contract import (
+    RERANK_MODEL,
     SITE_KNOWLEDGE_VECTOR_BASE_URL,
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
     VL_CONNECTION_ID,
@@ -24,6 +25,9 @@ from app.domain.site_knowledge.vector_profile_contract import (
     VL_SPACE_ID,
 )
 
+# Operator-confirmed full 32K context per query/document pair, including template.
+# Only short text pairs, never additional chunks. See native reader contract.
+ARTICLE_RANK_CAP = 3 * 32768
 ARTICLE_SPACE = "native_article_embedding_space"
 
 
@@ -50,6 +54,8 @@ class ArticleEmbeddingGrant:
     read_index: str = ""
     manifest: str = ""
     managed: bool = False
+    rank_price: float | None = None
+    rank_revision: str = ""
 
     vectors: ArticleVectors = field(
         default_factory=ArticleVectors, init=False, repr=False, compare=False
@@ -130,6 +136,18 @@ class ArticleEmbeddingGrant:
             "max_input_tokens": self.max_input_tokens,
         }
 
+    def rank_quote(self, embedding: dict[str, object]) -> dict[str, object] | None:
+        if not (self.managed and self.read_index and self.rank_price and self.rank_revision):
+            return None
+        return {
+            **embedding,
+            "source": "operator_rerank_price_cny",
+            "model_id": RERANK_MODEL,
+            "revision": self.rank_revision,
+            "price_input": self.rank_price,
+            "max_input_tokens": ARTICLE_RANK_CAP,
+        }
+
     def permits_refresh(self, payload: dict) -> bool:
         docs = payload.get("documents")
         return (
@@ -169,7 +187,15 @@ def reader_key(site_id: str) -> str:
 
 @lru_cache(maxsize=1)
 def _reader(
-    site: str, index: str, digest: str, revision: str, price_id: str, price: float, probe: str
+    site: str,
+    index: str,
+    digest: str,
+    revision: str,
+    price_id: str,
+    price: float,
+    probe: str,
+    rank_price: float | None,
+    rank_revision: str,
 ) -> ArticleEmbeddingGrant:
     return ArticleEmbeddingGrant(
         site,
@@ -181,6 +207,8 @@ def _reader(
         read_index=index,
         manifest=digest,
         managed=True,
+        rank_price=rank_price,
+        rank_revision=rank_revision,
     )
 
 
@@ -203,6 +231,19 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         or not 0 < cfg["price_input"] <= 1e9
     ):
         raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Article reader unavailable")
+    rank = cfg.get("rerank")
+    if "rerank" in cfg and not (
+        isinstance(rank, dict)
+        and set(rank) == {"model", "revision", "price_input", "max_input_tokens"}
+        and type(rank["max_input_tokens"]) is int
+        and rank["max_input_tokens"] == ARTICLE_RANK_CAP
+        and rank["model"] == RERANK_MODEL
+        and isinstance(rank["revision"], str)
+        and rank["revision"].strip()
+        and type(rank["price_input"]) in (int, float)
+        and 0 < rank["price_input"] <= 1e9
+    ):
+        raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Invalid ranking quote")
     return _reader(
         site_id,
         cfg["index"],
@@ -211,6 +252,8 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
         cfg["price_revision"],
         cfg["price_input"],
         cfg["probe_revision"],
+        rank["price_input"] if rank else None,
+        rank["revision"] if rank else "",
     )
 
 

@@ -14,7 +14,7 @@ from app.adapters.providers.base import (
 )
 from app.adapters.providers.compatibility import read_openai_usage
 from app.adapters.providers.openai import OpenAIProviderAdapter
-from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_MODEL
+from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL, VL_DIMENSIONS, VL_MODEL
 
 
 class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
@@ -22,6 +22,15 @@ class SiliconFlowProviderAdapter(OpenAIProviderAdapter):
     provider_id = "siliconflow"
     display_name = "SiliconFlow"
     adapter_type = "siliconflow"
+
+    def rank_articles(self, query: str, documents: list[str]) -> httpx.Response:
+        """Only called after the managed reader's independent rerank budget claim."""
+        with httpx.Client(transport=self.transport, trust_env=False, timeout=0.8) as client:
+            return client.post(
+                f"{self.direct_image_origin}/rerank", headers=self._build_http_headers(),
+                follow_redirects=False, json={"model": RERANK_MODEL, "query": query,
+                    "documents": documents, "top_n": len(documents), "return_documents": False},
+            ).raise_for_status()
 
     def __init__(
         self,
