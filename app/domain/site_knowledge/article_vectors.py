@@ -6,8 +6,9 @@ import math
 from array import array
 from datetime import datetime
 from threading import Lock
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Row, select
 from sqlalchemy.orm import Session
 
 from app.core.models import SiteKnowledgeChunk as Chunk
@@ -19,7 +20,7 @@ from app.domain.site_knowledge.vector_profile_contract import VL_DIMENSIONS, VL_
 Revision = tuple[str, str, int, int, int, datetime, str]
 
 
-def _revision(row) -> Revision:
+def _revision(row: Chunk | Row[Any]) -> Revision:
     return (
         row.site_id,
         row.embedding_model,

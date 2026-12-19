@@ -488,9 +488,10 @@ class ProviderBudgetService:
             or len(request.input_payload["text"].encode()) > quote["max_input_tokens"]
         ):
             raise self._native_budget_error("invalid embedding request or frozen quote")
-        shared = ARTICLE_SPACE in run.policy_json
+        article_policy = run.policy_json or {}
+        shared = ARTICLE_SPACE in article_policy
         if shared and (self.article_grant is None
-                       or self.article_grant.binding != run.policy_json[ARTICLE_SPACE]
+                       or self.article_grant.binding != article_policy[ARTICLE_SPACE]
                        or self.article_grant.quote(session, run.site_id) != quote):
             raise self._native_budget_error("article embedding authorization changed")
         slot = getattr(provider, "provider_connection_id", None) if shared else VL_CONNECTION_ID

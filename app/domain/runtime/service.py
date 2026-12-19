@@ -3506,13 +3506,14 @@ class RuntimeService:
             repository.session.commit()
 
         try:
-            if ARTICLE_SPACE in (run.policy_json or {}):
+            article_policy = run.policy_json or {}
+            if ARTICLE_SPACE in article_policy:
                 vl = self.article_embedding_grant
                 if (vl is None or self.settings.environment not in {"development", "test"}
-                        or run.policy_json[ARTICLE_SPACE] != vl.binding
+                        or article_policy[ARTICLE_SPACE] != vl.binding
                         or (is_sync and not vl.permits_refresh(payload))
                         or not (quote := vl.quote(repository.session, run.site_id))
-                        or quote != run.policy_json.get("embedding_price_cny")):
+                        or quote != article_policy.get("embedding_price_cny")):
                     raise SiteKnowledgeBackendError(
                         "provider.budget_configuration_missing", "Article embedding grant changed"
                     )
