@@ -326,6 +326,7 @@ def valid_article_change(payload: dict) -> bool:
         != {
             "contract_version",
             "index_surface",
+            "source_revision",
             "sync_mode",
             "post_ids",
             "documents",
@@ -333,6 +334,8 @@ def valid_article_change(payload: dict) -> bool:
             "write_posture",
             "direct_wordpress_write",
         }
+        or type(payload["source_revision"]) is not int
+        or not 0 < payload["source_revision"] < 2**63
         or payload["index_surface"] != NATIVE_ARTICLES_SURFACE
         or payload["sync_mode"] != "refresh"
         or payload["contract_version"] != ARTICLE_CHANGE_VERSION

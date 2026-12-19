@@ -544,7 +544,7 @@ def test_managed_article_top_three(pilot, mode):
             assert len(claims) == 4 and all(c.status == "reconciled" for c in claims)
 
 
-def test_automatic_article_lifecycle(pilot):
+def test_automatic_article_lifecycle(pilot, monkeypatch):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import (
         AccountEntitlementSnapshot,
@@ -565,10 +565,15 @@ def test_automatic_article_lifecycle(pilot):
         runtime_queue=queue,
     )
 
+    revision = 0
+
     def enqueue(key, text="", *, status=200, **extra):
+        nonlocal revision
+        revision += 1
         body = safe(_sync_payload())
         body["input"] = dict(
             contract_version="native_article_change.v1",
+            source_revision=revision,
             index_surface="wordpress_native_articles_v1",
             sync_mode="refresh",
             post_ids=[123],
@@ -604,7 +609,9 @@ def test_automatic_article_lifecycle(pilot):
                     [("site_beta", 123)] if visible else []
                 )
             if status == "succeeded":
-                assert "article_pending" not in session.get(Site, "site_beta").metadata_json
+                assert session.get(Site, "site_beta").metadata_json["article_revisions"] == {
+                    "123": revision
+                }
 
     enqueue("no-binding", "test", status=403)
     with get_session(url) as session:
@@ -631,6 +638,7 @@ def test_automatic_article_lifecycle(pilot):
             )
         )
         session.commit()
+    enqueue("invalid-revision", status=400, source_revision=True)
     enqueue("legacy", "test", status=400, contract_version="site_knowledge_sync.v1")
     enqueue("mismatch", status=400, withdrawn_post_ids=[124])
     enqueue("overlap", "test", status=400, withdrawn_post_ids=[123])
@@ -671,20 +679,32 @@ def test_automatic_article_lifecycle(pilot):
     enqueue("private")
     process(True, 2, "failed")
     process(False, 2)
+    enqueue("delayed", "late public request", status=409, source_revision=revision - 1)
     enqueue("trash")
     process(False, 2)
     enqueue("restore", "third")
     process(True, 3)
+    # Simulate a withdrawal admitted between two chunk budget transactions.
+    enqueue("multi-segment", "a" * 1700)
+    with monkeypatch.context() as patch:
+        checks = iter((True, False))
+        patch.setattr("app.domain.runtime.provider_budget.article_fence", lambda *_: next(checks))
+        process(True, 4, "failed")
+    assert list(checks) == []
     with get_session(url) as session:
         session.query(ProviderConnection).update({"enabled": False})
         session.commit()
+    enqueue("backend-drift")
+    with monkeypatch.context() as patch:
+        patch.setattr(worker.settings, "site_knowledge_vector_backend", "zilliz")
+        process(True, 4, "failed")
     enqueue("password")
-    process(False, 3)
+    process(False, 4)
     with get_session(url) as session:
         calls = session.query(ProviderCallRecord).filter_by(model_id=VL_MODEL).all()
         runs = (
             session.query(RunRecord).filter(RunRecord.run_id.in_([c.run_id for c in calls])).all()
         )
-        assert len(calls) == len(runs) == 3 and all(r.site_id == "site_alpha" for r in runs)
+        assert len(calls) == len(runs) == 4 and all(r.site_id == "site_alpha" for r in runs)
         claims = session.query(ProviderBudgetClaim).all()
-        assert len(claims) == 6 and all(c.status == "reconciled" for c in claims)
+        assert len(claims) == 8 and all(c.status == "reconciled" for c in claims)

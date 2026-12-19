@@ -281,35 +281,28 @@ def article_fence(
     session: Session,
     grant: ArticleEmbeddingGrant,
     post_id: int,
-    run_id: str,
+    revision: int,
     *,
     admit: bool = False,
     finish: bool = False,
 ) -> bool:
-    """Only the last admitted change may publish. Remove its marker atomically on success."""
+    """Keep the source high-water mark even after withdrawal or a failed run."""
     site = session.get(
         Site, grant.read_index, with_for_update=admit or finish, populate_existing=True
     )
     if not site or not grant.owns_index(session, grant.site_id):
         return False
     metadata = dict(site.metadata_json or {})
-    pending = dict(metadata.get("article_pending", {}))
+    versions = dict(metadata.get("article_revisions", {}))
     key = str(post_id)
-    if admit:
-        if len(pending) >= 5000 and key not in pending:
-            return False
-        pending[key] = run_id
-    elif pending.get(key) != run_id:
+    if not admit:
+        return versions.get(key) == revision
+    if revision <= versions.get(key, 0):
         return False
-    elif finish:
-        del pending[key]
-    else:
-        return True
-    if pending:
-        metadata["article_pending"] = pending
-    else:
-        metadata.pop("article_pending", None)
-    site.metadata_json = metadata
+    # One integer per changed post, not a pending-run buffer. Same-key retries
+    # return the previously admitted run before entering this transaction.
+    versions[key] = revision
+    site.metadata_json = {**metadata, "article_revisions": versions}
     session.flush()
     return True
 

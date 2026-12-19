@@ -844,6 +844,10 @@ class RuntimeService:
                 if quote:
                     merged_policy["embedding_price_cny"] = quote
 
+            if change:
+                merged_policy["article_revision"] = [
+                    request.input_payload["post_ids"][0], request.input_payload["source_revision"]
+                ]
             if existing is not None:
                 previous = existing.policy_json or {}
                 if ARTICLE_SPACE in previous or ARTICLE_SPACE in merged_policy:
@@ -948,7 +952,8 @@ class RuntimeService:
                 ),
             )
             if change and (not should_enqueue or not vl or not article_fence(
-                session, vl, request.input_payload["post_ids"][0], run_id, admit=True
+                session, vl, request.input_payload["post_ids"][0],
+                request.input_payload["source_revision"], admit=True
             )):
                 raise RuntimeErrorBase(409, "site_knowledge.scope_invalid", "Change unavailable")
             self.commercial_service.record_run_acceptance(session=session, run=run)
@@ -3550,9 +3555,12 @@ class RuntimeService:
             if change:
                 vl = _configured_for_change(repository.session, run.site_id)
                 if (not vl or not vl.permits_refresh(payload) or ARTICLE_SPACE not in article_policy
-                        or not article_fence(
-                            repository.session, vl, payload["post_ids"][0], run.run_id
-                        )):
+                        or self.settings.site_knowledge_vector_backend != "postgres_json"
+                        or article_policy.get("article_revision") != [
+                            payload["post_ids"][0], payload["source_revision"]
+                        ]
+                        or not article_fence(repository.session, vl,
+                                             *article_policy["article_revision"])):
                     raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Stale change")
                 target = vl.read_index
                 # The worker is shared across sites. Never mutate its default budget guard.
@@ -3588,8 +3596,8 @@ class RuntimeService:
                 run_id=run.run_id,
             )
             if change and (not vl or _configured_for_change(repository.session, run.site_id) != vl
-                           or not article_fence(repository.session, vl, payload["post_ids"][0],
-                                                run.run_id, finish=True)):
+                           or not article_fence(repository.session, vl,
+                                                *article_policy["article_revision"], finish=True)):
                 raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Superseded change")
         except (SiteKnowledgeContractViolation, SiteKnowledgeBackendError) as error:
             if remote:
