@@ -116,7 +116,11 @@ def _manifest(session: Session, index: Site) -> dict[str, Any]:
     _require(
         isinstance(config, dict)
         and config.get("probe") == "vl8b-pixels-4096.v1"
-        and _withdrawal_valid(config.get("items"), config.get("generation"))
+        and _withdrawal_valid(
+            config.get("items"),
+            config.get("generation"),
+            allow_empty=bool(config.get("host_sync_v1")),
+        )
     )
     return config
 
@@ -382,12 +386,12 @@ def execute_media(
         return _rank_media(scores, adjusted)
 
 
-def _withdrawal_valid(items: Any, generation: Any) -> bool:
+def _withdrawal_valid(items: Any, generation: Any, *, allow_empty: bool = False) -> bool:
     return bool(
         isinstance(generation, str)
         and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", generation)
         and isinstance(items, dict)
-        and 1 <= len(items) <= 100
+        and (0 if allow_empty else 1) <= len(items) <= 100
         and all(
             isinstance(k, str)
             and re.fullmatch(r"[1-9][0-9]{0,9}", k)

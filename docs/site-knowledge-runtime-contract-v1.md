@@ -1186,3 +1186,21 @@ Index adds `attachment_id`, `sha256` and a
 site-owned unexpired JPEG `source_artifact_id`. No arbitrary URL or raw media.
 The WP transport excludes password-protected attachments and parents, including
 unlocked sessions. A media grant is not evidence that a draft is public.
+
+### Development host inventory exception (not a WordPress runtime capability)
+
+For a separately authorized local site only, `host_sync_v1` on the existing
+media setting binds a verified connector scope digest. A trusted host invokes
+`python -B -m app.domain.site_knowledge.media_host` over the management channel
+with one bounded JSON snapshot (`site`, `scope`, current `generation`, `items`:
+canonical attachment ID → derivative SHA-256). No HTTP admission, user content,
+URLs, credentials, original file digests, new job system or automatic permission
+for existing manual grants. This is the only host regrant exception above.
+A changed snapshot rotates the grant and removes stale documents under the same
+lock. A lost response can refresh the preceding generation only, not change
+items. Empty snapshots are allowed for this opted-in host, not for withdrawal
+requests. Recheck WP scope and file before upload. Missing IDs use stable
+per-version operations across unrelated changes; runs already attempted without
+an index require inspection. Existing signed upload and sync still enforce
+capacity, model route, spend and receipt checks. Disable the host step and remove
+`host_sync_v1` to stop enrollment; withdrawal is separate. No production use.

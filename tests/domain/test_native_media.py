@@ -401,3 +401,54 @@ def test_center_single_query_with_granted_images_only(pilot):
         assert (
             s.query(ProviderBudgetClaim).filter_by(run_id="query", status="reconciled").count() == 2
         )
+
+
+def test_host_reconcile(pilot):
+    from app.domain.site_knowledge.media_host import reconcile
+
+    settings, _, send, sent, _ = pilot
+    assert send() == [7]
+    scope = "a" * 64
+    snap = {"site": SITE, "scope": scope, "generation": "g1", "items": {"7": DIGEST, "8": "b" * 64}}
+    with pytest.raises(ProviderExecutionError):
+        reconcile(settings, snap)
+    with get_session(settings.database_url) as s:
+        g = s.get(ServiceSetting, INDEX)
+        g.config_json = {**g.config_json, "host_sync_v1": scope}
+        s.commit()
+    for invalid in [
+        dict(snap, scope="b" * 64),
+        dict(snap, items={"0": DIGEST}),
+        dict(snap, items={"7": "bad"}),
+        dict(snap, items={str(i + 1): DIGEST for i in range(101)}),
+        dict(snap, generation="unknown"),
+    ]:
+        with pytest.raises(ProviderExecutionError):
+            reconcile(settings, invalid)
+    out = reconcile(settings, snap)
+    gen = out["generation"]
+    assert gen != "g1" and out["missing"] == {"8": f"auto_{gen}_8"}
+    assert reconcile(settings, dict(snap, items={})) == {"refresh": gen}
+    assert reconcile(settings, dict(snap, generation=gen)) == out
+    with get_session(settings.database_url) as s:
+        s.get(RunRecord, "query").idempotency_key = f"pixels_index_auto_{gen}_8"
+        s.commit()
+    assert reconcile(settings, dict(snap, generation=gen)) == {
+        "generation": gen,
+        "missing": {},
+        "blocked": 1,
+    }
+    out = reconcile(settings, dict(snap, generation=gen, items={"7": "c" * 64}))
+    assert list(out["missing"]) == ["7"]
+    with get_session(settings.database_url) as s:
+        assert not s.query(SiteKnowledgeChunk).count()
+    empty = reconcile(settings, dict(snap, generation=out["generation"], items={}))
+    assert not empty["missing"]
+    assert list(reconcile(settings, dict(snap, generation=empty["generation"]))["missing"]) == [
+        "7",
+        "8",
+    ]
+    assert len(sent) == 1
+    settings.environment = "production"
+    with pytest.raises(ProviderExecutionError):
+        reconcile(settings, snap)
