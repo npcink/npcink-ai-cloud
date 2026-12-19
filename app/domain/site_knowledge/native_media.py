@@ -10,6 +10,7 @@ from hashlib import sha256
 from io import BytesIO
 from time import monotonic_ns
 from typing import Any
+from uuid import uuid4
 
 from PIL import Image, ImageOps
 from sqlalchemy import select
@@ -24,7 +25,7 @@ from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings
-from app.core.db import get_session
+from app.core.db import begin_sqlite_write, get_session
 from app.core.models import ProviderConnection, RunRecord, ServiceSetting, Site, SiteKnowledgeChunk
 from app.domain.media_artifacts.input_loading import load_artifact_input
 from app.domain.media_artifacts.store import ArtifactStore
@@ -90,6 +91,7 @@ def media_policy(config: dict[str, Any], digest: str, attachment_id: int) -> dic
 
 
 def _index(session: Session, site_id: str) -> Site:
+    begin_sqlite_write(session)  # SQLite ignores FOR UPDATE.
     source = session.get(Site, site_id, populate_existing=True)
     target = session.get(
         Site,
@@ -156,6 +158,24 @@ def _rank_media(scores: list[tuple[float, int]], adjusted: list[tuple[float, int
             break
         selected.add(i)
     return [i for i in ranked if i in selected]
+
+
+def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -> None:
+    # Under the index/grant lock. Keep attempts outside the signed policy and
+    # commit with the budget claim. An uncertain dispatch must not be retried.
+    grant = session.get(ServiceSetting, index.site_id)
+    if grant is None:
+        raise ProviderExecutionError("provider.invalid_request", "Missing grant", retryable=False)
+    metadata = grant.metadata_json or {}
+    epochs = cfg.get("host_epochs", {}) if cfg.get("host_sync_v1") else {}
+    keys = {
+        k: sha256(f"{k}:{epochs.get(k, cfg['generation'])}:{digest}".encode()).hexdigest()
+        for k, digest in cfg["items"].items()
+    }
+    attempts = set(metadata.get("image_attempts_v1", [])) & set(keys.values())
+    key = keys[str(aid)]
+    _require(key not in attempts)
+    grant.metadata_json = {**metadata, "image_attempts_v1": sorted(attempts | {key})}
 
 
 def execute_media(
@@ -270,6 +290,8 @@ def execute_media(
             max_input_tokens=32768,
             route=provider_connection_route(row).identity,
         )
+        if sync:
+            _claim_image(session, index, cfg, attachment_id)
         guard = service.native_guard()
         settle = guard.claim_media_input(session, run, quote, digest)
         session.commit()
@@ -403,6 +425,22 @@ def _withdrawal_valid(items: Any, generation: Any, *, allow_empty: bool = False)
     )
 
 
+def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
+    generation = uuid4().hex
+    previous = cfg["generation"]
+    epochs = cfg.get("host_epochs", {})
+    return {
+        **cfg,
+        "items": items,
+        "previous_generation": previous,
+        "generation": generation,
+        "host_epochs": {
+            k: epochs.get(k, previous) if cfg["items"].get(k) == v else generation
+            for k, v in items.items()
+        },
+    }
+
+
 def withdraw_media(
     settings: Settings, site_id: str, items: dict[str, str], generation: str
 ) -> None:
@@ -434,7 +472,12 @@ def withdraw_media(
                 repo.delete_source_index(
                     site_id=index.site_id, source_type="media", source_id=int(key)
                 )
-        row.config_json = {**row.config_json, "items": remaining}
+        if remaining != row.config_json["items"]:
+            row.config_json = (
+                host_revision(row.config_json, remaining)
+                if row.config_json.get("host_sync_v1")
+                else {**row.config_json, "items": remaining}
+            )
         session.commit()
 
 
@@ -550,7 +593,7 @@ def dispatch_media(
     run: RunRecord,
     data: dict[str, Any],
     limit: int | None,
-) -> dict[str, Any]:
+) -> list[int]:
     action = data["action"]
     _require(
         run.status == "running"
@@ -587,13 +630,27 @@ def dispatch_media(
             query=data.get("query", ""),
             media_limit=limit,
         )
+    return ids
+
+
+def media_result(
+    session: Session, run: RunRecord, data: dict[str, Any], ids: list[int]
+) -> dict[str, Any]:
+    """The caller holds the refreshed run and grant locks through terminal commit."""
+    action = data["action"]
     results = []
-    if ids:
-        with get_session(settings.database_url) as session:
-            cfg = _manifest(session, _index(session, run.site_id))
-            digest = data["sha256"] if aid else sha256(data["query"].encode()).hexdigest()
-            _require(_matches(run, media_policy(cfg, digest, aid)))
-            results = [{"attachment_id": i, "sha256": cfg["items"][str(i)]} for i in ids]
+    if action != "withdraw":
+        index = _index(session, run.site_id)
+        cfg = _manifest(session, index)
+        aid = data.get("attachment_id", 0)
+        digest = data["sha256"] if aid else sha256(data["query"].encode()).hexdigest()
+        _require(
+            run.account_id == index.account_id
+            and run.data_classification == "internal"
+            and _matches(run, media_policy(cfg, digest, aid))
+            and all(str(i) in cfg["items"] for i in ids)
+        )
+        results = [{"attachment_id": i, "sha256": cfg["items"][str(i)]} for i in ids]
     return dict(
         media_surface=SURFACE,
         site_id=run.site_id,

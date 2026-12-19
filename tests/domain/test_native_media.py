@@ -1,6 +1,8 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from io import BytesIO
+from threading import Event
 
 import httpx
 import pytest
@@ -12,6 +14,7 @@ from app.adapters.providers.siliconflow import VL_MODEL, SiliconFlowProviderAdap
 from app.core.db import get_session, init_schema
 from app.core.models import (
     ProviderBudgetClaim,
+    ProviderCallRecord,
     ProviderConnection,
     RunRecord,
     ServiceSetting,
@@ -225,6 +228,10 @@ def seed_media(url, settings, monkeypatch):
         data = json.loads(request.content)
         assert set(data) == {"model", "input"} and data["model"] == VL_MODEL
         sent.append(data["input"])
+        if "barrier" in options:
+            entered, release = options["barrier"]
+            entered.set()
+            assert release.wait(10)
         if options.get("withdraw"):
             withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
         u = {"prompt_tokens": 18, "completion_tokens": 0, "total_tokens": 18}
@@ -452,3 +459,69 @@ def test_host_reconcile(pilot):
     settings.environment = "production"
     with pytest.raises(ProviderExecutionError):
         reconcile(settings, snap)
+
+
+def test_withdraw_fences_late_host_snapshot(pilot):
+    from app.domain.site_knowledge.media_host import reconcile
+
+    settings, *_ = pilot
+    scope = "a" * 64
+    items = {"7": DIGEST, "8": DIGEST}
+    snap = dict(site=SITE, scope=scope, generation="g1", items=items)
+    with get_session(settings.database_url) as s:
+        grant = s.get(ServiceSetting, INDEX)
+        grant.config_json = dict(grant.config_json, host_sync_v1=scope, items=items)
+        s.commit()
+    withdraw_media(settings, SITE, {"7": "b" * 64}, "g1")
+    assert reconcile(settings, snap)["generation"] == "g1"
+    withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
+    refresh = reconcile(settings, snap)
+    gen = refresh["refresh"]
+    assert gen != "g1" and refresh == {"refresh": gen}
+    with get_session(settings.database_url) as s:
+        cfg = s.get(ServiceSetting, INDEX).config_json
+        assert cfg["items"] == {"8": DIGEST} and cfg["host_epochs"] == {"8": "g1"}
+    fresh = reconcile(settings, dict(snap, generation=gen))
+    assert fresh["missing"] == {"7": f"auto_{fresh['generation']}_7", "8": "auto_g1_8"}
+
+
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_image_claim_spans_distinct_runs(pilot, ambiguous):
+    settings, service, send, sent, options = pilot
+    with get_session(settings.database_url) as s:
+        first = s.get(RunRecord, RUN_ID)
+        other = s.get(RunRecord, "query")
+        first.idempotency_key, other.idempotency_key = "first", "second"
+        other.ability_name = first.ability_name
+        other.policy_json = first.policy_json
+        s.commit()
+
+    def second():
+        return execute_media(settings, service, "query", attachment_id=7, jpeg=JPEG)
+
+    entered, release = Event(), Event()
+    options["barrier"] = entered, release
+    if ambiguous:
+        options["usage"] = {"total_tokens": 1}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(send)
+        try:
+            assert entered.wait(10)
+            with pytest.raises(ProviderExecutionError):
+                second()
+        finally:
+            release.set()
+        if ambiguous:
+            with pytest.raises(ProviderExecutionError):
+                pending.result()
+            with pytest.raises(ProviderExecutionError):
+                second()
+        else:
+            assert pending.result() == second() == [7]
+    assert len(sent) == 1
+    with get_session(settings.database_url) as s:
+        assert s.query(ProviderCallRecord).one().run_id == RUN_ID
+        claims = s.query(ProviderBudgetClaim).all()
+        assert len(claims) == 2  # daily and monthly for one call
+        assert all(c.run_id == RUN_ID and c.status == "reconciled" for c in claims)
+        assert all((c.actual_cost is None) == ambiguous for c in claims)

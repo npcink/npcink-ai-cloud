@@ -218,3 +218,58 @@ def test_withdraw_generation_and_batch(media):
         assert not db.query(SiteKnowledgeChunk).count()
         assert db.get(ServiceSetting, INDEX).config_json["items"] == {"9": DIGEST}
     assert len(sent) == 1
+
+
+@pytest.mark.parametrize("withdraw_first", [True, False])
+def test_withdraw_serializes_with_terminal_publication(media, monkeypatch, withdraw_first):
+    from sqlalchemy.exc import OperationalError
+
+    from app.domain.site_knowledge import native_media
+    from tests.domain.test_site_knowledge_vector_profile import _settings
+
+    client, url, _, _ = media
+    settings = _settings(url).model_copy(update={"site_knowledge_vector_backend": "postgres_json"})
+    original = native_media.media_result
+    checked = []
+
+    def withdraw():
+        native_media.withdraw_media(settings, SITE, {"7": DIGEST}, "g1")
+
+    if withdraw_first:
+        dispatch = native_media.dispatch_media
+
+        def revoke_before_lock(*args):
+            ids = dispatch(*args)
+            assert ids == [7]
+            withdraw()
+            return ids
+
+        monkeypatch.setattr(native_media, "dispatch_media", revoke_before_lock)
+    else:
+        begin = native_media.begin_sqlite_write
+
+        def no_wait(session):
+            session.connection().exec_driver_sql("PRAGMA busy_timeout=0")
+            begin(session)
+
+        def revoke_after_check(*args):
+            result = original(*args)
+            with monkeypatch.context() as patch:
+                patch.setattr(native_media, "begin_sqlite_write", no_wait)
+                with pytest.raises(OperationalError, match="database is locked"):
+                    withdraw()
+            checked.append(True)
+            return result
+
+        monkeypatch.setattr(native_media, "media_result", revoke_after_check)
+    data = _execute(client, body("index"))["json"]["data"]
+    if not withdraw_first:
+        assert checked
+        withdraw()  # lock released only after terminal commit
+    with get_session(url) as s:
+        run = s.get(RunRecord, data["run_id"])
+        assert not s.query(SiteKnowledgeChunk).count()
+        if withdraw_first:
+            assert run.status == "failed" and not run.result_json and not data.get("result")
+        else:
+            assert run.status == "succeeded" and run.result_json == data["result"]

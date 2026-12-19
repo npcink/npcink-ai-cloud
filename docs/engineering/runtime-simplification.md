@@ -299,3 +299,5 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 ### 原生媒体单图候选（已接签名路由，未部署）
 
 复用 Site Knowledge 表、运行记录及人民币日月预占。唯一键不含向量空间，按独立媒体站点隔离，避免覆盖文章或旧媒体向量。仅受信任的开发环境调用，不增加队列、路由、自动授权或回退。代价是目前仅适合百图内清单、逐次 SQL 检索；共享入口复用签名执行合同，WP 仍须复核版本及对象权限。详见 [媒体合同](../site-knowledge-runtime-contract-v1.md#native-media-pixels--signed-development-candidate)。
+
+媒体撤回实际缩减主机授权时同步换代，未变附件保留计费版本。索引未命中时，按独立站点、附件、计费版本和摘要在授权元数据中记录尝试，与预算预占一起提交，外发不持锁。已有索引直接复用；没有索引但已有尝试须核查，不因换 run 重发。成功结果在终态事务内锁定运行、索引和授权后生成。离线回归：`tests/domain/test_native_media.py` 与 `tests/api/test_native_media_runtime.py`。

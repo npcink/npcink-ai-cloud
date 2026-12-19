@@ -4,7 +4,6 @@ import json
 import re
 import sys
 from typing import Any
-from uuid import uuid4
 
 from sqlalchemy import select
 
@@ -17,6 +16,7 @@ from app.domain.site_knowledge.native_media import (
     _manifest,
     _require,
     _withdrawal_valid,
+    host_revision,
 )
 from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 
@@ -53,22 +53,12 @@ def reconcile(settings: Settings, snapshot: dict[str, Any]) -> dict[str, Any]:
                     repo.delete_source_index(
                         site_id=index.site_id, source_type="media", source_id=int(key)
                     )
-            generation = uuid4().hex
-            # Editing a different attachment must not mint a new billing key for a failed one.
-            epochs = {
-                k: epochs.get(k, expected) if previous.get(k) == v else generation
-                for k, v in items.items()
-            }
             setting = s.get(ServiceSetting, index.site_id)
             if setting is None:
                 raise ValueError("Missing media scope")
-            setting.config_json = {
-                **cfg,
-                "items": items,
-                "host_epochs": epochs,
-                "generation": generation,
-                "previous_generation": expected,
-            }
+            setting.config_json = host_revision(cfg, items)
+            generation = setting.config_json["generation"]
+            epochs = setting.config_json["host_epochs"]
         current = {
             str(k): digest
             for k, digest in s.execute(

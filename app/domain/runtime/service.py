@@ -28,7 +28,7 @@ from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.adapters.repositories.provider_cost_query import with_provider_cost_cny
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.config import Settings, get_settings
-from app.core.db import get_session
+from app.core.db import begin_sqlite_write, get_session
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED, get_error_taxonomy
 from app.core.logging import get_logger
 from app.core.models import (
@@ -3518,10 +3518,18 @@ class RuntimeService:
                     repository=repository, site_id=run.site_id,
                 )
                 repository.session.commit()
-            result = native_media.dispatch_media(
+            ids = native_media.dispatch_media(
                 self.settings, self.provider_execution_service, self.artifact_store,
                 run, payload, limit,
             )
+            begin_sqlite_write(repository.session)
+            repository.session.refresh(run, with_for_update=True)
+            if run.status != "running":
+                return
+            if run.cancel_requested_at is not None:
+                self.run_lifecycle_service.cancel_run_durably(repository=repository, run=run)
+                return
+            result = native_media.media_result(repository.session, run, payload, ids)
         except (ProviderExecutionError, ArtifactInputError) as error:
             self.run_lifecycle_service.fail_run(
                 repository, run, error_code=error.error_code,
