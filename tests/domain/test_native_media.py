@@ -29,6 +29,8 @@ from app.domain.site_knowledge.contracts import (
 from app.domain.site_knowledge.native_media import (
     MEDIA,
     PREFIX,
+    VL_SPACE_ID,
+    _rank_media,
     execute_media,
     media_index_id,
     media_policy,
@@ -321,3 +323,81 @@ def test_guard_media_digest_digits_are_not_phone_numbers():
         assert scan(bad).kind == "pii"
     assert scan(index, "other").kind == "pii"
     assert scan(dict(index, api_key="blocked")).kind == "secret"
+
+
+def test_raw_leaders_protected_only_when_needed():
+    scores = [(float(i), i) for i in range(1, 14)]
+    assert _rank_media(scores, []) == list(range(13, 3, -1))
+    reverse = [(-score, i) for score, i in scores]
+    assert _rank_media(scores, reverse) == [1, 2, 3, 4, 5, 6, 7, 8, 12, 13]
+    assert _rank_media(scores[:10], reverse[:10]) == list(range(1, 11))
+    assert _rank_media(scores, scores) == list(range(13, 3, -1))
+    assert _rank_media([], []) == []
+
+
+def configure_center(db, profile):
+    g = db.get(ServiceSetting, INDEX)
+    g.config_json = {
+        **g.config_json,
+        "query_center_v1": profile,
+        "items": {"7": DIGEST, "8": "a" * 64},
+    }
+    db.get(RunRecord, "query").policy_json = media_policy(
+        g.config_json, sha256(QUERY.encode()).hexdigest(), 0
+    )
+    db.commit()
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        None,
+        {"space": "wrong"},
+        {"prefix": "wrong"},
+        {"mean": [1.0]},
+        {"mean": [True] + [0] * 4095},
+        {"mean": [1.0] * 4096},
+    ],
+)
+def test_center_rejected_before_billing(pilot, bad):
+    settings, service, _, sent, _ = pilot
+    profile = dict(space=VL_SPACE_ID, prefix=PREFIX, mean=[0.01] * 4096)
+    with get_session(settings.database_url) as s:
+        configure_center(s, None if bad is None else {**profile, **bad})
+    with pytest.raises(ProviderExecutionError):
+        execute_media(settings, service, "query", query=QUERY)
+    assert not sent
+
+
+def test_center_single_query_with_granted_images_only(pilot):
+    settings, service, send, sent, _ = pilot
+    assert send() == [7]
+    with get_session(settings.database_url) as s:
+        chunk = s.scalars(select(SiteKnowledgeChunk)).one()
+        chunk.embedding_json = [1.0] + [0.0] * 4095
+        for i in (8, 9):
+            s.add(
+                SiteKnowledgeChunk(
+                    site_id=INDEX,
+                    source_type="media",
+                    source_id=i,
+                    post_id=i,
+                    post_type="attachment",
+                    post_status="inherit",
+                    chunk_index=0,
+                    title="",
+                    url="",
+                    chunk_text="",
+                    embedding_json=[0.0, 1.0] + [0.0] * 4094,
+                    embedding_model=VL_SPACE_ID,
+                    content_hash="a" * 64,
+                    metadata_json={"embedding_input": "image_pixels.v1"},
+                )
+            )
+        configure_center(s, dict(space=VL_SPACE_ID, prefix=PREFIX, mean=[0.0, 0.2] + [0.0] * 4094))
+    assert execute_media(settings, service, "query", query=QUERY) == [7, 8]
+    assert len(sent) == 2 and sent[1] == PREFIX + QUERY
+    with get_session(settings.database_url) as s:
+        assert (
+            s.query(ProviderBudgetClaim).filter_by(run_id="query", status="reconciled").count() == 2
+        )

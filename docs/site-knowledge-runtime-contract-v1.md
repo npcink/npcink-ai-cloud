@@ -1162,7 +1162,15 @@ Only test/development `postgres_json` is eligible. No new table or credential.
 * The current bounded SQL cosine scan returns up to ten candidate IDs, not
   evidence of a match or authorization. The signed result binds IDs to the thumbnail SHA-256 and source site. WP must check
   current object/parent visibility and file revision again before showing results.
-  No text reranking or query-centering heuristic is enabled. Keep the existing
+  No text reranking. By default use unadjusted cosine similarity. The development
+  grant may pin `query_center_v1` with `space` (VL_SPACE_ID), `prefix` (exact
+  current query instruction) and `mean` (4096 coordinates, norm strictly between
+  zero and one). Compute it offline as the mean of unit query embeddings of six
+  fixed synthetic descriptions, never user queries. It is not a request field.
+  Reject a malformed profile before dispatch. Subtract the mean from the one
+  query vector, not the image vectors. Select ten by adjusted dot product while
+  retaining both raw leaders, in adjusted order. Missing profile restores the
+  original ranking without reindexing. Keep the existing
   local pixel and native article contracts unchanged. Offline evidence:
   `tests/domain/test_native_media.py` and `tests/api/test_native_media_runtime.py`;
   PostgreSQL concurrency, real provider and live WP remain separate gates.

@@ -121,6 +121,39 @@ def _manifest(session: Session, index: Site) -> dict[str, Any]:
     return config
 
 
+def _query_center(config: dict[str, Any]) -> list[float] | None:
+    if "query_center_v1" not in config:
+        return None
+    profile = config["query_center_v1"]
+    _require(
+        isinstance(profile, dict)
+        and profile.get("space") == VL_SPACE_ID
+        and profile.get("prefix") == PREFIX
+    )
+    mean = profile.get("mean")
+    _require(
+        isinstance(mean, list)
+        and len(mean) == VL_DIMENSIONS
+        and all(type(x) in (float, int) and -1 <= x <= 1 for x in mean)
+        and 0 < math.hypot(*mean) < 1
+    )
+    return mean
+
+
+def _rank_media(scores: list[tuple[float, int]], adjusted: list[tuple[float, int]]) -> list[int]:
+    raw = [i for _, i in sorted(scores, reverse=True)]
+    if not adjusted:
+        return raw[:10]
+    # Keep both raw leaders in the ten when centering suppresses a screenshot.
+    ranked = [i for _, i in sorted(adjusted, reverse=True)]
+    selected = set(raw[:2])
+    for i in ranked:
+        if len(selected) == 10:
+            break
+        selected.add(i)
+    return [i for i in ranked if i in selected]
+
+
 def execute_media(
     settings: Settings,
     service: RuntimeProviderExecutionService,
@@ -166,6 +199,7 @@ def execute_media(
             == (SITE_KNOWLEDGE_SYNC_ABILITY if sync else SITE_KNOWLEDGE_SEARCH_ABILITY)
         )
         _require(not sync or cfg["items"].get(str(attachment_id)) == digest)
+        center = None if sync else _query_center(cfg)
         policy = media_policy(cfg, digest, attachment_id)
         _require(_matches(run, policy))
         if sync:
@@ -318,6 +352,9 @@ def execute_media(
         )
         _require(len(chunks) <= 100)
         scores = []
+        adjusted = []
+        # Unit images: normalizing this query would multiply every score by the same factor.
+        centered = [x - y for x, y in zip(vector, center, strict=True)] if center else None
         for chunk in chunks:
             if (
                 not chunk.content_hash
@@ -338,7 +375,11 @@ def execute_media(
             scores.append(
                 (sum(x * y for x, y in zip(values, vector, strict=True)), chunk.source_id)
             )
-        return [i for _, i in sorted(scores, reverse=True)[:10]]
+            if centered:
+                adjusted.append(
+                    (sum(x * y for x, y in zip(values, centered, strict=True)), chunk.source_id)
+                )
+        return _rank_media(scores, adjusted)
 
 
 def _withdrawal_valid(items: Any, generation: Any) -> bool:
