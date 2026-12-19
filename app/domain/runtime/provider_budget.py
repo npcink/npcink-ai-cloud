@@ -84,6 +84,11 @@ from app.domain.runtime.provider_budget_policy import (
     has_cny_budget_marker,
     invalid_native_budget_container,
 )
+from app.domain.site_knowledge.article_embedding import (
+    ARTICLE_SPACE,
+    ArticleEmbeddingGrant,
+    account_revision,
+)
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
@@ -176,7 +181,9 @@ IMAGE_PROBE_PROMPT = "A simple solid blue square."
 class ProviderBudgetService:
     """Single pre-dispatch spend fuse for every hosted provider attempt."""
 
-    def __init__(self, now_factory: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, now_factory: Callable[[], datetime] | None = None, *,
+                 article_grant: ArticleEmbeddingGrant | None = None) -> None:
+        self.article_grant = article_grant
         self.now_factory = now_factory or (lambda: datetime.now(UTC))
 
     def require_fresh_source_group(
@@ -481,10 +488,18 @@ class ProviderBudgetService:
             or len(request.input_payload["text"].encode()) > quote["max_input_tokens"]
         ):
             raise self._native_budget_error("invalid embedding request or frozen quote")
-        row = session.get(ProviderConnection, VL_CONNECTION_ID)
+        shared = ARTICLE_SPACE in run.policy_json
+        if shared and (self.article_grant is None
+                       or self.article_grant.binding != run.policy_json[ARTICLE_SPACE]
+                       or self.article_grant.quote(session, run.site_id) != quote):
+            raise self._native_budget_error("article embedding authorization changed")
+        slot = getattr(provider, "provider_connection_id", None) if shared else VL_CONNECTION_ID
+        row = session.get(ProviderConnection, slot) if slot else None
         if (
             row is None
-            or not matches_vl_profile(row)
+            or (shared and (self.article_grant is None
+                            or account_revision(row) != self.article_grant.account_revision))
+            or (not shared and not matches_vl_profile(row))
             or not row.secret_ciphertext
             or type(provider) is not SiliconFlowProviderAdapter
             or provider.provider_id != provider_id

@@ -239,8 +239,10 @@ from app.domain.service_settings import (
     media_recognition_window_is_open,
     resolve_media_recognition_policy,
 )
+from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, ArticleEmbeddingGrant
 from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.contracts import (
+    NATIVE_ARTICLES_SURFACE,
     SITE_KNOWLEDGE_ABILITIES,
     SITE_KNOWLEDGE_CONTRACTS,
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -256,6 +258,7 @@ from app.domain.site_knowledge.repository import SiteKnowledgeRepository
 from app.domain.site_knowledge.service import ProgressCallback, SiteKnowledgeService
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_DIMENSIONS,
     VL_MODEL,
 )
 from app.domain.site_ops_analysis.contracts import (
@@ -356,9 +359,11 @@ class RuntimeService:
         callback_max_attempts: int = 3,
         callback_retry_backoff_seconds: int = 30,
         artifact_store: ArtifactStore | None = None,
+        article_embedding_grant: ArticleEmbeddingGrant | None = None,
     ) -> None:
         self.database_url = database_url
         self.settings = settings or get_settings()
+        self.article_embedding_grant = article_embedding_grant
         self.artifact_store = artifact_store or build_artifact_store(self.settings)
         self.commercial_service = CommercialService(database_url, settings=self.settings)
         self.result_normalization_service = RuntimeResultNormalizationService()
@@ -449,7 +454,7 @@ class RuntimeService:
             input_preprocessor=self._preprocess_provider_input,
             output_preparer=self._prepare_provider_output,
             output_finalizer=self._finalize_provider_output,
-            budget_guard=ProviderBudgetService(),
+            budget_guard=ProviderBudgetService(article_grant=article_embedding_grant),
         )
 
     def _validate_runtime_ingress(self, request: RuntimeRequest) -> None:
@@ -802,9 +807,31 @@ class RuntimeService:
                     idempotent_replay=True,
                 )
 
-            # No managed VL quote or billable input bound can be frozen yet. Even a
-            # configured daily/monthly budget cannot authorize an unpriced segment.
-            if (
+            # Scope a verified shared account to one isolated site, not global Settings.
+            vl = self.article_embedding_grant
+            if (vl is not None and vl.site_id == request.site_id
+                    and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
+                    and not (request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                             and request.input_payload.get("sync_mode") == "delete")):
+                sync = request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                if (self.settings.environment not in {"development", "test"}
+                        or self.settings.site_knowledge_vector_backend != "postgres_json"
+                        or request.data_classification != "public_site_content"
+                        or request.storage_mode != RUNTIME_STORAGE_MODE_RESULT_ONLY
+                        or request.retry_max != 0
+                        or request.policy.get("allow_fallback") is not False
+                        or (sync and not vl.permits_refresh(request.input_payload))
+                        or (not sync and (request.execution_pattern != "inline"
+                            or request.input_payload.get("search_surface")
+                            != NATIVE_ARTICLES_SURFACE))):
+                    raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid scope")
+                quote = vl.quote(session, request.site_id)
+                if quote is None:
+                    raise RuntimeErrorBase(503, "provider.budget_configuration_missing",
+                                           "Verified article embedding price required")
+                merged_policy[ARTICLE_SPACE] = vl.binding
+                merged_policy["embedding_price_cny"] = quote
+            elif (
                 self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
                 and self.settings.site_knowledge_embedding_model == VL_MODEL
                 and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
@@ -3436,7 +3463,7 @@ class RuntimeService:
         input_payload: dict[str, Any] | None = None,
     ) -> None:
         # Commit only the standalone admission / worker claim, never index progress.
-        remote = (
+        remote = ARTICLE_SPACE in (run.policy_json or {}) or (
             run.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
             and self.settings.site_knowledge_embedding_provider == SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
         ) or (
@@ -3479,6 +3506,16 @@ class RuntimeService:
             repository.session.commit()
 
         try:
+            if ARTICLE_SPACE in (run.policy_json or {}):
+                vl = self.article_embedding_grant
+                if (vl is None or self.settings.environment not in {"development", "test"}
+                        or run.policy_json[ARTICLE_SPACE] != vl.binding
+                        or (is_sync and not vl.permits_refresh(payload))
+                        or not (quote := vl.quote(repository.session, run.site_id))
+                        or quote != run.policy_json.get("embedding_price_cny")):
+                    raise SiteKnowledgeBackendError(
+                        "provider.budget_configuration_missing", "Article embedding grant changed"
+                    )
             result_json = self._site_knowledge_for_run(
                 run,
                 repository=repository,
@@ -3564,13 +3601,27 @@ class RuntimeService:
             )
 
         account_id, vector_document_limit, media_image_limit = account_limits
+        settings = self.settings
+        if ARTICLE_SPACE in (run.policy_json or {}):
+            settings = settings.model_copy(update={
+                "site_knowledge_embedding_provider": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+                "site_knowledge_embedding_model": VL_MODEL,
+                "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
+                "site_knowledge_rerank_provider": "disabled",
+            })
         return SiteKnowledgeService(
             repository.session,
-            settings=self.settings,
+            settings=settings,
             providers=self.providers,
             progress_callback=progress_callback,
             embedding_usage_callback=record_embedding_usage,
             remote_execution=remote_execution,
+            article_index=(self.article_embedding_grant.read_index
+                           if ARTICLE_SPACE in (run.policy_json or {})
+                           and self.article_embedding_grant is not None else ""),
+            article_vectors=(self.article_embedding_grant.vectors
+                             if ARTICLE_SPACE in (run.policy_json or {})
+                             and self.article_embedding_grant is not None else None),
             account_id=account_id,
             account_vector_document_limit=vector_document_limit,
             account_media_image_limit=media_image_limit,
@@ -6000,6 +6051,7 @@ class RuntimeService:
 
     def _build_site_knowledge_policy(self, request: RuntimeRequest) -> dict[str, object]:
         policy = self._apply_runtime_controls(request.policy, request)
+        policy.pop(ARTICLE_SPACE, None)
         policy.pop("rerank_price_cny", None)
         policy.pop(
             "embedding_price_cny", None

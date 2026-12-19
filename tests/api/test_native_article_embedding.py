@@ -1,0 +1,358 @@
+import json
+from dataclasses import replace
+
+import httpx
+import pytest
+from sqlalchemy import select
+
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
+from app.core.db import get_session
+from app.core.models import (
+    ProviderBudgetClaim,
+    ProviderCallRecord,
+    ProviderConnection,
+    ServiceSetting,
+    UsageMeterEvent,
+)
+from app.core.secrets import encrypt_provider_connection_secret
+from app.domain.runtime.service import RuntimeService
+from app.domain.site_knowledge.article_embedding import ArticleEmbeddingGrant, account_revision
+from app.domain.site_knowledge.vector_profile_contract import VL_MODEL, VL_PROBE_REVISION
+from tests.api.test_site_knowledge_runtime import (
+    _build_client,
+    _execute,
+    _native_articles,
+    _sync_payload,
+)
+
+
+def safe(body):
+    body.update(retry_max=0, policy={"allow_fallback": False})
+    return body
+
+
+@pytest.fixture
+def pilot(tmp_path, monkeypatch):
+    url, settings, queue, client = _build_client(tmp_path)
+    sent = []
+
+    def respond(request):
+        assert str(request.url) == "https://api.siliconflow.cn/v1/embeddings"
+        data = json.loads(request.content)
+        assert data["model"] == VL_MODEL
+        sent.append(data["input"])
+        return httpx.Response(
+            200,
+            json={
+                "model": VL_MODEL,
+                "usage": {"prompt_tokens": 5},
+                "data": [{"index": 0, "embedding": [1] * 4096}],
+            },
+        )
+
+    original = SiliconFlowProviderAdapter.__init__
+
+    def init(self, **kw):
+        kw["transport"] = httpx.MockTransport(respond)
+        original(self, **kw)
+
+    monkeypatch.setattr(SiliconFlowProviderAdapter, "__init__", init)
+    with get_session(url) as session:
+        row = ProviderConnection(
+            connection_id="siliconflow",
+            provider_type="siliconflow",
+            display_name="shared",
+            enabled=True,
+            status="ready",
+            source_role="execution_source",
+            base_url="https://api.siliconflow.cn/v1",
+            secret_ciphertext=encrypt_provider_connection_secret("fixture", settings=settings),
+            config_json={
+                "kind": "siliconflow",
+                "provider_id": "siliconflow",
+                "capability_ids": ["image_generation"],
+            },
+        )
+        session.add(row)
+        session.add(
+            ServiceSetting(
+                setting_id="provider_account_spend_budget",
+                setting_kind="runtime",
+                enabled=True,
+                status="ready",
+                config_json={"providers": {"siliconflow": {"daily_cny": 1, "monthly_cny": 5}}},
+            )
+        )
+        session.commit()
+        grant = ArticleEmbeddingGrant(
+            "site_alpha",
+            account_revision(row),
+            VL_PROBE_REVISION,
+            "fixture",
+            0.7,
+            8192,
+            frozenset({123}),
+        )
+    client.app.state.services.article_embedding_grant = grant
+    return url, settings, queue, client, grant, sent
+
+
+@pytest.mark.parametrize(
+    "mode", ["success", "revoked", "price", "rotation", "regrant", "unfunded", "wrong_ids"]
+)
+def test_signed_article_vl(pilot, mode):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+
+    url, settings, queue, client, grant, sent = pilot
+    seed = _execute(client, safe(_sync_payload()), idempotency_key="seed")
+    assert seed["json"]["data"]["status"] == "queued", seed
+    if mode == "price":
+        grant = replace(grant, price_input=0)
+    if mode == "revoked":
+        grant = None
+    if mode == "wrong_ids":
+        grant = replace(grant, refresh_ids=frozenset())
+    if mode == "unfunded":
+        with get_session(url) as session:
+            session.delete(session.get(ServiceSetting, "provider_account_spend_budget"))
+            session.commit()
+    if mode in ("rotation", "regrant"):
+        with get_session(url) as session:
+            session.get(
+                ProviderConnection, "siliconflow"
+            ).secret_ciphertext = encrypt_provider_connection_secret("rotated", settings=settings)
+            session.commit()
+            if mode == "regrant":
+                grant = replace(
+                    grant,
+                    account_revision=account_revision(
+                        session.get(ProviderConnection, "siliconflow")
+                    ),
+                )
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    result = worker.process_next_queued_run(timeout_seconds=0)
+    if mode != "success":
+        assert result["status"] == "failed" and not sent
+        return
+    assert result["status"] == "succeeded", result
+    before = len(sent)
+    assert before > 0
+    query = safe(_native_articles())
+    data = _execute(client, query)["json"]["data"]
+    assert data["status"] == "succeeded", data
+    assert data["result"]["results"] == [{"post_id": 123, "source_id": 123, "source_type": "post"}]
+    assert data["result"]["rerank"] == {"status": "disabled", "candidate_count": 1}
+    assert _execute(client, query, nonce="repeat")["json"]["data"]["idempotent_replay"]
+    assert sent[before:] == ["needle"] and settings.site_knowledge_embedding_model != VL_MODEL
+    with get_session(url) as session:
+        assert len(list(session.scalars(select(ProviderCallRecord)))) == len(sent)
+        claims = list(session.scalars(select(ProviderBudgetClaim)))
+        assert len(claims) == 2 * len(sent) and all(c.status == "reconciled" for c in claims)
+        assert list(
+            session.scalars(
+                select(UsageMeterEvent.quantity).where(UsageMeterEvent.meter_key == "cost_cny")
+            )
+        ) == pytest.approx([0.0000035] * len(sent))
+
+
+@pytest.mark.parametrize(
+    "fault",
+    ["draft", "wrong_ids", "extra", "fallback", "probe", "rate", "cap", "generic", "unverified"],
+)
+def test_refuse_before_dispatch(pilot, fault):
+    url, settings, queue, client, grant, sent = pilot
+    body = safe(_sync_payload())
+    if fault == "draft":
+        body["input"]["documents"][0]["post_status"] = "draft"
+    if fault == "wrong_ids":
+        grant = replace(grant, refresh_ids=frozenset())
+    if fault == "extra":
+        body["input"]["post_ids"].append(321)
+    if fault == "fallback":
+        body["policy"]["allow_fallback"] = True
+    if fault == "probe":
+        grant = replace(grant, probe_revision="other")
+    if fault == "rate":
+        grant = replace(grant, price_input=True)
+    if fault == "cap":
+        grant = replace(grant, max_input_tokens=0)
+    if fault == "unverified":
+        grant = replace(grant, account_revision="other")
+    if fault == "generic":
+        body = safe(_native_articles())
+        del body["input"]["search_surface"]
+    client.app.state.services.article_embedding_grant = grant
+    assert _execute(client, body)["status_code"] in (403, 503)
+    assert not sent and queue.consume(0) is None
+    with get_session(url) as session:
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+
+
+def test_other_embedding_space_is_not_reused(pilot):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import SiteKnowledgeChunk
+
+    url, settings, queue, client, grant, sent = pilot
+    client.app.state.services.article_embedding_grant = None
+    assert _execute(client, safe(_sync_payload()), idempotency_key="old")["status_code"] == 200
+    worker = RuntimeService(url, settings=settings, providers={}, runtime_queue=queue)
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    with get_session(url) as session:
+        previous = list(session.scalars(select(SiteKnowledgeChunk.embedding_model)))
+        assert previous
+    client.app.state.services.article_embedding_grant = grant
+    assert _execute(client, safe(_native_articles()))["json"]["data"]["status"] == "failed"
+    seed = _execute(client, safe(_sync_payload()), idempotency_key="conflict")
+    assert seed["json"]["data"]["status"] == "queued"
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "failed"
+    assert not sent
+    with get_session(url) as session:
+        assert list(session.scalars(select(SiteKnowledgeChunk.embedding_model))) == previous
+        assert session.scalar(select(ProviderBudgetClaim)) is None
+
+
+def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
+    from sqlalchemy import event
+
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
+    from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+
+    url, settings, queue, client, grant, sent = pilot
+    _execute(client, safe(_sync_payload()), idempotency_key="seed")
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    reads = []
+    with get_session(url) as session:
+        engine = session.get_bind()
+
+    def capture(conn, cursor, statement, params, context, many):
+        if "site_knowledge_chunks.embedding_json" in statement:
+            reads.append(1)
+
+    event.listen(engine, "before_cursor_execute", capture)
+    try:
+        for n in range(2):
+            query = safe(_native_articles())
+            query["input"]["query"] = f"lookup {n}"
+            result = _execute(client, query, idempotency_key=f"find-{n}")["json"]["data"]["result"]
+            assert result["results"][0]["post_id"] == 123
+            assert reads == [1]
+        assert sent[-2:] == ["lookup 0", "lookup 1"]
+        with get_session(url) as session:
+
+            def visible():
+                return SiteKnowledgeRepository(session).list_search_chunks(
+                    site_id="site_alpha",
+                    post_types=["post"],
+                    statuses=["publish"],
+                    source_types=["post"],
+                    current_post_id=0,
+                    limit=5,
+                    omit_vectors=True,
+                )
+
+            (row,) = visible()
+            vector = [1.0] * 4096
+            with pytest.raises(SiteKnowledgeBackendError):
+                grant.vectors.scores(session, "site_beta", [row], vector)
+            row.content_hash = "changed"
+            row.embedding_json = [-1.0] * 4096
+            session.flush()
+            assert grant.vectors.scores(session, "site_alpha", visible(), vector)[
+                row.id
+            ] == pytest.approx(0)
+            row.content_hash = "broken"
+            row.embedding_json = [0.0]
+            session.flush()
+            with pytest.raises(SiteKnowledgeBackendError):
+                grant.vectors.scores(session, "site_alpha", visible(), vector)
+            row.post_status = "draft"
+            session.flush()
+            assert grant.vectors.scores(session, "site_alpha", visible(), vector) == {}
+            assert not grant.vectors._rows
+    finally:
+        event.remove(engine, "before_cursor_execute", capture)
+
+
+@pytest.mark.parametrize(
+    "fault", ["none", "foreign", "inactive", "manifest", "owner", "managed", "off", "unpriced"]
+)
+def test_read_only_native_index(pilot, fault):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+
+    url, settings, queue, client, grant, sent = pilot
+    _execute(client, safe(_sync_payload()), idempotency_key="seed")
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    with get_session(url) as session:
+        src = session.get(Site, "site_alpha")
+        dst = session.get(Site, "site_beta")
+        dst.account_id = "acct2" if fault == "foreign" else src.account_id
+        dst.status = "suspended" if fault == "inactive" else "active"
+        dst.metadata_json = {
+            "article_source_site": "other" if fault == "owner" else src.site_id,
+            "digest": "stale" if fault == "manifest" else "current",
+        }
+        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+            session.query(model).update({"site_id": dst.site_id})
+        session.commit()
+    sent.clear()
+    reader = replace(grant, read_index="site_beta", manifest="current", refresh_ids=frozenset())
+    client.app.state.services.article_embedding_grant = reader
+    if fault in ("managed", "off", "unpriced"):
+        from app.domain.site_knowledge.article_embedding import reader_key
+
+        client.app.state.services.article_embedding_grant = None
+        with get_session(url) as session:
+            session.add(
+                ServiceSetting(
+                    setting_id=reader_key("site_alpha"),
+                    setting_kind="native_article_reader",
+                    enabled=fault != "off",
+                    status="ready",
+                    config_json={
+                        "site_id": "site_alpha",
+                        "index": "site_beta",
+                        "manifest": "current",
+                        "account_revision": grant.account_revision,
+                        "price_revision": "fixture",
+                        "price_input": 0 if fault == "unpriced" else 0.7,
+                        "probe_revision": VL_PROBE_REVISION,
+                    },
+                )
+            )
+            session.commit()
+    assert not reader.permits_refresh(_sync_payload()["input"])
+    response = _execute(client, safe(_native_articles()))
+    if fault not in ("none", "managed"):
+        assert response["status_code"] == 503 and not sent
+    else:
+        assert response["json"]["data"]["result"]["results"][0]["post_id"] == 123
+        assert sent == ["needle"]

@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import case, delete, func, select, tuple_, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.models import Account, RunRecord, Site, SiteKnowledgeChunk, SiteKnowledgeDocument
 from app.domain.site_knowledge.contracts import SITE_KNOWLEDGE_STALE_POST_STATUS
@@ -775,8 +775,11 @@ class SiteKnowledgeRepository:
         source_types: list[str],
         current_post_id: int,
         limit: int,
+        omit_vectors: bool = False,
     ) -> list[SiteKnowledgeChunk]:
         statement = select(SiteKnowledgeChunk).where(SiteKnowledgeChunk.site_id == site_id)
+        if omit_vectors:
+            statement = statement.options(defer(SiteKnowledgeChunk.embedding_json, raiseload=True))
         if post_types:
             statement = statement.where(SiteKnowledgeChunk.post_type.in_(post_types))
         if statuses:

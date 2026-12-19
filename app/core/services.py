@@ -19,6 +19,7 @@ from app.core.deployment_identity import DeploymentIdentity
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
 )
+from app.domain.site_knowledge.article_embedding import ArticleEmbeddingGrant
 
 
 @dataclass(slots=True)
@@ -38,6 +39,7 @@ class CloudServices:
     runtime_queue: RuntimeQueue | None = None
     callback_dispatcher: RuntimeCallbackDispatcher | None = None
     portal_email_sender: PortalEmailSender | None = None
+    article_embedding_grant: ArticleEmbeddingGrant | None = None
 
     async def get_live_payload(self) -> dict[str, object]:
         return {

@@ -80,11 +80,13 @@ from app.domain.runtime.models import (
 )
 from app.domain.site_knowledge.contracts import (
     MAX_SITE_KNOWLEDGE_STATUS_POST_IDS,
+    NATIVE_ARTICLES_SURFACE,
     SITE_KNOWLEDGE_ABILITIES,
     SITE_KNOWLEDGE_ABILITY_FAMILY,
     SITE_KNOWLEDGE_DATA_CLASSIFICATION,
     SITE_KNOWLEDGE_EXECUTION_KIND,
     SITE_KNOWLEDGE_PROFILE_ID,
+    SITE_KNOWLEDGE_SEARCH_ABILITY,
     SITE_KNOWLEDGE_STATUS_ABILITY,
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
@@ -632,13 +634,20 @@ async def execute_runtime(
     if isinstance(auth, JSONResponse):
         return auth
 
-    service = runtime_service_for_request(request, resolve_providers=True)
     if payload.site_id and payload.site_id != auth.site_id:
         return _site_mismatch_response(auth)
 
     runtime_request: RuntimeRequest | None = None
     try:
         runtime_request = _build_runtime_request(request, payload, auth)
+        if (runtime_request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+                and runtime_request.input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE):
+            service = await run_in_threadpool(
+                runtime_service_for_request, request, resolve_providers=True,
+                article_site=auth.site_id,
+            )
+        else:
+            service = runtime_service_for_request(request, resolve_providers=True)
         # Keep long Provider waits off the shared limiter used by short reads.
         limiter: CapacityLimiter | None = getattr(
             request.app.state, "runtime_execute_limiter", None
