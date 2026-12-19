@@ -239,7 +239,12 @@ from app.domain.service_settings import (
     media_recognition_window_is_open,
     resolve_media_recognition_policy,
 )
-from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, ArticleEmbeddingGrant
+from app.domain.site_knowledge.article_embedding import (
+    ARTICLE_SPACE,
+    ArticleEmbeddingGrant,
+    _configured_for_change,
+    article_fence,
+)
 from app.domain.site_knowledge.backends import SiteKnowledgeBackendError
 from app.domain.site_knowledge.contracts import (
     NATIVE_ARTICLES_SURFACE,
@@ -803,6 +808,15 @@ class RuntimeService:
             )
             # Scope a verified shared account to one isolated site, not global Settings.
             vl = self.article_embedding_grant
+            change = "index_surface" in request.input_payload
+            if change and not (
+                request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                and request.execution_pattern == "whole_run_offload"
+                and vl and vl.managed and vl.site_id == request.site_id
+                and vl.permits_refresh(request.input_payload)
+                and vl.owns_index(session, request.site_id)
+            ):
+                raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid change")
             if (vl is not None and vl.site_id == request.site_id
                     and request.ability_name != SITE_KNOWLEDGE_STATUS_ABILITY
                     and not (request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
@@ -819,14 +833,16 @@ class RuntimeService:
                             or request.input_payload.get("search_surface")
                             != NATIVE_ARTICLES_SURFACE))):
                     raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Invalid scope")
-                quote = vl.quote(session, request.site_id)
-                if quote is None:
+                withdrawing = change and bool(request.input_payload["withdrawn_post_ids"])
+                quote = None if withdrawing else vl.quote(session, request.site_id, sync=sync)
+                if quote is None and not withdrawing:
                     raise RuntimeErrorBase(503, "provider.budget_configuration_missing",
                                            "Verified article embedding price required")
-                if not sync and (rank_quote := vl.rank_quote(quote)):
+                if not sync and quote and (rank_quote := vl.rank_quote(quote)):
                     merged_policy["rerank_price_cny"] = rank_quote
                 merged_policy[ARTICLE_SPACE] = vl.binding
-                merged_policy["embedding_price_cny"] = quote
+                if quote:
+                    merged_policy["embedding_price_cny"] = quote
 
             if existing is not None:
                 previous = existing.policy_json or {}
@@ -931,6 +947,10 @@ class RuntimeService:
                     selected_instance_id="cloud-runtime",
                 ),
             )
+            if change and (not should_enqueue or not vl or not article_fence(
+                session, vl, request.input_payload["post_ids"][0], run_id, admit=True
+            )):
+                raise RuntimeErrorBase(409, "site_knowledge.scope_invalid", "Change unavailable")
             self.commercial_service.record_run_acceptance(session=session, run=run)
 
             if should_enqueue:
@@ -3523,13 +3543,33 @@ class RuntimeService:
 
         try:
             article_policy = run.policy_json or {}
+            change = is_sync and "index_surface" in payload
+            executor = self.provider_execution_service
+            vl = self.article_embedding_grant
+            target = run.site_id
+            if change:
+                vl = _configured_for_change(repository.session, run.site_id)
+                if (not vl or not vl.permits_refresh(payload) or ARTICLE_SPACE not in article_policy
+                        or not article_fence(
+                            repository.session, vl, payload["post_ids"][0], run.run_id
+                        )):
+                    raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Stale change")
+                target = vl.read_index
+                # The worker is shared across sites. Never mutate its default budget guard.
+                executor = RuntimeProviderExecutionService(
+                    usage_recorder=self.commercial_service, providers=self.providers,
+                    budget_guard=ProviderBudgetService(
+                        article_grant=vl, article_settings=self.settings,
+                    ),
+                )
             if ARTICLE_SPACE in article_policy:
-                vl = self.article_embedding_grant
+                withdrawing = change and bool(payload["withdrawn_post_ids"])
                 if (vl is None or self.settings.environment not in {"development", "test"}
                         or article_policy[ARTICLE_SPACE] != vl.binding
                         or (is_sync and not vl.permits_refresh(payload))
-                        or not (quote := vl.quote(repository.session, run.site_id))
-                        or quote != article_policy.get("embedding_price_cny")):
+                        or (not withdrawing and (
+                            not (quote := vl.quote(repository.session, run.site_id, sync=is_sync))
+                            or quote != article_policy.get("embedding_price_cny")))):
                     raise SiteKnowledgeBackendError(
                         "provider.budget_configuration_missing", "Article embedding grant changed"
                     )
@@ -3537,15 +3577,20 @@ class RuntimeService:
                 run,
                 repository=repository,
                 progress_callback=record_progress if is_sync and not remote else None,
-                remote_execution=self.provider_execution_service if remote else None,
+                remote_execution=executor if remote else None,
+                change_index=target if change else "",
                 account_limits=account_limits,
             ).execute(
-                site_id=run.site_id,
+                site_id=target,
                 ability_name=run.ability_name,
                 contract_version=run.contract_version or "",
                 input_payload=payload,
                 run_id=run.run_id,
             )
+            if change and (not vl or _configured_for_change(repository.session, run.site_id) != vl
+                           or not article_fence(repository.session, vl, payload["post_ids"][0],
+                                                run.run_id, finish=True)):
+                raise SiteKnowledgeBackendError("site_knowledge.scope_invalid", "Superseded change")
         except (SiteKnowledgeContractViolation, SiteKnowledgeBackendError) as error:
             if remote:
                 # Only standalone runs own this transaction. Never publish part of an index.
@@ -3600,6 +3645,7 @@ class RuntimeService:
         repository: RuntimeRepository,
         progress_callback: ProgressCallback | None = None,
         remote_execution: RuntimeProviderExecutionService | None = None,
+        change_index: str = "",
         account_limits: tuple[str, int | None, int | None] = ("", None, None),
     ) -> SiteKnowledgeService:
         def record_embedding_usage(
@@ -3636,7 +3682,7 @@ class RuntimeService:
             progress_callback=progress_callback,
             embedding_usage_callback=record_embedding_usage,
             remote_execution=remote_execution,
-            article_index=(self.article_embedding_grant.read_index
+            article_index=change_index or (self.article_embedding_grant.read_index
                            if ARTICLE_SPACE in (run.policy_json or {})
                            and self.article_embedding_grant is not None else ""),
             article_vectors=(self.article_embedding_grant.vectors

@@ -497,7 +497,10 @@ class ProviderBudgetService:
         shared = ARTICLE_SPACE in article_policy
         if shared and (self.article_grant is None
                        or self.article_grant.binding != article_policy[ARTICLE_SPACE]
-                       or self.article_grant.quote(session, run.site_id) != quote):
+                       or self.article_grant.quote(
+                           session, run.site_id,
+                           sync=run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                       ) != quote):
             raise self._native_budget_error("article embedding authorization changed")
         slot = getattr(provider, "provider_connection_id", None) if shared else VL_CONNECTION_ID
         row = session.get(ProviderConnection, slot) if slot else None

@@ -640,8 +640,10 @@ async def execute_runtime(
     runtime_request: RuntimeRequest | None = None
     try:
         runtime_request = _build_runtime_request(request, payload, auth)
-        if (runtime_request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
-                and runtime_request.input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE):
+        if ((runtime_request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+             and runtime_request.input_payload.get("search_surface") == NATIVE_ARTICLES_SURFACE)
+                or (runtime_request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+                    and "index_surface" in runtime_request.input_payload)):
             service = await run_in_threadpool(
                 runtime_service_for_request, request, resolve_providers=True,
                 article_site=auth.site_id,

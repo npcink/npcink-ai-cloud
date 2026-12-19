@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
 SITE_KNOWLEDGE_SEARCH_ABILITY = "npcink-cloud/site-knowledge-search"
@@ -113,7 +114,12 @@ def validate_site_knowledge_runtime_contract(
             "site_knowledge.invalid_input",
             "site knowledge input must be an object",
         )
-    if str(input_payload.get("contract_version") or contract_version) != expected_contract:
+    if "index_surface" in input_payload:
+        if ability_name != SITE_KNOWLEDGE_SYNC_ABILITY or not valid_article_change(input_payload):
+            raise SiteKnowledgeContractViolation(
+                "site_knowledge.scope_invalid", "Invalid native article change"
+            )
+    elif str(input_payload.get("contract_version") or contract_version) != expected_contract:
         raise SiteKnowledgeContractViolation(
             "site_knowledge.input_contract_mismatch",
             "site knowledge input contract_version does not match runtime contract",
@@ -309,3 +315,52 @@ def coerce_positive_int(value: Any, *, default: int, maximum: int) -> int:
     except (TypeError, ValueError):
         normalized = default
     return max(1, min(maximum, normalized))
+
+
+ARTICLE_CHANGE_VERSION = "native_article_change.v1"
+
+
+def valid_article_change(payload: dict) -> bool:
+    if (
+        set(payload)
+        != {
+            "contract_version",
+            "index_surface",
+            "sync_mode",
+            "post_ids",
+            "documents",
+            "withdrawn_post_ids",
+            "write_posture",
+            "direct_wordpress_write",
+        }
+        or payload["index_surface"] != NATIVE_ARTICLES_SURFACE
+        or payload["sync_mode"] != "refresh"
+        or payload["contract_version"] != ARTICLE_CHANGE_VERSION
+        or payload["write_posture"] != "suggestion_only"
+        or payload["direct_wordpress_write"] is not False
+    ):
+        return False
+    ids, docs, gone = payload["post_ids"], payload["documents"], payload["withdrawn_post_ids"]
+    if not (isinstance(ids, list) and len(ids) == 1 and type(ids[0]) is int and 0 < ids[0] < 2**63):
+        return False
+    if docs == []:
+        return gone == ids and type(gone[0]) is int
+    if not (isinstance(docs, list) and len(docs) == 1 and isinstance(docs[0], dict) and gone == []):
+        return False
+    doc = docs[0]
+    return (
+        set(doc) == {"post_id", "post_type", "post_status", "title", "content_excerpt"}
+        and type(doc["post_id"]) is int
+        and doc["post_id"] == ids[0]
+        and doc["post_type"] == "post"
+        and doc["post_status"] == "publish"
+        and isinstance(doc["title"], str)
+        and len(doc["title"]) <= 500
+        and isinstance(doc["content_excerpt"], str)
+        and len(doc["content_excerpt"]) <= 49500
+        and not re.search(
+            r"(?i)\[/?(?:content_hide|hide|vip|zrz_file|b2_file)\b|</?[a-z][^>]*>",
+            doc["title"] + " " + doc["content_excerpt"],
+        )
+        and bool((doc["title"] + doc["content_excerpt"]).strip())
+    )
