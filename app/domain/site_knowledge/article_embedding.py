@@ -75,8 +75,14 @@ class ArticleEmbeddingGrant:
             or not 0 < self.max_input_tokens <= 32768
         ):
             return None
-        if self.managed and _configured_reader(session, site_id) != self:
-            return None
+        if self.managed:
+            # Revocation after admission must follow normal run failure/claim cleanup.
+            try:
+                current = _configured_reader(session, site_id)
+            except RuntimeErrorBase:
+                return None
+            if current != self:
+                return None
         if self.read_index:
             source = session.get(Site, site_id, populate_existing=True)
             target = session.get(Site, self.read_index, populate_existing=True)

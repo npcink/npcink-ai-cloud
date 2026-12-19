@@ -295,9 +295,10 @@ def test_warm_vector_window_rechecks_rows_and_never_reuses_results(pilot):
 
 
 @pytest.mark.parametrize(
-    "fault", ["none", "foreign", "inactive", "manifest", "owner", "managed", "off", "unpriced"]
+    "fault",
+    ["none", "foreign", "inactive", "manifest", "owner", "managed", "off", "unpriced", "revoked"],
 )
-def test_read_only_native_index(pilot, fault):
+def test_read_only_native_index(pilot, fault, monkeypatch):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
 
@@ -326,7 +327,7 @@ def test_read_only_native_index(pilot, fault):
     sent.clear()
     reader = replace(grant, read_index="site_beta", manifest="current", refresh_ids=frozenset())
     client.app.state.services.article_embedding_grant = reader
-    if fault in ("managed", "off", "unpriced"):
+    if fault in ("managed", "off", "unpriced", "revoked"):
         from app.domain.site_knowledge.article_embedding import reader_key
 
         client.app.state.services.article_embedding_grant = None
@@ -349,9 +350,27 @@ def test_read_only_native_index(pilot, fault):
                 )
             )
             session.commit()
+    if fault == "revoked":
+        from app.domain.site_knowledge import article_embedding
+
+        lookup = article_embedding._configured_reader
+        calls = 0
+
+        def revoke_after_admission(session, site_id):
+            nonlocal calls
+            calls += 1
+            if calls > 2:
+                raise article_embedding.RuntimeErrorBase(
+                    503, "site_knowledge.index_not_ready", "Off"
+                )
+            return lookup(session, site_id)
+
+        monkeypatch.setattr(article_embedding, "_configured_reader", revoke_after_admission)
     assert not reader.permits_refresh(_sync_payload()["input"])
     response = _execute(client, safe(_native_articles()))
-    if fault not in ("none", "managed"):
+    if fault == "revoked":
+        assert response["json"]["data"]["status"] == "failed" and not sent
+    elif fault not in ("none", "managed"):
         assert response["status_code"] == 503 and not sent
     else:
         assert response["json"]["data"]["result"]["results"][0]["post_id"] == 123
