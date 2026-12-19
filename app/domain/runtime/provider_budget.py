@@ -590,7 +590,7 @@ class ProviderBudgetService:
                 # Allow at most 4KiB per pair including repeated query, leaving
                 # most of each prepaid 32K context for protocol/template overhead.
                 or any(len(query.encode()) + len(d.encode()) > 4096 for d in documents)
-                or type(provider) is not SiliconFlowProviderAdapter
+                or provider is None or type(provider) is not SiliconFlowProviderAdapter
             ):
                 raise self._native_budget_error("article rerank authorization changed")
             slot = getattr(provider, "provider_connection_id", None)
