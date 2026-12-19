@@ -1482,6 +1482,7 @@ export default function RuntimeProfilesPage() {
   function taskLabel(task: string): string {
     const labels: Record<string, string> = {
       text_generation: copy('task_text_generation', 'Generate text'),
+      workspace_readonly: copy('task_workspace_readonly', 'AI Workspace (read-only)'),
       content_translation: copy('task_content_translation', 'Translate content'),
       excerpt_generation: copy('task_excerpt_generation', 'Generate an article excerpt'),
       image_prompt_generation: copy('task_image_prompt_generation', 'Generate an image prompt'),
