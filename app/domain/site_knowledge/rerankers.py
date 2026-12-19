@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 
 import httpx
@@ -123,11 +124,22 @@ class SiliconFlowSiteKnowledgeReranker:
                 "site_knowledge.siliconflow_rerank_failed", "Rerank request failed"
             ) from error
 
+        return self.parse_response(response, results)
+
+    def parse_response(
+        self, response: httpx.Response, results: list[dict[str, object]]
+    ) -> RerankOutcome:
+        count = len(results)
+        info: dict[str, object] = {
+            "provider": "siliconflow", "model": self.model, "candidate_count": count,
+        }
         try:
             if response_too_large(response, max_bytes=MAX_RERANK_RESPONSE_BYTES):
                 raise ValueError
             payload = response.json()
-            rows = payload.get("results") if isinstance(payload, dict) else None
+            if not isinstance(payload, dict) or payload.get("model", self.model) != self.model:
+                raise ValueError
+            rows = payload.get("results")
             if not isinstance(rows, list) or len(rows) != count:
                 raise ValueError
             scores: dict[int, float] = {}
@@ -182,6 +194,13 @@ class SiliconFlowSiteKnowledgeReranker:
             ],
             {**info, "status": "succeeded", "reranked_count": count},
         )
+
+
+def article_excerpt(row: dict[str, object]) -> str:
+    title = str(row.get("title") or "")
+    text = str(row.get("match_context") or row.get("chunk") or "")
+    return re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\d{7,}", "[removed]",
+                  (title + "\n" + text[:320])[:500], flags=re.I)
 
 
 def _document_text(result: dict[str, object]) -> str:

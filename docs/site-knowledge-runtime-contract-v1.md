@@ -146,6 +146,18 @@ revision, probe and CNY input quote. A disabled or stale binding rejects the sea
 not a fallback. No API credentials in settings. Keep the existing provider daily/monthly
 limits. Remove the setting only for explicit rollback to the prior site path. An isolated
 index snapshot does not inherit ongoing sync from the source site.
+Optional managed development reader ranking: only after verifying the model and price,
+add `rerank` with exactly `model` (`Qwen/Qwen3-Reranker-0.6B`), `revision` and positive
+`price_input` (CNY/M input tokens) to that reader setting. Omit the field for vector-only
+search. Never accept this from WordPress. Freeze a separate quote, recheck the same account
+and grant before dispatch and reserve daily/monthly spend separately. Send the query and
+at most three previously sanitized public titles with matching excerpts (320 characters,
+500 including title before masking); no article URLs, IDs or whole-document payloads.
+Keep exact hits pinned, rerank only the semantic remainder of the first three, and leave
+positions four and five unchanged. At most one batch, 800 ms HTTP phase timeout (not an
+end-to-end deadline), no retries. Failure preserves vector order with `failed` metadata.
+Removing `rerank` restores vector-only search without reindexing. No generic sync change.
+
 Only this grant may reuse a numeric vector window within one API process. Read published
 rows on every request, load changed vectors in a batch and evict absent rows on the next
 successful search. This assumes repository refresh replaces immutable chunks; never update

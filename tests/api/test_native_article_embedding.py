@@ -37,6 +37,31 @@ def pilot(tmp_path, monkeypatch):
     sent = []
 
     def respond(request):
+        if request.url.path == "/v1/rerank":
+            data = json.loads(request.content)
+            assert request.headers["authorization"] == "Bearer fixture"
+            assert data["model"] == "Qwen/Qwen3-Reranker-0.6B"
+            assert data["return_documents"] is False
+            count = len(data["documents"])
+            assert 2 <= count == data["top_n"] <= 3
+            assert all("https://" not in t and "@" not in t for t in data["documents"])
+            sent.append(count)
+            if data["query"] == "timeout":
+                raise httpx.ReadTimeout("test")
+            return httpx.Response(
+                200,
+                json={
+                    "model": data["model"],
+                    "meta": {"tokens": {"input_tokens": 33}},
+                    "results": [
+                        {
+                            "index": 0 if data["query"] == "broken" else i,
+                            "relevance_score": i / count,
+                        }
+                        for i in range(count)
+                    ],
+                },
+            )
         assert str(request.url) == "https://api.siliconflow.cn/v1/embeddings"
         data = json.loads(request.content)
         assert data["model"] == VL_MODEL
@@ -404,3 +429,107 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
             session.commit()
         assert _execute(client, query, nonce="transferred")["status_code"] == 503
         assert sent == ["needle"]
+
+
+@pytest.mark.parametrize("mode", ["success", "timeout", "broken", "exact", "unpriced", "off"])
+def test_managed_article_top_three(pilot, mode):
+    from app.adapters.providers.registry import resolve_execution_provider_adapters
+    from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
+    from app.domain.site_knowledge.article_embedding import reader_key
+    from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL
+
+    url, settings, queue, client, grant, sent = pilot
+    ids = list(range(123, 128))
+    seed = safe(_sync_payload())
+    data = seed["input"]
+    data["post_ids"] = ids
+    data["documents"] = [
+        dict(
+            data["documents"][0],
+            post_id=i,
+            title=f"Post {i}",
+            url=f"https://example.test/{i}",
+            content_excerpt=("needle " if i == 123 and mode == "exact" else "")
+            + "Example text https://example.test/",
+        )
+        for i in ids
+    ]
+    grant = replace(grant, refresh_ids=frozenset(ids))
+    client.app.state.services.article_embedding_grant = grant
+    seeded = _execute(client, seed, idempotency_key="seed")
+    assert seeded["json"].get("data", {}).get("status") == "queued", str(seeded)[:600]
+    worker = RuntimeService(
+        url,
+        settings=settings,
+        providers=resolve_execution_provider_adapters(settings),
+        runtime_queue=queue,
+        article_embedding_grant=grant,
+    )
+    assert worker.process_next_queued_run(timeout_seconds=0)["status"] == "succeeded"
+    with get_session(url) as session:
+        src = session.get(Site, "site_alpha")
+        dst = session.get(Site, "site_beta")
+        dst.account_id = src.account_id
+        dst.metadata_json = {"article_source_site": src.site_id, "digest": "current"}
+        for model in (SiteKnowledgeDocument, SiteKnowledgeChunk):
+            session.query(model).update({"site_id": dst.site_id})
+        config = dict(
+            site_id=src.site_id,
+            index=dst.site_id,
+            manifest="current",
+            account_revision=grant.account_revision,
+            price_revision="fixture",
+            price_input=0.7,
+            probe_revision=VL_PROBE_REVISION,
+        )
+        if mode != "off":
+            config["rerank"] = dict(
+                model=RERANK_MODEL,
+                revision="rank-v1",
+                price_input=0 if mode == "unpriced" else 0.07,
+            )
+        session.add(
+            ServiceSetting(
+                setting_id=reader_key(src.site_id),
+                setting_kind="native_article_reader",
+                enabled=True,
+                status="ready",
+                config_json=config,
+            )
+        )
+        session.commit()
+    sent.clear()
+    client.app.state.services.article_embedding_grant = None
+    payload = safe(_native_articles())
+    q = mode if mode in ("timeout", "broken") else "needle"
+    payload["input"]["query"] = q
+    response = _execute(client, payload)
+    if mode == "unpriced":
+        assert response["status_code"] == 503 and not sent
+        return
+    result = response["json"]["data"]["result"]
+    rank = result["rerank"]
+    assert rank["candidate_count"] == 5
+    assert [r["post_id"] for r in result["results"]] == (
+        {"success": [125, 124, 123, 126, 127], "exact": [123, 125, 124, 126, 127]}.get(mode, ids)
+    )
+    assert rank["status"] == (
+        "disabled" if mode == "off" else "failed" if mode in ("timeout", "broken") else "applied"
+    )
+    if mode in ("timeout", "broken"):
+        assert rank["fallback"] == "vector_order" and rank["reason"] == (
+            "timeout" if mode == "timeout" else "invalid_response"
+        )
+    assert _execute(client, payload, nonce="repeat")["json"]["data"]["idempotent_replay"]
+    assert sent == ([q] if mode == "off" else [q, 2 if mode == "exact" else 3])
+    with get_session(url) as session:
+        calls = list(
+            session.scalars(
+                select(ProviderCallRecord).where(ProviderCallRecord.model_id == RERANK_MODEL)
+            )
+        )
+        assert len(calls) == (0 if mode == "off" else 1)
+        if mode in ("success", "exact"):
+            assert calls[0].tokens_in == 33
+            claims = session.query(ProviderBudgetClaim).filter_by(run_id=calls[0].run_id).all()
+            assert len(claims) == 4 and all(c.status == "reconciled" for c in claims)

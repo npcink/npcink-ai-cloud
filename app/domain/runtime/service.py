@@ -823,6 +823,8 @@ class RuntimeService:
                 if quote is None:
                     raise RuntimeErrorBase(503, "provider.budget_configuration_missing",
                                            "Verified article embedding price required")
+                if not sync and (rank_quote := vl.rank_quote(quote)):
+                    merged_policy["rerank_price_cny"] = rank_quote
                 merged_policy[ARTICLE_SPACE] = vl.binding
                 merged_policy["embedding_price_cny"] = quote
 
@@ -830,6 +832,8 @@ class RuntimeService:
                 previous = existing.policy_json or {}
                 if ARTICLE_SPACE in previous or ARTICLE_SPACE in merged_policy:
                     if (previous.get(ARTICLE_SPACE) != merged_policy.get(ARTICLE_SPACE)
+                            or previous.get("rerank_price_cny")
+                            != merged_policy.get("rerank_price_cny")
                             or previous.get("embedding_price_cny")
                             != merged_policy.get("embedding_price_cny")):
                         raise RuntimeErrorBase(409, "site_knowledge.scope_invalid",
@@ -3620,7 +3624,10 @@ class RuntimeService:
                 "site_knowledge_embedding_provider": SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
                 "site_knowledge_embedding_model": VL_MODEL,
                 "site_knowledge_embedding_dimensions": VL_DIMENSIONS,
-                "site_knowledge_rerank_provider": "disabled",
+                "site_knowledge_rerank_provider": (
+                    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+                    if "rerank_price_cny" in (run.policy_json or {}) else "disabled"
+                ),
             })
         return SiteKnowledgeService(
             repository.session,

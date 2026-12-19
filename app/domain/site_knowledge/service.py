@@ -1793,7 +1793,19 @@ class SiteKnowledgeService:
                     "site_knowledge.invalid_article", "invalid article identity"
                 )
         documents, _ = _collapse_search_results_by_document(ranked)
-        ordered, rank = self._maybe_rerank_results(query=query, results=documents, articles=True)
+        # For a managed reader, preserve exact hits and membership of the first three.
+        policy = (self.budget_run.policy_json or {}) if self.budget_run else {}
+        bounded = ARTICLE_SPACE in policy and "rerank_price_cny" in policy
+        start = sum(bool(r.get("exact_query_match")) for r in documents[:3]) if bounded else 0
+        stop = 3 if bounded else len(documents)
+        window = documents[start:stop]
+        ordered: list[dict[str, object]]
+        rank: dict[str, object]
+        if documents and not window:
+            ordered, rank = [], {"status": "skipped", "reason": "not_enough_candidates"}
+        else:
+            ordered, rank = self._maybe_rerank_results(query=query, results=window, articles=True)
+        ordered = documents[:start] + ordered + documents[stop:]
         return {
             "status": "ready",
             "search_surface": NATIVE_ARTICLES_SURFACE,

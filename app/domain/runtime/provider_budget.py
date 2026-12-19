@@ -542,6 +542,7 @@ class ProviderBudgetService:
 
     def claim_rerank_group(
         self, *, session: Session, run: RunRecord, group: str, query: str, documents: list[str],
+        provider: ProviderAdapter | None = None,
     ) -> Callable[
         [NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]
     ]:
@@ -562,16 +563,41 @@ class ProviderBudgetService:
             or sum(len(s.encode()) for s in [query, *documents]) > quote["max_input_tokens"]
         ):
             raise self._native_budget_error("missing rerank scope or frozen input quote")
-        rows = list(session.scalars(select(ProviderConnection).where(
-            ProviderConnection.enabled.is_(True),
-            ProviderConnection.provider_type == "rerank_provider",
-        )))
-        if (
-            len(rows) != 1 or rows[0].status != "ready" or not rows[0].secret_ciphertext
-            or not saved_connection_allowed("production", rows[0])
-            or provider_connection_route(rows[0]).identity != quote["route"]
-        ):
-            raise self._native_budget_error("rerank connection changed")
+        policy = run.policy_json or {}
+        if ARTICLE_SPACE in policy:
+            grant = self.article_grant
+            embedding = grant.quote(session, run.site_id) if grant else None
+            settings = self.article_settings
+            if (
+                not grant or not embedding or grant.binding != policy[ARTICLE_SPACE]
+                or embedding != policy.get("embedding_price_cny")
+                or grant.rank_quote(embedding) != quote
+                or not settings or settings.environment not in {"development", "test"}
+                or group != "semantic" or not 2 <= len(documents) <= 3
+                or type(provider) is not SiliconFlowProviderAdapter
+            ):
+                raise self._native_budget_error("article rerank authorization changed")
+            slot = getattr(provider, "provider_connection_id", None)
+            row = session.get(ProviderConnection, slot) if slot else None
+            if (not row or account_revision(row) != grant.account_revision
+                    or provider.base_url != row.base_url or provider.extra_headers != {}
+                    or getattr(provider, "connection_route", None) != provider_connection_route(row)
+                    or not provider.api_key or not hmac.compare_digest(
+                        provider.api_key.encode(),
+                        _decrypt_connection_credential(settings, row).encode()
+                    )):
+                raise self._native_budget_error("article rerank source changed")
+        else:
+            rows = list(session.scalars(select(ProviderConnection).where(
+                ProviderConnection.enabled.is_(True),
+                ProviderConnection.provider_type == "rerank_provider",
+            )))
+            if (
+                len(rows) != 1 or rows[0].status != "ready" or not rows[0].secret_ciphertext
+                or not saved_connection_allowed("production", rows[0])
+                or provider_connection_route(rows[0]).identity != quote["route"]
+            ):
+                raise self._native_budget_error("rerank connection changed")
         attempt = NativeTextBudgetAttempt(
             SITE_KNOWLEDGE_VECTOR_PROVIDER_ID, RERANK_MODEL, f"site-knowledge-rerank-{group}", 0,
         )

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from time import monotonic_ns
 from typing import Any, Protocol
 
+import httpx
 from sqlalchemy.orm import Session
 
 from app.adapters.providers.base import (
@@ -19,6 +20,7 @@ from app.adapters.providers.base import (
     require_request_context_budget,
 )
 from app.adapters.providers.compatibility import NormalizedProviderUsage, has_media_input
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.error_taxonomy import get_error_taxonomy
@@ -35,10 +37,12 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
+from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE
 from app.domain.site_knowledge.rerankers import (
     RerankOutcome,
     SiliconFlowSiteKnowledgeReranker,
     SiteKnowledgeRerankError,
+    article_excerpt,
 )
 from app.domain.site_knowledge.vector_profile_contract import SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
 
@@ -255,17 +259,22 @@ class RuntimeProviderExecutionService:
         self, *, database_url: str, parent: RunRecord, reranker: SiliconFlowSiteKnowledgeReranker,
         query: str, results: list[dict[str, object]], group: str,
     ) -> RerankOutcome:
+        shared = ARTICLE_SPACE in (parent.policy_json or {})
+        provider = self.providers.get(SITE_KNOWLEDGE_VECTOR_PROVIDER_ID) if shared else None
         documents = reranker.documents(query, results)
+        if shared:
+            documents = [article_excerpt(row) for row in results]
         if len(documents) < 2:
             raise SiteKnowledgeRerankError("site_knowledge.rerank_unavailable", "Too few rows")
         with get_session(database_url) as session:
             run = session.get(RunRecord, parent.run_id)
             if (not run or run.site_id != parent.site_id or run.policy_json != parent.policy_json
-                    or reranker.transport is None):
+                    or (not shared and reranker.transport is None)):
                 raise SiteKnowledgeRerankError("site_knowledge.rerank_unavailable", "Not admitted")
             try:
                 settle = self.native_guard().claim_rerank_group(
                     session=session, run=run, group=group, query=query, documents=documents,
+                    provider=provider,
                 )
             except ProviderExecutionError as exc:
                 raise SiteKnowledgeRerankError(exc.error_code, "Not admitted") from exc
@@ -273,13 +282,28 @@ class RuntimeProviderExecutionService:
             failure = None
             usage = None
             try:
-                outcome = reranker.rerank(query=query, results=results)
+                started = monotonic_ns()
+                if shared:
+                    if not isinstance(provider, SiliconFlowProviderAdapter):
+                        raise SiteKnowledgeRerankError("site_knowledge.rerank_unavailable", "Off")
+                    try:
+                        response = provider.rank_articles(query, documents)
+                    except httpx.HTTPError as exc:
+                        raise SiteKnowledgeRerankError(
+                            "site_knowledge.rerank_failed", "Failed"
+                        ) from exc
+                    outcome = reranker.parse_response(response, results)
+                else:
+                    outcome = reranker.rerank(query=query, results=results)
                 tokens = outcome.metadata.get("tokens")
                 if isinstance(tokens, dict):
                     count = tokens.get("input_tokens")
                     if (type(count) is int and 0 < count <= 2147483647
                             and not tokens.get("output_tokens") and not tokens.get("image_tokens")):
                         usage = NormalizedProviderUsage(count, 0, count, 0, 0)
+                if shared and (not usage or usage.total_input_tokens > 3 * 32768):
+                    usage = None
+                    raise SiteKnowledgeRerankError("site_knowledge.invalid_response", "Usage")
             except SiteKnowledgeRerankError as exc:
                 failure = exc
             with settle(usage) as proof:
@@ -287,7 +311,8 @@ class RuntimeProviderExecutionService:
                     repository=RuntimeRepository(session), run=run, native_settlement=proof,
                     command=ProviderCallEvidenceCommand(
                         SITE_KNOWLEDGE_VECTOR_PROVIDER_ID, reranker.model,
-                        f"site-knowledge-rerank-{group}", "unspecified", 0,
+                        f"site-knowledge-rerank-{group}", "unspecified",
+                        (monotonic_ns() - started) // 1_000_000,
                         usage.total_input_tokens if usage else 0, 0, 0, 0, False,
                         failure.error_code if failure else None,
                     ),
