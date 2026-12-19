@@ -295,3 +295,29 @@ def seed_media(url, settings, monkeypatch):
         )
         db.commit()
     return sent, options
+
+
+def test_guard_media_digest_digits_are_not_phone_numbers():
+    from app.domain.runtime.data_guard import find_runtime_data_guard_finding
+
+    digest = "a" * 53 + "12345678901"
+
+    def scan(value, version="site_knowledge_sync.v1"):
+        return find_runtime_data_guard_finding(
+            value, ability_name=SITE_KNOWLEDGE_SYNC_ABILITY, contract_version=version
+        )
+
+    index = dict(media_surface="wordpress_native_media_v1", action="index", sha256=digest)
+    assert scan(index) is None and index["sha256"] == digest
+    withdraw = dict(media_surface=index["media_surface"], action="withdraw", items={"7": digest})
+    assert scan(withdraw) is None and withdraw["items"]["7"] == digest
+    for bad in [
+        dict(index, query=digest),
+        dict(index, sha256=digest + "z"),
+        dict(index, media_surface="other"),
+        dict(index, action="search"),
+        dict(withdraw, items={"bad": digest}),
+    ]:
+        assert scan(bad).kind == "pii"
+    assert scan(index, "other").kind == "pii"
+    assert scan(dict(index, api_key="blocked")).kind == "secret"

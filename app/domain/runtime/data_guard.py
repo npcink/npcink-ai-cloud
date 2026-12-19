@@ -73,6 +73,32 @@ def find_runtime_data_guard_finding(
     ability_name: str = "",
     contract_version: str = "",
 ) -> RuntimeDataGuardFinding | None:
+    # Use the existing opaque SHA-256 form only in the scan copy. The signed
+    # payload and the media contract still require the original, exact digest.
+    if (
+        ability_name == "npcink-cloud/site-knowledge-sync"
+        and contract_version == "site_knowledge_sync.v1"
+        and isinstance(value, dict)
+        and value.get("media_surface") == "wordpress_native_media_v1"
+    ):
+
+        def digest(item: Any) -> Any:
+            if isinstance(item, str) and re.fullmatch(r"[0-9a-f]{64}", item):
+                return "sha256:" + item
+            return item
+
+        if value.get("action") == "index" and "sha256" in value:
+            value = {**value, "sha256": digest(value["sha256"])}
+        elif value.get("action") == "withdraw" and isinstance(value.get("items"), dict):
+            value = {
+                **value,
+                "items": {
+                    k: digest(v)
+                    if isinstance(k, str) and re.fullmatch(r"[1-9][0-9]{0,9}", k)
+                    else v
+                    for k, v in value["items"].items()
+                },
+            }
     site_knowledge_sync = (
         ability_name == "npcink-cloud/site-knowledge-sync"
         and contract_version == "site_knowledge_sync.v1"
