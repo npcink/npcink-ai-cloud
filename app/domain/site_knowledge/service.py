@@ -37,6 +37,8 @@ from app.domain.agent_workflow_metadata import (
 )
 from app.domain.provider_connections.runtime_settings import is_local_preview_embedding_connection
 from app.domain.site_knowledge.anchor_context import source_prose_for_anchor
+from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE, account_revision
+from app.domain.site_knowledge.article_vectors import ArticleVectors
 from app.domain.site_knowledge.backends import (
     SiteKnowledgeBackendError,
     SiteKnowledgeVectorBackend,
@@ -183,6 +185,8 @@ class SiteKnowledgeService:
         account_media_image_limit: int | None = None,
         budget_guard: ProviderBudgetGuard | None = None,
         budget_run: RunRecord | None = None,
+        article_vectors: ArticleVectors | None = None,
+        article_index: str = "",
         remote_execution: RuntimeProviderExecutionService | None = None,
     ) -> None:
         self.settings = settings or get_settings()
@@ -194,6 +198,8 @@ class SiteKnowledgeService:
         self.account_media_image_limit = account_media_image_limit
         self.budget_guard = budget_guard
         self.budget_run = budget_run
+        self.article_vectors = article_vectors
+        self.article_index = article_index
         self.remote_execution = remote_execution
         self.repository = SiteKnowledgeRepository(session)
         self.reranker = build_site_knowledge_reranker(self.settings)
@@ -1079,8 +1085,9 @@ class SiteKnowledgeService:
         current_post_id = _coerce_int(input_payload.get("current_post_id"), default=0)
         source_passages = normalize_source_passages(input_payload.get("source_passages"))
 
+        index_site = self.article_index if native_articles and self.article_index else site_id
         indexed_embedding_models = self.repository.list_embedding_models(
-            site_id,
+            index_site,
             source_types=source_types,
         )
         retrieval_readiness = _embedding_space_readiness(
@@ -1161,16 +1168,27 @@ class SiteKnowledgeService:
         sql_count = None
         if results is None:
             scored = []
-            for chunk in self.repository.list_search_chunks(
-                site_id=site_id,
+            vectors = self.article_vectors if native_articles else None
+            chunks = self.repository.list_search_chunks(
+                site_id=index_site,
                 post_types=post_types,
                 statuses=statuses or ["publish"],
                 source_types=source_types,
                 current_post_id=current_post_id,
                 limit=MAX_FALLBACK_SEARCH_CHUNKS,
-            ):
-                embedding = chunk.embedding_json if isinstance(chunk.embedding_json, list) else []
-                score = cosine_similarity(query_embedding, [float(value) for value in embedding])
+                omit_vectors=vectors is not None,
+            )
+            scores = (vectors.scores(self.repository.session, index_site, chunks, query_embedding)
+                      if vectors is not None else None)
+            for chunk in chunks:
+                if scores is not None:
+                    score = scores[chunk.id]
+                else:
+                    embedding = chunk.embedding_json
+                    score = cosine_similarity(
+                        query_embedding,
+                        [float(v) for v in embedding] if isinstance(embedding, list) else [],
+                    )
                 lexical_bonus = (
                     0.0
                     if intent
@@ -1477,9 +1495,20 @@ class SiteKnowledgeService:
                 "remote embedding requires a frozen text price",
             )
         source = self._embedding_source()
+        if source is None:
+            raise SiteKnowledgeBackendError(
+                "provider.budget_configuration_missing", "missing vector source"
+            )
+        if ARTICLE_SPACE in run.policy_json:
+            binding = run.policy_json[ARTICLE_SPACE]
+            verified = isinstance(binding, dict) and binding.get("space") == VL_SPACE_ID and (
+                binding.get("account") == account_revision(source)
+                and binding.get("index", "") == self.article_index
+            )
+        else:
+            verified = matches_vl_profile(source)
         if (
-            source is None
-            or not matches_vl_profile(source)
+            not verified
             or provider_connection_route(source).identity
             != run.policy_json["embedding_price_cny"].get("route")
         ):
@@ -1488,7 +1517,7 @@ class SiteKnowledgeService:
             )
         if any(
             model != self.embedding_space_id
-            for model in self.repository.list_embedding_models(run.site_id)
+            for model in self.repository.list_embedding_models(self.article_index or run.site_id)
         ):
             raise SiteKnowledgeBackendError(
                 "site_knowledge.embedding_space_mismatch", "different index space"
@@ -1789,6 +1818,11 @@ class SiteKnowledgeService:
         reranker: SiliconFlowSiteKnowledgeReranker | None = self.reranker
         if articles and not results:
             return [], {"status": "skipped", "reason": "no_candidates"}
+        # A configured account alone does not opt native search into another call.
+        if articles and self.budget_run is not None and (
+            "rerank_price_cny" not in (self.budget_run.policy_json or {})
+        ):
+            return results, {"status": "disabled"}
         if reranker is None:
             if articles:
                 return results, {"status": "disabled"}

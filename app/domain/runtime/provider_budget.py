@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import json
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -33,12 +34,14 @@ from app.adapters.providers.openai import (
 )
 from app.adapters.providers.registry import (
     EXECUTION_PROVIDER_SOURCE_ROLES,
+    _decrypt_connection_credential,
     connection_can_supply_credential,
     execution_connections_by_provider,
 )
 from app.adapters.providers.route_identity import provider_connection_route
 from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
+from app.core.config import Settings
 from app.core.db import begin_sqlite_write, build_postgres_advisory_lock_material
 from app.core.error_taxonomy import PROVIDER_BUDGET_DISPATCH_REPLAYED
 from app.core.models import (
@@ -83,6 +86,11 @@ from app.domain.runtime.provider_budget_policy import (
     cny_budget_policy_view,
     has_cny_budget_marker,
     invalid_native_budget_container,
+)
+from app.domain.site_knowledge.article_embedding import (
+    ARTICLE_SPACE,
+    ArticleEmbeddingGrant,
+    account_revision,
 )
 from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SEARCH_ABILITY,
@@ -176,7 +184,11 @@ IMAGE_PROBE_PROMPT = "A simple solid blue square."
 class ProviderBudgetService:
     """Single pre-dispatch spend fuse for every hosted provider attempt."""
 
-    def __init__(self, now_factory: Callable[[], datetime] | None = None) -> None:
+    def __init__(self, now_factory: Callable[[], datetime] | None = None, *,
+                 article_grant: ArticleEmbeddingGrant | None = None,
+                 article_settings: Settings | None = None) -> None:
+        self.article_settings = article_settings
+        self.article_grant = article_grant
         self.now_factory = now_factory or (lambda: datetime.now(UTC))
 
     def require_fresh_source_group(
@@ -481,10 +493,19 @@ class ProviderBudgetService:
             or len(request.input_payload["text"].encode()) > quote["max_input_tokens"]
         ):
             raise self._native_budget_error("invalid embedding request or frozen quote")
-        row = session.get(ProviderConnection, VL_CONNECTION_ID)
+        article_policy = run.policy_json or {}
+        shared = ARTICLE_SPACE in article_policy
+        if shared and (self.article_grant is None
+                       or self.article_grant.binding != article_policy[ARTICLE_SPACE]
+                       or self.article_grant.quote(session, run.site_id) != quote):
+            raise self._native_budget_error("article embedding authorization changed")
+        slot = getattr(provider, "provider_connection_id", None) if shared else VL_CONNECTION_ID
+        row = session.get(ProviderConnection, slot) if slot else None
         if (
             row is None
-            or not matches_vl_profile(row)
+            or (shared and (self.article_grant is None
+                            or account_revision(row) != self.article_grant.account_revision))
+            or (not shared and not matches_vl_profile(row))
             or not row.secret_ciphertext
             or type(provider) is not SiliconFlowProviderAdapter
             or provider.provider_id != provider_id
@@ -495,6 +516,10 @@ class ProviderBudgetService:
             or getattr(provider, "connection_route", None)
             != (route := provider_connection_route(row))
             or quote["route"] != route.identity
+            or (shared and (self.article_settings is None or not hmac.compare_digest(
+                str(provider.api_key).encode(),
+                _decrypt_connection_credential(self.article_settings, row).encode(),
+            )))
         ):
             raise self._native_budget_error("embedding route is not verified")
         attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, request.instance_id, 0)

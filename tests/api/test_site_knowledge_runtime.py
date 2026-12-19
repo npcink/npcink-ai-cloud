@@ -1944,7 +1944,7 @@ def test_signed_native_articles_rejects_mismatched_surface_before_admission(tmp_
         ("no_transport", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
         ("drift", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
         ("zero", 2, 0, [2, 1], [2], "applied", ""),
-        ("unpriced", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
+        ("unpriced", 2, 4, [1, 2, 3, 4, 5], [], "disabled", ""),
         ("no_limits", 2, 4, [1, 2, 3, 4, 5], [], "failed", "provider_error"),
         ("unknown", 2, 0, [2, 1], [2], "applied", ""),
         ("503", 2, 4, [1, 2, 3, 4, 5], [2], "failed", "provider_error"),
@@ -2050,6 +2050,19 @@ def test_signed_native_article_projection(
                 "app.domain.site_knowledge.rerankers.SiliconFlowSiteKnowledgeReranker",
                 lambda: SiliconFlowSiteKnowledgeReranker(httpx.MockTransport(transport)),
             )
+    queries = []
+    embed = SiteKnowledgeService._embed_text
+
+    def count_query(self, text, **kwargs):
+        queries.append(text)
+        return embed(self, text, **kwargs)
+
+    monkeypatch.setattr(SiteKnowledgeService, "_embed_text", count_query)
+    if mode == "unpriced":
+        monkeypatch.setattr(
+            "app.domain.runtime.provider_execution.RuntimeProviderExecutionService.execute_rerank_group",
+            lambda *args, **kwargs: pytest.fail("unexpected native rerank attempt"),
+        )
     payload = _native_articles()
     data = _execute(client, payload)["json"]["data"]
     assert data["status"] == "succeeded" and data["run_id"]
@@ -2073,6 +2086,7 @@ def test_signed_native_article_projection(
     assert "private" not in json.dumps(data)
     replay = _execute(client, payload, nonce="native-replay")["json"]["data"]
     assert replay == {**data, "idempotent_replay": True}
+    assert queries == [payload["input"]["query"]]
     assert observed == calls
     with get_session(url) as session:
         claims = session.query(ProviderBudgetClaim).all()

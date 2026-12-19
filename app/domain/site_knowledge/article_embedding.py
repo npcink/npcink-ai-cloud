@@ -1,0 +1,219 @@
+"""Trusted, site-specific text-only VL pilot. Never deserialize from a WP request."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from functools import lru_cache
+from hashlib import sha256
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session, defer
+
+from app.adapters.providers.registry import execution_connections_by_provider
+from app.adapters.providers.route_identity import provider_connection_route
+from app.core.db import get_session
+from app.core.models import ProviderConnection, ServiceSetting, Site
+from app.domain.runtime.errors import RuntimeErrorBase
+from app.domain.site_knowledge.article_vectors import ArticleVectors
+from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_VECTOR_BASE_URL,
+    SITE_KNOWLEDGE_VECTOR_PROVIDER_ID,
+    VL_CONNECTION_ID,
+    VL_MODEL,
+    VL_PROBE_REVISION,
+    VL_SPACE_ID,
+)
+
+ARTICLE_SPACE = "native_article_embedding_space"
+
+
+def account_revision(row: ProviderConnection) -> str:
+    # A provider's short route identity alone may survive credential rotation.
+    route = provider_connection_route(row)
+    return sha256(
+        f"{row.connection_id}:{route.identity}:{row.secret_ciphertext}".encode()
+    ).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class ArticleEmbeddingGrant:
+    """Host attests a successful single-text probe and a separate operator quote."""
+
+    site_id: str
+    account_revision: str
+    probe_revision: str
+    price_revision: str
+    price_input: float
+    max_input_tokens: int
+    refresh_ids: frozenset[int] = frozenset()
+
+    read_index: str = ""
+    manifest: str = ""
+    managed: bool = False
+
+    vectors: ArticleVectors = field(
+        default_factory=ArticleVectors, init=False, repr=False, compare=False
+    )
+
+    @property
+    def binding(self) -> dict[str, str]:
+        binding = {"space": VL_SPACE_ID, "account": self.account_revision}
+        if self.read_index:
+            binding.update(index=self.read_index, manifest=self.manifest)
+        return binding
+
+    def quote(self, session: Session, site_id: str) -> dict[str, object] | None:
+        if (
+            site_id != self.site_id
+            or not site_id
+            or self.probe_revision != VL_PROBE_REVISION
+            or not isinstance(self.price_revision, str)
+            or not self.price_revision.strip()
+            or type(self.price_input) not in (float, int)
+            or not 0 <= self.price_input <= 1e9
+            or type(self.max_input_tokens) is not int
+            or not 0 < self.max_input_tokens <= 32768
+        ):
+            return None
+        if self.managed:
+            # Revocation after admission must follow normal run failure/claim cleanup.
+            try:
+                current = _configured_reader(session, site_id)
+            except RuntimeErrorBase:
+                return None
+            if current != self:
+                return None
+        if self.read_index:
+            source = session.get(Site, site_id, populate_existing=True)
+            target = session.get(Site, self.read_index, populate_existing=True)
+            if (
+                not source
+                or not target
+                or source is target
+                or self.refresh_ids
+                or not source.account_id
+                or source.account_id != target.account_id
+                or source.status != "active"
+                or target.status != "active"
+                or not self.manifest
+                or (target.metadata_json or {}).get("digest") != self.manifest
+                or (target.metadata_json or {}).get("article_source_site") != site_id
+            ):
+                return None
+        rows = session.scalars(
+            select(ProviderConnection)
+            .where(ProviderConnection.enabled.is_(True))
+            .options(defer(ProviderConnection.secret_ciphertext))
+            .execution_options(populate_existing=True)
+        )
+        sources = execution_connections_by_provider(rows).get(SITE_KNOWLEDGE_VECTOR_PROVIDER_ID, [])
+        if len(sources) != 1:
+            return None
+        row = sources[0]
+        if (
+            row.connection_id == VL_CONNECTION_ID
+            or row.provider_type != SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+            or row.source_role != "execution_source"
+            or row.status != "ready"
+            or row.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
+            or not row.secret_ciphertext
+            or self.account_revision != account_revision(row)
+        ):
+            return None
+        return {
+            "unit": "per_million_tokens_cny",
+            "source": "operator_embedding_price_cny",
+            "revision": self.price_revision,
+            "model_id": VL_MODEL,
+            "price_input": self.price_input,
+            "route": provider_connection_route(row).identity,
+            "max_input_tokens": self.max_input_tokens,
+        }
+
+    def permits_refresh(self, payload: dict) -> bool:
+        docs = payload.get("documents")
+        return (
+            not self.read_index
+            and payload.get("sync_mode") == "refresh"
+            and isinstance(docs, list)
+            and bool(docs)
+            and not any(
+                payload.get(k)
+                for k in (
+                    "comments",
+                    "media_items",
+                    "source_items",
+                    "withdrawn_post_ids",
+                    "withdrawn_comment_ids",
+                )
+            )
+            and all(
+                isinstance(d, dict)
+                and d.get("post_type") == "post"
+                and d.get("post_status") == "publish"
+                and type(d.get("post_id")) is int
+                and d["post_id"] > 0
+                and d["post_id"] in self.refresh_ids
+                for d in docs
+            )
+            and isinstance(payload.get("post_ids"), list)
+            and all(type(i) is int for i in payload["post_ids"])
+            and payload.get("post_ids") == [d["post_id"] for d in docs]
+            and len({d["post_id"] for d in docs}) == len(docs)
+        )
+
+
+def reader_key(site_id: str) -> str:
+    return "native_articles_" + sha256(site_id.encode()).hexdigest()[:48]
+
+
+@lru_cache(maxsize=1)
+def _reader(
+    site: str, index: str, digest: str, revision: str, price_id: str, price: float, probe: str
+) -> ArticleEmbeddingGrant:
+    return ArticleEmbeddingGrant(
+        site,
+        revision,
+        probe,
+        price_id,
+        price,
+        1024,
+        read_index=index,
+        manifest=digest,
+        managed=True,
+    )
+
+
+def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant | None:
+    row = session.get(ServiceSetting, reader_key(site_id), populate_existing=True)
+    if row is None:
+        return None
+    cfg = row.config_json
+    if (
+        row.setting_kind != "native_article_reader"
+        or not row.enabled
+        or row.status != "ready"
+        or not isinstance(cfg, dict)
+        or cfg.get("site_id") != site_id
+        or not all(
+            isinstance(cfg.get(k), str) and cfg[k].strip()
+            for k in ("index", "manifest", "account_revision", "price_revision", "probe_revision")
+        )
+        or type(cfg.get("price_input")) not in (int, float)
+        or not 0 < cfg["price_input"] <= 1e9
+    ):
+        raise RuntimeErrorBase(503, "site_knowledge.index_not_ready", "Article reader unavailable")
+    return _reader(
+        site_id,
+        cfg["index"],
+        cfg["manifest"],
+        cfg["account_revision"],
+        cfg["price_revision"],
+        cfg["price_input"],
+        cfg["probe_revision"],
+    )
+
+
+def configured_reader(database_url: str, site_id: str) -> ArticleEmbeddingGrant | None:
+    with get_session(database_url) as session:
+        return _configured_reader(session, site_id)

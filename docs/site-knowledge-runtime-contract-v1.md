@@ -113,12 +113,43 @@ omitting the marker preserves ordinary search. Keep `write_posture=suggestion_on
 Count distinct eligible posts **after** evidence filtering and **before** limiting the returned
 list. This is not a chunk count or the number sent to the reranker. Exact matches precede
 semantic matches. With zero candidates return `skipped/no_candidates`; otherwise an off
-reranker returns `disabled`. When neither group needs ranking use `skipped/not_enough_candidates`.
+reranker returns `disabled`. The default ready-index path embeds the query once, without
+text selection or reranking. A configured reranker without a server-frozen rerank quote
+is off for native Posts, not a failed attempt. With ranking enabled, when neither group
+needs ranking use `skipped/not_enough_candidates`.
 Only a successful ranking of at least one group with no group failure returns `applied`
 with `provider`. On rerank failure discard any partial ordering and return the original
 pre-rerank sequence with `failed`, `fallback=vector_order` and `reason` of `timeout`, `busy`,
 `invalid_response` or `provider_error`. No second provider, retry or synthetic abstention.
 Retrieval errors and incompatible indexes fail the run; never interpret them as zero matches.
+
+Development-only single-text VL pilot (off by default): use a dedicated test site and
+isolated postgres_json index. API (`CloudServices.article_embedding_grant`) and worker
+(`RuntimeService.article_embedding_grant`) need the same trusted `ArticleEmbeddingGrant`.
+The host must verify the model probe, account revision, input cap and CNY price before
+issuing it. This is operator attestation, not automatic probe verification or an HTTP field.
+Only refresh approved published posts with matching ordered `post_ids`; the default empty
+allowlist permits no refresh. Require public_site_content, result_only, zero retries and
+explicit `allow_fallback=false`. Only native inline article search is eligible. No media,
+generic retrieval or simultaneous text selection. Changed worker authorization fails closed.
+Do not reuse a local-model index. Stop isolated callers before removing the grant.
+A search-only development host may set `read_index` and `manifest` on the grant,
+never through the request. The active index site must have the same nonempty account,
+`article_source_site` equal to the original signed site and `digest` equal to the host
+manifest. No refresh IDs are allowed. The original signed site owns the request, fees and
+permissions. Only native SQL vector reads use the isolated index. The regular API resolves this
+binding only after authentication for `wordpress_native_articles_v1` search. No change
+to the original sync, generic search, Smart Ask or media paths. Set the development
+`ServiceSetting` keyed by `reader_key(signed_site_id)` with kind `native_article_reader`,
+status ready and the verified source site, isolated index, manifest, provider account
+revision, probe and CNY input quote. A disabled or stale binding rejects the search,
+not a fallback. No API credentials in settings. Keep the existing provider daily/monthly
+limits. Remove the setting only for explicit rollback to the prior site path. An isolated
+index snapshot does not inherit ongoing sync from the source site.
+Only this grant may reuse a numeric vector window within one API process. Read published
+rows on every request, load changed vectors in a batch and evict absent rows on the next
+successful search. This assumes repository refresh replaces immutable chunks; never update
+vector JSON in place. No query, result or permission caching. Cold loads are not free.
 
 Require the original response fields before WP normalization. Use `data.run_id` for tracing;
 never infer missing evidence from the request. WP must recheck local publication, password and
