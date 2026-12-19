@@ -93,7 +93,9 @@ test('registration access saves a restricted policy and protects unsaved changes
   const toggle = page.getByRole('switch', { name: /Open public registration|开放公开注册/ });
   const emails = page.getByRole('textbox', { name: /Registration email allowlist|注册邮箱白名单/ });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
-  expect((await emails.boundingBox())?.height).toBeGreaterThanOrEqual(144);
+  // Measure the DOM height directly: subtracting fractional CDP coordinates can lose precision.
+  await expect(emails).toBeVisible();
+  expect(await emails.evaluate((element) => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(144);
   await toggle.click();
   await emails.fill('invalid-email');
   await expect(page.getByRole('tabpanel').getByRole('alert')).toHaveCount(0);
