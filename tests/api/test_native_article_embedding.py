@@ -46,6 +46,8 @@ def pilot(tmp_path, monkeypatch):
             assert 2 <= count == data["top_n"] <= 3
             assert all("https://" not in t and "@" not in t for t in data["documents"])
             sent.append(count)
+            if data["query"] == "deep":
+                return httpx.Response(200, content=b"[" * 10000 + b"]" * 10000)
             if data["query"] == "timeout":
                 raise httpx.ReadTimeout("test")
             return httpx.Response(
@@ -431,7 +433,9 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
         assert sent == ["needle"]
 
 
-@pytest.mark.parametrize("mode", ["success", "timeout", "broken", "exact", "unpriced", "off"])
+@pytest.mark.parametrize(
+    "mode", ["success", "timeout", "broken", "deep", "badcap", "exact", "unpriced", "off"]
+)
 def test_managed_article_top_three(pilot, mode):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
     from app.core.models import Site, SiteKnowledgeChunk, SiteKnowledgeDocument
@@ -486,6 +490,7 @@ def test_managed_article_top_three(pilot, mode):
             config["rerank"] = dict(
                 model=RERANK_MODEL,
                 revision="rank-v1",
+                max_input_tokens=1 if mode == "badcap" else 98304,
                 price_input=0 if mode == "unpriced" else 0.07,
             )
         session.add(
@@ -501,10 +506,10 @@ def test_managed_article_top_three(pilot, mode):
     sent.clear()
     client.app.state.services.article_embedding_grant = None
     payload = safe(_native_articles())
-    q = mode if mode in ("timeout", "broken") else "needle"
+    q = mode if mode in ("timeout", "broken", "deep") else "needle"
     payload["input"]["query"] = q
     response = _execute(client, payload)
-    if mode == "unpriced":
+    if mode in ("unpriced", "badcap"):
         assert response["status_code"] == 503 and not sent
         return
     result = response["json"]["data"]["result"]
@@ -514,9 +519,13 @@ def test_managed_article_top_three(pilot, mode):
         {"success": [125, 124, 123, 126, 127], "exact": [123, 125, 124, 126, 127]}.get(mode, ids)
     )
     assert rank["status"] == (
-        "disabled" if mode == "off" else "failed" if mode in ("timeout", "broken") else "applied"
+        "disabled"
+        if mode == "off"
+        else "failed"
+        if mode in ("timeout", "broken", "deep")
+        else "applied"
     )
-    if mode in ("timeout", "broken"):
+    if mode in ("timeout", "broken", "deep"):
         assert rank["fallback"] == "vector_order" and rank["reason"] == (
             "timeout" if mode == "timeout" else "invalid_response"
         )

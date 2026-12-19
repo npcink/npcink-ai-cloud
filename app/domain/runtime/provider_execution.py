@@ -37,7 +37,7 @@ from app.domain.runtime.provider_budget import (
     ProviderBudgetService,
     has_saved_text_price_cny,
 )
-from app.domain.site_knowledge.article_embedding import ARTICLE_SPACE
+from app.domain.site_knowledge.article_embedding import ARTICLE_RANK_CAP, ARTICLE_SPACE
 from app.domain.site_knowledge.rerankers import (
     RerankOutcome,
     SiliconFlowSiteKnowledgeReranker,
@@ -301,8 +301,7 @@ class RuntimeProviderExecutionService:
                     if (type(count) is int and 0 < count <= 2147483647
                             and not tokens.get("output_tokens") and not tokens.get("image_tokens")):
                         usage = NormalizedProviderUsage(count, 0, count, 0, 0)
-                if shared and (not usage or usage.total_input_tokens > 3 * 32768):
-                    usage = None
+                if shared and (not usage or usage.total_input_tokens > ARTICLE_RANK_CAP):
                     raise SiteKnowledgeRerankError("site_knowledge.invalid_response", "Usage")
             except SiteKnowledgeRerankError as exc:
                 failure = exc

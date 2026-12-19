@@ -574,6 +574,9 @@ class ProviderBudgetService:
                 or grant.rank_quote(embedding) != quote
                 or not settings or settings.environment not in {"development", "test"}
                 or group != "semantic" or not 2 <= len(documents) <= 3
+                # Allow at most 4KiB per pair including repeated query, leaving
+                # most of each prepaid 32K context for protocol/template overhead.
+                or any(len(query.encode()) + len(d.encode()) > 4096 for d in documents)
                 or type(provider) is not SiliconFlowProviderAdapter
             ):
                 raise self._native_budget_error("article rerank authorization changed")

@@ -157,7 +157,7 @@ class SiliconFlowSiteKnowledgeReranker:
                 ):
                     raise ValueError
                 scores[index] = score
-        except (ValueError, OverflowError) as error:
+        except (ValueError, OverflowError, RecursionError) as error:
             raise SiteKnowledgeRerankError(
                 "site_knowledge.siliconflow_rerank_invalid_response", "Invalid ranking"
             ) from error

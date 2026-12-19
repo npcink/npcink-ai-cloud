@@ -25,6 +25,9 @@ from app.domain.site_knowledge.vector_profile_contract import (
     VL_SPACE_ID,
 )
 
+# Operator-confirmed full 32K context per query/document pair, including template.
+# Only short text pairs, never additional chunks. See native reader contract.
+ARTICLE_RANK_CAP = 3 * 32768
 ARTICLE_SPACE = "native_article_embedding_space"
 
 
@@ -142,7 +145,7 @@ class ArticleEmbeddingGrant:
             "model_id": RERANK_MODEL,
             "revision": self.rank_revision,
             "price_input": self.rank_price,
-            "max_input_tokens": 3 * 32768,
+            "max_input_tokens": ARTICLE_RANK_CAP,
         }
 
     def permits_refresh(self, payload: dict) -> bool:
@@ -231,7 +234,9 @@ def _configured_reader(session: Session, site_id: str) -> ArticleEmbeddingGrant 
     rank = cfg.get("rerank")
     if "rerank" in cfg and not (
         isinstance(rank, dict)
-        and set(rank) == {"model", "revision", "price_input"}
+        and set(rank) == {"model", "revision", "price_input", "max_input_tokens"}
+        and type(rank["max_input_tokens"]) is int
+        and rank["max_input_tokens"] == ARTICLE_RANK_CAP
         and rank["model"] == RERANK_MODEL
         and isinstance(rank["revision"], str)
         and rank["revision"].strip()
