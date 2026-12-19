@@ -1,0 +1,665 @@
+"""Manifest-bound development media pilot. WordPress cannot grant access."""
+
+from __future__ import annotations
+
+import base64
+import json
+import math
+import re
+from hashlib import sha256
+from io import BytesIO
+from time import monotonic_ns
+from typing import Any
+from uuid import uuid4
+
+from PIL import Image, ImageOps
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.adapters.providers.base import ProviderExecutionError
+from app.adapters.providers.registry import (
+    build_provider_adapter_from_connection,
+    execution_connections_by_provider,
+)
+from app.adapters.providers.route_identity import provider_connection_route
+from app.adapters.providers.siliconflow import SiliconFlowProviderAdapter
+from app.adapters.repositories.runtime_repository import RuntimeRepository
+from app.core.config import Settings
+from app.core.db import begin_sqlite_write, get_session
+from app.core.models import ProviderConnection, RunRecord, ServiceSetting, Site, SiteKnowledgeChunk
+from app.domain.media_artifacts.input_loading import load_artifact_input
+from app.domain.media_artifacts.store import ArtifactStore
+from app.domain.runtime.data_guard import find_runtime_data_guard_finding
+from app.domain.runtime.errors import RuntimeErrorBase, RuntimeExecutionContractError
+from app.domain.runtime.models import RuntimeRequest
+from app.domain.runtime.provider_execution import (
+    ProviderCallEvidenceCommand,
+    RuntimeProviderExecutionService,
+)
+from app.domain.site_knowledge.article_embedding import account_revision
+from app.domain.site_knowledge.contracts import (
+    SITE_KNOWLEDGE_CONTRACTS,
+    SITE_KNOWLEDGE_PROFILE_ID,
+    SITE_KNOWLEDGE_SEARCH_ABILITY,
+    SITE_KNOWLEDGE_SYNC_ABILITY,
+)
+from app.domain.site_knowledge.repository import SiteKnowledgeRepository
+from app.domain.site_knowledge.vector_profile_contract import (
+    SITE_KNOWLEDGE_VECTOR_BASE_URL,
+    VL_DIMENSIONS,
+    VL_MODEL,
+    VL_SPACE_ID,
+)
+
+MEDIA = "native_media_pixels.v1"
+PREFIX = "Instruct: Retrieve an image that matches the following description.\nQuery: "
+
+
+def _require(ok: object) -> None:
+    if not ok:
+        raise ProviderExecutionError(
+            "provider.invalid_request", "Media grant or input unavailable", retryable=False
+        )
+
+
+def _thumbnail(data: bytes) -> str:
+    _require(type(data) is bytes and 0 < len(data) <= 1024 * 1024)
+    try:
+        with Image.open(BytesIO(data), formats=["JPEG"]) as image:
+            _require(max(image.size) <= 768)
+            output = BytesIO()
+            with ImageOps.exif_transpose(image) as oriented:
+                with oriented.convert("RGB") as rgb:
+                    rgb.save(output, "JPEG", quality=85)
+            return base64.b64encode(output.getvalue()).decode("ascii")
+    except (ValueError, OSError, Image.DecompressionBombError):
+        raise ProviderExecutionError(
+            "provider.invalid_request", "Invalid media thumbnail", retryable=False
+        ) from None
+
+
+def media_index_id(site_id: str) -> str:
+    return "media_" + sha256(site_id.encode()).hexdigest()[:56]
+
+
+def media_policy(config: dict[str, Any], digest: str, attachment_id: int) -> dict[str, Any]:
+    frozen = sha256(json.dumps(config, sort_keys=True, allow_nan=False).encode()).hexdigest()
+    return {
+        MEDIA: {"digest": digest, "attachment_id": attachment_id, "grant": frozen},
+        "allow_fallback": False,
+        "retry_max": 0,
+    }
+
+
+def _index(session: Session, site_id: str) -> Site:
+    begin_sqlite_write(session)  # SQLite ignores FOR UPDATE.
+    source = session.get(Site, site_id, populate_existing=True)
+    target = session.get(
+        Site,
+        media_index_id(site_id),
+        with_for_update=True,
+        populate_existing=True,
+    )
+    if not target or not source or not source.account_id or target.account_id != source.account_id:
+        raise ProviderExecutionError(
+            "provider.invalid_request", "Invalid media site", retryable=False
+        )
+    _require(
+        source.status == target.status == "active"
+        and target.metadata_json == {"media_source_site": site_id}
+    )
+    return target
+
+
+def _manifest(session: Session, index: Site) -> dict[str, Any]:
+    row = session.get(ServiceSetting, index.site_id, with_for_update=True, populate_existing=True)
+    if not row or not row.enabled or row.status != "ready" or row.setting_kind != MEDIA:
+        raise ProviderExecutionError("provider.invalid_request", "No media grant", retryable=False)
+    config = row.config_json or {}
+    _require(
+        isinstance(config, dict)
+        and config.get("probe") == "vl8b-pixels-4096.v1"
+        and _withdrawal_valid(
+            config.get("items"),
+            config.get("generation"),
+            allow_empty=bool(config.get("host_sync_v1")),
+        )
+    )
+    return config
+
+
+def _query_center(config: dict[str, Any]) -> list[float] | None:
+    if "query_center_v1" not in config:
+        return None
+    profile = config["query_center_v1"]
+    _require(
+        isinstance(profile, dict)
+        and profile.get("space") == VL_SPACE_ID
+        and profile.get("prefix") == PREFIX
+    )
+    mean = profile.get("mean")
+    _require(
+        isinstance(mean, list)
+        and len(mean) == VL_DIMENSIONS
+        and all(type(x) in (float, int) and -1 <= x <= 1 for x in mean)
+        and 0 < math.hypot(*mean) < 1
+    )
+    return mean
+
+
+def _rank_media(scores: list[tuple[float, int]], adjusted: list[tuple[float, int]]) -> list[int]:
+    raw = [i for _, i in sorted(scores, reverse=True)]
+    if not adjusted:
+        return raw[:10]
+    # Keep both raw leaders in the ten when centering suppresses a screenshot.
+    ranked = [i for _, i in sorted(adjusted, reverse=True)]
+    selected = set(raw[:2])
+    for i in ranked:
+        if len(selected) == 10:
+            break
+        selected.add(i)
+    return [i for i in ranked if i in selected]
+
+
+def _claim_image(session: Session, index: Site, cfg: dict[str, Any], aid: int) -> None:
+    # Under the index/grant lock. Keep attempts outside the signed policy and
+    # commit with the budget claim. An uncertain dispatch must not be retried.
+    grant = session.get(ServiceSetting, index.site_id)
+    if grant is None:
+        raise ProviderExecutionError("provider.invalid_request", "Missing grant", retryable=False)
+    metadata = grant.metadata_json or {}
+    epochs = cfg.get("host_epochs", {})
+    keys = {
+        k: sha256(f"{k}:{epochs.get(k, cfg['generation'])}:{digest}".encode()).hexdigest()
+        for k, digest in cfg["items"].items()
+    }
+    attempts = set(metadata.get("image_attempts_v1", [])) & set(keys.values())
+    key = keys[str(aid)]
+    _require(key not in attempts)
+    grant.metadata_json = {**metadata, "image_attempts_v1": sorted(attempts | {key})}
+
+
+def execute_media(
+    settings: Settings,
+    service: RuntimeProviderExecutionService,
+    run_id: str,
+    *,
+    attachment_id: int = 0,
+    jpeg: bytes = b"",
+    query: str = "",
+    media_limit: int | None = None,
+) -> list[int]:
+    """One admitted run, at most one dispatch. Only return IDs for local WP revalidation."""
+    _require(
+        settings.environment in {"test", "development"}
+        and settings.site_knowledge_vector_backend == "postgres_json"
+        and not settings.commercial_emergency_stop
+    )
+    _require(
+        type(attachment_id) is int
+        and attachment_id >= 0
+        and type(query) is str
+        and type(jpeg) is bytes
+    )
+    sync = attachment_id > 0
+    _require(
+        (not query and bool(jpeg))
+        if sync
+        else (not jpeg and bool(query.strip()) and len(query) <= 500)
+    )
+    digest = sha256(jpeg if sync else query.encode()).hexdigest()
+    kind = "image" if sync else "query"
+    with get_session(settings.database_url) as session:
+        run = session.get(RunRecord, run_id, with_for_update=True)
+        if not run:
+            raise ProviderExecutionError("provider.invalid_request", "Missing run", retryable=False)
+        site_id = run.site_id
+        index = _index(session, site_id)
+        cfg = _manifest(session, index)
+        _require(
+            run.account_id == index.account_id
+            and run.status == "running"
+            and run.cancel_requested_at is None
+            and run.ability_name
+            == (SITE_KNOWLEDGE_SYNC_ABILITY if sync else SITE_KNOWLEDGE_SEARCH_ABILITY)
+        )
+        _require(not sync or cfg["items"].get(str(attachment_id)) == digest)
+        center = None if sync else _query_center(cfg)
+        policy = media_policy(cfg, digest, attachment_id)
+        _require(_matches(run, policy))
+        if sync:
+            repo = SiteKnowledgeRepository(session)
+            if (
+                repo.document_content_hash(
+                    site_id=index.site_id, source_type="media", source_id=attachment_id
+                )
+                == digest
+                and session.scalar(
+                    select(SiteKnowledgeChunk.id).where(
+                        SiteKnowledgeChunk.site_id == index.site_id,
+                        SiteKnowledgeChunk.source_type == "media",
+                        SiteKnowledgeChunk.source_id == attachment_id,
+                        SiteKnowledgeChunk.chunk_index == 0,
+                        SiteKnowledgeChunk.content_hash == digest,
+                        SiteKnowledgeChunk.embedding_model == VL_SPACE_ID,
+                    )
+                )
+                is not None
+            ):
+                return [attachment_id]
+            _capacity(repo, index, attachment_id, media_limit)
+        providers = execution_connections_by_provider(
+            session.scalars(select(ProviderConnection).where(ProviderConnection.enabled.is_(True)))
+        ).get("siliconflow", [])
+        _require(len(providers) == 1)
+        row = providers[0]
+        _require(
+            row.base_url == SITE_KNOWLEDGE_VECTOR_BASE_URL
+            and row.source_role == "execution_source"
+            and row.provider_type == "siliconflow"
+            and row.status == "ready"
+            and row.secret_ciphertext
+            and cfg.get("account_revision") == account_revision(row)
+        )
+        rate = cfg.get(kind + "_price")
+        _require(
+            isinstance(rate, (int, float))
+            and not isinstance(rate, bool)
+            and 0 <= rate <= 1000000
+            and isinstance(cfg.get("revision"), str)
+            and cfg["revision"].strip()
+        )
+        adapter = build_provider_adapter_from_connection(settings, row)
+        if (
+            not isinstance(adapter, SiliconFlowProviderAdapter)
+            or adapter.base_url != SITE_KNOWLEDGE_VECTOR_BASE_URL
+            or not adapter.api_key
+            or adapter.extra_headers
+        ):
+            raise ProviderExecutionError(
+                "provider.invalid_request", "Invalid media route", retryable=False
+            )
+        payload = (
+            {"image": "data:image/jpeg;base64," + _thumbnail(jpeg)} if sync else PREFIX + query
+        )
+        quote = dict(
+            model_id=VL_MODEL,
+            unit="per_million_tokens_cny",
+            source="operator_media_" + kind,
+            revision=cfg["revision"],
+            price_input=rate,
+            max_input_tokens=32768,
+            route=provider_connection_route(row).identity,
+        )
+        if sync:
+            _claim_image(session, index, cfg, attachment_id)
+        guard = service.native_guard()
+        settle = guard.claim_media_input(session, run, quote, digest)
+        session.commit()
+        start = monotonic_ns()
+        error = None
+        usage = None
+        try:
+            vector, usage = adapter.embed_media(payload)
+        except ProviderExecutionError as exc:
+            error = exc
+            usage = exc.reported_usage
+        with settle(usage) as proof:
+            service.record_provider_call(
+                repository=RuntimeRepository(session),
+                run=run,
+                native_settlement=proof,
+                command=ProviderCallEvidenceCommand(
+                    "siliconflow",
+                    VL_MODEL,
+                    MEDIA,
+                    "unspecified",
+                    (monotonic_ns() - start) // 1000000,
+                    usage.total_input_tokens if usage else 0,
+                    0,
+                    0,
+                    0,
+                    False,
+                    error.error_code if error else None,
+                ),
+            )
+        session.commit()
+        if error:
+            raise error
+        session.refresh(run, with_for_update=True)
+        session.refresh(row)
+        index = _index(session, site_id)
+        _require(
+            run.status == "running"
+            and run.cancel_requested_at is None
+            and run.site_id == site_id
+            and run.account_id == index.account_id
+            and row.enabled
+            and row.status == "ready"
+            and account_revision(row) == cfg["account_revision"]
+            and _matches(run, policy)
+            and media_policy(_manifest(session, index), digest, attachment_id) == policy
+        )
+        repo = SiteKnowledgeRepository(session)
+
+        if sync:
+            _capacity(repo, index, attachment_id, media_limit)
+            repo.upsert_document_with_chunks(
+                site_id=index.site_id,
+                post_id=attachment_id,
+                source_type="media",
+                source_id=attachment_id,
+                parent_post_id=None,
+                post_type="attachment",
+                post_status="inherit",
+                title="",
+                url="",
+                modified_gmt="",
+                content_hash=digest,
+                run_id=run_id,
+                chunks=[
+                    dict(
+                        chunk_index=0,
+                        chunk_text="",
+                        embedding=vector,
+                        embedding_model=VL_SPACE_ID,
+                        metadata={"embedding_input": "image_pixels.v1"},
+                    )
+                ],
+            )
+            session.commit()
+            return [attachment_id]
+        chunks = repo.list_search_chunks(
+            site_id=index.site_id,
+            post_types=["attachment"],
+            statuses=["inherit"],
+            source_types=["media"],
+            current_post_id=0,
+            limit=101,
+        )
+        _require(len(chunks) <= 100)
+        scores = []
+        adjusted = []
+        # Unit images: normalizing this query would multiply every score by the same factor.
+        centered = [x - y for x, y in zip(vector, center, strict=True)] if center else None
+        for chunk in chunks:
+            if (
+                not chunk.content_hash
+                or cfg["items"].get(str(chunk.source_id)) != chunk.content_hash
+            ):
+                continue
+            values = chunk.embedding_json
+            _require(
+                chunk.embedding_model == VL_SPACE_ID
+                and chunk.metadata_json == {"embedding_input": "image_pixels.v1"}
+                and chunk.chunk_index == 0
+                and chunk.post_id == chunk.source_id
+                and isinstance(values, list)
+                and len(values) == VL_DIMENSIONS
+                and all(type(n) in (int, float) and -1 <= n <= 1 for n in values)
+                and math.isclose(math.hypot(*values), 1, abs_tol=1e-5)
+            )
+            scores.append(
+                (sum(x * y for x, y in zip(values, vector, strict=True)), chunk.source_id)
+            )
+            if centered:
+                adjusted.append(
+                    (sum(x * y for x, y in zip(values, centered, strict=True)), chunk.source_id)
+                )
+        return _rank_media(scores, adjusted)
+
+
+def _withdrawal_valid(items: Any, generation: Any, *, allow_empty: bool = False) -> bool:
+    return bool(
+        isinstance(generation, str)
+        and re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", generation)
+        and isinstance(items, dict)
+        and (0 if allow_empty else 1) <= len(items) <= 100
+        and all(
+            isinstance(k, str)
+            and re.fullmatch(r"[1-9][0-9]{0,9}", k)
+            and int(k) <= 2147483647
+            and isinstance(v, str)
+            and re.fullmatch("[a-f0-9]{64}", v)
+            for k, v in items.items()
+        )
+    )
+
+
+def host_revision(cfg: dict[str, Any], items: dict[str, str]) -> dict[str, Any]:
+    generation = uuid4().hex
+    # Generate a value that the signed withdrawal guard will accept unchanged.
+    while find_runtime_data_guard_finding(generation):
+        generation = uuid4().hex
+    previous = cfg["generation"]
+    epochs = cfg.get("host_epochs", {})
+    return {
+        **cfg,
+        "items": items,
+        "previous_generation": previous,
+        "generation": generation,
+        "host_epochs": {
+            k: epochs.get(k, previous) if cfg["items"].get(k) == v else generation
+            for k, v in items.items()
+        },
+    }
+
+
+def withdraw_media(
+    settings: Settings, site_id: str, items: dict[str, str], generation: str
+) -> None:
+    """One locked transaction. A regrant must use a fresh generation even for identical bytes."""
+    _require(
+        settings.environment in {"test", "development"}
+        and settings.site_knowledge_vector_backend == "postgres_json"
+        and _withdrawal_valid(items, generation)
+    )
+    with get_session(settings.database_url) as session:
+        index = _index(session, site_id)
+        row = session.get(ServiceSetting, index.site_id, with_for_update=True)
+        if not row or row.setting_kind != MEDIA or not row.config_json:
+            raise ProviderExecutionError(
+                "provider.invalid_request", "Missing grant", retryable=False
+            )
+        _require(row.config_json.get("generation") == generation)
+        remaining = dict(row.config_json["items"])
+        repo = SiteKnowledgeRepository(session)
+        for key, digest in items.items():
+            if remaining.get(key) == digest:
+                del remaining[key]
+            if (
+                repo.document_content_hash(
+                    site_id=index.site_id, source_type="media", source_id=int(key)
+                )
+                == digest
+            ):
+                repo.delete_source_index(
+                    site_id=index.site_id, source_type="media", source_id=int(key)
+                )
+        if remaining != row.config_json["items"]:
+            row.config_json = (
+                host_revision(row.config_json, remaining)
+                if row.config_json.get("host_sync_v1")
+                else {**row.config_json, "items": remaining}
+            )
+        session.commit()
+
+
+SURFACE = "wordpress_native_media_v1"
+
+
+def _matches(run: RunRecord, policy: dict[str, Any]) -> bool:
+    saved = run.policy_json or {}
+    return saved.get("allow_fallback") is False and json.dumps(
+        saved.get(MEDIA), sort_keys=True
+    ) == json.dumps(policy[MEDIA], sort_keys=True)
+
+
+def _capacity(repo: SiteKnowledgeRepository, index: Site, aid: int, limit: int | None) -> None:
+    if (
+        limit
+        and limit > 0
+        and not repo.document_exists(site_id=index.site_id, source_type="media", source_id=aid)
+    ):
+        _require(
+            repo.lock_account_and_count_documents(index.account_id or "", source_type="media")
+            < limit
+        )
+
+
+def validate_media(request: RuntimeRequest) -> None:
+    data = request.input_payload
+    fields = {"media_surface", "write_posture", "direct_wordpress_write", "action"}
+    action = data.get("action")
+    valid = False
+    if action == "search":
+        q = data.get("query")
+        valid = (
+            request.ability_name == SITE_KNOWLEDGE_SEARCH_ABILITY
+            and set(data) == fields | {"query"}
+            and isinstance(q, str)
+            and 0 < len(q.strip()) <= 500
+            and q == q.strip()
+        )
+    elif action == "withdraw":
+        valid = (
+            request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+            and set(data) == fields | {"items", "generation"}
+            and _withdrawal_valid(data.get("items"), data.get("generation"))
+        )
+    elif action == "index":
+        fields.update({"attachment_id", "sha256"})
+        fields.add("source_artifact_id")
+        aid = data.get("attachment_id")
+        digest = data.get("sha256")
+        ref = data.get("source_artifact_id", "")
+        valid = bool(
+            request.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY
+            and set(data) == fields
+            and type(aid) is int
+            and 0 < aid <= 2147483647
+            and isinstance(digest, str)
+            and re.fullmatch("[a-f0-9]{64}", digest)
+            and (isinstance(ref, str) and re.fullmatch("art_[0-9a-f]{32}", ref))
+        )
+    if not (
+        valid
+        and data["media_surface"] == SURFACE
+        and data["write_posture"] == "suggestion_only"
+        and data["direct_wordpress_write"] is False
+        and request.contract_version == SITE_KNOWLEDGE_CONTRACTS[request.ability_name]
+        and request.execution_kind == "knowledge"
+        and request.profile_id == SITE_KNOWLEDGE_PROFILE_ID
+        and request.execution_pattern == "inline"
+        and request.data_classification == "internal"
+        and request.storage_mode == "result_only"
+        and request.explicit_zero_retries
+        and request.retry_max == 0
+        and request.policy.get("allow_fallback") is False
+        and request.idempotency_key
+        and not (
+            request.callback_url
+            or request.task_backend
+            or request.workflow_id
+            or request.skill_id
+            or request.canonical_run_id
+        )
+    ):
+        raise RuntimeExecutionContractError("site_knowledge.scope_invalid", "Invalid media request")
+
+
+def admit_media(session: Session, settings: Settings, request: RuntimeRequest) -> dict[str, Any]:
+    d = request.input_payload
+    if (
+        settings.environment not in {"test", "development"}
+        or settings.site_knowledge_vector_backend != "postgres_json"
+    ):
+        raise RuntimeErrorBase(403, "site_knowledge.scope_invalid", "Media pilot unavailable")
+    try:
+        index = _index(session, request.site_id)
+        if d["action"] == "withdraw":
+            return {"withdraw": sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()}
+        cfg = _manifest(session, index)
+        aid = d.get("attachment_id", 0)
+        digest = d["sha256"] if aid else sha256(d["query"].encode()).hexdigest()
+        _require(not aid or cfg["items"].get(str(aid)) == digest)
+        return dict(media_policy(cfg, digest, aid)[MEDIA])
+    except ProviderExecutionError:
+        raise RuntimeErrorBase(
+            403, "site_knowledge.scope_invalid", "Media not authorized"
+        ) from None
+
+
+def dispatch_media(
+    settings: Settings,
+    service: RuntimeProviderExecutionService,
+    store: ArtifactStore,
+    run: RunRecord,
+    data: dict[str, Any],
+    limit: int | None,
+) -> list[int]:
+    action = data["action"]
+    _require(
+        run.status == "running"
+        and run.cancel_requested_at is None
+        and run.data_classification == "internal"
+        and (run.policy_json or {}).get("allow_fallback") is False
+    )
+    aid = data.get("attachment_id", 0)
+    jpeg = b""
+    if action == "withdraw":
+        withdraw_media(settings, run.site_id, data["items"], data["generation"])
+        ids = []
+    else:
+        if action == "index":
+            with get_session(settings.database_url) as session:
+                loaded = load_artifact_input(
+                    session,
+                    store,
+                    site_id=run.site_id,
+                    artifact_id=data["source_artifact_id"],
+                    max_bytes=1024 * 1024,
+                )
+                jpeg = loaded.content_bytes
+                _require(
+                    loaded.content_type == "image/jpeg"
+                    and sha256(jpeg).hexdigest() == data["sha256"]
+                )
+        ids = execute_media(
+            settings,
+            service,
+            run.run_id,
+            attachment_id=aid,
+            jpeg=jpeg,
+            query=data.get("query", ""),
+            media_limit=limit,
+        )
+    return ids
+
+
+def media_result(
+    session: Session, run: RunRecord, data: dict[str, Any], ids: list[int]
+) -> dict[str, Any]:
+    """The caller holds the refreshed run and grant locks through terminal commit."""
+    action = data["action"]
+    results = []
+    if action != "withdraw":
+        index = _index(session, run.site_id)
+        cfg = _manifest(session, index)
+        aid = data.get("attachment_id", 0)
+        digest = data["sha256"] if aid else sha256(data["query"].encode()).hexdigest()
+        _require(
+            run.account_id == index.account_id
+            and run.data_classification == "internal"
+            and _matches(run, media_policy(cfg, digest, aid))
+            and all(str(i) in cfg["items"] for i in ids)
+        )
+        results = [{"attachment_id": i, "sha256": cfg["items"][str(i)]} for i in ids]
+    return dict(
+        media_surface=SURFACE,
+        site_id=run.site_id,
+        action=action,
+        results=results,
+        write_posture="suggestion_only",
+        direct_wordpress_write=False,
+    )

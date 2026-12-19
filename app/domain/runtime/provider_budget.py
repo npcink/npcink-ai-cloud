@@ -621,6 +621,24 @@ class ProviderBudgetService:
         key = self._native_key(run, attempt)
         return self._claim_input_tokens(session, run, attempt, key, tag, quote)
 
+    def claim_media_input(
+        self,
+        session: Session,
+        run: RunRecord,
+        quote: dict[str, Any],
+        digest: str,
+    ) -> Callable[
+        [NormalizedProviderUsage | None], AbstractContextManager[NativeTextBudgetSettlement]
+    ]:
+        """Single frozen media dispatch. No segment retries or separate budget."""
+        provider_id = SITE_KNOWLEDGE_VECTOR_PROVIDER_ID
+        self.require_fresh_source_group(session=session, run=run, provider_ids=(provider_id,))
+        attempt = NativeTextBudgetAttempt(provider_id, VL_MODEL, "native_media_pixels.v1", 0)
+        tag = self._stable_id(json.dumps([run.site_id, digest, quote], sort_keys=True))
+        return self._claim_input_tokens(
+            session, run, attempt, self._native_key(run, attempt), tag, quote
+        )
+
     def _claim_input_tokens(
         self, session: Session, run: RunRecord, attempt: NativeTextBudgetAttempt,
         key: str, tag: str, quote: dict[str, Any],

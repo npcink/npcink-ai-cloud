@@ -153,6 +153,12 @@ class RuntimeContractValidator:
             )
 
     def validate_site_knowledge_contract(self, request: RuntimeRequest) -> None:
+        if "media_surface" in request.input_payload:
+            from app.domain.site_knowledge.native_media import validate_media
+
+            validate_media(request)
+            self._validate_common_limits(request)
+            return
         try:
             validate_site_knowledge_runtime_contract(
                 ability_name=request.ability_name,
