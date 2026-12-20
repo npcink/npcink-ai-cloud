@@ -17,6 +17,7 @@ from app.core.config import Settings
 from app.core.db import get_session
 from app.core.models import RunRecord
 from app.core.secrets import decrypt_runtime_terminal_callback_secret
+from app.core.worker_shutdown import stop_requested
 from app.domain.media_artifacts.projection import project_media_artifact_lifecycle
 from app.domain.runtime.errors import RuntimeCallbackConfigurationError
 from app.domain.runtime.models import RUNTIME_CALLBACK_EVENT, RuntimeRequest
@@ -111,6 +112,8 @@ class RuntimeCallbackDeliveryService:
         signing_batch = getattr(self.dispatcher, "signing_batch", None)
         with signing_batch() if callable(signing_batch) else nullcontext():
             for _ in range(max(1, max_callbacks)):
+                if stop_requested():
+                    break
                 result = self._dispatch_single_pending_callback()
                 if result is None:
                     break
@@ -229,7 +232,7 @@ class RuntimeCallbackDeliveryService:
                 limit=1,
                 now=datetime.now(UTC),
             )
-            if not due_run_ids:
+            if not due_run_ids or stop_requested():
                 session.commit()
                 return None
 

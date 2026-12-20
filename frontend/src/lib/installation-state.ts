@@ -25,10 +25,14 @@ function resolveDevelopmentInstallationStateOverride(): InstallationState | null
 }
 
 export async function readInstallationState(): Promise<InstallationGateResult> {
-  if (completedInstallationObserved) {
+  // A pre-provisioned rehearsal DB can be replaced. Unlike first-install,
+  // this projection is not terminal: recheck it even after a successful read.
+  const candidate = process.env.NEXT_PUBLIC_ENV === 'development'
+    && process.env.NPCINK_CLOUD_DEPLOYMENT_RELEASE === '119-candidate';
+  if (!candidate && completedInstallationObserved) {
     return { ok: true, installationState: 'complete' };
   }
-  const override = resolveDevelopmentInstallationStateOverride();
+  const override = candidate ? null : resolveDevelopmentInstallationStateOverride();
   if (override) {
     completedInstallationObserved = override === 'complete';
     return { ok: true, installationState: override };
@@ -43,22 +47,22 @@ export async function readInstallationState(): Promise<InstallationGateResult> {
       signal: controller.signal,
     });
     if (!response.ok) {
-      return completedInstallationObserved
+      return !candidate && completedInstallationObserved
         ? { ok: true, installationState: 'complete' }
         : { ok: false };
     }
     const state = parseSetupStateEnvelope(await response.json());
-    if (state?.installation_state === 'complete') {
+    if (!candidate && state?.installation_state === 'complete') {
       completedInstallationObserved = true;
     }
-    if (completedInstallationObserved) {
+    if (!candidate && completedInstallationObserved) {
       return { ok: true, installationState: 'complete' };
     }
     return state
       ? { ok: true, installationState: state.installation_state }
       : { ok: false };
   } catch {
-    return completedInstallationObserved
+    return !candidate && completedInstallationObserved
       ? { ok: true, installationState: 'complete' }
       : { ok: false };
   } finally {

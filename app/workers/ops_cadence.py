@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -10,6 +9,7 @@ from datetime import UTC, datetime, timedelta
 from app.core.config import Settings, get_settings
 from app.core.db import require_database_connection, worker_database_connection_retries
 from app.core.logging import configure_logging, get_logger
+from app.core.worker_shutdown import idle_wait, stop_requested, worker_signals
 from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.customer_journey.service import CustomerJourneyService
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
@@ -493,6 +493,8 @@ def run_due_tasks(
     results: list[dict[str, object]] = []
 
     for spec in cadence_task_specs():
+        if stop_requested():
+            break
         if spec.interval_seconds is None:
             continue
         interval_seconds = max(60, int(spec.interval_seconds(settings)))
@@ -501,6 +503,8 @@ def run_due_tasks(
         due = last_run_at is None or current_time >= (
             last_run_at + timedelta(seconds=interval_seconds)
         )
+        if stop_requested():
+            break
         if not due:
             continue
 
@@ -562,7 +566,8 @@ def main() -> None:
     if args.manual_task:
         print(json.dumps(manual_tasks[args.manual_task].runner(settings), sort_keys=True))
         return
-    _run_scheduled_worker(settings)
+    with worker_signals():
+        _run_scheduled_worker(settings)
 
 
 @worker_database_connection_retries("ops_cadence")
@@ -585,13 +590,13 @@ def _run_scheduled_worker(settings: Settings) -> None:
         force=True,
     )
 
-    while True:
+    while not stop_requested():
         results = run_due_tasks(settings)
         heartbeat.maybe_record(
             status="processed" if results else "idle",
             payload={"tasks_executed": len(results)},
         )
-        time.sleep(settings.ops_cadence_poll_seconds)
+        idle_wait(settings.ops_cadence_poll_seconds)
 
 
 if __name__ == "__main__":

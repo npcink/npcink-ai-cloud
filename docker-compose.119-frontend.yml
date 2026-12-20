@@ -1,0 +1,7 @@
+# P3.1 only: append after 119-access for a verified frontend-only update.
+# Keep C119_REVISION unchanged. Omit this file to restore the original model.
+services:
+  frontend:
+    image: npcink-cloud-119-frontend:${C119_FRONTEND_REVISION:?verified frontend revision required}
+    environment:
+      NPCINK_CLOUD_FRONTEND_REVISION: ${C119_FRONTEND_REVISION:?verified frontend revision required}

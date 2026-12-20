@@ -9,6 +9,7 @@ from app.adapters.queue.redis_runtime_queue import RedisRuntimeQueue
 from app.core.config import Settings, get_settings
 from app.core.db import require_database_connection, worker_database_connection_retries
 from app.core.logging import configure_logging, get_logger
+from app.core.worker_shutdown import stop_requested, worker_signals
 from app.domain.runtime.service import RuntimeService
 from app.workers.heartbeat import WorkerHeartbeat
 from app.workers.support import close_if_supported, coerce_int, dict_items
@@ -108,7 +109,7 @@ def main() -> None:
     )
 
     try:
-        while True:
+        while not stop_requested():
             current_time = monotonic()
             if service is None or current_time >= next_provider_refresh_at:
                 service = _build_runtime_service(settings, runtime_queue)
@@ -137,6 +138,8 @@ def main() -> None:
                 )
             else:
                 auto_repair = _empty_auto_repair_result()
+            if stop_requested():
+                break
             results = service.process_queued_runs(
                 max_runs=settings.runtime_worker_batch_size,
                 timeout_seconds=settings.runtime_worker_poll_seconds,
@@ -219,4 +222,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with worker_signals():
+        main()

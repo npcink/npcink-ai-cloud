@@ -1,0 +1,16 @@
+# P3.1 anonymous smoke only. Apply LAST after dev + 119-candidate, in a new project.
+# Never reuse a P2 directory or inputs. See docs/119-m4-ollama-channel-v1.md.
+name: npcink-cloud-119-candidate-p31
+services:
+  proxy:
+    ports: !reset []
+    volumes:
+      - type: bind
+        source: ./deploy/nginx.119-access.conf
+        target: /etc/nginx/conf.d/119-access.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./.runtime/119-p31/entry
+        target: /run/npcink-119-p31
+        bind: {create_host_path: false}

@@ -1,0 +1,26 @@
+# Offline example only. Store actual target, dedicated identity and pinned host
+# key outside Git. No shell, port forwarding, agent, fallback or shared master.
+Host npcink-119-p31
+    HostName preview.invalid
+    Port 22
+    User dxy
+    IdentityFile ~/.ssh/npcink-119-p31
+    IdentitiesOnly yes
+    IdentityAgent none
+    PreferredAuthentications publickey
+    BatchMode yes
+    StrictHostKeyChecking yes
+    UserKnownHostsFile ~/.ssh/npcink-119-p31.known_hosts
+    GlobalKnownHostsFile /dev/null
+    UpdateHostKeys no
+    VerifyHostKeyDNS no
+    HostKeyAlgorithms ssh-ed25519
+    ClearAllForwardings yes
+    ForwardAgent no
+    ForwardX11 no
+    RequestTTY no
+    ControlMaster no
+    ControlPath none
+    ConnectTimeout 5
+    ConnectionAttempts 1
+    RemoteCommand npcink-119-p31-preview

@@ -505,6 +505,29 @@
     },
     {
       "package": "root",
+      "profile": "remote_read",
+      "owner_doc": "docs/119-development-migration-v1.md",
+      "used_by": ["runbook", "contract"],
+      "status": "active",
+      "evidence": ["scripts/dev119.py", "tests/contract/test_dev119.py"],
+      "commands": {
+        "dev119:status": "Check local readiness or explicitly read the P3.1 frontend state."
+      }
+    },
+    {
+      "package": "root",
+      "profile": "remote_state",
+      "owner_doc": "docs/119-development-migration-v1.md",
+      "used_by": ["runbook", "contract"],
+      "status": "active",
+      "evidence": ["scripts/dev119.py", "tests/contract/test_dev119.py"],
+      "commands": {
+        "dev119:sync": "Plan or explicitly prebuild and switch a P3.1 homepage change.",
+        "dev119:rollback": "Plan or explicitly restore a retained P3.1 frontend image."
+      }
+    },
+    {
+      "package": "root",
       "profile": "m4_state",
       "owner_doc": "docs/m4-preview-ai-development-standard-v1.md",
       "used_by": ["runbook", "contract", "automation"],

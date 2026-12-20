@@ -10,6 +10,7 @@ import { proxy } from '@/proxy';
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function stateEnvelope(installationState: 'pending' | 'complete') {
@@ -54,6 +55,22 @@ describe('setup proxy terminal-state cache', () => {
       error_code: 'setup.state_unavailable',
     });
     expect(fetchMock).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks the candidate schema and never accepts an override or stale success', async () => {
+    vi.stubEnv('NEXT_PUBLIC_ENV', 'development');
+    vi.stubEnv('NPCINK_CLOUD_DEPLOYMENT_RELEASE', '119-candidate');
+    vi.stubEnv('NPCINK_CLOUD_SETUP_STATE_OVERRIDE', 'complete');
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(stateEnvelope('pending'))
+      .mockResolvedValueOnce(stateEnvelope('complete'))
+      .mockResolvedValueOnce(new Response(null, { status: 503 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const home = () => proxy(new NextRequest('https://cloud.example.com/'));
+    expect((await home()).status).toBe(307);
+    expect((await home()).status).toBe(200);
+    expect((await home()).status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it('does not let a late pending response override an observed complete state', async () => {

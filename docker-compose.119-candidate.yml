@@ -1,0 +1,148 @@
+# Overlay for docker-compose.dev.yml ONLY. Isolated empty-data rehearsal, not cutover.
+# See docs/119-development-migration-v1.md. No published ports, source mounts or builds.
+name: npcink-cloud-119-candidate-p21
+
+x-common: &common
+  platform: linux/amd64
+  restart: 'no'
+  pull_policy: never
+  pids_limit: 256
+  logging:
+    driver: json-file
+    options: {max-size: '10m', max-file: '3'}
+
+x-backend: &backend
+  <<: *common
+  image: npcink-cloud-119-runtime:${C119_REVISION:?candidate revision required}
+  build: !reset null
+  env_file: !reset []
+  stop_grace_period: 75s
+  cpus: 0.75
+  mem_limit: 1g
+
+x-runtime: &runtime
+  NPCINK_CLOUD_ENVIRONMENT: development
+  NPCINK_CLOUD_BASE_URL: http://127.0.0.1:18011
+  NPCINK_CLOUD_DEPLOYMENT_RELEASE: 119-candidate
+  NPCINK_CLOUD_DEPLOYMENT_SOURCE_REVISION: ${C119_REVISION:?candidate revision required}
+  NPCINK_CLOUD_DATABASE_URL: postgresql+psycopg://npcink:${C119_DB:?candidate DB password required}@postgres:5432/npcink_ai_cloud
+  NPCINK_CLOUD_REDIS_URL: redis://redis:6379/0
+  NPCINK_CLOUD_SERVICE_SETTINGS_ENCRYPTION_KEY_ID: candidate-settings-v1
+  NPCINK_CLOUD_SERVICE_SETTINGS_SECRET: ${C119_SETTINGS:?candidate settings root required}
+  NPCINK_CLOUD_RUNTIME_DATA_ENCRYPTION_KEY_ID: candidate-runtime-v1
+  NPCINK_CLOUD_RUNTIME_DATA_ENCRYPTION_SECRET: ${C119_RUNTIME:?candidate runtime root required}
+  NPCINK_CLOUD_ARTIFACT_STORE_ROOT: /var/lib/npcink-ai-cloud/artifacts
+
+services:
+  postgres:
+    <<: *common
+    image: ${C119_POSTGRES:?verified postgres reference required}
+    ports: !reset []
+    environment:
+      POSTGRES_PASSWORD: ${C119_DB:?candidate DB password required}
+    cpus: 1
+    mem_limit: 2g
+
+  redis:
+    <<: *common
+    image: ${C119_REDIS:?verified redis reference required}
+    ports: !reset []
+    cpus: 0.25
+    mem_limit: 512m
+
+  proxy:
+    <<: *common
+    image: ${C119_NGINX:?verified nginx reference required}
+    ports: !reset []
+    volumes: !override
+      - type: bind
+        source: ./deploy/nginx.m4-preview.conf
+        target: /etc/nginx/conf.d/default.conf
+        read_only: true
+        bind: {create_host_path: false}
+    cpus: 0.25
+    mem_limit: 256m
+    healthcheck:
+      test: [CMD, wget, -qO, /dev/null, 'http://127.0.0.1:8080/health/live']
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  api:
+    <<: *backend
+    command: uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 60
+    stop_grace_period: 75s
+    cpus: 1.5
+    mem_limit: 2g
+    environment: !override
+      <<: *runtime
+      NPCINK_CLOUD_BROWSER_ORIGIN_ALLOWLIST: http://127.0.0.1:18011
+      NPCINK_CLOUD_TRUSTED_HOST_ALLOWLIST: 127.0.0.1,127.0.0.1:18011,api,api:8000,proxy,proxy:8080
+      NPCINK_CLOUD_ADMIN_SESSION_SECRET: ${C119_SESSION:?candidate session secret required}
+      NPCINK_CLOUD_PORTAL_JWT_SECRET: ${C119_PORTAL:?candidate portal secret required}
+      NPCINK_CLOUD_INTERNAL_AUTH_TOKEN: ${C119_INTERNAL:?candidate internal token required}
+      NPCINK_CLOUD_DEV_ADMIN_KEY: ${C119_ADMIN:?candidate admin key required}
+    volumes: !override [cloud-artifacts-dev:/var/lib/npcink-ai-cloud/artifacts]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=3).close()"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  worker:
+    <<: *backend
+    environment: !override
+      <<: *runtime
+    volumes: !override [cloud-artifacts-dev:/var/lib/npcink-ai-cloud/artifacts]
+
+  callback-worker:
+    <<: *backend
+    environment: !override
+      <<: *runtime
+    volumes: !reset []
+
+  ops-worker:
+    <<: *backend
+    environment: !override
+      <<: *runtime
+    volumes: !override [cloud-artifacts-dev:/var/lib/npcink-ai-cloud/artifacts]
+
+  frontend:
+    <<: *common
+    image: npcink-cloud-119-frontend:${C119_REVISION:?candidate revision required}
+    build: !reset null
+    volumes: !reset []
+    command: [sh, scripts/m4-preview-start.sh, production]
+    environment: !override
+      CLOUD_API_BASE_URL: http://api:8000
+      CLOUD_PUBLIC_BASE_URL: http://127.0.0.1:18011
+      NPCINK_CLOUD_FRONTEND_REVISION: ${C119_REVISION:?candidate revision required}
+      NPCINK_CLOUD_DEPLOYMENT_RELEASE: 119-candidate
+      NPCINK_CLOUD_INTERNAL_AUTH_TOKEN: ${C119_INTERNAL:?candidate internal token required}
+      NPCINK_CLOUD_DEV_ADMIN_KEY: ${C119_ADMIN:?candidate admin key required}
+      NEXT_PUBLIC_ENV: development
+      NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST: 127.0.0.1
+      NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST: 127.0.0.1
+      NPCINK_CLOUD_LOCAL_DEBUG_DOCK_ALLOWED_HOSTS: 127.0.0.1
+      NEXT_TELEMETRY_DISABLED: '1'
+      # Next sees the shared host CPU count even under the 2 CPU cgroup quota.
+      CIRCLE_NODE_TOTAL: '2'
+      RAYON_NUM_THREADS: '2'
+      NODE_OPTIONS: --max-old-space-size=3072
+    cpus: 2
+    mem_limit: 5g
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 5m
+
+networks:
+  default:
+    internal: true
+
+volumes: !override
+  cloud-postgres-dev: {}
+  cloud-redis-dev: {}
+  cloud-artifacts-dev: {}
