@@ -64,12 +64,17 @@ The verified offline b8 rollback bundle SHA-256 is
 `641bf54c7c2a052464f8f9dde42f951bca3c986afe725770f60eae8ea60cc898`.
 These are dated identities, not a guarantee of future artifact availability.
 
-Before the next authorized deployment, resolve the existing baseline
-[smoke failure](https://github.com/npcink/npcink-ai-cloud/actions/runs/39154517793)
-(ready health expected 200, received 403), verify actual host image mappings
-and protected-configuration recovery, and refresh exact-SHA preflight and scan
-validity. The 17 existing Redis/Nginx scan exceptions expire on 2026-10-25 UTC;
-policy passed with zero unallowlisted blocking findings, not zero vulnerabilities.
-Reassess the installed baseline and rollback compatibility if the next release
-includes other changes. This document update does not promote new source,
-deploy a server, repair the earlier source relay or distribute plugins.
+The historical baseline
+[smoke run](https://github.com/npcink/npcink-ai-cloud/actions/runs/39154517793)
+expected readiness `200` and recorded `403`. Preserve this as a failed check
+for that run, not as evidence of a current outage, an accepted release, or the
+cause of the denial. An unauthenticated public probe is not the formal
+readiness check: the [release checklist](../deploy/RELEASE_CHECKLIST.md#5-formal-release-smoke)
+distinguishes public liveness from readiness with internal authorization.
+Use the [current release policy](cloud-production-release-policy-v1.md) for
+exact-revision smoke and rollout requirements.
+
+At that checkpoint the 17 Redis/Nginx scan exceptions were set to expire on
+2026-10-25 UTC; policy passed with zero unallowlisted blocking findings, not
+zero vulnerabilities. These historical results neither authorize deployment
+nor prove current scan validity, host image mappings, or rollback compatibility.

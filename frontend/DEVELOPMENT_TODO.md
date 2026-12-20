@@ -2,7 +2,7 @@
 
 ## 项目概述
 
-当前 `cloud/frontend` 是一个基于 Next.js 的 Cloud Web surfaces 工作区，承接当前已上线的 Cloud Web、Portal 与 Admin 界面。
+当前 `cloud/frontend` 是一个基于 Next.js 的工作区，承接 Cloud Web、Portal 与 Admin 界面。这里记录源码范围，不证明生产部署或验收状态。
 
 当前阶段口径固定如下：
 
@@ -15,7 +15,7 @@
 - `/portal/*`
   - authenticated member portal surface
   - 只承接 bounded Portal session/member/site surfaces、usage/billing/audit 的受限自助能力
-  - 不代表 checkout/payment/invoice/reconciliation、seat lifecycle、完整 customer success front-office 已开始交付
+  - 不代表完整商业前台或席位生命周期已开始交付
 
 因此，本文件是“当前 Cloud frontend surfaces 的迭代清单”，不是 customer commercial front-office 路线图。
 
@@ -25,9 +25,10 @@
   - 顶层公开 / onboarding / setup / status / 法务页面
   - operator/admin `/admin/*`
   - authenticated member `/portal/*`
-- 仍未开始：
+  - 现有 Plus/Pro 月包、积分包下单及共享 14 天试用的有界路径。见[商业阶段契约](../docs/engineering/commercial-development-next-stage-v1.md#current-bounded-rollout-2026-10-23)；实现与获准范围不等于当前生产已启用或真实交易已验。
+- 不在当前扩展范围：
   - customer-facing commercial front-office
-  - 正式 self-serve checkout/payment/invoice/reconciliation
+  - 超出现有销售例外的结账、客户开票与对账前台扩张
   - 正式 seat lifecycle / dunning / customer billing ops center
 
 ## 技术栈
@@ -42,7 +43,7 @@
 
 ## 已落地页面与能力
 
-以下内容表示“代码已存在或 bounded member/admin surface 已可读”，不表示“Cloud 可以长成第二控制面”。页面清单以 `frontend/src/app/**/page.tsx` 实际存在为准（2026-09-21 校准）。
+以下内容表示“代码已存在或 bounded member/admin surface 已可读”，不表示“Cloud 可以长成第二控制面”。完整页面清单见[路由索引](DEVELOPMENT.md#current-route-inventory)。
 
 ### ✅ Portal member surfaces
 
@@ -54,9 +55,9 @@
 - [x] Billing：`/portal/billing`
 - [x] Site summary / details：`/portal/sites/[siteId]`
 - [x] Support and recovery：`/portal/support`、`/portal/support/[requestId]`
-- [ ] API Keys member 页面与通知/第三方集成页面
-  - 当前 bounded Portal 有意不提供这些 customer 页面
-  - 前端工作区内没有对应页面；历史后端 seam 不算已交付的 customer experience
+- [x] 认证挑战与二次验证：`/portal/challenge`、`/portal/second-factor`。路由存在不代表所有认证方式已启用。
+- [x] 站内通知：`/portal/notifications`，不是通用通知或第三方集成控制台。
+- 不提供独立会员 API Keys 或第三方集成页面，不因旧计划补建。
 
 ### ✅ Operator/admin surfaces
 
@@ -139,7 +140,7 @@ Admin 面的页面模型、操作层级与共享 primitive 以 `frontend/admin-u
 - [ ] 导出使用量报告
 
 #### P2-4: 集成能力（当前不作为用户体验交付）
-- [ ] 不恢复已下线的 Webhook、通知或第三方集成页面，除非有新的边界评审和真实用户任务证据
+- [ ] 不恢复已下线的 Webhook 或第三方集成页面，不因已有站内通知而扩展通知范围；新增范围需有边界评审和真实用户任务证据。
 
 ### ⛔ 外部验收阻塞项
 
@@ -155,7 +156,7 @@ Mock E2E、HTTP `200`、M4 候选或绿色 CI 均不能替代上述真实用户�
 
 - customer-facing commercial front-office 正式交付
 - GA customer portal / self-serve onboarding
-- checkout / payment / invoice / reconciliation 正式前台
+- 超出既有销售例外的结账、客户开票与对账前台扩张
 - seat lifecycle / dunning / customer billing operations center
 - 任何会让 `/portal/*` 被误读成“已上线正式商业前台”的包装
 

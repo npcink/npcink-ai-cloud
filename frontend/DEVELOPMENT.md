@@ -25,7 +25,9 @@ GA-style customer billing front-office narrative.
 
 ## Current Route Inventory
 
-Verified against `frontend/src/app/**/page.tsx` on 2026-09-21.
+Verified against `frontend/src/app/**/page.tsx` on 2026-12-20. This lists
+implemented page routes, not navigation placement, feature availability,
+or production acceptance.
 
 ### Public (top level)
 
@@ -41,7 +43,10 @@ Verified against `frontend/src/app/**/page.tsx` on 2026-09-21.
 - `/portal`
 - `/portal/login`
 - `/portal/register`
+- `/portal/challenge`
+- `/portal/second-factor`
 - `/portal/account`
+- `/portal/notifications`
 - `/portal/usage`
 - `/portal/billing`
 - `/portal/audit`
@@ -53,14 +58,17 @@ Verified against `frontend/src/app/**/page.tsx` on 2026-09-21.
 
 - `/admin`
 - `/admin/login`
+- `/admin/cli-tokens`
 - `/admin/accounts` and `/admin/accounts/[accountId]`
 - `/admin/sites/[siteId]`
 - `/admin/subscriptions` and `/admin/subscriptions/[subscriptionId]`
 - `/admin/plans`
 - `/admin/credit-packs`
+- `/admin/customer-notifications`
 - `/admin/support-requests` and `/admin/support-requests/[requestId]`
 - `/admin/audit`
 - `/admin/coverage`
+- `/admin/economics`
 - `/admin/usage-statistics`
 - `/admin/ai-advisor`
 - `/admin/ai-resources`
