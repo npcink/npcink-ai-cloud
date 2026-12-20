@@ -24,6 +24,12 @@ pnpm run dev119:status         # 核对运行版本及上一组可回退版本
 - 切换可能短暂中断请求，选空闲时段。检查代理健康和两个版本，另测本次改动页面或接口。切换检查失败会尝试恢复旧镜像。中断或恢复失败先核实现场，不盲重试。`pnpm run dev119:rollback` 查看上一次成功切换的回退目标，获准后加 `--apply`；只换应用镜像，不回滚数据库、文件或 Git。首次成功切换前没有回退记录。
 - M5 有 119 隧道启动项时，新版旧入口会拦截 M4 Cloud 同步等操作。此保护不覆盖未更新的工作树。不要用 `m4:preview:sync`。同步不是合并、人工验收或生产发布。
 
+## 119 当前运行记录频率
+
+仅开发项目的 API、worker、ops-worker、callback-worker 四个服务统一设置 `NPCINK_CLOUD_WORKER_HEARTBEAT_INTERVAL_SECONDS=120`、`NPCINK_CLOUD_PROVIDER_HEALTH_SCAN_INTERVAL_SECONDS=1800`。原值分别为 60、900。心跳过期阈值随之从 120 秒变为 240 秒，供应商异常发现可能多等 15 分钟。未改任务轮询、订单过期检查、保留规则、生产默认值或历史记录。计划性心跳和扫描频率约减半，非实测全天总量。变更已核对四个服务的 Settings 及三类新心跳。更新应用镜像须保留上述配置。
+
+[模型供应](119-m4-ollama-channel-v1.md)已用合成数据从 API 容器验证文本向量、二分类重排与 PNG 理解；未切换业务模型或索引。
+
 ## 首轮性能调整与复测
 
 - 119 的 `npcink.slice` 已调整为 12 CPU / 24 GiB，服务自身限额未放宽。`df1172d1` 起构建串行，API 2 CPU / 2880 MiB，前端 4 CPU / 6 GiB。旧试点的 8 CPU / 16 GiB 不是现行值。无应用变化仍跳过构建。

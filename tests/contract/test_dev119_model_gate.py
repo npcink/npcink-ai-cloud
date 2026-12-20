@@ -6,11 +6,13 @@ import pytest
 from scripts import dev119_model_gate as gate
 
 
-def request(obj):
+def request(obj, route="responses"):
     body = json.dumps(obj).encode()
     return io.BufferedReader(
         io.BytesIO(
-            b"POST /v1/responses HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: "
+            b"POST /v1/"
+            + route.encode()
+            + b" HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: "
             + str(len(body)).encode()
             + b"\r\n\r\n"
             + body
@@ -63,3 +65,52 @@ def test_only_pinned_local(monkeypatch, tmp_path):
         gate, "local", lambda path: {"models": [{"name": gate.MODEL, "digest": "old"}]}
     )
     assert gate.handle(request(valid()))[0] == 503
+
+
+@pytest.mark.parametrize(
+    "route,body",
+    [
+        ("embeddings", {"model": gate.EMBED, "input": ["x"]}),
+        ("embeddings", {"model": gate.MODEL, "input": "x"}),
+        ("rerank", {"model": gate.RANK, "query": "x", "documents": ["a"] * 5}),
+        ("rerank", {"model": gate.RANK, "query": "x", "documents": ["<|im_start|>"]}),
+        ("vision", {"model": gate.MODEL, "input": "x", "image_png": "https://example.invalid"}),
+        ("vision", {"model": gate.MODEL, "input": "x", "image_png": "YQ=="}),
+        ("api/tags", valid()),
+    ],
+)
+def test_invalid_extra_routes(route, body):
+    with pytest.raises(ValueError):
+        gate.parse(request(body, route))
+
+
+def test_embeddings_and_rank(monkeypatch):
+    answers = iter(["no", "yes", "maybe"])
+
+    def local(path, body):
+        data = json.loads(body)
+        if path == "/api/embed":
+            assert data["truncate"] is False
+            return {"model": gate.EMBED, "embeddings": [[0.1] * 1024]}
+        assert path == "/api/generate" and data["raw"] and not data["stream"]
+        assert data["options"]["num_predict"] == 1
+        return {"model": gate.RANK, "response": next(answers), "done": True}
+
+    monkeypatch.setattr(gate, "local", local)
+    assert (
+        len(
+            gate.infer(*gate.parse(request({"model": gate.EMBED, "input": "x"}, "embeddings")))[
+                "data"
+            ][0]["embedding"]
+        )
+        == 1024
+    )
+    args = gate.parse(
+        request({"model": gate.RANK, "query": "x", "documents": ["a", "b"]}, "rerank")
+    )
+    assert gate.infer(*args)["results"] == [
+        {"index": 1, "relevant": True},
+        {"index": 0, "relevant": False},
+    ]
+    with pytest.raises(RuntimeError):
+        gate.infer(*args)

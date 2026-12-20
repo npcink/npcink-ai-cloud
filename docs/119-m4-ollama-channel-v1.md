@@ -1,6 +1,19 @@
 # 119 开发候选与 M4 Ollama：通道方案及验收单
 
-## 当前：119 直连 M4，私有文本通道已启用
+## 当前：119 直连 M4，文本、向量、二分类重排与视觉
+
+仅限 119 开发环境 API / 执行 Worker 的内部模型网络，入口 `http://host.docker.internal:11434`，不在 M5、浏览器或公网直接调用。JSON POST，不传授权头、工具、远端图片 URL 或流式参数。单并发、模型名与摘要双校验，失败不自动重试或切付费模型。接口由 [M4 固定命令](../scripts/dev119_model_gate.py) 和 [119 代理](../deploy/nginx.119-model.conf) 共同限制。
+
+| 路径 | model | 其他字段及实际验证 |
+| --- | --- | --- |
+| `/v1/responses` | `qwen3-vl:2b-instruct` | 保留原 `input`、`max_output_tokens` 契约；`GET /healthz` 仅检查此模型摘要 |
+| `/v1/embeddings` | `qwen3-embedding:0.6b` | `input` 单段文本 ≤2048 字符，合成中文返回 1024 维 `data[0].embedding` |
+| `/v1/rerank` | `npcink-qwen3-reranker:0.6b-int8` | `query` ≤512 字符、`documents` 1–4 段各 ≤1024 字符。返回 `results[].index/relevant`，相关优先，组内保持原次序；不是连续分数。合成两文档正确区分相关/不相关 |
+| `/v1/vision` | `qwen3-vl:2b-instruct` | `input` ≤512 字符，`image_png` 为单张 PNG 的纯 Base64，≤510000 字符，宽高各 ≤1024，返回 `text`。合成红图正确识别，单次约 40 秒，接近超时 |
+
+视觉请求总计 ≤512 KiB，其余 POST ≤8 KiB；上游单次超时 45 秒，整个固定命令限时 55 秒。实际验证从 119 API 容器发起，无效视觉请求与模型列表均为 403。不是站点检索验收：未改默认 Provider、价格或账户配置，未重建历史向量。不同模型的向量不得与现有索引混用；二分类不能替代要求连续分数的商业重排接口。具体备份和手工复测见 M5 `.runtime/119/README.md`。
+
+## 历史：初版私有文本通道
 
 `dxy` Rootless `npcink-cloud-119-dev` 已运行 9 个服务，其中 `model` 只接 internal 模型网，别名 `host.docker.internal`，无发布端口。[Nginx](../deploy/nginx.119-model.conf) 只读、丢弃全部能力，容器 UID 0 映射为 dxy；用户级 `npcink-model.socket` 以 0600 按连接拉起 SSH，固定 M4 主机密钥，禁转发。M4 专用公钥限来源、restrict、[固定命令](../scripts/dev119_model_gate.py)，只连本机回环。无 M5 转发。不要把此配置用于系统 Docker。
 
