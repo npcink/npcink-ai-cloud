@@ -222,14 +222,17 @@ from app.domain.runtime.run_lifecycle import (
 from app.domain.runtime.run_projection import RuntimeRunProjector
 from app.domain.runtime.telemetry_evidence import (
     PENDING_PROVIDER_EVIDENCE_STATUSES,
+    admission_evidence,
     ai_evidence_condition,
     capability_condition,
+    connector_quality_reason,
     metered_runs,
     observation_since,
     observed_runs,
     provider_evidence_exempt_condition,
     provider_evidence_state,
     requires_ai_evidence,
+    search_result_counts,
 )
 from app.domain.runtime.usage_statistics import build_usage_statistics
 from app.domain.service_settings import (
@@ -1567,6 +1570,7 @@ class RuntimeService:
         since: datetime | None = None,
         until: datetime | None = None,
         limit: int = 20,
+        cli_evidence: bool = False,
     ) -> dict[str, object]:
         generated_at = datetime.now(UTC)
         current_time = until.astimezone(UTC) if until else generated_at
@@ -1579,6 +1583,10 @@ class RuntimeService:
             since=recent_since, until=current_time, site_id=site_id, capability=capability,
         )
         with get_session(self.database_url) as session:
+            admission = admission_evidence(
+                session, since=recent_since, until=current_time, site_id=site_id,
+                capability=capability,
+            ) if cli_evidence else None
             run_statement = select(RunRecord, provider_evidence_exempt_condition()).where(
                 run_scope
             )
@@ -1603,7 +1611,7 @@ class RuntimeService:
                         Site.site_id.in_(display_site_ids)
                     )
                 )
-            } if display_site_ids else {}
+            } if display_site_ids and not cli_evidence else {}
 
             call_statement, cost_ticks = with_provider_cost_cny(
                 select(ProviderCallRecord, RunRecord)
@@ -1789,6 +1797,18 @@ class RuntimeService:
                 "contains_prompt_or_result_payloads": False,
             },
         }
+        if cli_evidence:
+            result["admission"] = admission
+            result["count_scope"] = {
+                "inclusive_bounds": True,
+                "runs": "run.started_at",
+                "provider_calls": {
+                    "all_in_window": ["run.started_at", "provider_call.created_at"],
+                    "additive_across_windows": False,
+                },
+                "usage_meter_events": "meter.created_at",
+                "run_provider_call_count": "all_retained_calls_for_matched_run",
+            }
         result["alert_summary"] = self._build_hosted_governance_alert_summary(
             {**result, "capability_groups": capability_items}
         )
@@ -1871,15 +1891,39 @@ class RuntimeService:
             run_rows = run_rows[:max_items]
             run_ids = [run.run_id for run, _ in run_rows]
             calls_by_run: dict[str, int] = {}
+            search_counts = search_result_counts(session, [run for run, _ in run_rows])
+            retry_max: dict[str, int] = {}
+            call_details: list[dict[str, object]] = []
             metered_run_ids: set[str] = set()
             if run_ids:
-                for key, count in session.execute(
-                    select(ProviderCallRecord.run_id, func.count())
+                for key, count, retries in session.execute(
+                    select(
+                        ProviderCallRecord.run_id, func.count(),
+                        func.max(ProviderCallRecord.retry_count),
+                    )
                     .where(ProviderCallRecord.run_id.in_(run_ids))
                     .group_by(ProviderCallRecord.run_id)
                 ):
                     calls_by_run[key] = count
+                    retry_max[key] = retries
                 metered_run_ids = metered_runs(session, run_ids)
+                if run_id:
+                    # Scope is proven by the matched parent, not the supplied ID alone.
+                    calls = session.scalars(
+                        select(ProviderCallRecord)
+                        .where(ProviderCallRecord.run_id.in_(run_ids))
+                        .order_by(ProviderCallRecord.created_at, ProviderCallRecord.id)
+                        .limit(100)
+                    )
+                    call_details = [
+                        {
+                            "provider_id": call.provider_id, "model_id": call.model_id,
+                            "latency_ms": call.latency_ms, "retry_count": call.retry_count,
+                            "fallback_used": call.fallback_used, "error_code": call.error_code,
+                            "tokens_in": call.tokens_in, "tokens_out": call.tokens_out,
+                        }
+                        for call in calls
+                    ]
 
         def timestamp(value: datetime | None) -> str | None:
             return self.run_projector.serialize_timestamp(value)
@@ -1900,10 +1944,20 @@ class RuntimeService:
                     "profile_id": run.profile_id,
                     "status": run.status,
                     "error_code": run.error_code,
+                    "output_quality_reason": connector_quality_reason(run),
+                    "search_result_count": search_counts.get(run.run_id),
                     "started_at": timestamp(run.started_at),
                     "finished_at": timestamp(run.finished_at),
                     "duration_ms": duration_ms,
                     "provider_call_count": calls_by_run.get(run.run_id, 0),
+                    **({
+                        "provider_calls": call_details,
+                        "provider_calls_truncated": (
+                            calls_by_run.get(run.run_id, 0) > len(call_details)
+                        ),
+                    } if run_id else {}),
+                    "max_recorded_retry_count": retry_max.get(run.run_id),
+                    "fallback_used": run.fallback_used,
                     "provider_evidence_state": provider_evidence_state(
                         run, calls_by_run.get(run.run_id, 0), confirmed_exempt=is_exempt
                     ),

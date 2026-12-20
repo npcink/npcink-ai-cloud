@@ -146,6 +146,15 @@ def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
     assert retention_cleanup["payload"]["retention_batch_limit"] == 2
     assert retention_cleanup["payload"]["retention_remaining_due_runs"] == 0
     assert retention_cleanup["payload"]["retention_partial"] is False
+    details = retention_cleanup["payload"]["runtime_details"]
+    assert details["retention_days"] == 180
+    assert details["deleted_runs"] == details["deleted_provider_calls"] == 0
+    usage_rollup_cleanup = retention_cleanup["payload"]["usage_rollups"]
+    assert usage_rollup_cleanup["purged_rollups"] == 0
+    assert usage_rollup_cleanup["retention_days"] == 270
+    assert usage_rollup_cleanup["batch_limit"] == 2
+    assert usage_rollup_cleanup["batch_full"] is False
+    assert usage_rollup_cleanup["cutoff_at"].endswith("Z")
     assert retention_cleanup["payload"]["operational_evidence"]["health_snapshots"] == {
         "eligible_in_batch": 0, "deleted": 0, "batch_full": False, "retention_days": 30,
     }
@@ -556,6 +565,8 @@ def test_optional_diagnostics_default_to_hourly_without_changing_core_cadences()
     assert settings.alert_worker_window_minutes == 30
     assert settings.provider_health_scan_interval_seconds == 900
     assert settings.usage_rollup_interval_seconds == 3600
+    assert settings.usage_rollup_retention_days == 270
+    assert settings.customer_journey_retention_days == 180
     assert settings.retention_cleanup_interval_seconds == 3600
     assert settings.runtime_callback_worker_poll_seconds == 5
 

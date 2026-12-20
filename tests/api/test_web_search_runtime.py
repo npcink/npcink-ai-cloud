@@ -22,6 +22,7 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.core.services import CloudServices
+from app.domain.runtime.service import RuntimeService
 from app.domain.web_search.contracts import (
     WebSearchContractViolation,
     validate_public_source_url,
@@ -332,6 +333,10 @@ def test_signed_search_single_dispatch(
             result["result_count"]
         )
         assert result["write_posture"] == "suggestion_only" and not result["direct_wordpress_write"]
+    item = RuntimeService(url).get_runtime_run_evidence(site_id="site_alpha")["items"][0]
+    assert item["search_result_count"] == (
+        data["result"]["result_count"] if data["status"] == "succeeded" else None
+    )
     replay = _execute(client, payload, nonce="repeat-query").json()["data"]
     assert replay["idempotent_replay"] and replay["run_id"] == data["run_id"]
     assert len(sent) == 1

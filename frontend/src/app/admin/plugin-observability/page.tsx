@@ -23,11 +23,10 @@ import {
   BackofficeSectionPanel,
   BackofficeStackCard,
 } from '@/components/backoffice/BackofficeScaffold';
-import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { BackofficeFilterPill } from '@/components/backoffice/BackofficeFilterPill';
 import { BackofficeIdentifier } from '@/components/backoffice/BackofficeIdentifier';
 import { BackofficeTag } from '@/components/backoffice/BackofficeTag';
-import { AnalyticsBarChart, AnalyticsLineChart } from '@/components/ui/EChartsWrapper';
+import { AnalyticsLineChart } from '@/components/ui/EChartsWrapper';
 import { createApiClient } from '@/lib/api-client';
 import { resolveUiErrorMessage } from '@/lib/errors';
 import { formatDate, formatNumber as formatInteger } from '@/lib/utils';
@@ -37,32 +36,20 @@ const pluginObservabilityClient = createApiClient({ idempotencyPrefix: 'plugin_o
 
 type PluginObservabilityTotals = {
   eventsTotal: number;
-  okTotal: number;
   errorTotal: number;
-  successRate: number;
-  avgLatencyMs: number;
-  lastSeenAt: string;
-  activeSiteCount: number;
-  activePluginCount: number;
 };
 
 type EventKindItem = {
   eventKind: string;
   eventsTotal: number;
-  errorTotal: number;
-  successRate: number;
-  avgLatencyMs: number;
-  lastSeenAt: string;
 };
 
 type PluginItem = {
   pluginSlug: string;
   eventsTotal: number;
-  okTotal: number;
   errorTotal: number;
   successRate: number;
   avgLatencyMs: number;
-  lastSeenAt: string;
   eventKinds: EventKindItem[];
 };
 
@@ -72,10 +59,8 @@ type SiteItem = {
   siteUrl: string;
   eventsTotal: number;
   errorTotal: number;
-  okTotal: number;
   successRate: number;
   avgLatencyMs: number;
-  pluginCount: number;
   lastSeenAt: string;
   health: HealthSummary;
 };
@@ -103,19 +88,11 @@ type RecentErrorItem = {
 
 type TimelinePoint = {
   bucketStartAt: string;
-  bucketEndAt: string;
-  bucketHours: number;
   eventsTotal: number;
-  okTotal: number;
   errorTotal: number;
-  successRate: number;
-  avgLatencyMs: number;
 };
 
 type HealthSummary = {
-  status: string;
-  score: number;
-  summary: string;
   reasons: string[];
 };
 
@@ -131,38 +108,18 @@ type AttentionItem = {
   pluginSlug: string;
   eventKind: string;
   errorCode: string;
-  state: {
-    mutedUntil: string;
-    operatorNote: string;
-    updatedAt: string;
-  } | null;
 };
 
 type AttentionWorkflow = {
-  active: number;
-  acknowledged: number;
-  muted: number;
-  resolved: number;
   total: number;
   needsAttention: number;
-};
-
-type ObservabilityDigest = {
-  periodLabel: string;
-  windowHours: number;
-  headline: string;
-  bullets: string[];
-  topPluginSlug: string;
-  topErrorCode: string;
 };
 
 type PluginObservabilityData = {
   generatedAt: string;
   totals: PluginObservabilityTotals;
-  health: HealthSummary;
   attention: AttentionItem[];
   attentionWorkflow: AttentionWorkflow;
-  digest: ObservabilityDigest;
   plugins: PluginItem[];
   sites: SiteItem[];
   timeline: TimelinePoint[];
@@ -183,24 +140,11 @@ type PluginObservabilityData = {
 function normalizePluginObservability(raw: any): PluginObservabilityData {
   const totals = raw?.totals ?? {};
   const window = raw?.window ?? {};
-  const health = raw?.health ?? {};
   return {
     generatedAt: String(raw?.generated_at ?? ''),
     totals: {
       eventsTotal: Number(totals.events_total ?? 0),
-      okTotal: Number(totals.ok_total ?? 0),
       errorTotal: Number(totals.error_total ?? 0),
-      successRate: Number(totals.success_rate ?? 0),
-      avgLatencyMs: Number(totals.avg_latency_ms ?? 0),
-      lastSeenAt: String(totals.last_seen_at ?? ''),
-      activeSiteCount: Number(totals.active_site_count ?? 0),
-      activePluginCount: Number(totals.active_plugin_count ?? 0),
-    },
-    health: {
-      status: String(health.status ?? 'inactive'),
-      score: Number(health.score ?? 0),
-      summary: String(health.summary ?? ''),
-      reasons: Array.isArray(health.reasons) ? health.reasons.map((item: any) => String(item)) : [],
     },
     attention: Array.isArray(raw?.attention)
       ? raw.attention.map((item: any) => ({
@@ -215,50 +159,23 @@ function normalizePluginObservability(raw: any): PluginObservabilityData {
           pluginSlug: String(item.plugin_slug ?? ''),
           eventKind: String(item.event_kind ?? ''),
           errorCode: String(item.error_code ?? ''),
-          state: item.state
-            ? {
-                mutedUntil: String(item.state.muted_until ?? ''),
-                operatorNote: String(item.state.operator_note ?? ''),
-                updatedAt: String(item.state.updated_at ?? ''),
-              }
-            : null,
         }))
       : [],
     attentionWorkflow: {
-      active: Number(raw?.attention_workflow?.active ?? 0),
-      acknowledged: Number(raw?.attention_workflow?.acknowledged ?? 0),
-      muted: Number(raw?.attention_workflow?.muted ?? 0),
-      resolved: Number(raw?.attention_workflow?.resolved ?? 0),
       total: Number(raw?.attention_workflow?.total ?? 0),
       needsAttention: Number(raw?.attention_workflow?.needs_attention ?? 0),
-    },
-    digest: {
-      periodLabel: String(raw?.digest?.period_label ?? ''),
-      windowHours: Number(raw?.digest?.window_hours ?? 0),
-      headline: String(raw?.digest?.headline ?? ''),
-      bullets: Array.isArray(raw?.digest?.bullets)
-        ? raw.digest.bullets.map((item: any) => String(item))
-        : [],
-      topPluginSlug: String(raw?.digest?.top_plugin_slug ?? ''),
-      topErrorCode: String(raw?.digest?.top_error_code ?? ''),
     },
     plugins: Array.isArray(raw?.plugins)
       ? raw.plugins.map((p: any) => ({
           pluginSlug: String(p.plugin_slug ?? ''),
           eventsTotal: Number(p.events_total ?? 0),
-          okTotal: Number(p.ok_total ?? 0),
           errorTotal: Number(p.error_total ?? 0),
           successRate: Number(p.success_rate ?? 0),
           avgLatencyMs: Number(p.avg_latency_ms ?? 0),
-          lastSeenAt: String(p.last_seen_at ?? ''),
           eventKinds: Array.isArray(p.event_kinds)
             ? p.event_kinds.map((ek: any) => ({
                 eventKind: String(ek.event_kind ?? ''),
                 eventsTotal: Number(ek.events_total ?? 0),
-                errorTotal: Number(ek.error_total ?? 0),
-                successRate: Number(ek.success_rate ?? 0),
-                avgLatencyMs: Number(ek.avg_latency_ms ?? 0),
-                lastSeenAt: String(ek.last_seen_at ?? ''),
               }))
             : [],
         }))
@@ -266,9 +183,6 @@ function normalizePluginObservability(raw: any): PluginObservabilityData {
     sites: Array.isArray(raw?.sites)
       ? raw.sites.map((s: any) => ({
           health: {
-            status: String(s.health?.status ?? 'inactive'),
-            score: Number(s.health?.score ?? 0),
-            summary: String(s.health?.summary ?? ''),
             reasons: Array.isArray(s.health?.reasons) ? s.health.reasons.map((item: any) => String(item)) : [],
           },
           siteId: String(s.site_id ?? ''),
@@ -276,23 +190,16 @@ function normalizePluginObservability(raw: any): PluginObservabilityData {
           siteUrl: String(s.site_url ?? ''),
           eventsTotal: Number(s.events_total ?? 0),
           errorTotal: Number(s.error_total ?? 0),
-          okTotal: Number(s.ok_total ?? 0),
           successRate: Number(s.success_rate ?? 0),
           avgLatencyMs: Number(s.avg_latency_ms ?? 0),
-          pluginCount: Number(s.plugin_count ?? 0),
           lastSeenAt: String(s.last_seen_at ?? ''),
         }))
       : [],
     timeline: Array.isArray(raw?.timeline)
       ? raw.timeline.map((point: any) => ({
           bucketStartAt: String(point.bucket_start_at ?? ''),
-          bucketEndAt: String(point.bucket_end_at ?? ''),
-          bucketHours: Number(point.bucket_hours ?? 1),
           eventsTotal: Number(point.events_total ?? 0),
-          okTotal: Number(point.ok_total ?? 0),
           errorTotal: Number(point.error_total ?? 0),
-          successRate: Number(point.success_rate ?? 0),
-          avgLatencyMs: Number(point.avg_latency_ms ?? 0),
         }))
       : [],
     errors: Array.isArray(raw?.errors)
@@ -366,12 +273,6 @@ const ATTENTION_SEVERITY_OPTIONS: { value: AttentionSeverityFilter; labelKey: st
 
 function formatSuccessRate(rate: number): string {
   return `${(rate * 100).toFixed(1)}%`;
-}
-
-function successRateStatus(rate: number): string {
-  if (rate >= 0.99) return 'success';
-  if (rate >= 0.95) return 'warning';
-  return 'error';
 }
 
 function attentionTone(severity: string): 'warning' | 'danger' | 'info' {
@@ -662,28 +563,6 @@ function AdminPluginObservabilityContent() {
       })),
     [data]
   );
-
-  const pluginErrorData = useMemo(
-    () =>
-      (data?.plugins || []).map((plugin) => ({
-        label: pluginLabel(t, plugin.pluginSlug),
-        value: plugin.errorTotal,
-        color: plugin.errorTotal > 0 ? '#f59e0b' : '#22c55e',
-      })),
-    [data, t]
-  );
-
-  const pluginVolumeData = useMemo(
-    () =>
-      (data?.plugins || []).map((plugin) => ({
-        label: pluginLabel(t, plugin.pluginSlug),
-        value: plugin.eventsTotal,
-        color: plugin.errorTotal > 0 ? '#f59e0b' : '#2563eb',
-      })),
-    [data, t]
-  );
-
-  const hasPluginErrors = pluginErrorData.some((item) => item.value > 0);
 
   const attentionCodeOptions = useMemo(() => {
     const codes = new Set((data?.attention || []).map((item) => item.code).filter(Boolean));
@@ -1016,71 +895,44 @@ function AdminPluginObservabilityContent() {
             </BackofficeSectionPanel>
           ) : null}
 
-
-          <div className="grid gap-5 ">
-            <BackofficeSectionPanel className="space-y-4">
-              <div>
-                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-                  {t('admin.plugin_obs_plugin_compare_label', {}, 'Plugin comparison')}
-                </p>
-                <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
-                  {hasPluginErrors
-                    ? t('admin.plugin_obs_plugin_error_title', {}, 'Error pressure')
-                    : t('admin.plugin_obs_plugin_volume_title', {}, 'Event volume')}
-                </h2>
-              </div>
-              <AnalyticsBarChart
-                data={hasPluginErrors ? pluginErrorData : pluginVolumeData}
-                height={280}
-                barColor={hasPluginErrors ? '#f59e0b' : '#2563eb'}
-              />
-            </BackofficeSectionPanel>
+        <BackofficeSectionPanel className="space-y-4">
+          <div>
+            <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
+              {t('admin.plugin_obs_plugins', {}, 'Plugins')}
+            </p>
+            <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
+              {t('admin.plugin_obs_plugin_breakdown', {}, 'Plugin breakdown')}
+            </h2>
           </div>
-
-            <BackofficeSectionPanel className="space-y-4">
-              <div>
-                <p className="admin-section-kicker text-gray-500 dark:text-gray-400">
-                  {t('admin.plugin_obs_plugins', {}, 'Plugins')}
-                </p>
-                <h2 className="admin-section-title mt-2 text-gray-950 dark:text-white">
-                  {t('admin.plugin_obs_plugin_breakdown', {}, 'Plugin breakdown')}
-                </h2>
-              </div>
-              <div className="space-y-3">
-                {data?.plugins.map((plugin) => (
-                  <BackofficeStackCard key={plugin.pluginSlug}>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="font-semibold text-slate-950 dark:text-white">{pluginLabel(t, plugin.pluginSlug)}</p>
-                        <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                          {t(
-                            'admin.plugin_obs_record_stats',
-                            {
-                              records: formatInteger(plugin.eventsTotal),
-                              rate: formatSuccessRate(plugin.successRate),
-                              seconds: (plugin.avgLatencyMs / 1000).toFixed(1),
-                            },
-                            '{{events}} events · {{rate}} · avg {{latency}}ms'
-                          )}
-                        </p>
-                        <details className="mt-2"><summary className="cursor-pointer text-sm">{t('admin.plugin_obs_raw')}</summary><code className="break-all text-xs">{plugin.pluginSlug}</code></details>
-                        <div className="mt-2 space-y-2">
-                          {plugin.eventKinds.map((ek) => (
-                            <details key={ek.eventKind}><summary className="cursor-pointer text-sm">{eventLabel(locale, ek.eventKind)} · {ek.eventsTotal}</summary><code className="break-all text-xs">{ek.eventKind}</code></details>
-                          ))}
-                        </div>
-                      </div>
-                      <BackofficeStatusBadge
-                        status={successRateStatus(plugin.successRate)}
-                        label={formatSuccessRate(plugin.successRate)}
-                      />
-                    </div>
-                  </BackofficeStackCard>
-                ))}
-              </div>
-            </BackofficeSectionPanel>
-
-
+          <div className="space-y-3">
+            {data?.plugins.map((plugin) => (
+              <BackofficeStackCard key={plugin.pluginSlug}>
+                <div className="min-w-0">
+                  <p className="font-semibold text-slate-950 dark:text-white">{pluginLabel(t, plugin.pluginSlug)}</p>
+                  <p className="mt-1 text-sm">{t('admin.plugin_obs_site_summary', {
+                    records: formatInteger(plugin.eventsTotal), errors: formatInteger(plugin.errorTotal),
+                  })}</p>
+                  <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                    {t(
+                      'admin.plugin_obs_record_stats',
+                      {
+                        rate: formatSuccessRate(plugin.successRate),
+                        seconds: (plugin.avgLatencyMs / 1000).toFixed(1),
+                      },
+                      'Record success ratio {{rate}} · Average record duration {{seconds}} seconds'
+                    )}
+                  </p>
+                  <details className="mt-2"><summary className="cursor-pointer text-sm">{t('admin.plugin_obs_raw')}</summary><code className="break-all text-xs">{plugin.pluginSlug}</code></details>
+                  <div className="mt-2 space-y-2">
+                    {plugin.eventKinds.map((ek) => (
+                      <details key={ek.eventKind}><summary className="cursor-pointer text-sm">{eventLabel(locale, ek.eventKind)} · {ek.eventsTotal}</summary><code className="break-all text-xs">{ek.eventKind}</code></details>
+                    ))}
+                  </div>
+                </div>
+              </BackofficeStackCard>
+            ))}
+          </div>
+        </BackofficeSectionPanel>
       </AdminInspectorDrawer>
     </BackofficePageStack>
   );

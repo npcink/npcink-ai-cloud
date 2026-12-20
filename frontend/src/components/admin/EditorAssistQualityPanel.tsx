@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
-import { AnalyticsLineChart } from '@/components/ui/EChartsWrapper';
 import { useLocale } from '@/contexts/LocaleContext';
 import { createApiClient } from '@/lib/api-client';
 import { formatDate, formatDateTime, formatNumber } from '@/lib/utils';
@@ -144,24 +143,12 @@ function downloadJson(payload: unknown, filename: string): void {
   URL.revokeObjectURL(url);
 }
 
-// Keep the chart unmounted until the native disclosure has a measurable width.
 function EditorQualityTrend({ trend }: { trend: EditorQualitySummary['trend'] }) {
   const { t, locale } = useLocale();
-  const [trendOpen, setTrendOpen] = useState(false);
-  const trendData = trend.map((item) => ({ label: item.label, value: 0 }));
   return (
-    <details onToggle={(event) => setTrendOpen(event.currentTarget.open)} data-ui="editor-quality-trend-samples" className="border-t border-slate-200 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
+    <details data-ui="editor-quality-trend-samples" className="border-t border-slate-200 py-2 text-xs text-slate-600 dark:border-slate-800 dark:text-slate-300">
       <summary className="cursor-pointer text-sm font-medium">{t('admin.editor_quality.trend_title', {}, 'Adoption and repeat trend')}</summary>
-      <p className="mt-2">{t('admin.editor_quality.trend_samples', {}, 'Intervals and samples (local time); gaps mean no sample')}</p>
-      {trendOpen ? <AnalyticsLineChart
-        data={trendData}
-        height={200}
-        yAxisLabel="%"
-        comparisonSeries={[
-          { name: t('admin.editor_quality.exact_rate', {}, 'Exact adoption'), color: '#059669', values: trend.map(item => item.resolvedSessionTotal > 0 ? Math.round(item.exactSavedRate * 100) : null) },
-          { name: t('admin.editor_quality.repeat_rate', {}, 'Repeat rate'), color: '#d97706', values: trend.map(item => item.sessionTotal > 0 ? Math.round(item.repeatRate * 100) : null) },
-        ]}
-      /> : null}
+      <p className="mt-2">{t('admin.editor_quality.trend_samples', {}, 'Local time; — means no eligible sample')}</p>
       <div className="mt-2 overflow-x-auto">
         <table className="w-full text-left">
           <thead><tr>

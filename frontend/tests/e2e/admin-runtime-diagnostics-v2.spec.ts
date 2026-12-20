@@ -1,5 +1,5 @@
 import { buildRuntimeTelemetryFixture, buildRuntimeRunsFixture } from './helpers/runtime-telemetry-fixture';
-import { expect, test, type Locator } from '@playwright/test';
+import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import {
   buildAdminApiEnvelope,
@@ -10,36 +10,6 @@ import {
   observeAdminBrowserEvidence,
   writeAdminVisualReceipt,
 } from './helpers/admin-visual-receipt';
-
-async function countQualityTrendAccentPixels(panel: Locator): Promise<number> {
-  return panel.locator('canvas').evaluate((canvas) => {
-    const context = canvas.getContext('2d');
-    if (!context) return 0;
-    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    let accentPixels = 0;
-    for (let index = 0; index < pixels.length; index += 4) {
-      const red = pixels[index];
-      const green = pixels[index + 1];
-      const blue = pixels[index + 2];
-      const alpha = pixels[index + 3];
-      const pixelX = (index / 4) % canvas.width;
-      const matchesAdoption = Math.abs(red - 5) < 24
-        && Math.abs(green - 150) < 24
-        && Math.abs(blue - 105) < 24;
-      const matchesRepeat = Math.abs(red - 217) < 24
-        && Math.abs(green - 119) < 24
-        && Math.abs(blue - 6) < 24;
-      if (
-        pixelX > canvas.width * 0.65
-        && alpha > 100
-        && (matchesAdoption || matchesRepeat)
-      ) {
-        accentPixels += 1;
-      }
-    }
-    return accentPixels;
-  });
-}
 
 test('editorial quality detail remains available on the dedicated statistics view', async ({ page }) => {
   await installAdminMocks(page);
@@ -59,7 +29,10 @@ test('editorial quality detail remains available on the dedicated statistics vie
   await expect(qualityTrend).not.toHaveAttribute('open', '');
   await expect(qualityPanel.locator('[data-ui="editor-assist-quality-candidate-table"] tbody tr').first()).toBeInViewport();
   await qualityTrend.locator('summary').press('Enter');
-  await expect.poll(() => countQualityTrendAccentPixels(qualityPanel)).toBeGreaterThan(20);
+  const intervals = qualityTrend.locator('tbody tr');
+  await expect(intervals).toHaveCount(7);
+  await expect(intervals.first().locator('td')).toHaveText(['8 / 8', '50% (4 / 8)', '25% (2 / 8)']);
+  await expect(intervals.last().locator('td')).toHaveText(['5 / 10', '40% (2 / 5)', '30% (3 / 10)']);
   let releaseTask!: () => void;
   const taskPending = new Promise<void>(resolve => { releaseTask = resolve; });
   await page.route('**/api/admin/editor-assist-quality?*', async route => {

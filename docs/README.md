@@ -100,6 +100,8 @@ product work or override the current Phase 1 expansion freeze.
 | 理解产品三层定位与数据互联方向 | [战略定位 v1](strategy-positioning-v1-2026-09-21.md) |
 | 盘点 Site Knowledge 现状与跨平台耦合点 | [Site Knowledge 现状盘点](site-knowledge-inventory-2026-09-21.md) |
 | 理解运行诊断、使用统计和插件上报 | [工作台操作与开发指南](runtime-observation-workbench-operator-guidelines-v1.md) |
+| 新增 Admin 可读数据、核对 CLI 读取范围和隔离权限 | [Admin 数据只读 CLI 覆盖规范与清单](engineering/admin-cli-read-coverage-v1.md) |
+| 规划被动 Cloud 使用观测、留存和持续改进证据 | [Cloud Usage Observation Contract v1](cloud-usage-observation-contract-v1.md) |
 | 修改运行观测页面 | [运行观测 UI 开发规范](cloud-admin-runtime-observation-ui-development-standard-v1.md) |
 | 规划运行观测工作台改造 | [工作台改造计划](runtime-observation-workbench-improvement-plan-v1.md) |
 | 在真实环境验收运行观测工作台 | [真实场景验收记录](runtime-observation-workbench-real-scenario-acceptance-v1.md) |

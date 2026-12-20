@@ -298,6 +298,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
     assert admin_alias_response.json()["data"]["totals"]["runs"] == 5
     assert admin_alias_response.json()["data"]["filters"]["recent_minutes"] == 10080
     assert data["totals"]["runs"] == 5
+    assert sum(a["runs"] for a in data["usage_statistics"]["abilities"]) == 5
     assert data["usage_statistics"]["runs"] == 5
     assert data["usage_statistics"]["active_sites"] == 1
     assert data["totals"]["ai_evidence_required_runs"] == 4
@@ -343,6 +344,8 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
         headers=build_internal_headers(),
     ).json()["data"]["items"]
     assert [run["run_id"] for run in missing] == ["run-model-gov-uncovered-text"]
+    assert missing[0]["max_recorded_retry_count"] is None
+    assert missing[0]["fallback_used"] is False
     assert data["governance_gaps"]["runs_without_provider_call_count"] == 2
     assert data["alert_summary"]["status"] == "error"
     assert any(
@@ -1170,3 +1173,22 @@ def test_service_routes_runtime_backlog_diagnostics_exposes_scope_and_stale_laye
     assert any(item["scope_id"] == "workflow" for item in family_payload["items"])
 
     dispose_engine(database_url)
+
+
+def test_runtime_daily_history_is_exclusive_and_distinguishes_missing_days(tmp_path: Path) -> None:
+    from app.domain.usage.rollup import UsageRollupService
+
+    url, client = _build_client(tmp_path)
+    path = "/internal/service/admin/runtime-telemetry?history_days=270"
+    assert client.get(path).status_code in (401, 403)
+    headers = build_internal_headers()
+    for suffix in ("&site_id=a", "&limit=1", "&history_days=2", "&since=2026-01-01T00:00:00Z"):
+        assert client.get(path + suffix, headers=headers).status_code == 422
+    service = UsageRollupService(url)
+    day = service.record_previous_day()
+    assert service.record_previous_day() == day
+    data = client.get(path, headers=headers).json()["data"]
+    assert data["scope"] == "global" and data["timezone"] == "UTC"
+    assert len(data["missing_days"]) == 269 and data["limited"]
+    assert data["days"] == [{"day": day, "runs": 0, "succeeded": 0, "failed": 0,
+                             "canceled": 0, "pending": 0, "fallback_runs": 0, "active_sites": 0}]

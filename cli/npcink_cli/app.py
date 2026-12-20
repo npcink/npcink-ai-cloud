@@ -110,6 +110,7 @@ def _capabilities(args: argparse.Namespace) -> int:
                             "minimum": arg.minimum,
                             "maximum": arg.maximum,
                             "choices": arg.choices,
+                            "required": arg.mandatory,
                             "requires": arg.requires or None,
                             "conflicts": arg.conflicts,
                         }
@@ -144,6 +145,7 @@ def _add_spec_arguments(parser: argparse.ArgumentParser, spec: CommandSpec) -> N
             arg.flag,
             help=arg.help,
             choices=arg.choices or None,
+            required=arg.mandatory,
         )
 
 

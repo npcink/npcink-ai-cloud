@@ -102,6 +102,7 @@ from app.domain.model_capabilities.probes import (
     probe_vision,
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
+from app.domain.observability.cli_events import EventDataset, event_page
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
 from app.domain.observability.plugin_event_history import get_plugin_event_history
 from app.domain.observability.plugin_events import PluginObservabilityService
@@ -119,6 +120,7 @@ from app.domain.provider_connections.service import (
 )
 from app.domain.provider_resources import build_admin_ai_resource_projection
 from app.domain.runtime.availability import paused_runtime_feature
+from app.domain.runtime.detail_retention import DETAIL_DAYS
 from app.domain.runtime.diagnostics_query import RuntimeDiagnosticsQueryService
 from app.domain.runtime.models import (
     RUNTIME_BACKLOG_SCOPE_KIND_PATTERN,
@@ -148,6 +150,7 @@ from app.domain.site_knowledge.vector_profile import (
 from app.domain.site_knowledge.vector_profile_contract import (
     SITE_KNOWLEDGE_VECTOR_PROFILE_ID,
 )
+from app.domain.usage.rollup import UsageRollupService
 from app.domain.wordpress_ai_connector.routing_profiles import (
     ADMIN_PROFILE_REVISION_PREFIX,
     HOSTED_PROFILE_CONTRACT,
@@ -4719,6 +4722,26 @@ async def get_admin_plugin_observability(
     )
 
 
+@router.get("/admin/editor-adoption")
+async def get_editor_adoption(
+    request: Request,
+    window_hours: int = Query(default=24, ge=1, le=720),
+    site_id: str | None = Query(default=None, min_length=1, max_length=191),
+) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=False)
+    if auth is not None:
+        return auth
+    query = request.query_params
+    if (set(query) - {"window_hours", "site_id"} or len(query.multi_items()) != len(query)
+            or (site_id is not None and not site_id.strip())):
+        return JSONResponse(status_code=422, content={"detail": "Invalid adoption filters"})
+    service = EditorAssistQualityService(get_cloud_services(request).settings.database_url)
+    result = await run_in_threadpool(
+        service.adoption_counts, window_hours=window_hours, site_id=(site_id or "").strip(),
+    )
+    return build_envelope(status="ok", message="Editor adoption counts", data=result, revision="m1")
+
+
 @router.get("/admin/editor-assist-quality")
 async def get_admin_editor_assist_quality(
     request: Request,
@@ -7183,21 +7206,57 @@ def _telemetry_window_error(
         or since.tzinfo is None
         or until.tzinfo is None
         or not since < until <= datetime.now(UTC)
+        or since < datetime.now(UTC) - timedelta(days=DETAIL_DAYS)
         or until - since > timedelta(days=90)
     ):
         return JSONResponse(
             status_code=422,
             content={"detail": (
-                "Use timezone-aware since < until <= now, at most 90 days, without recent_minutes"
+                "Use timezone-aware since < until <= now, max 90 days "
+                "within the last 180 days, omit recent_minutes"
             )},
         )
     return None
+
+
+@router.get("/admin/diagnostic-events")
+async def get_diagnostic_events(
+    request: Request,
+    dataset: EventDataset,
+    since: datetime,
+    until: datetime,
+    site_id: str | None = Query(default=None, min_length=1, max_length=191),
+    after_id: int = Query(default=0, ge=0, le=2147483647),
+    limit: int = Query(default=100, ge=1, le=100),
+) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=False)
+    if auth is not None:
+        return auth
+    query = request.query_params
+    if (
+        set(query) - {"dataset", "site_id", "since", "until", "limit", "after_id"}
+        or len(query.multi_items()) != len(query)
+        or (site_id is not None and (not site_id.strip() or dataset == "health"))
+    ):
+        return JSONResponse(status_code=422, content={"detail": "Invalid diagnostic event filters"})
+    error = _telemetry_window_error(request, since, until)
+    if error is not None:
+        return error
+    data = await run_in_threadpool(
+        event_page, get_cloud_services(request).settings.database_url,
+        dataset=dataset, since=since.astimezone(UTC), until=until.astimezone(UTC),
+        site_id=site_id, after_id=after_id, limit=limit,
+    )
+    return build_envelope(
+        status="ok", message="Retained diagnostic events", data=data, revision="m1"
+    )
 
 
 @router.get("/admin/runtime-telemetry")
 @router.get("/runtime/diagnostics/runtime-telemetry")
 async def get_runtime_telemetry_diagnostics(
     request: Request,
+    history_days: int | None = Query(default=None, ge=1, le=270),
     site_id: str | None = Query(default=None),
     capability: str | None = Query(default=None, max_length=191),
     recent_minutes: int = Query(default=60, ge=1, le=129600),
@@ -7212,8 +7271,19 @@ async def get_runtime_telemetry_diagnostics(
     if window_error is not None:
         return window_error
     services = get_cloud_services(request)
+    if history_days is not None:
+        if list(request.query_params.multi_items()) != [("history_days", str(history_days))]:
+            return JSONResponse(
+                status_code=422, content={"detail": "history_days must be used alone"}
+            )
+        history = await run_in_threadpool(
+            UsageRollupService(services.settings.database_url).daily_history,
+            history_days, services.settings.usage_rollup_retention_days,
+        )
+        return build_envelope(status="ok", message="UTC runtime days", data=history, revision="m1")
     result = await run_in_threadpool(
         RuntimeService(services.settings.database_url).get_runtime_telemetry_diagnostics,
+        cli_evidence=getattr(request.state, "internal_actor_kind", None) == "admin_cli_token",
         site_id=site_id,
         capability=capability,
         recent_minutes=recent_minutes,

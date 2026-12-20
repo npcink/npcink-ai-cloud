@@ -63,8 +63,9 @@ The schema is closed and rejects unknown fields. It cannot carry:
 
 ## Retention and use
 
-Raw events are retained for 30 days by default and purged by the existing ops
-retention cadence. Read models may expose bounded funnels, error counts,
+Raw events are retained for 180 days by default and purged by the existing ops
+retention cadence. Daily or weekly metadata-only rollups may retain bounded trend
+evidence longer under the Cloud usage observation contract. Read models may expose bounded funnels, error counts,
 anomalous session references, and P1/P2 defect candidates. Candidates are
 diagnostic suggestions only and never authorize an automatic product change,
 approval, publication, or WordPress write.

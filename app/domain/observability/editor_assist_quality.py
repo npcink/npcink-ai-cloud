@@ -27,6 +27,7 @@ TRACKED_TASKS = {
     "content_summary",
     "content_rewrite",
 }
+ADOPTION_EVENT_LIMIT = 10000
 MIN_ISSUE_SAMPLE = 5
 ATTRIBUTION_BUCKET_LIMIT = 12
 RUN_ID_LOOKUP_CHUNK = 500
@@ -45,23 +46,14 @@ class EditorAssistQualityService:
     def __init__(self, database_url: str) -> None:
         self.database_url = database_url
 
-    def get_summary(
-        self,
-        *,
-        window_hours: int = 24,
-        site_id: str = "",
-        task_key: str = "",
-        now: datetime | None = None,
-    ) -> dict[str, object]:
-        current_time = (now or datetime.now(UTC)).astimezone(UTC)
-        bounded_hours = min(720, max(1, int(window_hours or 24)))
-        start_at = current_time - timedelta(hours=bounded_hours)
-        comparison_start_at = start_at - timedelta(hours=bounded_hours)
-
+    def _session_cohort(
+        self, start_at: datetime, current_time: datetime, bounded_hours: int,
+        site_id: str, task_key: str, *, event_limit: int | None = None,
+    ) -> tuple[list[PluginObservabilityEvent], dict[str, Any], dict[str, Any]] | None:
         conditions = [
             PluginObservabilityEvent.plugin_slug == ADDON_PLUGIN_SLUG,
             PluginObservabilityEvent.event_kind.in_(QUALITY_EVENT_KINDS),
-            PluginObservabilityEvent.received_at >= comparison_start_at,
+            PluginObservabilityEvent.received_at >= start_at - timedelta(hours=bounded_hours),
             PluginObservabilityEvent.received_at <= current_time,
         ]
         if site_id:
@@ -76,8 +68,11 @@ class EditorAssistQualityService:
                         PluginObservabilityEvent.received_at.asc(),
                         PluginObservabilityEvent.id.asc(),
                     )
+                    .limit(event_limit + 1 if event_limit else None)
                 )
             )
+        if event_limit and len(events) > event_limit:
+            return None
 
         all_sessions, _, _ = self._build_sessions(
             events,
@@ -88,6 +83,45 @@ class EditorAssistQualityService:
             for key, item in all_sessions.items()
             if self._aware_datetime(item.get("started_at")) >= start_at
         }
+        return events, all_sessions, sessions
+
+    def adoption_counts(self, *, window_hours: int, site_id: str) -> dict[str, object]:
+        """Use the Web session definition, without attribution or economic joins."""
+        end = datetime.now(UTC)
+        start = end - timedelta(hours=window_hours)
+        limit = ADOPTION_EVENT_LIMIT
+        cohort = self._session_cohort(start, end, window_hours, site_id, "", event_limit=limit)
+        result: dict[str, object] = {
+            "contract_version": CONTRACT_VERSION,
+            "window": {"since": start.isoformat(), "until": end.isoformat()},
+            "filters": {"site_id": site_id, "window_hours": window_hours},
+            "event_limit_including_lookback": limit,
+            "limited": cohort is None,
+            "tasks": None,
+            "session_total": None,
+        }
+        if cohort is not None:
+            sessions = cohort[2]
+            result["session_total"] = len(sessions)
+            result["tasks"] = self._task_summaries(sessions)
+        return result
+
+    def get_summary(
+        self,
+        *,
+        window_hours: int = 24,
+        site_id: str = "",
+        task_key: str = "",
+        now: datetime | None = None,
+    ) -> dict[str, object]:
+        current_time = (now or datetime.now(UTC)).astimezone(UTC)
+        bounded_hours = min(720, max(1, int(window_hours or 24)))
+        start_at = current_time - timedelta(hours=bounded_hours)
+        comparison_start_at = start_at - timedelta(hours=bounded_hours)
+
+        cohort = self._session_cohort(start_at, current_time, bounded_hours, site_id, task_key)
+        assert cohort is not None
+        events, all_sessions, sessions = cohort
         previous_sessions = {
             key: item
             for key, item in all_sessions.items()

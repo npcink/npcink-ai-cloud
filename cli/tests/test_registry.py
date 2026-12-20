@@ -12,6 +12,8 @@ EXPECTED_PATHS = {
     "overview": "/admin/overview",
     "diagnostics runtime": "/admin/runtime-telemetry",
     "diagnostics runs": "/admin/runtime-telemetry/runs",
+    "diagnostics events": "/admin/diagnostic-events",
+    "diagnostics adoption": "/admin/editor-adoption",
     "diagnostics feedback": "/admin/agent-feedback",
     "audit events": "/audit-events",
     "audit summary": "/audit-events/summary",

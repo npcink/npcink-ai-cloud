@@ -526,11 +526,11 @@ def test_customer_journey_rejects_cross_site_run_reference(tmp_path: Path) -> No
     assert response.json()["error_code"] == "customer_journey.run_reference_invalid"
 
 
-def test_customer_journey_cleanup_uses_thirty_day_default(tmp_path: Path) -> None:
+def test_customer_journey_cleanup_uses_180_day_default(tmp_path: Path) -> None:
     database_url, _client = _build_client(tmp_path)
     now = datetime.now(UTC)
     with get_session(database_url) as session:
-        for event_id, age_days in (("old-event", 31), ("kept-event", 29)):
+        for event_id, age_days in (("old-event", 181), ("kept-event", 179)):
             session.add(
                 CustomerJourneyEvent(
                     dedupe_key=f"dedupe-{event_id}",
@@ -547,7 +547,7 @@ def test_customer_journey_cleanup_uses_thirty_day_default(tmp_path: Path) -> Non
         session.commit()
 
     result = CustomerJourneyService(database_url).cleanup_expired_events(now=now)
-    assert result["retention_days"] == 30
+    assert result["retention_days"] == 180
     assert result["purged_events"] == 1
     with get_session(database_url) as session:
         event_ids = set(session.scalars(select(CustomerJourneyEvent.event_id)))

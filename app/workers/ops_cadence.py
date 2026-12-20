@@ -15,6 +15,7 @@ from app.domain.customer_journey.service import CustomerJourneyService
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
 from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.retention import cleanup_operational_evidence
+from app.domain.runtime.detail_retention import cleanup_runtime_details
 from app.domain.runtime.service import RuntimeService
 from app.domain.site_knowledge.metrics import cleanup_site_knowledge_observability
 from app.domain.usage.rollup import UsageRollupService
@@ -62,6 +63,10 @@ def _run_retention_cleanup(settings: Settings) -> dict[str, object]:
                            settings.audit_retention_days_default),
         batch_size=settings.operational_evidence_cleanup_batch_size,
     )
+    usage_rollups = UsageRollupService(settings.database_url).cleanup_expired_rollups(
+        retention_days=settings.usage_rollup_retention_days,
+        limit=settings.retention_cleanup_batch_size,
+    )
     return {
         "purged_runs": purged_runs,
         "retention_batch_limit": settings.retention_cleanup_batch_size,
@@ -70,6 +75,10 @@ def _run_retention_cleanup(settings: Settings) -> dict[str, object]:
         "portal_auth": portal_auth,
         "customer_journey": customer_journey,
         "operational_evidence": operational_evidence,
+        "usage_rollups": usage_rollups,
+        "runtime_details": cleanup_runtime_details(
+            settings.database_url, limit=settings.retention_cleanup_batch_size,
+        ),
     }
 
 
@@ -89,8 +98,10 @@ def _run_site_knowledge_observability_cleanup(settings: Settings) -> dict[str, o
 
 
 def _run_usage_rollup(settings: Settings) -> dict[str, object]:
-    result = UsageRollupService(settings.database_url).generate_rollups()
+    service = UsageRollupService(settings.database_url)
+    result = service.generate_rollups()
     return {
+        "runtime_day_utc": service.record_previous_day(),
         "rollups_total": coerce_int(result.get("rollups_total")),
         "sites_total": coerce_int(result.get("sites_total")),
         "profile_rollups_total": coerce_int(result.get("profile_rollups_total")),
