@@ -41,15 +41,17 @@ Commercial copy freeze for frontend surfaces:
 - Entry for: `user`
 - Home: `/portal/*`
 - Purpose: user workspace, not a smaller admin console
-- Portal may expose bounded billing/usage detail, but it must not be described
-  or implemented as a commercial front-office.
-- Top-level navigation is intentionally limited to:
-  - `Workspace`
-  - `API Keys`
-  - `Usage`
-  - `Billing`
-  - `Audit`
-  - `Settings`
+- Portal exposes bounded billing and usage detail. The existing package and
+  credit-pack checkout paths and shared trial are implemented under the
+  [bounded rollout contract](../docs/engineering/commercial-development-next-stage-v1.md#current-bounded-rollout-2026-10-23).
+  This does not imply production activation, real transaction verification,
+  or a broader commercial front office.
+- The signed-in primary navigation in
+  [`PortalNavbar.tsx`](src/components/portal/PortalNavbar.tsx) is Service
+  (`/portal`), Package (`/portal/billing`), Tickets (`/portal/support`), and
+  Account (`/portal/account`). Notifications have a separate signed-in
+  entry; Usage and Audit are routes, not primary tabs. There are no standalone
+  member API Keys or Settings pages.
 
 
 ### Cloud Addon Boundary
@@ -61,29 +63,9 @@ Commercial copy freeze for frontend surfaces:
 
 ## Current Surface Inventory
 
-### Marketing
-
-- `/`
-
-### Portal
-
-- `/portal`
-- `/portal/login`
-- `/portal/usage`
-- `/portal/billing`
-- `/portal/audit`
-
-### Admin
-
-- `/admin`
-- `/admin/login`
-- grouped under:
-  - `Overview`
-  - `Commercial Ops`
-    - `/admin/plans`
-    - `/admin/subscriptions`
-    - `/admin/accounts`
-    - `/admin/sites/[siteId]`
+See the [route inventory](DEVELOPMENT.md#current-route-inventory) for public,
+Portal and Admin pages. For Admin navigation, see the
+[navigation definitions](src/features/admin/navigation.ts).
 
 ### BFF / Route Handlers
 
