@@ -459,3 +459,21 @@ test('zero failures still shows independent site clues and missing error breakdo
   await expect(page.locator('[data-ui="plugin-problems"]')).toContainText(/当前没有对应明细|no breakdown was returned/);
   await expect(signal.getByRole('cell').nth(2)).toHaveText('4');
 });
+
+for (const width of [1440, 1056]) {
+  test(`plugin breakdown keeps counts together without a duplicate chart at ${width}px`, async ({ page }, testInfo) => {
+    await installPluginObservabilityHarness(page);
+    await page.setViewportSize({ width, height: width === 1440 ? 1050 : 640 });
+    await page.goto('/admin/plugin-observability');
+    await expect(page.locator('[data-ui="plugin-problems"]')).toBeVisible();
+    await page.getByRole('button', { name: /Alerts and more records|提醒与更多记录/ }).click();
+    const drawer = page.getByRole('dialog');
+    const counts = drawer.getByText(/24 reported records, including 4 errors|24 条上报记录，其中 4 条错误/);
+    await counts.scrollIntoViewIfNeeded();
+    await expect(counts).toBeInViewport();
+    await expect(drawer.getByText(/83\.3%/)).toHaveCount(1);
+    await expect(drawer.locator('canvas')).toHaveCount(0);
+    expect(await drawer.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`plugin-counts-${width}.png`) });
+  });
+}
