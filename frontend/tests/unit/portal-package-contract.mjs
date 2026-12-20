@@ -221,7 +221,7 @@ assert.match(
 assert.match(
   paymentReturnNoticeSource,
   /reconciled[\s\S]*data-payment-return-metric="credited"[\s\S]*data-payment-return-metric="total-available"[\s\S]*data-payment-return-metric="next-expiry"/,
-  'Confirmed credit-pack payment notice must show credited amount, total available, and expiry after reconciliation'
+  'Confirmed credit purchase payment notice must show credited amount, total available, and expiry after reconciliation'
 );
 assert.match(
   paymentReturnNoticeSource,
