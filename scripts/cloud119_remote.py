@@ -163,8 +163,8 @@ def state(config):
 def budget():
     group = Path("/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/npcink.slice")
     check(
-        (group / "cpu.max").read_text().strip() == "800000 100000"
-        and int((group / "memory.max").read_text()) == 16 * 1024**3,
+        (group / "cpu.max").read_text().strip() == "1200000 100000"
+        and int((group / "memory.max").read_text()) == 24 * 1024**3,
         "个人资源上限变化",
     )
     check(
@@ -245,9 +245,9 @@ def build(kind, rev, blob, recipe):
             "linux/amd64",
             "--provenance=false",
             "--resource",
-            "memory=2880m",
+            "memory=6144m" if kind == "frontend" else "memory=2880m",
             "--resource",
-            "cpu-quota=50000",
+            "cpu-quota=400000" if kind == "frontend" else "cpu-quota=200000",
             "--resource",
             "cpu-period=100000",
             "--build-arg",

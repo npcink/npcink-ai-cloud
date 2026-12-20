@@ -10,7 +10,7 @@ RUN --mount=type=cache,id=npcink-stage-webpack-v1,target=/app/frontend/.next/cac
     NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST=127.0.0.1 NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST=127.0.0.1 \
     NPCINK_CLOUD_LOCAL_DEBUG_DOCK_ALLOWED_HOSTS=127.0.0.1 NPCINK_CLOUD_DEPLOYMENT_RELEASE=119-candidate \
     CLOUD_API_BASE_URL=http://api:8000 CLOUD_PUBLIC_BASE_URL=http://127.0.0.1:18010 \
-    CIRCLE_NODE_TOTAL=2 RAYON_NUM_THREADS=2 NODE_OPTIONS=--max-old-space-size=2304 \
+    CIRCLE_NODE_TOTAL=4 RAYON_NUM_THREADS=4 NODE_OPTIONS=--max-old-space-size=4096 \
     node node_modules/next/dist/bin/next build --webpack && \
     test -f .next/standalone/frontend/server.js && \
     cp -R .next/static .next/standalone/frontend/.next/ && \
