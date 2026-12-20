@@ -1,0 +1,38 @@
+{
+  "uv": {
+    "source": "ghcr.io/astral-sh/uv:0.12.10",
+    "source_index": "sha256:2bb3ebca0a796a155094a27773d290c4b074572e6107f171d88d086682fd2500",
+    "amd64_manifest": "sha256:34c0f9a55abeb840c34391bb7b63a1a06f8cb9281e028f27757a01a1a8a2d461",
+    "archive_sha256": "sha256:ce7eb1134d9d5af3978aeb59d67c194f681f1267402649f84dd0809b1f86079c"
+  },
+  "python": {
+    "source": "public.ecr.aws/docker/library/python:3.15.2-alpine3.24",
+    "source_index": "sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd",
+    "amd64_manifest": "sha256:a943ed02f4e22d024d2b4fc5083619497dfb9bc1c64c193861f3bc6d3074f5b1",
+    "archive_sha256": "sha256:76499358c34394fd862161b65fb2b7c1d3fb9a72ed3177e6ed7d19ff33b06229"
+  },
+  "node": {
+    "source": "public.ecr.aws/docker/library/node:22-alpine",
+    "source_index": "sha256:2dcba0c1231f6aeb65339ab6c76a46f4c1e5f697de5a48243abdcbf50edbc498",
+    "amd64_manifest": "sha256:ffa7e4953a77541cb9a9fc153ef4a55087b4d2c6af82fe8395b95beff5465f91",
+    "archive_sha256": "sha256:41d32a66fe8573ffb1b8ef0d20284e5c7b776f54621a6c450bb14c8181eb16ae"
+  },
+  "postgres": {
+    "source": "public.ecr.aws/docker/library/postgres:16-alpine",
+    "source_index": "sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6",
+    "amd64_manifest": "sha256:5d522d0586817f1c679d9ae2c1952fc2989fefe65d48738982b48501c558f6ee",
+    "archive_sha256": "sha256:d624b2b50c3b401f75a2349f7972d9cb0f393d10b4ad8632f4f844afabc47cbf"
+  },
+  "redis": {
+    "source": "public.ecr.aws/docker/library/redis:7-alpine",
+    "source_index": "sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe",
+    "amd64_manifest": "sha256:e4ee3e03ce8f75471f40937a7c6b2b0e500390b6812fcdf5cb32c01295ded446",
+    "archive_sha256": "sha256:2ca2755cb36faf748c0baa498763a704e8466505cad875c2acbdb15707d0f678"
+  },
+  "nginx": {
+    "source": "public.ecr.aws/docker/library/nginx:1.27-alpine",
+    "source_index": "sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10",
+    "amd64_manifest": "sha256:62223d644fa234c3a1cc785ee14242ec47a77364226f1c811d2f669f96dc2ac8",
+    "archive_sha256": "sha256:eaba5f1cee7ca585aab6dffad425ed6331b2a92265f947e7b5eaa9b1796f5e3c"
+  }
+}

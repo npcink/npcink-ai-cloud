@@ -46,6 +46,7 @@ from app.core.secrets import (
     decrypt_runtime_execution_input,
     encrypt_runtime_execution_input,
 )
+from app.core.worker_shutdown import stop_requested
 from app.domain.article_review import contract as article_review
 from app.domain.audio_generation.artifacts import (
     AudioArtifactMaterializationError,
@@ -2728,6 +2729,8 @@ class RuntimeService:
         running_stale_suggestions: list[dict[str, object]] = []
 
         for run in stale_queued_runs:
+            if stop_requested():
+                break
             try:
                 repair = self.repair_run(
                     run_id=run.run_id,
@@ -2746,6 +2749,8 @@ class RuntimeService:
             )
 
         for run in callback_overdue_runs:
+            if stop_requested():
+                break
             try:
                 repair = self.repair_run(
                     run_id=run.run_id,
@@ -2764,6 +2769,8 @@ class RuntimeService:
             )
 
         for run in stale_inline_auto_fail_runs:
+            if stop_requested():
+                break
             try:
                 auto_fail = self._auto_fail_stale_running_run(
                     run_id=run.run_id,

@@ -66,7 +66,7 @@ assert.match(globalProxy, /pathname === '\/setup\/'/);
 assert.match(globalProxy, /installationState === 'complete'/);
 assert.match(installationState, /let completedInstallationObserved = false/);
 assert.match(installationState, /completedInstallationObserved = true/);
-assert.match(installationState, /if \(completedInstallationObserved\) \{[\s\S]*installationState: 'complete'/);
+assert.match(installationState, /if \(!candidate && completedInstallationObserved\) \{[\s\S]*installationState: 'complete'/);
 assert.doesNotMatch(installationState, /installation state.*pending/i);
 assert.match(healthRoute, /await readInstallationState\(\)/);
 assert.match(healthRoute, /installation\.installationState !== 'complete'/);

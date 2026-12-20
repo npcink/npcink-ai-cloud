@@ -102,16 +102,17 @@ Cloud 提供事实，CLI 负责只读取数，Web 供人发现异常和确认操
 ## Cross-repo floors (最低配)
 
 跨仓发版/联调以 [docs/compatibility-matrix.md](docs/compatibility-matrix.md) 为单一真相源；Cloud 发版须更新该表一行；不做运行时硬拒。
-决策摘要见同文档「决策摘要」节（一人开发不做运行时硬拒；契约变更默认旧契约保留约 3 个 Cloud 小版本后硬切、不做长期双契约；边界 Toolbox/编排门户/Addon；联调：Cloud 走 M4/`m4:preview:sync`+Air 隧道 `127.0.0.1:18010`，Addon/Toolbox 本机 symlink 不进 M4，纯 PHP 默认不同步 M4；有痛再完善）。
+决策摘要见同文档「决策摘要」节（一人开发不做运行时硬拒；契约变更默认旧契约保留约 3 个 Cloud 小版本后硬切、不做长期双契约；边界 Toolbox/编排门户/Addon；联调：Cloud 走 119 + M5 隧道 `127.0.0.1:18010`，Addon/Toolbox 本机 symlink 不进 M4，纯 PHP 默认不同步 M4；有痛再完善）。
 
 跨仓联调排障从 Cloud/门户往下时，优先用 `run_id` 关联；勿用 Toolbox/Addon 本地可读 trace（如 `web_search_*`）直接搜 Cloud（会与 Cloud 侧 `traceparent` hex/hash 对不上）。后续有痛再完善；不改 runtime/trace 代码。
 
-## 119 共享开发服务器（迁移前）
+## 119 共享开发服务器（当前）
 
-涉及 119 的 Docker、构建或测试，先读[119 操作与交接指南](docs/119-rootless-development-pilot-v1.md)，
-按指南只读复核。仅使用 `dxy` 专用 SSH 配置和 `docker --context rootless`；
+仅在含 `scripts/cloud119.py` 的干净工作树使用 `pnpm run dev119:sync` 查看计划，获准更新时加 `--apply`。缺少工具不要回退到 M4。
+119 迁移任务从[极简落地方案](docs/119-development-migration-v1.md)开始，不重跑历史演练。
+涉及 Docker、构建或测试，先读[共享机操作指南](docs/119-rootless-development-pilot-v1.md)，获准后按指南只读复核。仅使用 `dxy` 专用 SSH 配置和 `docker --context rootless`；
 不得使用管理账户、操作共享 Docker、其他项目或宿主机全局配置。
-M4 仍是现用开发目标。复核通过不授权部署、迁移服务或切换入口，须另行取得明确授权。
+M4 仅提供 Ollama，旧 Cloud 保留停机。不要运行旧同步、晋升或复活旧栈；复核不授权部署或切换。
 
 ## Hard stops (ask a human)
 

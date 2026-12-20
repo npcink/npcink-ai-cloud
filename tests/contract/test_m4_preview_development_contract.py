@@ -14,6 +14,13 @@ from urllib.request import urlopen
 
 import pytest
 
+
+@pytest.fixture(autouse=True)
+def isolated_legacy_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Mock M4 sessions must not inherit the operator's 119 LaunchAgent or SSH state.
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
 ROOT = Path(__file__).resolve().parents[2]
 SESSION_DETAIL = ROOT / "docs" / "engineering" / "agents-session-protocol-detail.md"
 SCRIPT = ROOT / "scripts" / "m4-preview.sh"

@@ -71,7 +71,7 @@
       ],
       "followups": [
         "Verify the projection remains display/detail truth only, with no workflow execution, approval, prompt, preset, MCP, OpenClaw, or WordPress-write ownership.",
-        "Run pnpm run check:agent-workflow-metadata against an explicitly selected M4 browser URL for runtime evidence; the source/CI gate must not assume a live Cloud server or browser cache."
+        "Run pnpm run check:agent-workflow-metadata against an explicitly selected 119 browser URL for runtime evidence; the source/CI gate must not assume a live Cloud server or browser cache."
       ]
     },
     {
@@ -177,7 +177,7 @@
       ],
       "commands": [],
       "followups": [
-        "GitHub Actions is the runtime for this CI/tooling change; do not dispatch M4 unless Cloud runtime inputs also changed."
+        "GitHub Actions is the runtime for this CI/tooling change; do not dispatch M4; review 119 separately for Cloud runtime changes."
       ]
     }
   ]

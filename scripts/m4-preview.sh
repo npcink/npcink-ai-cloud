@@ -3556,6 +3556,14 @@ main() {
 	fi
 	shift
 
+	if [[ -f "${HOME}/Library/LaunchAgents/com.npcink.cloud-119-dev-tunnel.plist" ]]; then
+		case "${command}" in
+			prepare|sync|deploy|promote|tunnel|test|recover|restart|stop)
+				[[ " $* " == *" --dry-run "* ]] || fail "Cloud 已迁至 119，请用 pnpm run dev119:sync"
+				;;
+		esac
+	fi
+
 	case "${command}" in
 		--help|-h|help)
 			usage

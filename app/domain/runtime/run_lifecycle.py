@@ -19,6 +19,7 @@ from app.adapters.repositories.runtime_repository import RuntimeRepository
 from app.core.db import get_session
 from app.core.error_taxonomy import get_error_taxonomy
 from app.core.models import RunRecord
+from app.core.worker_shutdown import stop_requested
 from app.domain.media_artifacts.projection import project_media_artifact_lifecycle
 from app.domain.runtime.analysis_result import build_analysis_result_envelope
 from app.domain.runtime.errors import (
@@ -376,21 +377,26 @@ class RuntimeRunLifecycleService:
         processed: list[dict[str, object]] = []
         remaining_timeout = max(0, timeout_seconds)
 
+        def ordinary(timeout_seconds: int) -> dict[str, object] | None:
+            if stop_requested():
+                return None
+            return self._process_single_queued_run(timeout_seconds=timeout_seconds)
+
+        def batch() -> dict[str, object] | None:
+            if stop_requested() or self.batch_item_executor is None:
+                return None
+            return self.batch_item_executor()
+
         for _ in range(max(1, max_runs)):
-            batch = self.batch_item_executor
-            ordinary = self._process_single_queued_run
-            if batch is None:
-                result = ordinary(timeout_seconds=remaining_timeout)
+            if self.batch_item_executor is None:
+                result = ordinary(remaining_timeout)
             else:
                 # Continue alternating across polling calls, including max_runs=1.
                 prefer_batch = self._prefer_media_batch
                 self._prefer_media_batch = not prefer_batch
-                if prefer_batch:
-                    result = batch() or ordinary(timeout_seconds=0)
-                else:
-                    result = ordinary(timeout_seconds=0) or batch()
-            if batch is not None and result is None and remaining_timeout > 0:
-                result = ordinary(timeout_seconds=remaining_timeout) or batch()
+                result = (batch() or ordinary(0)) if prefer_batch else (ordinary(0) or batch())
+                if result is None and remaining_timeout > 0:
+                    result = ordinary(remaining_timeout) or batch()
             if result is None:
                 break
             processed.append(result)
@@ -568,12 +574,18 @@ class RuntimeRunLifecycleService:
         timeout_seconds: int,
     ) -> dict[str, object] | None:
         signaled_run_id = self._consume_queue_signal(timeout_seconds)
+        # Redis is a wakeup, not the durable queue. On shutdown leave the SQL row
+        # queued for the next worker's ordinary fallback scan, even after BRPOP.
+        if stop_requested():
+            return None
 
         with get_session(self.database_url) as session:
             repository = RuntimeRepository(session)
             run: RunRecord | None = None
             if signaled_run_id:
                 candidate = repository.get_run(signaled_run_id)
+                if stop_requested():
+                    return None
                 if (
                     candidate is not None
                     and candidate.execution_kind == "media_derivative"
@@ -587,6 +599,8 @@ class RuntimeRunLifecycleService:
             excluded_sites: set[str] = set()
             while True:
                 if run is None:
+                    if stop_requested():
+                        return None
                     run = repository.claim_next_queued_run(
                         media_derivative_site_running_limit=self.media_derivative_site_running_limit,
                         excluded_media_sites=tuple(sorted(excluded_sites)),

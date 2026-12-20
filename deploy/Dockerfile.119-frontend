@@ -1,0 +1,24 @@
+# Only the private P3.1 build context prepared by dev119 (one page + this file).
+FROM npcink-cloud-119-frontend:b4325a902e42d5923309865fa4bb685ba5276440
+WORKDIR /app/frontend
+COPY page.tsx src/app/page.tsx
+ARG NPCINK_CLOUD_FRONTEND_REVISION
+RUN --mount=type=cache,id=npcink-p31-webpack-v1,target=/app/frontend/.next/cache,sharing=locked \
+    NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 NEXT_PUBLIC_ENV=development \
+    NEXT_PUBLIC_MINI_DEV_HOST_ALLOWLIST=127.0.0.1 NPCINK_CLOUD_FRONTEND_DEV_HOST_ALLOWLIST=127.0.0.1 \
+    NPCINK_CLOUD_LOCAL_DEBUG_DOCK_ALLOWED_HOSTS=127.0.0.1 NPCINK_CLOUD_DEPLOYMENT_RELEASE=119-candidate \
+    CLOUD_API_BASE_URL=http://api:8000 CLOUD_PUBLIC_BASE_URL=http://127.0.0.1:18011 \
+    CIRCLE_NODE_TOTAL=2 RAYON_NUM_THREADS=2 NODE_OPTIONS=--max-old-space-size=3072 \
+    node node_modules/next/dist/bin/next build --webpack && \
+    test -f .next/standalone/frontend/server.js && \
+    cp -R .next/static .next/standalone/frontend/.next/ && \
+    if [ -d public ]; then cp -R public .next/standalone/frontend/; fi
+
+# Keep the existing Compose command, replacing its implementation in this image only.
+COPY <<'START' scripts/m4-preview-start.sh
+#!/bin/sh
+set -eu
+[ "${1:-}" = production ] || exit 64
+export NODE_ENV=production HOSTNAME=0.0.0.0 PORT=3000
+exec node .next/standalone/frontend/server.js
+START

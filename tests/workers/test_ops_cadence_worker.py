@@ -664,7 +664,7 @@ def test_manual_quality_command_executes_once_without_worker_heartbeat(
         raise AssertionError("manual analysis must not start or impersonate the cadence worker")
 
     monkeypatch.setattr(ops_cadence_module, "WorkerHeartbeat", no_daemon)
-    monkeypatch.setattr(ops_cadence_module.time, "sleep", no_daemon)
+    monkeypatch.setattr(ops_cadence_module, "idle_wait", no_daemon)
     ops_cadence_module.main()
     assert calls == ["quality"]
     assert json.loads(capsys.readouterr().out) == {"read_only": True}

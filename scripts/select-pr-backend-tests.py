@@ -106,6 +106,7 @@ API_IMPACT_SPECS: dict[str, tuple[str, ...]] = {
     "app/api/routes/site_compliance_admin.py": (
         "tests/api/test_service_settings_routes.py",
     ),
+    "app/api/routes/candidate_setup.py": ("tests/api/test_candidate_setup.py",),
     "app/api/routes/setup.py": ("tests/api/test_setup_routes.py",),
     "app/api/routes/stats.py": ("tests/api/test_stats_routes.py",),
 }

@@ -6,6 +6,7 @@ from app.adapters.callbacks.http import HttpRuntimeCallbackDispatcher
 from app.core.config import get_settings
 from app.core.db import require_database_connection, worker_database_connection_retries
 from app.core.logging import configure_logging, get_logger
+from app.core.worker_shutdown import idle_wait, stop_requested, worker_signals
 from app.domain.runtime.service import RuntimeService
 from app.workers.heartbeat import WorkerHeartbeat
 from app.workers.support import close_if_supported, coerce_int, dict_items
@@ -70,7 +71,7 @@ def main() -> None:
     )
 
     try:
-        while True:
+        while not stop_requested():
             auto_repair: dict[str, object] = {}
             # Fast queue probes must not multiply the maintenance DB workload.
             if schedule.maintenance_due(now=time.monotonic()):
@@ -81,6 +82,8 @@ def main() -> None:
                     max_running_stale_suggestions=0,
                     max_stale_running_auto_fail=0,
                 )
+            if stop_requested():
+                break
             callbacks = service.dispatch_pending_callbacks(
                 max_callbacks=settings.runtime_callback_batch_size,
             )
@@ -114,7 +117,7 @@ def main() -> None:
                             for item in dict_items(auto_repair.get("redelivered_callback_overdue"))
                         ],
                     )
-                time.sleep(delay)
+                idle_wait(delay)
                 continue
             logger.info(
                 "runtime callback batch processed: count=%s run_ids=%s",
@@ -126,4 +129,5 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    main()
+    with worker_signals():
+        main()

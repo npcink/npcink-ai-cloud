@@ -206,6 +206,14 @@ def create_app(
     if setup_service is not None:
         app.state.setup_service = setup_service
         app.include_router(setup_router)
+    elif (
+        settings.environment == "development"
+        and settings.deployment_release == "119-candidate"
+        and not production_runtime_enabled()
+    ):
+        from app.api.routes.candidate_setup import router as candidate_setup_router
+
+        app.include_router(candidate_setup_router)
     app.include_router(health_router)
     app.include_router(catalog_router)
     app.include_router(entitlements_router)

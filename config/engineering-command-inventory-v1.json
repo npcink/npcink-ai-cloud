@@ -505,6 +505,29 @@
     },
     {
       "package": "root",
+      "profile": "remote_read",
+      "owner_doc": "docs/119-development-migration-v1.md",
+      "used_by": ["runbook", "contract"],
+      "status": "active",
+      "evidence": ["scripts/cloud119.py", "tests/contract/test_cloud119.py"],
+      "commands": {
+        "dev119:status": "Read active Cloud 119 development revisions."
+      }
+    },
+    {
+      "package": "root",
+      "profile": "remote_state",
+      "owner_doc": "docs/119-development-migration-v1.md",
+      "used_by": ["runbook", "contract"],
+      "status": "active",
+      "evidence": ["scripts/cloud119.py", "tests/contract/test_cloud119.py"],
+      "commands": {
+        "dev119:sync": "Plan or apply committed Cloud 119 app changes using cached dependencies.",
+        "dev119:rollback": "Plan or restore the previous Cloud 119 application images."
+      }
+    },
+    {
+      "package": "root",
       "profile": "m4_state",
       "owner_doc": "docs/m4-preview-ai-development-standard-v1.md",
       "used_by": ["runbook", "contract", "automation"],
