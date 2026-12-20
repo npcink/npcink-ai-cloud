@@ -31,7 +31,7 @@ changes:
 
 Creating a payment order must not grant entitlement. Requesting a refund must
 not revoke entitlement. Only confirmed provider success events may change
-entitlement. Requested/unknown credit-pack refunds temporarily freeze their grant
+entitlement. Requested/unknown paid-credit refunds temporarily freeze their grant
 for runtime spending without changing the subscription entitlement; a confirmed
 failure releases it and a confirmed success reverses it atomically.
 
@@ -73,9 +73,9 @@ not hosted runtime authorization truth.
 The first supported product policy is full refund inside a configured refund
 window, defaulting to 14 days.
 
-The refund window is enforced when the refund is requested. Paid credit packs
+The refund window is enforced when the refund is requested. Paid credit purchases
 are refundable only while none of their purchased credits have been consumed.
-Credit-pack purchase and payment confirmation both require the target
+Credit purchase and payment confirmation both require the target
 subscription to remain `active` or `trialing`.
 
 Full refund success cancels the subscription created by the payment order and
@@ -92,9 +92,9 @@ Credits have separate semantics by purchase kind:
   order and supersedes only its entitlement snapshots. It writes no credit
   ledger refund adjustment because a subscription package is entitlement time,
   not a purchased credit grant.
-- A credit-pack refund writes one idempotent negative `credit_pack_refund`
+- A paid-credit refund writes one idempotent negative `credit_refund`
   ledger adjustment proportional to the verified refund amount and increments
-  the related paid grant's refunded amount. Full and partial credit-pack
+  the related paid grant's refunded amount. Full and partial paid-credit
   refunds therefore reduce spendable paid credits.
 - A partial subscription refund remains payment evidence only. It does not
   reduce entitlement or credits automatically.

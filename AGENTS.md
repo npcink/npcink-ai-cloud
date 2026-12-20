@@ -40,9 +40,10 @@ credit/entitlement paths operational; do not delete or disable existing code.
 Follow [commercial-development-next-stage-v1.md](docs/engineering/commercial-development-next-stage-v1.md).
 
 Operator decision on 2026-10-23 permits all eligible normal accounts to buy
-existing Plus/Pro monthly packages and credit packs, and to start the existing
+existing Plus/Pro monthly packages and AI credits by quantity, and to start the existing
 shared 14-day Plus/Pro trial. No invitation, account-age gate, or three-user
 allowlist is required. Preserve current prices and one-trial-per-customer rules.
+For the 2026-12-20 simplification, follow [early-user principles](docs/engineering/early-user-growth.md): standard tiers differ only in active sites and cycle credits. Do not restore fixed bundles or duplicate official WordPress AI features.
 The three-user Free validation runs separately and does not gate this rollout.
 Operator approval on 2026-11-05 adds an optional public-registration switch and
 email allowlist for new accounts only; existing-account access and commercial

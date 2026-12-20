@@ -84,7 +84,7 @@ availability change.
   既有暂停能力的恢复仍需其契约要求的源变更与当前消费者验证。
 - 不把技术闭环、一次 CI 全绿或一个阶段标签当作全量推进旧台账的许可。
   安全与正确性缺陷优先；其余依据自然使用中的阻断和重复困惑排序。
-- 既有 Plus/Pro 月包、积分包和共享 14 天试用继续按
+- 既有 Plus/Pro 月包、按量购买积分和共享 14 天试用继续按
   [商业例外契约](commercial-development-next-stage-v1.md) 运作，三人 Free
   验证不成为销售准入门槛。生产、真实交易、付费观察调用和暂停站点恢复
   的授权边界不变。
@@ -172,7 +172,7 @@ neither completes the editor loop nor authorizes production sales activation,
 real transactions, or specialist restoration.
 
 The operator approved all eligible normal accounts for existing Plus/Pro
-monthly purchases, credit packs, and the shared 14-day Plus/Pro trial. The
+monthly purchases, credits by quantity, and the shared 14-day Plus/Pro trial. The
 three-user Free validation proceeds independently and is not an access gate.
 Keep current pricing, shared trial limits and the separate production gate.
 

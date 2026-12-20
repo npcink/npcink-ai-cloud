@@ -28,6 +28,8 @@ changes require separate deployment before they change production behavior.
 
 ## Current Focus
 
+[接入与会员原则](docs/engineering/early-user-growth.md)：标准档位只区分启用站点数与周期积分，自购按用户输入的积分数计价。复用 WordPress 官方 AI，不另建同类编辑器功能。见[首次接入复盘](docs/engineering/first-use-value-review.md)。
+
 The current product focus is the normal WordPress Ability -> Addon -> Cloud
 runtime -> hosted model -> reviewed editor-adoption loop. Keep only the usage,
 error, provider, and quality evidence needed to prove that loop.

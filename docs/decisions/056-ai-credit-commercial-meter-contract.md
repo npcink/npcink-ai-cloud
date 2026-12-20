@@ -5,6 +5,8 @@
 Accepted. Originally published as ADR-028 on 2026-07-28; renumbered to
 ADR-056 on 2026-09-22 because two decisions briefly shared number 028.
 
+2026-12-20 clarification: `ai_credits` remains canonical. The historical bundle label below is superseded by [credits by quantity](../engineering/early-user-growth.md).
+
 ## Date
 
 2026-07-28
