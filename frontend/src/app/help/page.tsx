@@ -37,20 +37,32 @@ export default function HelpPage() {
 
   return (
     <PublicDocument
+      updated={zh ? '更新日期：2026 年 12 月 20 日' : 'Updated: December 20, 2026'}
       eyebrow={zh ? '使用帮助' : 'Help'}
       title={zh ? '从这里开始' : 'Start here'}
       summary={zh ? '登录、连接 WordPress 站点，以及遇到异常时的最短路径。' : 'The shortest path for signing in, connecting WordPress, and handling service issues.'}
     >
       <DocumentSection title={zh ? '1. 登录服务中心' : '1. Sign in to the Portal'}>
-        <p>{zh ? '使用 QQ 可直接登录，邮箱用户也可以继续使用验证码。注册验证成功后即可获得账户的 Free 服务与额度；WordPress Addon 完成可信连接后即可在站点使用。' : 'Use QQ to sign in directly, or keep using an email code. Verified registration activates account-owned Free service and credits; a verified WordPress Addon connection enables use on the site.'}</p>
+        <p>{zh ? '使用邮箱验证码登录。首次使用请先注册，验证成功后即可获得 Free 服务和积分。若登录页显示 QQ 按钮，也可用 QQ 登录。' : 'Sign in with an email code. New here? Register and verify your account to get Free service and credits. You can also use QQ if the sign-in page shows that option.'}</p>
         <Link href="/portal/login" className="inline-flex font-bold text-[#2357ff] hover:underline">{zh ? '前往登录 →' : 'Go to sign in →'}</Link>
       </DocumentSection>
       <DocumentSection title={zh ? '2. 连接 WordPress' : '2. Connect WordPress'}>
-        <p>{zh ? '在兼容的 WordPress 插件中发起连接，选择当前 Cloud 账号后返回站点完成确认。Cloud 不会替代 WordPress 的本地设置、能力或发布控制。' : 'Start the connection from a compatible WordPress plugin, select your Cloud account, then return to the site to confirm. Cloud does not replace local WordPress settings, abilities, or publishing control.'}</p>
-        <ul className="list-disc space-y-2 pl-5">
-          <li>{zh ? '确认 WordPress 站点可以使用 HTTPS 访问，并已安装兼容的 Npcink Cloud 插件。' : 'Confirm that the WordPress site is reachable over HTTPS and has a compatible Npcink Cloud plugin installed.'}</li>
-          <li>{zh ? '从插件发起连接，不要手工复制 Cloud 内部密钥或回调参数。' : 'Start the connection from the plugin; do not manually copy Cloud internal keys or callback parameters.'}</li>
-          <li>{zh ? '连接完成后，在服务中心选择站点并确认状态为“正常”。' : 'After connecting, select the site in the Portal and confirm that its status is operational.'}</li>
+        <p>{zh ? '确认站点可通过 HTTPS 访问，再以管理员身份登录 WordPress。' : 'Make sure your site uses HTTPS, then sign in to WordPress as an administrator.'}</p>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>
+            {zh ? '在「插件 → 安装插件」中搜索并启用 ' : 'In Plugins → Add New Plugin, install and activate '}
+            <a className="underline" href="https://wordpress.org/plugins/npcink-cloud-addon/">Npcink Cloud Addon</a>
+            {zh ? '。' : '.'}
+          </li>
+          <li>{zh ? '打开「设置 → Npcink Cloud Addon」。若已安装 Toolbox，请从「Npcink AI → Cloud Addon」进入。' : 'Open Settings → Npcink Cloud Addon. With Toolbox active, use Npcink AI → Cloud Addon instead.'}</li>
+          <li>{zh ? '在插件中添加当前站点，确认 Cloud 账号，返回 WordPress 查看连接状态。无需手工复制密钥。' : 'Add the current site from the plugin, confirm your Cloud account and check the connection back in WordPress. No need to copy keys.'}</li>
+          <li>
+            {zh ? '如需在区块编辑器中使用 AI，请安装并启用 WordPress 官方 ' : 'For the block editor, install and activate the official WordPress '}
+            <a className="underline" href="https://wordpress.org/plugins/ai/">AI</a>
+            {zh ? ' 插件，在「设置 → AI」中选择所需功能。' : ' plugin, then choose the features you need in Settings → AI.'}
+          </li>
+        </ol>
+        <ul className="list-disc pl-5">
           <li>{zh ? 'Free 服务和额度属于所选账户，不属于站点；更换到其他账户时必须遵守 Cloud 显示的站点移除与冷却要求。' : 'Free service and credits belong to the selected account, not the site. Moving a site to another account must follow the removal and cooldown requirements shown by Cloud.'}</li>
         </ul>
       </DocumentSection>

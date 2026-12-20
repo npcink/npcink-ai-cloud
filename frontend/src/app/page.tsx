@@ -184,8 +184,8 @@ export default function HomePage() {
               </h2>
               <p className="mt-4 max-w-3xl leading-7 text-slate-600 [text-wrap:pretty] dark:text-slate-300">
                 {zh
-                  ? '支持 QQ 快捷登录和邮箱验证码；验证成功即可获得 Free 服务，再从 WordPress Addon 连接站点开始使用。'
-                  : 'Registration supports QQ quick sign-in and email codes. Free service starts after verification; connect a site from the WordPress addon to use it.'}
+                  ? '注册验证成功即可获得 Free 服务和积分。请从 WordPress 后台的 Npcink Cloud Addon 连接站点。'
+                  : 'Verify your account to get Free service and credits. Connect your site from Npcink Cloud Addon in WordPress.'}
               </p>
             </div>
             <div className="flex flex-col items-start gap-4 xl:items-end">

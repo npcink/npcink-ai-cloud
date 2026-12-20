@@ -270,7 +270,7 @@ function RegisterFormContent() {
                 : t(
                     'portal.register.desc',
                     undefined,
-                    'Use QQ or email verification to receive account-owned Free service, then connect the WordPress addon to use it.'
+                    'After verification, your account gets Free service and credits. Connect your site from Npcink Cloud Addon in WordPress.'
                   )}
             </p>
           </PortalCard>
