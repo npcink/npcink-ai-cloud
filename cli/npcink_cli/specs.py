@@ -17,6 +17,7 @@ class ArgSpec:
     maximum: int | None = None
     conflicts: tuple[str, ...] = ()
     query_name: str = ""
+    mandatory: bool = False
     fixed_query: tuple[tuple[str, str], ...] = ()
 
     @property

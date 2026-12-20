@@ -77,6 +77,8 @@ def query_params(spec: CommandSpec, args: argparse.Namespace) -> dict[str, str]:
             value = str(number)
         params[arg.query_key] = value
         params.update(arg.fixed_query)
+    if params.get("dataset") == "health" and "site_id" in params:
+        raise CliError(EXIT_USAGE, "cli.invalid_argument", "health is global; omit --site-id")
     if "until" in params:
         for key, flag in (("since", "from"), ("until", "to")):
             try:
@@ -118,6 +120,9 @@ def verify_window(envelope: Mapping[str, object], params: Mapping[str, str]) -> 
     if "until" not in params:
         return
     data = envelope.get("data")
+    if "dataset" in params:
+        if not isinstance(data, Mapping) or not _matches_event_page(data, params):
+            raise CliError(EXIT_UPSTREAM, "cli.page_mismatch", "Unverified event page; withheld")
     window = data.get("window") if isinstance(data, Mapping) else None
     for key in ("since", "until"):
         try:
@@ -134,3 +139,44 @@ def verify_window(envelope: Mapping[str, object], params: Mapping[str, str]) -> 
             "Check Cloud exact-window support; results withheld.",
             field=f"data.window.{key}",
         )
+
+
+def _matches_event_page(data: Mapping[str, object], params: Mapping[str, str]) -> bool:
+    after = int(params.get("after_id", "0"))
+    limit = int(params.get("limit", "100"))
+    rows = data.get("items")
+    if (
+        data.get("dataset") != params["dataset"]
+        or "site_id" not in data
+        or data.get("snapshot") is not False
+        or data.get("retained_only") is not True
+        or data.get("site_id") != params.get("site_id")
+        or data.get("after_id") != after
+        or data.get("limit") != limit
+        or data.get("order") != "id_desc"
+        or not isinstance(rows, list)
+        or len(rows) > limit
+        or not isinstance(data.get("has_more"), bool)
+        or "next_after_id" not in data
+    ):
+        return False
+    clock = {"plugins": "received_at", "health": "measured_at"}.get(params["dataset"], "created_at")
+    start, end = _timestamp(params["since"]), _timestamp(params["until"])
+    previous = after or 2147483648
+    for row in rows:
+        if not isinstance(row, Mapping):
+            return False
+        key = row.get("id")
+        if type(key) is not int or not 0 < key < previous:
+            return False
+        if "site_id" in params and row.get("site_id") != params["site_id"]:
+            return False
+        try:
+            if not start <= _timestamp(row.get(clock)) <= end:
+                return False
+        except (ValueError, OverflowError):
+            return False
+        previous = key
+    if data["has_more"]:
+        return len(rows) == limit and data["next_after_id"] == previous
+    return data["next_after_id"] is None

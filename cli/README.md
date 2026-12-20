@@ -24,7 +24,7 @@ internal admin token. It is not part of the WordPress AI connector.
 
 有本机终端权限的 AI 自己查询总览、运行和审计。报告至少给出时间窗、影响范围、支持结论的证据；空结果、样本少、截断或查询失败不得写成「没有问题」。遇到真实诊断卡点，先记下问题、能查到的证据、缺哪一条及目前的核对办法；同类缺口反复出现时，只补最小的只读字段或查询。
 
-当前路线以本节为准：Web 的运行观测与诊断保留精简的问题入口，不按早期盘点批量下线页面，不扩展客户、商业和配置界面。CLI 使用下列六条只读路径，不增加写入、确认或删除权限。没有高频且明确可撤销的操作需求，不启动写提案；若将来有需求，先验证「AI 给草案、人工在现有 Web 审阅并执行」，任何额外权限须另行审批。
+当前路线以本节为准：Web 的运行观测与诊断保留精简的问题入口，不按早期盘点批量下线页面，不扩展客户、商业和配置界面。CLI 使用下列只读路径，不增加写入、确认或删除权限。没有高频且明确可撤销的操作需求，不启动写提案；若将来有需求，先验证「AI 给草案、人工在现有 Web 审阅并执行」，任何额外权限须另行审批。
 
 M4 是开发预览；只读试用、合入开发主线、M4 受理与生产发布分别记录。此说明不授权生产接入或发布。
 
@@ -43,6 +43,7 @@ npcink capabilities --format json
 | --- | --- |
 | `npcink overview` | Operational overview |
 | `npcink diagnostics runtime` | Runtime telemetry |
+| `npcink diagnostics events` | Paged operational events, not billing records |
 | `npcink diagnostics runs` | Recent runtime evidence |
 | `npcink diagnostics adoption` | Reported editor session outcomes by task, not individual content |
 | `npcink diagnostics feedback` | Aggregate Agent feedback quality evidence (no individual feedback or raw payloads) |
@@ -56,6 +57,18 @@ npcink diagnostics feedback --window-hours 168 --site-id site_example
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
+
+### 0.1.5：按固定窗口续查运行事件
+
+```bash
+# FROM、TO 是带时区的时间；第二条仅在 has_more=true 时使用上一页的 next_after_id。
+npcink --format contract diagnostics events --dataset meters --from "$FROM" --to "$TO" --limit 100
+npcink --format contract diagnostics events --dataset meters --from "$FROM" --to "$TO" --limit 100 --after-id "$NEXT"
+```
+
+`--dataset` 可选 `meters`（仅 runs、provider_calls、tokens_in/out/total）、`provider-calls`、`plugins`（接收时间，排除编辑采用及验证事件）、`health`（测量时间，全局，不接受 `--site-id`）、`knowledge-index`、`knowledge-search`、`media`。其余按记录创建时间，可选站点。关联键为空表示未匹配到同站点记录。技术计量不是账单，不能用它重建被截断的全部商业事件。
+
+最近 180 天内单次最多 90 天，含两端。相邻时间窗按数据集和 ID 去重。翻页保持所有筛选不变，按 ID 降序，每页 1–100 条。`has_more=false` 仅说明当次查询没有下一页；不是数据库快照，迟到写入或到期清理可能改变结果，不能据此推断历史完整性。详见[读取规范与覆盖清单](../docs/engineering/admin-cli-read-coverage-v1.md)。
 
 ### 0.1.4：运行事实与历史日汇总
 

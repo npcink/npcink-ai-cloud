@@ -122,6 +122,8 @@ A cohort over the event limit returns unknown totals, never a partial rate.
 
 ## CLI-first read boundary
 
+See the [Admin-to-CLI coverage standard](engineering/admin-cli-read-coverage-v1.md) for permissions, exclusions and the per-page inventory. [Paged event reads](../cli/README.md#015按固定窗口续查运行事件) cover retained operational projections, not complete billing or editor histories.
+
 Cloud is the fact source; the existing read-only Admin CLI is the primary
 consumer for investigation. Local AI may retrieve bounded runtime, run, feedback,
 Provider and audit evidence through the CLI, correlate it by `run_id`, and make

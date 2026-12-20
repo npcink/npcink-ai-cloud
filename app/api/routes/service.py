@@ -102,6 +102,7 @@ from app.domain.model_capabilities.probes import (
     probe_vision,
 )
 from app.domain.model_references import ModelReferenceError, ModelReferenceService
+from app.domain.observability.cli_events import EventDataset, event_page
 from app.domain.observability.editor_assist_quality import EditorAssistQualityService
 from app.domain.observability.plugin_event_history import get_plugin_event_history
 from app.domain.observability.plugin_events import PluginObservabilityService
@@ -7216,6 +7217,39 @@ def _telemetry_window_error(
             )},
         )
     return None
+
+
+@router.get("/admin/diagnostic-events")
+async def get_diagnostic_events(
+    request: Request,
+    dataset: EventDataset,
+    since: datetime,
+    until: datetime,
+    site_id: str | None = Query(default=None, min_length=1, max_length=191),
+    after_id: int = Query(default=0, ge=0, le=2147483647),
+    limit: int = Query(default=100, ge=1, le=100),
+) -> Any:
+    auth = await authorize_internal_request(request, require_idempotency=False)
+    if auth is not None:
+        return auth
+    query = request.query_params
+    if (
+        set(query) - {"dataset", "site_id", "since", "until", "limit", "after_id"}
+        or len(query.multi_items()) != len(query)
+        or (site_id is not None and (not site_id.strip() or dataset == "health"))
+    ):
+        return JSONResponse(status_code=422, content={"detail": "Invalid diagnostic event filters"})
+    error = _telemetry_window_error(request, since, until)
+    if error is not None:
+        return error
+    data = await run_in_threadpool(
+        event_page, get_cloud_services(request).settings.database_url,
+        dataset=dataset, since=since.astimezone(UTC), until=until.astimezone(UTC),
+        site_id=site_id, after_id=after_id, limit=limit,
+    )
+    return build_envelope(
+        status="ok", message="Retained diagnostic events", data=data, revision="m1"
+    )
 
 
 @router.get("/admin/runtime-telemetry")

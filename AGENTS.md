@@ -155,6 +155,10 @@ Required human headings (CI-enforced): **Scope**, **Boundary**, **Verification**
 [`.github/pull_request_template.md`](.github/pull_request_template.md).
 Prefer `pnpm run pr:publish` over ad-hoc bodies that drop headings.
 
+## Admin read coverage
+
+新增或修改 Admin 可读数据时，核对并维护[只读 CLI 覆盖规范与清单](docs/engineering/admin-cli-read-coverage-v1.md)。记录同范围 CLI 入口或明确的隔离原因；不自动扩展令牌权限。
+
 ## Verification commands
 
 先按[风险分级选择最小有效验证](docs/engineering/verification-commands.md)，同一改动不在本地机械重复整套 CI；范围不明或高风险时扩大。

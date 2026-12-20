@@ -70,6 +70,43 @@ SPECS: tuple[CommandSpec, ...] = (
         ),
     ),
     CommandSpec(
+        "events",
+        "/admin/diagnostic-events",
+        "Retained operational rows, newest ID first; repeat same filters with next_after_id",
+        (
+            ArgSpec(
+                "dataset",
+                choices=(
+                    "meters",
+                    "provider-calls",
+                    "plugins",
+                    "health",
+                    "knowledge-index",
+                    "knowledge-search",
+                    "media",
+                ),
+                mandatory=True,
+                help="technical meters only; health is global; plugin time is receipt time",
+            ),
+            ArgSpec(
+                "from",
+                query_name="since",
+                mandatory=True,
+                help="RFC3339 with zone, last 180 days; max span 90 days",
+            ),
+            ArgSpec("to", query_name="until", mandatory=True, help="inclusive RFC3339 with zone"),
+            SITE_ID,
+            LIMIT,
+            ArgSpec(
+                "after_id",
+                "int",
+                minimum=1,
+                maximum=2147483647,
+                help="next_after_id from previous page, same dataset, site and time range",
+            ),
+        ),
+    ),
+    CommandSpec(
         "adoption",
         "/admin/editor-adoption",
         "Reported editor session outcomes by task; missing reports are unknown",
