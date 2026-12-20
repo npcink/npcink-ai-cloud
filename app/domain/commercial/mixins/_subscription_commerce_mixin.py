@@ -155,9 +155,6 @@ class CommercialServiceSubscriptionCommerceMixin(CommercialServiceAuditMixin):
                         for key in (
                             "monthly_points",
                             "site_limit",
-                            "knowledge_article_limit",
-                            "concurrency_limit",
-                            "batch_item_limit",
                         )
                     }
                 tiers.append(
@@ -1838,7 +1835,6 @@ class CommercialServiceSubscriptionCommerceMixin(CommercialServiceAuditMixin):
     ) -> dict[str, object]:
         metadata = dict(plan_version.metadata_json or {})
         budgets = dict(plan_version.budgets_json or {})
-        concurrency = dict(plan_version.concurrency_json or {})
         monthly_points = metadata.get("monthly_included_points")
         if monthly_points is None:
             monthly_points = budgets.get("max_ai_credits_per_period")
@@ -1853,18 +1849,6 @@ class CommercialServiceSubscriptionCommerceMixin(CommercialServiceAuditMixin):
             metadata.get("site_limit"),
             configured="site_limit" in metadata,
         )
-        knowledge_article_limit_right = self._serialize_plan_comparison_right(
-            metadata.get("max_vector_documents"),
-            configured="max_vector_documents" in metadata,
-        )
-        concurrency_limit_right = self._serialize_plan_comparison_right(
-            concurrency.get("max_active_runs"),
-            configured="max_active_runs" in concurrency,
-        )
-        batch_item_limit_right = self._serialize_plan_comparison_right(
-            metadata.get("max_batch_items"),
-            configured="max_batch_items" in metadata,
-        )
         return {
             "tier_id": tier_id,
             "label": label,
@@ -1873,9 +1857,6 @@ class CommercialServiceSubscriptionCommerceMixin(CommercialServiceAuditMixin):
             "comparison_rights": {
                 "monthly_points": monthly_points_right,
                 "site_limit": site_limit_right,
-                "knowledge_article_limit": knowledge_article_limit_right,
-                "concurrency_limit": concurrency_limit_right,
-                "batch_item_limit": batch_item_limit_right,
             },
             "amount": float(offer.amount) if offer is not None else None,
             "currency": offer.currency if offer is not None else plan_version.currency,

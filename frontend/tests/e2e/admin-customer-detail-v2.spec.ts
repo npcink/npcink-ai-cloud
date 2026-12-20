@@ -162,8 +162,8 @@ test('customer credit warning stays compact and exposes top-up plus resource evi
   await expect(page.locator('[data-ui="account-credit-operations"]')).toBeVisible();
   await expect(page.locator('[data-ui="account-credit-operations"]')).toContainText(/warning|需关注|需要关注|警告/i);
   await expect(page.locator('[data-ui="account-topup-comparison"]')).toHaveCount(0);
-  await page.getByRole('button', { name: /Open top-up options|打开加量包选项/i }).click();
-  const topUpDialog = page.getByRole('dialog', { name: /Top-up packs|加量包/i });
+  await page.getByRole('button', { name: /Open top-up options|打开积分加量/i }).click();
+  const topUpDialog = page.getByRole('dialog', { name: /Add credits|积分加量/i });
   await expect(topUpDialog.locator('[data-ui="account-topup-options"]')).toBeVisible();
   await expect(topUpDialog.locator('[data-width="wide"]')).toHaveScreenshot(
     'admin-customer-detail-topup-dialog-pc.png',

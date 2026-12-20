@@ -4,7 +4,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { PortalCard } from '@/components/portal/PortalScaffold';
 import { PortalPaymentReturnNotice } from '@/components/portal/PortalPaymentReturnNotice';
-import { PortalCreditPackDialog } from '@/components/portal/PortalCreditPackDialog';
+import { PortalCreditPurchaseDialog } from '@/components/portal/PortalCreditPurchaseDialog';
 import {
   PortalPackageChangePanel,
   type PortalPackageTier,
@@ -18,6 +18,7 @@ import { Modal } from '@/components/ui/Modal';
 import { useLocale } from '@/contexts/LocaleContext';
 import { usePortalCommercialCatalog } from '@/hooks/usePortalCommercialCatalog';
 import { usePortalPaymentOrders } from '@/hooks/usePortalPaymentOrders';
+import { canPurchaseCredits } from '@/lib/portal-billing-status';
 import { useSession } from '@/hooks/useSession';
 import {
   portalClient,
@@ -59,7 +60,7 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
   const pathname = usePathname();
   const router = useRouter();
   const { locale, t } = useLocale();
-  const { isAuthenticated, refresh } = useSession();
+  const { session, isAuthenticated, refresh } = useSession();
   const paymentReturnProvider = String(searchParams.get('payment_return') || '').toLowerCase();
   const paymentReturnOrderId = String(searchParams.get('out_trade_no') || '').trim();
   const [paymentReturnEntitlements, setPaymentReturnEntitlements] = useState<Entitlements | null>(null);
@@ -71,7 +72,6 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
   const catalogEnabled = isAuthenticated && surface === 'billing';
   const {
     entitlements,
-    creditPacks,
     planOffers,
     isLoading,
     error,
@@ -98,8 +98,8 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
     isAuthenticated,
     t,
   });
-  const [creditPackPending, setCreditPackPending] = useState<string | null>(null);
-  const [creditPackError, setCreditPackError] = useState<string | null>(null);
+  const [creditPurchasePending, setCreditPurchasePending] = useState(false);
+  const [creditPurchaseError, setCreditPurchaseError] = useState<string | null>(null);
   const [packagePending, setPackagePending] = useState<string | null>(null);
   const [packageError, setPackageError] = useState<string | null>(null);
   const [trialTierSelection, setTrialTierSelection] = useState<'plus' | 'pro'>('pro');
@@ -110,7 +110,6 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
     PortalPackageTier | null
   >(null);
   const [showOnlyPackageDifferences, setShowOnlyPackageDifferences] = useState(false);
-  const [selectedCreditPackId, setSelectedCreditPackId] = useState<string | null>(null);
   const [paymentLaunch, setPaymentLaunch] = useState<PaymentLaunchState | null>(null);
   const handledUpgradeIntentRef = useRef('');
 
@@ -146,7 +145,7 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
 
     if (requestedAction === 'credits') {
       handledUpgradeIntentRef.current = intentKey;
-      setCreditPackError(null);
+      setCreditPurchaseError(null);
       setActiveCommercialDialog('credits');
       return;
     }
@@ -237,14 +236,14 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
     }
   };
 
-  const handleCreateCreditPackOrder = async (packId: string) => {
-    if (!salesAvailable) return;
+  const handleCreateCreditPurchaseOrder = async (quantity: number) => {
+    if (!creditSalesAvailable || creditPurchasePending) return;
     const paymentWindow = preparePaymentWindow();
-    setCreditPackPending(packId);
-    setCreditPackError(null);
+    setCreditPurchasePending(true);
+    setCreditPurchaseError(null);
     setPaymentLaunch(null);
     try {
-      const response = await portalClient.createAccountCreditPackOrder(packId);
+      const response = await portalClient.createAccountCreditPurchaseOrder(quantity);
       if (response.data.order.checkout_url) {
         if (paymentWindow && !paymentWindow.closed) {
           paymentWindow.location.replace(response.data.order.checkout_url);
@@ -261,9 +260,9 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
       }
     } catch (err) {
       closePreparedPaymentWindow(paymentWindow);
-      setCreditPackError(formatPortalWriteErrorMessage(err, t, t('error.failed_save')));
+      setCreditPurchaseError(formatPortalWriteErrorMessage(err, t, t('error.failed_save')));
     } finally {
-      setCreditPackPending(null);
+      setCreditPurchasePending(false);
     }
   };
 
@@ -301,9 +300,8 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
   const trialDays = Number(trial?.trial_days || selectedTrialOffer?.trial_days || 14);
   const activeTrialTier = String(trial?.highest_tier_id || trial?.tier_id || currentPlanId || '').toLowerCase();
   const activeTrialTierLabel = activeTrialTier === 'plus' ? 'Plus' : activeTrialTier === 'pro' ? 'Pro' : '';
-  const salesAvailable = planOffers?.commercial_available !== false
-    && creditPacks?.commercial_available !== false;
-  const availableCreditPacks = salesAvailable ? creditPacks?.items || [] : [];
+  const salesAvailable = Boolean(planOffers) && planOffers?.commercial_available !== false;
+  const creditSalesAvailable = salesAvailable && canPurchaseCredits(session?.selected_context);
   const selectedPackageOffer = selectedPackageTier && selectedPackageTier !== 'free'
     ? offersByTier.get(selectedPackageTier)
     : null;
@@ -358,11 +356,6 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
     }
     const selectedOffer = offersByTier.get(selectedPackageTier);
     if (selectedOffer) void handleCreateSubscriptionOrder(selectedOffer);
-  };
-
-  const handleConfirmCreditPackSelection = () => {
-    if (!selectedCreditPackId || creditPackPending !== null) return;
-    void handleCreateCreditPackOrder(selectedCreditPackId);
   };
 
   const commercialPausedMessage = t('portal.billing.commercial_paused', {}, 'New purchases and trials are temporarily unavailable. Existing orders and benefits remain available.');
@@ -482,7 +475,7 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
     );
   }
 
-  if (isLoading && !entitlements && !planOffers && !creditPacks) {
+  if (isLoading && !entitlements && !planOffers) {
     return <PortalLoadingState message={t('portal.billing.loading', {}, 'Loading package details...')} compact />;
   }
 
@@ -522,16 +515,16 @@ export function PortalAccountCommercePanels({ surface }: PortalAccountCommercePa
         </button>
       </Modal>
 
-      <PortalCreditPackDialog
+      <PortalCreditPurchaseDialog
         t={t}
+        key={String(activeCommercialDialog === 'credits')}
         isOpen={activeCommercialDialog === 'credits'}
-        packs={availableCreditPacks}
-        selectedPackId={selectedCreditPackId}
-        pendingPackId={creditPackPending}
-        error={creditPackError || (!salesAvailable ? commercialPausedMessage : null)}
+        pending={creditPurchasePending}
+        available={creditSalesAvailable}
+        onConfirm={handleCreateCreditPurchaseOrder}
+        error={!salesAvailable ? commercialPausedMessage : !creditSalesAvailable
+          ? t('portal.credits.site_required') : creditPurchaseError}
         onClose={() => closeCommercialDialog()}
-        onSelect={setSelectedCreditPackId}
-        onConfirm={handleConfirmCreditPackSelection}
       />
 
       <Modal

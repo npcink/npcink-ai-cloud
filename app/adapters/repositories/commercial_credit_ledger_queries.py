@@ -4,10 +4,21 @@ from datetime import datetime
 from typing import Any, cast
 
 from sqlalchemy import Integer, and_, case, func, or_, select
-from sqlalchemy.orm import Session, load_only
+from sqlalchemy.orm import Session, aliased, load_only
 from sqlalchemy.sql.elements import ColumnElement
 
 from app.core.models import CREDIT_LEDGER_EVENT_CONSUME, CreditLedgerEntry, RunRecord
+
+TEXT_FAULT_REFUND_PREFIX = "text_fault_refund:"
+
+
+def _not_reversed() -> ColumnElement[bool]:
+    """Portal consumption only: keep the original pair in accounting/audit reads."""
+    reversal = aliased(CreditLedgerEntry)
+    return ~select(reversal.ledger_entry_id).where(
+        reversal.idempotency_key == TEXT_FAULT_REFUND_PREFIX + CreditLedgerEntry.ledger_entry_id,
+        reversal.account_id == CreditLedgerEntry.account_id,
+    ).exists()
 
 
 class CommercialCreditLedgerQueries:
@@ -149,6 +160,7 @@ class CommercialCreditLedgerQueries:
             )
             .where(
                 CreditLedgerEntry.account_id == account_id,
+                _not_reversed(),
                 CreditLedgerEntry.event_type == CREDIT_LEDGER_EVENT_CONSUME,
                 CreditLedgerEntry.ai_credit_delta < 0,
                 CreditLedgerEntry.created_at >= buckets[0][0],
@@ -226,6 +238,7 @@ class CommercialCreditLedgerQueries:
             .outerjoin(RunRecord, RunRecord.run_id == CreditLedgerEntry.run_id)
             .where(
                 CreditLedgerEntry.account_id == account_id,
+                _not_reversed(),
                 CreditLedgerEntry.event_type.in_(event_types),
                 CreditLedgerEntry.created_at >= since,
                 CreditLedgerEntry.created_at < until,
@@ -283,6 +296,7 @@ class CommercialCreditLedgerQueries:
             self.session.scalars(
                 select(CreditLedgerEntry).where(
                     CreditLedgerEntry.account_id == account_id,
+                    _not_reversed(),
                     or_(*predicates),
                 )
             )
@@ -357,6 +371,7 @@ class CommercialCreditLedgerQueries:
             .outerjoin(RunRecord, RunRecord.run_id == CreditLedgerEntry.run_id)
             .where(
                 CreditLedgerEntry.account_id == account_id,
+                _not_reversed(),
                 CreditLedgerEntry.event_type.in_(event_types),
                 CreditLedgerEntry.created_at >= since,
                 CreditLedgerEntry.created_at < until,
@@ -382,6 +397,7 @@ class CommercialCreditLedgerQueries:
             .outerjoin(RunRecord, RunRecord.run_id == CreditLedgerEntry.run_id)
             .where(
                 CreditLedgerEntry.account_id == account_id,
+                _not_reversed(),
                 CreditLedgerEntry.event_type.in_(event_types),
                 CreditLedgerEntry.created_at >= since,
                 CreditLedgerEntry.created_at < until,
@@ -487,6 +503,7 @@ class CommercialCreditLedgerQueries:
             )
             statement = statement.where(
                 CreditLedgerEntry.account_id == account_id,
+                _not_reversed(),
                 CreditLedgerEntry.event_type.in_(event_types),
                 CreditLedgerEntry.created_at >= overall_start,
                 CreditLedgerEntry.created_at < overall_end,

@@ -32,7 +32,6 @@ The customer operations workspace has seven distinct jobs:
 | `/admin/coverage` | Which customers may have a service problem, why, and what should happen next? | customers needing action ordered by service priority | the issue is understood and the operator reaches its owning action |
 | `/admin/subscriptions` | Which subscriptions need commercial or billing follow-up? | server-filtered needs-action subscriptions ordered by risk | the subscription is opened or safely deferred with its queue context intact |
 | `/admin/plans` | Which package definition owns price, limits, and release state? | all package definitions in catalog order | the intended package is inspected or maintained |
-| `/admin/credit-packs` | Which purchasable AI credit pack needs configuration? | one compact pack directory and one active editor | one pack is inspected or updated without changing package ownership |
 | `/admin/accounts/{accountId}` | What is true for this customer and what bounded action belongs here? | overview of one customer | the operator completes or safely defers one customer-specific task |
 | `/admin/subscriptions/{subscriptionId}` | What commercial, billing, usage, and site evidence explains this subscription? | compact conclusion and current facts | reconciliation is completed or the operator returns to the originating filtered queue |
 
@@ -41,8 +40,7 @@ same default rows, sort order, columns, or primary actions.
 
 Top-level navigation follows the operator job rather than the adjacency of
 domain entities. Service operations and Subscription operations therefore
-remain separate entries. Package catalog and AI credit packs also remain
-separate entries. Cross-links are contextual conveniences, not parent-child
+remain separate entries. Cross-links are contextual conveniences, not parent-child
 navigation and not duplicated default header actions.
 
 The normal work chain is:
@@ -215,13 +213,7 @@ exceeded instead of performing unbounded enrichment.
 ### 3.3 Commercial catalogs
 
 `/admin/plans` owns package definitions, package limits, release state, and
-package-scoped subscription follow-up. `/admin/credit-packs` owns purchasable
-AI credit-pack price, credits, validity, visibility, and package fit.
-
-They remain separate navigation entries and page models. Neither page should
-repeat a routine header button that merely opens the other. Provide a
-contextual link only where the active object or decision genuinely requires
-the related catalog.
+package-scoped subscription follow-up. Portal sells credits by quantity without a separate product directory.
 
 ## 4. Customer detail tabs
 
@@ -417,8 +409,6 @@ This standard does not authorize:
 - turning Cloud Admin into a CRM;
 - merging Service operations and Subscription operations merely because both
   rows can lead to a customer;
-- merging Package catalog and AI credit packs merely because both participate
-  in commercial entitlement;
 - organization roles, invitations, or account switching;
 - package editing from Service status;
 - WordPress writes or local governance ownership;

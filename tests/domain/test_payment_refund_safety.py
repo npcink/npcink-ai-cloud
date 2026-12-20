@@ -40,7 +40,7 @@ def _signed_response(key: object, raw: str, *, signature: str | None = None) -> 
 
 
 @pytest.mark.parametrize("outcome", ["pending", "unknown", "succeeded"])
-def test_requested_credit_pack_is_frozen_during_gateway_io(
+def test_requested_credit_purchase_is_frozen_during_gateway_io(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     outcome: str,
@@ -57,9 +57,9 @@ def test_requested_credit_pack_is_frozen_during_gateway_io(
         audit_context=_audit("base"),
     )
     service.mark_payment_order_paid(order_id=str(base["order_id"]), amount=199)
-    order = service.create_credit_pack_payment_order(
+    order = service.create_credit_payment_order(
         account_id="acct_pay",
-        pack_id="pack_small",
+        ai_credits=9900,
         audit_context=_audit("pack"),
     )
     service.mark_payment_order_paid(order_id=str(order["order_id"]), amount=99)

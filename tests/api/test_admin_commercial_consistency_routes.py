@@ -7,27 +7,6 @@ from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 
 
-def test_credit_pack_api_requires_revision_and_rejects_stale_replacement(tmp_path: Path) -> None:
-    _, client = _build_client(tmp_path)
-    path = "/internal/service/admin/credit-packs"
-    catalog = client.get(path, headers=build_internal_headers()).json()["data"]
-    revision = catalog["revision"]
-
-    def patch(body: dict, key: str):
-        return client.patch(path, json=body, headers=build_internal_headers(idempotency_key=key))
-
-    assert patch({"items": []}, "missing-revision").status_code == 409
-    items = [{**item, "amount": 119} for item in catalog["items"]]
-    first = patch({"items": items, "expected_revision": revision}, "operator-a")
-    assert first.status_code == 200, first.json()
-    assert first.json()["data"]["revision"] != revision
-    stale = patch({"items": [], "expected_revision": revision}, "operator-b")
-    assert stale.status_code == 409
-    assert stale.json()["error_code"] == "service.credit_pack_catalog_revision_conflict"
-    current = client.get(path, headers=build_internal_headers()).json()["data"]
-    assert current == first.json()["data"]
-
-
 def test_active_plan_drilldown_matches_count_before_pagination(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     now = datetime.now(UTC)

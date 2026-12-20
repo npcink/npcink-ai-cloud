@@ -74,6 +74,7 @@ class Settings(BaseSettings):
     project_name: str = Field(default="Npcink AI Cloud")
     environment: str = Field(default="production")
     commercial_emergency_stop: bool = Field(default=False)
+    first_connection_bonus_budget: int = Field(default=0, ge=0)
     deployment_release: str = Field(default="development")
     deployment_source_revision: str = Field(default="unknown")
     deployment_source_dirty: bool = Field(default=False)

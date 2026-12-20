@@ -14,7 +14,7 @@ describe('plan evidence contracts', () => {
     expect(submitted.sales_price_cny).toBe(88.88);
     expect(submitted.max_cost_cny_per_period).toBe(12.34);
   });
-  it('accepts actual plan projection and zero limits, preserving nine submitted fields', () => {
+  it('accepts the shared operational limits, preserving nine submitted fields', () => {
     expect(requirePlanDetail(planDetail(), 'pro')).toEqual(planDetail());
     expect(formParameters(buildInitialForm(planDetail()))).toEqual(parameters);
     expect(readPlanIntent(intent, 'pro')).toEqual(intent);

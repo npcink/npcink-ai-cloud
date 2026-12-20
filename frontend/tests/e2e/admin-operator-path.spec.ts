@@ -365,16 +365,16 @@ test('admin support and detail pages keep bounded operator hierarchy', async ({ 
   await expect(page.locator('[data-ui="trial-readiness-summary"]')).toHaveCount(0);
   await page.getByRole('tab', { name: /Credits and usage|积分与用量|積分與用量/i }).click();
   await expect(page.locator('[data-ui="account-credit-operations"]')).toBeVisible();
-  await page.getByRole('button', { name: /Open top-up options|打开加量包选项/i }).click();
-  let topUpDialog = page.getByRole('dialog', { name: /Top-up packs|加量包/i });
-  await expect(topUpDialog.getByRole('radio', { name: /Small top-up|小加量包/i })).toBeVisible();
+  await page.getByRole('button', { name: /Open top-up options|打开积分加量/i }).click();
+  let topUpDialog = page.getByRole('dialog', { name: /Add credits|积分加量/i });
+  await expect(topUpDialog.getByRole('textbox')).toBeVisible();
   await topUpDialog.getByRole('button', { name: /Cancel|取消/i }).click();
-  await expect(page.getByText(/Small top-up has been applied|小加量包 已应用|小加量包 已套用/i)).toHaveCount(0);
-  await page.getByRole('button', { name: /Open top-up options|打开加量包选项/i }).click();
-  topUpDialog = page.getByRole('dialog', { name: /Top-up packs|加量包/i });
-  await topUpDialog.getByRole('radio', { name: /Small top-up|小加量包/i }).check();
-  await topUpDialog.getByRole('button', { name: /Apply top-up|应用加量包|套用加量包/i }).click();
-  await expect(page.getByText(/Small top-up has been applied|小加量包 已应用|小加量包 已套用/i)).toBeVisible();
+  await expect(page.getByText(/137 has been applied|137 已应用/i)).toHaveCount(0);
+  await page.getByRole('button', { name: /Open top-up options|打开积分加量/i }).click();
+  topUpDialog = page.getByRole('dialog', { name: /Add credits|积分加量/i });
+  await topUpDialog.getByRole('textbox').fill('137');
+  await topUpDialog.getByRole('button', { name: /Apply top-up|应用积分加量|套用积分加量/i }).click();
+  await expect(page.getByText(/137 has been applied|137 已应用/i)).toBeVisible();
   await expect(page.getByRole('link', { name: /View sites|查看站点|查看站點/i })).toHaveCount(0);
   await page.getByRole('tab', { name: /Commercial|商业与套餐|商業與方案/i }).click();
   await expect(page.getByLabel(/Plan Version|套餐版本|方案版本/i)).toBeHidden();
@@ -497,7 +497,7 @@ test('admin navigation stays customer-first', async ({ page }) => {
   await expect(commandDialog.getByRole('link', { name: /Tickets|工单/i })).toBeVisible();
   await expect(commandDialog.getByRole('link', { name: /Service status|服务状态/i })).toBeVisible();
   await expect(commandDialog.getByRole('link', { name: /Packages|套餐/i })).toBeVisible();
-  await expect(commandDialog.getByRole('link', { name: /Credit packs|积分包/i })).toBeVisible();
+  await expect(commandDialog.getByRole('link', { name: /Credit packs|积分包/i })).toHaveCount(0);
   await page.keyboard.press('Escape');
   await expect(commandDialog).toHaveCount(0);
 
@@ -527,7 +527,7 @@ test('admin navigation stays customer-first', async ({ page }) => {
   await expect(adminPrimaryNav.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
   await expect(workspaceTabs.getByRole('link')).toHaveCount(5);
   expect(await workspaceTabs.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([
-    '/admin/coverage', '/admin/subscriptions', '/admin/plans', '/admin/credit-packs', '/admin/economics',
+    '/admin/coverage', '/admin/subscriptions', '/admin/plans', '/admin/economics',
   ]);
   await expect(workspaceTabs.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
   await expect(main.getByRole('link', { name: /^Customer register$|^客户目录$|^客戶目錄$/i })).toHaveCount(0);
@@ -561,7 +561,7 @@ test('admin operator path stays usable on mobile viewport', async ({ page }) => 
   await expect(mobileWorkspaceTabs).toBeVisible();
   await expect(mobileWorkspaceTabs.getByRole('link')).toHaveCount(5);
   expect(await mobileWorkspaceTabs.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([
-    '/admin/coverage', '/admin/subscriptions', '/admin/plans', '/admin/credit-packs', '/admin/economics',
+    '/admin/coverage', '/admin/subscriptions', '/admin/plans', '/admin/economics',
   ]);
   await expect(mobileWorkspaceTabs.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
   const workspaceOverflow = await mobileWorkspaceTabs.evaluate((element) => element.scrollWidth - element.clientWidth);

@@ -46,20 +46,7 @@ export function isPortalPaymentOrderPending(order: PortalPaymentOrder): boolean 
 }
 
 function resolvePaymentOrderTitle(order: PortalPaymentOrder, t: TranslateFn): string {
-  const packId = String(order.credit_pack?.pack_id || '').trim();
-  const rawTitle = String(order.credit_pack?.label || order.subject || '').trim();
-  const normalized = normalizePaymentText(`${packId} ${rawTitle}`);
-  const packKey = normalized.includes('pack_small') || normalized.includes('small_credit_pack')
-    ? 'pack_small'
-    : normalized.includes('pack_medium') || normalized.includes('medium_credit_pack')
-      ? 'pack_medium'
-      : normalized.includes('pack_large') || normalized.includes('large_credit_pack')
-        ? 'pack_large'
-        : '';
-
-  if (packKey) {
-    return t(`portal.usage.credit_pack_${packKey}`, {}, rawTitle || order.order_id);
-  }
+  const rawTitle = String(order.subject || '').trim();
   if (normalizePaymentText(order.purchase_kind).includes('subscription')) {
     const tier = String(order.target_tier_id || '').trim();
     const tierLabel = tier ? `${tier.charAt(0).toUpperCase()}${tier.slice(1)}` : '';
@@ -405,12 +392,12 @@ export function PortalPaymentOrderHistory({
                                 {detailText}
                               </p>
                             ) : null}
-                            {order.purchase_kind === 'credit_pack' && Number(order.credit_pack?.ai_credits || 0) > 0 ? (
+                            {order.purchase_kind === 'credit_purchase' && Number(order.credit_purchase?.ai_credits || 0) > 0 ? (
                               <p className="mt-1 text-xs font-normal text-slate-500 dark:text-slate-400">
                                 {t(
                                   'portal.usage.payment_order_credit_snapshot',
-                                  { credits: formatNumber(Number(order.credit_pack?.ai_credits || 0)) },
-                                  `${formatNumber(Number(order.credit_pack?.ai_credits || 0))} AI credits in this order`
+                                  { credits: formatNumber(Number(order.credit_purchase?.ai_credits || 0)) },
+                                  `${formatNumber(Number(order.credit_purchase?.ai_credits || 0))} AI credits in this order`
                                 )}
                               </p>
                             ) : null}
@@ -475,9 +462,9 @@ export function PortalPaymentOrderHistory({
                         {detailText ? (
                           <p className="mt-1 text-xs leading-5 text-slate-500 dark:text-slate-400" title={detailText}>{detailText}</p>
                         ) : null}
-                        {order.purchase_kind === 'credit_pack' && Number(order.credit_pack?.ai_credits || 0) > 0 ? (
+                        {order.purchase_kind === 'credit_purchase' && Number(order.credit_purchase?.ai_credits || 0) > 0 ? (
                           <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                            {t('portal.usage.payment_order_credit_snapshot', { credits: formatNumber(Number(order.credit_pack?.ai_credits || 0)) }, `${formatNumber(Number(order.credit_pack?.ai_credits || 0))} AI credits in this order`)}
+                            {t('portal.usage.payment_order_credit_snapshot', { credits: formatNumber(Number(order.credit_purchase?.ai_credits || 0)) }, `${formatNumber(Number(order.credit_purchase?.ai_credits || 0))} AI credits in this order`)}
                           </p>
                         ) : null}
                         <p className="mt-1 text-xs font-medium text-slate-500 dark:text-slate-400" title={order.order_id}>

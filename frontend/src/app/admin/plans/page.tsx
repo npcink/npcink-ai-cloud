@@ -563,7 +563,6 @@ function PlansContent() {
                     const { shell, item } = entry;
                     const state = catalogState(entry);
                     const latestVersion = item?.latest_version || null;
-                    const concurrency = (latestVersion?.concurrency || shell.concurrency_template || {}) as Record<string, unknown>;
                     const sourceTier = item?.tier_summary || shell;
                     const packageAlias = localizePackageAlias(t, shell.tier_id, sourceTier.package_alias);
                     const selected = selectedEntry?.shell.tier_id === shell.tier_id;
@@ -631,8 +630,6 @@ function PlansContent() {
                         <td className="px-3 py-2.5">
                           <p className="flex flex-wrap gap-x-3 gap-y-1 text-[length:var(--admin-font-meta)] leading-[var(--admin-font-meta-leading)] text-slate-600 dark:text-slate-300">
                             <span className="whitespace-nowrap">{t('admin.site_limit', {}, 'Sites')} <strong className="text-slate-950 dark:text-white">{formatInteger(latestMetadataValue(latestVersion, sourceTier.site_limit, 'site_limit'))}</strong></span>
-                            <span className="whitespace-nowrap">{t('admin.concurrency', {}, 'Concurrency')} <strong className="text-slate-950 dark:text-white">{formatInteger(numericValue(concurrency.max_active_runs))}</strong></span>
-                            <span className="whitespace-nowrap">{t('admin.batch_ceiling', {}, 'Batch')} <strong className="text-slate-950 dark:text-white">{formatInteger(latestMetadataValue(latestVersion, sourceTier.max_batch_items, 'max_batch_items'))}</strong></span>
                           </p>
                         </td>
                         <td className="px-1 py-2.5 text-right">

@@ -153,13 +153,14 @@ def create_run(
     repository: RuntimeRepository,
     *,
     run_id: str,
+    site_id: str = "site_alpha",
     policy: dict[str, Any] | None = None,
     execution_kind: str = "text",
     data_classification: str = "internal",
 ) -> RunRecord:
     return repository.create_run(
         run_id=run_id,
-        site_id="site_alpha",
+        site_id=site_id,
         account_id=None,
         subscription_id=None,
         plan_version_id=None,

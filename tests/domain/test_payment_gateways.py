@@ -33,8 +33,8 @@ def test_payment_gateway_create_order_and_refund_are_provider_normalized() -> No
             order_id="pay_gateway_order_001",
             amount=99.0,
             currency="CNY",
-            subject="Small credit pack",
-            metadata={"purchase_kind": "credit_pack"},
+            subject="Small credit purchase",
+            metadata={"purchase_kind": "credit_purchase"},
         )
     )
     refund = gateway.create_refund(

@@ -92,33 +92,22 @@ def test_internal_payment_routes_open_and_revoke_entitlement(tmp_path: Path) -> 
     assert paid_response.json()["data"]["order"]["status"] == PAYMENT_ORDER_STATUS_PAID
     assert paid_response.json()["data"]["subscription"]["subscription_id"]
 
-    credit_packs_response = client.get(
-        "/internal/service/payments/credit-packs",
-        headers=build_internal_headers(),
-    )
-    assert credit_packs_response.status_code == 200
-    assert {item["pack_id"] for item in credit_packs_response.json()["data"]["items"]} >= {
-        "pack_small",
-        "pack_medium",
-        "pack_large",
-    }
-
-    credit_pack_order_response = client.post(
-        "/internal/service/payments/credit-pack-orders",
+    credit_order_response = client.post(
+        "/internal/service/payments/credit-orders",
         headers=build_internal_headers(idempotency_key="route-credit-pack-order"),
         json={
             "account_id": "acct_route_pay",
-            "pack_id": "pack_small",
+            "ai_credits": 9900,
             "provider": "alipay",
         },
     )
-    assert credit_pack_order_response.status_code == 200, credit_pack_order_response.text
-    credit_pack_order = credit_pack_order_response.json()["data"]
-    assert credit_pack_order["purchase_kind"] == "credit_pack"
-    assert credit_pack_order["credit_pack"]["ai_credits"] == 10000
+    assert credit_order_response.status_code == 200, credit_order_response.text
+    credit_order = credit_order_response.json()["data"]
+    assert credit_order["purchase_kind"] == "credit_purchase"
+    assert credit_order["credit_purchase"]["ai_credits"] == 9900
 
-    credit_pack_paid_response = client.post(
-        f"/internal/service/payments/orders/{credit_pack_order['order_id']}/mark-paid",
+    credit_purchase_paid_response = client.post(
+        f"/internal/service/payments/orders/{credit_order['order_id']}/mark-paid",
         headers=build_internal_headers(idempotency_key="route-credit-pack-paid"),
         json={
             "provider_trade_no": "202606230000000003",
@@ -126,15 +115,15 @@ def test_internal_payment_routes_open_and_revoke_entitlement(tmp_path: Path) -> 
             "amount": 99.0,
         },
     )
-    assert credit_pack_paid_response.status_code == 200, credit_pack_paid_response.text
+    assert credit_purchase_paid_response.status_code == 200, credit_purchase_paid_response.text
     assert (
-        credit_pack_paid_response.json()["data"]["credit_ledger_entry"]["ai_credit_delta"]
-        == 10000.0
+        credit_purchase_paid_response.json()["data"]["credit_ledger_entry"]["ai_credit_delta"]
+        == 9900.0
     )
     with get_session(database_url) as session:
         assert session.scalar(
             select(CreditLedgerEntry).where(
-                CreditLedgerEntry.source_type == "credit_pack_purchase"
+                CreditLedgerEntry.source_type == "credit_purchase"
             )
         ) is not None
 

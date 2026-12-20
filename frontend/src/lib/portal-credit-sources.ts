@@ -5,8 +5,8 @@ import { formatNumber } from '@/lib/utils';
 export const PORTAL_ACQUISITION_EVENT_TYPES = new Set(['grant', 'adjustment', 'refund']);
 
 const PORTAL_PAID_OR_OPERATOR_SOURCE_TYPES = new Set([
-  'credit_pack_purchase',
-  'credit_pack_refund',
+  'credit_purchase',
+  'credit_refund',
   'operator_credit_adjustment',
   'subscription_topup',
 ]);
@@ -71,11 +71,14 @@ export function formatPortalSourceCreditAmount(t: TranslateFn, value: number): s
 export function portalCreditSourceEntryLabel(t: TranslateFn, entry: PortalCreditLedgerEntry): string {
   const sourceType = String(entry.source_type || '').trim().toLowerCase();
   const category = String(entry.category || '').trim().toLowerCase();
-  if (sourceType === 'credit_pack_purchase' || category === 'credit_pack_purchase') {
-    return t('portal.usage.source_label_credit_pack', {}, 'Credit pack');
+  if (sourceType === 'first_connection_bonus') {
+    return t('portal.usage.connection_bonus', {}, 'First connection bonus');
   }
-  if (sourceType === 'credit_pack_refund' || category === 'refund_adjustment') {
-    return t('portal.usage.source_label_credit_pack_refund', {}, 'Credit pack refund');
+  if (sourceType === 'credit_purchase' || category === 'credit_purchase') {
+    return t('portal.usage.source_label_credit_purchase', {}, 'Credit purchase');
+  }
+  if (sourceType === 'credit_refund' || category === 'refund_adjustment') {
+    return t('portal.usage.source_label_credit_refund', {}, 'Credit purchase refund');
   }
   if (sourceType === 'operator_credit_adjustment' || category === 'operator_adjustment') {
     return t('portal.usage.source_label_operator', {}, 'Manual adjustment');

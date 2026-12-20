@@ -56,9 +56,6 @@ const tierRank: Record<string, number> = { free: 0, plus: 1, pro: 2, agency: 3 }
 const requiredComparisonRights: PortalPlanComparisonRightKey[] = [
   'monthly_points',
   'site_limit',
-  'knowledge_article_limit',
-  'concurrency_limit',
-  'batch_item_limit',
 ];
 
 function formatOfferAmount(offer: PortalPlanOffer): string {
@@ -169,9 +166,6 @@ export function PortalPackageChangePanel({
   const comparisonRows = [
     { key: 'monthly_points', label: t('portal.billing.compare_monthly_points', {}, 'Monthly package AI credits') },
     { key: 'site_limit', label: t('portal.billing.compare_site_limit', {}, 'Active sites') },
-    { key: 'knowledge_article_limit', label: t('portal.billing.compare_knowledge_limit', {}, 'Text knowledge capacity') },
-    { key: 'concurrency_limit', label: t('portal.billing.compare_concurrency_limit', {}, 'Active runs') },
-    { key: 'batch_item_limit', label: t('portal.billing.compare_batch_limit', {}, 'Batch size') },
   ] as const;
   const comparisonRightSignature = (
     tier: PortalPlanComparisonTier,
@@ -226,7 +220,7 @@ export function PortalPackageChangePanel({
     ? formatDateTime(currentPeriodEnd, locale)
     : '';
   const hasUnconfiguredRights = comparisonTiers.some((tier) => (
-    Object.values(tier.comparison_rights).some((right) => right.state === 'unconfigured')
+    requiredComparisonRights.some((key) => tier.comparison_rights[key]?.state === 'unconfigured')
   ));
   const selectedOffer = selectedTier === 'plus' ? plusOffer : selectedTier === 'pro' ? proOffer : null;
   const selectedTierRightsArePublished = selectedTier

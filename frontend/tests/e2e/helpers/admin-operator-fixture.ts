@@ -340,7 +340,7 @@ export async function installAdminMocks(
         subscription: primaryAccountSubscription,
         topup: {
           topup_id: 'topup_e2e_small',
-          pack_id: 'pack_small',
+          ai_credits_increment: Number(payload.ai_credits_increment),
           runs_increment: Number(payload.runs_increment || 0),
           tokens_increment: Number(payload.tokens_increment || 0),
           cost_cny_increment: Number(payload.cost_cny_increment || 0),
@@ -508,7 +508,7 @@ export async function installAdminMocks(
       const month = searchParams.get('month') || '';
       await fulfillJson(route, pathname.endsWith('/usage-by-family')
         ? { month, families: {} }
-        : { month, net_revenue_cny: 0, active_paid_accounts: 0, trialing_accounts: 0, subscription_revenue_cny: 0, credit_pack_revenue_cny: 0, refunds_cny: 0, account_counts_scope: 'current_snapshot' });
+        : { month, net_revenue_cny: 0, active_paid_accounts: 0, trialing_accounts: 0, subscription_revenue_cny: 0, credit_purchase_revenue_cny: 0, refunds_cny: 0, account_counts_scope: 'current_snapshot' });
       return;
     }
 
@@ -1172,9 +1172,7 @@ export async function installAdminMocks(
           current_period_count: 1,
           latest: {
             applied_at: '2026-04-08T09:30:00Z',
-            pack_id: 'pack_medium',
-            pack_label: 'Medium pack',
-            points_label: '35,000 points equivalent',
+            ai_credits_increment: 35000,
             reason: 'workflow_spike_buffer',
           },
           current_period_totals: {

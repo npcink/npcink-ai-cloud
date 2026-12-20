@@ -24,6 +24,8 @@ type EntitlementMetric = {
   usage_ratio?: number;
   status?: string;
   package_remaining?: number;
+  bonus_remaining?: number;
+  bonus_expires_at?: string;
   paid_remaining?: number;
   paid_next_expires_at?: string;
   total_remaining?: number;
@@ -68,7 +70,7 @@ function humanizeKey(key: string): string {
 
 function resourceLabel(key: string, t: TranslateFn): string {
   const labels: Record<string, string> = {
-    ai_credits: t('portal.usage.package_credit_allowance_label', {}, 'Package AI credits'),
+    ai_credits: t('portal.usage.package_credit_allowance_label', {}, 'AI credits'),
     active_sites: t('portal.usage.site_allowance_label', {}, 'Active sites'),
     vector_documents: t('portal.usage.resource_vector_documents', {}, 'Text knowledge capacity'),
     media_images: t('portal.usage.resource_media_images', {}, 'Image knowledge capacity'),
@@ -445,12 +447,19 @@ export function PortalEntitlementUsage({
                       {isCredit ? (() => {
                         const packageRemaining = Number(metric.package_remaining ?? 0);
                         const paidRemaining = Number(metric.paid_remaining ?? 0);
+                        const bonusRemaining = Number(metric.bonus_remaining ?? 0);
                         const showPaid = paidRemaining > 0;
                         const showPackage = showPaid || Math.round(packageRemaining) !== Math.round(creditAvailable);
                         const breakdownItems = [
                           ...(showPackage ? [{
                             label: t('portal.usage.package_remaining_label', {}, 'Package remaining'),
                             value: packageRemaining,
+                          }] : []),
+                          ...(bonusRemaining > 0 ? [{
+                            label: metric.bonus_expires_at
+                              ? t('portal.usage.connection_bonus_expiry', { date: formatDateOnly(metric.bonus_expires_at, locale) })
+                              : t('portal.usage.connection_bonus'),
+                            value: bonusRemaining,
                           }] : []),
                           ...(showPaid ? [{
                             label: t('portal.usage.paid_remaining_label', {}, 'Paid credits'),

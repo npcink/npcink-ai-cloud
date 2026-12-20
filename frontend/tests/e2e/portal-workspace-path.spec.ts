@@ -38,7 +38,7 @@ async function fulfillError(route: Route, errorCode: string, status = 503, trace
 
 function buildPortalSession(
   selectedSiteId: string,
-  options: { singleReadySite?: boolean; siteAttentionStatus?: string; sessionExpiresAt?: string } = {}
+  options: { firstConnectionBonus?: boolean; singleReadySite?: boolean; siteAttentionStatus?: string; sessionExpiresAt?: string } = {}
 ) {
   const sites = [
     {
@@ -56,7 +56,7 @@ function buildPortalSession(
         bound_limit: 15,
         bound_remaining: 13,
       },
-      allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'view_audit', 'provision_sites', 'remove_sites'],
+      allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'manage_billing', 'view_audit', 'provision_sites', 'remove_sites'],
     },
     {
       site_id: 'site_clear',
@@ -73,7 +73,7 @@ function buildPortalSession(
         bound_limit: 15,
         bound_remaining: 13,
       },
-      allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'view_audit', 'provision_sites', 'remove_sites'],
+      allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'manage_billing', 'view_audit', 'provision_sites', 'remove_sites'],
     },
   ].filter((site) => !options.singleReadySite || site.site_id === 'site_clear');
 
@@ -81,6 +81,7 @@ function buildPortalSession(
   if (!currentSite) {
     throw new Error(`Unknown Portal E2E selected site: ${selectedSiteId}`);
   }
+  const freshFree = options.firstConnectionBonus && options.singleReadySite;
   const currentSubscription = {
     subscription_id: 'sub_growth',
     plan_id: 'plan_growth',
@@ -97,6 +98,10 @@ function buildPortalSession(
     scheduled_plan_id: '',
     scheduled_plan_version_id: '',
     scheduled_change_at: '',
+    ...(freshFree ? {
+      plan_id: 'free', plan_version_id: 'free_v1', tier_id: 'free', plan_kind: 'default_free',
+      package_alias: 'Free', display_package_label: 'Free',
+    } : {}),
   };
 
   return {
@@ -104,7 +109,7 @@ function buildPortalSession(
     sites,
     selected_context: {
       site: currentSite,
-      allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'view_audit', 'provision_sites', 'remove_sites'],
+      allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'manage_billing', 'view_audit', 'provision_sites', 'remove_sites'],
       current_subscription: currentSubscription,
     },
     auth_mode: 'jwt',
@@ -137,6 +142,8 @@ async function installPortalMocks(
     withoutSelectedContext?: boolean;
     emptySites?: boolean;
     zeroEntitlements?: boolean;
+    firstConnectionBonus?: boolean;
+    billingReadOnly?: boolean;
     agencyPackage?: boolean;
     failInitialEntitlements?: boolean;
     accountEntitlementsErrorCode?: string;
@@ -209,6 +216,7 @@ async function installPortalMocks(
         if (options.delaySessionRefresh) await sessionRefreshGate;
       }
       const portalSession = buildPortalSession(selectedSiteId, options);
+      if (options.billingReadOnly) portalSession.selected_context.allowed_actions = ['view_billing'];
       await fulfillJson(route, options.emptySites
         ? { ...portalSession, sites: [], selected_context: null }
         : options.withoutSelectedContext
@@ -348,8 +356,10 @@ async function installPortalMocks(
         return;
       }
       const paidRemaining = options.agencyPackage ? 4000 : paymentReturnConfirmed ? 10000 : 0;
-      const packageRemaining = options.zeroEntitlements ? 0 : 2419;
-      const totalRemaining = packageRemaining + paidRemaining;
+      const freshFree = options.firstConnectionBonus && options.singleReadySite;
+      const packageRemaining = options.zeroEntitlements ? 0 : freshFree ? 300 : 2419;
+      const bonusRemaining = options.firstConnectionBonus ? 500 : 0;
+      const totalRemaining = packageRemaining + bonusRemaining + paidRemaining;
       await fulfillJson(route, {
         site_id: '',
         site: {
@@ -360,19 +370,19 @@ async function installPortalMocks(
         current_subscription: options.agencyPackage ? {
           ...buildPortalSession(selectedSiteId, options).selected_context.current_subscription,
           plan_id: 'agency', tier_id: 'agency', current_period_end_at: '2099-12-30T12:00:00Z',
-        } : undefined,
+        } : freshFree ? buildPortalSession(selectedSiteId, options).selected_context.current_subscription : undefined,
         subscription: {
           status: 'active',
-          plan_id: 'plan_growth',
-          plan_version_id: 'plan_growth_v1',
+          plan_id: freshFree ? 'free' : 'plan_growth',
+          plan_version_id: freshFree ? 'free_v1' : 'plan_growth_v1',
           current_period_start_at: '2026-04-01T00:00:00Z',
           current_period_end_at: '2026-04-30T00:00:00Z',
         },
         plan_version: {
-          plan_id: 'plan_growth',
+          plan_id: freshFree ? 'free' : 'plan_growth',
           version_label: 'v1',
           budgets: {
-            max_ai_credits_per_period: 3000,
+            max_ai_credits_per_period: freshFree ? 300 : 3000,
             max_runs_per_period: 1000,
             max_tokens_per_period: 50000,
             max_cost_cny_per_period: 250,
@@ -386,7 +396,7 @@ async function installPortalMocks(
             portal: ['usage', 'billing'],
           },
           budgets: {
-            max_ai_credits_per_period: 3000,
+            max_ai_credits_per_period: freshFree ? 300 : 3000,
             max_cost_cny_per_period: 250,
           },
         },
@@ -404,8 +414,8 @@ async function installPortalMocks(
         },
         budget_state: {
           ai_credits: {
-            current_total: 581,
-            limit: 3000,
+            current_total: freshFree ? 0 : 581,
+            limit: freshFree ? 300 : 3000,
             over_limit: false,
           },
           runs: {
@@ -434,26 +444,29 @@ async function installPortalMocks(
           generated_at: '2026-04-07T10:00:00Z',
           ai_credits: {
             key: 'ai_credits',
-            used: 581,
-            limit: 581 + totalRemaining,
+            used: freshFree ? 0 : 581,
+            status: totalRemaining === 0 ? 'limited' : 'ok',
+            limit: (freshFree ? 0 : 581) + totalRemaining,
             remaining: totalRemaining,
             unlimited: false,
             unit: 'credits',
-            package_limit: options.agencyPackage ? 20000 : 3000,
+            package_limit: options.agencyPackage ? 20000 : freshFree ? 300 : 3000,
             package_remaining: packageRemaining,
+            bonus_remaining: bonusRemaining,
+            bonus_expires_at: bonusRemaining ? '2027-03-20T12:00:00Z' : '',
             paid_remaining: paidRemaining,
             paid_grant_count: paidRemaining > 0 ? 1 : 0,
             paid_next_expires_at: paidRemaining > 0 ? '2027-04-07T10:00:00Z' : '',
             total_remaining: totalRemaining,
           },
           ai_credit_ledger_summary: {
-            consumed_ai_credits: 612,
-            granted_ai_credits: 0,
+            consumed_ai_credits: freshFree ? 0 : 612,
+            granted_ai_credits: freshFree ? 500 : 0,
             adjustment_ai_credits: 0,
             refund_ai_credits: 0,
-            net_ai_credit_delta: -612,
-            net_used_ai_credits: 612,
-            entry_count: 24,
+            net_ai_credit_delta: freshFree ? 500 : -612,
+            net_used_ai_credits: freshFree ? 0 : 612,
+            entry_count: freshFree ? 1 : 24,
           },
           resource_limits: [
             {
@@ -691,55 +704,25 @@ async function installPortalMocks(
       return;
     }
 
-    if (pathname === '/account/credit-packs') {
-      if (options.commercialEmergencyStop) {
-        await fulfillJson(route, { commercial_available: false, items: [] });
-        return;
-      }
-      await fulfillJson(route, {
-        site_id: '',
-        account_id: 'acct_portal',
-        catalog_version: 'portal-e2e-v1',
-        period_policy: 'current_period',
-        grant_event_type: 'credit_pack_purchase',
-        items: [
-          {
-            pack_id: 'pack_small',
-            label: 'Small credit pack',
-            ai_credits: 10000,
-            amount: 99,
-            currency: 'CNY',
-            validity_days: 180,
-            active: true,
-            period_policy: 'current_period',
-            grant_event_type: 'credit_pack_purchase',
-            catalog_version: 'portal-e2e-v1',
-          },
-        ],
-      });
-      return;
-    }
-
-    if (pathname === '/account/credit-pack-orders' && route.request().method() === 'POST') {
+    if (pathname === '/account/credit-orders' && route.request().method() === 'POST') {
+      expect(route.request().postDataJSON()).toEqual({ ai_credits: 137, provider: 'alipay' });
       await fulfillJson(route, {
         site_id: '',
         account_id: 'acct_portal',
         order: {
-          order_id: 'pay_credit_pack_new_tab',
+          order_id: 'pay_credit_purchase_new_tab',
           account_id: 'acct_portal',
           provider: 'alipay',
           status: 'pending',
-          amount: 99,
+          amount: 1.37,
           currency: 'CNY',
-          subject: 'Npcink AI Cloud 小积分包（10,000 AI 积分）',
-          checkout_url: 'https://pay.example.com/pay_credit_pack_new_tab',
+          subject: 'Npcink AI Cloud 购买 137 AI 积分',
+          checkout_url: 'https://pay.example.com/pay_credit_purchase_new_tab',
           available_actions: ['continue_payment', 'cancel'],
-          purchase_kind: 'credit_pack',
-          credit_pack: {
-            pack_id: 'pack_small',
-            label: 'Small credit pack',
-            ai_credits: 10000,
-            amount: 99,
+          purchase_kind: 'credit_purchase',
+          credit_purchase: {
+            ai_credits: 137,
+            amount: 1.37,
             currency: 'CNY',
           },
           status_detail: { code: 'awaiting_payment_confirmation' },
@@ -764,10 +747,10 @@ async function installPortalMocks(
           status: 'canceled',
           amount: 99,
           currency: 'CNY',
-          subject: 'Small credit pack',
+          subject: '购买 9,900 AI 积分',
           checkout_url: '',
           available_actions: [],
-          purchase_kind: 'credit_pack',
+          purchase_kind: 'credit_purchase',
           status_detail: { code: 'canceled' },
           created_at: '2026-04-07T09:00:00Z',
         },
@@ -796,13 +779,11 @@ async function installPortalMocks(
             status,
             amount: 0.01,
             currency: 'CNY',
-            subject: 'Npcink AI Cloud 小积分包（10,000 AI 积分）',
+            subject: 'Npcink AI Cloud 购买 9,900 AI 积分',
             checkout_url: '',
             available_actions: status === 'pending' ? ['cancel'] : [],
-            purchase_kind: 'credit_pack',
-            credit_pack: {
-              pack_id: 'pack_small',
-              label: 'Small credit pack',
+            purchase_kind: 'credit_purchase',
+            credit_purchase: {
               ai_credits: 10000,
               amount: 0.01,
               currency: 'CNY',
@@ -819,7 +800,7 @@ async function installPortalMocks(
     }
 
     if (pathname === '/account/payment-orders') {
-      const creditPackCanceled = canceledPaymentOrderIds.has('pay_pending_visible');
+      const creditPurchaseCanceled = canceledPaymentOrderIds.has('pay_pending_visible');
       const statusGroup = new URL(route.request().url()).searchParams.get('status_group') || 'all';
       const allOrders = [
         {
@@ -847,18 +828,16 @@ async function installPortalMocks(
           order_id: 'pay_pending_visible',
           account_id: 'acct_portal',
           provider: 'alipay',
-          status: creditPackCanceled ? 'canceled' : 'pending',
+          status: creditPurchaseCanceled ? 'canceled' : 'pending',
           amount: 99,
           currency: 'CNY',
-          subject: 'Npcink AI Cloud 小积分包（10,000 AI 积分）',
-          available_actions: creditPackCanceled ? [] : ['cancel'],
-          purchase_kind: 'credit_pack',
-          credit_pack: {
-            pack_id: 'pack_small',
-            label: 'Small credit pack',
+          subject: 'Npcink AI Cloud 购买 9,900 AI 积分',
+          available_actions: creditPurchaseCanceled ? [] : ['cancel'],
+          purchase_kind: 'credit_purchase',
+          credit_purchase: {
           },
           status_detail: {
-            code: creditPackCanceled ? 'canceled' : 'awaiting_payment_confirmation',
+            code: creditPurchaseCanceled ? 'canceled' : 'awaiting_payment_confirmation',
           },
           created_at: '2026-04-07T09:00:00Z',
         },
@@ -869,9 +848,9 @@ async function installPortalMocks(
           status: 'canceled',
           amount: 349,
           currency: 'CNY',
-          subject: 'Medium credit pack',
+          subject: '购买 34,900 AI 积分',
           available_actions: [],
-          purchase_kind: 'credit_pack',
+          purchase_kind: 'credit_purchase',
           status_detail: {
             code: 'expired_unpaid',
           },
@@ -883,8 +862,8 @@ async function installPortalMocks(
         allOrders.unshift({
           order_id: 'pay_return_polling', account_id: 'acct_portal', provider: 'alipay',
           status: terminal ? options.paymentReturnTerminalStatus || 'paid' : 'pending',
-          amount: 0.01, currency: 'CNY', subject: 'Small credit pack',
-          available_actions: [], purchase_kind: 'credit_pack',
+          amount: 0.01, currency: 'CNY', subject: '购买 9,900 AI 积分',
+          available_actions: [], purchase_kind: 'credit_purchase',
           status_detail: { code: terminal ? options.paymentReturnTerminalStatus || 'paid_and_granted' : 'awaiting_payment_confirmation' },
           created_at: '2026-04-07T10:00:00Z',
         });
@@ -939,17 +918,13 @@ async function installPortalMocks(
             tier_id: 'free', label: 'Free', plan_id: 'free', plan_version_id: 'free_v1',
             comparison_rights: {
               monthly_points: { state: 'limited', value: 300 }, site_limit: { state: 'limited', value: 1 },
-              knowledge_article_limit: { state: 'limited', value: 100 }, concurrency_limit: { state: 'limited', value: 1 },
-              batch_item_limit: { state: 'limited', value: 5 },
             },
             amount: null, currency: 'CNY', billing_cycle: null, purchase_mode: 'included',
           },
           {
             tier_id: 'plus', label: 'Plus', plan_id: 'plus', plan_version_id: 'plus_v1',
             comparison_rights: {
-              monthly_points: { state: 'limited', value: 3000 }, site_limit: { state: 'limited', value: 3 },
-              knowledge_article_limit: { state: 'unconfigured', value: null }, concurrency_limit: { state: 'limited', value: 2 },
-              batch_item_limit: { state: 'limited', value: 15 },
+              monthly_points: { state: 'limited', value: 3000 }, site_limit: { state: 'unconfigured', value: null },
             },
             amount: 15, currency: 'CNY', billing_cycle: 'monthly', purchase_mode: 'self_serve',
           },
@@ -957,8 +932,6 @@ async function installPortalMocks(
             tier_id: 'pro', label: 'Pro', plan_id: 'pro', plan_version_id: 'pro_v1',
             comparison_rights: {
               monthly_points: { state: 'limited', value: 10000 }, site_limit: { state: 'limited', value: 5 },
-              knowledge_article_limit: { state: 'limited', value: 2000 }, concurrency_limit: { state: 'limited', value: 3 },
-              batch_item_limit: { state: 'limited', value: 25 },
             },
             amount: 29, currency: 'CNY', billing_cycle: 'monthly', purchase_mode: 'self_serve',
           },
@@ -1627,31 +1600,6 @@ async function installPortalMocks(
       return;
     }
 
-    if (pathname === '/sites/site_attention/credit-packs') {
-      await fulfillJson(route, {
-        site_id: 'site_attention',
-        account_id: 'acct_portal',
-        catalog_version: 'portal-e2e-v1',
-        period_policy: 'current_period',
-        grant_event_type: 'credit_pack_purchase',
-        items: [
-          {
-            pack_id: 'pack_small',
-            label: 'Small credit pack',
-            ai_credits: 100,
-            amount: 19,
-            currency: 'USD',
-            validity_days: 90,
-            active: true,
-            period_policy: 'current_period',
-            grant_event_type: 'credit_pack_purchase',
-            catalog_version: 'portal-e2e-v1',
-          },
-        ],
-      });
-      return;
-    }
-
     if (pathname === '/sites/site_attention/payment-orders') {
       await fulfillJson(route, {
         site_id: 'site_attention',
@@ -1696,6 +1644,76 @@ async function installPortalMocks(
   };
 }
 
+test('single active site is selected automatically and shows the bonus on home', async ({ page }, info) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  const selections: string[] = [];
+  page.on('request', request => {
+    if (request.url().endsWith('/session/site')) selections.push(request.postDataJSON().site_id);
+  });
+  await installPortalMocks(page, { singleReadySite: true, withoutSelectedContext: true, firstConnectionBonus: true });
+  await page.goto('/portal');
+  const bonus = page.getByRole('link', { name: /含首次连接赠分|first connection credits/i });
+  await expect(bonus).toContainText('800');
+  await expect(bonus).toContainText('500');
+  await expect(bonus).toContainText('2027');
+  expect(selections).toEqual(['site_clear']);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  await page.screenshot({ path: info.outputPath('home-bonus.png') });
+  await bonus.click();
+  await expect(page.locator('[data-portal-billing="open-credit-sources"]')).toContainText('500');
+});
+
+test('read-only billing cannot start a credit purchase even by deep link', async ({ page }) => {
+  const calls = await installPortalMocks(page, { billingReadOnly: true, zeroEntitlements: true });
+  await page.goto('/portal');
+  await expect(page.locator('[data-portal-home="attention-focus"] a[href="/portal/billing#usage"]')).toBeVisible();
+  await page.goto('/portal/billing?action=credits');
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByRole('alert')).toContainText(/billing access|账单管理权限/);
+  await expect(dialog.getByRole('textbox')).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: /Continue to payment|确认支付/i })).toBeDisabled();
+  await expect(page.locator('a[href="/portal/billing?action=credits"]')).toHaveCount(0);
+  expect(calls.portalStateMutationRequestCount()).toBe(0);
+});
+
+test('first connection bonus is distinct from paid credits', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1024, height: 800 });
+  await installPortalMocks(page, { firstConnectionBonus: true });
+  await page.goto('/portal/billing');
+  const quota = page.locator('[data-portal-billing="open-credit-sources"]');
+  await expect(quota).toContainText(/First connection bonus|首次连接赠分/);
+  await expect(quota).toContainText('500');
+  await expect(quota).toContainText(/2027/);
+  expect(await quota.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await page.screenshot({path: testInfo.outputPath('bonus-quota.png')});
+  await quota.click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog).toContainText(/2027/);
+  await expect(dialog).toContainText(/Package credits are used first|先用套餐积分/);
+  await page.screenshot({path: testInfo.outputPath('connection-bonus.png')});
+});
+
+test('self-service credit quantity is priced in fen without choosing a product', async ({ page }, testInfo) => {
+  await installPortalMocks(page);
+  await page.goto('/portal/billing');
+  await page.getByRole('link', { name: /Buy credits|购买 AI 积分/i }).click();
+  const dialog = page.getByRole('dialog', { name: /Buy credits|购买 AI 积分/i });
+  const input = dialog.getByRole('textbox');
+  const pay = dialog.getByRole('button', { name: /Continue to payment|确认支付/i });
+  await expect(dialog.getByRole('radio')).toHaveCount(0);
+  for (const invalid of ['0', '1.2', '-3', '150001', '1e3']) {
+    await input.fill(invalid);
+    await expect(pay).toBeDisabled();
+  }
+  await input.fill('137');
+  await expect(dialog.getByText('¥1.37')).toBeVisible();
+  await expect(pay).toBeEnabled();
+  await page.screenshot({path: testInfo.outputPath('purchase.png')});
+  const order = page.waitForRequest(request => request.url().endsWith('/account/credit-orders'));
+  await pay.click();
+  expect((await order).postDataJSON()).toEqual({ ai_credits: 137, provider: 'alipay' });
+});
+
 test('commercial emergency stop blocks package dialogs and preserves account history, then recovers', async ({ page }, testInfo) => {
   const options = { commercialEmergencyStop: true };
   const state = await installPortalMocks(page, options);
@@ -1707,10 +1725,10 @@ test('commercial emergency stop blocks package dialogs and preserves account his
   await page.screenshot({ path: testInfo.outputPath('commercial-paused.png'), fullPage: true });
 
   await page.goto('/portal/billing?action=credits');
-  const creditDialog = page.getByRole('dialog', { name: /AI credit packs|AI 积分包/i });
+  const creditDialog = page.getByRole('dialog', { name: /Buy credits|购买 AI 积分/i });
   await expect(creditDialog.getByRole('radio')).toHaveCount(0);
   await expect(creditDialog.getByText(/New purchases and trials are temporarily unavailable|购买和新试用暂时不可用/)).toBeVisible();
-  await expect(creditDialog.getByRole('button', { name: /^Buy credits$|^购买积分$|^购买 AI 积分$/i })).toBeDisabled();
+  await expect(creditDialog.getByRole('button', { name: /Continue to payment|确认支付/i })).toBeDisabled();
   await page.goto('/portal/account');
   await expect(page.locator('[data-portal-billing="payment-orders-table"]')).toBeVisible();
   await expect(page.getByRole('button', { name: /Trial eligibility|试用资格/i })).toHaveCount(0);
@@ -1724,8 +1742,9 @@ test('commercial emergency stop blocks package dialogs and preserves account his
   await expect(trialDialog.getByRole('button', { name: /Start 14-day Pro trial|开始 14 天 Pro 试用/i })).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath('commercial-restored.png'), fullPage: true });
   await page.goto('/portal/billing?action=credits');
-  await creditDialog.getByRole('radio', { name: /Small AI credit pack|小 AI 积分包/i }).click();
-  await expect(creditDialog.getByRole('button', { name: /^Buy credits$|^购买积分$|^购买 AI 积分$/i })).toBeEnabled();
+  await creditDialog.getByRole('textbox').fill('137');
+  await expect(creditDialog.getByText('¥1.37')).toBeVisible();
+  await expect(creditDialog.getByRole('button', { name: /Continue to payment|确认支付/i })).toBeEnabled();
   expect(state.portalStateMutationRequestCount()).toBe(0);
 });
 
@@ -1863,27 +1882,28 @@ test('portal workspace interaction path: account overview to site detail and ser
   await expect(page.getByRole('link', { name: /Continue payment|继续支付/i })).toBeVisible();
   await expect(page.getByText(/Complete payment before|前完成支付/i).first()).toBeVisible();
   await page.goto('/portal/billing?action=credits');
-  const creditDialog = page.getByRole('dialog', { name: /AI credit packs|AI 积分包/i });
-  await expect(creditDialog.getByText(/Valid for 180 days|支付后 180 天内有效/i).first()).toBeVisible();
-  await creditDialog.getByRole('radio', { name: /Small AI credit pack|小 AI 积分包/i }).click();
+  const creditDialog = page.getByRole('dialog', { name: /Buy credits|购买 AI 积分/i });
+  await expect(creditDialog.getByText(/365 days|365 天/i).first()).toBeVisible();
+  await creditDialog.getByRole('textbox').fill('137');
+  await expect(creditDialog.getByText('¥1.37')).toBeVisible();
   const paymentPopupPromise = page.waitForEvent('popup');
-  await creditDialog.getByRole('button', { name: /Buy credits|购买 AI 积分/i }).click();
+  await creditDialog.getByRole('button', { name: /Continue to payment|确认支付/i }).click();
   const paymentPopup = await paymentPopupPromise;
-  await paymentPopup.waitForURL('https://pay.example.com/pay_credit_pack_new_tab');
+  await paymentPopup.waitForURL('https://pay.example.com/pay_credit_purchase_new_tab');
   await expect(page.getByText(/Alipay opened in a new tab|支付宝已在新标签页打开/i)).toBeVisible();
   await paymentPopup.close();
   await page.goto('/portal/account');
   await page.getByRole('tab', { name: /Pending|待支付/i }).click();
-  const creditPackOrder = page.locator('[data-payment-order-id="pay_pending_visible"]');
-  await expect(creditPackOrder.getByText(/Small AI credit pack|小 AI 积分包/i)).toBeVisible();
-  await expect(creditPackOrder.getByText(/Waiting for payment confirmation|等待支付确认/i)).toHaveCount(1);
-  await creditPackOrder.getByRole('button', { name: /Cancel|取消订单/i }).click();
-  await creditPackOrder.getByRole('button', { name: /Confirm cancel|确认取消/i }).click();
+  const creditPurchaseOrder = page.locator('[data-payment-order-id="pay_pending_visible"]');
+  await expect(creditPurchaseOrder.getByText(/购买 9,900/i)).toBeVisible();
+  await expect(creditPurchaseOrder.getByText(/Waiting for payment confirmation|等待支付确认/i)).toHaveCount(1);
+  await creditPurchaseOrder.getByRole('button', { name: /Cancel|取消订单/i }).click();
+  await creditPurchaseOrder.getByRole('button', { name: /Confirm cancel|确认取消/i }).click();
   await expect(page.locator('[data-payment-order-id="pay_pending_visible"]')).toHaveCount(0);
   await page.getByRole('tab', { name: /Closed|已关闭/i }).click();
   await expect(page.locator('[data-payment-order-id="pay_pending_visible"]')).toContainText(/Canceled|已取消/i);
   await expect(
-    page.locator('[data-portal-billing="payment-orders-table"]').getByText(/Medium AI credit pack|中 AI 积分包/i)
+    page.locator('[data-portal-billing="payment-orders-table"]').getByText(/购买 34,900/i)
   ).toBeVisible();
 });
 

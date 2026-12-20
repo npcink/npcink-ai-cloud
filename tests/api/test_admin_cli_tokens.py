@@ -359,7 +359,6 @@ def test_readonly_token_cannot_call_confirm_endpoints_or_unknown_reads(
             "?primary_email=operator%40example.com",
             "/internal/service/admin/plans/plan_1/parameter-operations/op_1?source_revision=rev_1",
             "/internal/service/admin/sites/site_1/operations/op_1?action=activate",
-            "/internal/service/admin/credit-packs/operations/op_1?expected_revision=rev_1",
             "/internal/service/admin/accounts/acc_1/credit-ledger/adjustments/op_1",
         ):
             response = client.get(path, headers=_cli_headers(token))

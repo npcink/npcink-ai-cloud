@@ -73,12 +73,12 @@ for (const bad of [{}, { ...quotaFixture(id), account_id: 'other' }, { ...quotaF
     await page.goto(`/admin/accounts/${id}`); await page.getByRole('tab', { name: creditTab }).click();
     await expect(page.locator('[data-ui="account-credit-actions-blocked"]')).toBeVisible();
     await expect(page.getByRole('button', { name: /Adjust AI credits|调整 AI 积分/ })).toBeDisabled();
-    await expect(page.getByRole('button', { name: /Open top-up options|打开加量包选项/ })).toBeDisabled();
+    await expect(page.getByRole('button', { name: /Open top-up options|打开积分加量/ })).toBeDisabled();
     await expect(page.locator('[data-ui="account-credit-summary"]')).toHaveCount(0);
     quota.value = quotaFixture(id);
     await page.locator('#quota-posture').getByRole('button', { name: /^Retry$|^重试$/ }).click();
     await expect(page.getByRole('button', { name: /Adjust AI credits|调整 AI 积分/ })).toBeEnabled();
-    await expect(page.getByRole('button', { name: /Open top-up options|打开加量包选项/ })).toBeEnabled();
+    await expect(page.getByRole('button', { name: /Open top-up options|打开积分加量/ })).toBeEnabled();
     expect(writes).toEqual([]);
   });
 }
@@ -95,7 +95,7 @@ test('quota re-read freezes new writes before a malformed result arrives', async
   await expect.poll(() => Boolean(held)).toBe(true);
   await quotaDialog.getByRole('button', { name: /^Close$|^关闭$/ }).click();
   // A re-read freezes new writes immediately, before its result arrives.
-  await expect(page.getByRole('button', { name: /Open top-up options|打开加量包选项/ })).toBeDisabled();
+  await expect(page.getByRole('button', { name: /Open top-up options|打开积分加量/ })).toBeDisabled();
   await held!.fulfill({ json: envelope({}) });
   await expect(page.locator('[data-ui="account-credit-actions-blocked"]')).toBeVisible();
   expect(writes).toEqual([]);
@@ -332,7 +332,7 @@ test('open top-up reflects quota loss and cannot dispatch after reconnect refetc
   await page.clock.install();
   await page.goto(`/admin/accounts/${id}`); await page.getByRole('tab', { name: creditTab }).click();
   await page.getByRole('button', { name: /Open top-up options/ }).click();
-  const dialog = page.getByRole('dialog', { name: /Top-up packs/ });
+  const dialog = page.getByRole('dialog', { name: /Add credits/ });
   await expect(dialog.getByRole('button', { name: /Apply top-up/ })).toBeEnabled();
   await page.route(`**/api/admin/accounts/${id}/quota-summary`, route => route.fulfill({ json: envelope({}) }));
   await page.clock.fastForward(31_000);

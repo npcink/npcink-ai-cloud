@@ -153,30 +153,6 @@ def test_withdrawal_preserves_existing_checkout_and_subscription(tmp_path: Path)
     assert paid["subscription"]["status"] == "active"
 
 
-def test_withdrawn_credit_pack_hides_and_preserves_existing_order_snapshot(tmp_path: Path):
-    _, service = _setup(tmp_path)
-    created = service.create_credit_pack_payment_order(
-        account_id="acct_sale", pack_id="pack_small", audit_context=_audit("pack-before")
-    )
-    service.update_admin_credit_pack_catalog(
-        expected_revision=str(service.get_admin_credit_pack_catalog()["revision"]),
-        items=[{
-            "pack_id": "pack_small", "amount": 119, "ai_credits": 12000, "active": False,
-        }],
-    )
-    assert "pack_small" not in [p["pack_id"] for p in service.list_credit_packs()["items"]]
-    with pytest.raises(CommercialValidationError):
-        service.create_credit_pack_payment_order(
-            account_id="acct_sale", pack_id="pack_small", audit_context=_audit("pack-after")
-        )
-    replay = service.create_credit_pack_payment_order(
-        account_id="acct_sale", pack_id="pack_small", audit_context=_audit("pack-before")
-    )
-    assert replay["order_id"] == created["order_id"]
-    assert replay["amount"] == 99
-    assert replay["credit_pack"]["ai_credits"] == 10000
-
-
 @pytest.mark.parametrize("tier,amount,trial_credits", [("plus", 15, 3000), ("pro", 29, 5000)])
 def test_new_accounts_can_purchase_or_start_shared_trial_without_invitation(
     tmp_path: Path, tier: str, amount: int, trial_credits: int,
@@ -205,25 +181,19 @@ def test_new_accounts_can_purchase_or_start_shared_trial_without_invitation(
         assert upgraded["trial"]["ai_credit_limit"] == 5000
 
 
-def test_emergency_recovery_keeps_withdrawn_offers_and_packs_unavailable(tmp_path: Path):
+def test_emergency_recovery_keeps_withdrawn_offers_unavailable(tmp_path: Path):
     _, service = _setup(tmp_path)
     pending = service.create_account_subscription_payment_order(
         account_id="acct_sale", offer_id="plus_monthly_v1", audit_context=_audit("before-stop")
     )
     service.update_admin_plan_sales_status(plan_id="plus", status="retired")
-    service.update_admin_credit_pack_catalog(
-        expected_revision=str(service.get_admin_credit_pack_catalog()["revision"]),
-        items=[{"pack_id": "pack_small", "active": False}],
-    )
     service.settings.commercial_emergency_stop = True
     assert service.list_account_plan_offers(account_id="acct_sale")["items"] == []
-    assert service.list_credit_packs()["items"] == []
     service.settings.commercial_emergency_stop = False
 
     catalog = service.list_account_plan_offers(account_id="acct_sale")
     assert [o["tier_id"] for o in catalog["items"]] == ["pro"]
     assert catalog["trial"]["allowed_tiers"] == ["pro"]
-    assert "pack_small" not in [p["pack_id"] for p in service.list_credit_packs()["items"]]
     with pytest.raises(CommercialNotFoundError):
         service.start_account_plan_trial(account_id="acct_sale", tier_id="plus")
     with pytest.raises(CommercialNotFoundError):

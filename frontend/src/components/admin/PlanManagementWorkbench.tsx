@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ConfirmModal } from '@/components/ui/Modal';
 import { useAdminNavigationGuard } from '@/hooks/useAdminNavigationGuard';
 import { usePlanEditor } from '@/features/admin/plans/use-plan-editor';
-import { buildInitialForm, buildBaselineFieldPatch, type PlanConfirmation } from '@/features/admin/plans/plan-projection';
+import { usesSharedLimits, buildInitialForm, buildBaselineFieldPatch, type PlanConfirmation } from '@/features/admin/plans/plan-projection';
 import { BackofficeStatusBadge } from '@/components/backoffice/BackofficeStatusBadge';
 import { AdminMutationReceipt } from '@/components/admin/AdminMutationReceipt';
 import { AdminSettingsDisclosure } from '@/components/admin/AdminSettingsDisclosure';
@@ -358,20 +358,24 @@ export function PlanManagementWorkbench({
                       min={1}
                       onChange={(value) => updateField('site_limit', value)}
                     />
-                    <ParameterField
-                      label={t('admin.vector_documents_limit', {}, 'Text knowledge capacity')}
-                      detail={t('admin.vector_documents_limit_detail', {}, 'Account-wide indexed articles, pages, and comments. Images count separately; full capacity limits new entries, not updates.')}
-                      unit={t('admin.plans.unit_documents', {}, 'entries')}
-                      value={form.max_vector_documents}
-                      onChange={(value) => updateField('max_vector_documents', value)}
-                    />
-                    <ParameterField
-                      label={t('admin.media_images_limit', {}, 'Image knowledge capacity')}
-                      detail={t('admin.media_images_limit_detail', {}, 'Account-wide indexed media-library images, including images outside articles. This is saved capacity, not recognition calls; existing entries can be refreshed.')}
-                      unit={t('admin.plans.unit_images', {}, 'images')}
-                      value={form.max_media_images}
-                      onChange={(value) => updateField('max_media_images', value)}
-                    />
+                    {!usesSharedLimits(detail.plan.plan_id) && (
+                      <ParameterField
+                        label={t('admin.vector_documents_limit', {}, 'Text knowledge capacity')}
+                        detail={t('admin.vector_documents_limit_detail', {}, 'Account-wide indexed articles, pages, and comments. Images count separately; full capacity limits new entries, not updates.')}
+                        unit={t('admin.plans.unit_documents', {}, 'entries')}
+                        value={form.max_vector_documents}
+                        onChange={(value) => updateField('max_vector_documents', value)}
+                      />
+                    )}
+                    {!usesSharedLimits(detail.plan.plan_id) && (
+                      <ParameterField
+                        label={t('admin.media_images_limit', {}, 'Image knowledge capacity')}
+                        detail={t('admin.media_images_limit_detail', {}, 'Account-wide indexed media-library images, including images outside articles. This is saved capacity, not recognition calls; existing entries can be refreshed.')}
+                        unit={t('admin.plans.unit_images', {}, 'images')}
+                        value={form.max_media_images}
+                        onChange={(value) => updateField('max_media_images', value)}
+                      />
+                    )}
                   </div>
                 </section>
 
@@ -383,20 +387,24 @@ export function PlanManagementWorkbench({
                     data-ui="plan-parameter-grid"
                     className="mt-1 grid gap-x-5 sm:grid-cols-2 xl:grid-cols-3"
                   >
-                    <ParameterField
-                      label={t('admin.concurrency', {}, 'Concurrency')}
-                      detail={t('admin.plan_template_concurrency_detail', {}, 'Maximum tasks that may run at the same time for this package.')}
-                      unit={t('admin.plans.unit_runs', {}, 'runs')}
-                      value={form.max_active_runs}
-                      onChange={(value) => updateField('max_active_runs', value)}
-                    />
-                    <ParameterField
-                      label={t('admin.batch_ceiling', {}, 'Batch ceiling')}
-                      detail={t('admin.batch_ceiling_detail', {}, 'Maximum tasks allowed in one operator batch.')}
-                      unit={t('admin.plans.unit_items', {}, 'items')}
-                      value={form.max_batch_items}
-                      onChange={(value) => updateField('max_batch_items', value)}
-                    />
+                    {!usesSharedLimits(detail.plan.plan_id) && (
+                      <ParameterField
+                        label={t('admin.concurrency', {}, 'Concurrency')}
+                        detail={t('admin.plan_template_concurrency_detail', {}, 'Maximum tasks that may run at the same time for this package.')}
+                        unit={t('admin.plans.unit_runs', {}, 'runs')}
+                        value={form.max_active_runs}
+                        onChange={(value) => updateField('max_active_runs', value)}
+                      />
+                    )}
+                    {!usesSharedLimits(detail.plan.plan_id) && (
+                      <ParameterField
+                        label={t('admin.batch_ceiling', {}, 'Batch ceiling')}
+                        detail={t('admin.batch_ceiling_detail', {}, 'Maximum tasks allowed in one operator batch.')}
+                        unit={t('admin.plans.unit_items', {}, 'items')}
+                        value={form.max_batch_items}
+                        onChange={(value) => updateField('max_batch_items', value)}
+                      />
+                    )}
                     <ParameterField
                       label={t('admin.grace_period_label', {}, 'Grace period')}
                       detail={t('admin.plans.grace_period_detail', {}, 'Days the subscription may remain available after the current period ends.')}

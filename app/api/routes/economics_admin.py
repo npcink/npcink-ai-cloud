@@ -59,7 +59,7 @@ USAGE_BY_FAMILY_NOTE = (
     "are read-only evidence, not an execution entrypoint."
 )
 REVENUE_NOTE = (
-    "subscription_revenue_cny and credit_pack_revenue_cny count payment orders "
+    "subscription_revenue_cny and credit_purchase_revenue_cny count payment orders "
     "paid inside the month, including orders refunded later; refunds_cny "
     "subtracts succeeded refunds processed inside the same month. "
     "active_paid_accounts and trialing_accounts are current subscription "
@@ -285,15 +285,13 @@ def _load_revenue(
     month_end: datetime,
 ) -> dict[str, Any]:
     # Aggregate in PostgreSQL: never load customer rows or invoke lifecycle reconciliation.
-    is_pack = (PaymentOrder.metadata_json["purchase_kind"].as_string() == "credit_pack") | (
-        PaymentOrder.plan_id.startswith("pack_", autoescape=True)
-    )
+    is_credit = PaymentOrder.metadata_json["purchase_kind"].as_string() == "credit_purchase"
     with get_session(database_url) as session:
         session.execute(text("SET TRANSACTION READ ONLY"))
-        subscription_revenue, pack_revenue = session.execute(
+        subscription_revenue, credit_revenue = session.execute(
             select(
-                func.coalesce(func.sum(case((is_pack, 0), else_=PaymentOrder.amount)), 0),
-                func.coalesce(func.sum(case((is_pack, PaymentOrder.amount), else_=0)), 0),
+                func.coalesce(func.sum(case((is_credit, 0), else_=PaymentOrder.amount)), 0),
+                func.coalesce(func.sum(case((is_credit, PaymentOrder.amount), else_=0)), 0),
             ).where(
                 PaymentOrder.status.in_([PAYMENT_ORDER_STATUS_PAID, PAYMENT_ORDER_STATUS_REFUNDED]),
                 PaymentOrder.currency == ACCOUNTING_CURRENCY,
@@ -322,10 +320,10 @@ def _load_revenue(
     return {
         "generated_at": _serialize_datetime(datetime.now(UTC)),
         "subscription_revenue_cny": round(float(subscription_revenue), 6),
-        "credit_pack_revenue_cny": round(float(pack_revenue), 6),
+        "credit_purchase_revenue_cny": round(float(credit_revenue), 6),
         "refunds_cny": round(float(refunds or 0), 6),
         "net_revenue_cny": round(
-            float(subscription_revenue) + float(pack_revenue) - float(refunds or 0), 6
+            float(subscription_revenue) + float(credit_revenue) - float(refunds or 0), 6
         ),
         "active_paid_accounts": int(paid_accounts),
         "trialing_accounts": int(trial_accounts),

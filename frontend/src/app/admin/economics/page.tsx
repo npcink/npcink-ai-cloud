@@ -16,7 +16,7 @@ const client = createApiClient({ idempotencyPrefix: 'admin_economics' });
 const currentMonth = () => new Date().toISOString().slice(0, 7);
 const validMonth = (month: string) => /^(?:[1-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(month) && Number(month.slice(0, 4)) < 9999;
 type Usage = EconomicsUsageInput & { generated_at: string; month?: string };
-type Revenue = EconomicsRevenueInput & { subscription_revenue_cny: number; credit_pack_revenue_cny: number; refunds_cny: number; month?: string };
+type Revenue = EconomicsRevenueInput & { subscription_revenue_cny: number; credit_purchase_revenue_cny: number; refunds_cny: number; month?: string };
 type Bill = EconomicsBillInput & { id: string };
 type Source<T> = { month: string; value: T | null; state: 'loading' | 'ready' | 'error' };
 const storageKey = (month: string) => `npcink_economics_bills_${month}`;
@@ -96,7 +96,7 @@ export default function AdminEconomicsPage() {
     {sourceState(revenueSource) === 'loading' ? <p role="status">{t('admin.economics.loading')}</p> : sourceState(revenueSource) === 'error' ? <p role="alert">{t('admin.economics.revenue_error')}</p> : revenue ? <details data-ui="economics-revenue" className="text-sm">
       <summary className="cursor-pointer">{t('admin.economics.revenue_breakdown')}</summary>
       <div className="mt-2 flex flex-wrap gap-x-6 gap-y-2 text-slate-600 dark:text-slate-300">
-        <span>{t('admin.economics.subscription_revenue')}: {money(revenue.subscription_revenue_cny)}</span><span>{t('admin.economics.pack_revenue')}: {money(revenue.credit_pack_revenue_cny)}</span><span>{t('admin.economics.refunds')}: {money(revenue.refunds_cny)}</span>
+        <span>{t('admin.economics.subscription_revenue')}: {money(revenue.subscription_revenue_cny)}</span><span>{t('admin.economics.pack_revenue')}: {money(revenue.credit_purchase_revenue_cny)}</span><span>{t('admin.economics.refunds')}: {money(revenue.refunds_cny)}</span>
       </div>
     </details> : null}
     <AdminDataTableFrame density="compact" title={t('admin.economics.usage')} dataUi="economics-usage" resultLabel={`${familyNames.length}`}>

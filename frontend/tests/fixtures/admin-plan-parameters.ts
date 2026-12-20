@@ -5,7 +5,7 @@ export function canonicalTier(tierId = 'pro') {
   return structuredClone(canonicalTiers.find(tier => tier.tier_id === tierId) || canonicalTiers.find(tier => tier.tier_id === 'pro')!);
 }
 export const planRevision = (letter = 'a') => `plan-v1:${letter.repeat(64)}`;
-export const parameters: PlanParameters = { monthly_included_points: 10000, site_limit: 5, max_vector_documents: 0, max_media_images: 0, max_cost_cny_per_period: 0, sales_price_cny: 99, max_active_runs: 0, max_batch_items: 0, grace_period_days: 0 };
+export const parameters: PlanParameters = { monthly_included_points: 10000, site_limit: 5, max_vector_documents: 800, max_media_images: 1000, max_cost_cny_per_period: 0, sales_price_cny: 99, max_active_runs: 2, max_batch_items: 15, grace_period_days: 0 };
 export function planDetail(planId = 'pro', values = parameters, letter = 'a'): PlanDetailPayload {
   const summary = canonicalTier(planId);
   return {

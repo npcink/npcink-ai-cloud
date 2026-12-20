@@ -128,32 +128,32 @@ assert.match(
 
 assert.match(
   account,
-  /data-ui="account-topup-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.account_detail\.topup_packs_help_label'[\s\S]*topup_packs_desc/,
+  /data-ui="account-topup-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.account_detail\.topup_help_label'[\s\S]*topup_desc/,
   'the top-up dialog must fold the scope sentence into a title-adjacent tip',
 );
 assert.doesNotMatch(
   account,
-  /<p className="text-sm text-slate-600[\s\S]*topup_packs_desc/,
+  /<p className="text-sm text-slate-600[\s\S]*topup_desc/,
   'the top-up dialog must not keep the scope sentence as body copy',
 );
 assert.match(
   account,
-  /title=\{t\('admin\.account_detail\.topup_packs_label'[\s\S]*footerNotice=""/,
+  /title=\{t\('admin\.account_detail\.topup_label'[\s\S]*footerNotice=""/,
   'the top-up dialog must clear the footer Current period only repeat',
 );
 assert.match(
   account,
-  /data-ui="account-topup-options"[\s\S]*admin\.current_period_only[\s\S]*confirm_topup_action/,
-  'the top-up dialog must keep pack-row Current period only meta and the Apply top-up action',
+  /confirm_topup_action[\s\S]*data-ui="account-topup-options"[\s\S]*topup_quantity/,
+  'the top-up dialog must keep current-period quantity and the Apply top-up action',
 );
 assert.match(
   i18n,
-  /'admin\.account_detail\.topup_packs_help_label': 'About top-up packs'/,
+  /'admin\.account_detail\.topup_help_label': 'About credit adjustments'/,
   'EN top-up tip must have a label',
 );
 assert.match(
   i18n,
-  /'admin\.account_detail\.topup_packs_help_label': '关于加量包'/,
+  /'admin\.account_detail\.topup_help_label': '关于积分加量'/,
   'ZH top-up tip must have a label',
 );
 

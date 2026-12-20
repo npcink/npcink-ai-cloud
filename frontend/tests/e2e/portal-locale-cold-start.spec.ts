@@ -71,7 +71,7 @@ test.beforeEach(async ({ page, context, baseURL }) => {
       if (url.pathname === '/api/portal/account/entitlements') return ok(route, entitlements);
       if (url.pathname === '/api/portal/site-relink-policy') return ok(route, { enabled: true, cooldown_days: 30, same_account_reconnect_allowed: true });
       if (url.pathname === '/api/portal/account/payment-orders') return ok(route, { items: [], total_count: 0, limit: 10, offset: 0 });
-      if (url.pathname === '/api/portal/account/credit-packs' || url.pathname === '/api/portal/account/plan-offers') return ok(route, { items: [], offers: [] });
+      if (url.pathname === '/api/portal/account/plan-offers') return ok(route, { items: [], offers: [] });
       if (request.headers()['next-router-prefetch'] === '1' && (url.pathname.startsWith('/portal') || url.pathname === '/')) return route.fulfill({ status: 204, body: '' });
       if (['/portal', mainRoute, '/portal/billing', '/admin/login', '/favicon.ico', '/icon.svg'].includes(url.pathname) || url.pathname.startsWith('/_next/')) return route.continue();
     }

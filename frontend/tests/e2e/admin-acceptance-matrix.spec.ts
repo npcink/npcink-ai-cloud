@@ -65,7 +65,6 @@ async function expectDesktopRouteBaseline(page: Page, route: RouteAcceptance) {
     '/admin/customer-notifications': '/admin/accounts',
     '/admin/coverage': '/admin/subscriptions',
     '/admin/plans': '/admin/subscriptions',
-    '/admin/credit-packs': '/admin/subscriptions',
     '/admin/economics': '/admin/subscriptions',
     '/admin/external-services': '/admin/ai-resources',
     '/admin/vector-settings': '/admin/ai-resources',

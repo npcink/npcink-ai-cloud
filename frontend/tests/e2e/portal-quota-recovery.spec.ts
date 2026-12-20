@@ -4,7 +4,7 @@ import { expect, test as base, type Page, type Route, type TestInfo } from '@pla
 const site = {
   site_id: 'site_quota_recovery', name: 'Quota Recovery Site',
   site_url: 'https://quota.example.test', platform_kind: 'wordpress', status: 'active',
-  allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'view_audit'],
+  allowed_actions: ['view_sites', 'view_usage', 'view_billing', 'manage_billing', 'view_audit'],
 };
 const startedAt = '2026-10-01T00:00:00Z';
 const endsAt = '2026-11-01T00:00:00Z';
@@ -136,7 +136,6 @@ const test = base.extend<{ model: Model; language: string }>({
         });
         return ok(route, entitlements(model));
       }
-      if (path === '/api/portal/account/credit-packs') return ok(route, { commercial_available: true, items: [] });
       if (path === '/api/portal/account/plan-offers') return ok(route, {
         commercial_available: true, items: [], comparison_tiers: [],
         trial: {
@@ -161,6 +160,7 @@ const test = base.extend<{ model: Model; language: string }>({
         return route.fulfill({ status: 204, body: '' });
       }
       // Only actual home/billing navigation and local static assets reach Next.
+      if (path === '/__nextjs_font/geist-latin.woff2' && request.resourceType() === 'font') return route.continue();
       if (path === '/portal' || path === '/portal/billing' || path.startsWith('/_next/static/') || path === '/favicon.ico' || path === '/icon.svg') return route.continue();
       return reject();
     });
@@ -201,22 +201,22 @@ async function packageDestination(page: Page) {
 }
 
 for (const free of [true, false]) {
-  test(`zh-CN: server-limited ${free ? 'Free credits open usage' : 'paid credits open package review'} without writes`, async ({ page, model }) => {
+  test(`zh-CN: server-limited ${free ? 'Free' : 'paid'} credits open quantity purchase without writes`, async ({ page, model }, info) => {
     model.free = free;
     model.credits = 'limited';
     await home(page);
     const attention = page.locator('[data-portal-home="attention-focus"]');
-    await expect(attention).toContainText('AI 积分需要处理');
-    const action = attention.getByRole('link', { name: free ? '查看用量' : '查看套餐', exact: true });
-    await expect(action).toHaveAttribute('href', free ? '/portal/billing#usage' : '/portal/billing?action=upgrade');
-    if (free) await expect(attention).toContainText('本周期 Free 额度已用完');
+    const action = attention.getByRole('link', { name: '购买 AI 积分', exact: true });
+    await expect(action).toHaveAttribute('href', '/portal/billing?action=credits');
     await action.click();
-    if (free) {
-      await expect(page).toHaveURL(/\/portal\/billing#usage$/);
-      await expect(page.locator('#site-usage')).toBeInViewport();
-      await expect(page.locator('#site-usage')).toContainText(site.name);
-      await expect(page.getByRole('dialog')).toHaveCount(0);
-    } else await packageDestination(page);
+    const dialog = page.getByRole('dialog', { name: '购买 AI 积分', exact: true });
+    await expect(dialog).toContainText('900 Token');
+    await expect(dialog).toContainText('扣 2 分');
+    await dialog.getByRole('textbox').fill('137');
+    await expect(dialog.getByText('¥1.37')).toBeVisible();
+    await capture(page, info, 'quantity-preview');
+    await dialog.getByRole('button', { name: '关闭', exact: true }).click();
+    await expect(page.locator('[data-portal-billing="attention"] a')).toHaveAttribute('href', '/portal/billing?action=credits');
   });
 }
 

@@ -73,6 +73,7 @@ from app.domain.catalog.pricing import (
     read_text_price_cny,
 )
 from app.domain.catalog.service import CatalogPublishConflict, CatalogService
+from app.domain.commercial.credits import MAX_CREDIT_QUANTITY
 from app.domain.commercial.errors import CommercialServiceError
 from app.domain.health.scoring import NO_RECENT_PROVIDER_CALLS_REASON
 from app.domain.hosted_model_defaults import (
@@ -659,9 +660,10 @@ class PaymentOrderPayload(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
-class CreditPackPaymentOrderPayload(BaseModel):
+class CreditPurchasePaymentOrderPayload(BaseModel):
     account_id: str
-    pack_id: str
+    model_config = {"extra": "forbid"}
+    ai_credits: int = Field(strict=True, ge=1, le=MAX_CREDIT_QUANTITY)
     provider: str = "alipay"
     site_id: str = ""
 
@@ -677,22 +679,6 @@ class AgencyTrialApprovalPayload(BaseModel):
     principal_id: str = Field(default="", max_length=191)
     site_domain: str = Field(default="", max_length=255)
     trial_ai_credit_limit: int = Field(default=20_000, ge=0, le=20_000)
-
-
-class CreditPackCatalogItemPayload(BaseModel):
-    pack_id: str
-    label: str = ""
-    ai_credits: int = 0
-    amount: float = 0.0
-    currency: str = "CNY"
-    recommended_for_tiers: list[str] = Field(default_factory=list)
-    validity_days: int = 365
-    active: bool = True
-
-
-class CreditPackCatalogPayload(BaseModel):
-    expected_revision: str | None = Field(default=None, max_length=128)
-    items: list[CreditPackCatalogItemPayload] = Field(default_factory=list)
 
 
 class PaymentSucceededPayload(BaseModel):
@@ -2702,7 +2688,6 @@ async def apply_subscription_topup(
         result = await run_in_threadpool(
             service.apply_operator_managed_subscription_topup,
             subscription_id=subscription_id,
-            pack_id="",
             ai_credits_increment=payload.ai_credits_increment,
             runs_increment=payload.runs_increment,
             tokens_increment=payload.tokens_increment,
@@ -2739,11 +2724,6 @@ async def apply_subscription_topup(
                     f"Subscription {subscription_id} now has operator-managed "
                     "budget headroom added "
                     f"for the current billing period"
-                    + (
-                        f" via pack {_dict_value(result.get('topup')).get('pack_id')}."
-                        if str(_dict_value(result.get("topup")).get("pack_id") or "").strip()
-                        else "."
-                    )
                 ),
                 idempotency_key=audit_context.idempotency_key,
             ),
@@ -2795,96 +2775,10 @@ async def create_payment_order(request: Request, payload: PaymentOrderPayload) -
     )
 
 
-@router.get("/payments/credit-packs")
-async def list_credit_packs(request: Request) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    credit_packs = await run_in_threadpool(
-        _get_commercial_service(request).list_credit_packs,
-    )
-    return build_envelope(
-        status="ok",
-        message="credit packs loaded",
-        data=credit_packs,
-        revision="m6",
-    )
-
-
-@router.get("/admin/credit-packs")
-async def get_admin_credit_pack_catalog(request: Request) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    catalog = await run_in_threadpool(
-        _get_commercial_service(request).get_admin_credit_pack_catalog,
-    )
-    return build_envelope(
-        status="ok",
-        message="credit pack catalog loaded",
-        data=catalog,
-        revision="m6",
-    )
-
-
-@router.get("/admin/credit-packs/operations/{operation_id}")
-async def confirm_admin_credit_pack_catalog(
-    request: Request, operation_id: str,
-    expected_revision: str = Query(min_length=1, max_length=128),
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=False)
-    if auth is not None:
-        return auth
-    result = await run_in_threadpool(
-        _get_commercial_service(request).confirm_admin_credit_pack_catalog,
-        operation_id=operation_id, expected_revision=expected_revision,
-        audit_context=_build_audit_context(request),
-    )
-    return build_envelope(
-        status="ok", message="credit pack operation confirmation", data=result, revision="m6",
-    )
-
-
-@router.patch("/admin/credit-packs")
-async def update_admin_credit_pack_catalog(
+@router.post("/payments/credit-orders")
+async def create_credit_payment_order(
     request: Request,
-    payload: CreditPackCatalogPayload,
-) -> Any:
-    auth = await authorize_internal_request(request, require_idempotency=True)
-    if auth is not None:
-        return auth
-    service = _get_commercial_service(request)
-    audit_context = _build_audit_context(request)
-    payload_items = [item.model_dump() for item in payload.items]
-    try:
-        result = await run_in_threadpool(
-            service.update_admin_credit_pack_catalog,
-            items=payload_items,
-            expected_revision=payload.expected_revision,
-            audit_context=audit_context,
-        )
-    except CommercialServiceError as error:
-        _record_service_failure(
-            request,
-            event_kind="payment.credit_pack_catalog.update",
-            error=error,
-            scope_kind="service_setting",
-            scope_id="commercial_credit_pack_catalog",
-            payload_json={"items": payload_items},
-        )
-        return _service_error_response(error)
-    return build_envelope(
-        status="ok",
-        message="credit pack catalog updated",
-        data=result,
-        revision="m6",
-    )
-
-
-@router.post("/payments/credit-pack-orders")
-async def create_credit_pack_payment_order(
-    request: Request,
-    payload: CreditPackPaymentOrderPayload,
+    payload: CreditPurchasePaymentOrderPayload,
 ) -> Any:
     auth = await authorize_internal_request(request, require_idempotency=True)
     if auth is not None:
@@ -2893,9 +2787,9 @@ async def create_credit_pack_payment_order(
     audit_context = _build_audit_context(request)
     try:
         result = await run_in_threadpool(
-            service.create_credit_pack_payment_order,
+            service.create_credit_payment_order,
             account_id=payload.account_id,
-            pack_id=payload.pack_id,
+            ai_credits=payload.ai_credits,
             provider=payload.provider,
             site_id=payload.site_id,
             audit_context=audit_context,
@@ -2903,7 +2797,7 @@ async def create_credit_pack_payment_order(
     except CommercialServiceError as error:
         _record_service_failure(
             request,
-            event_kind="payment.credit_pack_order.create",
+            event_kind="payment.credit_order.create",
             error=error,
             account_id=payload.account_id,
             scope_kind="payment_order",
@@ -2913,7 +2807,7 @@ async def create_credit_pack_payment_order(
         return _service_error_response(error)
     return build_envelope(
         status="ok",
-        message="credit pack payment order created",
+        message="credit purchase payment order created",
         data=result,
         revision="m6",
     )

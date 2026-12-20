@@ -35,6 +35,7 @@ from app.domain.catalog.pricing import (
 )
 from app.domain.commercial.credits import (
     SITE_KNOWLEDGE_INDEX_METERING_CLASS,
+    TEXT_PROVIDER_FAULTS,
     package_credit_net_delta,
     package_credit_remaining_from_net_delta,
     package_credit_used_from_net_delta,
@@ -540,13 +541,15 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             if package_credit_limit > 0
             else 0.0
         )
+        bonus = repository.available_connection_bonus(subscription.account_id, now)
+        bonus_remaining = bonus.remaining if bonus else 0.0
         paid_credit_remaining = self._coerce_float(paid_credit.get("remaining"))
         # Zero is the unlimited sentinel; prior usage must not turn it into a finite limit.
         effective_ai_credit_limit = (
             0.0
             if package_credit_limit <= 0
             else round(
-                used_ai_credits + package_remaining + paid_credit_remaining,
+                used_ai_credits + package_remaining + bonus_remaining + paid_credit_remaining,
                 6,
             )
         )
@@ -669,10 +672,11 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 "limit": effective_ai_credit_limit,
                 "package_limit": package_credit_limit,
                 "package_remaining": round(package_remaining, 6),
+                **({"bonus_remaining": bonus_remaining} if bonus else {}),
                 "paid_remaining": round(paid_credit_remaining, 6),
                 "paid_grant_count": int(paid_credit.get("grant_count") or 0),
                 "remaining_before_request": round(
-                    package_remaining + paid_credit_remaining,
+                    package_remaining + bonus_remaining + paid_credit_remaining,
                     6,
                 ),
             },
@@ -711,6 +715,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                     "estimated_request": projected_ai_credits,
                     "limit": effective_ai_credit_limit,
                     "package_remaining": round(package_remaining, 6),
+                    **({"bonus_remaining": bonus_remaining} if bonus else {}),
                     "paid_remaining": round(paid_credit_remaining, 6),
                 },
                 "concurrency": concurrency,
@@ -725,6 +730,13 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         )
         return decision
 
+    def record_runtime_failure(self, session: Session, run: RunRecord) -> None:
+        if (
+            run.status == "failed" and run.execution_kind == "text"
+            and run.error_code in TEXT_PROVIDER_FAULTS
+        ):
+            CommercialRepository(session).reverse_text_acceptance(run)
+
     def record_run_acceptance(
         self,
         *,
@@ -733,7 +745,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         quantity: float = 1.0,
     ) -> None:
         repository = CommercialRepository(session)
-        event, _ = repository.record_usage_meter_event(
+        event, inserted = repository.record_usage_meter_event(
             account_id=run.account_id,
             site_id=run.site_id,
             subscription_id=run.subscription_id,
@@ -752,7 +764,8 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             dedupe_key=f"run:{run.run_id}:runs",
             payload_json=self._runtime_usage_meter_context(run, {"status": run.status}),
         )
-        self._record_credit_for_usage_meter_event(repository=repository, event=event)
+        if inserted:
+            self._record_credit_for_usage_meter_event(repository=repository, event=event)
 
     def record_provider_call_usage(
         self,
@@ -789,6 +802,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         # Only a consumed settlement can supply monetary evidence.
         reserved_fields = {
             "ability_name", "metering_class", NATIVE_TEXT_COST,
+            "error_code", "platform_absorbed_text_fault",
             "cost", "cost_usd", "cost_cny", "accounting_fx",
         }
         if native_estimate is not None:
@@ -798,6 +812,10 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
                 continue
             if isinstance(value, str | int | float | bool):
                 base_payload[str(key)] = value
+
+        # Derive from the persisted attempt, never provider metadata or retry ordinal.
+        if run.execution_kind == "text" and provider_call.error_code in TEXT_PROVIDER_FAULTS:
+            base_payload["platform_absorbed_text_fault"] = True
 
         def record_metric(
             meter_key: str, quantity: float, currency: str | None, payload: dict[str, object],
@@ -954,6 +972,7 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             entry_metadata["package_credit_consumed"] = round(current_credits, 6)
             entry.metadata_json = entry_metadata
             return
+        bonus = repository.available_connection_bonus(str(entry.account_id), now, for_update=True)
         period_entries = repository.list_runtime_credit_facts(
             account_id=str(entry.account_id),
             subscription_id=subscription.subscription_id,
@@ -975,18 +994,36 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         paid_credits = max(0.0, current_credits - package_remaining_before)
         if paid_credits <= 0:
             return
+        bonus_used = 0.0
+        if bonus is not None:
+            bonus_used = round(min(paid_credits, bonus.remaining), 6)
+            bonus.remaining = round(bonus.remaining - bonus_used, 6)
+            paid_credits = round(paid_credits - bonus_used, 6)
+            entry_metadata["connection_bonus_consumed"] = bonus_used
+            if paid_credits <= 0:
+                entry_metadata["package_credit_consumed"] = round(current_credits - bonus_used, 6)
+                entry.metadata_json = entry_metadata
+                repository.session.flush()
+                return
         cast(Any, self)._ensure_paid_credit_grants_from_ledger_in_session(
             repository,
             account_id=str(entry.account_id),
         )
+        allocations: dict[str, float] = {}
         allocated = repository.consume_paid_credit_grants(
             account_id=str(entry.account_id),
             ai_credits=paid_credits,
             now=now,
+            allocations=(
+                allocations if source_type == "runs" and metadata_json["execution_kind"] == "text"
+                else None
+            ),
         )
+        if allocations:
+            entry_metadata["paid_grant_allocations"] = allocations
         entry_metadata["paid_credit_consumed"] = round(allocated, 6)
         entry_metadata["package_credit_consumed"] = round(
-            max(0.0, current_credits - allocated),
+            max(0.0, current_credits - allocated - bonus_used),
             6,
         )
         entry.metadata_json = entry_metadata

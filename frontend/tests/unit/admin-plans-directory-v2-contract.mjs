@@ -11,11 +11,11 @@ const proxy = readFileSync(fromFrontendRoot('src/app/api/admin/[...path]/route.t
 
 assert.match(source, /BackofficePageHeader[\s\S]*summaryItems=\{\[/, 'package catalog must use the shared compact page header and status summary');
 assert.doesNotMatch(source, /BackofficePrimaryPanel|BackofficeMetricStrip/, 'package catalog must not restore the old hero metric surface');
-assert.doesNotMatch(source, /admin\.plans\.open_credit_packs/, 'the independent package catalog must not duplicate the AI credit pack navigation entry');
+assert.doesNotMatch(source, /admin\.plans\.open_credit_purchases/, 'the independent package catalog must not duplicate the AI credit purchase navigation entry');
 assert.match(
   navigationSource,
-  /commercialWorkspaceTabs[\s\S]*href: '\/admin\/plans'[\s\S]*href: '\/admin\/credit-packs'/,
-  'package catalog and AI credit packs must stay sibling tabs in the commercial workspace'
+  /commercialWorkspaceTabs[\s\S]*href: '\/admin\/plans'/,
+  'plan management remains in the commercial workspace'
 );
 
 assert.match(source, /searchParams\.get\('focus'\)/, 'the open management workbench must remain URL-backed');

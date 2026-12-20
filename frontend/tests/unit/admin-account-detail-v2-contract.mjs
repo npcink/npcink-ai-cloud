@@ -82,7 +82,7 @@ assert.match(
 );
 assert.match(
   source,
-  /activeDetailTab === 'credits'[\s\S]*topup_packs_label[\s\S]*credit_adjustment_label/,
+  /activeDetailTab === 'credits'[\s\S]*topup_label[\s\S]*credit_adjustment_label/,
   'top-up packs and credit adjustments must stay in the credits section'
 );
 assert.doesNotMatch(
@@ -102,8 +102,8 @@ assert.match(
 );
 assert.match(
   source,
-  /const topUpPackSelector = \([\s\S]*data-ui="account-topup-options"[\s\S]*type="radio"/,
-  'top-up choices must use a compact single-selection list without a wide table'
+  /data-ui="account-topup-options"[\s\S]*inputMode="numeric"/,
+  'top-up accepts a numeric credit quantity'
 );
 assert.match(
   source,

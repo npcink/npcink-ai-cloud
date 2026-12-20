@@ -7,10 +7,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 type TierId = 'free' | 'plus' | 'pro' | 'agency';
 type PlanRightKey =
   | 'monthly_points'
-  | 'site_limit'
-  | 'knowledge_article_limit'
-  | 'concurrency_limit'
-  | 'batch_item_limit';
+  | 'site_limit';
 
 interface PlanComparisonRight {
   state: 'limited' | 'unlimited' | 'not_included' | 'unconfigured';
@@ -231,54 +228,6 @@ function PlanDetails({
           )}
         </dd>
       </div>
-      <div className="flex items-center justify-between gap-4 py-3">
-        <dt className="text-slate-400">{zh ? '文字知识库容量' : 'Text knowledge capacity'}</dt>
-        <dd className="font-bold">
-          {showAgencyFallback ? (
-            zh ? '按方案' : 'Custom'
-          ) : (
-            <PlanValue
-              right={data?.comparison_rights?.knowledge_article_limit}
-              suffix={zh ? '条' : 'entries'}
-              singularSuffix="entry"
-              unavailable={loading || unavailable}
-              zh={zh}
-            />
-          )}
-        </dd>
-      </div>
-      <div className="flex items-center justify-between gap-4 py-3">
-        <dt className="text-slate-400">{zh ? '同时处理任务' : 'Concurrent runs'}</dt>
-        <dd className="font-bold">
-          {showAgencyFallback ? (
-            zh ? '按方案' : 'Custom'
-          ) : (
-            <PlanValue
-              right={data?.comparison_rights?.concurrency_limit}
-              suffix={zh ? '项' : 'runs'}
-              singularSuffix="run"
-              unavailable={loading || unavailable}
-              zh={zh}
-            />
-          )}
-        </dd>
-      </div>
-      <div className="flex items-center justify-between gap-4 py-3">
-        <dt className="text-slate-400">{zh ? '单次批量数量' : 'Batch size'}</dt>
-        <dd className="font-bold">
-          {showAgencyFallback ? (
-            zh ? '按方案' : 'Custom'
-          ) : (
-            <PlanValue
-              right={data?.comparison_rights?.batch_item_limit}
-              suffix={zh ? '项' : 'items'}
-              singularSuffix="item"
-              unavailable={loading || unavailable}
-              zh={zh}
-            />
-          )}
-        </dd>
-      </div>
     </dl>
   );
 }
@@ -389,8 +338,8 @@ export function PublicPricingSection() {
           <div className="flex items-end">
             <p className="max-w-2xl text-base leading-8 text-slate-300">
               {zh
-                ? '先看适合谁和每月价格，再比较站点数、同时任务和单次批量数量。'
-                : 'Start with fit and monthly price, then compare sites, concurrent runs, and batch size.'}
+                ? '免费版、Plus 和 Pro 功能相同，按站点数和每月积分选择。也可按需购买积分，100 积分 1 元。'
+                : 'Free, Plus and Pro share the same features. Choose sites and monthly credits, or buy extra credits at ¥1 per 100.'}
             </p>
           </div>
         </div>

@@ -10,7 +10,6 @@ const zh = read('../docs/admin-ui-spec.md');
 const en = read('../docs/cloud-admin-ui-standard-v1.md');
 const settings = read('src/app/admin/service-settings/page.tsx');
 const site = read('src/app/admin/sites/[siteId]/page.tsx');
-const packs = read('src/app/admin/credit-packs/page.tsx');
 const i18n = read('src/lib/i18n.ts');
 const pkg = read('../package.json');
 
@@ -174,46 +173,6 @@ assert.match(
   'site detail must keep the unlock field and Restore default / Allow now / Save unlock time actions',
 );
 
-assert.match(
-  packs,
-  /data-ui="credit-pack-edit-help"[\s\S]*<AdminHelpTip label=\{t\('admin\.credit_packs_edit_help_label'[\s\S]*credit_packs_edit_boundary[\s\S]*credit_packs_credits_note[\s\S]*credit_packs_visibility_note[\s\S]*credit_packs_recommended_note[\s\S]*<\/AdminHelpTip>/,
-  'the pack editor must fold the footer boundary and longer field 口径 into one title-adjacent tip',
-);
-assert.match(
-  packs,
-  /title=\{draft \? t\('admin\.credit_packs_edit_title'[\s\S]*footerNotice=""/,
-  'the pack editor must clear the footer boundary notice',
-);
-assert.doesNotMatch(
-  packs,
-  /detail=\{t\('admin\.credit_packs_credits_note'/,
-  'the future-grant note must not remain in the field column',
-);
-assert.doesNotMatch(
-  packs,
-  /detail=\{t\('admin\.credit_packs_visibility_note'/,
-  'the visibility note must not remain in the field column',
-);
-assert.doesNotMatch(
-  packs,
-  /detail=\{t\('admin\.credit_packs_recommended_note'/,
-  'the recommended-pack caveats must not remain in the field column',
-);
-assert.match(
-  packs,
-  /data-ui="credit-pack-id"[\s\S]*credit_packs_pack_id_label/,
-  'the pack editor must keep the labeled pack id',
-);
-assert.match(
-  packs,
-  /credit_packs_currency_fixed_cny/,
-  'the pack editor may keep the short RMB unit note in the field column',
-);
-assert.match(
-  packs,
-  /common\.cancel[\s\S]*credit_packs_save_pack_action/,
-  'the pack editor must keep Cancel and Save actions',
-);
 
 assert.match(i18n, /'admin\.service_settings\.registration_help_label': 'About registration access'/, 'EN registration tip must have a label');
 assert.match(i18n, /'admin\.service_settings\.registration_help_label': '关于注册准入'/, 'ZH registration tip must have a label');
@@ -223,8 +182,6 @@ assert.match(i18n, /'admin\.service_settings\.provider_budget_help_label': 'Abou
 assert.match(i18n, /'admin\.service_settings\.provider_budget_help_label': '关于供应商预算'/, 'ZH budget tip must have a label');
 assert.match(i18n, /'admin\.site_detail\.relink_policy_help_label': 'About cross-account relink cooldown'/, 'EN site-cooldown tip must have a label');
 assert.match(i18n, /'admin\.site_detail\.relink_policy_help_label': '关于跨账号重连冷却'/, 'ZH site-cooldown tip must have a label');
-assert.match(i18n, /'admin\.credit_packs_edit_help_label': 'About editing this pack'/, 'EN pack-editor tip must have a label');
-assert.match(i18n, /'admin\.credit_packs_edit_help_label': '关于编辑此积分包'/, 'ZH pack-editor tip must have a label');
 
 assert.match(pkg, /admin-leftover-registration-relink-budget-pack-batch36-contract\.mjs/, 'check:admin-ui must hook the batch 36 contract');
 

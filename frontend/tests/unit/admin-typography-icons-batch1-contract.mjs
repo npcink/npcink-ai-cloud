@@ -29,7 +29,6 @@ const refreshSources = [
   ['subscriptions', 'src/app/admin/subscriptions/page.tsx'],
   ['coverage', 'src/app/admin/coverage/page.tsx'],
   ['plans', 'src/app/admin/plans/page.tsx'],
-  ['credit packs', 'src/app/admin/credit-packs/page.tsx'],
   ['agent feedback', 'src/app/admin/agent-feedback/page.tsx'],
   ['media observability', 'src/app/admin/media-observability/page.tsx'],
   ['plugin observability', 'src/app/admin/plugin-observability/page.tsx'],

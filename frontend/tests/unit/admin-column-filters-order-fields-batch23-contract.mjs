@@ -12,7 +12,6 @@ const filter = read('src/components/admin/AdminColumnHeaderFilter.tsx');
 const identifier = read('src/components/backoffice/BackofficeIdentifier.tsx');
 const payments = read('src/features/admin/accounts/AccountPaymentOrders.tsx');
 const accounts = read('src/app/admin/accounts/page.tsx');
-const creditPacks = read('src/app/admin/credit-packs/page.tsx');
 const support = read('src/features/admin/support-requests/SupportRequestsWorkspace.tsx');
 const audit = read('src/features/admin/audit/AdminAuditWorkspace.tsx');
 const pkg = read('../package.json');
@@ -112,11 +111,6 @@ for (const key of ['common.all', 'status.active', 'status.inactive', 'status.sus
   assert(accounts.includes(`t('${key}'`), `status dropdown must reuse ${key}`);
 }
 
-assert.match(creditPacks, /AdminColumnHeaderFilter[\s\S]*credit-pack-visibility-filter[\s\S]*credit_packs_visibility_toggle/, 'credit-pack visibility pills must move onto the Customer visible column header');
-assert.match(creditPacks, /updateCatalogUrl\(\{ status, focus: null \}\)/, 'credit-pack visibility filter must keep URL ownership');
-assert.doesNotMatch(creditPacks, /aria-pressed=\{statusFilter === status\}/, 'credit-pack catalog must not keep header-action visibility pills');
-assert.match(creditPacks, /<table[\s\S]*AdminColumnHeaderFilter[\s\S]*\{filteredItems\.length \?/, 'credit-pack visibility filter must stay in the table header when the view is empty');
-assert.doesNotMatch(creditPacks, /filteredItems\.length \? \([\s\S]*AdminColumnHeaderFilter/, 'credit-pack visibility filter must not live only in the non-empty branch');
 
 assert.match(support, /data-ui="support-request-view-pills"/, 'Support view pills stay');
 assert.match(support, /admin\.support_requests_apply|common\.apply/, 'Support Apply stays visible');

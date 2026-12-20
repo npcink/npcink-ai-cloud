@@ -63,6 +63,7 @@ from app.domain.commercial.plan_catalog import (
     DEFAULT_FREE_PLAN_VERSION_ID,
     DEFAULT_PLAN_TIER_ID,
     PLAN_TIER_REGISTRY,
+    public_runtime_limits,
 )
 from app.domain.commercial.provider_cost import (
     CNY_COST_METER,
@@ -194,50 +195,6 @@ SHADOW_PRICING_TARIFF_REGISTRY: dict[str, dict[str, dict[str, float | str]]] = {
             "base_run_price": 0.02,
             "per_1k_tokens_price": 0.0,
         },
-    },
-}
-OPERATOR_MANAGED_POINTS_PACK_REGISTRY: dict[str, dict[str, object]] = {
-    "pack_small": {
-        "pack_id": "pack_small",
-        "label": "Small pack",
-        "points_label": "10,000 points equivalent",
-        "points_equivalent": 10_000,
-        "ai_credits_increment": 10_000,
-        "display_order": 1,
-        "recommended_for_tiers": ["free", "plus"],
-        "active": True,
-        "runs_increment": 10_000,
-        "tokens_increment": 2_000_000,
-        "cost_cny_increment": 99.0,
-        "operator_note": "Use when the current billing period needs basic-tier-sized budget headroom without rebinding the subscription.",
-    },
-    "pack_medium": {
-        "pack_id": "pack_medium",
-        "label": "Medium pack",
-        "points_label": "35,000 points equivalent",
-        "points_equivalent": 35_000,
-        "ai_credits_increment": 35_000,
-        "display_order": 2,
-        "recommended_for_tiers": ["pro", "agency"],
-        "active": True,
-        "runs_increment": 35_000,
-        "tokens_increment": 7_000_000,
-        "cost_cny_increment": 349.0,
-        "operator_note": "Use when sustained workflow pressure needs materially higher current-period headroom before a package review.",
-    },
-    "pack_large": {
-        "pack_id": "pack_large",
-        "label": "Large pack",
-        "points_label": "150,000 points equivalent",
-        "points_equivalent": 150_000,
-        "ai_credits_increment": 150_000,
-        "display_order": 3,
-        "recommended_for_tiers": ["agency"],
-        "active": True,
-        "runs_increment": 150_000,
-        "tokens_increment": 30_000_000,
-        "cost_cny_increment": 1_499.0,
-        "operator_note": "Use when an operator needs a high-headroom current-period top-up without introducing a wallet or self-serve flow.",
     },
 }
 
@@ -379,6 +336,10 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                     f"on plan version '{label_conflict.plan_version_id}'"
                 ),
             )
+        if plan_id in {"free", "plus", "pro"}:
+            limits = public_runtime_limits()
+            concurrency_json = cast(dict[str, object], limits.pop("concurrency_template"))
+            metadata_json = {**(metadata_json or {}), **limits}
         plan_version = repository.upsert_plan_version(
             plan_version_id=plan_version_id,
             plan_id=plan_id,
@@ -698,85 +659,10 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "reconciliation": mismatch,
         }
 
-    def list_operator_managed_points_packs(
-        self,
-        *,
-        repository: CommercialRepository | None = None,
-    ) -> list[dict[str, object]]:
-        def _normalize_recommended_tiers(value: object) -> list[str]:
-            if not isinstance(value, (list, tuple, set)):
-                return []
-            return [str(item).strip() for item in value if str(item).strip()]
-
-        def _serialize_pack(
-            template: dict[str, object],
-            overlay: dict[str, object] | None,
-        ) -> dict[str, object]:
-            merged = dict(template)
-            if overlay:
-                merged.update(overlay)
-            return {
-                "pack_id": str(merged.get("pack_id") or ""),
-                "label": str(merged.get("label") or ""),
-                "points_label": str(merged.get("points_label") or ""),
-                "points_equivalent": self._coerce_int(merged.get("points_equivalent")),
-                "ai_credits_increment": round(
-                    float(self._coerce_float(merged.get("ai_credits_increment"))),
-                    6,
-                ),
-                "display_order": self._coerce_int(merged.get("display_order")),
-                "recommended_for_tiers": _normalize_recommended_tiers(
-                    merged.get("recommended_for_tiers")
-                ),
-                "runs_increment": round(
-                    float(self._coerce_float(merged.get("runs_increment"))),
-                    6,
-                ),
-                "tokens_increment": round(
-                    float(self._coerce_float(merged.get("tokens_increment"))),
-                    6,
-                ),
-                "cost_cny_increment": round(
-                    float(self._coerce_float(merged.get("cost_cny_increment"))),
-                    6,
-                ),
-                "operator_note": str(merged.get("operator_note") or ""),
-                "active": bool(merged.get("active", True)),
-                "has_operator_overlay": bool(overlay),
-                "overlay_updated_at": (
-                    str(overlay.get("overlay_updated_at") or "")
-                    if isinstance(overlay, dict)
-                    else ""
-                ),
-            }
-
-        def _build_items(active_repository: CommercialRepository) -> list[dict[str, object]]:
-            overlays = self._load_operator_managed_points_pack_overlays(active_repository)
-            items = [
-                _serialize_pack(
-                    template,
-                    overlays.get(str(template.get("pack_id") or "")),
-                )
-                for template in OPERATOR_MANAGED_POINTS_PACK_REGISTRY.values()
-            ]
-            return sorted(
-                items,
-                key=lambda item: (
-                    self._coerce_int(item.get("display_order")),
-                    str(item.get("pack_id") or ""),
-                ),
-            )
-
-        if repository is not None:
-            return _build_items(repository)
-        with get_session(self.database_url) as session:
-            return _build_items(CommercialRepository(session))
-
     def apply_operator_managed_subscription_topup(
         self,
         *,
         subscription_id: str,
-        pack_id: str = "",
         ai_credits_increment: float = 0.0,
         runs_increment: float = 0.0,
         tokens_increment: float = 0.0,
@@ -800,7 +686,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             payload = self._apply_operator_managed_subscription_topup_in_session(
                 repository=repository,
                 subscription_id=subscription_id,
-                pack_id=pack_id,
                 ai_credits_increment=ai_credits_increment,
                 runs_increment=runs_increment,
                 tokens_increment=tokens_increment,
@@ -1796,7 +1681,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         *,
         repository: CommercialRepository,
         subscription_id: str,
-        pack_id: str = "",
         ai_credits_increment: float = 0.0,
         runs_increment: float = 0.0,
         tokens_increment: float = 0.0,
@@ -1808,30 +1692,15 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         audit_context: ServiceAuditContext | None = None,
     ) -> dict[str, object]:
         now = self.now_factory()
-        selected_pack = self._resolve_operator_managed_points_pack(pack_id, repository=repository)
-        pack_ai_credits_increment = (
-            self._coerce_float(selected_pack.get("ai_credits_increment")) if selected_pack else 0.0
-        )
-        pack_runs_increment = (
-            self._coerce_float(selected_pack.get("runs_increment")) if selected_pack else 0.0
-        )
-        pack_tokens_increment = (
-            self._coerce_float(selected_pack.get("tokens_increment")) if selected_pack else 0.0
-        )
-        pack_cost_cny_increment = (
-            self._coerce_float(selected_pack.get("cost_cny_increment"))
-            if selected_pack
-            else 0.0
-        )
         normalized_ai_credits = max(
             0.0,
-            pack_ai_credits_increment + self._coerce_float(ai_credits_increment),
+            self._coerce_float(ai_credits_increment),
         )
-        normalized_runs = max(0.0, pack_runs_increment + self._coerce_float(runs_increment))
-        normalized_tokens = max(0.0, pack_tokens_increment + self._coerce_float(tokens_increment))
+        normalized_runs = max(0.0, self._coerce_float(runs_increment))
+        normalized_tokens = max(0.0, self._coerce_float(tokens_increment))
         normalized_cost = max(
             0.0,
-            pack_cost_cny_increment + self._coerce_float(cost_cny_increment),
+            self._coerce_float(cost_cny_increment),
         )
         if (
             normalized_ai_credits <= 0
@@ -1841,7 +1710,7 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
         ):
             raise CommercialValidationError(
                 "service.subscription_topup_invalid",
-                "operator-managed top-up requires either a standard pack or at least one positive budget increment",
+                "operator-managed top-up requires at least one positive budget increment",
             )
         subscription = repository.get_subscription(subscription_id)
         if subscription is None:
@@ -1916,9 +1785,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             "applied_at": self._serialize_datetime(now),
             "target_period_start_at": expected_period_start,
             "target_period_end_at": expected_period_end,
-            "pack_id": str(selected_pack.get("pack_id") or "") if selected_pack else "",
-            "pack_label": str(selected_pack.get("label") or "") if selected_pack else "",
-            "points_label": str(selected_pack.get("points_label") or "") if selected_pack else "",
             "increments": increment_payload,
             "reason": reason,
             "note": note,
@@ -1957,11 +1823,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 idempotency_key=f"subscription_topup:{topup_id}",
                 metadata_json={
                     "topup_id": topup_id,
-                    "pack_id": str(selected_pack.get("pack_id") or "") if selected_pack else "",
-                    "pack_label": str(selected_pack.get("label") or "") if selected_pack else "",
-                    "points_label": (
-                        str(selected_pack.get("points_label") or "") if selected_pack else ""
-                    ),
                     "reason": reason,
                     "note": note,
                     "period_start_at": expected_period_start,
@@ -1989,11 +1850,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 "topup_id": topup_id,
                 "target_period_start_at": expected_period_start,
                 "target_period_end_at": expected_period_end,
-                "pack_id": str(selected_pack.get("pack_id") or "") if selected_pack else "",
-                "pack_label": str(selected_pack.get("label") or "") if selected_pack else "",
-                "points_label": str(selected_pack.get("points_label") or "")
-                if selected_pack
-                else "",
                 "increments": increment_payload,
                 "reason": reason,
             },
@@ -3121,32 +2977,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             ),
         }
 
-    def _load_operator_managed_points_pack_overlays(
-        self,
-        repository: CommercialRepository,
-    ) -> dict[str, dict[str, object]]:
-        return {}
-
-    def _resolve_operator_managed_points_pack(
-        self,
-        pack_id: str | None,
-        *,
-        repository: CommercialRepository | None = None,
-    ) -> dict[str, object] | None:
-        normalized_pack_id = str(pack_id or "").strip()
-        if not normalized_pack_id:
-            return None
-        pack = next(
-            (
-                item
-                for item in self.list_operator_managed_points_packs(repository=repository)
-                if str(item.get("pack_id") or "") == normalized_pack_id
-            ),
-            None,
-        )
-        if pack is None:
-            return None
-        return dict(pack)
 
     def _build_subscription_coverage_summary(
         self,
@@ -3332,9 +3162,6 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
                 idempotency_key=idempotency_key,
                 metadata_json={
                     "topup_id": topup_id,
-                    "pack_id": str(item.get("pack_id") or ""),
-                    "pack_label": str(item.get("pack_label") or ""),
-                    "points_label": str(item.get("points_label") or ""),
                     "reason": str(item.get("reason") or ""),
                     "note": str(item.get("note") or ""),
                     "period_start_at": expected_start,
@@ -3440,31 +3267,9 @@ class CommercialServiceBillingMixin(CommercialServiceAuditMixin):
             and str(item.get("target_period_end_at") or "") == current_period_end
         ]
         current_period_totals = metadata.get("current_period_topup_totals")
-        latest_pack_id = str((latest or {}).get("pack_id") or "").strip()
-        latest_pack_template = self._resolve_operator_managed_points_pack(
-            latest_pack_id,
-            repository=repository,
-        )
         return {
             "count": len(topups),
             "latest": latest,
-            "latest_pack": (
-                {
-                    "pack_id": latest_pack_id,
-                    "label": str(
-                        (latest or {}).get("pack_label")
-                        or (latest_pack_template or {}).get("label")
-                        or ""
-                    ),
-                    "points_label": str(
-                        (latest or {}).get("points_label")
-                        or (latest_pack_template or {}).get("points_label")
-                        or ""
-                    ),
-                }
-                if latest
-                else None
-            ),
             "current_period_count": len(current_period_topups),
             "current_period_totals": current_period_totals
             if isinstance(current_period_totals, dict)

@@ -405,6 +405,8 @@ export interface PortalAccountEntitlements {
       source?: string;
       package_limit?: number;
       package_remaining?: number;
+      bonus_remaining?: number;
+      bonus_expires_at?: string;
       paid_remaining?: number;
       paid_grant_count?: number;
       paid_next_expires_at?: string;
@@ -1208,7 +1210,6 @@ export interface PortalUsageBundle {
 
 export interface PortalCommercialBundle {
   entitlements: PortalAccountEntitlements;
-  creditPacks: PortalCreditPackCatalogPayload;
   planOffers: PortalPlanOfferListPayload;
 }
 
@@ -1238,29 +1239,11 @@ export interface PortalCreditLedgerEntry {
   created_at?: string;
 }
 
-export interface PortalCreditPack {
-  pack_id: string;
-  label: string;
+export interface PortalCreditPurchase {
   ai_credits: number;
   amount: number;
   currency: string;
   validity_days: number;
-  recommended_for_tiers?: string[];
-  active?: boolean;
-  period_policy?: string;
-  grant_event_type?: string;
-  catalog_version?: string;
-}
-
-export interface PortalCreditPackCatalogPayload {
-  commercial_available?: boolean;
-  site_id?: string;
-  catalog_version?: string;
-  period_policy?: string;
-  expiry_policy?: string;
-  default_validity_days?: number;
-  grant_event_type?: string;
-  items: PortalCreditPack[];
 }
 
 export interface PortalPaymentOrder {
@@ -1287,7 +1270,7 @@ export interface PortalPaymentOrder {
     next_action?: string;
     simulated_payment?: boolean;
   };
-  credit_pack?: PortalCreditPack;
+  credit_purchase?: PortalCreditPurchase;
   created_at?: string;
   paid_at?: string;
   canceled_at?: string;
@@ -1296,7 +1279,7 @@ export interface PortalPaymentOrder {
   updated_at?: string;
 }
 
-export interface PortalCreditPackOrderPayload {
+export interface PortalCreditPurchaseOrderPayload {
   site_id?: string;
   order: PortalPaymentOrder;
 }
@@ -1335,10 +1318,7 @@ export interface PortalPlanComparisonTier {
 
 export type PortalPlanComparisonRightKey =
   | 'monthly_points'
-  | 'site_limit'
-  | 'knowledge_article_limit'
-  | 'concurrency_limit'
-  | 'batch_item_limit';
+  | 'site_limit';
 
 export interface PortalPlanComparisonRight {
   state: 'limited' | 'unlimited' | 'not_included' | 'unconfigured';
@@ -2393,14 +2373,6 @@ export class PortalClient {
     return this.request('GET', `/account/credit-event-days?${params.toString()}`, undefined);
   }
 
-  async listCreditPacks(siteId: string): Promise<PortalEnvelope<PortalCreditPackCatalogPayload>> {
-    return this.request('GET', `/sites/${siteId}/credit-packs`, undefined);
-  }
-
-  async listAccountCreditPacks(): Promise<PortalEnvelope<PortalCreditPackCatalogPayload>> {
-    return this.request('GET', '/account/credit-packs', undefined);
-  }
-
   async listPaymentOrders(
     siteId: string,
     options?: { statusGroup?: PortalPaymentOrderStatusGroup; limit?: number; offset?: number }
@@ -2515,26 +2487,26 @@ export class PortalClient {
     return this.request('POST', `/support-requests/${requestId}/feedback`, payload);
   }
 
-  async createCreditPackOrder(
+  async createCreditPurchaseOrder(
     siteId: string,
-    packId: string,
+    quantity: number,
     provider = 'alipay'
-  ): Promise<PortalEnvelope<PortalCreditPackOrderPayload>> {
+  ): Promise<PortalEnvelope<PortalCreditPurchaseOrderPayload>> {
     return this.request(
       'POST',
-      `/sites/${siteId}/credit-pack-orders`,
-      { pack_id: packId, provider }
+      `/sites/${siteId}/credit-orders`,
+      { ai_credits: quantity, provider }
     );
   }
 
-  async createAccountCreditPackOrder(
-    packId: string,
+  async createAccountCreditPurchaseOrder(
+    quantity: number,
     provider = 'alipay'
-  ): Promise<PortalEnvelope<PortalCreditPackOrderPayload>> {
+  ): Promise<PortalEnvelope<PortalCreditPurchaseOrderPayload>> {
     return this.request(
       'POST',
-      '/account/credit-pack-orders',
-      { pack_id: packId, provider }
+      '/account/credit-orders',
+      { ai_credits: quantity, provider }
     );
   }
 
@@ -2673,14 +2645,12 @@ export class PortalClient {
   }
 
   async getAccountCommercialBundle(): Promise<PortalCommercialBundle> {
-    const [entitlementsResponse, creditPacksResponse, planOffersResponse] = await Promise.all([
+    const [entitlementsResponse, planOffersResponse] = await Promise.all([
       this.getAccountEntitlements(),
-      this.listAccountCreditPacks(),
       this.listAccountPlanOffers(),
     ]);
     return {
       entitlements: entitlementsResponse.data,
-      creditPacks: creditPacksResponse.data,
       planOffers: planOffersResponse.data,
     };
   }

@@ -176,7 +176,7 @@ export function PortalPaymentReturnNotice({
   const status = normalizePaymentText(order?.status);
   const paid = isPaidPaymentStatus(status);
   const closed = isClosedPaymentStatus(status);
-  const credits = Number(order?.credit_pack?.ai_credits || 0);
+  const credits = Number(order?.credit_purchase?.ai_credits || 0);
   const creditQuota = entitlements?.quota_summary?.ai_credits;
   const totalAvailableValue = creditQuota?.total_remaining;
   const totalAvailable = totalAvailableValue == null ? null : Number(totalAvailableValue);

@@ -99,9 +99,11 @@ class RuntimeRunLifecycleService:
         media_derivative_site_running_limit: int,
         batch_item_executor: Callable[[], dict[str, object] | None] | None = None,
         result_projector: RuntimeResultProjector | None = None,
+        failure_recorder: Callable[[Session, RunRecord], None] | None = None,
     ) -> None:
         self.database_url = database_url
         self.runtime_queue = runtime_queue
+        self.failure_recorder = failure_recorder
         self.run_projector = run_projector
         self.claimed_run_executor = claimed_run_executor
         self.result_projector = result_projector or project_media_artifact_lifecycle
@@ -181,7 +183,7 @@ class RuntimeRunLifecycleService:
         instance_id: str | None = None,
         fallback_used: bool | None = None,
     ) -> RunRecord:
-        return repository.mark_run_failed(
+        failed = repository.mark_run_failed(
             run,
             error_code=error_code,
             error_message=error_message,
@@ -190,6 +192,10 @@ class RuntimeRunLifecycleService:
             instance_id=instance_id,
             fallback_used=fallback_used,
         )
+
+        if self.failure_recorder is not None:
+            self.failure_recorder(repository.session, failed)
+        return failed
 
     def cancel_run_durably(
         self,

@@ -4938,6 +4938,13 @@ def test_execute_route_marks_retry_exhausted_after_last_retry(tmp_path: Path) ->
     assert payload["data"]["retry_exhausted"] is True
     assert payload["data"]["provider_call_count"] == 3
 
+    with get_session(database_url) as session:
+        rows = list(session.scalars(select(CreditLedgerEntry)))
+        assert sorted((r.event_type, r.ai_credit_delta) for r in rows) == [
+            ("consume", -1), ("refund", 1),
+        ]
+        assert rows[0].run_id and rows[0].run_id == rows[1].run_id
+
     dispose_engine(database_url)
 
 
