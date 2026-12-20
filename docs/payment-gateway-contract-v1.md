@@ -17,12 +17,12 @@ The commercial service still owns:
 
 - payment order persistence;
 - subscription activation;
-- credit pack grants;
+- purchased credit grants;
 - refund adjustments;
 - audit events;
 - credit ledger writes.
 
-For a paid credit pack, the service also owns the remaining paid-credit grant.
+For a credit purchase, the service also owns the remaining paid-credit grant.
 The payment order is sale truth, the grant is spendable-balance truth, and the
 credit ledger is immutable usage/evidence truth. Runtime quota must not treat a
 positive ledger entry by itself as usable headroom.
@@ -84,7 +84,7 @@ not depend on stale `.env` values.
 WeChat Pay remains simulated/reserved in this phase.
 
 Real provider integration must stay behind this contract. It must not change
-the payment order, credit pack, subscription, entitlement, or credit ledger
+the payment order, credit grant, subscription, entitlement, or credit ledger
 state machine.
 
 Real Alipay refunds use `alipay.trade.refund` with a stable
@@ -114,7 +114,7 @@ The task never calls `create_refund` and never downgrades a
 callback or query success; a concurrent success wins when the state row is
 locked.
 
-Credit-pack grants with requested or unknown refunds are unavailable to runtime
+Purchased credit grants with requested or unknown refunds are unavailable to runtime
 admission and consumption. Consumption locks the grants, then rechecks refund
 state in a separate statement; refund requests lock the same grant before checking
 prior consumption. A confirmed failure releases the freeze; success atomically
@@ -130,8 +130,8 @@ as Asia/Shanghai and normalized to UTC before persistence.
 New payment orders use a stable provider-facing subject that is separate from
 editable internal catalog labels. The current Alipay-facing convention is:
 
-- `Npcink AI Cloud 小积分包（10,000 AI 积分）` and the equivalent medium or
-  large credit-pack descriptor using the purchase-time credit snapshot;
+- `Npcink AI Cloud 购买 10,000 AI 积分` for a 10,000-credit order; use the
+  actual [snapshot quantity](../app/domain/commercial/payment_subjects.py) for each purchase;
 - `Npcink AI Cloud Plus 月度套餐` and the equivalent paid-tier descriptor for
   monthly subscription orders.
 
@@ -148,7 +148,7 @@ groups with independent pagination and server-computed counts.
 Account-shaped Portal payment routes are compatibility paths scoped to the
 caller's selected, principal-bound site. They must not list, resolve, or cancel
 a payment order for another or formerly bound site. New Portal subscription and
-credit-pack orders record that selected `site_id`; an older site-less account
+credit purchase orders record that selected `site_id`; an older site-less account
 order is not exposed merely because the caller has account membership.
 
 Canceled and expired unpaid orders remain visible to the customer for 7 days.

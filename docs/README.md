@@ -4,6 +4,13 @@
 
 Status: active repository index.
 
+## 首次接入与积分
+
+- 设计与开发：[长期原则和现行计价](engineering/early-user-growth.md) · [商业范围与授权](engineering/commercial-development-next-stage-v1.md) · [成本核算](engineering/credit-cost.md)
+- 验证与交付：[首次使用复盘](engineering/first-use-value-review.md) · [三人试用观察单](trial-stage-commercial-validation-plan-2026-10-06.md) · [合并后清理规则](single-session-worktree-lifecycle-v1.md)
+
+## Index scope
+
 Purpose: provide one maintained entry point for current Cloud authority while
 preserving dated implementation and validation evidence without presenting it
 as current truth.

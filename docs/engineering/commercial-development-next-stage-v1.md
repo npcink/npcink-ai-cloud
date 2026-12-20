@@ -105,9 +105,9 @@ remain paused.
 - Withdrawal does not cancel existing orders, subscriptions or active trials.
   Replayed checkout requests return their original orders; successful settlement
   uses the order's existing price and target-version snapshot.
-- Credit packs already support Admin overrides in `ServiceSetting`; the Python
-  catalog is the default, not a second editable source. Reuse the current
-  catalog/update/order paths. Test withdrawal and original-order snapshots.
+- For [credits by quantity](early-user-growth.md), accept the integer quantity,
+  not a catalog ID or client-supplied price. No Admin catalog override applies.
+  Test server pricing, immutable order snapshots, replay and refund accounting.
 - This batch does not change the existing live plan-parameter update policy.
   Immutable historical entitlement versions need a separately scoped change.
 

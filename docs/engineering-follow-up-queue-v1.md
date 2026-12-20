@@ -179,7 +179,7 @@ Status: active engineering backlog. 记录已判断为"低收益/收益递减、
   见[工单详情](../frontend/src/app/portal/support/[requestId]/page.tsx)及
   [支持域实现](../app/domain/commercial/mixins/_support_mixin.py)。
 - **超量出路与现有购买/试用**：#1220 承接所有符合既有资格账户的 Plus/Pro
-  月套餐、积分包购买和共享一次 14 天 Plus/Pro 试用；保留现价、发布/销售状态、
+  月套餐、按量购买积分和共享一次 14 天 Plus/Pro 试用；保留现价、发布/销售状态、
   权限、资格及试用升级不延长结束时间等规则，三人 Free 验证独立进行。
   商业冻结仍约束其他扩展，不能再解释成“现有升级一律不可用”。#1231 只为
   既有查看用量/套餐目的地、容量说明及错误恢复增加只读 mock 浏览器回归，
