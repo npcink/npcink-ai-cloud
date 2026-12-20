@@ -399,16 +399,16 @@ def build_plan(
     if kinds["build_runtime"]:
         followups.append(
             "Potential build/runtime inputs changed: inspect the manifest diff, then use the "
-            "L2 lane and m4:preview:deploy only when a dependency or runtime fingerprint changed."
+            "L2 lane and 119-manual only when a dependency or runtime fingerprint changed."
         )
-    elif kinds["cloud_source"]:
+    elif kinds["cloud_source"] and not kinds["migration"]:
         followups.append(
-            "Cloud source changed: use m4:preview:sync after local gates when runtime behavior "
+            "Cloud source changed: use dev119:sync after local gates when runtime behavior "
             "is in scope."
         )
     if kinds["migration"]:
         followups.append(
-            "Migration changed: use source sync plus migration-head, persistence, and rollback "
+            "Migration changed: 119-manual; require migration-head, persistence, and rollback "
             "evidence; do not cold-build unless a fingerprint input also changed."
         )
     if paths and not any(kinds.values()):
@@ -420,10 +420,10 @@ def build_plan(
     specialized_commands = _deduplicate_commands(specialized_commands)
     commands = _deduplicate_commands([*commands, *specialized_commands])
     domain_ids = [str(rule["id"]) for rule in rules]
-    if kinds["build_runtime"]:
-        runtime_lane = "m4:preview:deploy"
-    elif kinds["cloud_source"] or kinds["migration"]:
-        runtime_lane = "m4:preview:sync"
+    if kinds["build_runtime"] or kinds["migration"]:
+        runtime_lane = "119-manual"
+    elif kinds["cloud_source"]:
+        runtime_lane = "dev119:sync"
     elif "engineering_validation_tooling" in domain_ids:
         runtime_lane = "github-actions"
     else:
@@ -439,11 +439,11 @@ def build_plan(
         )
     elif workflow_lane == "merge":
         closeout_authority = (
-            "m4" if runtime_lane.startswith("m4:preview:") else "github-actions"
+            "119" if runtime_lane in {"dev119:sync", "119-manual"} else "github-actions"
         )
         followups.append(
             "Merge lane requires a focused PR, required GitHub checks, merge into master, "
-            "and clean-master M4 acceptance only when the runtime lane requires it."
+            "and clean-master 119 acceptance only when the runtime lane requires it."
         )
     else:
         closeout_authority = "production"
@@ -600,26 +600,26 @@ def environment_checks(
         add("node", "not_required", False, "No changed Node script requires node syntax checks.")
 
     runtime_lane = str(plan["runtime_lane"])
-    if runtime_lane.startswith("m4:preview:"):
+    if runtime_lane in {"dev119:sync", "119-manual"}:
         add(
             "local_docker",
             "not_required",
             False,
-            "M4 owns routine Docker build and runtime validation; do not substitute local Docker.",
+            "119 owns routine Docker build and runtime validation; do not substitute local Docker.",
         )
-        env_file = ROOT / ".env"
+        env_file = Path.home() / ".ssh/npcink-119.conf"
         add(
-            "m4_environment",
+            "dev119_environment",
             "ready" if env_file.is_file() else "operator_required",
             False,
             (
                 str(env_file)
                 if env_file.is_file()
-                else "M4/runtime environment must be supplied by the operator"
+                else "119 SSH configuration must be supplied by the operator"
             ),
         )
     else:
-        add("m4", "not_required", False, f"Runtime lane is {runtime_lane}.")
+        add("119", "not_required", False, f"Runtime lane is {runtime_lane}.")
 
     if runtime_lane == "github-actions":
         gh = executable_lookup("gh")

@@ -9,7 +9,7 @@ Status: active documentation sole source of truth for recommended Cloud ↔ Addo
 - **排障**：从 Cloud / 门户往下，优先 `run_id`；勿用 Toolbox / Addon 本地可读 trace 直接搜 Cloud。
 - **边界**：Toolbox = 能力库；ai-cloud = 编排 / 门户；Addon = 站内插件。
 - **契约变更默认**：旧契约保留约 **3 个 Cloud 小版本**（约 3–6 周）——期间提示升级但功能正常，到期硬切停旧；**不做长期双契约**。
-- **联调环境（Cloud）**：`18010` → 119 dxy Rootless Docker；119 通过受限模型代理访问 M4 Ollama。M4 不再承载 Cloud Docker。
+- **联调环境（Cloud）**：`18010` → 119 dxy Rootless Docker；119 通过受限模型代理访问 M4 Ollama。M4 不再承载 Cloud Docker。Cloud 源码用 [dev119:sync](119-development-migration-v1.md) 查看同步计划。
 - **联调环境（Addon / Toolbox）**：不进 M4；本机 Local `magick-ai` 插件目录 symlink → gitee 仓。
 - **联调方式**：开本机隧道 + magick-ai Base URL 指 `127.0.0.1:18010`；纯 PHP 改动默认不触发 Cloud 重建。
 - **完善时机**：有真实痛再补；避免提前设计。

@@ -100,7 +100,7 @@ def test_documentation_plan_stays_local_and_focused() -> None:
     assert plan["closeout_authority"] == "local"
     assert plan["runtime_lane"] == "none"
     assert plan["stop_conditions"]
-    assert not any("m4:preview" in " ".join(command) for command in plan["commands"])
+    assert not any("dev119:" in " ".join(command) for command in plan["commands"])
 
 
 def test_admin_plan_selects_static_gates_and_reports_browser_followup() -> None:
@@ -152,7 +152,7 @@ def test_mixed_frontend_and_backend_change_uses_highest_risk_tier() -> None:
     assert plan["classification"]["python"] is True
     assert plan["tier"] == "L2"
     assert any("mixed frontend changes" in item for item in plan["tier_reasons"])
-    assert plan["runtime_lane"] == "m4:preview:sync"
+    assert plan["runtime_lane"] == "dev119:sync"
 
 
 def test_frontend_and_script_change_uses_highest_risk_tier() -> None:
@@ -233,8 +233,8 @@ def test_build_runtime_plan_never_mutates_m4_automatically() -> None:
     assert plan["tier"] == "L2"
     assert plan["classification"]["build_runtime"] is True
     assert any("runtime fingerprint" in item for item in plan["followups"])
-    assert not any("m4:preview" in " ".join(command) for command in plan["commands"])
-    assert plan["runtime_lane"] == "m4:preview:deploy"
+    assert not any("dev119:" in " ".join(command) for command in plan["commands"])
+    assert plan["runtime_lane"] == "119-manual"
 
 
 def test_engineering_tooling_uses_github_actions_runtime_lane() -> None:
@@ -250,10 +250,10 @@ def test_cloud_source_and_build_inputs_keep_development_as_default() -> None:
     build_plan = _plan("Dockerfile")
 
     assert source_plan["workflow_lane"] == "development"
-    assert source_plan["runtime_lane"] == "m4:preview:sync"
+    assert source_plan["runtime_lane"] == "dev119:sync"
     assert source_plan["pr_required"] is False
     assert build_plan["workflow_lane"] == "development"
-    assert build_plan["runtime_lane"] == "m4:preview:deploy"
+    assert build_plan["runtime_lane"] == "119-manual"
     assert build_plan["production_required"] is False
 
 
@@ -265,7 +265,7 @@ def test_explicit_merge_lane_changes_closeout_without_reclassifying_risk() -> No
     assert merge["target_elapsed_minutes"] == 90
     assert merge["pr_required"] is True
     assert merge["production_required"] is False
-    assert merge["closeout_authority"] == "m4"
+    assert merge["closeout_authority"] == "119"
     assert merge["tier"] == development["tier"]
     assert merge["runtime_lane"] == development["runtime_lane"]
     assert merge["commands"] == development["commands"]
@@ -452,15 +452,15 @@ def test_m4_fingerprint_inputs_request_deploy_followup() -> None:
     ):
         plan = _plan(path)
         assert plan["classification"]["build_runtime"] is True
-        assert any("m4:preview:deploy" in item for item in plan["followups"])
+        assert any("119-manual" in item for item in plan["followups"])
 
 
-def test_migration_uses_source_sync_and_high_risk_evidence() -> None:
+def test_migration_requires_manual_review_and_high_risk_evidence() -> None:
     plan = _plan("migrations/versions/20260803_example.py")
 
     assert plan["classification"]["migration"] is True
     assert plan["classification"]["build_runtime"] is False
-    assert any("m4:preview:sync" in item for item in plan["followups"])
+    assert plan["runtime_lane"] == "119-manual"
     assert any("migration-head" in item for item in plan["followups"])
 
 
@@ -513,4 +513,4 @@ def test_metadata_source_gate_does_not_require_a_live_browser_runtime() -> None:
         "-q",
     ] in plan["specialized_commands"]
     assert ["pnpm", "run", "check:agent-workflow-metadata"] not in plan["specialized_commands"]
-    assert any("explicitly selected M4 browser URL" in item for item in plan["followups"])
+    assert any("explicitly selected 119 browser URL" in item for item in plan["followups"])

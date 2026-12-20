@@ -108,6 +108,7 @@ Cloud 提供事实，CLI 负责只读取数，Web 供人发现异常和确认操
 
 ## 119 共享开发服务器（当前）
 
+仅在含 `scripts/cloud119.py` 的干净工作树使用 `pnpm run dev119:sync` 查看计划，获准更新时加 `--apply`。缺少工具不要回退到 M4。
 119 迁移任务从[极简落地方案](docs/119-development-migration-v1.md)开始，不重跑历史演练。
 涉及 Docker、构建或测试，先读[共享机操作指南](docs/119-rootless-development-pilot-v1.md)，获准后按指南只读复核。仅使用 `dxy` 专用 SSH 配置和 `docker --context rootless`；
 不得使用管理账户、操作共享 Docker、其他项目或宿主机全局配置。

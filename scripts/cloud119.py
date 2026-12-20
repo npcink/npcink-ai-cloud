@@ -42,6 +42,8 @@ FIXED = [
     "frontend/Dockerfile.dev",
     "deploy/nginx.m4-preview.conf",
     "docker-compose.dev.yml",
+    "docker-compose.m4-preview.yml",
+    ".dockerignore",
 ]
 
 

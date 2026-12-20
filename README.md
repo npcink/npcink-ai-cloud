@@ -221,33 +221,13 @@ without either flag. The [critical regression runbook](docs/local-critical-regre
 defines the in-process Fake API, loopback Mock browser, fail-on-skip receipts,
 and separate M4/production evidence.
 
-## M4 Preview and Evidence
+## 119 开发联调与历史 M4 Preview and Evidence
 
 > **当前开发入口已切换到 119。** M4 Cloud 主机操作仅为历史流程，不要执行旧同步、晋升或启动命令。现用 `18010`、状态检查与范围见[迁移交接](docs/119-development-migration-v1.md)。原有验收与发布授权规则不变。
 
-The authoring Mac owns source edits, Git, and operator commands. M4 owns routine
-Cloud Docker build, runtime, migration, and focused integration evidence. M4
-never becomes source truth.
+在包含 `scripts/cloud119.py` 的干净工作树提交改动后，用 `pnpm run dev119:sync` 看计划，获准后用 `pnpm run dev119:sync --apply` 更新应用。用 `pnpm run dev119:status` 核对版本。依赖与数据库迁移另行安排。
 
-Normal source flow:
-
-```text
-local verified
-  -> M4 candidate
-  -> PR required checks
-  -> merged into master
-  -> clean-master M4 promotion
-  -> M4 accepted
-```
-
-Use the governed commands from the M4 standard:
-
-```bash
-pnpm run m4:preview:sync
-pnpm run m4:preview:test -- --focused <test-path-or-node-id>
-pnpm run m4:preview:status
-pnpm run m4:preview:promote -- --pr <merged-pr-number>
-```
+以下 M4 资料仅供历史查阅。
 
 Do not seize operation locks, recover/retry/fallback without authority,
 silently substitute local Docker, or report a direct sync as accepted source.

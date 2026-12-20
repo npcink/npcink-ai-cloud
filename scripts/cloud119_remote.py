@@ -320,11 +320,17 @@ def switch(config, names, original):
         "d=json.load(c.getresponse());print(d['status'],"
         "d['deployment']['frontend_revision'],d['deployment']['backend_revision'])"
     )
-    check(
-        docker("exec", PROJECT + "-api-1", "python", "-c", probe)
-        == "healthy " + revisions["frontend"] + " " + revisions["api"][:12],
-        "代理健康或版本检查失败",
-    )
+    # Nginx can retain the previous upstream address for ten seconds.
+    expected = "healthy " + revisions["frontend"] + " " + revisions["api"][:12]
+    for attempt in range(5):
+        if attempt:
+            time.sleep(3)
+        try:
+            if docker("exec", PROJECT + "-api-1", "python", "-c", probe) == expected:
+                return
+        except subprocess.CalledProcessError:
+            continue
+    raise Stop("代理健康或版本检查失败")
 
 
 def apply(config, target, original):
