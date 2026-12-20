@@ -509,9 +509,9 @@
       "owner_doc": "docs/119-development-migration-v1.md",
       "used_by": ["runbook", "contract"],
       "status": "active",
-      "evidence": ["scripts/dev119.py", "tests/contract/test_dev119.py"],
+      "evidence": ["scripts/cloud119.py", "tests/contract/test_cloud119.py"],
       "commands": {
-        "dev119:status": "Check local readiness or explicitly read the P3.1 frontend state."
+        "dev119:status": "Read active Cloud 119 development revisions."
       }
     },
     {
@@ -520,10 +520,10 @@
       "owner_doc": "docs/119-development-migration-v1.md",
       "used_by": ["runbook", "contract"],
       "status": "active",
-      "evidence": ["scripts/dev119.py", "tests/contract/test_dev119.py"],
+      "evidence": ["scripts/cloud119.py", "tests/contract/test_cloud119.py"],
       "commands": {
-        "dev119:sync": "Plan or explicitly prebuild and switch a P3.1 homepage change.",
-        "dev119:rollback": "Plan or explicitly restore a retained P3.1 frontend image."
+        "dev119:sync": "Plan or apply committed Cloud 119 app changes using cached dependencies.",
+        "dev119:rollback": "Plan or restore the previous Cloud 119 application images."
       }
     },
     {

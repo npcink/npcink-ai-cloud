@@ -72,7 +72,7 @@ def page_for(rev):
     return data
 
 
-def send(request):
+def transport(program, capture=False):
     config = Path.home() / ".ssh/npcink-119.conf"
     ssh = [
         "/usr/bin/ssh",
@@ -111,12 +111,24 @@ def send(request):
         'cd "$HOME/npcink" && test "$(id -un)" = dxy && test -f .p2-cdb94abe.lock && '
         "flock -n .p2-cdb94abe.lock /usr/bin/python3 -I -B -u -"
     )
-    program = Path(remote.__file__).read_text() + "\nmain(" + repr(request) + ")\n"
     result = subprocess.run(
-        [*ssh, alias, command], input=program.encode(), stderr=subprocess.DEVNULL
+        [*ssh, alias, command],
+        input=program.encode(),
+        stderr=subprocess.DEVNULL,
+        stdout=subprocess.PIPE if capture else None,
     )
     if result.returncode:
+        if capture and result.stdout.startswith(b"STOP "):
+            print(result.stdout[:200].decode(errors="replace"))
         raise SystemExit("STOP: 远端未完成。核对锁、SSH 指纹和实际状态；不要盲目重试。")
+
+    return result.stdout
+
+
+def send(request):
+    if request["action"] != "status":
+        raise ValueError("旧 P3.1 演练写入已停用；请用 pnpm run dev119:sync")
+    transport(Path(remote.__file__).read_text() + "\nmain(" + repr(request) + ")\n")
 
 
 def main(argv=None):

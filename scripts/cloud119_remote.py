@@ -1,0 +1,404 @@
+"""Run via the dxy-only SSH transport under the existing exclusive project lock."""
+
+from __future__ import annotations
+
+import base64
+import copy
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+import time
+from pathlib import Path
+
+BASE = "88dbfc0d72919bbd33a52a30cfa1a25269c5bf63"
+PROJECT = "npcink-cloud-119-dev"
+DIR = Path.home() / "npcink/dev119"
+CONF = DIR / "cloud.json"
+HISTORY = DIR / "last-code.json"
+GROUPS = {"api": ["api", "worker", "callback-worker", "ops-worker"], "frontend": ["frontend"]}
+TAGS = {"api": "npcink-cloud-119-runtime:", "frontend": "npcink-cloud-119-frontend:"}
+KEYS = {
+    "api": "NPCINK_CLOUD_DEPLOYMENT_SOURCE_REVISION",
+    "frontend": "NPCINK_CLOUD_FRONTEND_REVISION",
+}
+PARENTS = {
+    "api": (BASE, "77d4f080074be99925d5956206bee3bf182dc8af76023bb6abc50d6daf8378a1"),
+    "frontend": (
+        "b4325a902e42d5923309865fa4bb685ba5276440",
+        "b7f155e6372459bbcc6d120579b958dbbdd88f22366f6c772a541949110f7c11",
+    ),
+}
+
+
+def valid(s):
+    return isinstance(s, str) and bool(re.fullmatch("[0-9a-f]{40}", s))
+
+
+class Stop(ValueError):
+    pass
+
+
+def check(ok, msg):
+    if not ok:
+        raise Stop(msg)
+
+
+def validate_archive(blob, kind):
+    check(len(blob) < 16 * 1024**2, "源码包过大")
+    total = 0
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as files:
+        for f in files:
+            path = Path(f.name)
+            total += f.size
+            allowed = path.parts[0] == ("app" if kind == "api" else "frontend") or (
+                kind == "frontend" and f.name == "package.json"
+            )
+            check(
+                allowed
+                and not path.is_absolute()
+                and not any(s.startswith(".") and s != ".well-known" for s in path.parts)
+                and (f.isdir() or f.isfile())
+                and path.suffix not in (".pem", ".key", ".p12")
+                and total < 64 * 1024**2,
+                "拒绝非源码、隐藏文件、链接或异常归档",
+            )
+    check(total > 0, "空源码包")
+
+
+def docker(*args, timeout=30):
+    return subprocess.check_output(
+        ["docker", "--context", "rootless", *args],
+        cwd=DIR,
+        stdin=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=timeout,
+    ).strip()
+
+
+def compose(*args):
+    return docker("compose", "-f", "model.yml", "-f", "cloud.json", *args, timeout=210)
+
+
+def version(config):
+    result = {}
+    for key, names in GROUPS.items():
+        for n in names:
+            svc = config["services"][n]
+            rev = svc["environment"][KEYS[key]]
+            check(
+                valid(rev)
+                and result.setdefault(key, rev) == rev
+                and svc["image"] == TAGS[key] + rev,
+                "服务版本不一致",
+            )
+    return result
+
+
+def changed_config(config, target):
+    new = copy.deepcopy(config)
+    for key, rev in target.items():
+        check(valid(rev), "非法版本")
+        for service in GROUPS[key]:
+            svc = new["services"][service]
+            svc["image"] = TAGS[key] + rev
+            svc["environment"][KEYS[key]] = rev
+    return new
+
+
+def snapshot(config):
+    vs = version(config)
+    names = set(config["services"]) | {"model"}
+    check(
+        names == {"model", "postgres", "redis", "proxy", *GROUPS["api"], "frontend"},
+        "项目服务集合不符",
+    )
+    fmt = (
+        "{{.Name}} {{.Id}} {{.State.Running}} "
+        '{{with index .State "Health"}}{{.Status}}{{else}}none{{end}} '
+        "{{.HostConfig.Privileged}} {{len .HostConfig.PortBindings}} "
+        '{{.Image}} {{index .Config.Labels "com.docker.compose.project.working_dir"}}'
+    )
+    rows = docker(
+        "inspect", "-f", fmt, *[PROJECT + "-" + n + "-1" for n in sorted(names)]
+    ).splitlines()
+    ids = {}
+    check(len(rows) == len(names), "容器缺失")
+    for n, line in zip(sorted(names), rows, strict=True):
+        x = line.split()
+        check(
+            len(x) == 8
+            and x[0] == "/" + PROJECT + "-" + n + "-1"
+            and x[2] == "true"
+            and x[3] in ("healthy", "none")
+            and x[4:6] == ["false", "0"]
+            and x[7] == str(DIR),
+            "容器未就绪或项目边界变化",
+        )
+        if n in config["services"]:
+            check(
+                x[6] == docker("image", "inspect", "-f", "{{.Id}}", config["services"][n]["image"]),
+                "镜像漂移",
+            )
+        ids[n] = x[1]
+    return vs, ids
+
+
+def state(config):
+    current, ids = snapshot(config)
+    prev = None
+    if HISTORY.exists():
+        record = json.loads(HISTORY.read_bytes())
+        if record["after"] == current:
+            prev = record["before"]
+    return dict(current=current, previous=prev, ids=ids)
+
+
+def budget():
+    group = Path("/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/npcink.slice")
+    check(
+        (group / "cpu.max").read_text().strip() == "800000 100000"
+        and int((group / "memory.max").read_text()) == 16 * 1024**3,
+        "个人资源上限变化",
+    )
+    check(
+        os.getloadavg()[0] < 8
+        and shutil.disk_usage(DIR).free >= 100 * 1024**3
+        and int(Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0])
+        >= 32 * 1024**2,
+        "共享机繁忙或空间不足",
+    )
+    limits = docker(
+        "inspect",
+        "-f",
+        "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}",
+        *docker("ps", "-q").splitlines(),
+    ).splitlines()
+    cpu, mem = zip(*(map(int, line.split()) for line in limits), strict=True)
+    check(
+        len(cpu) == 9
+        and min(cpu) > 0
+        and min(mem) > 0
+        and sum(cpu) <= 7500000000
+        and sum(mem) <= 13 * 1024**3,
+        "构建余量不足",
+    )
+
+
+def build(kind, rev, blob, recipe):
+    budget()
+    validate_archive(blob, kind)
+    tag = TAGS[kind] + rev
+    parent, digest = PARENTS[kind]
+    check(
+        docker("image", "inspect", "-f", "{{.Id}}", TAGS[kind] + parent) == "sha256:" + digest,
+        "依赖镜像漂移",
+    )
+    check(
+        re.search(r"(?m)^Driver:\s+docker\s*$", docker("buildx", "inspect", "rootless")),
+        "构建器不符",
+    )
+    if docker("image", "ls", "-q", tag):
+        check(
+            docker(
+                "image",
+                "inspect",
+                "-f",
+                '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+                tag,
+            )
+            == rev,
+            "同名镜像版本异常",
+        )
+        print("reuse", kind, rev)
+        return
+    start = time.monotonic()
+    print("build", kind, rev)
+    with tempfile.TemporaryDirectory(dir=DIR) as tmp:
+        ctx = Path(tmp)
+        with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as files:
+            for f in files:
+                if f.isfile():
+                    out = ctx / f.name
+                    out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_bytes(files.extractfile(f).read())
+                    out.chmod(0o755 if f.mode & 0o111 else 0o644)
+        for directory in ctx.rglob("*"):
+            if directory.is_dir():
+                directory.chmod(0o755)
+        (ctx / "Dockerfile").write_text(recipe)
+        docker(
+            "buildx",
+            "build",
+            "--builder",
+            "rootless",
+            "--load",
+            "--pull=false",
+            "--network=none",
+            "--platform",
+            "linux/amd64",
+            "--provenance=false",
+            "--resource",
+            "memory=2880m",
+            "--resource",
+            "cpu-quota=50000",
+            "--resource",
+            "cpu-period=100000",
+            "--build-arg",
+            "NPCINK_CLOUD_FRONTEND_REVISION=" + rev,
+            "--label",
+            "org.opencontainers.image.revision=" + rev,
+            "-t",
+            tag,
+            tmp,
+            timeout=1200,
+        )
+    print("built", kind, round(time.monotonic() - start, 1), "s")
+
+
+def write(path, value):
+    with tempfile.NamedTemporaryFile(dir=DIR, delete=False) as tmp:
+        tmp.write(json.dumps(value).encode())
+        tmp.flush()
+        os.fsync(tmp.fileno())
+    os.replace(tmp.name, path)
+
+
+def idle():
+    for service, cmd, expected in [
+        ("redis", ["redis-cli", "DBSIZE"], "0"),
+        (
+            "postgres",
+            [
+                "psql",
+                "-X",
+                "-w",
+                "-U",
+                "npcink",
+                "-d",
+                "npcink_ai_cloud",
+                "-Atc",
+                "SELECT count(*) FROM run_records "
+                "WHERE status IN ('queued','running') OR "
+                "(callback_next_attempt_at IS NOT NULL AND callback_delivered_at IS NULL)",
+            ],
+            "0",
+        ),
+    ]:
+        check(
+            docker("exec", PROJECT + "-" + service + "-1", *cmd) == expected,
+            "运行或队列非空，稍后再同步",
+        )
+
+
+def switch(config, names, original):
+    write(CONF, config)
+    compose(
+        "up",
+        "--no-deps",
+        "--pull",
+        "never",
+        "--no-build",
+        "--wait",
+        "--wait-timeout",
+        "100",
+        "-d",
+        *names,
+    )
+    revisions, now = snapshot(config)
+    check(all(now[k] == v for k, v in original.items() if k not in names), "非目标服务已变化")
+    probe = (
+        "import http.client,json;"
+        "c=http.client.HTTPConnection('proxy',8080,timeout=8);"
+        "c.request('GET','/api/health',headers={'Host':'127.0.0.1'});"
+        "d=json.load(c.getresponse());print(d['status'],"
+        "d['deployment']['frontend_revision'],d['deployment']['backend_revision'])"
+    )
+    check(
+        docker("exec", PROJECT + "-api-1", "python", "-c", probe)
+        == "healthy " + revisions["frontend"] + " " + revisions["api"][:12],
+        "代理健康或版本检查失败",
+    )
+
+
+def apply(config, target, original):
+    current = version(config)
+    new = changed_config(config, target)
+    names = [n for k in GROUPS if target[k] != current[k] for n in GROUPS[k]]
+    check(names, "无可切换服务")
+    for k in GROUPS:
+        check(
+            docker(
+                "image",
+                "inspect",
+                "-f",
+                '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+                TAGS[k] + target[k],
+            )
+            == target[k],
+            "目标镜像版本不符",
+        )
+    if "api" in names:
+        idle()
+    print("update", *names)
+    try:
+        switch(new, names, original)
+        write(HISTORY, dict(before=current, after=target))
+    except Exception:
+        print("切换失败，恢复先前镜像")
+        switch(config, names, original)
+        print("已恢复")
+        raise
+    print("healthy", target)
+
+
+def run(req):
+    check(
+        os.getuid() == 1001
+        and Path.cwd() == DIR.parent
+        and DIR.resolve() == DIR
+        and CONF.is_file()
+        and not CONF.is_symlink()
+        and CONF.stat().st_mode & 0o777 == 0o600,
+        "用户、路径或权限不符",
+    )
+    check("name=rootless" in docker("info", "-f", "{{json .SecurityOptions}}"), "非 rootless")
+    raw = CONF.read_bytes()
+    config = json.loads(raw)
+    check(config["name"] == PROJECT, "非正式开发项目")
+    before = state(config)
+    if req["action"] == "status":
+        print(json.dumps(before))
+        return
+    check(before == req["expected"], "现场已变化，请重新规划")
+    if req["action"] == "rollback":
+        target = before["previous"]
+        check(target and set(target) == set(GROUPS), "无可回退版本")
+    else:
+        check(req["action"] in ("sync", "build") and valid(req["target"]), "请求不合法")
+        target = dict(before["current"])
+        for k, b64 in req["archives"].items():
+            target[k] = req["target"]
+            build(k, target[k], base64.b64decode(b64, validate=True), req["recipes"][k])
+    check(raw == CONF.read_bytes() and before == state(config), "构建期间现场变化，未切换")
+    if req["action"] != "build":
+        apply(config, target, before["ids"])
+
+
+def main(req):
+    os.umask(0o077)
+    os.environ.clear()
+    os.environ.update(
+        HOME=str(Path.home()), PATH="/usr/bin:/bin", XDG_RUNTIME_DIR="/run/user/1001", LC_ALL="C"
+    )
+    try:
+        run(req)
+    except Exception as exc:
+        print("STOP", str(exc) if isinstance(exc, Stop) else type(exc).__name__)
+        sys.exit(1)

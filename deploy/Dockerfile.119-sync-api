@@ -1,0 +1,6 @@
+FROM npcink-cloud-119-runtime:88dbfc0d72919bbd33a52a30cfa1a25269c5bf63
+USER root
+RUN rm -r /app/app
+COPY app /app/app
+USER app
+RUN NPCINK_CLOUD_ENVIRONMENT=development python -B -c "import app.api.main"
