@@ -21,7 +21,6 @@ test('four observation views share time and site scope with one selected tab', a
   await expect(page.locator('[data-ui="editor-assist-quality-panel"]')).toContainText('65');
   expect(requests.filter(url => /\/api\/admin\/(runtime-telemetry|plugin-observability)\?/.test(url))).toHaveLength(0);
   await expect.poll(() => requests.some(url => url.includes('editor-assist-quality?') && url.includes('window_hours=336') && url.includes('site_id=site-a'))).toBe(true);
-  await page.waitForTimeout(1200); // Let the chart's initial animation settle before visual review.
   await page.screenshot({ path: testInfo.outputPath('quality-1440.png'), fullPage: true, animations: 'disabled' });
 
   for (const [label, path] of [[/Media observability|媒体观测/, 'media-observability'], [/Vector observability|向量观测/, 'vector-observability'], [/Runtime observation|运行观测/, 'usage-statistics']] as const) {
@@ -55,14 +54,15 @@ test('four observation views share time and site scope with one selected tab', a
     const firstCandidate = page.locator('[data-ui="editor-assist-quality-candidate-table"] tbody tr').first();
     await expect(firstCandidate).toBeInViewport();
     await expect(page.locator('[data-ui="editor-quality-sample-limit"]')).toContainText(/观察中|Observing/);
-    await expect(trend.locator('canvas')).toBeHidden();
+    await expect(trend.getByRole('table', { includeHidden: true })).toBeHidden();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: testInfo.outputPath(`quality-problems-${width}.png`), animations: 'disabled' });
   }
   await trend.locator('summary').press('Enter');
   await page.setViewportSize({ width: 1920, height: 1080 });
-  await expect.poll(() => page.locator('.echarts-for-react').evaluate(element => Math.abs(element.clientWidth - (element.querySelector('canvas')?.clientWidth || 0)))) .toBeLessThan(2);
-  await page.waitForTimeout(1200); // ECharts resize and animation are asynchronous.
+  await expect(trend.getByRole('table')).toBeVisible();
+  await expect(trend.locator('tbody tr')).toHaveCount(7);
+  expect(await trend.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath('quality-1920.png'), fullPage: true, animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect.poll(() => page.locator('.admin-shell-content').evaluate(element => getComputedStyle(element).paddingLeft)).toBe('0px');
@@ -127,7 +127,13 @@ test('quality keeps scope in URL and distinguishes missing samples from zero rat
   await samples.locator('summary').click();
   await expect(samples.locator('tbody tr').nth(1).locator('td')).toHaveText(['0 / 0', '—', '—']);
   await expect(samples.locator('tbody tr').nth(2).locator('td')).toHaveText(['0 / 2', '—', '0% (0 / 2)']);
-  await page.screenshot({ path: testInfo.outputPath('quality-sample-gaps-1440.png'), fullPage: true });
+  for (const [width, height] of [[1056, 640], [1440, 1050]]) {
+    await page.setViewportSize({ width, height });
+    await samples.getByRole('table').scrollIntoViewIfNeeded();
+    await expect(samples.getByRole('table')).toBeInViewport();
+    expect(await samples.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`quality-sample-gaps-${width}.png`), fullPage: true });
+  }
   await task.selectOption('title_generation');
   await expect(page).toHaveURL(/task=title_generation/);
   await expect.poll(() => requests.at(-1)).toContain('task_key=title_generation');

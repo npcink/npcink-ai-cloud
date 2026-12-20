@@ -24,8 +24,12 @@ assert.match(
 );
 assert.match(
   panelSource,
-  /<AnalyticsLineChart/,
-  'the quality section must reuse the existing analytics chart component'
+  /editor-quality-trend-samples[\s\S]*?<table[\s\S]*?item\.resolvedSessionTotal[\s\S]*?item\.sessionTotal/,
+  'the quality section must keep interval samples with distinct denominators'
+);
+assert.doesNotMatch(
+  panelSource, /AnalyticsLineChart|echarts/i,
+  'do not maintain a second rendering of the same interval samples'
 );
 assert.match(
   panelSource,

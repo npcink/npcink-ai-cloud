@@ -155,6 +155,10 @@ Required human headings (CI-enforced): **Scope**, **Boundary**, **Verification**
 [`.github/pull_request_template.md`](.github/pull_request_template.md).
 Prefer `pnpm run pr:publish` over ad-hoc bodies that drop headings.
 
+## Admin 开发成本
+
+后台以完成任务为准，能用就停。复用现有表格、表单和状态提示；无实际操作障碍或明确要求，不为美观重排、换组件、加图表或反复微调。新分析需求优先由本地 AI 通过只读 CLI 完成。必要的权限、数据正确性、错误反馈、可读性、键盘操作和验证门禁不省略。详见[按影响检查](docs/frontend-pc-scope-and-selective-verification-v1.md)。
+
 ## Admin read coverage
 
 新增或修改 Admin 可读数据时，核对并维护[只读 CLI 覆盖规范与清单](docs/engineering/admin-cli-read-coverage-v1.md)。记录同范围 CLI 入口或明确的隔离原因；不自动扩展令牌权限。
