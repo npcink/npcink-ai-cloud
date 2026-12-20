@@ -256,7 +256,7 @@ test('admin operator path smoke: queue and inspector routes stay connected', asy
   await expect(packageEditor.getByText(/^CNY \/ 30d$|^元 \/ 30天$/i)).toBeVisible();
   await expect(packageEditor.getByText(/^credits$|^积分$/i)).toBeVisible();
   await expect(packageEditor.getByText(/^days$|^天$/i)).toBeVisible();
-  await expect(packageEditor.locator('input[type="number"]')).toHaveCount(9);
+  await expect(packageEditor.locator('input[type="number"]')).toHaveCount(5);
   await packageEditor.getByRole('spinbutton', { name: /^(Sales price|销售价格)/i }).fill('1');
   await expect(packageEditor.getByText(subscriptionImpactText)).toBeVisible();
   const parameterGrid = packageEditor.locator('[data-ui="plan-parameter-grid"]').first();
@@ -525,7 +525,7 @@ test('admin navigation stays customer-first', async ({ page }) => {
   await page.goto('/admin/subscriptions');
   const main = page.locator('main');
   await expect(adminPrimaryNav.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
-  await expect(workspaceTabs.getByRole('link')).toHaveCount(5);
+  await expect(workspaceTabs.getByRole('link')).toHaveCount(4);
   expect(await workspaceTabs.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([
     '/admin/coverage', '/admin/subscriptions', '/admin/plans', '/admin/economics',
   ]);
@@ -559,7 +559,7 @@ test('admin operator path stays usable on mobile viewport', async ({ page }) => 
   await page.goto('/admin/subscriptions');
   const mobileWorkspaceTabs = page.locator('[data-ui="admin-workspace-navigation"]');
   await expect(mobileWorkspaceTabs).toBeVisible();
-  await expect(mobileWorkspaceTabs.getByRole('link')).toHaveCount(5);
+  await expect(mobileWorkspaceTabs.getByRole('link')).toHaveCount(4);
   expect(await mobileWorkspaceTabs.getByRole('link').evaluateAll(links => links.map(link => link.getAttribute('href')))).toEqual([
     '/admin/coverage', '/admin/subscriptions', '/admin/plans', '/admin/economics',
   ]);
