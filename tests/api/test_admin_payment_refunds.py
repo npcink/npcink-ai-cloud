@@ -135,11 +135,11 @@ def test_admin_refund_projection_and_post_both_enforce_blockers(tmp_path, monkey
     assert response.json()["error_code"] == f"admin.payment_refund.{blocked}"
 
 
-def test_admin_credit_pack_projection_blocks_consumed_credits(tmp_path, monkeypatch):
+def test_admin_credit_purchase_projection_blocks_consumed_credits(tmp_path, monkeypatch):
     database_url, client, service, _, path = _setup(tmp_path)
     _enable(monkeypatch)
-    order = service.create_credit_pack_payment_order(
-        account_id="acct_refund_admin", pack_id="pack_small", audit_context=_audit("admin-pack"),
+    order = service.create_credit_payment_order(
+        account_id="acct_refund_admin", ai_credits=9900, audit_context=_audit("admin-pack"),
     )
     order_id = str(order["order_id"])
     service.mark_payment_order_paid(

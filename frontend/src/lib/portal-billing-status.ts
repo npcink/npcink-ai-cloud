@@ -4,6 +4,10 @@
  * can prove behavior without mounting the full Next client tree.
  */
 
+export function canPurchaseCredits(context?: { allowed_actions: string[] } | null): boolean {
+  return context?.allowed_actions?.includes('manage_billing') === true;
+}
+
 export type BillingTranslateFn = (
   key: string,
   params?: Record<string, string>,
@@ -56,7 +60,7 @@ export function resolveBillingPressureCta(options: {
     return {
       href: '/portal/billing?action=credits',
       kind: 'buy_credits',
-      label: options.t('portal.usage.credit_pack_buy_action', {}, 'Buy credits'),
+      label: options.t('portal.usage.credit_purchase_buy_action', {}, 'Buy credits'),
     };
   }
   return {

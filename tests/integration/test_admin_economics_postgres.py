@@ -103,8 +103,8 @@ def test_economics_aggregates_read_only_on_postgres(portal_database):
             )
         orders = [
             ("paid", "pro", 100, "CNY", START, None),
-            ("refunded", "pack_small", 50, "CNY", START, {}),
-            ("paid", "custom", 30, "CNY", START, {"purchase_kind": "credit_pack"}),
+            ("refunded", "free", 50, "CNY", START, {"purchase_kind": "credit_purchase"}),
+            ("paid", "custom", 30, "CNY", START, {"purchase_kind": "credit_purchase"}),
             ("paid", "packX", 7, "CNY", START, None),
             ("paid", "pro", 999, "USD", START, None),
             ("pending", "pro", 999, "CNY", START, None),
@@ -166,7 +166,7 @@ def test_economics_aggregates_read_only_on_postgres(portal_database):
     }
     revenue = _load_revenue(url, month_start=START, month_end=END)
     assert revenue["subscription_revenue_cny"] == 107
-    assert revenue["credit_pack_revenue_cny"] == 80
+    assert revenue["credit_purchase_revenue_cny"] == 80
     assert revenue["refunds_cny"] == 20
     assert revenue["net_revenue_cny"] == 167
     assert revenue["active_paid_accounts"] == revenue["trialing_accounts"] == 1

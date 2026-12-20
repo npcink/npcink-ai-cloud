@@ -24,7 +24,7 @@ for (const boundary of [
   'usePortalCommercialCatalog',
   'usePortalPaymentOrders',
   'PortalPackageChangePanel',
-  'PortalCreditPackDialog',
+  'PortalCreditPurchaseDialog',
   'PortalTrialEligibilityPanel',
   'PortalPaymentOrderHistory',
 ]) {
@@ -32,7 +32,7 @@ for (const boundary of [
 }
 
 assert.doesNotMatch(billingSource, /PortalPackageChangePanel/);
-assert.doesNotMatch(billingSource, /PortalCreditPackDialog/);
+assert.doesNotMatch(billingSource, /PortalCreditPurchaseDialog/);
 assert.doesNotMatch(billingSource, /PortalTrialEligibilityPanel/);
 assert.doesNotMatch(billingSource, /PortalPaymentOrderHistory/);
 assert.doesNotMatch(billingSource, /portalClient\.listAccountPaymentOrders/);

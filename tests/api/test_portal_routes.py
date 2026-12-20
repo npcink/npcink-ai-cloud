@@ -692,8 +692,8 @@ def test_commercial_order_limit_is_shared_by_account_and_preserves_replay(tmp_pa
     principal_id = str(grant["principal_id"])
     requests = [
         ("/portal/v1/account/subscription-orders", {"offer_id": "pro_monthly_v1"}),
-        ("/portal/v1/account/credit-pack-orders", {"pack_id": "pack_small"}),
-        (f"/portal/v1/sites/{site_id}/credit-pack-orders", {"pack_id": "pack_medium"}),
+        ("/portal/v1/account/credit-orders", {"ai_credits": 9900}),
+        (f"/portal/v1/sites/{site_id}/credit-orders", {"ai_credits": 35000}),
     ]
     for index, (path, payload) in enumerate(requests):
         response = client.post(
@@ -772,8 +772,6 @@ def test_commercial_emergency_stop_masks_catalogs_blocks_new_writes_and_recovers
     settings.commercial_emergency_stop = True
     for path in (
         "/portal/v1/account/plan-offers",
-        "/portal/v1/account/credit-packs",
-        f"/portal/v1/sites/{site_id}/credit-packs",
     ):
         response = client.get(path, headers=headers)
         assert response.status_code == 200, response.text
@@ -788,8 +786,8 @@ def test_commercial_emergency_stop_masks_catalogs_blocks_new_writes_and_recovers
     for index, (path, payload) in enumerate(
         [
             ("/portal/v1/account/subscription-orders", {"offer_id": "pro_monthly_v1"}),
-            ("/portal/v1/account/credit-pack-orders", {"pack_id": "pack_small"}),
-            (f"/portal/v1/sites/{site_id}/credit-pack-orders", {"pack_id": "pack_small"}),
+            ("/portal/v1/account/credit-orders", {"ai_credits": 9900}),
+            (f"/portal/v1/sites/{site_id}/credit-orders", {"ai_credits": 9900}),
             ("/portal/v1/account/plan-trials", {"tier_id": "plus"}),
         ]
     ):
@@ -811,8 +809,8 @@ def test_commercial_emergency_stop_masks_catalogs_blocks_new_writes_and_recovers
     for index, (path, payload) in enumerate(
         [
             ("/portal/v1/account/subscription-orders", {"offer_id": "pro_monthly_v1"}),
-            ("/portal/v1/account/credit-pack-orders", {"pack_id": "pack_small"}),
-            (f"/portal/v1/sites/{site_id}/credit-pack-orders", {"pack_id": "pack_small"}),
+            ("/portal/v1/account/credit-orders", {"ai_credits": 9900}),
+            (f"/portal/v1/sites/{site_id}/credit-orders", {"ai_credits": 9900}),
         ]
     ):
         recovered = client.post(
@@ -869,8 +867,8 @@ def test_commercial_durable_order_replays_after_receipt_loss_during_stop(
     site_id = str(grant["portal_site_id"])
     path, payload = {
         "subscription": ("/portal/v1/account/subscription-orders", {"offer_id": "pro_monthly_v1"}),
-        "account_pack": ("/portal/v1/account/credit-pack-orders", {"pack_id": "pack_small"}),
-        "site_pack": (f"/portal/v1/sites/{site_id}/credit-pack-orders", {"pack_id": "pack_small"}),
+        "account_pack": ("/portal/v1/account/credit-orders", {"ai_credits": 9900}),
+        "site_pack": (f"/portal/v1/sites/{site_id}/credit-orders", {"ai_credits": 9900}),
     }[order_kind]
     key = "durable-original-key"
     headers = build_portal_headers(principal_id=principal_id, site_id=site_id, idempotency_key=key)
@@ -931,8 +929,8 @@ def test_commercial_durable_order_replays_after_receipt_loss_during_stop(
     assert replay.json()["data"] == original_data
     changed_payload = {
         **payload,
-        ("offer_id" if order_kind == "subscription" else "pack_id"): (
-            "plus_monthly_v1" if order_kind == "subscription" else "pack_medium"
+        ("offer_id" if order_kind == "subscription" else "ai_credits"): (
+            "plus_monthly_v1" if order_kind == "subscription" else 35000
         ),
     }
     conflict = client.post(path, json=changed_payload, headers=headers)
@@ -963,10 +961,10 @@ def test_commercial_durable_order_replays_after_receipt_loss_during_stop(
                     audit_context=context,
                 )
             else:
-                service.create_credit_pack_payment_order(
+                service.create_credit_payment_order(
                     account_id=account,
                     site_id=site,
-                    pack_id="pack_small",
+                    ai_credits=9900,
                     audit_context=context,
                 )
         assert caught.value.error_code == "portal.idempotency_conflict"
@@ -974,9 +972,9 @@ def test_commercial_durable_order_replays_after_receipt_loss_during_stop(
         from app.domain.portal_idempotency import build_portal_request_fingerprint
 
         alternate_path = (
-            f"/portal/v1/sites/{site_id}/credit-pack-orders"
+            f"/portal/v1/sites/{site_id}/credit-orders"
             if order_kind == "account_pack"
-            else "/portal/v1/account/credit-pack-orders"
+            else "/portal/v1/account/credit-orders"
         )
         context.path = alternate_path
         context.request_fingerprint = build_portal_request_fingerprint(
@@ -986,10 +984,10 @@ def test_commercial_durable_order_replays_after_receipt_loss_during_stop(
             site_id=site_id,
         )
         with pytest.raises(CommercialConflictError) as route_conflict:
-            service.create_credit_pack_payment_order(
+            service.create_credit_payment_order(
                 account_id="durable_replay",
                 site_id=site_id,
-                pack_id="pack_small",
+                ai_credits=9900,
                 audit_context=context,
             )
         assert route_conflict.value.error_code == "portal.idempotency_conflict"
@@ -1017,8 +1015,8 @@ def test_commercial_unfinished_claim_without_order_still_fails_closed(tmp_path: 
         claim_portal_mutation,
     )
 
-    path = "/portal/v1/account/credit-pack-orders"
-    payload = {"pack_id": "pack_small"}
+    path = "/portal/v1/account/credit-orders"
+    payload = {"ai_credits": 9900}
     settings = client.app.state.services.settings
     claim_portal_mutation(
         database_url=database_url,
@@ -8390,7 +8388,7 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
     }
     assert legend_categories >= {
         "ai_usage",
-        "credit_pack_purchase",
+        "credit_purchase",
         "refund_adjustment",
         "operator_adjustment",
     }
@@ -8573,7 +8571,7 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
             run_id="run-portal-ledger-1",
             provider_call_id=None,
             event_type=CREDIT_LEDGER_EVENT_GRANT,
-            source_type="credit_pack",
+            source_type="credit_purchase",
             source_id="grant-not-a-service-event",
             ai_credit_delta=100,
             quantity=100,
@@ -8810,51 +8808,22 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
         session.delete(excluded_grant)
         session.commit()
 
-    credit_packs_response = client.get(
-        "/portal/v1/sites/site_portal_reads/credit-packs",
-        headers=portal_reads_headers(),
-    )
-    assert credit_packs_response.status_code == 200
-    credit_packs_data = credit_packs_response.json()["data"]
-    _assert_no_portal_commercial_internal_fields(credit_packs_data)
-    assert credit_packs_data["catalog_version"] == "ai-credit-packs-v1"
-    assert {item["pack_id"] for item in credit_packs_data["items"]} >= {
-        "pack_small",
-        "pack_medium",
-        "pack_large",
-    }
-    assert all(int(item["validity_days"]) > 0 for item in credit_packs_data["items"])
-
-    account_credit_packs_response = client.get(
-        "/portal/v1/account/credit-packs",
-        headers=portal_reads_headers(site_id=""),
-    )
-    assert account_credit_packs_response.status_code == 200
-    account_credit_packs_data = account_credit_packs_response.json()["data"]
-    _assert_no_portal_identity_wrapper(account_credit_packs_data)
-    assert {item["pack_id"] for item in account_credit_packs_data["items"]} >= {
-        "pack_small",
-        "pack_medium",
-        "pack_large",
-    }
-    assert all(int(item["validity_days"]) > 0 for item in account_credit_packs_data["items"])
-
-    credit_pack_order_response = client.post(
-        "/portal/v1/sites/site_portal_reads/credit-pack-orders",
-        json={"pack_id": "pack_small"},
+    credit_order_response = client.post(
+        "/portal/v1/sites/site_portal_reads/credit-orders",
+        json={"ai_credits": 9900},
         headers=portal_reads_headers(
             idempotency_key="portal-credit-pack-order-001",
         ),
     )
-    assert credit_pack_order_response.status_code == 200, credit_pack_order_response.text
-    credit_pack_order = credit_pack_order_response.json()["data"]["order"]
+    assert credit_order_response.status_code == 200, credit_order_response.text
+    credit_order = credit_order_response.json()["data"]["order"]
     _assert_no_portal_commercial_internal_fields(
-        credit_pack_order_response.json()["data"]
+        credit_order_response.json()["data"]
     )
-    assert credit_pack_order["purchase_kind"] == "credit_pack"
-    assert credit_pack_order["credit_pack"]["ai_credits"] == 10000
-    assert credit_pack_order["target_subscription_id"] == "sub_portal_reads"
-    assert credit_pack_order["status_detail"]["code"] == "awaiting_payment_confirmation"
+    assert credit_order["purchase_kind"] == "credit_purchase"
+    assert credit_order["credit_purchase"]["ai_credits"] == 9900
+    assert credit_order["target_subscription_id"] == "sub_portal_reads"
+    assert credit_order["status_detail"]["code"] == "awaiting_payment_confirmation"
 
     payment_orders_response = client.get(
         "/portal/v1/sites/site_portal_reads/payment-orders?limit=10",
@@ -8864,7 +8833,7 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
     payment_orders = payment_orders_response.json()["data"]
     _assert_no_portal_commercial_internal_fields(payment_orders)
     assert payment_orders["pagination"]["total"] == 1
-    assert payment_orders["items"][0]["order_id"] == credit_pack_order["order_id"]
+    assert payment_orders["items"][0]["order_id"] == credit_order["order_id"]
     assert payment_orders["items"][0]["status"] == "pending"
     assert payment_orders["items"][0]["status_detail"]["next_action"] == (
         "provider_payment_or_callback"
@@ -8872,7 +8841,7 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
     assert payment_orders["items"][0]["available_actions"] == ["cancel"]
 
     mark_paid_response = client.post(
-        f"/internal/service/payments/orders/{credit_pack_order['order_id']}/mark-paid",
+        f"/internal/service/payments/orders/{credit_order['order_id']}/mark-paid",
         json={
             "provider_trade_no": "202606230000000002",
             "provider_event_id": "portal-credit-pack-paid",
@@ -8881,9 +8850,9 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
         headers=build_internal_headers(idempotency_key="portal-credit-pack-paid-001"),
     )
     assert mark_paid_response.status_code == 200, mark_paid_response.text
-    assert mark_paid_response.json()["data"]["credit_ledger_entry"]["ai_credit_delta"] == 10000.0
+    assert mark_paid_response.json()["data"]["credit_ledger_entry"]["ai_credit_delta"] == 9900.0
     assert mark_paid_response.json()["data"]["credit_ledger_entry"]["category"] == (
-        "credit_pack_purchase"
+        "credit_purchase"
     )
 
     paid_payment_orders_response = client.get(
@@ -8901,75 +8870,75 @@ def test_portal_summary_usage_entitlements_and_audit_routes(tmp_path: Path) -> N
     )
     assert refreshed_credit_ledger_response.status_code == 200
     refreshed_ledger = refreshed_credit_ledger_response.json()["data"]
-    assert refreshed_ledger["summary"]["granted_ai_credits"] == 10000.0
+    assert refreshed_ledger["summary"]["granted_ai_credits"] == 9900.0
     assert refreshed_ledger["summary"]["net_used_ai_credits"] == 0.0
     assert (
-        refreshed_ledger["summary"]["category_totals"]["credit_pack_purchase"]["net_ai_credit_delta"]
-        == 10000.0
+        refreshed_ledger["summary"]["category_totals"]["credit_purchase"]["net_ai_credit_delta"]
+        == 9900.0
     )
-    assert "credit_pack_purchase" in {item["source_type"] for item in refreshed_ledger["items"]}
-    credit_pack_ledger_item = next(
-        item for item in refreshed_ledger["items"] if item["source_type"] == "credit_pack_purchase"
+    assert "credit_purchase" in {item["source_type"] for item in refreshed_ledger["items"]}
+    credit_purchase_ledger_item = next(
+        item for item in refreshed_ledger["items"] if item["source_type"] == "credit_purchase"
     )
-    assert "feature_key" not in credit_pack_ledger_item
+    assert "feature_key" not in credit_purchase_ledger_item
     with get_session(database_url) as session:
-        credit_pack_entries = list(
+        credit_purchase_entries = list(
             session.scalars(
                 select(CreditLedgerEntry).where(
-                    CreditLedgerEntry.source_type == "credit_pack_purchase"
+                    CreditLedgerEntry.source_type == "credit_purchase"
                 )
             )
         )
-        assert len(credit_pack_entries) == 1
+        assert len(credit_purchase_entries) == 1
 
-    unselected_account_credit_pack_order_response = client.post(
-        "/portal/v1/account/credit-pack-orders",
-        json={"pack_id": "pack_medium"},
+    unselected_account_credit_order_response = client.post(
+        "/portal/v1/account/credit-orders",
+        json={"ai_credits": 35000},
         headers=portal_reads_headers(
             idempotency_key="portal-account-credit-pack-order-unselected-001",
             site_id="",
         ),
     )
-    assert unselected_account_credit_pack_order_response.status_code == 409
-    assert unselected_account_credit_pack_order_response.json()["error_code"] == (
+    assert unselected_account_credit_order_response.status_code == 409
+    assert unselected_account_credit_order_response.json()["error_code"] == (
         "portal.site_selection_required"
     )
 
-    account_credit_pack_order_response = client.post(
-        "/portal/v1/account/credit-pack-orders",
-        json={"pack_id": "pack_medium"},
+    account_credit_order_response = client.post(
+        "/portal/v1/account/credit-orders",
+        json={"ai_credits": 35000},
         headers=portal_reads_headers(
             idempotency_key="portal-account-credit-pack-order-001",
         ),
     )
-    assert account_credit_pack_order_response.status_code == 200
-    account_credit_pack_order_data = account_credit_pack_order_response.json()["data"]
-    _assert_no_portal_identity_wrapper(account_credit_pack_order_data)
-    _assert_no_portal_commercial_internal_fields(account_credit_pack_order_data)
-    assert account_credit_pack_order_data["order"]["purchase_kind"] == "credit_pack"
-    assert account_credit_pack_order_data["order"]["credit_pack"]["pack_id"] == "pack_medium"
-    assert account_credit_pack_order_data["order"]["site_id"] == "site_portal_reads"
-    assert account_credit_pack_order_data["order"]["available_actions"] == ["cancel"]
+    assert account_credit_order_response.status_code == 200
+    account_credit_order_data = account_credit_order_response.json()["data"]
+    _assert_no_portal_identity_wrapper(account_credit_order_data)
+    _assert_no_portal_commercial_internal_fields(account_credit_order_data)
+    assert account_credit_order_data["order"]["purchase_kind"] == "credit_purchase"
+    assert account_credit_order_data["order"]["credit_purchase"]["ai_credits"] == 35000
+    assert account_credit_order_data["order"]["site_id"] == "site_portal_reads"
+    assert account_credit_order_data["order"]["available_actions"] == ["cancel"]
 
-    cancel_account_credit_pack_order_response = client.post(
+    cancel_account_credit_order_response = client.post(
         (
             "/portal/v1/account/payment-orders/"
-            f"{account_credit_pack_order_data['order']['order_id']}/cancellation"
+            f"{account_credit_order_data['order']['order_id']}/cancellation"
         ),
         json={},
         headers=portal_reads_headers(
             idempotency_key="portal-account-credit-pack-order-cancel-001",
         ),
     )
-    assert cancel_account_credit_pack_order_response.status_code == 200
-    canceled_account_credit_pack_order = cancel_account_credit_pack_order_response.json()["data"][
+    assert cancel_account_credit_order_response.status_code == 200
+    canceled_account_credit_order = cancel_account_credit_order_response.json()["data"][
         "order"
     ]
-    assert canceled_account_credit_pack_order["status"] == "canceled"
-    assert canceled_account_credit_pack_order["available_actions"] == []
-    assert canceled_account_credit_pack_order["checkout_url"] == ""
+    assert canceled_account_credit_order["status"] == "canceled"
+    assert canceled_account_credit_order["available_actions"] == []
+    assert canceled_account_credit_order["checkout_url"] == ""
     _assert_no_portal_commercial_internal_fields(
-        cancel_account_credit_pack_order_response.json()["data"]
+        cancel_account_credit_order_response.json()["data"]
     )
 
     audit_response = client.get(
@@ -9386,4 +9355,73 @@ def test_addon_explicit_activation_is_deferred_and_atomic(
                 assert site is not None and site.status == "inactive"
         replay = client.post("/portal/v1/addon-connections/exchange", json=exchange_payload)
         assert replay.status_code == 403
+    dispose_engine(database_url)
+
+
+def test_free_account_buys_exact_credit_quantity_without_price_input(tmp_path: Path) -> None:
+    _, client = _build_client(tmp_path)
+    grant = _commercial_guard_account(client, "exact_quantity")
+    path = "/portal/v1/account/credit-orders"
+
+    def submit(payload: dict[str, object], key: str):
+        return client.post(path, json=payload, headers=build_portal_headers(
+            principal_id=str(grant["principal_id"]), site_id=str(grant["portal_site_id"]),
+            idempotency_key=key,
+        ))
+
+    for i, invalid in enumerate([0, -1, 150001, True, 1.5, "137", None]):
+        assert submit({"ai_credits": invalid}, f"bad-quantity-{i}").status_code == 422
+    for extra in ("amount", "currency", "pack_id", "validity_days"):
+        assert submit({"ai_credits": 137, extra: 1}, f"bad-{extra}").status_code == 422
+    for quantity in (1, 137, 150000):
+        result = submit({"ai_credits": quantity}, f"purchase-{quantity}")
+        assert result.status_code == 200, result.text
+        order = result.json()["data"]["order"]
+        assert order["amount"] == quantity / 100
+        assert order["currency"] == "CNY"
+        assert order["credit_purchase"]["ai_credits"] == quantity
+        assert order["credit_purchase"]["validity_days"] == 365
+    assert submit({"ai_credits": 138}, "purchase-137").status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("budget", "paused", "expected"),
+    [(0, False, 0), (499, False, 0), (500, False, 500), (500, True, 0)],
+)
+def test_first_active_addon_exchange_bonus(
+    tmp_path: Path, budget: int, paused: bool, expected: int,
+) -> None:
+    database_url, client = _build_client(tmp_path, settings_overrides={
+        'first_connection_bonus_budget': budget, 'commercial_emergency_stop': paused,
+    })
+    email = 'new-site-bonus@example.com'
+    request = _request_portal_registration_code(client, email=email, headers={
+        'x-npcink-debug-portal-link': '1', 'x-npcink-dev-login-code': '1',
+    })
+    _verify_portal_registration_code(client, email=email, code=str(request['code']))
+    account = str(_ACCESS_BY_EMAIL[email]['account_id'])
+    service = CommercialService(database_url, settings=client.app.state.services.settings)
+    assert service.get_portal_account_quota_summary(account)['ai_credits']['total_remaining'] == 300
+    for n in range(2):
+        if n:
+            client.app.state.services.settings.commercial_emergency_stop = False
+            client.app.state.services.settings.first_connection_bonus_budget = 5000
+        _connect_wordpress_addon(client, account_id=account, site_url='https://bonus.example.com',
+                                 site_name='Bonus', state=f'addon-bonus-state-{n}',
+                                 idempotency_key=f'addon-bonus-{n}')
+        credit = service.get_portal_account_quota_summary(account)['ai_credits']
+        assert credit['package_remaining'] == 300 and credit['paid_remaining'] == 0
+        assert credit['bonus_remaining'] == expected
+        assert credit['total_remaining'] == 300 + expected
+    with get_session(database_url) as session:
+        grants = list(session.scalars(select(CreditLedgerEntry).where(
+            CreditLedgerEntry.source_type == 'first_connection_bonus',
+        )))
+        assert len(grants) == int(bool(expected))
+        if expected:
+            assert grants[0].ai_credit_delta == 500
+            assert grants[0].event_type == 'grant'
+            assert datetime.fromisoformat(credit['bonus_expires_at']).replace(tzinfo=None) == (
+                grants[0].created_at.replace(tzinfo=None) + timedelta(days=90)
+            )
     dispose_engine(database_url)

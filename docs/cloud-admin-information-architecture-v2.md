@@ -88,7 +88,6 @@ Primary entry: Commercial records (`/admin/subscriptions`)
 - Service status tab: Service operations (`/admin/coverage`)
 - Subscriptions tab: Subscription operations (`/admin/subscriptions`)
 - Packages tab: Package catalog (`/admin/plans`)
-- Credit packs tab: AI credit packs (`/admin/credit-packs`)
 
 The Commercial records workspace carries one quiet Phase 1 development-freeze
 note under its tabs: new commercial features are paused while existing
@@ -108,13 +107,11 @@ ADR-037.
 Subscription operations owns the commercial lifecycle and billing-evidence
 queue. It keeps its own route, URL-owned filters, risk ordering, page model,
 and detail return path. Service operations, subscription operations, package
-catalog, and AI credit packs are sibling tabs under Commercial records: the
+catalog, and economics are sibling tabs under Commercial records: the
 tab grouping is presentation-level navigation, not a parent-child object
 relationship, and must not merge routes, data ownership, or each other's
 default ordering. Package catalog owns package definition, limits, and
-package-scoped subscription follow-up. AI credit packs owns the purchasable
-credit-pack configuration, including price, credits, validity, visibility, and
-package fit.
+package-scoped subscription follow-up. Credits are purchased by quantity in Portal.
 
 ### 4.3 Runtime & Observability
 
@@ -288,7 +285,6 @@ consolidation.
 | `/admin/customer-notifications` | Customer Operations | `configuration` | Customers (Customer notices tab) | Select customers, preview immutable recipients, confirm immediate service notices, and inspect the original batch and delivery history |
 | `/admin/support-requests/[requestId]` | Customer Operations | `detail` | Customers (Tickets tab) | Keep; timeline-first ticket detail |
 | `/admin/plans` | Customer Operations | `queue` | Commercial records (Packages tab) | Canonical catalog plus shared package-management workbench |
-| `/admin/credit-packs` | Customer Operations | `configuration` | Commercial records (Credit packs tab) | Independent purchasable credit-pack directory; edit one pack at a time |
 | `/admin/economics` | Customer Operations | `diagnostic` | Commercial records (Unit economics tab) | Read-only monthly usage and receipts; browser-only bill allocation; current subscription count snapshots; no commercial writes |
 | `/admin/ai-resources` | Configuration | `queue` | External capabilities | Keep model-provider connections and model visibility together |
 | `/admin/external-services` | Configuration | `configuration` | External capabilities (Search and images tab) | Fixed Cloud runtime service directory for web search and stock-image sources |

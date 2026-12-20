@@ -65,6 +65,7 @@ from app.domain.agent_workflow_metadata import (
     get_workflow_metadata,
 )
 from app.domain.commercial.audit_context import ServiceAuditContext
+from app.domain.commercial.credits import MAX_CREDIT_QUANTITY
 from app.domain.commercial.errors import (
     CommercialConflictError,
     CommercialPermissionError,
@@ -285,8 +286,9 @@ class PortalAIInsightAnalyzePayload(BaseModel):
     force_refresh: bool = False
 
 
-class PortalCreditPackOrderPayload(BaseModel):
-    pack_id: str = ""
+class PortalCreditPurchaseOrderPayload(BaseModel):
+    model_config = {"extra": "forbid"}
+    ai_credits: int = Field(strict=True, ge=1, le=MAX_CREDIT_QUANTITY)
     provider: str = "alipay"
 
 
@@ -507,46 +509,14 @@ def _portal_pagination_data(value: object) -> dict[str, object]:
     }
 
 
-def _portal_credit_pack_data(value: object) -> dict[str, object]:
-    pack = _dict_value(value)
+def _portal_credit_purchase_data(value: object) -> dict[str, object]:
+    purchase = _dict_value(value)
     return {
-        "pack_id": str(pack.get("pack_id") or ""),
-        "label": str(pack.get("label") or ""),
-        "ai_credits": int(pack.get("ai_credits") or 0),
-        "amount": float(pack.get("amount") or 0),
-        "currency": str(pack.get("currency") or ""),
-        "validity_days": int(pack.get("validity_days") or 0),
-        "recommended_for_tiers": [
-            str(item) for item in _object_list(pack.get("recommended_for_tiers"))
-        ],
-        "active": bool(pack.get("active")),
-        "period_policy": str(pack.get("period_policy") or ""),
-        "grant_event_type": str(pack.get("grant_event_type") or ""),
-        "catalog_version": str(pack.get("catalog_version") or ""),
+        "ai_credits": int(purchase.get("ai_credits") or 0),
+        "amount": float(purchase.get("amount") or 0),
+        "currency": str(purchase.get("currency") or ""),
+        "validity_days": int(purchase.get("validity_days") or 0),
     }
-
-
-def _portal_credit_pack_catalog_data(
-    value: object,
-    *,
-    site_id: str = "",
-) -> dict[str, object]:
-    catalog = _dict_value(value)
-    data: dict[str, object] = {
-        "commercial_available": catalog.get("commercial_available", True),
-        "catalog_version": str(catalog.get("catalog_version") or ""),
-        "period_policy": str(catalog.get("period_policy") or ""),
-        "expiry_policy": str(catalog.get("expiry_policy") or ""),
-        "default_validity_days": int(catalog.get("default_validity_days") or 0),
-        "grant_event_type": str(catalog.get("grant_event_type") or ""),
-        "items": [
-            _portal_credit_pack_data(item)
-            for item in _object_list(catalog.get("items"))
-        ],
-    }
-    if site_id:
-        data["site_id"] = site_id
-    return data
 
 
 def _portal_plan_offer_data(value: object) -> dict[str, object]:
@@ -592,9 +562,6 @@ def _portal_plan_comparison_tier_data(value: object) -> dict[str, object]:
             for key in (
                 "monthly_points",
                 "site_limit",
-                "knowledge_article_limit",
-                "concurrency_limit",
-                "batch_item_limit",
             )
         },
         "amount": tier.get("amount"),
@@ -677,7 +644,7 @@ def _portal_payment_order_data(value: object) -> dict[str, object]:
     order = _dict_value(value)
     metadata = _dict_value(order.get("metadata"))
     status_detail = _dict_value(order.get("status_detail"))
-    credit_pack = order.get("credit_pack") or metadata.get("credit_pack")
+    credit_purchase = order.get("credit_purchase") or metadata.get("credit_purchase")
     data: dict[str, object] = {
         "order_id": str(order.get("order_id") or ""),
         "site_id": str(order.get("site_id") or ""),
@@ -717,8 +684,8 @@ def _portal_payment_order_data(value: object) -> dict[str, object]:
         "created_at": str(order.get("created_at") or ""),
         "updated_at": str(order.get("updated_at") or ""),
     }
-    if credit_pack:
-        data["credit_pack"] = _portal_credit_pack_data(credit_pack)
+    if credit_purchase:
+        data["credit_purchase"] = _portal_credit_purchase_data(credit_purchase)
     return data
 
 
@@ -4310,34 +4277,10 @@ async def get_portal_account_credit_event_days(
     )
 
 
-@router.get("/account/credit-packs")
-async def list_portal_account_credit_packs(request: Request) -> Any:
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=False,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    account_access = _resolve_portal_account_access_without_site(
-        request,
-        principal_id=auth.principal_id,
-        selected_site_id=auth.site_id,
-        required_action=USER_ALLOWED_ACTION_VIEW_BILLING,
-    )
-    if isinstance(account_access, JSONResponse):
-        return account_access
-    result = await run_in_threadpool(_get_commercial_service(request).list_credit_packs)
-    return _portal_route_envelope(
-        message="portal account credit packs loaded",
-        data=_portal_credit_pack_catalog_data(result),
-    )
-
-
-@router.post("/account/credit-pack-orders")
-async def create_portal_account_credit_pack_order(
+@router.post("/account/credit-orders")
+async def create_portal_account_credit_order(
     request: Request,
-    payload: PortalCreditPackOrderPayload,
+    payload: PortalCreditPurchaseOrderPayload,
 ) -> Any:
     same_origin = _portal_same_origin_guard(request, always=True)
     if same_origin is not None:
@@ -4376,9 +4319,9 @@ async def create_portal_account_credit_pack_order(
         return replay
     try:
         order = await run_in_threadpool(
-            _get_commercial_service(request).create_credit_pack_payment_order,
+            _get_commercial_service(request).create_credit_payment_order,
             account_id=account_id,
-            pack_id=payload.pack_id,
+            ai_credits=payload.ai_credits,
             provider=payload.provider,
             site_id=selected_site_id,
             audit_context=_build_portal_audit_context(request, auth.principal_id),
@@ -4395,7 +4338,7 @@ async def create_portal_account_credit_pack_order(
             _release_unexecuted_commercial_claim(request)
         return _service_error_response(error, request=request)
     return _portal_route_envelope(
-        message="portal account credit pack payment order created",
+        message="portal account credit purchase payment order created",
         data={"order": _portal_payment_order_data(order)},
     )
 
@@ -5833,30 +5776,6 @@ async def get_portal_site_credit_ledger(
     )
 
 
-@router.get("/sites/{site_id}/credit-packs")
-async def list_portal_site_credit_packs(request: Request, site_id: str) -> Any:
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=False,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    access = _authorize_portal_site_access(
-        request,
-        site_id=site_id,
-        principal_id=auth.principal_id,
-        required_action=USER_ALLOWED_ACTION_VIEW_BILLING,
-    )
-    if isinstance(access, JSONResponse):
-        return access
-    result = await run_in_threadpool(_get_commercial_service(request).list_credit_packs)
-    return _portal_route_envelope(
-        message="portal credit packs loaded",
-        data=_portal_credit_pack_catalog_data(result, site_id=site_id),
-    )
-
-
 @router.get("/sites/{site_id}/payment-orders")
 async def list_portal_site_payment_orders(
     request: Request,
@@ -5899,11 +5818,11 @@ async def list_portal_site_payment_orders(
     )
 
 
-@router.post("/sites/{site_id}/credit-pack-orders")
-async def create_portal_site_credit_pack_order(
+@router.post("/sites/{site_id}/credit-orders")
+async def create_portal_site_credit_order(
     request: Request,
     site_id: str,
-    payload: PortalCreditPackOrderPayload,
+    payload: PortalCreditPurchaseOrderPayload,
 ) -> Any:
     same_origin = _portal_same_origin_guard(request)
     if same_origin is not None:
@@ -5932,10 +5851,10 @@ async def create_portal_site_credit_pack_order(
         return replay
     try:
         order = await run_in_threadpool(
-            _get_commercial_service(request).create_credit_pack_payment_order,
+            _get_commercial_service(request).create_credit_payment_order,
             account_id=str(access.get("account_id") or ""),
             site_id=site_id,
-            pack_id=payload.pack_id,
+            ai_credits=payload.ai_credits,
             provider=payload.provider,
             audit_context=_build_portal_audit_context(request, auth.principal_id),
             replay_only=bool(getattr(request.state, "portal_idempotency_reconciliation", False)),
@@ -5951,7 +5870,7 @@ async def create_portal_site_credit_pack_order(
             _release_unexecuted_commercial_claim(request)
         return _service_error_response(error, request=request)
     return _portal_route_envelope(
-        message="portal credit pack payment order created",
+        message="portal credit purchase payment order created",
         data={"site_id": site_id, "order": _portal_payment_order_data(order)},
     )
 

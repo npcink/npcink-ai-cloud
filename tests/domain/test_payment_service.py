@@ -127,7 +127,7 @@ def test_payment_order_does_not_grant_entitlement_until_paid(tmp_path: Path) -> 
     dispose_engine(database_url)
 
 
-def test_admin_payment_and_credit_pack_currency_is_cny_only(tmp_path: Path) -> None:
+def test_admin_payment_and_credit_purchase_currency_is_cny_only(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     service = _service(database_url)
@@ -145,25 +145,6 @@ def test_admin_payment_and_credit_pack_currency_is_cny_only(tmp_path: Path) -> N
             audit_context=_audit("payment-order-usd"),
         )
     assert payment_error.value.error_code == "service.payment_currency_unsupported"
-
-    with pytest.raises(CommercialValidationError) as catalog_error:
-        service.update_admin_credit_pack_catalog(
-            expected_revision=str(service.get_admin_credit_pack_catalog()["revision"]),
-            items=[
-                {
-                    "pack_id": "pack_small",
-                    "label": "Starter annual pack",
-                    "ai_credits": 12000,
-                    "amount": 119.0,
-                    "currency": "USD",
-                    "recommended_for_tiers": ["free", "plus"],
-                    "validity_days": 365,
-                    "active": True,
-                }
-            ],
-            audit_context=_audit("credit-pack-catalog-usd"),
-        )
-    assert catalog_error.value.error_code == "service.payment_currency_unsupported"
 
     dispose_engine(database_url)
 
@@ -745,7 +726,7 @@ def test_refund_callback_is_amount_checked_and_idempotent(
     dispose_engine(database_url)
 
 
-def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> None:
+def test_credit_payment_success_grants_ai_credits_once(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     service = _service(database_url)
@@ -764,9 +745,9 @@ def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> N
         audit_context=_audit("credit-pack-base-paid"),
     )
 
-    order = service.create_credit_pack_payment_order(
+    order = service.create_credit_payment_order(
         account_id="acct_pay",
-        pack_id="pack_small",
+        ai_credits=9900,
         provider="wechat",
         audit_context=_audit("credit-pack-order"),
     )
@@ -774,7 +755,7 @@ def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> N
         "acct_pay",
         limit=10,
     )
-    pending_credit_pack_order = next(
+    pending_credit_order = next(
         item for item in pending_orders["items"] if item["order_id"] == order["order_id"]
     )
     paid = service.mark_payment_order_paid(
@@ -796,28 +777,28 @@ def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> N
 
     assert order["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert order["provider"] == "wechat_pay"
-    assert order["subject"] == "Npcink AI Cloud 小积分包（10,000 AI 积分）"
+    assert order["subject"] == "Npcink AI Cloud 购买 9,900 AI 积分"
     assert order["metadata"]["payment_gateway"]["provider"] == "wechat_pay"
-    assert order["purchase_kind"] == "credit_pack"
-    assert order["credit_pack"]["pack_id"] == "pack_small"
-    assert order["credit_pack"]["validity_days"] == 365
+    assert order["purchase_kind"] == "credit_purchase"
+    assert order["credit_purchase"]["ai_credits"] == 9900
+    assert order["credit_purchase"]["validity_days"] == 365
     assert order["metadata"]["credit_expiry_policy"] == "paid_at_plus_validity_days"
     assert order["metadata"]["grant_policy"] == ("payment_success_grants_paid_credit_until_expiry")
     assert order["target_subscription_id"] == base_paid["subscription"]["subscription_id"]
     assert order["status_detail"]["code"] == "awaiting_payment_confirmation"
     assert order["status_detail"]["simulated_payment"] is True
-    assert pending_credit_pack_order["status"] == PAYMENT_ORDER_STATUS_PENDING
-    assert pending_credit_pack_order["status_detail"]["next_action"] == (
+    assert pending_credit_order["status"] == PAYMENT_ORDER_STATUS_PENDING
+    assert pending_credit_order["status_detail"]["next_action"] == (
         "provider_payment_or_callback"
     )
     assert paid["order"]["status"] == PAYMENT_ORDER_STATUS_PAID
     assert paid["order"]["status_detail"]["code"] == "paid_and_granted"
     assert paid["credit_ledger_entry"]["event_type"] == "grant"
-    assert paid["credit_ledger_entry"]["source_type"] == "credit_pack_purchase"
-    assert paid["credit_ledger_entry"]["category"] == "credit_pack_purchase"
+    assert paid["credit_ledger_entry"]["source_type"] == "credit_purchase"
+    assert paid["credit_ledger_entry"]["category"] == "credit_purchase"
     assert paid["credit_ledger_entry"]["direction"] == "credit_in"
-    assert "Credit pack payment added" in paid["credit_ledger_entry"]["explanation"]
-    assert paid["credit_ledger_entry"]["ai_credit_delta"] == 10000.0
+    assert "Purchase confirmed:" in paid["credit_ledger_entry"]["explanation"]
+    assert paid["credit_ledger_entry"]["ai_credit_delta"] == 9900.0
     assert paid["credit_ledger_entry"]["metadata"]["validity_days"] == 365
     assert paid["credit_ledger_entry"]["metadata"]["expiry_policy"] == (
         "paid_at_plus_validity_days"
@@ -844,25 +825,25 @@ def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> N
         "acct_pay",
         limit=10,
     )
-    paid_credit_pack_order = next(
+    paid_credit_order = next(
         item for item in paid_orders["items"] if item["order_id"] == order["order_id"]
     )
-    assert paid_credit_pack_order["status"] == PAYMENT_ORDER_STATUS_PAID
-    assert paid_credit_pack_order["status_detail"]["code"] == "paid_and_granted"
+    assert paid_credit_order["status"] == PAYMENT_ORDER_STATUS_PAID
+    assert paid_credit_order["status_detail"]["code"] == "paid_and_granted"
     with get_session(database_url) as session:
         assert len(list(session.scalars(select(AccountSubscription)))) == 1
         entries = list(session.scalars(select(CreditLedgerEntry)))
         assert len(entries) == 1
-        assert entries[0].ai_credit_delta == 10000.0
+        assert entries[0].ai_credit_delta == 9900.0
         grant = session.scalar(select(PaidCreditGrant))
         assert grant is not None
         assert grant.payment_order_id == order["order_id"]
-        assert grant.remaining_ai_credits == 10000.0
+        assert grant.remaining_ai_credits == 9900.0
 
     quota = service.get_portal_account_quota_summary("acct_pay")
     assert quota["ai_credits"]["package_remaining"] == 200.0
-    assert quota["ai_credits"]["paid_remaining"] == 10000.0
-    assert quota["ai_credits"]["total_remaining"] == 10200.0
+    assert quota["ai_credits"]["paid_remaining"] == 9900.0
+    assert quota["ai_credits"]["total_remaining"] == 10100.0
 
     with get_session(database_url) as session:
         subscription = session.scalar(select(AccountSubscription))
@@ -875,7 +856,7 @@ def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> N
         session.commit()
 
     next_period_quota = service.get_portal_account_quota_summary("acct_pay")
-    assert next_period_quota["ai_credits"]["paid_remaining"] == 10000.0
+    assert next_period_quota["ai_credits"]["paid_remaining"] == 9900.0
 
     with get_session(database_url) as session:
         grant = session.scalar(select(PaidCreditGrant))
@@ -888,7 +869,7 @@ def test_credit_pack_payment_success_grants_ai_credits_once(tmp_path: Path) -> N
     dispose_engine(database_url)
 
 
-def test_account_can_cancel_pending_credit_pack_payment_order(tmp_path: Path) -> None:
+def test_account_can_cancel_pending_credit_payment_order(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     service = _service(database_url)
@@ -906,9 +887,9 @@ def test_account_can_cancel_pending_credit_pack_payment_order(tmp_path: Path) ->
         amount=199.0,
         audit_context=_audit("credit-pack-cancel-base-paid"),
     )
-    order = service.create_credit_pack_payment_order(
+    order = service.create_credit_payment_order(
         account_id="acct_pay",
-        pack_id="pack_small",
+        ai_credits=9900,
         provider="alipay",
         audit_context=_audit("credit-pack-cancel-order"),
     )
@@ -1206,69 +1187,8 @@ def test_payment_order_expiration_job_cancels_due_orders(tmp_path: Path) -> None
     dispose_engine(database_url)
 
 
-def test_admin_credit_pack_catalog_override_changes_future_orders(tmp_path: Path) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-    service = _service(database_url)
-    _seed_account_and_plan(service)
-    package_order = service.create_payment_order(
-        account_id="acct_pay",
-        plan_id="plan_pro",
-        plan_version_id="plan_pro_v1",
-        amount=199.0,
-        audit_context=_audit("credit-pack-admin-base-order"),
-    )
-    service.mark_payment_order_paid(
-        order_id=str(package_order["order_id"]),
-        provider_event_id="alipay-credit-pack-admin-base-paid",
-        amount=199.0,
-        audit_context=_audit("credit-pack-admin-base-paid"),
-    )
-
-    catalog = service.list_credit_packs()
-    assert catalog["default_validity_days"] == 365
-    assert catalog["period_policy"] == "paid_credit_validity_days"
-    assert catalog["expiry_policy"] == "paid_at_plus_validity_days"
-    assert next(item for item in catalog["items"] if item["pack_id"] == "pack_medium")[
-        "recommended_for_tiers"
-    ] == ["pro", "agency"]
-
-    updated = service.update_admin_credit_pack_catalog(
-        expected_revision=str(service.get_admin_credit_pack_catalog()["revision"]),
-        items=[
-            {
-                "pack_id": "pack_small",
-                "label": "Starter annual pack",
-                "ai_credits": 12000,
-                "amount": 119.0,
-                "currency": "CNY",
-                "recommended_for_tiers": ["free", "plus"],
-                "validity_days": 365,
-                "active": True,
-            }
-        ],
-        audit_context=_audit("credit-pack-catalog-update"),
-    )
-    pack_small = next(item for item in updated["items"] if item["pack_id"] == "pack_small")
-    assert pack_small["label"] == "Starter annual pack"
-    assert pack_small["ai_credits"] == 12000
-    assert pack_small["recommended_for_tiers"] == ["free", "plus"]
-
-    order = service.create_credit_pack_payment_order(
-        account_id="acct_pay",
-        pack_id="pack_small",
-        audit_context=_audit("credit-pack-overridden-order"),
-    )
-    assert order["credit_pack"]["label"] == "Starter annual pack"
-    assert order["credit_pack"]["ai_credits"] == 12000
-    assert order["subject"] == "Npcink AI Cloud 小积分包（12,000 AI 积分）"
-    assert order["amount"] == 119.0
-
-    dispose_engine(database_url)
-
-
-@pytest.mark.parametrize("refund_amount", [49.5, 99.0])
-def test_credit_pack_refund_reverses_credit_grant_without_canceling_subscription(
+@pytest.mark.parametrize("refund_amount", [0.01, 1.37, 49.5, 99.0])
+def test_credit_refund_reverses_credit_grant_without_canceling_subscription(
     tmp_path: Path, refund_amount: float,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -1288,9 +1208,9 @@ def test_credit_pack_refund_reverses_credit_grant_without_canceling_subscription
         amount=199.0,
         audit_context=_audit("credit-pack-refund-base-paid"),
     )
-    order = service.create_credit_pack_payment_order(
+    order = service.create_credit_payment_order(
         account_id="acct_pay",
-        pack_id="pack_small",
+        ai_credits=9900,
         audit_context=_audit("credit-pack-refund-order"),
     )
     service.mark_payment_order_paid(
@@ -1322,20 +1242,20 @@ def test_credit_pack_refund_reverses_credit_grant_without_canceling_subscription
     )
     assert result["revoked_subscription"] == {}
     assert result["credit_ledger_entry"]["event_type"] == "adjustment"
-    assert result["credit_ledger_entry"]["source_type"] == "credit_pack_refund"
+    assert result["credit_ledger_entry"]["source_type"] == "credit_refund"
     assert result["credit_ledger_entry"]["category"] == "refund_adjustment"
     assert result["credit_ledger_entry"]["direction"] == "credit_out"
-    refunded_credits = 10000 * refund_amount / 99
+    refunded_credits = round(refund_amount * 100)
     assert result["credit_ledger_entry"]["ai_credit_delta"] == -refunded_credits
     with get_session(database_url) as session:
         subscription = session.scalar(select(AccountSubscription))
         assert subscription is not None
         assert subscription.status == SUBSCRIPTION_STATUS_ACTIVE
         entries = list(session.scalars(select(CreditLedgerEntry)))
-        assert sorted(entry.ai_credit_delta for entry in entries) == [-refunded_credits, 10000.0]
+        assert sorted(entry.ai_credit_delta for entry in entries) == [-refunded_credits, 9900.0]
         grant = session.scalar(select(PaidCreditGrant))
         assert grant.refunded_ai_credits == refunded_credits
-        assert grant.remaining_ai_credits == 10000 - refunded_credits
+        assert grant.remaining_ai_credits == 9900 - refunded_credits
 
     dispose_engine(database_url)
 
@@ -1475,7 +1395,7 @@ def test_refund_reconciliation_is_bounded_and_never_reissues_refund(
     dispose_engine(database_url)
 
 
-def test_credit_pack_requires_active_or_trialing_subscription(tmp_path: Path) -> None:
+def test_credit_purchase_requires_active_or_trialing_subscription(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     service = _service(database_url)
@@ -1503,18 +1423,18 @@ def test_credit_pack_requires_active_or_trialing_subscription(tmp_path: Path) ->
         session.commit()
 
     with pytest.raises(CommercialConflictError) as exc_info:
-        service.create_credit_pack_payment_order(
+        service.create_credit_payment_order(
             account_id="acct_pay",
-            pack_id="pack_small",
+            ai_credits=9900,
             audit_context=_audit("inactive-credit-pack-order"),
         )
 
-    assert exc_info.value.error_code == "service.credit_pack_subscription_inactive"
+    assert exc_info.value.error_code == "service.credit_purchase_subscription_inactive"
 
     dispose_engine(database_url)
 
 
-def test_credit_pack_payment_rechecks_subscription_status(tmp_path: Path) -> None:
+def test_credit_payment_rechecks_subscription_status(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     service = _service(database_url)
@@ -1532,9 +1452,9 @@ def test_credit_pack_payment_rechecks_subscription_status(tmp_path: Path) -> Non
         amount=199.0,
         audit_context=_audit("credit-pack-payment-status-base-paid"),
     )
-    order = service.create_credit_pack_payment_order(
+    order = service.create_credit_payment_order(
         account_id="acct_pay",
-        pack_id="pack_small",
+        ai_credits=9900,
         audit_context=_audit("credit-pack-payment-status-order"),
     )
     with get_session(database_url) as session:
@@ -1554,7 +1474,7 @@ def test_credit_pack_payment_rechecks_subscription_status(tmp_path: Path) -> Non
             audit_context=_audit("credit-pack-payment-status-paid"),
         )
 
-    assert exc_info.value.error_code == "service.credit_pack_subscription_inactive"
+    assert exc_info.value.error_code == "service.credit_purchase_subscription_inactive"
     with get_session(database_url) as session:
         payment_order = session.get(PaymentOrder, str(order["order_id"]))
         assert payment_order is not None
@@ -1564,7 +1484,7 @@ def test_credit_pack_payment_rechecks_subscription_status(tmp_path: Path) -> Non
     dispose_engine(database_url)
 
 
-def test_consumed_credit_pack_rejects_refund_request(tmp_path: Path) -> None:
+def test_consumed_credit_purchase_rejects_refund_request(tmp_path: Path) -> None:
     database_url = _sqlite_url(tmp_path)
     init_schema(database_url)
     service = _service(database_url)
@@ -1582,9 +1502,9 @@ def test_consumed_credit_pack_rejects_refund_request(tmp_path: Path) -> None:
         amount=199.0,
         audit_context=_audit("consumed-credit-pack-base-paid"),
     )
-    order = service.create_credit_pack_payment_order(
+    order = service.create_credit_payment_order(
         account_id="acct_pay",
-        pack_id="pack_small",
+        ai_credits=9900,
         audit_context=_audit("consumed-credit-pack-order"),
     )
     service.mark_payment_order_paid(
@@ -1609,7 +1529,7 @@ def test_consumed_credit_pack_rejects_refund_request(tmp_path: Path) -> None:
             audit_context=_audit("consumed-credit-pack-refund"),
         )
 
-    assert exc_info.value.error_code == "service.credit_pack_refund_credits_consumed"
+    assert exc_info.value.error_code == "service.credit_refund_credits_consumed"
     with get_session(database_url) as session:
         assert session.scalar(select(PaymentRefund)) is None
 

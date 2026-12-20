@@ -93,15 +93,6 @@
       ]
     },
     {
-      "routePattern": "/admin/credit-packs",
-      "smokePath": "/admin/credit-packs",
-      "pageModel": "configuration",
-      "evidenceTier": "focused_behavior",
-      "focusedSpecs": [
-        "tests/e2e/admin-credit-packs-directory-v2.spec.ts"
-      ]
-    },
-    {
       "routePattern": "/admin/economics",
       "smokePath": "/admin/economics",
       "pageModel": "diagnostic",

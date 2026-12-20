@@ -14,12 +14,12 @@ from tests.domain.test_subscription_commerce import _audit, _service
 PARAMETERS = dict(
     monthly_included_points=10000,
     site_limit=5,
-    max_vector_documents=0,
-    max_media_images=0,
+    max_vector_documents=800,
+    max_media_images=1000,
     max_cost_cny_per_period=0,
     sales_price_cny=99,
-    max_active_runs=0,
-    max_batch_items=0,
+    max_active_runs=2,
+    max_batch_items=15,
     grace_period_days=0,
 )
 
@@ -100,7 +100,7 @@ def test_stale_full_form_and_same_field_cannot_overwrite(tmp_path: Path):
     assert current["latest_version"]["budgets"]["max_ai_credits_per_period"] == 20000.5
     assert current["latest_version"]["metadata"]["hidden"] == "preserved"
     assert current["latest_version"]["plan_version_id"] == "pro_v1"
-    assert current["latest_version"]["concurrency"]["max_active_runs"] == 0
+    assert current["latest_version"]["concurrency"]["max_active_runs"] == 2
     with pytest.raises(CommercialConflictError):
         save(service, "")
     with pytest.raises(CommercialConflictError):

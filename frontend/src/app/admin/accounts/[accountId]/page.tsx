@@ -167,53 +167,6 @@ const QUICK_PACKAGE_OPTIONS: QuickPackageOption[] = [
   { tier_id: 'agency', plan_id: 'agency', plan_version_id: 'agency_v1' },
 ];
 
-type TopUpPackOption = {
-  pack_id: 'pack_small' | 'pack_medium' | 'pack_large';
-  label_key: string;
-  fallback_label: string;
-  points_label: string;
-  ai_credits_increment: number;
-  runs_increment: number;
-  tokens_increment: number;
-  cost_cny_increment: number;
-  recommended_for_tiers: Array<'free' | 'pro' | 'plus' | 'agency'>;
-};
-
-const TOPUP_PACK_OPTIONS: TopUpPackOption[] = [
-  {
-    pack_id: 'pack_small',
-    label_key: 'admin.account_detail.topup_pack_small',
-    fallback_label: 'Small top-up',
-    points_label: '10,000 points',
-    ai_credits_increment: 10000,
-    runs_increment: 10000,
-    tokens_increment: 2000000,
-    cost_cny_increment: 99,
-    recommended_for_tiers: ['free', 'plus'],
-  },
-  {
-    pack_id: 'pack_medium',
-    label_key: 'admin.account_detail.topup_pack_medium',
-    fallback_label: 'Medium top-up',
-    points_label: '35,000 points',
-    ai_credits_increment: 35000,
-    runs_increment: 35000,
-    tokens_increment: 7000000,
-    cost_cny_increment: 349,
-    recommended_for_tiers: ['pro', 'agency'],
-  },
-  {
-    pack_id: 'pack_large',
-    label_key: 'admin.account_detail.topup_pack_large',
-    fallback_label: 'Large top-up',
-    points_label: '150,000 points',
-    ai_credits_increment: 150000,
-    runs_increment: 150000,
-    tokens_increment: 30000000,
-    cost_cny_increment: 1499,
-    recommended_for_tiers: ['agency'],
-  },
-];
 
 const ACCOUNT_DETAIL_COMPARISON_TABLE_CLASS_NAME = 'w-full min-w-[48rem] text-left text-sm';
 
@@ -299,7 +252,7 @@ function AccountDetailContent() {
   const [packageActionPending, setPackageActionPending] = useState<'change' | 'suspend' | 'cancel' | null>(null);
   const [topUpActionPending, setTopUpActionPending] = useState<string | null>(null);
   const [topUpDialogOpen, setTopUpDialogOpen] = useState(false);
-  const [selectedTopUpPackId, setSelectedTopUpPackId] = useState<TopUpPackOption['pack_id'] | null>(null);
+  const [topUpQuantity, setTopUpQuantity] = useState('');
   const [agencyForm, setAgencyForm] = useState({
     amount_cny: '499',
     valid_days: '7',
@@ -737,7 +690,7 @@ function AccountDetailContent() {
     }
   };
 
-  const handleApplyTopUpPack = async (pack: TopUpPackOption): Promise<boolean> => {
+  const handleApplyTopUp = async (quantity: number): Promise<boolean> => {
     if (!creditEvidenceReady || account?.account_id !== accountId) return false;
     const subscriptionId = packageForm.subscription_id || selectPrimarySubscription(account)?.subscription_id || '';
     if (!subscriptionId) {
@@ -745,14 +698,14 @@ function AccountDetailContent() {
         t(
           'admin.account_detail.topup_missing_subscription',
           undefined,
-          'A current subscription is required before applying a top-up pack.'
+          'A current subscription is required before applying a credit adjustment.'
         )
       );
       setPackageActionReceipt(null);
       return false;
     }
 
-    setTopUpActionPending(pack.pack_id);
+    setTopUpActionPending('credits');
     setPackageActionError(null);
     setPackageActionNotice(null);
     setPackageActionReceipt(null);
@@ -763,20 +716,17 @@ function AccountDetailContent() {
         body: {
           target_period_start_at: packageForm.current_period_start_at || null,
           target_period_end_at: packageForm.current_period_end_at || null,
-          ai_credits_increment: pack.ai_credits_increment,
-          runs_increment: pack.runs_increment,
-          tokens_increment: pack.tokens_increment,
-          cost_cny_increment: pack.cost_cny_increment,
+          ai_credits_increment: quantity,
           reason: 'operator_overage_buffer',
-          note: `Applied ${pack.pack_id} from account coverage screen.`,
+          note: 'Current-period AI credit adjustment.',
         },
       });
       setPackageActionReceipt((payload.data?.receipt || null) as AdminMutationReceiptPayload | null);
       setPackageActionNotice(
         t(
-          'admin.account_detail.topup_pack_applied_notice',
-          { pack: t(pack.label_key, undefined, pack.fallback_label) },
-          `${pack.fallback_label} has been applied to the current period.`
+          'admin.account_detail.topup_applied_notice',
+          { pack: String(quantity) },
+          `${quantity} has been applied to the current period.`
         )
       );
       await Promise.all([
@@ -1132,7 +1082,7 @@ function AccountDetailContent() {
       ? t(
           'admin.account_detail.recommend_topup_runs',
           undefined,
-          'Apply a top-up pack or move this account to a higher package before more AI credits are consumed.'
+          'Apply a credit adjustment or move this account to a higher package before more AI credits are consumed.'
         )
       : '',
     hasSiteCapacityNotice
@@ -1220,14 +1170,6 @@ function AccountDetailContent() {
       };
     });
   const selectedPackageOption = packagePlanOptions.find((item) => item.plan_id === packageForm.plan_id) || null;
-  const currentTierId =
-    primarySubscription?.package_alias === 'Free' || primarySubscription?.plan_id === 'free'
-      ? 'free'
-      : primarySubscription?.package_alias === 'Plus' || primarySubscription?.plan_id === 'plus'
-        ? 'plus'
-      : primarySubscription?.package_alias === 'Agency' || primarySubscription?.plan_id === 'agency'
-        ? 'agency'
-        : 'pro';
   const accountTitle = customerLabel(
     { ...account, metadata: { ...account.metadata, operator_display_name: account.operator_display_name } },
     t('admin.accounts.unnamed_customer', {}, 'Unnamed customer')
@@ -1295,66 +1237,16 @@ function AccountDetailContent() {
       href: '#account-audit',
     },
   ];
-  const topUpPackSelector = (
-    <fieldset data-ui="account-topup-options" className="space-y-2">
-      <legend className="sr-only">{t('admin.account_detail.topup_comparison_label', undefined, 'Top-up pack comparison')}</legend>
-      {TOPUP_PACK_OPTIONS.map((pack) => {
-        const label = t(pack.label_key, undefined, pack.fallback_label);
-        const isRecommended = pack.recommended_for_tiers.includes(currentTierId);
-        const isSelected = selectedTopUpPackId === pack.pack_id;
-        return (
-          <label
-            key={pack.pack_id}
-            className={cn(
-              'grid cursor-pointer grid-cols-[auto_minmax(0,1fr)] items-start gap-3 rounded-xl border px-4 py-3 transition sm:grid-cols-[auto_minmax(0,1fr)_auto_auto] sm:items-center',
-              isSelected
-                ? 'border-blue-500 bg-blue-50/60 ring-1 ring-blue-500/20 dark:border-blue-400 dark:bg-blue-950/25'
-                : 'border-slate-200 bg-white hover:border-slate-300 dark:border-slate-800 dark:bg-slate-950/45'
-            )}
-          >
-            <input
-              type="radio"
-              name="topup-pack"
-              value={pack.pack_id}
-              checked={isSelected}
-              onChange={() => setSelectedTopUpPackId(pack.pack_id)}
-              className="mt-1 h-4 w-4 border-slate-300 text-blue-600 focus:ring-blue-500 sm:mt-0"
-            />
-            <span className="min-w-0">
-              <span className="block font-semibold text-slate-950 dark:text-white">{label}</span>
-              <span className="mt-0.5 block text-xs text-slate-500 dark:text-slate-400 sm:hidden">
-                {t('admin.current_period_only', {}, 'Current period only')}
-              </span>
-            </span>
-            <span className="col-start-2 whitespace-nowrap text-sm font-medium text-slate-700 dark:text-slate-200 sm:col-start-auto">
-              {pack.points_label}
-            </span>
-            <span className="col-start-2 sm:col-start-auto">
-              {isRecommended ? (
-                <BackofficeStatusBadge status="ok" label={t('admin.recommended', {}, 'Recommended')} />
-              ) : (
-                <span className="text-xs text-slate-500 dark:text-slate-400">{t('admin.current_period_only', {}, 'Current period only')}</span>
-              )}
-            </span>
-          </label>
-        );
-      })}
-    </fieldset>
-  );
   const openTopUpOptions = () => {
     if (!creditEvidenceReady) return;
     setPackageActionError(null);
-    setSelectedTopUpPackId(
-      TOPUP_PACK_OPTIONS.find((pack) => pack.recommended_for_tiers.includes(currentTierId))?.pack_id
-        || TOPUP_PACK_OPTIONS[0]?.pack_id
-        || null
-    );
+    setTopUpQuantity('');
     setTopUpDialogOpen(true);
   };
   const topUpDialog = (
     <AdminWorkbenchDialog
       open={topUpDialogOpen}
-      title={t('admin.account_detail.topup_packs_label', undefined, 'Top-up packs')}
+      title={t('admin.account_detail.topup_label', undefined, 'Add credits')}
       titleId="account-topup-options-title"
       closeLabel={t('common.close', undefined, 'Close')}
       cancelLabel={t('common.cancel', undefined, 'Cancel')}
@@ -1367,8 +1259,8 @@ function AccountDetailContent() {
       headerAccessory={(
         <span className="inline-flex min-w-0 items-center gap-1.5">
           <span data-ui="account-topup-help" className="inline-flex items-center">
-            <AdminHelpTip label={t('admin.account_detail.topup_packs_help_label', {}, 'About top-up packs')}>
-              {t('admin.account_detail.topup_packs_desc', undefined, 'Add temporary current-period headroom without changing the customer package.')}
+            <AdminHelpTip label={t('admin.account_detail.topup_help_label', {}, 'About credit adjustments')}>
+              {t('admin.account_detail.topup_desc', undefined, 'Add temporary current-period headroom without changing the customer package.')}
             </AdminHelpTip>
           </span>
           {creditEvidenceBadge}
@@ -1379,22 +1271,27 @@ function AccountDetailContent() {
       onClose={() => {
         if (topUpActionPending !== null) return;
         setTopUpDialogOpen(false);
-        setSelectedTopUpPackId(null);
+        setTopUpQuantity('');
       }}
       onSubmit={() => {
-        const selectedPack = TOPUP_PACK_OPTIONS.find((pack) => pack.pack_id === selectedTopUpPackId);
-        if (!selectedPack || !creditEvidenceReady) return;
+        if (!creditEvidenceReady || !/^[1-9]\d{0,5}$/.test(topUpQuantity) || Number(topUpQuantity) > 150000) {
+          setPackageActionError(t('portal.credits.range', {}, 'Enter 1–150,000 credits.'));
+          return;
+        }
         void (async () => {
-          const applied = await handleApplyTopUpPack(selectedPack);
+          const applied = await handleApplyTopUp(Number(topUpQuantity));
           if (applied) {
             setTopUpDialogOpen(false);
-            setSelectedTopUpPackId(null);
+            setTopUpQuantity('');
           }
         })();
       }}
     >
       {!creditEvidenceReady ? <p role="alert">{t('admin.account_detail.credit_actions_blocked')}</p> : null}
-      <fieldset disabled={!creditEvidenceReady}>{topUpPackSelector}</fieldset>
+      <fieldset data-ui="account-topup-options" disabled={!creditEvidenceReady}><label className="block text-sm">{t('admin.account_detail.topup_quantity', {}, 'Current-period AI credits to add')}
+        <input className="input mt-2 w-full" inputMode="numeric" required pattern="[1-9][0-9]{0,5}" value={topUpQuantity} disabled={topUpActionPending !== null} onChange={(event) => setTopUpQuantity(event.target.value)} />
+        <span className="mt-1 block text-xs">{t('portal.credits.range', {}, 'Enter 1–150,000 credits.')}</span>
+      </label></fieldset>
     </AdminWorkbenchDialog>
   );
   const creditAdjustmentDialog = (

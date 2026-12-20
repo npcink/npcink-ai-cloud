@@ -138,7 +138,7 @@ def test_credit_consumption_rechecks_refund_after_grant_lock_on_postgres(
         amount=199,
     )
     service.mark_payment_order_paid(order_id=str(base["order_id"]), amount=199)
-    order = service.create_credit_pack_payment_order(account_id="acct_pay", pack_id="pack_small")
+    order = service.create_credit_payment_order(account_id="acct_pay", ai_credits=9900)
     service.mark_payment_order_paid(order_id=str(order["order_id"]), amount=99)
     ready = Event()
     consumer_pid: list[int] = []

@@ -27,6 +27,7 @@ import { type Entitlements } from '@/lib/portal-client';
 import { resolveCustomerPackageDisplay } from '@/lib/customer-package-display';
 import {
   billingPackageNeedsAttention,
+  canPurchaseCredits,
   findLimitedBillingResources,
   resolveBillingPackageStatusLabel,
   resolveBillingPressureCta,
@@ -89,7 +90,7 @@ function resolvePackageStatusDetail(quotaSummary: QuotaSummary | null, packageLa
     return t(
       'portal.billing.package_status_credit_limited',
       {},
-      'The package has no AI credits remaining. Buy AI credits or change the package to continue.'
+      'You can wait for the next period. Buying credits does not change your plan.'
     );
   }
   const limitedResources = findLimitedBillingResources(quotaSummary);
@@ -110,6 +111,7 @@ function PortalBillingContent() {
   const { session, isLoading: sessionLoading, isAuthenticated } = useSession();
   const {
     entitlements,
+    planOffers,
     isLoading,
     error,
     load: loadBilling,
@@ -244,7 +246,8 @@ function PortalBillingContent() {
       ? resolveBillingPackageStatusLabel(quotaSummary, t)
       : t('common.ok', {}, 'OK');
   const pressureCta = resolveBillingPressureCta({ quotaSummary, t });
-  const manageHref = pressureCta.href;
+  const canBuy = canPurchaseCredits(session.selected_context)
+    && Boolean(planOffers) && planOffers?.commercial_available !== false && !error;
   const packageSummaryMetrics = [
     {
       label: t('portal.current_subscription_label', {}, 'Current package'),
@@ -268,6 +271,14 @@ function PortalBillingContent() {
           packageStatus !== 'warning' ? (
             <Link href="/portal/billing?action=upgrade" className="btn btn-secondary btn-sm">
               {t('portal.billing.manage_title', {}, 'Manage package')}
+            </Link>
+          ) : null
+        }
+        secondaryActions={
+          canBuy &&
+          !(packageStatus === 'warning' && pressureCta.kind === 'buy_credits') ? (
+            <Link href="/portal/billing?action=credits" className="btn btn-secondary btn-sm">
+              {t('portal.usage.credit_purchase_buy_action', {}, 'Buy credits')}
             </Link>
           ) : null
         }
@@ -301,9 +312,11 @@ function PortalBillingContent() {
                     {resolvePackageStatusDetail(quotaSummary, packageLabel, t)}
                   </p>
                 </div>
-                <Link href={manageHref} className="btn btn-secondary btn-sm shrink-0">
-                  {pressureCta.label}
-                </Link>
+                {pressureCta.kind !== 'buy_credits' || canBuy ? (
+                  <Link href={pressureCta.href} className="btn btn-secondary btn-sm shrink-0">
+                    {pressureCta.label}
+                  </Link>
+                ) : null}
               </div>
             </div>
           ) : null}

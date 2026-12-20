@@ -34,12 +34,11 @@ denominators: a family may have tokens without any retained call samples.
 Historical paused families remain readable evidence only.
 
 Revenue returns `generated_at`, `subscription_revenue_cny`,
-`credit_pack_revenue_cny`, `refunds_cny`, `net_revenue_cny`,
+`credit_purchase_revenue_cny`, `refunds_cny`, `net_revenue_cny`,
 `active_paid_accounts`, `trialing_accounts`, `account_counts_scope`, `currency`
 and `note`. Paid/refunded orders contribute by paid time; successful refunds
 subtract by succeeded time. Only exact CNY records contribute; no conversion is
-performed. Credit-pack orders are recognized by `purchase_kind=credit_pack` or
-literal `pack_` plan prefix. Current paid/trial counts deduplicate account IDs
+performed. Credit purchases use `purchase_kind=credit_purchase`, never a plan prefix. Current paid/trial counts deduplicate account IDs
 within each status among non-Free subscriptions. An account may appear in both
 statuses. Counts are stored-status snapshots, not selected-month history or
 proof of current payment; no expiry reconciliation runs during these reads.

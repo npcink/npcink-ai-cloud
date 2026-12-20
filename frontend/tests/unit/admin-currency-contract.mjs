@@ -33,8 +33,11 @@ assert.match(
   'cross-currency display must require a server-owned snapshotted amount'
 );
 
-assert.match(
-  accountSource,
-  /cost_cny_increment: pack\.cost_cny_increment/,
-  'new operator top-ups must send an explicitly CNY-denominated cost increment'
+const adjustment = accountSource.match(/\/topup`,\s*\{\s*method: 'POST',\s*body: \{([^}]+)\}/)?.[1];
+assert.ok(adjustment, 'the current-period credit adjustment must have an explicit request body');
+assert.match(adjustment, /ai_credits_increment:\s*quantity\b/);
+assert.doesNotMatch(
+  adjustment,
+  /\b(?:pack_id|cost(?:_\w+)?|amount(?:_\w+)?|currency)\b|\.\.\./,
+  'credit adjustments must not submit pack prices, currency or client-supplied cost fields'
 );

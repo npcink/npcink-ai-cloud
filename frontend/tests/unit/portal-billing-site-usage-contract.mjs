@@ -119,7 +119,7 @@ for (const key of [
   'portal.usage.sources_title',
   'portal.usage.sources_empty',
   'portal.usage.source_label_package',
-  'portal.usage.source_label_credit_pack',
+  'portal.usage.source_label_credit_purchase',
   'portal.usage.source_label_operator',
   'portal.usage.trend_window_label',
   'portal.usage.trend_window_1h',

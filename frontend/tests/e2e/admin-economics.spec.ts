@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
 import { buildAdminApiEnvelope, buildAdminApiErrorEnvelope, installAdminMocks } from './helpers/admin-operator-fixture';
 const usage = { families: { text: { runs: 3, tokens_total: 3000, provider_call_count: 4, provider_cost_cny: { amount: 0.00182, status: 'complete', known_count: 4, unknown_count: 0, legacy_missing_snapshot_count: 0 } }, knowledge: { runs: 1, tokens_total: 1000, provider_call_count: 1, provider_cost_cny: { amount: 0, status: 'complete', known_count: 1, unknown_count: 0, legacy_missing_snapshot_count: 0 } } } };
-const revenue = { net_revenue_cny: 200, subscription_revenue_cny: 160, credit_pack_revenue_cny: 60, refunds_cny: 20, active_paid_accounts: 2, trialing_accounts: 1, account_counts_scope: 'current_snapshot' };
+const revenue = { net_revenue_cny: 200, subscription_revenue_cny: 160, credit_purchase_revenue_cny: 60, refunds_cny: 20, active_paid_accounts: 2, trialing_accounts: 1, account_counts_scope: 'current_snapshot' };
 async function setup(page: Page, options: { empty?: boolean; error?: boolean | 'usage' | 'revenue'; locale?: string; usageMonth?: string; revenueMonth?: string; omitUsageMonth?: boolean; omitRevenueMonth?: boolean } = {}) {
   await page.setViewportSize({ width: 1440, height: 1050 });
   await page.addInitScript((locale) => { localStorage.setItem('locale', locale); }, options.locale || 'en');
@@ -20,6 +20,15 @@ async function setup(page: Page, options: { empty?: boolean; error?: boolean | '
     await route.fulfill({ status: failed ? 503 : 200, contentType: 'application/json', body: JSON.stringify(failed ? buildAdminApiErrorEnvelope('fixture unavailable') : buildAdminApiEnvelope(response)) });
   });
 }
+
+test('credit purchase receipts stay in the revenue breakdown', async ({ page }, info) => {
+  await setup(page);
+  await page.goto('/admin/economics?month=2026-10');
+  const breakdown = page.locator('[data-ui="economics-revenue"]');
+  await breakdown.locator('summary').click();
+  await expect(breakdown.getByText(/Credit purchase receipts:.*60/)).toBeVisible();
+  await breakdown.screenshot({ path: info.outputPath('receipts.png') });
+});
 
 test('PC allocation persists locally, never uploads bills, and isolates months', async ({ page }, info) => {
   await setup(page);

@@ -1,5 +1,4 @@
 import type { Page } from '@playwright/test';
-import { packCatalog } from '../../fixtures/admin-credit-packs';
 import { buildAdminApiEnvelope } from './admin-operator-fixture';
 
 export async function installRouteAcceptanceMocks(page: Page, routePattern: string) {
@@ -12,16 +11,6 @@ export async function installRouteAcceptanceMocks(page: Page, routePattern: stri
         return;
       }
       await route.fulfill({ json: buildAdminApiEnvelope({ tokens: [] }) });
-    });
-  }
-
-  if (routePattern === '/admin/credit-packs') {
-    await page.route('**/api/admin/credit-packs', async (route) => {
-      if (route.request().method() !== 'GET') {
-        await route.fallback();
-        return;
-      }
-      await route.fulfill({ json: buildAdminApiEnvelope(packCatalog()) });
     });
   }
 

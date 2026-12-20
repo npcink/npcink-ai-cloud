@@ -1932,6 +1932,18 @@ class CreditLedgerEntry(Base):
     )
 
 
+class FirstConnectionBonus(Base):
+    __tablename__ = "first_connection_bonuses"
+    __table_args__ = (
+        CheckConstraint("remaining >= 0 AND remaining <= 500", name="ck_first_bonus_remaining"),
+    )
+
+    account_id: Mapped[str] = mapped_column(ForeignKey("accounts.account_id"), primary_key=True)
+    site_id: Mapped[str] = mapped_column(String(191), unique=True)
+    remaining: Mapped[float] = mapped_column(Float)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
+
 class PaidCreditGrant(Base):
     """Payment-order-backed expiring credits; not a general-purpose wallet."""
 

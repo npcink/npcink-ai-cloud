@@ -42,7 +42,7 @@ Commercial copy freeze for frontend surfaces:
 - Home: `/portal/*`
 - Purpose: user workspace, not a smaller admin console
 - Portal exposes bounded billing and usage detail. The existing package and
-  credit-pack checkout paths and shared trial are implemented under the
+  quantity-based credit checkout paths and shared trial are implemented under the
   [bounded rollout contract](../docs/engineering/commercial-development-next-stage-v1.md#current-bounded-rollout-2026-10-23).
   This does not imply production activation, real transaction verification,
   or a broader commercial front office.

@@ -25,7 +25,7 @@
   - 顶层公开 / onboarding / setup / status / 法务页面
   - operator/admin `/admin/*`
   - authenticated member `/portal/*`
-  - 现有 Plus/Pro 月包、积分包下单及共享 14 天试用的有界路径。见[商业阶段契约](../docs/engineering/commercial-development-next-stage-v1.md#current-bounded-rollout-2026-10-23)；实现与获准范围不等于当前生产已启用或真实交易已验。
+  - 现有 Plus/Pro 月包、自选数量购买积分及共享 14 天试用的有界路径。见[商业阶段契约](../docs/engineering/commercial-development-next-stage-v1.md#current-bounded-rollout-2026-10-23)；实现与获准范围不等于当前生产已启用或真实交易已验。
 - 不在当前扩展范围：
   - customer-facing commercial front-office
   - 超出现有销售例外的结账、客户开票与对账前台扩张
@@ -68,7 +68,7 @@
 - [x] 账户：`/admin/accounts`、`/admin/accounts/[accountId]`
 - [x] 站点：`/admin/sites/[siteId]`（站点列表能力并入账户/总览工作区）
 - [x] 订阅：`/admin/subscriptions`、`/admin/subscriptions/[subscriptionId]`
-- [x] 套餐与额度：`/admin/plans`、`/admin/credit-packs`
+- [x] 套餐与额度：`/admin/plans`
 - [x] 工单：`/admin/support-requests`、`/admin/support-requests/[requestId]`
 - [x] 审计与排障：`/admin/audit`、`/admin/troubleshooting`
 - [x] 运营与合规：`/admin/coverage`、`/admin/site-compliance`、`/admin/usage-statistics`
@@ -173,7 +173,7 @@ frontend/src/
 │   ├── portal/          # login/ register/ account/ usage/ billing/ audit/
 │   │                    # sites/[siteId]/ support/[requestId]/ page.tsx
 │   ├── admin/           # login/ accounts/[accountId]/ sites/[siteId]/
-│   │                    # subscriptions/[subscriptionId]/ plans/ credit-packs/
+│   │                    # subscriptions/[subscriptionId]/ plans/
 │   │                    # support-requests/[requestId]/ audit/ coverage/
 │   │                    # usage-statistics/ ai-advisor/ ai-resources/
 │   │                    # agent-feedback/ external-services/ media-observability/

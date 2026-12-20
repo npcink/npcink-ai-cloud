@@ -86,6 +86,10 @@ function numberField(value: unknown): string {
   return Number.isFinite(numeric) ? String(numeric) : '0';
 }
 
+export function usesSharedLimits(planId: string): boolean {
+  return ['free', 'plus', 'pro'].includes(planId);
+}
+
 export function buildInitialForm(detail: PlanDetailPayload | null): PlanVersionFormState {
   const latestVersion = detail?.latest_version || null;
   const tierSummary = detail?.tier_summary;
@@ -95,9 +99,11 @@ export function buildInitialForm(detail: PlanDetailPayload | null): PlanVersionF
   const canonicalPolicy = canonicalShell?.policy || {};
   const canonicalMetadata = canonicalShell?.metadata || {};
   const budgets = latestVersion?.budgets || canonicalBudgets;
-  const concurrency = latestVersion?.concurrency || canonicalConcurrency;
+  const shared = usesSharedLimits(detail?.plan.plan_id || '');
+  const concurrency = shared ? canonicalConcurrency : latestVersion?.concurrency || canonicalConcurrency;
   const policy = latestVersion?.policy || canonicalPolicy;
   const metadata = latestVersion?.metadata || canonicalMetadata;
+  const capacity = shared ? canonicalMetadata : metadata;
   const policySubscription = (policy.subscription || canonicalPolicy.subscription || {}) as Record<string, unknown>;
 
   return {
@@ -107,12 +113,12 @@ export function buildInitialForm(detail: PlanDetailPayload | null): PlanVersionF
         tierSummary?.monthly_included_points
     ),
     site_limit: numberField(metadata.site_limit ?? tierSummary?.site_limit),
-    max_vector_documents: numberField(metadata.max_vector_documents ?? tierSummary?.max_vector_documents),
-    max_media_images: numberField(metadata.max_media_images ?? tierSummary?.max_media_images),
+    max_vector_documents: numberField(capacity.max_vector_documents ?? tierSummary?.max_vector_documents),
+    max_media_images: numberField(capacity.max_media_images ?? tierSummary?.max_media_images),
     max_cost_cny_per_period: numberField(budgets.max_cost_cny_per_period),
     sales_price_cny: numberField(detail?.sales_offer?.amount),
     max_active_runs: numberField(concurrency.max_active_runs),
-    max_batch_items: numberField(metadata.max_batch_items ?? tierSummary?.max_batch_items),
+    max_batch_items: numberField(capacity.max_batch_items ?? tierSummary?.max_batch_items),
     grace_period_days: numberField(policySubscription.grace_period_days),
   };
 }

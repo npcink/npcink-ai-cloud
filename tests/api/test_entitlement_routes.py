@@ -111,8 +111,8 @@ def test_current_entitlement_returns_site_scoped_public_contract(tmp_path: Path)
     }
     assert data["entitlement"]["analytics_retention"] == {"days": 45}
     assert data["entitlement"]["hosted_runtime_quota"] == {
-        "max_active_runs": 3,
-        "max_batch_items": 25,
+        "max_active_runs": 2,
+        "max_batch_items": 15,
         "execution_tiers": ["cloud"],
     }
     assert data["entitlement"]["pro_cloud_runtime"] == {
@@ -127,7 +127,7 @@ def test_current_entitlement_returns_site_scoped_public_contract(tmp_path: Path)
         "used_nightly_inspection_runs": 0,
         "remaining_nightly_inspection_runs": 0,
         "quota_exhausted": False,
-        "max_batch_items": 25,
+        "max_batch_items": 15,
         "result_retention_days": 14,
         "payload_modes": ["metadata_only", "excerpt"],
         "cloud_role": "runtime_detail",
@@ -165,8 +165,8 @@ def test_current_entitlement_returns_site_scoped_public_contract(tmp_path: Path)
             "key": "media_images",
             "label": "Media images",
             "used": 0.0,
-            "limit": 5000.0,
-            "remaining": 5000.0,
+            "limit": 1000.0,
+            "remaining": 1000.0,
             "status": "ok",
             "unit": "image",
         }

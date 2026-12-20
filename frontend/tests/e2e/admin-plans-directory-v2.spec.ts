@@ -35,7 +35,7 @@ test('package directory keeps modal focus while retaining the catalog on refresh
   const workspaceTabs = page.locator('[data-ui="admin-workspace-navigation"]');
   await expect(primaryNav.locator('a[href="/admin/subscriptions"]')).toHaveAttribute('aria-current', 'page');
   await expect(workspaceTabs.locator('a[href="/admin/plans"]')).toHaveAttribute('aria-current', 'page');
-  await expect(workspaceTabs.locator('a[href="/admin/credit-packs"]')).not.toHaveAttribute('aria-current', 'page');
+  await expect(workspaceTabs.locator('a[href="/admin/credit-packs"]')).toHaveCount(0);
   await expect(page.getByRole('link', { name: /Open AI credit packs|打开AI 积分包/i })).toHaveCount(0);
   await expect(page.locator('[data-ui="plan-catalog-table"] table')).toBeVisible();
   await expect(page.locator('[data-ui="plan-catalog-table"] thead')).toContainText(/Package AI credits|套餐 AI 积分/i);
@@ -61,7 +61,7 @@ test('package directory keeps modal focus while retaining the catalog on refresh
   const workbench = page.locator('[data-ui="admin-workbench-dialog"]');
   await expect(workbench).toContainText('Free');
   await expect(workbench.getByRole('tab', { name: /^Package parameters$|^套餐参数$/i })).toHaveAttribute('aria-selected', 'true');
-  await expect(workbench.locator('input[type="number"]')).toHaveCount(9);
+  await expect(workbench.locator('input[type="number"]')).toHaveCount(5);
   await expect(workbench.getByText(/shared by all sites|所有站点共享/i).first()).toBeVisible();
   await workbench.locator('[data-ui="admin-workbench-close"]').click();
   await expect(page).toHaveURL(/\/admin\/plans$/);
@@ -95,9 +95,9 @@ test('package management combines readable limits, descriptions, and editing whi
   await expect(page).toHaveURL(/focus=free/);
   await expect(inspector.getByRole('heading', { name: /Manage Free|管理 Free/i })).toBeVisible();
   await expect(inspector.getByText(/Current package parameters|当前套餐参数/i)).toBeVisible();
-  await expect(inspector.locator('input[type="number"]')).toHaveCount(9);
-  await expect(inspector.getByText(/Text knowledge capacity|文字知识库容量/i).first()).toBeVisible();
-  await expect(inspector.getByText(/Image knowledge capacity|图片知识库容量/i).first()).toBeVisible();
+  await expect(inspector.locator('input[type="number"]')).toHaveCount(5);
+  await expect(inspector.getByText(/Text knowledge capacity|文字知识库容量/i)).toHaveCount(0);
+  await expect(inspector.getByText(/Image knowledge capacity|图片知识库容量/i)).toHaveCount(0);
   await expect(inspector.getByText(/Customer-facing 30-day price|用户端展示并用于新支付宝订单/i)).toBeVisible();
   const costMonitoring = inspector.locator('[data-ui="plan-cost-monitoring"]');
   await expect(costMonitoring).not.toHaveAttribute('open');

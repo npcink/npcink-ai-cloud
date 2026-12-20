@@ -51,8 +51,6 @@ export const FAMILY_SOURCES = {
     'src/app/portal/usage/page.tsx; entry.feature_key / top_feature_key from backend credit ledger groupings',
   'portal.usage.credit_events_component_':
     'src/app/portal/usage/page.tsx; component.key from backend credit event components',
-  'portal.usage.credit_pack_':
-    'PortalPaymentOrderHistory.tsx / PortalCreditPackDialog.tsx; pack.pack_id / order pack keys from backend credit pack catalog',
   'portal.usage.site_knowledge_breakdown_title_':
     'PortalEntitlementUsage.tsx; bounded vector_documents/media_images resource keys for site knowledge dialog titles',
   'portal.usage.site_knowledge_breakdown_desc_':

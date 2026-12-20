@@ -110,8 +110,9 @@ AI_CREDIT_ACQUISITION_LEDGER_EVENT_TYPES = [
 ]
 
 AI_CREDIT_LEDGER_CATEGORY_LABELS = {
+    "first_connection_bonus": "First connection bonus",
     "monthly_plan_grant": "Monthly plan grant",
-    "credit_pack_purchase": "Credit pack purchase",
+    "credit_purchase": "Credit purchase",
     "subscription_topup": "Top-up pack",
     "ai_usage": "AI usage",
     "refund_adjustment": "Refund adjustment",
@@ -2196,6 +2197,9 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                 until=period_end_at,
                 limit=None,
             )
+            bonus = credit_repository.available_connection_bonus(account_id, now)
+            bonus_remaining = bonus.remaining if bonus else 0.0
+            bonus_expiry = self._serialize_datetime(bonus.expires_at) if bonus else ""
             paid_credit = cast(Any, self)._paid_credit_balance_in_session(
                 credit_repository,
                 account_id=account_id,
@@ -2298,7 +2302,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         credit_rate_version = AI_CREDIT_RATE_VERSION if ledger_source else "ai-credit-estimate-v2"
         ai_credit_ledger_summary = self._summarize_credit_ledger_entries(credit_ledger_entries)
         credit_breakdown = build_credit_breakdown_from_ledger(credit_ledger_entries)
-        if not credit_breakdown:
+        if not credit_breakdown and not ledger_source:
             credit_breakdown = self._build_admin_account_credit_breakdown(
                 meter_events=meter_events,
                 totals=totals,
@@ -2316,9 +2320,6 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         package_net_delta = 0.0
         if ledger_source:
             package_net_delta = package_credit_net_delta(credit_ledger_entries)
-            credit_used = service._coerce_float(
-                ai_credit_ledger_summary.get("consumed_ai_credits")
-            )
         package_credit_limit = service._coerce_float(
             budgets.get("max_ai_credits_per_period")
         )
@@ -2334,7 +2335,7 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
             else max(0.0, package_credit_limit - credit_used)
         )
         ai_credit_limit = round(
-            credit_used + package_remaining + paid_credit_remaining,
+            credit_used + package_remaining + bonus_remaining + paid_credit_remaining,
             6,
         )
         credit_status = self._quota_status(used=credit_used, limit=ai_credit_limit)
@@ -2477,11 +2478,13 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
                     ),
                     "package_limit": round(package_credit_limit, 6),
                     "package_remaining": round(package_remaining, 6),
+                    "bonus_remaining": bonus_remaining,
+                    "bonus_expires_at": bonus_expiry,
                     "paid_remaining": round(paid_credit_remaining, 6),
                     "paid_grant_count": int(paid_credit.get("grant_count") or 0),
                     "paid_next_expires_at": paid_credit.get("next_expires_at") or "",
                     "total_remaining": round(
-                        package_remaining + paid_credit_remaining,
+                        package_remaining + bonus_remaining + paid_credit_remaining,
                         6,
                     ),
                 },
@@ -3078,15 +3081,17 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         if event_type == CREDIT_LEDGER_EVENT_CONSUME:
             return "ai_usage"
         if event_type == CREDIT_LEDGER_EVENT_GRANT:
-            if source_type == "credit_pack_purchase":
-                return "credit_pack_purchase"
+            if source_type == "first_connection_bonus":
+                return "first_connection_bonus"
+            if source_type == "credit_purchase":
+                return "credit_purchase"
             if source_type == "subscription_topup":
                 return "subscription_topup"
             if source_type == "operator_credit_adjustment":
                 return "operator_adjustment"
             return "monthly_plan_grant"
         if event_type == CREDIT_LEDGER_EVENT_ADJUSTMENT:
-            if source_type == "credit_pack_refund":
+            if source_type == "credit_refund":
                 return "refund_adjustment"
             return "operator_adjustment"
         if event_type == CREDIT_LEDGER_EVENT_REFUND:
@@ -3109,10 +3114,12 @@ class CommercialServiceAdminMixin(CommercialServiceAuditMixin):
         ai_credit_delta: float,
     ) -> str:
         credits = round(abs(ai_credit_delta), 6)
+        if category == "first_connection_bonus":
+            return f"First WordPress connection added {credits} AI credits for 90 days."
         if category == "monthly_plan_grant":
             return f"Monthly package grant added {credits} AI credits to the current period."
-        if category == "credit_pack_purchase":
-            return f"Credit pack payment added {credits} AI credits after payment confirmation."
+        if category == "credit_purchase":
+            return f"Purchase confirmed: {credits} AI credits added."
         if category == "subscription_topup":
             return (
                 f"Operator top-up pack added {credits} AI credits "

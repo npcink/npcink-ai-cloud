@@ -220,8 +220,8 @@ def test_emergency_stop_allows_existing_settlement_replay_and_refunds(tmp_path: 
         offer_id="plus_monthly_v1",
         audit_context=_audit("before-stop"),
     )
-    pack = service.create_credit_pack_payment_order(
-        account_id="acct_stop_pack", pack_id="pack_small", audit_context=_audit("pack-before-stop")
+    pack = service.create_credit_payment_order(
+        account_id="acct_stop_pack", ai_credits=9900, audit_context=_audit("pack-before-stop")
     )
     service.settings.commercial_emergency_stop = True
     with pytest.raises(CommercialValidationError, match="temporarily unavailable"):
@@ -233,8 +233,8 @@ def test_emergency_stop_allows_existing_settlement_replay_and_refunds(tmp_path: 
     with pytest.raises(CommercialValidationError, match="temporarily unavailable"):
         service.start_account_plan_trial(account_id="acct_stop_settle", tier_id="plus")
     with pytest.raises(CommercialValidationError, match="temporarily unavailable"):
-        service.create_credit_pack_payment_order(
-            account_id="acct_stop_settle", pack_id="pack_small"
+        service.create_credit_payment_order(
+            account_id="acct_stop_settle", ai_credits=9900
         )
     replay = service.create_account_subscription_payment_order(
         account_id="acct_stop_settle",
@@ -243,9 +243,9 @@ def test_emergency_stop_allows_existing_settlement_replay_and_refunds(tmp_path: 
     )
     assert replay["order"]["order_id"] == subscription_order["order"]["order_id"]
     assert (
-        service.create_credit_pack_payment_order(
+        service.create_credit_payment_order(
             account_id="acct_stop_pack",
-            pack_id="pack_small",
+            ai_credits=9900,
             audit_context=_audit("pack-before-stop"),
         )["order_id"]
         == pack["order_id"]
@@ -263,7 +263,7 @@ def test_emergency_stop_allows_existing_settlement_replay_and_refunds(tmp_path: 
         amount=99.0,
         audit_context=_audit("settle-pack"),
     )
-    assert pack_paid["credit_ledger_entry"]["ai_credit_delta"] == 10000.0
+    assert pack_paid["credit_ledger_entry"]["ai_credit_delta"] == 9900.0
     pack_refund = service.request_payment_refund(
         order_id=pack["order_id"], audit_context=_audit("refund-pack")
     )
@@ -272,7 +272,7 @@ def test_emergency_stop_allows_existing_settlement_replay_and_refunds(tmp_path: 
         provider_event_id="stop-pack-refunded",
         audit_context=_audit("refunded-pack"),
     )
-    assert refunded["credit_ledger_entry"]["ai_credit_delta"] == -10000.0
+    assert refunded["credit_ledger_entry"]["ai_credit_delta"] == -9900.0
     subscription_refund = service.request_payment_refund(
         order_id=subscription_order["order"]["order_id"],
         audit_context=_audit("refund-subscription"),
@@ -456,16 +456,11 @@ def test_published_sales_price_updates_offer_and_new_checkout_snapshot(
     assert plus_comparison["comparison_rights"]["monthly_points"]["value"] == 3000
     assert pro_comparison["comparison_rights"]["monthly_points"]["value"] == 10000
     assert free_comparison["comparison_rights"]["site_limit"]["value"] == 1
-    assert plus_comparison["comparison_rights"]["knowledge_article_limit"]["value"] == 800
-    assert pro_comparison["comparison_rights"]["concurrency_limit"]["value"] == 3
+    assert set(plus_comparison["comparison_rights"]) == {"site_limit", "monthly_points"}
     assert plus_comparison["amount"] == 15.0
     assert plus_comparison["comparison_rights"]["monthly_points"] == {
         "state": "limited",
         "value": 3000,
-    }
-    assert plus_comparison["comparison_rights"]["knowledge_article_limit"] == {
-        "state": "limited",
-        "value": 800,
     }
 
     service.publish_plan_version(
@@ -486,10 +481,6 @@ def test_published_sales_price_updates_offer_and_new_checkout_snapshot(
     assert plus_offer["plan_version_id"] == "plus_v2"
     assert refreshed_plus_comparison["plan_version_id"] == "plus_v2"
     assert refreshed_plus_comparison["comparison_rights"]["monthly_points"]["value"] == 3500
-    assert refreshed_plus_comparison["comparison_rights"]["knowledge_article_limit"] == {
-        "state": "unconfigured",
-        "value": None,
-    }
     assert refreshed_plus_comparison["amount"] == 19.0
     legacy_comparison_keys = {
         "monthly_points",

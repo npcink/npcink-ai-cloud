@@ -222,7 +222,7 @@ assert.match(
 );
 assert.doesNotMatch(
   commerceSource,
-  /portal\.usage\.credit_pack_buy_action[\s\S]*portal\.package\.trial_entry_action|portal\.package\.trial_entry_action[\s\S]*portal\.usage\.credit_pack_buy_action/,
+  /portal\.usage\.credit_purchase_buy_action[\s\S]*portal\.package\.trial_entry_action|portal\.package\.trial_entry_action[\s\S]*portal\.usage\.credit_purchase_buy_action/,
   'account commerce must not bring back buy-credits / trial CTA stack on the account surface'
 );
 assert.match(

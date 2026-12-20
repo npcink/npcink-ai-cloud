@@ -4,7 +4,6 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import {
   portalClient,
   type Entitlements,
-  type PortalCreditPackCatalogPayload,
   type PortalPlanOfferListPayload,
 } from '@/lib/portal-client';
 import { ApiError } from '@/lib/errors';
@@ -22,7 +21,6 @@ export function usePortalCommercialCatalog({
   t,
 }: UsePortalCommercialCatalogOptions) {
   const [entitlements, setEntitlements] = useState<Entitlements | null>(null);
-  const [creditPacks, setCreditPacks] = useState<PortalCreditPackCatalogPayload | null>(null);
   const [planOffers, setPlanOffers] = useState<PortalPlanOfferListPayload | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -33,7 +31,6 @@ export function usePortalCommercialCatalog({
     if (!isAuthenticated) {
       requestVersionRef.current += 1;
       setEntitlements(null);
-      setCreditPacks(null);
       setPlanOffers(null);
       setIsLoading(false);
       setError(null);
@@ -48,7 +45,6 @@ export function usePortalCommercialCatalog({
       const bundle = await portalClient.getAccountCommercialBundle();
       if (requestVersion !== requestVersionRef.current) return false;
       setEntitlements(bundle.entitlements);
-      setCreditPacks(bundle.creditPacks);
       setPlanOffers(bundle.planOffers || null);
       return true;
     } catch (loadError) {
@@ -64,7 +60,6 @@ export function usePortalCommercialCatalog({
   useLayoutEffect(() => {
     requestVersionRef.current += 1;
     setEntitlements(null);
-    setCreditPacks(null);
     setPlanOffers(null);
     setError(null);
     setErrorCode('');
@@ -78,7 +73,6 @@ export function usePortalCommercialCatalog({
 
   return {
     entitlements,
-    creditPacks,
     planOffers,
     isLoading,
     error,

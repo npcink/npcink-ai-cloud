@@ -49,8 +49,8 @@ assert.doesNotMatch(
 );
 assert.match(
   source,
-  /accountEntitlements\?\.quota_summary\?\.ai_credits\?\.remaining/,
-  'Portal home must use the one account entitlement response for remaining credits'
+  /const credits = accountEntitlements\?\.quota_summary\?\.ai_credits;[\s\S]*remainingCredits = Number\(credits\?\.total_remaining \?\? credits\?\.remaining \?\? 0\)/,
+  'Portal home must use total available credits from account entitlements, preserving zero before the legacy fallback'
 );
 assert.match(
   source,

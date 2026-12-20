@@ -1,63 +1,11 @@
 # Admin 商业目录一致性契约 v1
 
-范围：已有积分包目录的多人保存正确性、套餐活跃计数与订阅下钻，以及订阅读取证据。
+范围：套餐活跃计数与订阅下钻，以及订阅读取证据。
 这是现有商业路径维护，不开放新销售能力，不改变价格、权益、资格、试用或订单快照。
 遵守[商业阶段边界](engineering/commercial-development-next-stage-v1.md)与
 [Admin 信息层级规范](cloud-admin-visual-information-architecture-review-standard-v1.md)。
 
-## 积分包保存
-
-- `GET /internal/service/admin/credit-packs` 返回不透明 `revision`。
-  `catalog_version` 表示目录格式，不能用于并发判断。
-- `PATCH` 仍提交完整 `items`，同时必须回传读取时的 `expected_revision`。
-  缺失版本返回 409 `service.credit_pack_catalog_revision_required`；
-  版本过期返回 409 `service.credit_pack_catalog_revision_conflict`。
-  旧客户端必须先刷新页面取得版本；不兼容无条件覆盖写入。
-- 首次保存使用主键唯一约束下的 `INSERT ON CONFLICT DO NOTHING`；
-  已配置目录使用带版本谓词的原子 `UPDATE`。不能先读、在应用中比较后无条件写。
-  旧目录没有版本时，以更新时间生成只读兼容令牌，首次成功写入即换成随机版本。
-  每次成功保存均生成新版本，即使时钟值相同；无需数据迁移或 GET 侧写入。
-- 目录替换和成功审计在同一事务中提交。失败保存不得改变目录或生成成功审计。
-  `ServiceSetting.config_json` 是普通 JSON；不能依赖 PostgreSQL 的 JSON 整体相等运算。
-- 编辑器绑定打开时的完整目录与版本；编辑中禁用目录刷新。
-  冲突后保留草稿供核对，禁用再次保存，并常显原因与“读取最新目录”。
-  先只读展示最新目录，原草稿仍保留；明确确认“放弃草稿并采用最新目录”后才替换。
-  不自动换用最新版本重试旧草稿，不把其他积分包恢复成旧值。
-  初读与保存共用完整投影校验。缺版本、集合或损坏条目视为读取失败；
-  已有有效目录与时间保留为陈旧，首次失败提供重试，不伪造合法空目录。
-
-## 积分包提交证据与恢复（第五批组 2）
-
-- 普通未提交草稿接共享导航保护；X、取消、Escape、刷新、历史与站内/同路径
-  目标变更受保护。放弃普通草稿不等于撤销已发送请求。
-- Credits 为 1–10,000,000 整数，有效期为 1–1095 整数。金额遵循现有后端
-  `round(float(value), 6) > 0` 的归一化规则；编辑器支持最小 0.000001、六位小数，
-  拒绝空值、非有限值、零/负数和超出表单精度值，不自动夹值或改变原价 99。
-  按钮是原生 submit，与 Enter 共用表单验证及提交函数。
-  既有后端会将空推荐选择恢复为默认，表单明示至少保留一个推荐套餐并在持久化/
-  PATCH 前阻止全空；读取仍允许类型正确的空推荐列表，不复制后端默认映射。
-  后端也允许重复的有效推荐 tier，读取保留其顺序和重复值；保存另一包时保留
-  未编辑包的全部可写值，不额外规范化。重复 pack_id、非法 tier 仍视为损坏。
-- PATCH 发出前，在同一标签页 sessionStorage 保存原 key、expected_revision、
-  完整提交 items、目标和原表单。存储失败/损坏则冻结写入。
-  发送后响应丢失、坏成功投影或确认失败保留原意图，不换 key、重发或猜测失败。
-  恢复意图后的首次目录读取失败仍可 Retry 只读目录；普通读取不确认该操作，
-  不清理/改写原 key、expected_revision、items 或草稿，也不解除写冻结。
-  精确确认成功使已发出的旧目录读取失效，迟到目录/错误不得覆盖确认结果；
-  离开上下文后的一般读取及确认响应均不得污染新页面或删除保留的原意图。
-- 成功 PATCH 增加 `catalog_operation={expected_revision,items}`，与原目录替换和
-  `payment.credit_pack_catalog.update` 成功审计在同一事务；不新增第二条成功审计。
-- 专用 `GET /internal/service/admin/credit-packs/operations/{operation_id}` 接收
-  expected_revision，只通过精确操作者、key、PATCH 路径、事件、结果与设置范围
-  查询成功审计（最多两条以拒绝歧义），再 SELECT 当前设置。要求原 expected_revision、
-  完整提交目录与当前唯一 revision/目录一致。当前值碰巧相同、旧审计、重复审计或
-  后来同值新 revision 均不能确认。没有证据返回 unconfirmed，不能据此授权再次写入。
-- 确认链不调用一般目录、客户、站点、ledger、reconcile、bootstrap、flush 或 commit。
-  原 internal token + 可选 Admin cookie 认证保留；无效认证仍有既有拒绝审计，
-  不把拒绝路径描述为数据库零写。Admin proxy 精确要求 can_manage_catalog。
-- 仅原 PATCH 的明确拒绝可解除 sent intent；确认 GET 的 409/422 不能清除它。
-  只有完整写投影与绑定原操作的持久回执及当前目录均通过验证，才替换目录、关闭
-  表单、清理意图并提示成功。确认读取不会触发第二次 PATCH。
+2026-12-20：自选数量购买替代固定商品，[现行契约](engineering/early-user-growth.md)不再提供目录编辑与确认。下方历史记录不是现行接口。
 
 ## 订阅读取证据（第五批组 3）
 
@@ -114,15 +62,7 @@
 
 ## 验证与维护经验
 
-1. 用两个独立数据库事务同时提交同一版本，默认目录、旧目录和已有版本目录均应
-   恰好一个成功；检查最终目录与唯一成功审计。固定时钟验证版本确实变化。
-2. API 检查缺版本、过期版本、单状态兼容与组合筛选拒绝。
-3. 同时构造六种生命周期状态，核对活跃计数、风险汇总、分页去重与完整集合。
-4. 浏览器检查草稿保留、显式恢复、其他积分包新值不被覆盖、版本缺失时禁写，
-   以及下钻 URL、筛选选中态、刷新、排序和分页。验收范围为 PC。
-5. SQLite 并发通过不能替代 PostgreSQL 运行证据。隔离 schema 用例见
-   `tests/integration/test_admin_credit_pack_postgres.py`，由共享 M4 持有人执行；
-   不在真实目录制造冲突测试。
+验证单状态兼容、组合筛选拒绝、活跃计数、分页去重及 PC 下钻范围。
 
 证据状态须分别报告本地、CI、M4、合并与生产。文档和静态断言通过不等于视觉验收。
 

@@ -302,7 +302,7 @@ test('resource pressure leads to quota evidence while available credits keep top
   const creditsTab = page.getByRole('tab', { name: /Credits and usage|积分与用量/i });
   await creditsTab.click();
   await expect(creditsTab).toHaveAttribute('aria-selected', 'true');
-  const topUp = page.getByRole('button', { name: /Open top-up options|打开加量包选项/i });
+  const topUp = page.getByRole('button', { name: /Open top-up options|打开积分加量/i });
   const quota = page.getByRole('button', { name: /View quota details|查看额度详情/i });
   await expect(quota).toHaveClass(/btn-primary/);
   await expect(topUp).not.toHaveClass(/btn-primary/);

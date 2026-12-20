@@ -5,8 +5,20 @@
 
 from __future__ import annotations
 
+
+# Operational defaults for public plans, not purchasable membership benefits.
+def public_runtime_limits() -> dict[str, object]:
+    return {
+        "concurrency_template": {"max_active_runs": 2},
+        "max_vector_documents": 800,
+        "max_media_images": 1_000,
+        "max_batch_items": 15,
+    }
+
+
 PLAN_TIER_REGISTRY: dict[str, dict[str, object]] = {
     "free": {
+        **public_runtime_limits(),
         "tier_id": "free",
         "label": "Free",
         "package_alias": "Free",
@@ -19,11 +31,7 @@ PLAN_TIER_REGISTRY: dict[str, dict[str, object]] = {
             "max_tokens_per_period": 0,
             "max_cost_cny_per_period": 0.0,
         },
-        "concurrency_template": {"max_active_runs": 1},
         "site_limit": 1,
-        "max_vector_documents": 100,
-        "max_media_images": 100,
-        "max_batch_items": 5,
         "nightly_inspection_runs_per_period": 0,
         "nightly_inspection_retention_days": 14,
         "nightly_inspection_payload_modes": ["metadata_only"],
@@ -42,6 +50,7 @@ PLAN_TIER_REGISTRY: dict[str, dict[str, object]] = {
         ],
     },
     "plus": {
+        **public_runtime_limits(),
         "tier_id": "plus",
         "label": "Plus",
         "package_alias": "Plus",
@@ -54,11 +63,7 @@ PLAN_TIER_REGISTRY: dict[str, dict[str, object]] = {
             "max_tokens_per_period": 0,
             "max_cost_cny_per_period": 0.0,
         },
-        "concurrency_template": {"max_active_runs": 2},
         "site_limit": 3,
-        "max_vector_documents": 800,
-        "max_media_images": 1_000,
-        "max_batch_items": 15,
         "nightly_inspection_runs_per_period": 0,
         "nightly_inspection_retention_days": 14,
         "nightly_inspection_payload_modes": ["metadata_only", "excerpt"],
@@ -77,6 +82,7 @@ PLAN_TIER_REGISTRY: dict[str, dict[str, object]] = {
         ],
     },
     "pro": {
+        **public_runtime_limits(),
         "tier_id": "pro",
         "label": "Pro",
         "package_alias": "Pro",
@@ -89,11 +95,7 @@ PLAN_TIER_REGISTRY: dict[str, dict[str, object]] = {
             "max_tokens_per_period": 0,
             "max_cost_cny_per_period": 0.0,
         },
-        "concurrency_template": {"max_active_runs": 3},
         "site_limit": 5,
-        "max_vector_documents": 2_000,
-        "max_media_images": 5_000,
-        "max_batch_items": 25,
         "nightly_inspection_runs_per_period": 0,
         "nightly_inspection_retention_days": 14,
         "nightly_inspection_payload_modes": ["metadata_only", "excerpt"],

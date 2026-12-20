@@ -57,7 +57,7 @@ def _blocker(
         )
     except CommercialConflictError:
         return "later_package_order"
-    if service._payment_order_purchase_kind(order) == "credit_pack":
+    if service._payment_order_purchase_kind(order) == "credit_purchase":
         grant = CommercialCreditRepository(repository.session).get_paid_credit_grant_by_order(
             order.order_id,
         )

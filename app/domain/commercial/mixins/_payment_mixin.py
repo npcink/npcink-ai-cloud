@@ -7,13 +7,6 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from app.adapters.repositories.commercial_credit_repository import CommercialCreditRepository
 from app.adapters.repositories.commercial_repository import CommercialRepository
-from app.adapters.repositories.commercial_service_audit_repository import (
-    CommercialServiceAuditRepository,
-)
-from app.adapters.repositories.credit_pack_catalog_repository import (
-    catalog_revision,
-    replace_catalog,
-)
 from app.core.db import get_session
 from app.core.models import (
     CREDIT_LEDGER_EVENT_ADJUSTMENT,
@@ -34,16 +27,8 @@ from app.core.models import (
     PaymentEvent,
     PaymentOrder,
     PaymentRefund,
-    ServiceSetting,
 )
-from app.domain.commercial.credit_packs import (
-    CREDIT_PACK_CATALOG_VERSION,
-    CREDIT_PACK_EXPIRY_POLICY,
-    CREDIT_PACK_PERIOD_POLICY,
-    DEFAULT_CREDIT_PACK_VALIDITY_DAYS,
-    list_credit_packs,
-)
-from app.domain.commercial.credits import AI_CREDIT_RATE_VERSION
+from app.domain.commercial.credits import AI_CREDIT_RATE_VERSION, MAX_CREDIT_QUANTITY
 from app.domain.commercial.errors import (
     CommercialConflictError,
     CommercialNotFoundError,
@@ -63,11 +48,11 @@ from app.domain.commercial.payment_gateways import (
     get_payment_gateway_provider,
     normalize_payment_gateway_provider,
 )
-from app.domain.commercial.payment_subjects import build_credit_pack_payment_subject
+from app.domain.commercial.payment_subjects import build_credit_payment_subject
 from app.domain.service_settings import resolve_alipay_payment_runtime_config
 
-SERVICE_SETTING_CREDIT_PACK_CATALOG = "commercial_credit_pack_catalog"
-SERVICE_SETTING_KIND_COMMERCIAL = "commercial"
+CREDIT_VALIDITY_DAYS = 365
+CREDIT_EXPIRY_POLICY = "paid_at_plus_validity_days"
 PAYMENT_ORDER_PENDING_TTL = timedelta(minutes=30)
 PAYMENT_ORDER_PORTAL_CANCELED_VISIBILITY = timedelta(days=7)
 PAYMENT_REFUND_RECONCILIATION_METADATA_KEY = "refund_reconciliation"
@@ -84,317 +69,6 @@ PAYMENT_ORDER_STATUS_GROUPS: dict[str, tuple[str, ...] | None] = {
 
 
 class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
-    def list_credit_packs(self) -> dict[str, object]:
-        service = cast(Any, self)
-        with get_session(service.database_url) as session:
-            items = self._effective_credit_pack_items_from_session(
-                session,
-                include_inactive=False,
-            )
-        return {
-            "commercial_available": not service.settings.commercial_emergency_stop,
-            "catalog_version": CREDIT_PACK_CATALOG_VERSION,
-            "period_policy": CREDIT_PACK_PERIOD_POLICY,
-            "expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
-            "default_validity_days": DEFAULT_CREDIT_PACK_VALIDITY_DAYS,
-            "grant_event_type": CREDIT_LEDGER_EVENT_GRANT,
-            "items": [] if service.settings.commercial_emergency_stop else items,
-        }
-
-    def get_admin_credit_pack_catalog(self) -> dict[str, object]:
-        service = cast(Any, self)
-        with get_session(service.database_url) as session:
-            row = session.get(ServiceSetting, SERVICE_SETTING_CREDIT_PACK_CATALOG)
-            items = self._effective_credit_pack_items_from_session(
-                session,
-                include_inactive=True,
-            )
-            result = {
-                "setting_id": SERVICE_SETTING_CREDIT_PACK_CATALOG,
-                "catalog_version": CREDIT_PACK_CATALOG_VERSION,
-                "period_policy": CREDIT_PACK_PERIOD_POLICY,
-                "expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
-                "default_validity_days": DEFAULT_CREDIT_PACK_VALIDITY_DAYS,
-                "grant_event_type": CREDIT_LEDGER_EVENT_GRANT,
-                "items": items,
-                "configured": row is not None,
-                "revision": catalog_revision(row),
-                "updated_at": service._serialize_datetime(getattr(row, "updated_at", None)),
-            }
-            metadata = row.metadata_json if row is not None else None
-            operation = metadata.get("catalog_operation") if isinstance(metadata, dict) else None
-            if isinstance(operation, dict):
-                result["catalog_operation"] = operation
-            return result
-
-    def update_admin_credit_pack_catalog(
-        self,
-        *,
-        items: list[dict[str, object]],
-        expected_revision: str | None = None,
-        audit_context: ServiceAuditContext | None = None,
-    ) -> dict[str, object]:
-        service = cast(Any, self)
-        now = service.now_factory()
-        default_by_id = {
-            str(item.get("pack_id") or ""): item
-            for item in list_credit_packs(include_inactive=True)
-        }
-        normalized_items = [
-            self._normalize_credit_pack_catalog_item(item, default_by_id=default_by_id)
-            for item in items
-        ]
-        seen_pack_ids: set[str] = set()
-        for item in normalized_items:
-            pack_id = str(item.get("pack_id") or "")
-            if pack_id in seen_pack_ids:
-                raise CommercialValidationError(
-                    "service.credit_pack_duplicate",
-                    f"credit pack '{pack_id}' was provided more than once",
-                )
-            seen_pack_ids.add(pack_id)
-        with get_session(service.database_url) as session:
-            repository = CommercialRepository(session)
-            if not expected_revision:
-                raise CommercialConflictError(
-                    "service.credit_pack_catalog_revision_required",
-                    "reload the catalog before saving; expected_revision is required",
-                )
-            revision = uuid4().hex
-            catalog_operation = {
-                "expected_revision": expected_revision,
-                "items": normalized_items,
-            }
-            replaced = replace_catalog(
-                session,
-                expected_revision=expected_revision,
-                values={
-                    "setting_kind": SERVICE_SETTING_KIND_COMMERCIAL,
-                    "enabled": True,
-                    "config_json": {
-                        "catalog_version": CREDIT_PACK_CATALOG_VERSION,
-                        "revision": revision,
-                        "period_policy": CREDIT_PACK_PERIOD_POLICY,
-                        "expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
-                        "default_validity_days": DEFAULT_CREDIT_PACK_VALIDITY_DAYS,
-                        "items": normalized_items,
-                    },
-                    "status": "ready",
-                    "last_error_code": None,
-                    "last_error_message": None,
-                    "metadata_json": {
-                        "source": "admin_credit_pack_catalog",
-                        "updated_by": audit_context.actor_ref if audit_context else "",
-                        "catalog_operation": catalog_operation,
-                    },
-                    "updated_at": now,
-                },
-            )
-            if not replaced:
-                raise CommercialConflictError(
-                    "service.credit_pack_catalog_revision_conflict",
-                    "the catalog changed; reload and review the latest catalog before saving",
-                )
-            result = {
-                "setting_id": SERVICE_SETTING_CREDIT_PACK_CATALOG,
-                "catalog_version": CREDIT_PACK_CATALOG_VERSION,
-                "period_policy": CREDIT_PACK_PERIOD_POLICY,
-                "expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
-                "default_validity_days": DEFAULT_CREDIT_PACK_VALIDITY_DAYS,
-                "grant_event_type": CREDIT_LEDGER_EVENT_GRANT,
-                "items": self._effective_credit_pack_items_from_session(
-                    session,
-                    include_inactive=True,
-                ),
-                "configured": True,
-                "revision": revision,
-                "updated_at": service._serialize_datetime(now),
-            }
-            result["catalog_operation"] = catalog_operation
-            service._record_service_audit_in_session(
-                repository=repository,
-                audit_context=audit_context,
-                event_kind="payment.credit_pack_catalog.update",
-                outcome="succeeded",
-                scope_kind="service_setting",
-                scope_id=SERVICE_SETTING_CREDIT_PACK_CATALOG,
-                payload_json=result,
-            )
-            session.commit()
-            return result
-
-    def confirm_admin_credit_pack_catalog(
-        self, *, operation_id: str, expected_revision: str,
-        audit_context: ServiceAuditContext,
-    ) -> dict[str, object]:
-        # This dedicated chain performs SELECTs only. Do not use a customer or
-        # ledger projection here: GET alone does not establish absence of writes.
-        service = cast(Any, self)
-        result: dict[str, object] = {
-            "setting_id": SERVICE_SETTING_CREDIT_PACK_CATALOG,
-            "operation_id": operation_id, "expected_revision": expected_revision,
-            "state": "unconfirmed", "current": None, "receipt": None,
-        }
-        with get_session(service.database_url) as session:
-            events = CommercialServiceAuditRepository(session).find_credit_pack_catalog_events(
-                operation_id=operation_id, actor_kind=audit_context.actor_kind,
-                actor_ref=audit_context.actor_ref,
-            )
-            if len(events) != 1:
-                return result
-            event = events[0]
-            payload = event.payload_json
-            if not isinstance(payload, dict):
-                return result
-            operation = payload.get("catalog_operation")
-            row = session.get(ServiceSetting, SERVICE_SETTING_CREDIT_PACK_CATALOG)
-            config = row.config_json if row is not None else None
-            if (
-                not isinstance(operation, dict) or not isinstance(config, dict)
-                or operation.get("expected_revision") != expected_revision
-                or not isinstance(operation.get("items"), list)
-                or operation["items"] != config.get("items")
-                or payload.get("setting_id") != SERVICE_SETTING_CREDIT_PACK_CATALOG
-                or not isinstance(payload.get("revision"), str)
-                or payload["revision"] == expected_revision
-                or payload["revision"] != catalog_revision(row)
-                or payload.get("items") != config.get("items")
-            ):
-                return result
-            result.update(
-                state="confirmed", current=payload,
-                receipt={"operation_id": operation_id,
-                         "setting_id": SERVICE_SETTING_CREDIT_PACK_CATALOG,
-                         "expected_revision": expected_revision,
-                         "revision": payload["revision"], "items": operation["items"],
-                         "actor_kind": event.actor_kind, "actor_ref": event.actor_ref,
-                         "method": event.method, "path": event.path,
-                         "event_kind": event.event_kind, "outcome": event.outcome,
-                         "scope_kind": event.scope_kind, "scope_id": event.scope_id,
-                         "audit_event_id": event.id},
-            )
-            return result
-
-    def _effective_credit_pack_items_from_session(
-        self,
-        session: Any,
-        *,
-        include_inactive: bool,
-    ) -> list[dict[str, object]]:
-        default_items = list_credit_packs(include_inactive=True)
-        default_by_id = {str(item.get("pack_id") or ""): item for item in default_items}
-        row = session.get(ServiceSetting, SERVICE_SETTING_CREDIT_PACK_CATALOG)
-        config = row.config_json if row is not None and isinstance(row.config_json, dict) else {}
-        raw_items = config.get("items") if isinstance(config, dict) else None
-        override_by_id: dict[str, dict[str, object]] = {}
-        if isinstance(raw_items, list):
-            for raw_item in raw_items:
-                if not isinstance(raw_item, dict):
-                    continue
-                try:
-                    normalized = self._normalize_credit_pack_catalog_item(
-                        raw_item,
-                        default_by_id=default_by_id,
-                    )
-                except CommercialValidationError:
-                    continue
-                override_by_id[str(normalized.get("pack_id") or "")] = normalized
-        items = [
-            {**default_item, **override_by_id.get(str(default_item.get("pack_id") or ""), {})}
-            for default_item in default_items
-        ]
-        return [item for item in items if include_inactive or bool(item.get("active", True))]
-
-    def _effective_credit_pack_from_session(
-        self,
-        session: Any,
-        pack_id: str,
-    ) -> dict[str, object] | None:
-        normalized_pack_id = str(pack_id or "").strip()
-        for item in self._effective_credit_pack_items_from_session(
-            session,
-            include_inactive=True,
-        ):
-            if str(item.get("pack_id") or "") == normalized_pack_id:
-                return item
-        return None
-
-    def _normalize_credit_pack_catalog_item(
-        self,
-        item: dict[str, object],
-        *,
-        default_by_id: dict[str, dict[str, object]],
-    ) -> dict[str, object]:
-        pack_id = str(item.get("pack_id") or "").strip()
-        default_item = default_by_id.get(pack_id)
-        if default_item is None:
-            raise CommercialValidationError(
-                "service.credit_pack_unknown",
-                f"credit pack '{pack_id}' is not part of the managed catalog",
-            )
-        label = str(item.get("label") or default_item.get("label") or pack_id).strip()[:96]
-        ai_credits = self._normalize_credit_pack_positive_int(
-            item.get("ai_credits", default_item.get("ai_credits")),
-            field="ai_credits",
-            maximum=10_000_000,
-        )
-        amount = self._normalize_payment_amount(item.get("amount", default_item.get("amount")))
-        currency = self._normalize_payment_currency(
-            str(item.get("currency") or default_item.get("currency") or "CNY")
-        )
-        raw_tiers = item.get("recommended_for_tiers", default_item.get("recommended_for_tiers"))
-        raw_tier_values = raw_tiers if isinstance(raw_tiers, list) else []
-        recommended_for_tiers = [
-            tier
-            for tier in [str(raw_tier or "").strip() for raw_tier in raw_tier_values]
-            if tier in {"free", "pro", "plus", "agency"}
-        ]
-        if not recommended_for_tiers:
-            default_raw_tiers = default_item.get("recommended_for_tiers")
-            default_tier_values = default_raw_tiers if isinstance(default_raw_tiers, list) else []
-            recommended_for_tiers = [
-                str(raw_tier or "").strip()
-                for raw_tier in default_tier_values
-                if str(raw_tier or "").strip()
-            ]
-        validity_days = self._normalize_credit_pack_positive_int(
-            item.get("validity_days", default_item.get("validity_days")),
-            field="validity_days",
-            maximum=1095,
-        )
-        return {
-            "pack_id": pack_id,
-            "label": label,
-            "ai_credits": ai_credits,
-            "amount": amount,
-            "currency": currency,
-            "recommended_for_tiers": recommended_for_tiers,
-            "validity_days": validity_days,
-            "active": bool(item.get("active", default_item.get("active", True))),
-            "period_policy": CREDIT_PACK_PERIOD_POLICY,
-            "expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
-            "grant_event_type": CREDIT_LEDGER_EVENT_GRANT,
-            "catalog_version": CREDIT_PACK_CATALOG_VERSION,
-        }
-
-    def _normalize_credit_pack_positive_int(
-        self,
-        value: object,
-        *,
-        field: str,
-        maximum: int,
-    ) -> int:
-        try:
-            normalized = int(cast(Any, value) or 0)
-        except (TypeError, ValueError):
-            normalized = 0
-        if normalized <= 0 or normalized > maximum:
-            raise CommercialValidationError(
-                f"service.credit_pack_{field}_invalid",
-                f"credit pack {field} must be between 1 and {maximum}",
-            )
-        return normalized
-
     def list_account_payment_orders(
         self,
         account_id: str,
@@ -599,9 +273,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 repository=repository,
                 payment_order_id=order.order_id,
             )
-            payload: dict[str, object] = {
-                "order": self._serialize_payment_order_for_kind(order)
-            }
+            payload: dict[str, object] = {"order": self._serialize_payment_order_for_kind(order)}
             service._record_service_audit_in_session(
                 repository=repository,
                 audit_context=audit_context,
@@ -632,10 +304,10 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         audit_context: ServiceAuditContext | None,
     ) -> None:
         metadata = order.metadata_json if isinstance(order.metadata_json, dict) else {}
-        pack = metadata.get("credit_pack")
+        purchase = metadata.get("credit_purchase")
         stored_item = (
-            (pack.get("pack_id") if isinstance(pack, dict) else None)
-            if purchase_kind == "credit_pack"
+            (str(purchase.get("ai_credits")) if isinstance(purchase, dict) else None)
+            if purchase_kind == "credit_purchase"
             else metadata.get("offer_id")
         )
         matches = (
@@ -675,17 +347,29 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 "Idempotency-Key was already used for a different order request",
             )
 
-    def create_credit_pack_payment_order(
+    def create_credit_payment_order(
         self,
         *,
         account_id: str,
-        pack_id: str,
+        ai_credits: int,
         provider: str = "alipay",
         site_id: str | None = None,
         audit_context: ServiceAuditContext | None = None,
         new_order_guard: Callable[[], None] | None = None,
         replay_only: bool = False,
     ) -> dict[str, object]:
+        if type(ai_credits) is not int or not 1 <= ai_credits <= MAX_CREDIT_QUANTITY:
+            raise CommercialValidationError(
+                "service.invalid_credit_quantity", "Invalid AI credit quantity"
+            )
+        # One credit costs one fen. Never accept a client-supplied price.
+        purchase = {
+            "ai_credits": ai_credits,
+            "amount_fen": ai_credits,
+            "amount": ai_credits / 100,
+            "currency": "CNY",
+            "validity_days": CREDIT_VALIDITY_DAYS,
+        }
         service = cast(Any, self)
         normalized_provider = self._normalize_payment_provider(provider)
         now = service.now_factory()
@@ -701,11 +385,11 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                         account_id=account_id,
                         site_id=site_id,
                         provider=normalized_provider,
-                        purchase_kind="credit_pack",
-                        item_id=pack_id,
+                        purchase_kind="credit_purchase",
+                        item_id=str(ai_credits),
                         audit_context=audit_context,
                     )
-                    return self._serialize_credit_pack_payment_order(existing)
+                    return self._serialize_credit_payment_order(existing)
             if replay_only:
                 raise CommercialConflictError(
                     "portal.idempotency_indeterminate",
@@ -719,44 +403,37 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                     "service.account_not_found",
                     f"account '{account_id}' was not found",
                 )
-            pack = self._effective_credit_pack_from_session(session, pack_id)
-            if pack is None or not bool(pack.get("active", True)):
-                raise CommercialValidationError(
-                    "service.credit_pack_not_found",
-                    f"credit pack '{pack_id}' was not found",
-                )
             subscriptions = repository.list_subscriptions(account_id=account_id, limit=None)
             primary_subscription = service._select_primary_subscription(subscriptions)
             if primary_subscription is None:
                 raise CommercialValidationError(
-                    "service.credit_pack_subscription_required",
-                    "credit pack purchase requires a current account subscription",
+                    "service.credit_purchase_subscription_required",
+                    "credit purchase requires a current account subscription",
                 )
             if primary_subscription.status not in {
                 SUBSCRIPTION_STATUS_ACTIVE,
                 SUBSCRIPTION_STATUS_TRIALING,
             }:
                 raise CommercialConflictError(
-                    "service.credit_pack_subscription_inactive",
-                    "credit pack purchase requires an active or trialing subscription",
+                    "service.credit_purchase_subscription_inactive",
+                    "credit purchase requires an active or trialing subscription",
                 )
             period_start_at, period_end_at = service._resolve_period(primary_subscription, now)
             order_id = f"pay_{uuid4().hex[:24]}"
-            pack_amount = cast(float, pack["amount"])
-            pack_ai_credits = cast(int, pack["ai_credits"])
-            pack_validity_days = cast(int, pack["validity_days"])
+            purchase_amount = cast(float, purchase["amount"])
+            quantity = cast(int, purchase["ai_credits"])
+            validity_days = cast(int, purchase["validity_days"])
             metadata = {
-                "source": "portal_credit_pack",
-                "purchase_kind": "credit_pack",
-                "credit_pack": pack,
-                "credit_pack_catalog_version": CREDIT_PACK_CATALOG_VERSION,
+                "source": "portal_credit_purchase",
+                "purchase_kind": "credit_purchase",
+                "credit_purchase": purchase,
                 "target_subscription_id": primary_subscription.subscription_id,
                 "subscription_period_at_order_start_at": service._serialize_datetime(
                     period_start_at
                 ),
                 "subscription_period_at_order_end_at": service._serialize_datetime(period_end_at),
-                "validity_days": pack_validity_days,
-                "credit_expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
+                "validity_days": validity_days,
+                "credit_expiry_policy": CREDIT_EXPIRY_POLICY,
                 "grant_policy": "payment_success_grants_paid_credit_until_expiry",
             }
             if audit_context is not None and audit_context.request_fingerprint:
@@ -765,16 +442,15 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 normalized_provider,
                 config=self._payment_gateway_runtime_config(normalized_provider),
             )
-            payment_subject = build_credit_pack_payment_subject(
-                pack_id=str(pack.get("pack_id") or pack_id),
-                ai_credits=pack_ai_credits,
+            payment_subject = build_credit_payment_subject(
+                ai_credits=quantity,
             )
             gateway_order = gateway.create_order(
                 PaymentGatewayOrderRequest(
                     provider=normalized_provider,
                     order_id=order_id,
-                    amount=round(pack_amount, 6),
-                    currency=str(pack.get("currency") or "CNY"),
+                    amount=round(purchase_amount, 6),
+                    currency=str(purchase.get("currency") or "CNY"),
                     subject=payment_subject,
                     metadata=metadata,
                 )
@@ -790,19 +466,19 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 provider=normalized_provider,
                 external_order_no=gateway_order.external_order_no,
                 status=PAYMENT_ORDER_STATUS_PENDING,
-                amount=round(pack_amount, 6),
-                currency=str(pack.get("currency") or "CNY"),
+                amount=round(purchase_amount, 6),
+                currency=str(purchase.get("currency") or "CNY"),
                 subject=payment_subject,
                 checkout_url=gateway_order.checkout_url or None,
                 refund_window_end_at=now + timedelta(days=14),
                 idempotency_key=idempotency_key or None,
                 metadata_json=metadata,
             )
-            payload = self._serialize_credit_pack_payment_order(order)
+            payload = self._serialize_credit_payment_order(order)
             service._record_service_audit_in_session(
                 repository=repository,
                 audit_context=audit_context,
-                event_kind="payment.credit_pack_order.create",
+                event_kind="payment.credit_order.create",
                 outcome="succeeded",
                 account_id=order.account_id,
                 site_id=order.site_id,
@@ -982,8 +658,8 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 payload_json=self._sanitize_payload_dict(raw_event or {}) or {},
                 processed_at=now,
             )
-            if self._payment_order_purchase_kind(order) == "credit_pack":
-                payload = self._mark_credit_pack_payment_order_paid_in_session(
+            if self._payment_order_purchase_kind(order) == "credit_purchase":
+                payload = self._mark_credit_payment_order_paid_in_session(
                     repository=repository,
                     order=order,
                     event=event,
@@ -1146,15 +822,15 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                     "service.payment_refund_amount_invalid",
                     "refund requests cannot exceed the remaining paid amount",
                 )
-            if self._payment_order_purchase_kind(order) == "credit_pack":
+            if self._payment_order_purchase_kind(order) == "credit_purchase":
                 grant = repository.get_paid_credit_grant_by_order(
                     order.order_id,
                     for_update=True,
                 )
                 if grant is None:
                     raise CommercialConflictError(
-                        "service.credit_pack_refund_grant_missing",
-                        "credit pack refund requires its paid credit grant",
+                        "service.credit_refund_grant_missing",
+                        "credit purchase refund requires its paid credit grant",
                     )
                 consumed_ai_credits = round(
                     max(
@@ -1167,8 +843,8 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 )
                 if consumed_ai_credits > 0:
                     raise CommercialConflictError(
-                        "service.credit_pack_refund_credits_consumed",
-                        "credit packs cannot be refunded after any purchased credits are consumed",
+                        "service.credit_refund_credits_consumed",
+                        "Cannot refund consumed AI credits",
                     )
             refund_id = self._build_payment_refund_id(
                 provider=order.provider,
@@ -1388,13 +1064,14 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         return {
             "refund": refund,
             "reconciliation": {
-                "required": status in {
+                "required": status
+                in {
                     PAYMENT_REFUND_STATUS_REQUESTED,
                     PAYMENT_REFUND_STATUS_UNKNOWN,
                 },
-                "stable_external_refund_no": str(
-                    refund.get("external_refund_no") or ""
-                ) if isinstance(refund, dict) else "",
+                "stable_external_refund_no": str(refund.get("external_refund_no") or "")
+                if isinstance(refund, dict)
+                else "",
                 "next_action": str(result.get("next_action") or "none"),
                 "outcome": str(result.get("outcome") or ""),
             },
@@ -1521,9 +1198,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 {
                     "attempts": attempts,
                     "last_attempt_at": service._serialize_datetime(now),
-                    "lease_expires_at": service._serialize_datetime(
-                        now + timedelta(minutes=10)
-                    ),
+                    "lease_expires_at": service._serialize_datetime(now + timedelta(minutes=10)),
                     "next_attempt_at": "",
                 }
             )
@@ -1746,8 +1421,8 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         audit_context: ServiceAuditContext | None,
     ) -> dict[str, object]:
         service = cast(Any, self)
-        if self._payment_order_purchase_kind(order) == "credit_pack":
-            return self._mark_credit_pack_refund_succeeded_in_session(
+        if self._payment_order_purchase_kind(order) == "credit_purchase":
+            return self._mark_credit_refund_succeeded_in_session(
                 repository=repository,
                 order=order,
                 refund=refund,
@@ -1902,7 +1577,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             "payment": paid,
         }
 
-    def _mark_credit_pack_payment_order_paid_in_session(
+    def _mark_credit_payment_order_paid_in_session(
         self,
         *,
         repository: CommercialRepository,
@@ -1919,34 +1594,34 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 "refunded payment orders cannot be marked paid",
             )
         metadata = order.metadata_json or {}
-        pack = self._credit_pack_from_order_metadata(metadata)
-        if pack is None:
+        purchase = self._credit_purchase_from_order_metadata(metadata)
+        if purchase is None or order.amount != purchase["amount"] or order.currency != "CNY":
             raise CommercialValidationError(
-                "service.credit_pack_metadata_invalid",
-                "credit pack payment order metadata is invalid",
+                "service.credit_purchase_metadata_invalid",
+                "credit purchase payment order metadata is invalid",
             )
-        ai_credits = float(cast(int, pack["ai_credits"]))
+        ai_credits = float(cast(int, purchase["ai_credits"]))
         subscription_id = str(
             order.subscription_id or metadata.get("target_subscription_id") or ""
         ).strip()
         if not subscription_id:
             raise CommercialValidationError(
-                "service.credit_pack_subscription_required",
-                "credit pack payment order requires a target subscription",
+                "service.credit_purchase_subscription_required",
+                "credit purchase payment order requires a target subscription",
             )
         subscription = self._require_subscription(repository, subscription_id)
         if subscription.account_id != order.account_id:
             raise CommercialValidationError(
-                "service.credit_pack_subscription_mismatch",
-                "credit pack target subscription does not belong to the order account",
+                "service.credit_purchase_subscription_mismatch",
+                "credit purchase target subscription does not belong to the order account",
             )
         if subscription.status not in {
             SUBSCRIPTION_STATUS_ACTIVE,
             SUBSCRIPTION_STATUS_TRIALING,
         }:
             raise CommercialConflictError(
-                "service.credit_pack_subscription_inactive",
-                "credit pack payment requires an active or trialing subscription",
+                "service.credit_purchase_subscription_inactive",
+                "credit purchase payment requires an active or trialing subscription",
             )
         if order.status != PAYMENT_ORDER_STATUS_PAID:
             order.status = PAYMENT_ORDER_STATUS_PAID
@@ -1956,7 +1631,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             order.paid_at = paid_at
             order.subscription_id = subscription.subscription_id
         period_start_at, period_end_at = service._resolve_period(subscription, paid_at)
-        validity_days = cast(int, pack["validity_days"])
+        validity_days = cast(int, purchase["validity_days"])
         grant_expires_at = (order.paid_at or paid_at) + timedelta(days=validity_days)
         ledger_entry = repository.record_credit_ledger_entry(
             account_id=order.account_id,
@@ -1966,7 +1641,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             run_id=None,
             provider_call_id=None,
             event_type=CREDIT_LEDGER_EVENT_GRANT,
-            source_type="credit_pack_purchase",
+            source_type="credit_purchase",
             source_id=order.order_id,
             ai_credit_delta=ai_credits,
             quantity=ai_credits,
@@ -1974,17 +1649,15 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             rate=round(float(order.amount or 0.0) / max(1.0, ai_credits), 8),
             rate_unit="payment_amount_per_ai_credit",
             rate_version=AI_CREDIT_RATE_VERSION,
-            idempotency_key=f"credit_pack_grant:{order.order_id}",
+            idempotency_key=f"credit_purchase_grant:{order.order_id}",
             metadata_json={
                 "payment_order_id": order.order_id,
                 "payment_provider": order.provider,
                 "provider_trade_no": order.provider_trade_no or "",
-                "pack_id": str(pack["pack_id"]),
-                "credit_pack_catalog_version": CREDIT_PACK_CATALOG_VERSION,
                 "paid_amount": round(float(order.amount or 0.0), 6),
                 "currency": order.currency,
                 "validity_days": validity_days,
-                "expiry_policy": CREDIT_PACK_EXPIRY_POLICY,
+                "expiry_policy": CREDIT_EXPIRY_POLICY,
                 "grant_expires_at": service._serialize_datetime(grant_expires_at),
                 "period_start_at": service._serialize_datetime(period_start_at),
                 "period_end_at": service._serialize_datetime(period_end_at),
@@ -1997,14 +1670,13 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             original_ai_credits=ai_credits,
             expires_at=grant_expires_at,
             metadata_json={
-                "pack_id": str(pack["pack_id"]),
                 "payment_provider": order.provider,
                 "validity_days": validity_days,
-                "source": "credit_pack_purchase",
+                "source": "credit_purchase",
             },
         )
         payload = {
-            "order": self._serialize_credit_pack_payment_order(order),
+            "order": self._serialize_credit_payment_order(order),
             "credit_ledger_entry": service._serialize_credit_ledger_entry(
                 ledger_entry,
                 include_internal=True,
@@ -2014,7 +1686,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         service._record_service_audit_in_session(
             repository=repository,
             audit_context=audit_context,
-            event_kind="payment.credit_pack_order.paid",
+            event_kind="payment.credit_order.paid",
             outcome="succeeded",
             account_id=order.account_id,
             site_id=order.site_id,
@@ -2027,7 +1699,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         )
         return payload
 
-    def _mark_credit_pack_refund_succeeded_in_session(
+    def _mark_credit_refund_succeeded_in_session(
         self,
         *,
         repository: CommercialRepository,
@@ -2040,13 +1712,13 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
     ) -> dict[str, object]:
         service = cast(Any, self)
         metadata = order.metadata_json or {}
-        pack = self._credit_pack_from_order_metadata(metadata)
-        if pack is None:
+        purchase = self._credit_purchase_from_order_metadata(metadata)
+        if purchase is None or order.amount != purchase["amount"] or order.currency != "CNY":
             raise CommercialValidationError(
-                "service.credit_pack_metadata_invalid",
-                "credit pack payment order metadata is invalid",
+                "service.credit_purchase_metadata_invalid",
+                "credit purchase payment order metadata is invalid",
             )
-        ai_credits = float(cast(int, pack["ai_credits"]))
+        ai_credits = float(cast(int, purchase["ai_credits"]))
         newly_succeeded = refund.status != PAYMENT_REFUND_STATUS_SUCCEEDED
         if newly_succeeded:
             refund.status = PAYMENT_REFUND_STATUS_SUCCEEDED
@@ -2075,7 +1747,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             run_id=None,
             provider_call_id=None,
             event_type=CREDIT_LEDGER_EVENT_ADJUSTMENT,
-            source_type="credit_pack_refund",
+            source_type="credit_refund",
             source_id=refund.refund_id,
             ai_credit_delta=-refunded_ai_credits,
             quantity=refunded_ai_credits,
@@ -2083,12 +1755,10 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             rate=round(float(refund.amount or 0.0) / max(1.0, refunded_ai_credits), 8),
             rate_unit="payment_refund_amount_per_ai_credit",
             rate_version=AI_CREDIT_RATE_VERSION,
-            idempotency_key=f"credit_pack_refund:{refund.refund_id}",
+            idempotency_key=f"credit_refund:{refund.refund_id}",
             metadata_json={
                 "payment_order_id": order.order_id,
                 "payment_refund_id": refund.refund_id,
-                "pack_id": str(pack["pack_id"]),
-                "credit_pack_catalog_version": CREDIT_PACK_CATALOG_VERSION,
                 "refund_amount": round(float(refund.amount or 0.0), 6),
                 "currency": refund.currency,
                 "full_refund": full_refund,
@@ -2101,7 +1771,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 ai_credits=refunded_ai_credits,
             )
         payload = {
-            "order": self._serialize_credit_pack_payment_order(order),
+            "order": self._serialize_credit_payment_order(order),
             "refund": self._serialize_payment_refund(refund),
             "payment_event": self._serialize_payment_event(event),
             "credit_ledger_entry": service._serialize_credit_ledger_entry(
@@ -2113,7 +1783,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         service._record_service_audit_in_session(
             repository=repository,
             audit_context=audit_context,
-            event_kind="payment.credit_pack_refund.succeeded",
+            event_kind="payment.credit_refund.succeeded",
             outcome="succeeded",
             account_id=order.account_id,
             site_id=order.site_id,
@@ -2136,7 +1806,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         grants = repository.list_credit_ledger_entries(
             account_ids=[account_id],
             event_types=[CREDIT_LEDGER_EVENT_GRANT],
-            source_types=["credit_pack_purchase"],
+            source_types=["credit_purchase"],
             limit=None,
         )
         for entry in grants:
@@ -2155,16 +1825,15 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
                 original_ai_credits=max(0.0, float(entry.ai_credit_delta or 0.0)),
                 expires_at=service._normalize_datetime(expires_at),
                 metadata_json={
-                    "pack_id": str(metadata.get("pack_id") or ""),
                     "validity_days": int(metadata.get("validity_days") or 0),
-                    "source": "credit_pack_ledger_backfill",
+                    "source": "credit_purchase_ledger_backfill",
                 },
             )
 
         refunds = repository.list_credit_ledger_entries(
             account_ids=[account_id],
             event_types=[CREDIT_LEDGER_EVENT_ADJUSTMENT],
-            source_types=["credit_pack_refund"],
+            source_types=["credit_refund"],
             limit=None,
         )
         refund_totals: dict[str, float] = {}
@@ -2214,9 +1883,7 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
             ),
             "grant_count": len(grants),
             "next_expires_at": (
-                service._serialize_datetime(grants[0].expires_at)
-                if grants
-                else ""
+                service._serialize_datetime(grants[0].expires_at) if grants else ""
             ),
         }
 
@@ -2259,26 +1926,24 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         metadata = order.metadata_json or {}
         return str(metadata.get("purchase_kind") or "").strip()
 
-    def _credit_pack_from_order_metadata(
+    def _credit_purchase_from_order_metadata(
         self,
         metadata: dict[str, object],
     ) -> dict[str, object] | None:
-        pack = metadata.get("credit_pack")
-        if not isinstance(pack, dict):
+        purchase = metadata.get("credit_purchase")
+        if not isinstance(purchase, dict):
             return None
-        pack_id = str(pack.get("pack_id") or "").strip()
-        ai_credits = int(cast(Any, pack.get("ai_credits")) or 0)
-        if not pack_id or ai_credits <= 0:
+        quantity = purchase.get("ai_credits")
+        if (
+            type(quantity) is not int
+            or not 1 <= quantity <= MAX_CREDIT_QUANTITY
+            or purchase.get("amount_fen") != quantity
+            or purchase.get("amount") != quantity / 100
+            or purchase.get("currency") != "CNY"
+            or purchase.get("validity_days") != CREDIT_VALIDITY_DAYS
+        ):
             return None
-        validity_days = int(
-            cast(Any, pack.get("validity_days")) or DEFAULT_CREDIT_PACK_VALIDITY_DAYS
-        )
-        return {
-            **pack,
-            "pack_id": pack_id,
-            "ai_credits": ai_credits,
-            "validity_days": validity_days,
-        }
+        return purchase
 
     def _require_subscription(
         self,
@@ -2365,17 +2030,17 @@ class CommercialServicePaymentMixin(CommercialServiceAuditMixin):
         }
 
     def _serialize_payment_order_for_kind(self, order: PaymentOrder) -> dict[str, object]:
-        if self._payment_order_purchase_kind(order) == "credit_pack":
-            return self._serialize_credit_pack_payment_order(order)
+        if self._payment_order_purchase_kind(order) == "credit_purchase":
+            return self._serialize_credit_payment_order(order)
         return self._serialize_payment_order(order)
 
-    def _serialize_credit_pack_payment_order(self, order: PaymentOrder) -> dict[str, object]:
+    def _serialize_credit_payment_order(self, order: PaymentOrder) -> dict[str, object]:
         payload = self._serialize_payment_order(order)
         raw_metadata = payload.get("metadata")
         metadata = cast(dict[str, object], raw_metadata) if isinstance(raw_metadata, dict) else {}
-        credit_pack = metadata.get("credit_pack")
-        payload["purchase_kind"] = "credit_pack"
-        payload["credit_pack"] = credit_pack if isinstance(credit_pack, dict) else {}
+        credit_purchase = metadata.get("credit_purchase")
+        payload["purchase_kind"] = "credit_purchase"
+        payload["credit_purchase"] = credit_purchase if isinstance(credit_purchase, dict) else {}
         payload["target_subscription_id"] = str(
             metadata.get("target_subscription_id") or payload.get("subscription_id") or ""
         )

@@ -22,6 +22,7 @@ from app.core.db import get_session
 from app.core.models import (
     ACCOUNT_STATUS_ACTIVE,
     ACCOUNT_USER_MEMBERSHIP_STATUS_ACTIVE,
+    CREDIT_LEDGER_EVENT_GRANT,
     PLATFORM_KIND_WORDPRESS,
     PORTAL_OAUTH_STATE_STATUS_CONSUMED,
     PORTAL_OAUTH_STATE_STATUS_EXPIRED,
@@ -55,6 +56,7 @@ from app.core.secrets import (
 )
 from app.core.security import build_secret_hash, derive_stable_secret_digest
 from app.domain.commercial.audit_context import ServiceAuditContext
+from app.domain.commercial.credits import AI_CREDIT_RATE_VERSION, FIRST_CONNECTION_BONUS
 from app.domain.commercial.customer_api_keys import (
     DEFAULT_PORTAL_RUNTIME_SCOPES,
     build_customer_api_key,
@@ -1921,7 +1923,8 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                     "service.wordpress_addon_connection_payload_invalid",
                     "wordpress addon connection payload is invalid",
                 )
-            if repository.get_account_for_update(account_id) is None:
+            locked_account = repository.get_account_for_update(account_id)
+            if locked_account is None:
                 raise CommercialPermissionError(
                     "service.principal_access_required",
                     "portal account access is required",
@@ -2221,6 +2224,33 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 "free_entitlement_activated": free_entitlement_activated,
                 "subscription_id": subscription.subscription_id,
             }
+            # Remember the first exchange even when issuance is paused or audit is optional.
+            account_metadata = dict(locked_account.metadata_json or {})
+            first_exchange = "first_addon_exchange_at" not in account_metadata
+            if first_exchange:
+                account_metadata["first_addon_exchange_at"] = now.isoformat()
+                locked_account.metadata_json = account_metadata
+            if (
+                first_exchange and site.status == SITE_STATUS_ACTIVE and not site_transferred
+                and not self.settings.commercial_emergency_stop
+                and self.settings.first_connection_bonus_budget >= 500
+            ):
+                expires_at = now + timedelta(days=90)
+                if repository.reserve_first_connection_bonus(
+                    account_id=account_id, site_id=site.site_id, expires_at=expires_at,
+                    budget=self.settings.first_connection_bonus_budget,
+                ):
+                    repository.record_credit_ledger_entry(
+                        account_id=account_id, site_id=site.site_id,
+                        subscription_id=subscription.subscription_id,
+                        plan_version_id=subscription.plan_version_id,
+                        run_id=None, provider_call_id=None, event_type=CREDIT_LEDGER_EVENT_GRANT,
+                        source_type=FIRST_CONNECTION_BONUS, source_id=account_id,
+                        ai_credit_delta=500, quantity=500, unit="ai_credits", rate=1,
+                        rate_unit=None, rate_version=AI_CREDIT_RATE_VERSION,
+                        idempotency_key=f"first_connection_bonus:{account_id}", created_at=now,
+                        metadata_json={"expires_at": expires_at.isoformat()},
+                    )
             self._record_service_audit_in_session(
                 repository=repository,
                 audit_context=audit_context,

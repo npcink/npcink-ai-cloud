@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { Suspense, useLayoutEffect, useRef, useState } from 'react';
 import { useLocale } from '@/contexts/LocaleContext';
+import { canPurchaseCredits } from '@/lib/portal-billing-status';
 import { useSession } from '@/hooks/useSession';
 import { resolveCustomerPackageDisplay } from '@/lib/customer-package-display';
 import { ApiError } from '@/lib/errors';
@@ -13,7 +14,7 @@ import {
   getVisiblePortalSites,
   portalSiteNeedsAttention,
 } from '@/lib/portal-site-display';
-import { formatNumber } from '@/lib/utils';
+import { formatDateOnly, formatNumber } from '@/lib/utils';
 import {
   portalClient,
   type Entitlements,
@@ -77,7 +78,7 @@ function buildRestrictionItems({
 }
 
 function PortalHome() {
-  const { t } = useLocale();
+  const { t, locale } = useLocale();
   const isAddonBindPage = useSearchParams()?.get('connect') === 'wordpress-addon';
   const { session, isLoading, isAuthenticated } = useSession();
   const [accountEntitlements, setAccountEntitlements] = useState<Entitlements | null>(null);
@@ -262,7 +263,10 @@ function PortalHome() {
   const currentSubscriptionStatusLabel = currentSubscription?.status === 'active' || hasPackageLabel
       ? t('portal.home.package_available_label', {}, 'Available')
       : t('portal.home.package_pending_label', {}, 'To confirm');
-  const remainingCredits = Number(accountEntitlements?.quota_summary?.ai_credits?.total_remaining ?? accountEntitlements?.quota_summary?.ai_credits?.remaining ?? 0);
+  const credits = accountEntitlements?.quota_summary?.ai_credits;
+  const remainingCredits = Number(credits?.total_remaining ?? credits?.remaining ?? 0);
+  const bonus = Number(credits?.bonus_remaining ?? 0);
+  const canBuy = canPurchaseCredits(session.selected_context);
   const accountEntitlementsUnavailable = accountEntitlementsState === 'error';
   const accountEntitlementsPending = (
     accountEntitlementsState === 'idle' || accountEntitlementsState === 'loading'
@@ -353,7 +357,16 @@ function PortalHome() {
           ? t('portal.retry.refetching_entitlements', {}, 'Fetching usage…')
           : t('common.loading')
       ) : (
-        formatNumber(remainingCredits)
+        bonus > 0 && credits?.bonus_expires_at ? (
+          <Link href="/portal/billing" className="hover:underline">
+            {formatNumber(remainingCredits)}
+            <span className="ml-2 text-xs font-normal text-slate-600 dark:text-slate-300">
+              {t('portal.home.bonus_balance', {
+                count: formatNumber(bonus), date: formatDateOnly(credits.bonus_expires_at, locale),
+              })}
+            </span>
+          </Link>
+        ) : formatNumber(remainingCredits)
       ),
       detail: accountEntitlementsUnavailable
         ? t(
@@ -361,7 +374,7 @@ function PortalHome() {
             {},
             'Package usage could not be loaded. Retry before relying on the service status.'
           )
-        : t('portal.home.account_points_detail', {}, 'Available package and paid AI credits in this account.'),
+        : t('portal.home.account_points_detail', {}, 'Available AI credits from all sources in this account.'),
       size: 'compact' as const,
     },
     {
@@ -392,19 +405,19 @@ function PortalHome() {
       ? [{
           tone: 'warn' as const,
           label: t('portal.home.credit_attention_title', {}, 'AI credits need attention'),
-          detail: isFreePackage ? t(
+          detail: !canBuy && isFreePackage ? t(
             'portal.home.free_credit_attention_desc',
             {},
             'The Free credits for this period have been used. Review usage and the next period date.'
           ) : t(
             'portal.home.credit_attention_desc',
             {},
-            'The current package has no AI credits available. Buy AI credits or change the package before continuing.'
+            'You can buy credits without changing your plan or wait for the next period.'
           ),
-          href: isFreePackage ? '/portal/billing#usage' : '/portal/billing?action=upgrade',
-          action: isFreePackage
-            ? t('portal.home.usage_action', {}, 'View usage')
-            : t('portal.home.billing_action', {}, 'Review package'),
+          href: canBuy ? '/portal/billing?action=credits' : '/portal/billing#usage',
+          action: canBuy
+            ? t('portal.usage.credit_purchase_buy_action', {}, 'Buy credits')
+            : t('portal.home.usage_action', {}, 'View usage'),
         }]
       : []),
     ...(overLimitResources.length > 0

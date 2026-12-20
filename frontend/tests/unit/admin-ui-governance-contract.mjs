@@ -33,7 +33,6 @@ const troubleshootingPageSource = readFileSync(fromFrontendRoot('src/app/admin/t
 const vectorSettingsPageSource = readFileSync(fromFrontendRoot('src/app/admin/vector-settings/page.tsx'), 'utf8');
 const runtimeProfilesPageSource = readFileSync(fromFrontendRoot('src/app/admin/runtime-profiles/page.tsx'), 'utf8');
 const serviceSettingsPageSource = readFileSync(fromFrontendRoot('src/app/admin/service-settings/page.tsx'), 'utf8');
-const creditPacksPageSource = readFileSync(fromFrontendRoot('src/app/admin/credit-packs/page.tsx'), 'utf8');
 const siteCompliancePageSource = readFileSync(fromFrontendRoot('src/app/admin/site-compliance/page.tsx'), 'utf8');
 const unifiedOperationalHeaderSources = [
   ['overview', 'src/app/admin/page.tsx'],
@@ -261,7 +260,6 @@ assert.doesNotMatch(
 for (const [name, source] of [
   ['vector settings', vectorSettingsPageSource],
   ['runtime profiles', runtimeProfilesPageSource],
-  ['credit packs', creditPacksPageSource],
   ['service settings', serviceSettingsPageSource],
   ['site compliance', siteCompliancePageSource],
 ]) {

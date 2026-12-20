@@ -94,7 +94,7 @@ def test_authorize_runtime_request_uses_free_ai_credit_package_defaults(
         "max_cost_cny_per_period": 0.0,
     }
     assert decision["concurrency"] == {
-        "max_active_runs": 1,
+        "max_active_runs": 2,
     }
 
     dispose_engine(database_url)
@@ -318,7 +318,7 @@ def test_authorize_runtime_request_adds_active_paid_grants_to_package_headroom(
             checkout_url=None,
             refund_window_end_at=None,
             idempotency_key="pay-runtime-paid-grant",
-            metadata_json={"purchase_kind": "credit_pack"},
+            metadata_json={"purchase_kind": "credit_purchase"},
         )
         repository.upsert_paid_credit_grant(
             account_id=subscription.account_id,
@@ -572,7 +572,7 @@ def test_zero_credit_limit_does_not_consume_paid_grants_after_acceptance(
             checkout_url=None,
             refund_window_end_at=None,
             idempotency_key="pay-unlimited-runtime-grant",
-            metadata_json={"purchase_kind": "credit_pack"},
+            metadata_json={"purchase_kind": "credit_purchase"},
         )
         repository.upsert_paid_credit_grant(
             account_id=subscription.account_id,

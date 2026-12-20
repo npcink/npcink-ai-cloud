@@ -9,7 +9,6 @@ const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
 const zh = read('../docs/admin-ui-spec.md');
 const en = read('../docs/cloud-admin-ui-standard-v1.md');
 const accountPage = read('src/app/admin/accounts/[accountId]/page.tsx');
-const creditPacks = read('src/app/admin/credit-packs/page.tsx');
 const pluginHistory = read('src/features/admin/observability/PluginHistory.tsx');
 const i18n = read('src/lib/i18n.ts');
 const pkg = read('../package.json');
@@ -68,19 +67,6 @@ assert.doesNotMatch(packageBody, /admin-section-kicker[\s\S]*change_customer_pac
 assert.doesNotMatch(packageBody, /change_customer_package_desc/, 'drawer body must not repeat the package description');
 assert.doesNotMatch(packageBody, /admin\.operator_managed/, 'drawer body must not repeat the operator-managed badge');
 
-assert.match(creditPacks, /data-ui="credit-pack-id"/, 'credit-pack dialog marks the labeled pack id');
-assert.match(
-  creditPacks,
-  /data-ui="credit-pack-id"[\s\S]*admin\.credit_packs_pack_id_label[\s\S]*BackofficeIdentifier[\s\S]*draft\.pack_id[\s\S]*reveal="column"/,
-  'credit-pack title chrome must use a labeled column identifier with copy',
-);
-assert.doesNotMatch(
-  creditPacks,
-  /headerAccessory=\{draft \? <span className="font-mono[^"]*">\{draft\.pack_id\}<\/span>/,
-  'credit-pack title chrome must not show an unlabeled raw pack id',
-);
-assert.match(i18n, /'admin\.credit_packs_pack_id_label': 'Pack ID'/, 'EN pack id label exists');
-assert.match(i18n, /'admin\.credit_packs_pack_id_label': '积分包编号'/, 'ZH pack id label exists');
 
 const problemScope = pluginHistory.match(/data-ui="plugin-history-problem-scope"[\s\S]*?<\/div>/);
 assert(problemScope, 'plugin history must mark the retained-record scope summary');

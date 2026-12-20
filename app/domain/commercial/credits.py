@@ -10,17 +10,20 @@ from app.domain.site_knowledge.contracts import (
     SITE_KNOWLEDGE_SYNC_ABILITY,
 )
 
+# Bound checkout to the previous largest supported single purchase.
+MAX_CREDIT_QUANTITY = 150_000
 AI_CREDIT_RATE_VERSION = "ai-credit-ledger-v2"
 AI_CREDIT_CHARGE_CONTRACT_VERSION = "ai-credit-charge-contract-v1"
 SITE_KNOWLEDGE_INDEX_METERING_CLASS = "site_knowledge_index_maintenance"
 PAID_CREDIT_BALANCE_SOURCE_TYPES = frozenset(
-    {"credit_pack_purchase", "credit_pack_refund"}
+    {"credit_purchase", "credit_refund"}
 )
 # Operator top-ups raise package_limit via entitlement budgets; their ledger
 # grant rows are visibility-only and must not also move package net delta.
+FIRST_CONNECTION_BONUS = "first_connection_bonus"
 SUBSCRIPTION_TOPUP_SOURCE_TYPE = "subscription_topup"
 PACKAGE_CREDIT_EXCLUDED_SOURCE_TYPES = frozenset(
-    {*PAID_CREDIT_BALANCE_SOURCE_TYPES, SUBSCRIPTION_TOPUP_SOURCE_TYPE}
+    {*PAID_CREDIT_BALANCE_SOURCE_TYPES, SUBSCRIPTION_TOPUP_SOURCE_TYPE, FIRST_CONNECTION_BONUS}
 )
 AI_CREDIT_CHARGE_COMPONENT_REQUIRED_FIELDS = (
     "source_type",
@@ -457,6 +460,13 @@ def is_site_knowledge_status_meter_event(event: object) -> bool:
     return _event_payload(event).get("ability_name") == SITE_KNOWLEDGE_STATUS_ABILITY
 
 
+# Only transport / supplier availability faults, never user input or output validation.
+TEXT_PROVIDER_FAULTS = frozenset({
+    "provider.timeout", "provider.network_error", "provider.upstream_unavailable",
+    "provider.rate_limited", "provider.upstream_error",
+})
+
+
 def run_meter_ai_credits(quantity: float) -> float:
     """Credits for the acceptance meter only, without any provider component."""
     return quantity
@@ -476,6 +486,11 @@ def usage_meter_credit_component(event: object) -> dict[str, object] | None:
             "ai_credits": run_meter_ai_credits(quantity),
         }
     if meter_key == "tokens_total":
+        if (
+            getattr(event, "execution_kind", None) == "text"
+            and _event_payload(event).get("platform_absorbed_text_fault") is True
+        ):
+            return None
         return {
             **AI_CREDIT_COMPONENT_POLICY_REGISTRY["tokens_total"],
             "quantity": quantity,
@@ -609,8 +624,17 @@ def rounded_token_credits(quantity: int | float) -> int:
 
 
 def build_credit_breakdown_from_ledger(entries: Iterable[object]) -> list[dict[str, object]]:
+    rows = list(entries)
+    reversed_runs = {
+        getattr(entry, "source_id", None) for entry in rows
+        if getattr(entry, "event_type", None) == "refund"
+        and getattr(entry, "source_type", None) == "runs"
+        and getattr(entry, "source_id", None)
+    }
     grouped: dict[str, dict[str, object]] = {}
-    for entry in entries:
+    for entry in rows:
+        if getattr(entry, "ledger_entry_id", None) in reversed_runs:
+            continue
         if str(getattr(entry, "event_type", "") or "") != "consume":
             continue
         source_type = str(getattr(entry, "source_type", "") or "").strip()

@@ -235,7 +235,7 @@ test('ordinary drafts protect close Escape history internal links and refresh; e
   await (await dialog).dismiss();
   await reload;
   await expect(inputs(page).first()).toHaveValue('88');
-  await page.evaluate(() => { const a = document.createElement('a'); a.href = '/admin/credit-packs'; a.textContent = 'test navigation'; document.body.append(a); a.click(); a.remove(); });
+  await page.evaluate(() => { const a = document.createElement('a'); a.href = '/admin/subscriptions'; a.textContent = 'test navigation'; document.body.append(a); a.click(); a.remove(); });
   await page.getByRole('button', { name: /^Cancel$|^取消$/ }).click();
   await page.evaluate(() => { const a = document.createElement('a'); a.href = '/admin/plans?focus=plus'; a.textContent = 'switch target'; document.body.append(a); a.click(); a.remove(); });
   await page.getByRole('button', { name: /^Cancel$|^取消$/ }).click();

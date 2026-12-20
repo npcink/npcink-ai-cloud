@@ -13,7 +13,6 @@ const icon = read('src/components/admin/AdminIcon.tsx');
 const identifier = read('src/components/backoffice/BackofficeIdentifier.tsx');
 const payments = read('src/features/admin/accounts/AccountPaymentOrders.tsx');
 const accounts = read('src/app/admin/accounts/page.tsx');
-const creditPacks = read('src/app/admin/credit-packs/page.tsx');
 const support = read('src/features/admin/support-requests/SupportRequestsWorkspace.tsx');
 const subscriptions = read('src/app/admin/subscriptions/page.tsx');
 const accountDetail = read("src/app/admin/accounts/[accountId]/page.tsx");
@@ -104,13 +103,6 @@ assert.match(
 );
 assert.match(accounts, /underline-offset-2[\s\S]*common\.clear_filters/, 'clear filters stays a text link');
 
-assert.match(
-  creditPacks,
-  /AdminColumnHeaderFilter[\s\S]*credit-pack-visibility-filter[\s\S]*credit_packs_visibility_toggle/,
-  'credit-pack visibility filter must stay on the Customer visible column header',
-);
-assert.match(creditPacks, /defaultValue="all"/, 'credit-pack visibility default remains All');
-assert.match(creditPacks, /<table[\s\S]*AdminColumnHeaderFilter[\s\S]*\{filteredItems\.length \?/, 'credit-pack visibility filter must stay in the table header when the view is empty');
 
 assert.match(
   support,

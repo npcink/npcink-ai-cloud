@@ -63,7 +63,6 @@ or production acceptance.
 - `/admin/sites/[siteId]`
 - `/admin/subscriptions` and `/admin/subscriptions/[subscriptionId]`
 - `/admin/plans`
-- `/admin/credit-packs`
 - `/admin/customer-notifications`
 - `/admin/support-requests` and `/admin/support-requests/[requestId]`
 - `/admin/audit`

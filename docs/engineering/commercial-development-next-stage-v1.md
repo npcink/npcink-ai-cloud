@@ -1,5 +1,7 @@
 # Commercial development next stage v1
 
+2026-12-20 内部开发决定：[按量自购积分](early-user-growth.md)替代原固定商品，取消目录及旧入口，不做双轨。另批准首次 WordPress 连接赠送 500 分的本地实现，默认预算为 0。范围限于按量购买、公开套餐简化与该项赠分，不授权线上变更、实际发放、真实交易或推荐奖励。
+
 Status: active bounded rollout contract. The operator approved existing sales
 and the shared trial on 2026-10-23. Other commercial expansion stays frozen;
 this exception does not authorize production operations or claim Phase 1 completion.
@@ -8,7 +10,7 @@ this exception does not authorize production operations or claim Phase 1 complet
 
 The operator explicitly approved self-serve access for all eligible normal
 accounts: existing Plus/Pro monthly packages (current defaults CNY 15/29),
-existing credit packs, and the shared 14-day Plus/Pro trial. There is no
+AI credits by quantity, and the shared 14-day Plus/Pro trial. There is no
 invitation list or minimum account age for existing-account purchase/trial eligibility.
 The operator-approved [2026-11-05 registration policy](../portal-registration-access-v1.md)
 may separately restrict new-account creation; it does not gate existing accounts. Account permission, published sales
@@ -24,14 +26,14 @@ than merging that usage into the unchanged Free cohort.
 This delivery integrates the existing sales-status candidate (#1205) with the
 B01 order limits and emergency stop. Diagnose actual catalog/rights responses
 before writing data: account offer listing already initializes missing defaults,
-and effective credit packs include ServiceSetting overrides. No pre-seed
+and credit purchases use server pricing, not catalog overrides. No pre-seed
 migration or broad SQL activation is required by the source contract.
 
 New purchase routes share the existing account rate limiter (3 requests/60s),
 after authorization and successful idempotent replay. Emergency stop blocks new
 purchases and trials in both Portal and domain paths, without failing catalog,
 history, existing settlement or refund reads/writes. Clearing it must preserve
-withdrawn offers and disabled credit packs. Compose env-file changes require
+withdrawn offers. Compose env-file changes require
 container recreation; restart alone does not inject a changed environment.
 
 Validate public/account catalogs, separate new users starting each trial,
@@ -120,6 +122,6 @@ returns are forwarded to the account order section. The return parameter is a
 navigation hint, not payment truth; the notice refreshes server-owned order
 status. Do not copy older `payment_return=success|failed` examples as settlement
 evidence.
-Use current code for payment settings and credit-pack overrides rather than
+Use current code for payment settings and credit pricing rather than
 older env/static-catalog assumptions. Admin IA code or a healthy M4 candidate
 does not prove accepted deployment. Treat previous plans as inputs to verify.

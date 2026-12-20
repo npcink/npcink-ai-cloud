@@ -14,7 +14,6 @@ const plansTableSource = plansSource.slice(
   plansSource.indexOf('<AdminDataTableFrame'),
   plansSource.indexOf('</AdminDataTableFrame>')
 );
-const creditPacksSource = readFileSync(resolve(root, 'src/app/admin/credit-packs/page.tsx'), 'utf8');
 const serviceSettingsSource = readFileSync(resolve(root, 'src/app/admin/service-settings/page.tsx'), 'utf8');
 const workbenchDialogSource = readFileSync(resolve(root, 'src/components/admin/AdminWorkbenchDialog.tsx'), 'utf8');
 const toastSource = readFileSync(resolve(root, 'src/components/ui/Toast.tsx'), 'utf8');
@@ -101,7 +100,6 @@ for (const [surface, source] of [
 
 for (const [surface, source] of [
   ['packages', plansSource],
-  ['credit packs', creditPacksSource],
 ]) {
   assert.match(source, /role="alert"/, `${surface} errors must expose alert semantics`);
   assert.match(source, /role="status"[\s\S]*aria-live="polite"/, `${surface} success messages must expose polite status semantics`);

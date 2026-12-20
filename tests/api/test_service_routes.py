@@ -579,7 +579,6 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     assert topup_response.status_code == 200
     topup_payload = topup_response.json()["data"]
     assert topup_payload["receipt"]["event_kind"] == "subscription.topup"
-    assert topup_payload["topup"]["pack_id"] == ""
     assert topup_payload["topup"]["reason"] == "operator_overage_buffer"
     assert topup_payload["entitlement_snapshot"]["budgets"]["max_ai_credits_per_period"] == 10000.0
     assert topup_payload["entitlement_snapshot"]["budgets"]["max_runs_per_period"] == 10010.0
@@ -620,7 +619,6 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     assert admin_subscription_response.status_code == 200
     admin_subscription = admin_subscription_response.json()["data"]
     assert admin_subscription["topup_summary"]["count"] == 1
-    assert admin_subscription["topup_summary"]["latest"]["pack_id"] == ""
     assert admin_subscription["topup_summary"]["latest"]["reason"] == "operator_overage_buffer"
     assert admin_subscription["topup_summary"]["current_period_totals"]["ai_credits"] == 10000.0
     assert admin_subscription["topup_summary"]["current_period_totals"]["cost_cny"] == 99.0
@@ -1254,9 +1252,9 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
     assert tier_template_by_id["plus"]["site_limit"] == 3
     assert tier_template_by_id["pro"]["site_limit"] == 5
     assert tier_template_by_id["agency"]["site_limit"] == 25
-    assert tier_template_by_id["free"]["max_vector_documents"] == 100
+    assert tier_template_by_id["free"]["max_vector_documents"] == 800
     assert tier_template_by_id["plus"]["max_vector_documents"] == 800
-    assert tier_template_by_id["pro"]["max_vector_documents"] == 2000
+    assert tier_template_by_id["pro"]["max_vector_documents"] == 800
     assert tier_template_by_id["agency"]["max_vector_documents"] == 10000
     assert tier_template_by_id["agency"]["concurrency_template"]["max_active_runs"] == 10
     assert tier_template_by_id["free"]["canonical_shell"]["entitlements"]["execution_tiers"] == [
@@ -1267,7 +1265,7 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
         == 10000
     )
     assert tier_template_by_id["pro"]["canonical_shell"]["budgets"]["max_runs_per_period"] == 0
-    assert tier_template_by_id["pro"]["canonical_shell"]["metadata"]["max_batch_items"] == 25
+    assert tier_template_by_id["pro"]["canonical_shell"]["metadata"]["max_batch_items"] == 15
     assert (
         tier_template_by_id["pro"]["canonical_shell"]["metadata"][
             "nightly_inspection_runs_per_period"
@@ -1287,8 +1285,8 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
     assert admin_plan_summary["tier_summary"]["package_alias"] == "Pro"
     assert admin_plan_summary["tier_summary"]["monthly_included_points"] == 10000
     assert admin_plan_summary["tier_summary"]["site_limit"] == 5
-    assert admin_plan_summary["tier_summary"]["max_vector_documents"] == 2000
-    assert admin_plan_summary["tier_summary"]["max_batch_items"] == 25
+    assert admin_plan_summary["tier_summary"]["max_vector_documents"] == 800
+    assert admin_plan_summary["tier_summary"]["max_batch_items"] == 15
     assert admin_plan_summary["tier_summary"]["nightly_inspection_runs_per_period"] == 0
     assert admin_plan_summary["tier_summary"]["nightly_inspection_retention_days"] == 14
     assert admin_plan_summary["tier_summary"]["automation_enabled"] is True
@@ -1304,14 +1302,14 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
     assert plan_detail["tier_summary"]["package_alias"] == "Pro"
     assert plan_detail["tier_summary"]["monthly_included_points"] == 10000
     assert plan_detail["tier_summary"]["site_limit"] == 5
-    assert plan_detail["tier_summary"]["max_vector_documents"] == 2000
-    assert plan_detail["tier_summary"]["max_batch_items"] == 25
+    assert plan_detail["tier_summary"]["max_vector_documents"] == 800
+    assert plan_detail["tier_summary"]["max_batch_items"] == 15
     assert plan_detail["tier_summary"]["nightly_inspection_runs_per_period"] == 0
     assert plan_detail["tier_summary"]["nightly_inspection_retention_days"] == 14
     assert plan_detail["tier_summary"]["automation_enabled"] is True
     assert plan_detail["tier_summary"]["api_enabled"] is True
     assert plan_detail["tier_summary"]["openclaw_enabled"] is True
-    assert plan_detail["tier_summary"]["concurrency_template"]["max_active_runs"] == 3
+    assert plan_detail["tier_summary"]["concurrency_template"]["max_active_runs"] == 2
     assert plan_detail["latest_version"]["plan_version_id"] == "plan_admin_v1"
     assert plan_detail["package_fit_cues"]
     cue_codes = {item["code"] for item in plan_detail["package_fit_cues"]}
@@ -1470,8 +1468,8 @@ def test_service_routes_plan_tier_fallback_and_package_fit_cues(tmp_path: Path) 
     assert plans["free_ops"]["tier_summary"]["package_alias"] == "Free"
     assert plans["free_ops"]["tier_summary"]["monthly_included_points"] == 300
     assert plans["free_ops"]["tier_summary"]["site_limit"] == 1
-    assert plans["free_ops"]["tier_summary"]["max_vector_documents"] == 100
-    assert plans["free_ops"]["tier_summary"]["max_batch_items"] == 5
+    assert plans["free_ops"]["tier_summary"]["max_vector_documents"] == 800
+    assert plans["free_ops"]["tier_summary"]["max_batch_items"] == 15
     assert plans["free_ops"]["tier_summary"]["automation_enabled"] is True
     assert plans["free_ops"]["tier_summary"]["api_enabled"] is True
     assert plans["free_ops"]["tier_summary"]["openclaw_enabled"] is True
@@ -1484,8 +1482,8 @@ def test_service_routes_plan_tier_fallback_and_package_fit_cues(tmp_path: Path) 
     assert plans["plan_version_tier"]["tier_summary"]["openclaw_enabled"] is True
     assert plans["agency_ops"]["tier_summary"]["tier_id"] == "agency"
     assert plans["general_ops"]["tier_summary"]["tier_id"] == "pro"
-    assert plans["general_ops"]["tier_summary"]["max_vector_documents"] == 2000
-    assert plans["general_ops"]["tier_summary"]["max_batch_items"] == 25
+    assert plans["general_ops"]["tier_summary"]["max_vector_documents"] == 800
+    assert plans["general_ops"]["tier_summary"]["max_batch_items"] == 15
     assert plans["general_ops"]["tier_summary"]["nightly_inspection_runs_per_period"] == 0
 
     assert free_detail_response.status_code == 200
@@ -1493,7 +1491,7 @@ def test_service_routes_plan_tier_fallback_and_package_fit_cues(tmp_path: Path) 
     assert free_detail["tier_summary"]["tier_id"] == "free"
     assert free_detail["tier_summary"]["package_alias"] == "Free"
     assert free_detail["tier_summary"]["monthly_included_points"] == 300
-    assert free_detail["tier_summary"]["max_vector_documents"] == 100
+    assert free_detail["tier_summary"]["max_vector_documents"] == 800
     assert free_detail["tier_summary"]["budgets_template"]["max_ai_credits_per_period"] == 300
     free_cue_codes = {item["code"] for item in free_detail["package_fit_cues"]}
     assert "package_fit.cost_ceiling_missing" in free_cue_codes
@@ -2016,9 +2014,9 @@ def test_admin_account_quota_summary_reports_ai_credits_and_resource_limits(
     ]
     assert resource_limits["vector_documents"]["unit"] == "document"
     assert resource_limits["vector_documents"]["used"] == 1.0
-    assert resource_limits["vector_documents"]["limit"] == 100.0
+    assert resource_limits["vector_documents"]["limit"] == 800.0
     assert resource_limits["media_images"]["used"] == 1.0
-    assert resource_limits["media_images"]["limit"] == 100.0
+    assert resource_limits["media_images"]["limit"] == 1000.0
     assert data["coverage"]["active_key_site_count"] == 1
 
 

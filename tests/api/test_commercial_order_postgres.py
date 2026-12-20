@@ -58,7 +58,7 @@ def test_concurrent_account_order_limit_on_disposable_postgres(
     def attempt(index: int, *, account_id: str = "same_account") -> int:
         path = (
             "/portal/v1/account/subscription-orders"
-            if index % 2 else "/portal/v1/sites/site_test/credit-pack-orders"
+            if index % 2 else "/portal/v1/sites/site_test/credit-orders"
         )
         request = Request({"type": "http", "app": app, "method": "POST", "path": path,
                            "headers": []})
@@ -122,7 +122,7 @@ def test_commerce_regressions_on_disposable_postgres(
             tmp_path, tier, 15 if tier == "plus" else 29, 3000 if tier == "plus" else 5000,
         )
     elif scenario == "withdrawal_recovery":
-        sales.test_emergency_recovery_keeps_withdrawn_offers_and_packs_unavailable(tmp_path)
+        sales.test_emergency_recovery_keeps_withdrawn_offers_unavailable(tmp_path)
     else:
         commerce.test_emergency_stop_allows_existing_settlement_replay_and_refunds(tmp_path)
 

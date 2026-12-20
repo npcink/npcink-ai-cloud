@@ -25,9 +25,8 @@ const commercialDtos = [
   'PortalSubscriptionOrderPayload',
   'PortalPaymentOrder',
   'PortalPaymentOrderListPayload',
-  'PortalCreditPack',
-  'PortalCreditPackCatalogPayload',
-  'PortalCreditPackOrderPayload',
+  'PortalCreditPurchase',
+  'PortalCreditPurchaseOrderPayload',
   'PortalCreditLedgerEntry',
   'PortalCreditLedgerPayload',
   'PortalCreditTrendPayload',
@@ -60,7 +59,7 @@ for (const dto of commercialDtos) {
 
 assert.doesNotMatch(
   clientSource,
-  /export interface PortalCreditPackPaymentOrder|export type PortalPaymentOrder\s*=/,
+  /export interface PortalCreditPurchasePaymentOrder|export type PortalPaymentOrder\s*=/,
   'payment orders must have one strict customer DTO instead of a compatibility alias'
 );
 assert.match(

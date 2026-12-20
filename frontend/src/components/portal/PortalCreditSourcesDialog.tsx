@@ -10,6 +10,7 @@ import {
   type PortalCreditLedgerPayload,
 } from '@/lib/portal-client';
 import { PORTAL_ACQUISITION_EVENT_TYPES } from '@/lib/portal-credit-sources';
+import { formatDateOnly, formatNumber } from '@/lib/utils';
 import { formatPortalErrorMessage } from '@/lib/portal-error';
 
 type QuotaSummary = NonNullable<Entitlements['quota_summary']>;
@@ -90,6 +91,8 @@ export function PortalCreditSourcesDialog({
   const packageLimit = Number(
     quotaSummary?.ai_credits?.package_limit ?? quotaSummary?.ai_credits?.limit ?? 0,
   );
+  const bonusRemaining = Number(quotaSummary?.ai_credits?.bonus_remaining ?? 0);
+  const bonusExpiry = quotaSummary?.ai_credits?.bonus_expires_at;
   const paidRemaining = Number(quotaSummary?.ai_credits?.paid_remaining ?? 0);
   const paidGrantCount = Number(quotaSummary?.ai_credits?.paid_grant_count ?? 0);
   const updatedAtLabel = creditLedger?.generated_at
@@ -111,6 +114,14 @@ export function PortalCreditSourcesDialog({
       className="rounded-[18px] shadow-[0_16px_44px_rgba(15,23,42,0.14)]"
     >
       <div className="space-y-0 pb-2" data-portal-billing="credit-sources-dialog">
+        {bonusRemaining > 0 ? (
+          <div className="mb-4 space-y-1 text-sm">
+            <strong>{bonusExpiry
+              ? t('portal.usage.connection_bonus_expiry', { date: formatDateOnly(bonusExpiry, locale) })
+              : t('portal.usage.connection_bonus')} · {formatNumber(bonusRemaining)}</strong>
+            <p className="text-slate-600 dark:text-slate-300">{t('portal.usage.connection_bonus_order')}</p>
+          </div>
+        ) : null}
         <PortalCreditSourcesContent
           t={t}
           locale={locale}

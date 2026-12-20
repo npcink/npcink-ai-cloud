@@ -3,18 +3,23 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import uuid4
 
-from sqlalchemy import select
+from sqlalchemy import func, select, text
 
 from app.adapters.repositories.commercial_credit_ledger_queries import (
+    TEXT_FAULT_REFUND_PREFIX,
     CommercialCreditLedgerQueries,
 )
 from app.core.models import (
     CREDIT_LEDGER_EVENT_CONSUME,
+    CREDIT_LEDGER_EVENT_REFUND,
     PAYMENT_REFUND_STATUS_REQUESTED,
     PAYMENT_REFUND_STATUS_UNKNOWN,
     CreditLedgerEntry,
+    FirstConnectionBonus,
     PaidCreditGrant,
     PaymentRefund,
+    RunRecord,
+    ServiceAuditEvent,
 )
 
 
@@ -170,12 +175,51 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
         )
         return [grant for grant in grants if grant.payment_order_id not in frozen_orders]
 
+    def reserve_first_connection_bonus(
+        self, *, account_id: str, site_id: str, budget: int, expires_at: datetime,
+    ) -> bool:
+        # Exchange holds the account lock. Serialize the lifetime ceiling across accounts.
+        if budget < 500 or self.session.get(FirstConnectionBonus, account_id) is not None:
+            return False
+        if self.session.scalar(select(ServiceAuditEvent.id).where(
+            ServiceAuditEvent.account_id == account_id,
+            ServiceAuditEvent.event_kind == "wordpress_addon_connection.exchange",
+            ServiceAuditEvent.outcome == "succeeded",
+        ).limit(1)) is not None:
+            return False
+        if self.session.get_bind().dialect.name == "postgresql":
+            self.session.execute(text(
+                "SELECT pg_advisory_xact_lock(hashtextextended('first_connection_bonus', 0))"
+            ))
+        issued = self.session.scalar(select(func.count()).select_from(FirstConnectionBonus)) or 0
+        if (issued + 1) * 500 > budget or self.session.scalar(
+            select(FirstConnectionBonus.account_id).where(FirstConnectionBonus.site_id == site_id)
+        ) is not None:
+            return False
+        self.session.add(FirstConnectionBonus(
+            account_id=account_id, site_id=site_id, remaining=500, expires_at=expires_at,
+        ))
+        self.session.flush()
+        return True
+
+    def available_connection_bonus(
+        self, account_id: str, now: datetime, *, for_update: bool = False,
+    ) -> FirstConnectionBonus | None:
+        query = select(FirstConnectionBonus).where(
+            FirstConnectionBonus.account_id == account_id,
+            FirstConnectionBonus.expires_at > now, FirstConnectionBonus.remaining > 0,
+        )
+        if for_update:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        return self.session.scalar(query)
+
     def consume_paid_credit_grants(
         self,
         *,
         account_id: str,
         ai_credits: float,
         now: datetime,
+        allocations: dict[str, float] | None = None,
     ) -> float:
         remaining = round(max(0.0, float(ai_credits or 0.0)), 6)
         consumed = 0.0
@@ -188,10 +232,70 @@ class CommercialCreditRepository(CommercialCreditLedgerQueries):
                 break
             amount = min(remaining, max(0.0, float(grant.remaining_ai_credits or 0.0)))
             grant.remaining_ai_credits = round(float(grant.remaining_ai_credits) - amount, 6)
+            if allocations is not None:
+                allocations[grant.grant_id] = round(amount, 6)
             consumed += amount
             remaining -= amount
         self.session.flush()
         return round(consumed, 6)
+
+    def reverse_text_acceptance(self, run: RunRecord) -> None:
+        """Reverse the original debit once, under the terminal run transaction."""
+        debit = self.session.scalar(
+            select(CreditLedgerEntry).where(
+                CreditLedgerEntry.run_id == run.run_id,
+                CreditLedgerEntry.account_id == run.account_id,
+                CreditLedgerEntry.subscription_id == run.subscription_id,
+                CreditLedgerEntry.site_id == run.site_id,
+                CreditLedgerEntry.event_type == CREDIT_LEDGER_EVENT_CONSUME,
+                CreditLedgerEntry.source_type == "runs",
+                CreditLedgerEntry.provider_call_id.is_(None),
+            ).with_for_update().execution_options(populate_existing=True)
+        )
+        if debit is None or debit.ai_credit_delta != -1:
+            return
+        key = TEXT_FAULT_REFUND_PREFIX + debit.ledger_entry_id
+        if self.get_credit_ledger_entry_by_idempotency_key(key) is not None:
+            return
+        metadata = debit.metadata_json or {}
+        allocations = metadata.get("paid_grant_allocations", {})
+        if round(sum(allocations.values()), 6) != metadata.get("paid_credit_consumed", 0):
+            # Never guess the source for an older in-flight paid debit.
+            return
+        bonus_amount = metadata.get("connection_bonus_consumed", 0)
+        if bonus_amount:
+            bonus = self.session.scalar(select(FirstConnectionBonus).where(
+                FirstConnectionBonus.account_id == debit.account_id,
+            ).with_for_update().execution_options(populate_existing=True))
+            if bonus is None:
+                raise ValueError("missing original connection bonus")
+            bonus.remaining = round(bonus.remaining + bonus_amount, 6)
+        if allocations:
+            grants = list(self.session.scalars(
+                select(PaidCreditGrant).where(
+                    PaidCreditGrant.account_id == debit.account_id,
+                    PaidCreditGrant.grant_id.in_(allocations),
+                ).order_by(PaidCreditGrant.expires_at, PaidCreditGrant.created_at)
+                .with_for_update().execution_options(populate_existing=True)
+            ))
+            if len(grants) != len(allocations):
+                raise ValueError("missing original credit allocation")
+            for grant in grants:
+                # Preserve the original expiration and any payment refund freeze.
+                grant.remaining_ai_credits = round(
+                    grant.remaining_ai_credits + allocations[grant.grant_id], 6,
+                )
+        self.record_credit_ledger_entry(
+            account_id=debit.account_id, site_id=debit.site_id,
+            subscription_id=debit.subscription_id, plan_version_id=debit.plan_version_id,
+            run_id=run.run_id, provider_call_id=None, event_type=CREDIT_LEDGER_EVENT_REFUND,
+            source_type="runs", source_id=debit.ledger_entry_id, ai_credit_delta=1,
+            quantity=1, unit=debit.unit, rate=debit.rate, rate_unit=debit.rate_unit,
+            rate_version=debit.rate_version, idempotency_key=key,
+            metadata_json={"error_code": run.error_code},
+            # Attribute the reversal to the debited cycle even across renewal.
+            created_at=debit.created_at,
+        )
 
     def refund_paid_credit_grant(
         self,

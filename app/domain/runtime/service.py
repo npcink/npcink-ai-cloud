@@ -412,6 +412,7 @@ class RuntimeService:
             runtime_queue=self.runtime_queue,
             run_projector=self.run_projector,
             claimed_run_executor=self._execute_existing_run,
+            failure_recorder=self.commercial_service.record_runtime_failure,
             media_derivative_site_running_limit=(self.settings.media_derivative_site_running_limit),
             batch_item_executor=(
                 self._process_media_batch_item if self.media_batch_pilot_enabled else None

@@ -36,7 +36,6 @@
 | `subscriptions` | subscriptions | 隔离 | 订阅目录与试用状态 |
 | `subscriptions/[subscriptionId]` | subscriptions/:id | 隔离 | 订阅明细与账单快照 |
 | `plans` | plans, versions, parameter-operations | 隔离 | 当前商品、版本与回执需目录权限 |
-| `credit-packs` | credit-packs, operations | 隔离 | 积分包和操作结果需目录权限 |
 | `economics` | economics/usage-by-family, revenue | 隔离 | 营收、利润、结算均非技术用量 |
 | `support-requests` | support-requests | 隔离 | 仅考虑分类、状态、处理时长 |
 | `support-requests/[requestId]` | support-requests/:id, operations, attachments | 隔离 | 工单正文、附件不开放 |
@@ -75,8 +74,7 @@ admin can_manage_billing ^accounts/[^/]+/payment-orders$
 admin can_manage_billing ^economics/(?:usage-by-family|revenue)$
 admin can_manage_billing ^subscriptions/[^/]+$
 admin can_manage_catalog ^(?:ai-resources|provider-connections|model-references|site-knowledge-vector-profile|runtime-profiles)$
-admin can_manage_catalog ^(?:plans|credit-packs)$
-admin can_manage_catalog ^credit-packs/operations/[^/]+$
+admin can_manage_catalog ^plans$
 admin can_manage_catalog ^plans/[^/]+$
 admin can_manage_catalog ^plans/[^/]+/parameter-operations/[^/]+$
 admin can_manage_catalog ^provider-connections/[^/]+$

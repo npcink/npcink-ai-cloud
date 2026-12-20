@@ -66,7 +66,7 @@ ACCOUNT_ID = "acct_open_notify_matrix"
 PLAN_ID = "plan_open_notify_matrix"
 PLAN_VERSION_ID = "plan_open_notify_matrix_v1"
 PACK_AMOUNT_TEXT = "99.00"
-PACK_AI_CREDITS = 10000.0
+PACK_AI_CREDITS = 9900.0
 ALIPAY_GATEWAY_TZ = ZoneInfo("Asia/Shanghai")
 
 
@@ -172,16 +172,16 @@ def _seed_paid_base_subscription(client: TestClient, *, idem_prefix: str) -> Non
     assert paid_response.json()["data"]["subscription"]["status"] == SUBSCRIPTION_STATUS_ACTIVE
 
 
-def _create_credit_pack_order(client: TestClient, *, idem_prefix: str) -> dict[str, Any]:
+def _create_credit_order(client: TestClient, *, idem_prefix: str) -> dict[str, Any]:
     response = client.post(
-        "/internal/service/payments/credit-pack-orders",
+        "/internal/service/payments/credit-orders",
         headers=build_internal_headers(idempotency_key=f"{idem_prefix}-pack-order"),
-        json={"account_id": ACCOUNT_ID, "pack_id": "pack_small", "provider": "alipay"},
+        json={"account_id": ACCOUNT_ID, "ai_credits": 9900, "provider": "alipay"},
     )
     assert response.status_code == 200, response.text
     order = response.json()["data"]
     assert order["status"] == PAYMENT_ORDER_STATUS_PENDING
-    assert order["purchase_kind"] == "credit_pack"
+    assert order["purchase_kind"] == "credit_purchase"
     return order
 
 
@@ -210,7 +210,7 @@ def _signed_payment_notify(
     return payload
 
 
-def _paid_credit_pack_order(
+def _paid_credit_order(
     client: TestClient,
     private_key: rsa.RSAPrivateKey,
     *,
@@ -227,7 +227,7 @@ def _paid_credit_pack_order(
     assert response.text == "success"
 
 
-def _credit_pack_state(database_url: str, order_id: str) -> dict[str, Any]:
+def _credit_purchase_state(database_url: str, order_id: str) -> dict[str, Any]:
     with get_session(database_url) as session:
         order = session.get(PaymentOrder, order_id)
         assert order is not None
@@ -240,7 +240,7 @@ def _credit_pack_state(database_url: str, order_id: str) -> dict[str, Any]:
         purchase_entries = list(
             session.scalars(
                 select(CreditLedgerEntry).where(
-                    CreditLedgerEntry.source_type == "credit_pack_purchase",
+                    CreditLedgerEntry.source_type == "credit_purchase",
                     CreditLedgerEntry.source_id == order_id,
                 )
             )
@@ -248,7 +248,7 @@ def _credit_pack_state(database_url: str, order_id: str) -> dict[str, Any]:
         adjustment_entries = list(
             session.scalars(
                 select(CreditLedgerEntry).where(
-                    CreditLedgerEntry.source_type == "credit_pack_refund",
+                    CreditLedgerEntry.source_type == "credit_refund",
                     CreditLedgerEntry.source_id.in_(refund_ids),
                 )
             )
@@ -355,13 +355,13 @@ def _request_refund(
     return response.json()["data"]
 
 
-def test_signed_success_notify_marks_credit_pack_order_paid_and_grants_credits(
+def test_signed_success_notify_marks_credit_order_paid_and_grants_credits(
     tmp_path: Path,
 ) -> None:
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-success")
-    order = _create_credit_pack_order(client, idem_prefix="notify-success")
+    order = _create_credit_order(client, idem_prefix="notify-success")
     order_id = str(order["order_id"])
     external_order_no = str(order["external_order_no"])
 
@@ -375,7 +375,7 @@ def test_signed_success_notify_marks_credit_pack_order_paid_and_grants_credits(
     assert response.status_code == 200, response.text
     assert response.text == "success"
     assert response.headers["content-type"].startswith("text/plain")
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_PAID
     assert state["provider_trade_no"] == "202609220000000101"
     assert state["paid_at"] is not None
@@ -406,7 +406,7 @@ def test_signed_success_notify_with_out_biz_no_still_settles_payment(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-out-biz-no")
-    order = _create_credit_pack_order(client, idem_prefix="notify-out-biz-no")
+    order = _create_credit_order(client, idem_prefix="notify-out-biz-no")
     order_id = str(order["order_id"])
 
     notify = _signed_payment_notify(
@@ -421,7 +421,7 @@ def test_signed_success_notify_with_out_biz_no_still_settles_payment(
     assert response.text == "success"
     replay = client.post(NOTIFY_PATH, data=notify)
     assert (replay.status_code, replay.text) == (200, "success")
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_PAID
     assert state["provider_trade_no"] == "202609220000000101"
     assert state["paid_at"] is not None
@@ -439,7 +439,7 @@ def test_wait_buyer_notify_is_acked_without_settling(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-wait-buyer")
-    order = _create_credit_pack_order(client, idem_prefix="notify-wait-buyer")
+    order = _create_credit_order(client, idem_prefix="notify-wait-buyer")
     order_id = str(order["order_id"])
 
     notify = _signed_payment_notify(
@@ -453,7 +453,7 @@ def test_wait_buyer_notify_is_acked_without_settling(
 
     assert response.status_code == 200, response.text
     assert response.text == "success"
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert state["paid_at"] is None
     assert state["purchase_entry_count"] == 0
@@ -470,7 +470,7 @@ def test_legacy_refund_metadata_with_trade_status_cannot_settle_payment(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-legacy-refund")
-    order = _create_credit_pack_order(client, idem_prefix="notify-legacy-refund")
+    order = _create_credit_order(client, idem_prefix="notify-legacy-refund")
     notify = _signed_payment_notify(
         private_key,
         external_order_no=str(order["external_order_no"]),
@@ -486,7 +486,7 @@ def test_legacy_refund_metadata_with_trade_status_cannot_settle_payment(
     response = client.post(NOTIFY_PATH, data=notify)
 
     assert (response.status_code, response.text) == (200, "success")
-    state = _credit_pack_state(database_url, str(order["order_id"]))
+    state = _credit_purchase_state(database_url, str(order["order_id"]))
     assert state["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert state["payment_event_count"] == 0
     assert state["purchase_entry_count"] == 0
@@ -500,7 +500,7 @@ def test_duplicate_success_notify_replays_idempotently_without_double_grant(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-replay")
-    order = _create_credit_pack_order(client, idem_prefix="notify-replay")
+    order = _create_credit_order(client, idem_prefix="notify-replay")
     order_id = str(order["order_id"])
     notify = _signed_payment_notify(
         private_key,
@@ -515,7 +515,7 @@ def test_duplicate_success_notify_replays_idempotently_without_double_grant(
     assert first_response.text == "success"
     assert second_response.status_code == 200
     assert second_response.text == "success"
-    after_replay = _credit_pack_state(database_url, order_id)
+    after_replay = _credit_purchase_state(database_url, order_id)
     assert after_replay["status"] == PAYMENT_ORDER_STATUS_PAID
     assert after_replay["purchase_entry_count"] == 1
     assert after_replay["purchase_delta"] == PACK_AI_CREDITS
@@ -533,7 +533,7 @@ def test_duplicate_success_notify_replays_idempotently_without_double_grant(
     finished_response = client.post(NOTIFY_PATH, data=finished)
     assert finished_response.status_code == 200
     assert finished_response.text == "success"
-    after_finished = _credit_pack_state(database_url, order_id)
+    after_finished = _credit_purchase_state(database_url, order_id)
     assert after_finished["status"] == PAYMENT_ORDER_STATUS_PAID
     assert after_finished["purchase_entry_count"] == 1
     assert after_finished["purchase_delta"] == PACK_AI_CREDITS
@@ -548,7 +548,7 @@ def test_signed_notify_with_mismatched_total_amount_is_rejected_without_state_ch
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-tamper")
-    order = _create_credit_pack_order(client, idem_prefix="notify-tamper")
+    order = _create_credit_order(client, idem_prefix="notify-tamper")
     order_id = str(order["order_id"])
 
     tampered = _signed_payment_notify(
@@ -561,7 +561,7 @@ def test_signed_notify_with_mismatched_total_amount_is_rejected_without_state_ch
 
     assert response.status_code == 400
     assert response.text == "fail"
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert state["purchase_entry_count"] == 0
     assert state["adjustment_entry_count"] == 0
@@ -576,7 +576,7 @@ def test_signed_notify_for_unknown_external_order_no_is_rejected_without_state_c
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-unknown")
-    order = _create_credit_pack_order(client, idem_prefix="notify-unknown")
+    order = _create_credit_order(client, idem_prefix="notify-unknown")
     order_id = str(order["order_id"])
 
     unknown = _signed_payment_notify(
@@ -592,7 +592,7 @@ def test_signed_notify_for_unknown_external_order_no_is_rejected_without_state_c
         database_url,
         "notify-matrix-unknown-order-001",
     ) is None
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert state["purchase_entry_count"] == 0
     assert state["payment_event_count"] == 0
@@ -606,7 +606,7 @@ def test_notify_with_forged_or_missing_signature_is_rejected_without_state_chang
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-forged")
-    order = _create_credit_pack_order(client, idem_prefix="notify-forged")
+    order = _create_credit_order(client, idem_prefix="notify-forged")
     order_id = str(order["order_id"])
 
     forged_key, _, _ = alipay_test_keys()
@@ -630,7 +630,7 @@ def test_notify_with_forged_or_missing_signature_is_rejected_without_state_chang
     assert forged_response.text == "fail"
     assert unsigned_response.status_code == 400
     assert unsigned_response.text == "fail"
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert state["purchase_entry_count"] == 0
     assert state["payment_event_count"] == 0
@@ -652,7 +652,7 @@ def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-expiry")
-    order = _create_credit_pack_order(client, idem_prefix="notify-expiry")
+    order = _create_credit_order(client, idem_prefix="notify-expiry")
     order_id = str(order["order_id"])
 
     # A provider paid_at beyond the 30-minute pending TTL cancels the order and
@@ -666,7 +666,7 @@ def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
     late_response = client.post(NOTIFY_PATH, data=late)
     assert late_response.status_code == 400
     assert late_response.text == "fail"
-    late_state = _credit_pack_state(database_url, order_id)
+    late_state = _credit_purchase_state(database_url, order_id)
     assert late_state["status"] == PAYMENT_ORDER_STATUS_CANCELED
     assert late_state["metadata"]["cancellation_reason"] == "unpaid_order_expired"
     assert late_state["purchase_entry_count"] == 0
@@ -677,7 +677,7 @@ def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
     # A notify whose provider paid_at stays inside the TTL reconciles an order
     # that the expiry sweep already canceled, matching
     # tests/domain/test_payment_service.py.
-    reconciled_order = _create_credit_pack_order(client, idem_prefix="notify-expiry-2")
+    reconciled_order = _create_credit_order(client, idem_prefix="notify-expiry-2")
     reconciled_order_id = str(reconciled_order["order_id"])
     backdated_created_at = datetime.now(UTC) - timedelta(minutes=31)
     with get_session(database_url) as session:
@@ -687,7 +687,7 @@ def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
         session.commit()
     sweep_service = CommercialService(database_url, settings=_settings(database_url))
     sweep_service.expire_pending_payment_orders()
-    swept_state = _credit_pack_state(database_url, reconciled_order_id)
+    swept_state = _credit_purchase_state(database_url, reconciled_order_id)
     assert swept_state["status"] == PAYMENT_ORDER_STATUS_CANCELED
     assert swept_state["metadata"]["cancellation_reason"] == "unpaid_order_expired"
 
@@ -700,7 +700,7 @@ def test_late_notify_rejection_and_timely_reconciliation_match_domain_expiry(
     timely_response = client.post(NOTIFY_PATH, data=timely)
     assert timely_response.status_code == 200
     assert timely_response.text == "success"
-    restored_state = _credit_pack_state(database_url, reconciled_order_id)
+    restored_state = _credit_purchase_state(database_url, reconciled_order_id)
     assert restored_state["status"] == PAYMENT_ORDER_STATUS_PAID
     assert restored_state["metadata"]["late_payment_reconciliation"]["provider_paid_at"]
     assert restored_state["purchase_entry_count"] == 1
@@ -715,7 +715,7 @@ def test_browser_return_before_notify_keeps_order_unpaid_until_notify_arrives(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-return")
-    order = _create_credit_pack_order(client, idem_prefix="notify-return")
+    order = _create_credit_order(client, idem_prefix="notify-return")
     order_id = str(order["order_id"])
     external_order_no = str(order["external_order_no"])
 
@@ -729,19 +729,19 @@ def test_browser_return_before_notify_keeps_order_unpaid_until_notify_arrives(
         f"/portal/account?payment_return=alipay&out_trade_no={external_order_no}"
         "&trade_status=TRADE_SUCCESS#payment-orders"
     )
-    after_return = _credit_pack_state(database_url, order_id)
+    after_return = _credit_purchase_state(database_url, order_id)
     assert after_return["status"] == PAYMENT_ORDER_STATUS_PENDING
     assert after_return["purchase_entry_count"] == 0
     assert after_return["payment_event_count"] == 0
     assert after_return["grant_original"] is None
 
-    _paid_credit_pack_order(
+    _paid_credit_order(
         client,
         private_key,
         order=order,
         notify_id="notify-matrix-after-return-001",
     )
-    final_state = _credit_pack_state(database_url, order_id)
+    final_state = _credit_purchase_state(database_url, order_id)
     assert final_state["status"] == PAYMENT_ORDER_STATUS_PAID
     assert final_state["purchase_entry_count"] == 1
     assert final_state["purchase_delta"] == PACK_AI_CREDITS
@@ -757,9 +757,9 @@ def test_refund_confirmation_replay_deducts_paid_credits_only_once(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-refund-replay")
-    order = _create_credit_pack_order(client, idem_prefix="notify-refund-replay")
+    order = _create_credit_order(client, idem_prefix="notify-refund-replay")
     order_id = str(order["order_id"])
-    _paid_credit_pack_order(
+    _paid_credit_order(
         client,
         private_key,
         order=order,
@@ -774,7 +774,7 @@ def test_refund_confirmation_replay_deducts_paid_credits_only_once(
         idem_key="notify-matrix-refund-replay-request",
     )
     assert refund["status"] == PAYMENT_REFUND_STATUS_SUCCEEDED
-    refunded_state = _credit_pack_state(database_url, order_id)
+    refunded_state = _credit_purchase_state(database_url, order_id)
     assert refunded_state["status"] == PAYMENT_ORDER_STATUS_REFUNDED
     assert refunded_state["adjustment_entry_count"] == 1
     assert refunded_state["adjustment_delta"] == -PACK_AI_CREDITS
@@ -793,7 +793,7 @@ def test_refund_confirmation_replay_deducts_paid_credits_only_once(
         },
     )
     assert replay_response.status_code == 200, replay_response.text
-    after_replay = _credit_pack_state(database_url, order_id)
+    after_replay = _credit_purchase_state(database_url, order_id)
     assert after_replay["adjustment_entry_count"] == 1
     assert after_replay["adjustment_delta"] == -PACK_AI_CREDITS
     assert after_replay["grant_refunded"] == PACK_AI_CREDITS
@@ -811,7 +811,7 @@ def test_refund_confirmation_replay_deducts_paid_credits_only_once(
     refund_notify_response = client.post(NOTIFY_PATH, data=refund_notify)
     assert refund_notify_response.status_code == 400
     assert refund_notify_response.text == "fail"
-    final_state = _credit_pack_state(database_url, order_id)
+    final_state = _credit_purchase_state(database_url, order_id)
     assert final_state["status"] == PAYMENT_ORDER_STATUS_REFUNDED
     assert final_state["adjustment_entry_count"] == 1
     assert final_state["adjustment_delta"] == -PACK_AI_CREDITS
@@ -839,9 +839,9 @@ def test_refund_success_notify_with_refund_status_settles_unknown_refund(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-refund-status")
-    order = _create_credit_pack_order(client, idem_prefix="notify-refund-status")
+    order = _create_credit_order(client, idem_prefix="notify-refund-status")
     order_id = str(order["order_id"])
-    _paid_credit_pack_order(
+    _paid_credit_order(
         client,
         private_key,
         order=order,
@@ -876,7 +876,7 @@ def test_refund_success_notify_with_refund_status_settles_unknown_refund(
 
     assert response.status_code == 200, response.text
     assert response.text == "success"
-    state = _credit_pack_state(database_url, order_id)
+    state = _credit_purchase_state(database_url, order_id)
     assert state["status"] == PAYMENT_ORDER_STATUS_REFUNDED
     assert state["succeeded_refund_count"] == 1
     assert state["adjustment_entry_count"] == 1
@@ -893,9 +893,9 @@ def test_partial_refund_then_full_refund_settle_final_credit_balance(
     private_key, private_pem, public_pem = alipay_test_keys()
     database_url, client = _build_client(tmp_path, private_pem, public_pem)
     _seed_paid_base_subscription(client, idem_prefix="notify-refund-partial")
-    order = _create_credit_pack_order(client, idem_prefix="notify-refund-partial")
+    order = _create_credit_order(client, idem_prefix="notify-refund-partial")
     order_id = str(order["order_id"])
-    _paid_credit_pack_order(
+    _paid_credit_order(
         client,
         private_key,
         order=order,
@@ -910,12 +910,12 @@ def test_partial_refund_then_full_refund_settle_final_credit_balance(
         idem_key="notify-matrix-refund-partial-request",
     )
     assert partial_refund["status"] == PAYMENT_REFUND_STATUS_SUCCEEDED
-    partial_state = _credit_pack_state(database_url, order_id)
+    partial_state = _credit_purchase_state(database_url, order_id)
     assert partial_state["status"] == PAYMENT_ORDER_STATUS_PAID
     assert partial_state["adjustment_entry_count"] == 1
-    assert partial_state["adjustment_delta"] == -3000.0
-    assert partial_state["grant_refunded"] == 3000.0
-    assert partial_state["grant_remaining"] == 7000.0
+    assert partial_state["adjustment_delta"] == -2970.0
+    assert partial_state["grant_refunded"] == 2970.0
+    assert partial_state["grant_remaining"] == 6930.0
 
     full_refund = _request_refund(
         client,
@@ -924,7 +924,7 @@ def test_partial_refund_then_full_refund_settle_final_credit_balance(
         idem_key="notify-matrix-refund-remainder-request",
     )
     assert full_refund["status"] == PAYMENT_REFUND_STATUS_SUCCEEDED
-    final_state = _credit_pack_state(database_url, order_id)
+    final_state = _credit_purchase_state(database_url, order_id)
     # Current credit-pack refund semantics flip the order to refunded only when
     # one single refund covers the full order amount; split refunds settle the
     # credit balance completely while the order row itself stays paid. The

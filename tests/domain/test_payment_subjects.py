@@ -3,29 +3,13 @@ from __future__ import annotations
 import pytest
 
 from app.domain.commercial.payment_subjects import (
-    build_credit_pack_payment_subject,
+    build_credit_payment_subject,
     build_subscription_payment_subject,
 )
 
 
-@pytest.mark.parametrize(
-    ("pack_id", "ai_credits", "expected"),
-    [
-        ("pack_small", 10_000, "Npcink AI Cloud 小积分包（10,000 AI 积分）"),
-        ("pack_medium", 35_000, "Npcink AI Cloud 中积分包（35,000 AI 积分）"),
-        ("pack_large", 150_000, "Npcink AI Cloud 大积分包（150,000 AI 积分）"),
-        ("custom_pack", 1_000, "Npcink AI Cloud 积分包（1,000 AI 积分）"),
-    ],
-)
-def test_credit_pack_payment_subjects_are_stable_chinese_descriptors(
-    pack_id: str,
-    ai_credits: int,
-    expected: str,
-) -> None:
-    subject = build_credit_pack_payment_subject(pack_id=pack_id, ai_credits=ai_credits)
-
-    assert subject == expected
-    assert len(subject) <= 256
+def test_credit_payment_subject() -> None:
+    assert build_credit_payment_subject(ai_credits=1234) == "Npcink AI Cloud 购买 1,234 AI 积分"
 
 
 @pytest.mark.parametrize(

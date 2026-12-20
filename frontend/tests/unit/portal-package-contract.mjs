@@ -7,7 +7,7 @@ const packageDisplayPath = resolve(root, 'src/lib/customer-package-display.ts');
 const billingPagePath = resolve(root, 'src/app/portal/billing/page.tsx');
 const accountCommercePath = resolve(root, 'src/components/portal/PortalAccountCommercePanels.tsx');
 const accountPagePath = resolve(root, 'src/app/portal/account/page.tsx');
-const creditPackDialogPath = resolve(root, 'src/components/portal/PortalCreditPackDialog.tsx');
+const creditPurchaseDialogPath = resolve(root, 'src/components/portal/PortalCreditPurchaseDialog.tsx');
 const packagePanelPath = resolve(root, 'src/components/portal/PortalPackageChangePanel.tsx');
 const paymentOrderHistoryPath = resolve(root, 'src/components/portal/PortalPaymentOrderHistory.tsx');
 const paymentReturnNoticePath = resolve(root, 'src/components/portal/PortalPaymentReturnNotice.tsx');
@@ -42,7 +42,7 @@ assert.match(
 const billingPageSource = readFileSync(billingPagePath, 'utf8');
 const accountCommerceSource = readFileSync(accountCommercePath, 'utf8');
 const accountPageSource = readFileSync(accountPagePath, 'utf8');
-const creditPackDialogSource = readFileSync(creditPackDialogPath, 'utf8');
+const creditPurchaseDialogSource = readFileSync(creditPurchaseDialogPath, 'utf8');
 const packagePanelSource = readFileSync(packagePanelPath, 'utf8');
 const paymentOrderHistorySource = readFileSync(paymentOrderHistoryPath, 'utf8');
 const paymentReturnNoticeSource = readFileSync(paymentReturnNoticePath, 'utf8');
@@ -69,7 +69,7 @@ assert.match(
   'Portal package billing support remains reachable from the demoted Agency quote path'
 );
 assert.match(
-  creditPackDialogSource,
+  creditPurchaseDialogSource,
   /portal\.billing\.purchase_readiness_notice[\s\S]*href="\/terms"[\s\S]*href="\/privacy"[\s\S]*\/portal\/support\?new=1&topic=billing/,
   'Portal credit purchases must expose terms, privacy, and billing support before payment'
 );
@@ -139,9 +139,9 @@ assert.doesNotMatch(
   'Portal account commerce must not restack trial CTAs beside payment orders'
 );
 assert.match(
-  creditPackDialogSource,
-  /portal\.usage\.credit_packs_title/,
-  'Portal package page must own credit pack purchase entry points'
+  creditPurchaseDialogSource,
+  /portal\.usage\.credit_purchase_buy_action/,
+  'Portal package page must own credit purchase purchase entry points'
 );
 assert.match(
   paymentOrderHistorySource,
@@ -221,7 +221,7 @@ assert.match(
 assert.match(
   paymentReturnNoticeSource,
   /reconciled[\s\S]*data-payment-return-metric="credited"[\s\S]*data-payment-return-metric="total-available"[\s\S]*data-payment-return-metric="next-expiry"/,
-  'Confirmed credit-pack payment notice must show credited amount, total available, and expiry after reconciliation'
+  'Confirmed credit purchase payment notice must show credited amount, total available, and expiry after reconciliation'
 );
 assert.match(
   paymentReturnNoticeSource,
@@ -288,7 +288,7 @@ assert.doesNotMatch(
 );
 assert.doesNotMatch(
   usageBundleSource,
-  /getAccountCreditLedger|listAccountCreditPacks|listAccountPaymentOrders/,
+  /getAccountCreditLedger|listAccountPaymentOrders/,
   'Portal usage bundle must not issue unconsumed commercial or payment requests'
 );
 
@@ -297,7 +297,7 @@ const commercialBundleSource = portalClientSource.match(
 )?.[0] || '';
 assert.match(
   commercialBundleSource,
-  /getAccountEntitlements\(\)[\s\S]*listAccountCreditPacks\(\)[\s\S]*listAccountPlanOffers\(\)/,
+  /getAccountEntitlements\(\)[\s\S]*listAccountPlanOffers\(\)/,
   'Portal commercial bundle must load the catalog data consumed by the billing workspace'
 );
 assert.doesNotMatch(
@@ -372,8 +372,8 @@ assert.match(
 );
 assert.match(
   paymentOrderHistorySource,
-  /resolvePaymentOrderTitle[\s\S]*pack_small[\s\S]*pack_medium[\s\S]*pack_large[\s\S]*portal\.usage\.credit_pack_\$\{packKey\}/,
-  'Portal package page must localize credit pack order titles instead of rendering raw provider labels'
+  /resolvePaymentOrderTitle[\s\S]*order\.subject/,
+  'Orders must use the purchase subject, not a SKU lookup'
 );
 assert.match(
   paymentOrderHistorySource,
@@ -421,9 +421,9 @@ assert.doesNotMatch(
   'Portal package page must not render backend payment-order English labels directly'
 );
 assert.match(
-  creditPackDialogSource,
-  /portal\.usage\.credit_pack_validity_days[\s\S]*formatValidityLabel\(t, pack\.validity_days\)/,
-  'Portal package page must disclose each credit pack validity before purchase confirmation'
+  creditPurchaseDialogSource,
+  /portal\.credits\.terms/,
+  'Portal package page must disclose each credit purchase validity before purchase confirmation'
 );
 assert.doesNotMatch(
   billingPageSource,
