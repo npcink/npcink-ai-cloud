@@ -12,6 +12,8 @@ case "${mode}" in
         export HOSTNAME=0.0.0.0
         export PORT=3000
         echo '[m4-frontend] compiling production assets for the preview environment'
+        # The shared Next volume can retain dev route imports for removed pages.
+        rm -rf .next/dev/types
         node node_modules/next/dist/bin/next build --webpack
         # Standalone output excludes static/public assets; use the release layout.
         test -f .next/standalone/frontend/server.js
