@@ -1,27 +1,22 @@
 # Text AI Hosted Routing Profile V1
 
-Status: active local contract.
+Status: Historical routing design (2026-06-09). The tier order below is retired.
 
-Date: 2026-06-09
+## Current routing
 
-## Purpose
+Callers still request `text.ai` with `execution_kind=text`. To change which
+models it uses, configure the [shared Text model chain](wordpress-ai-standard-text-connector-contract-v1.md#unified-text-model-configuration)
+(`wp-ai.short-text`). Do not change the caller profile to the configuration ID.
+`wp-ai.editorial` also consumes that chain; it does not supply candidates to
+`text.ai`. The retired `text.free-gpt55` profile is not a fallback.
 
-`text.ai` is the stable hosted text AI entry profile for local product surfaces
-such as Toolbox hosted content support.
+See the [candidate source mapping](../app/domain/hosted_model_defaults.py)
+and [routing regression test](../tests/domain/test_routing_selection.py).
 
-It is not a model name, a package name, or a promise that Cloud will always use
-one specific upstream model. The current local catalog may resolve `text.ai` to
-`gpt-5.5`, but that is only the currently available hosted-free candidate.
+## June 2026 design (historical)
 
-## Decision
-
-Cloud keeps two separate profile meanings:
-
-- `text.ai`: stable hosted text entry point for product callers.
-- `text.free-gpt55`: compatibility/current-offer profile for the existing
-  free GPT 5.5 path.
-
-`text.ai` selects candidates by capability tags and routing policy:
+The original design separated the stable caller profile `text.ai` from the
+then-available free offer `text.free-gpt55`. It selected candidates by tier:
 
 ```json
 {
@@ -29,10 +24,6 @@ Cloud keeps two separate profile meanings:
   "ordered_tiers": ["hosted-free", "free-gpt55"]
 }
 ```
-
-This means future hosted text candidates can replace or precede `gpt-5.5` by
-catalog metadata and capability tags, without requiring Toolbox or other local
-callers to change their profile id.
 
 ## Boundary
 
@@ -67,23 +58,23 @@ The minimum fields are:
 If `execution_kind` is missing or differs from `text`, Cloud rejects the request
 with an execution-kind mismatch. This is intentional fail-closed behavior.
 
-## What Was Fixed
+## June 2026 integration record
 
 The local Toolbox hosted content-support path originally called Cloud with
 `profile_id=text.ai`, but Cloud did not yet seed that profile. After adding the
 profile, the next failure showed that Toolbox omitted `execution_kind=text`.
 
-The final shape is:
+At that checkpoint:
 
-1. Cloud seeds `text.ai` as a hosted text profile.
-2. `text.ai` uses `hosted-free` first, with `free-gpt55` as compatibility.
-3. Toolbox sends `execution_kind=text`.
-4. Runtime responses preserve `hosted_profile` and `model_id` so downstream UI
+1. Cloud seeded `text.ai` as a hosted text profile.
+2. `text.ai` used `hosted-free` first, with `free-gpt55` as compatibility.
+3. Toolbox sent `execution_kind=text`.
+4. Runtime responses preserved `hosted_profile` and `model_id` so downstream UI
    can show honest metadata.
 
-## Verification
+## Historical verification
 
-Commands run during closeout:
+These commands record the June closeout, not the current test suite:
 
 ```bash
 uv run python -m py_compile app/domain/hosted_model_defaults.py app/domain/catalog/service.py
@@ -96,7 +87,7 @@ git diff --check
 ```
 
 The local Docker catalog was also refreshed. At the time of verification,
-`text.ai` resolved to the current hosted-free candidate:
+`text.ai` resolved to the following hosted-free candidate:
 
 ```text
 profile_id=text.ai
@@ -105,14 +96,12 @@ ordered_tiers=["hosted-free","free-gpt55"]
 candidate_instance_ids=["openai-global-gpt-5-5"]
 ```
 
-The `gpt-5.5` candidate here is runtime state from the current provider catalog,
-not a hardcoded product contract.
+This was a local catalog sample, not a model guarantee or a production receipt.
 
-## Stop Rule
+## Historical stop rule
 
 Do not expand this into a workflow platform, Agent platform, or second router
-control surface. The useful next test-only improvement is a small hosted
-content-support smoke that asserts:
+control surface. The proposed June smoke check covered:
 
 - `profile_id=text.ai`;
 - `execution_kind=text`;

@@ -322,7 +322,7 @@ deleting the old decision history.
 - [Hosted Runtime Profiles](cloud-hosted-runtime-profiles-v1.md)
 - [First-install Contract](cloud-first-install-contract-v1.md)
 - [AI Task Runtime Contract](ai-task-runtime-contract-v1.md)
-- [Text Hosted Routing Profile](text-ai-hosted-routing-profile-v1.md)
+- [Current Text model configuration](wordpress-ai-standard-text-connector-contract-v1.md#unified-text-model-configuration) · [Historical `text.ai` tier routing](text-ai-hosted-routing-profile-v1.md)
 - [Source Extraction Preview](source-extraction-preview-v1.md)
 - [Site Knowledge Runtime Contract](site-knowledge-runtime-contract-v1.md)
 - [Site Knowledge Search Architecture Standard](site-knowledge-search-architecture-standard-v1.md) — lexical, vector, and hybrid retrieval selection, Meilisearch admission gate, evaluation, and Cloud ownership rules
