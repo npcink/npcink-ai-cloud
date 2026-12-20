@@ -65,6 +65,18 @@ def test_exact_window_replays_the_same_run_and_event_range(tmp_path: Path) -> No
     assert datetime.fromisoformat(summary["generated_at"]) > end
     assert summary["totals"]["runs"] == 2
     assert summary["totals"]["provider_calls"] == summary["totals"]["usage_meter_events"] == 1
+    # The first run starts in one slice but its call and meter land in the other.
+    middle = start + timedelta(hours=1)
+    split_totals = [
+        client.get(BASE, headers=headers, params={**params, **bounds}).json()["data"]["totals"]
+        for bounds in (
+            {"until": middle.isoformat()},
+            {"since": (middle + timedelta(microseconds=1)).isoformat()},
+        )
+    ]
+    assert sum(row["runs"] for row in split_totals) == 2
+    assert sum(row["usage_meter_events"] for row in split_totals) == 1
+    assert sum(row["provider_calls"] for row in split_totals) == 0
     assert summary["provider_failures"][0]["latency_ms"] == 51
     assert summary["issue_last_seen_at"] == {
         "hosted_model.failed_runs": end.isoformat(),

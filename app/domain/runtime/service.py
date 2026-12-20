@@ -1778,7 +1778,6 @@ class RuntimeService:
                 "meter_events_truncated": len(meter_events) >= 10000,
                 "capability_groups_truncated": len(capability_items) > max_items,
             },
-            **({"admission": admission} if cli_evidence else {}),
             **({"site_display": site_display} if site_display else {}),
             "usage_statistics": build_usage_statistics(
                 runs, since=recent_since, until=current_time
@@ -1798,6 +1797,18 @@ class RuntimeService:
                 "contains_prompt_or_result_payloads": False,
             },
         }
+        if cli_evidence:
+            result["admission"] = admission
+            result["count_scope"] = {
+                "inclusive_bounds": True,
+                "runs": "run.started_at",
+                "provider_calls": {
+                    "all_in_window": ["run.started_at", "provider_call.created_at"],
+                    "additive_across_windows": False,
+                },
+                "usage_meter_events": "meter.created_at",
+                "run_provider_call_count": "all_retained_calls_for_matched_run",
+            }
         result["alert_summary"] = self._build_hosted_governance_alert_summary(
             {**result, "capability_groups": capability_items}
         )

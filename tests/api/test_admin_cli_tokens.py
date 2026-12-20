@@ -599,6 +599,10 @@ def test_cli_admission_separates_guard_and_denial_from_runs(tmp_path: Path) -> N
                 )
             session.commit()
         global_data = client.get(path, headers=headers).json()["data"]
+        assert global_data["count_scope"]["provider_calls"] == {
+            "all_in_window": ["run.started_at", "provider_call.created_at"],
+            "additive_across_windows": False,
+        }
         admission = global_data["admission"]
         assert admission["execute_denials"]["by_code"] == {"commercial.quota_exceeded": 2}
         assert admission["guard_site_scope_events"]["by_code"] == {"auth.invalid_nonce": 1}
@@ -618,6 +622,7 @@ def test_cli_admission_separates_guard_and_denial_from_runs(tmp_path: Path) -> N
             "2": None,
         }
         web = client.get(path, headers=build_internal_headers()).json()["data"]
+        assert "count_scope" not in web
         assert "admission" not in web and web["site_display"]["alpha"]["name"] == "private-name"
     finally:
         dispose_engine(url)

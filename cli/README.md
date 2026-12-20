@@ -70,6 +70,8 @@ npcink --format contract diagnostics events --dataset meters --from "$FROM" --to
 
 最近 180 天内单次最多 90 天，含两端。相邻时间窗按数据集和 ID 去重。翻页保持所有筛选不变，按 ID 降序，每页 1–100 条。`has_more=false` 仅说明当次查询没有下一页；不是数据库快照，迟到写入或到期清理可能改变结果，不能据此推断历史完整性。详见[读取规范与覆盖清单](../docs/engineering/admin-cli-read-coverage-v1.md)。
 
+**跨窗口计数**：`diagnostics runtime` 的 `data.count_scope` 说明各项口径。`totals.runs` 按运行开始时间，`usage_meter_events` 按计量创建时间；只有固定范围、无截断、互不重叠且记录未变化时才能分别相加。`totals.provider_calls` 要求运行开始和调用创建都在同一窗口，**不可把分窗结果相加**，否则会漏掉跨窗调用。`diagnostics runs` 的 `provider_call_count` 是匹配运行的全部留存调用；`events --dataset provider-calls` 则按调用创建时间取明细。三者不必相等。旧服务缺失口径字段不表示计数可相加。
+
 ### 0.1.4：运行事实与历史日汇总
 
 ```sh
