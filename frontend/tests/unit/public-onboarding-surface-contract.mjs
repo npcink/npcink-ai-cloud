@@ -38,9 +38,17 @@ assert.doesNotMatch(home, /<QqLoginButton/, 'home must keep one primary CTA inst
 assert.match(home, /href="\/portal\/register"/, 'home must keep a clear registration CTA');
 assert.match(
   home,
-  /支持 QQ 快捷登录[\s\S]*验证成功即可获得 Free 服务[\s\S]*WordPress Addon/,
+  /验证成功即可获得 Free 服务[\s\S]*Npcink Cloud Addon/,
   'home must explain verified-registration Free before WordPress site connection'
 );
+for (const slug of ['npcink-cloud-addon', 'ai']) {
+  assert.ok(help.includes(`href="https://wordpress.org/plugins/${slug}/"`), `help links to ${slug}`);
+}
+const registrationDescriptions = read('src/lib/i18n.ts').split('\n').filter(line => line.includes("'portal.register.desc':"));
+assert.equal(registrationDescriptions.length, 2);
+for (const source of [home, register, ...registrationDescriptions]) {
+  assert.doesNotMatch(source, /支持 QQ 快捷登录|可使用 QQ 或邮箱|Use QQ or email|Registration supports QQ/);
+}
 assert.match(login, /<QqLoginButton/, 'login must expose the QQ login entry');
 assert.match(register, /<QqLoginButton/, 'registration must expose the QQ login entry');
 assert.match(
