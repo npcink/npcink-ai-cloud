@@ -165,3 +165,11 @@ receipts record the acknowledged owner and release condition.
 
 Do not add builder, integrator, conflict-domain, merge-queue, or frontend-slot
 fields unless the operator explicitly enabled parallel mode.
+
+## 每次合并后的防积压检查
+
+在原任务收尾时完成，不等下一次专项清理。执行 `pnpm run worktree:audit -- --format json`，把本任务的结果记在原有交付记录，不另建长期台账。
+
+1. 核对 PR 编号、合并目标、PR 最终 HEAD、本地 HEAD 和当前主线。压缩合并后不能只看 `git branch --merged`；若目录树不同，逐项解释差异，不能把后续本地提交当成已交付。
+2. 按上面的条件单独判断工作树、分支和远端引用。清理本任务后重查注册列表；远端跟踪引用失效不等于本地成果可删。未获授权不删除远端分支。
+3. 未能关闭时，明确谁在用、要保留什么以及何时能释放。未知就标为待核实，不用锁龄替代确认。下一次进入同一任务先复查释放条件，避免为同一交付反复创建目录。
