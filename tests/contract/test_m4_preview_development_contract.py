@@ -85,6 +85,7 @@ def test_m4_frontend_start_builds_before_serving_and_fails_closed(
             case "$*" in
                 'node_modules/next/dist/bin/next build --webpack')
                     test "$NODE_ENV" = production
+                    test ! -e .next/dev/types/validator.ts
                     echo build >> "$CALLS"
                     test "$BUILD_EXIT" = 0 || exit "$BUILD_EXIT"
                     mkdir -p .next/standalone/frontend .next/static
@@ -110,6 +111,11 @@ def test_m4_frontend_start_builds_before_serving_and_fails_closed(
         encoding="utf-8",
     )
     fake_node.chmod(0o755)
+    dev = tmp_path / ".next/dev"
+    (dev / "types").mkdir(parents=True)
+    validator = dev / "types/validator.ts"
+    validator.write_text('import "../../../src/app/removed/page.js";', encoding="utf-8")
+    (dev / "keep").touch()
     (tmp_path / "public").mkdir()
     (tmp_path / "public" / "favicon.ico").write_text("icon", encoding="utf-8")
     completed = subprocess.run(
@@ -127,6 +133,8 @@ def test_m4_frontend_start_builds_before_serving_and_fails_closed(
     )
     assert completed.returncode == expected_exit, completed.stderr
     assert (calls.read_text().splitlines() if calls.exists() else []) == expected_calls
+    assert (dev / "keep").exists()
+    assert validator.exists() == (mode != "production")
 
 
 def _write_fake_lsof(fake_bin: Path, *, port_is_occupied: bool) -> None:
