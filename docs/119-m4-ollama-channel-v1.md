@@ -1,6 +1,14 @@
 # 119 开发候选与 M4 Ollama：通道方案及验收单
 
-## 当前候选 `88dbfc0d`：Responses 一次实调成功，通道已关闭
+## 当前：119 直连 M4，私有文本通道已启用
+
+`dxy` Rootless `npcink-cloud-119-dev` 仅启动 `model`，只接 internal 模型网，别名 `host.docker.internal`，无发布端口。[Nginx](../deploy/nginx.119-model.conf) 只读、丢弃全部能力，容器 UID 0 映射为 dxy；用户级 `npcink-model.socket` 以 0600 按连接拉起 SSH，固定 M4 主机密钥，禁转发。M4 专用公钥限来源、restrict、[固定命令](../scripts/dev119_model_gate.py)，只连本机回环。无 M5 转发。不要把此配置用于系统 Docker。
+
+- 代理只允许 `GET /healthz`（检查本地精确模型摘要，不加载）和受限 `POST /v1/responses`，仅 `qwen3-vl:2b-instruct`、纯文本、最多 2048 字符 / 8 KiB 请求、输出上限 256、并发 1，无自动重试。没有开放模型管理、向量、图片或工具。未修改现有 Provider 路由。
+- 正式代理上临时非 root 客户端按上述别名收到健康 200、目录 403、空 JSON 403、再次健康 200。此次未推理；新通道推理、实际业务配置、重启恢复均未验收。下文 M5 中转不是该通道的推理证明。
+- 维护：119 私有 `~/npcink/dev119/model.yml` 与 `model-v1.conf`，仅经专用身份及 `docker --context rootless` 操作。紧急封闭先停 model，停用用户 socket 并检查在途实例；彻底撤权另核指纹后仅移除本次 M4 授权行。禁止整文件覆盖或删卷。地址或指纹变更先停查。具体私有交接见 M5 主目录 `.runtime/119/README.md`。
+
+## 历史 `88dbfc0d`：Responses 经 M5 一次实调成功，临时通道已关闭
 
 **一次授权已用完，禁止重放。** 119 Rootless 候选镜像 `77d4f080074b` 的执行服务和真实适配器使用合成站点、冻结测试报价、临时 SQLite。先用假响应验证，再按 [Responses 契约](../tests/contract/test_119_ollama.py)校验唯一出站请求。M5 通过两条校验主机密钥的 SSH 标准流会话接收固定请求信号，在 M4 重建同一请求并将实际响应交回适配器。没有转发任意 HTTP、添加公钥或开端口。
 
