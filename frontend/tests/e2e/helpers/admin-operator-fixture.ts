@@ -1153,7 +1153,7 @@ export async function installAdminMocks(
         subscription_grace: { subscription_status: 'past_due', active: true, grace_until_at: '2026-04-15T00:00:00Z' },
         usage_totals: {
           runs: 21,
-          tokens: 32000,
+          tokens_total: 32000,
           cost_cny: 18.42,
           cost_cny_snapshot_missing_count: 2,
         },
