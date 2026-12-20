@@ -14,8 +14,6 @@ x-common: &common
 x-backend: &backend
   <<: *common
   image: npcink-cloud-119-runtime:${C119_REVISION:?candidate revision required}
-  build: !reset null
-  env_file: !reset []
   stop_grace_period: 75s
   cpus: 0.75
   mem_limit: 1g
@@ -70,6 +68,8 @@ services:
 
   api:
     <<: *backend
+    build: !reset null
+    env_file: !reset []
     command: uvicorn app.api.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 60
     stop_grace_period: 75s
     cpus: 1.5
@@ -91,18 +91,24 @@ services:
 
   worker:
     <<: *backend
+    build: !reset null
+    env_file: !reset []
     environment: !override
       <<: *runtime
     volumes: !override [cloud-artifacts-dev:/var/lib/npcink-ai-cloud/artifacts]
 
   callback-worker:
     <<: *backend
+    build: !reset null
+    env_file: !reset []
     environment: !override
       <<: *runtime
     volumes: !reset []
 
   ops-worker:
     <<: *backend
+    build: !reset null
+    env_file: !reset []
     environment: !override
       <<: *runtime
     volumes: !override [cloud-artifacts-dev:/var/lib/npcink-ai-cloud/artifacts]
