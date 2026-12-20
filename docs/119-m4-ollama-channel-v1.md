@@ -2,7 +2,7 @@
 
 ## 当前：119 直连 M4，私有文本通道已启用
 
-`dxy` Rootless `npcink-cloud-119-dev` 仅启动 `model`，只接 internal 模型网，别名 `host.docker.internal`，无发布端口。[Nginx](../deploy/nginx.119-model.conf) 只读、丢弃全部能力，容器 UID 0 映射为 dxy；用户级 `npcink-model.socket` 以 0600 按连接拉起 SSH，固定 M4 主机密钥，禁转发。M4 专用公钥限来源、restrict、[固定命令](../scripts/dev119_model_gate.py)，只连本机回环。无 M5 转发。不要把此配置用于系统 Docker。
+`dxy` Rootless `npcink-cloud-119-dev` 已运行 9 个服务，其中 `model` 只接 internal 模型网，别名 `host.docker.internal`，无发布端口。[Nginx](../deploy/nginx.119-model.conf) 只读、丢弃全部能力，容器 UID 0 映射为 dxy；用户级 `npcink-model.socket` 以 0600 按连接拉起 SSH，固定 M4 主机密钥，禁转发。M4 专用公钥限来源、restrict、[固定命令](../scripts/dev119_model_gate.py)，只连本机回环。无 M5 转发。不要把此配置用于系统 Docker。
 
 - 代理只允许 `GET /healthz`（检查本地精确模型摘要，不加载）和受限 `POST /v1/responses`，仅 `qwen3-vl:2b-instruct`、纯文本、最多 2048 字符 / 8 KiB 请求、输出上限 256、并发 1，无自动重试。没有开放模型管理、向量、图片或工具。未修改现有 Provider 路由。
 - 正式代理上临时非 root 客户端按上述别名收到健康 200、目录 403、空 JSON 403、再次健康 200。此次未推理；新通道推理、实际业务配置、重启恢复均未验收。下文 M5 中转不是该通道的推理证明。

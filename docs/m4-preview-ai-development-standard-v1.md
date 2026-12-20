@@ -1,5 +1,7 @@
 # M4 Preview AI Development Standard v1
 
+> **当前开发入口已切换到 119。** M4 Cloud 主机操作仅为历史流程，不要执行旧同步、晋升或启动命令。现用 `18010`、状态检查与范围见[迁移交接](119-development-migration-v1.md)。原有验收与发布授权规则不变。
+
 Status: active.
 
 ## 1. Purpose and Authority

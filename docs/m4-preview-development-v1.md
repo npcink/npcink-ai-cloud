@@ -1,5 +1,7 @@
 # M4 Preview Development Workflow v1
 
+> **当前开发入口已切换到 119。** M4 Cloud 主机操作仅为历史流程，不要执行旧同步、晋升或启动命令。现用 `18010`、状态检查与范围见[迁移交接](119-development-migration-v1.md)。原有验收与发布授权规则不变。
+
 **2026-12-18｜路由清理。** `scripts/simplify_m4_routes.py` 仅在已有 `text.economy`、`text.quality`、`text.free-gpt55` 时清空它们的候选，允许两表同时缺少对应旧行；不创建旧档位。先 dry-run，确认其余绑定与目标一致再应用。图片辅助只使用 `text.ai` 的共享候选，先排空旧辅助任务。本说明不是环境已同步的证明。
 
 Status: active operator runbook; follow the M4 Preview AI Development Standard
