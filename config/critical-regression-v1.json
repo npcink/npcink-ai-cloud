@@ -32,7 +32,7 @@
     "admin-service-settings-v2.spec.ts"
   ],
   "browser_titles": [
-    "save and test closes the dialog, uses a compact toast, and keeps the receipt near the toolbar",
+    "save uses one compact toast, actionable next step, and no automatic test success row",
     "save and test clears the transient testing message when the test fails",
     "catalog sync reaches a terminal state and can run again",
     "catalog success with reference failure remains retryable",
@@ -44,7 +44,7 @@
     "account projections remain available without a selected site context",
     "site filter scopes usage evidence without changing account package data",
     "portal read failures retain context and retry without showing empty results",
-    "portal activity load-more failure retains rows and retries the same limit",
+    "portal activity refresh failure retries the same bounded fetch",
     "portal activity ignores a late failure after switching site filters",
     "confirmed site deactivate keeps success when session refresh fails",
     "text edits save independently of failed image capability and preserve unchanged profiles",
