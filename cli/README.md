@@ -44,6 +44,7 @@ npcink capabilities --format json
 | `npcink overview` | Operational overview |
 | `npcink diagnostics runtime` | Runtime telemetry |
 | `npcink diagnostics runs` | Recent runtime evidence |
+| `npcink diagnostics adoption` | Reported editor session outcomes by task, not individual content |
 | `npcink diagnostics feedback` | Aggregate Agent feedback quality evidence (no individual feedback or raw payloads) |
 | `npcink audit events` | Audit event metadata, never stored payloads |
 | `npcink audit summary` | Aggregated audit counts |
@@ -55,6 +56,44 @@ npcink diagnostics feedback --window-hours 168 --site-id site_example
 npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
+
+### 0.1.4：运行事实与历史日汇总
+
+```sh
+npcink --format contract diagnostics adoption --window-hours 168 --site-id SITE
+npcink --format contract diagnostics runtime --history-days 270
+npcink --format contract diagnostics runtime --recent-minutes 10080
+npcink --format contract diagnostics runs --site-id SITE --run-id RUN --recent-minutes 129600
+```
+
+`--history-days` 单独使用，返回全局最近 1–270 个已结束的 UTC 日，不返回站点身份。
+以运行开始日计数，含非 AI 运行；`days` 是已记录的快照，`missing_days` 表示未知而非零。
+`pending` 是快照时未终结的运行；每日活跃站点数不能直接相加当作跨日去重数。
+该模式不返回逐条运行；旧服务忽略参数时 CLI 拒绝输出不匹配的结果。
+
+普通 `runtime` 的 `usage_statistics.abilities` 按运行能力名分组（最多 100 组），
+`failure_codes` 只统计失败运行（前 20 类），两者均有截断标记；注意 5000 条样本上限。
+P50/P95 按有起止时间的样本取最近秩，单位毫秒。`runs` 的 `max_recorded_retry_count`
+为关联调用记录中的最大重试值，无记录为 null，不是网络请求次数。运行与用户采用分开判断。
+
+精确指定站点和 Run 时，`provider_calls` 按记录时间返回最多 100 条关联调用，
+包括模型、耗时、重试、回退、错误码和输入输出 token 数；检查 `provider_calls_truncated`。
+时间窗口筛选的是 Run 开始时间，关联调用可能晚于窗口终点。诊断精确时间范围须在最近 180 天内。
+
+`adoption` 只统计已上报的标题、摘要和选文改写会话，按 Cloud 收到事件的时间计算，
+默认 24 小时，最多 720 小时。与 Web 同口径，向前额外读取等长窗口识别跨窗会话；
+合计超过 10000 个相关事件时 `limited=true`、计数和任务为 null，可缩小时间或站点范围。
+未上报不是拒绝，保存不匹配可能是修改后采用，精确匹配也不代表满意。不要与计费数据关联。
+
+`diagnostics runtime` 使用 CLI 只读令牌时，`admission.execute_denials.by_code`
+给出执行准入被拒的决策数（例如额度不足），不计入 Run 失败率。全局查询还给出
+`guard_site_scope_events.by_code`：仅公共执行 POST 的站点维度拦截事件，不累加密钥和客户端维度，
+不覆盖缺少站点维度的请求。站点身份未经验证，按站点查询时该项为 null。两组各取前 20 类并标明
+`truncated`。指定 `--capability` 时准入证据不可用，避免误报全局数字。站点名称、网址不随 CLI 运行汇总返回。
+
+`diagnostics runs` 的 `output_quality_reason` 只返回连接器记录的 `output_incomplete`、
+`normalized_text_empty` 或 null。`search_result_count` 来自成功的站点知识检索或有单条计量证据的
+直接网络搜索；0 是有记录的零结果（也可能被过滤），null 表示不适用或未知，不是零。
 
 ### 0.1.3：精确时间与参数纠错
 

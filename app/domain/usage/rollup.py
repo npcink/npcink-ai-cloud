@@ -5,12 +5,24 @@ from datetime import UTC, datetime, timedelta
 from time import perf_counter
 from typing import Any, cast
 
+from sqlalchemy import delete, func, select
+
 from app.adapters.repositories.rollup_stats_repository import RollupStatsRepository
 from app.adapters.repositories.stats_repository import StatsRepository
 from app.core.db import get_session
-from app.core.models import HealthSnapshot, UsageRollup
+from app.core.models import HealthSnapshot, RunRecord, UsageRollup
 from app.domain.usage.service import UsageInstanceNotFoundError, UsageService
 
+DAILY_SCOPE = "runtime_daily_v1"
+DAILY_FIELDS = (
+    "runs",
+    "succeeded",
+    "failed",
+    "canceled",
+    "pending",
+    "fallback_runs",
+    "active_sites",
+)
 GLOBAL_SITE_SCOPE = "__global__"
 ROUTER_PERFORMANCE_BATCH_SCOPE = "router_performance_batch"
 ROUTER_DIAGNOSTICS_BATCH_SCOPE = "router_diagnostics_batch"
@@ -64,6 +76,114 @@ class UsageRollupService:
         self.database_url = database_url
         self.now_factory = now_factory or (lambda: datetime.now(UTC))
         self.usage_service = UsageService(database_url, now_factory=self.now_factory)
+
+    def record_previous_day(self) -> str:
+        """One UTC snapshot, not an archive of individual sites or calls."""
+        end = self.now_factory().astimezone(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = end - timedelta(days=1)
+        day = start.date().isoformat()
+        key = self._build_rollup_key(GLOBAL_SITE_SCOPE, DAILY_SCOPE, day)
+        with get_session(self.database_url) as session:
+            existing = session.get(UsageRollup, key)
+            if existing and existing.payload_json.get("pending") == 0:
+                return day
+            status = RunRecord.status
+            counts = session.execute(
+                select(
+                    func.count(),
+                    func.count().filter(status == "succeeded"),
+                    func.count().filter(status == "failed"),
+                    func.count().filter(status == "canceled"),
+                    func.count().filter(status.in_(("queued", "running"))),
+                    func.count().filter(RunRecord.fallback_used.is_(True)),
+                    func.count(func.distinct(RunRecord.site_id)),
+                ).where(RunRecord.started_at >= start, RunRecord.started_at < end)
+            ).one()
+            StatsRepository(session).upsert_usage_rollup(
+                rollup_key=key,
+                site_scope=GLOBAL_SITE_SCOPE,
+                scope_kind=DAILY_SCOPE,
+                scope_id=day,
+                payload_json=dict(zip(DAILY_FIELDS, counts, strict=True)),
+            )
+            session.commit()
+        return day
+
+    def daily_history(self, days: int, retention_days: int) -> dict[str, object]:
+        if not 1 <= days <= 270:
+            raise ValueError("history must be 1..270 days")
+        now = self.now_factory().astimezone(UTC)
+        dates = [(now.date() - timedelta(days=i)).isoformat() for i in range(days, 0, -1)]
+        with get_session(self.database_url) as session:
+            rows = session.execute(
+                select(UsageRollup.scope_id, UsageRollup.payload_json).where(
+                    UsageRollup.scope_kind == DAILY_SCOPE,
+                    UsageRollup.site_scope == GLOBAL_SITE_SCOPE,
+                    UsageRollup.scope_id.in_(dates),
+                    UsageRollup.scope_id
+                    >= (now.date() - timedelta(days=retention_days)).isoformat(),
+                )
+            )
+            by_day = {
+                day: {k: values[k] for k in DAILY_FIELDS}
+                for day, values in rows
+                if isinstance(values, dict)
+                and all(type(values.get(k)) is int and values[k] >= 0 for k in DAILY_FIELDS)
+            }
+        missing = [d for d in dates if d not in by_day]
+        return {
+            "history_days": days,
+            "scope": "global",
+            "timezone": "UTC",
+            "generated_at": now.isoformat(),
+            "missing_days": missing,
+            "limited": bool(missing),
+            "days": [{"day": d, **by_day[d]} for d in dates if d in by_day],
+        }
+
+    def cleanup_expired_rollups(
+        self,
+        *,
+        retention_days: int = 270,
+        now: datetime | None = None,
+        limit: int = 5000,
+    ) -> dict[str, object]:
+        current_time = (now or self.now_factory()).astimezone(UTC)
+        bounded_days = max(1, int(retention_days or 270))
+        bounded_limit = max(1, min(int(limit or 5000), 5000))
+        cutoff_at = (current_time - timedelta(days=bounded_days)).replace(
+            hour=0, minute=0, second=0, microsecond=0
+        )
+        expired = (
+            UsageRollup.scope_kind == DAILY_SCOPE,
+            UsageRollup.site_scope == GLOBAL_SITE_SCOPE,
+            UsageRollup.scope_id < cutoff_at.date().isoformat(),
+        )
+
+        with get_session(self.database_url) as session:
+            keys = list(
+                session.scalars(
+                    select(UsageRollup.rollup_key)
+                    .where(*expired)
+                    .order_by(UsageRollup.scope_id.asc(), UsageRollup.rollup_key.asc())
+                    .limit(bounded_limit)
+                )
+            )
+            deleted = 0
+            if keys:
+                result = session.execute(
+                    delete(UsageRollup).where(*expired, UsageRollup.rollup_key.in_(keys))
+                )
+                deleted = int(getattr(result, "rowcount", 0) or 0)
+                session.commit()
+
+        return {
+            "purged_rollups": deleted,
+            "retention_days": bounded_days,
+            "cutoff_at": cutoff_at.isoformat().replace("+00:00", "Z"),
+            "batch_limit": bounded_limit,
+            "batch_full": len(keys) == bounded_limit,
+        }
 
     def generate_rollups(
         self,

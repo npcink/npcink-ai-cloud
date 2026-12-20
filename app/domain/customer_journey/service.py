@@ -287,11 +287,11 @@ class CustomerJourneyService:
     def cleanup_expired_events(
         self,
         *,
-        retention_days: int = 30,
+        retention_days: int = 180,
         now: datetime | None = None,
     ) -> dict[str, object]:
         current_time = (now or datetime.now(UTC)).astimezone(UTC)
-        bounded_days = min(90, max(1, int(retention_days or 30)))
+        bounded_days = min(180, max(1, int(retention_days or 180)))
         cutoff_at = current_time - timedelta(days=bounded_days)
         with get_session(self.database_url) as session:
             result = session.execute(

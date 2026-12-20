@@ -36,6 +36,10 @@ class RecordingTransport:
     [
         (["overview"], "/admin/overview"),
         (["diagnostics", "runtime"], "/admin/runtime-telemetry"),
+        (
+            ["diagnostics", "adoption", "--window-hours", "720", "--site-id", "s"],
+            "/admin/editor-adoption?site_id=s&window_hours=720",
+        ),
         (["diagnostics", "feedback"], "/admin/agent-feedback"),
         (
             ["diagnostics", "feedback", "--window-hours", "168", "--site-id", "site-a+b"],
@@ -110,6 +114,7 @@ def test_diagnostics_use_only_the_expected_routes(argv: list[str], path: str) ->
             "--evidence-scope",
             "unknown",
         ],
+        ["diagnostics", "adoption", "--window-hours", "721"],
         ["diagnostics", "feedback", "--include-payload"],
         ["diagnostics", "feedback", "--window-hours", "1.5"],
     ],
@@ -175,7 +180,7 @@ def test_contract_format_emits_command_and_query_scope(capsys: pytest.CaptureFix
 
 def test_version_is_available_without_credentials(capsys: pytest.CaptureFixture[str]) -> None:
     assert run(["--version"], environ={}) == 0
-    assert capsys.readouterr().out.strip() == "npcink 0.1.3"
+    assert capsys.readouterr().out.strip() == "npcink 0.1.4"
 
 
 START = "2024-01-01T08:00:00+08:00"
@@ -316,3 +321,54 @@ def test_capabilities_local(capsys: pytest.CaptureFixture[str]) -> None:
     assert commands["diagnostics runs"]["--limit"]["maximum"] == 100
     assert commands["diagnostics runtime"]["--to"]["query"] == "until"
     assert commands["audit events"]["--run-id"]["fixed_query"] == {"scope_kind": "runtime_run"}
+
+
+def test_daily_history_rejects_mixed_scope_and_unsupported_server(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    args = ["diagnostics", "runtime", "--history-days", "270", "--base-url", BASE_URL]
+    transport = RecordingTransport()
+    env = {"NPCINK_CLOUD_TOKEN": TOKEN}
+    for extra in (["--site-id", "s"], ["--recent-minutes", "1"], ["--limit", "1"]):
+        assert run(args + extra, environ=env, transport=transport) == 2
+    assert not transport.calls
+    assert run(args, environ=env, transport=transport) != 0
+    assert transport.calls[0][0].endswith("runtime-telemetry?history_days=270")
+    assert "window_mismatch" in capsys.readouterr().err
+
+
+def test_daily_history_contract(capsys: pytest.CaptureFixture[str]) -> None:
+    class Daily(RecordingTransport):
+        def get(self, url: str, headers: Mapping[str, str], timeout: float) -> ApiResponse:
+            return ApiResponse(
+                200,
+                {"Content-Type": "application/json"},
+                json.dumps(
+                    {
+                        "status": "ok",
+                        "data": {
+                            "scope": "global",
+                            "timezone": "UTC",
+                            "history_days": 1,
+                            "days": [],
+                            "missing_days": ["2026-01-01"],
+                            "limited": True,
+                        },
+                    }
+                ).encode(),
+            )
+
+    args = [
+        "diagnostics",
+        "runtime",
+        "--history-days",
+        "1",
+        "--base-url",
+        BASE_URL,
+        "--format",
+        "contract",
+    ]
+    assert run(args, environ={"NPCINK_CLOUD_TOKEN": TOKEN}, transport=Daily()) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["request"]["query"] == {"history_days": "1"}
+    assert result["data"]["missing_days"] == ["2026-01-01"]

@@ -58,6 +58,7 @@ _ADMIN_CLI_READONLY_PATHS: Final[frozenset[str]] = frozenset(
         "/admin/runtime-telemetry",
         "/admin/runtime-telemetry/runs",
         "/admin/agent-feedback",
+        "/admin/editor-adoption",
         "/audit-events",
         "/audit-events/summary",
     }

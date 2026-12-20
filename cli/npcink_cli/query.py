@@ -104,6 +104,17 @@ def query_params(spec: CommandSpec, args: argparse.Namespace) -> dict[str, str]:
 
 
 def verify_window(envelope: Mapping[str, object], params: Mapping[str, str]) -> None:
+    if "history_days" in params:
+        history = envelope.get("data")
+        if (
+            not isinstance(history, Mapping)
+            or history.get("scope") != "global"
+            or history.get("timezone") != "UTC"
+            or history.get("history_days") != int(params["history_days"])
+            or not isinstance(history.get("days"), list)
+            or not isinstance(history.get("missing_days"), list)
+        ):
+            raise CliError(EXIT_UPSTREAM, "cli.window_mismatch", "Missing UTC daily history")
     if "until" not in params:
         return
     data = envelope.get("data")

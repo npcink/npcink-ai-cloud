@@ -16,7 +16,8 @@ _TELEMETRY_ARGS = (
     ArgSpec(
         "from",
         help=f"RFC3339 with timezone; pair with --to (increasing, at most "
-        f"{MAX_WINDOW_DAYS} days, no future); incompatible with --since or --recent-minutes",
+        f"{MAX_WINDOW_DAYS} days within the last 180 days, no future); "
+        "incompatible with --since or --recent-minutes",
         requires="to",
         conflicts=("since", "recent_minutes"),
         query_name="since",
@@ -31,7 +32,17 @@ SPECS: tuple[CommandSpec, ...] = (
         "runtime",
         "/admin/runtime-telemetry",
         "Runtime telemetry diagnostics",
-        _TELEMETRY_ARGS,
+        (
+            *_TELEMETRY_ARGS,
+            ArgSpec(
+                "history_days",
+                "int",
+                minimum=1,
+                maximum=270,
+                help="global completed UTC days (1-270); exclusive; gaps are unknown",
+                conflicts=tuple(arg.name for arg in _TELEMETRY_ARGS),
+            ),
+        ),
     ),
     CommandSpec(
         "runs",
@@ -56,6 +67,17 @@ SPECS: tuple[CommandSpec, ...] = (
                 requires="issue_code",
                 choices=("affected", "context"),
             ),
+        ),
+    ),
+    CommandSpec(
+        "adoption",
+        "/admin/editor-adoption",
+        "Reported editor session outcomes by task; missing reports are unknown",
+        (
+            ArgSpec(
+                "window_hours", "int", minimum=1, maximum=720, help="hours (1-720; default 24)"
+            ),
+            SITE_ID,
         ),
     ),
     CommandSpec(

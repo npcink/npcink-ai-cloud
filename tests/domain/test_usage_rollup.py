@@ -446,6 +446,37 @@ def test_rollup_statistic_queries_do_not_grow_with_catalog_size(health_rollup_da
         event.remove(engine, "before_cursor_execute", capture)
 
 
+def test_usage_rollup_service_cleans_expired_rollups_in_bounded_batches(
+    tmp_path: Path,
+) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    now = datetime(2026, 12, 19, 12, tzinfo=UTC)
+    with get_session(database_url) as session:
+        for age in (269, 270, 271, 272):
+            session.add(UsageRollup(
+                rollup_key=str(age), site_scope=GLOBAL_SITE_SCOPE, scope_kind="runtime_daily_v1",
+                scope_id=(now - timedelta(days=age)).date().isoformat(), payload_json={},
+                generated_at=now,
+            ))
+        for kind in ("summary", ROUTER_PERFORMANCE_BATCH_SCOPE):
+            session.add(UsageRollup(
+                rollup_key=kind, site_scope=GLOBAL_SITE_SCOPE, scope_kind=kind,
+                scope_id="2020-01-01", payload_json={}, generated_at=now - timedelta(days=300),
+            ))
+        session.commit()
+    service = UsageRollupService(database_url, now_factory=lambda: now)
+    first = service.cleanup_expired_rollups(limit=1)
+    assert first["purged_rollups"] == 1 and first["batch_full"] is True
+    assert service.cleanup_expired_rollups()["purged_rollups"] == 1
+    assert service.cleanup_expired_rollups()["purged_rollups"] == 0
+    with get_session(database_url) as session:
+        assert set(session.scalars(select(UsageRollup.rollup_key))) == {
+            "269", "270", "summary", ROUTER_PERFORMANCE_BATCH_SCOPE,
+        }
+    dispose_engine(database_url)
+
+
 def test_usage_rollup_service_writes_summary_profile_and_instance_snapshots(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -994,3 +1025,15 @@ def test_rollup_saves_bounded_batches_with_one_commit(
 def test_rollup_rejects_unbounded_write_batch(batch_size: int) -> None:
     with pytest.raises(ValueError, match="batch size"):
         UsageRollupService("unused").generate_rollups(write_batch_size=batch_size)
+
+
+def test_previous_utc_day_records_global_counts_only(health_rollup_database) -> None:
+    url, now = health_rollup_database
+    service = UsageRollupService(url, now_factory=lambda: now)
+    assert service.record_previous_day() == "2026-10-16"
+    history = service.daily_history(1, 270)
+    assert not history["limited"]
+    assert history["days"] == [{"day": "2026-10-16", "runs": 2, "failed": 1, "succeeded": 1,
+                                "pending": 0, "canceled": 0, "fallback_runs": 1, "active_sites": 2}]
+    tomorrow = UsageRollupService(url, now_factory=lambda: now + timedelta(days=1))
+    assert tomorrow.daily_history(2, 1)["missing_days"] == ["2026-10-16", "2026-10-17"]

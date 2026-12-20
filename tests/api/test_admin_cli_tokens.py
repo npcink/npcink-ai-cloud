@@ -187,6 +187,7 @@ def test_readonly_token_allowlist_is_operational_metadata_only(tmp_path: Path) -
         for path in (
             "/admin/overview",
             "/admin/runtime-telemetry",
+            "/admin/runtime-telemetry?history_days=270",
             "/admin/runtime-telemetry/runs",
             "/admin/agent-feedback",
             "/audit-events",
@@ -483,3 +484,140 @@ def test_issuance_requires_platform_admin_cookie_session(tmp_path: Path) -> None
         assert without_cookie.json()["error_code"] == "admin.cli_token_session_required"
     finally:
         dispose_engine(database_url)
+
+
+def test_cli_adoption_is_bounded_and_aggregate_only(tmp_path: Path, monkeypatch) -> None:
+    from app.domain.observability.plugin_events import PluginObservabilityService
+    from tests.api.test_editor_assist_quality_routes import _fixture_events
+
+    url, client = _build_admin_client(tmp_path)
+    path = "/internal/service/admin/editor-adoption"
+    try:
+        headers = _cli_headers(str(_issue_token(client)["token"]))
+        client.cookies.clear()
+        assert client.get(path).status_code == 401
+        with get_session(url) as session:
+            session.add(Site(site_id="site_alpha", name="site_alpha"))
+            session.commit()
+        PluginObservabilityService(url).ingest_events(
+            site_id="site_alpha",
+            key_id="key_default",
+            events=_fixture_events(),
+            received_at=datetime.now(UTC),
+        )
+        for query in (
+            "window_hours=721",
+            "include_payload=1",
+            "site_id=%20",
+            "site_id=a&site_id=b",
+        ):
+            assert client.get(f"{path}?{query}", headers=headers).status_code == 422
+        other = client.get(path + "?site_id=other", headers=headers).json()["data"]
+        assert other["session_total"] == 0 and other["tasks"] == []
+        result = client.get(path + "?site_id=site_alpha", headers=headers)
+        data = result.json()["data"]
+        assert data["session_total"] == 5 and not data["limited"]
+        assert sum(t["exact_saved_session_total"] for t in data["tasks"]) == 1
+        for key in ("quality_session_id", "run_id", "payload_json", "cost", "model_id"):
+            assert key not in result.text
+        monkeypatch.setattr(
+            "app.domain.observability.editor_assist_quality.ADOPTION_EVENT_LIMIT", 1
+        )
+        limited = client.get(path, headers=headers).json()["data"]
+        assert limited["limited"] and limited["tasks"] is None and limited["session_total"] is None
+    finally:
+        dispose_engine(url)
+
+
+def test_cli_admission_separates_guard_and_denial_from_runs(tmp_path: Path) -> None:
+    from app.core.models import CommercialDecisionEvent, RuntimeGuardEvent
+    from tests.api.test_media_observability_admin import _run_record
+
+    url, client = _build_admin_client(tmp_path)
+    path = "/internal/service/admin/runtime-telemetry"
+    try:
+        headers = _cli_headers(str(_issue_token(client)["token"]))
+        client.cookies.clear()
+        now = datetime.now(UTC) - timedelta(minutes=2)
+        with get_session(url) as session:
+            session.add(
+                Site(site_id="alpha", name="private-name", site_url="https://private.example")
+            )
+            session.flush()
+            for i, reason in enumerate(
+                ("output_incomplete", "normalized_text_empty", "private-value")
+            ):
+                run = _run_record(
+                    str(i),
+                    "alpha",
+                    status="failed",
+                    now=now,
+                    policy_json={
+                        "runtime_diagnostics": {
+                            "contract_version": "wordpress_ai_connector_quality.v1",
+                            "output_quality_reason": reason,
+                        }
+                    },
+                )
+                session.add(run)
+            for site, kind, outcome, age in [
+                ("alpha", "execute", "deny", 0),
+                ("beta", "execute", "deny", 0),
+                ("alpha", "resolve", "deny", 0),
+                ("alpha", "execute", "allow", 0),
+                ("alpha", "execute", "deny", 2),
+            ]:
+                session.add(
+                    CommercialDecisionEvent(
+                        site_id=site,
+                        request_kind=kind,
+                        decision=outcome,
+                        decision_code="commercial.quota_exceeded",
+                        created_at=now - timedelta(hours=age),
+                        payload_json={"note": "private-value"},
+                    )
+                )
+            for scope, operation in [
+                ("public_post_site", "execute"),
+                ("public_post_key", "execute"),
+                ("public_post_ip", "execute"),
+                ("public_post_site", "resolve"),
+            ]:
+                session.add(
+                    RuntimeGuardEvent(
+                        auth_surface="public",
+                        scope_kind=scope,
+                        scope_id="private-value",
+                        method="POST",
+                        path="/v1/runtime/" + operation,
+                        event_code="auth.invalid_nonce",
+                        status_code=401,
+                        created_at=now,
+                        site_id="alpha",
+                        payload_json={"message": "private-value"},
+                    )
+                )
+            session.commit()
+        global_data = client.get(path, headers=headers).json()["data"]
+        admission = global_data["admission"]
+        assert admission["execute_denials"]["by_code"] == {"commercial.quota_exceeded": 2}
+        assert admission["guard_site_scope_events"]["by_code"] == {"auth.invalid_nonce": 1}
+        assert global_data["totals"]["runs"] == 3
+        assert "private" not in json.dumps(global_data)
+        scoped = client.get(path + "?site_id=alpha", headers=headers).json()["data"]["admission"]
+        assert scoped["execute_denials"]["by_code"] == {"commercial.quota_exceeded": 1}
+        assert scoped["guard_site_scope_events"] is None
+        filtered = client.get(path + "?capability=text", headers=headers).json()["data"][
+            "admission"
+        ]
+        assert filtered == {"available": False, "reason": "capability_not_recorded"}
+        items = client.get(path + "/runs?site_id=alpha", headers=headers).json()["data"]["items"]
+        assert {i["run_id"]: i["output_quality_reason"] for i in items} == {
+            "0": "output_incomplete",
+            "1": "normalized_text_empty",
+            "2": None,
+        }
+        web = client.get(path, headers=build_internal_headers()).json()["data"]
+        assert "admission" not in web and web["site_display"]["alpha"]["name"] == "private-name"
+    finally:
+        dispose_engine(url)
