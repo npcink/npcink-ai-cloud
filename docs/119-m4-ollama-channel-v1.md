@@ -1,6 +1,12 @@
 # 119 开发候选与 M4 Ollama：通道方案及验收单
 
-> **版本限制：** `88dbfc0d` 的文本执行要求 Responses 与冻结的人民币报价。下方 Chat Completions 实调是旧版证据，不能复跑或据此开放通道。Cloud 离线契约通过。M4 回环 Ollama 0.40.17 的 `qwen3-vl:2b-instruct` 完整摘要与历史记录一致；`/v1/responses` GET 405、空 JSON POST 400。只证明路由存在且拒绝空请求，未推理。`host.docker.internal` 不能直接代表另一台机器上的 M4；未建立跨机通道或修改 SSH。
+## 当前候选 `88dbfc0d`：Responses 一次实调成功，通道已关闭
+
+**一次授权已用完，禁止重放。** 119 Rootless 候选镜像 `77d4f080074b` 的执行服务和真实适配器使用合成站点、冻结测试报价、临时 SQLite。先用假响应验证，再按 [Responses 契约](../tests/contract/test_119_ollama.py)校验唯一出站请求。M5 通过两条校验主机密钥的 SSH 标准流会话接收固定请求信号，在 M4 重建同一请求并将实际响应交回适配器。没有转发任意 HTTP、添加公钥或开端口。
+
+- M4 回环 Ollama 0.40.17，`qwen3-vl:2b-instruct` 完整摘要匹配，调用前无模型驻留。一次 `POST /v1/responses`，合成短标题，输出上限 32 token。HTTP 200、`completed`，M4 本机 4,779 ms；119 `succeeded`、文本非空、调用记录 1 条、重试 0、无回退。两端输入 22、输出 4 token。单样本不是性能基准或质量验收。
+- 119 临时容器非 root、只读、无网络或端口、1 CPU / 1 GiB、临时内存盘。退出后原 21 容器 ID、9 卷名、6 网络 ID 集合一致，0 运行。两条会话均结束，M4 仍仅回环监听，`18010` 健康 200。M5 私有回执 `.runtime/119/responses.uGUBBW/receipt`。
+- **不等于常驻连接**：未测常驻 API / Worker、真实报价、WordPress 或向量检索。`host.docker.internal` 不能直接代表另一台机器上的 M4。切换前确认开发任务是否依赖此路径；如依赖，须另行确认受限常驻方案。下列旧 Chat 记录只作历史参考。
 
 **2026-12-16 09:36 上海 · [119 → M4 单模型短时实调](#live-text-119)通过，临时授权已撤销。** 119 原项目仍停机，未迁移，日常仍用 M5 `18010` → M4 `8010`。后续执行须另获授权。
 
