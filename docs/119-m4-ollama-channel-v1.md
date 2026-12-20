@@ -1,5 +1,7 @@
 # 119 开发候选与 M4 Ollama：通道方案及验收单
 
+> **版本限制：** `88dbfc0d` 的文本执行要求 Responses 与冻结的人民币报价。下方 Chat Completions 实调是旧版证据，不能复跑或据此开放通道。当前只验证了模拟请求和拒绝行为；未打通新版本实机模型链路。
+
 **2026-12-16 09:36 上海 · [119 → M4 单模型短时实调](#live-text-119)通过，临时授权已撤销。** 119 原项目仍停机，未迁移，日常仍用 M5 `18010` → M4 `8010`。后续执行须另获授权。
 
 先读 [迁移总表与项目级检查命令](119-development-migration-v1.md)、[共享机限制](119-rootless-development-pilot-v1.md) 和 [M4 操作规范](m4-preview-ai-development-standard-v1.md)。P3.0 现场依据为 `codex/119-preview-p1` 的 `3f42c8a2`，P3.1 离线变更以 `932512f6` 为起点，均不是镜像版本。M5 `.runtime/119/README.md` 指向本地交接；119 仅匿名阶段的脱敏回执为 `~/npcink/p31/P31-HANDOFF.md`，`~/npcink/P21-HANDOFF.md` 只到 P2.1。
