@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from PIL import Image
-from sqlalchemy import select
+from sqlalchemy import event, select
 from sqlalchemy.pool import QueuePool
 
 from app.adapters.providers.base import (
@@ -489,6 +489,44 @@ def test_provider_registry_uses_enabled_provider_connections_instead_of_env_fall
     assert execution_openai.base_url == "https://api.deepseek.com/v1"
     assert execution_openai.api_key == "db-openai-key"
 
+    dispose_engine(database_url)
+
+
+def test_execution_assembly_reads_once_and_reloads_disabled_connection(tmp_path: Path) -> None:
+    database_url = _sqlite_url(tmp_path)
+    init_schema(database_url)
+    settings = _settings(database_url)
+    settings.environment = "development"
+    ProviderConnectionAdminService(database_url, settings).save_connection(
+        _embedding_connection_payload()
+    )
+    engine = get_engine(database_url)
+    reads = []
+
+    def record(conn, cursor, statement, *args):
+        if "FROM provider_connections" in statement:
+            reads.append(statement)
+
+    for enabled, role, allowed in (
+        (True, "execution_source", True), (True, "catalog_only", False),
+        (True, "dual_source", True), (False, "dual_source", False),
+    ):
+        with get_session(database_url) as session:
+            row = session.get(ProviderConnection, "ollama_m4_embedding")
+            assert row is not None
+            row.enabled = enabled
+            row.source_role = role
+            row.status = "ready"
+            session.commit()
+        reads.clear()
+        event.listen(engine, "before_cursor_execute", record)
+        try:
+            providers = resolve_execution_provider_adapters(settings)
+        finally:
+            event.remove(engine, "before_cursor_execute", record)
+        assert len(reads) == 1
+        assert ("ollama-m4-embedding" in providers) is allowed
+        assert (settings.site_knowledge_embedding_provider == "ollama-m4-embedding") is enabled
     dispose_engine(database_url)
 
 

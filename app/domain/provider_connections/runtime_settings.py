@@ -37,8 +37,21 @@ class RuntimeProviderSettingsProjection:
     vector_store_count: int = 0
 
 
+def load_runtime_connections(settings: Settings) -> list[ProviderConnection]:
+    database_url = str(getattr(settings, "database_url", "") or "").strip()
+    if not database_url:
+        return []
+    try:
+        with get_session(database_url) as session:
+            return list(session.scalars(
+                select(ProviderConnection).order_by(ProviderConnection.connection_id.asc())
+            ))
+    except SQLAlchemyError:
+        return []
+
+
 def apply_provider_connection_runtime_settings(
-    settings: Settings,
+    settings: Settings, *, connections: list[ProviderConnection] | None = None,
 ) -> RuntimeProviderSettingsProjection:
     """Project DB-managed provider connections onto legacy Settings fields.
 
@@ -49,22 +62,7 @@ def apply_provider_connection_runtime_settings(
 
     projection = RuntimeProviderSettingsProjection()
     settings.site_knowledge_rerank_provider = "disabled"
-    database_url = str(getattr(settings, "database_url", "") or "").strip()
-    if not database_url:
-        if settings._vector_settings_db_owned:
-            _reset_vector_settings(settings)
-        return projection
-
-    try:
-        with get_session(database_url) as session:
-            all_rows = list(
-                session.scalars(
-                    select(ProviderConnection)
-                    .order_by(ProviderConnection.connection_id.asc())
-                )
-            )
-    except SQLAlchemyError:
-        all_rows = []
+    all_rows = load_runtime_connections(settings) if connections is None else connections
 
     # An initially empty registry preserves explicit settings. Losing a managed
     # row must never restore environment credentials or retain an old projection.

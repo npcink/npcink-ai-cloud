@@ -2876,7 +2876,7 @@ class RuntimeService:
             # Sum ALL provider-call evidence rows (primary + side calls). Do not
             # read raw output.usage; keep cost off the WP suggestion envelope.
             connector_usage = sum_provider_call_usage_tokens(
-                repository.list_provider_calls(run.run_id)
+                repository.list_provider_token_counts(run.run_id)
             )
         normalized_result = self.result_normalization_service.normalize(
             RuntimeResultNormalizationCommand(
@@ -5546,17 +5546,7 @@ class RuntimeService:
             task_backend=self.run_projector.build_task_backend_payload(run),
             run_lifecycle=self.run_projector.build_run_lifecycle(run),
             run_state=self.run_projector.build_run_state_payload(run, provider_calls),
-            result=self._apply_analysis_envelope(result, run),
-        )
-
-    def _apply_analysis_envelope(self, result: dict[str, Any], run: Any) -> dict[str, Any]:
-        if (run.ability_family or "text") != "openclaw":
-            return result
-        return build_analysis_result_envelope(
-            result,
-            ability_family=run.ability_family or "text",
-            ability_name=run.ability_name or "",
-            input_payload=run.input_payload if hasattr(run, "input_payload") else {},
+            result=result,
         )
 
     def cleanup_expired_run_results(

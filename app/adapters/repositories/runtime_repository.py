@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from sqlalchemy import func, or_, select, update
-from sqlalchemy.engine import CursorResult
+from sqlalchemy.engine import CursorResult, Row
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -346,6 +346,12 @@ class RuntimeRepository:
                 .as_string() == day_claim_id,
             )
         ).one_or_none()
+
+    def list_provider_token_counts(self, run_id: str) -> list[Row[tuple[int, int]]]:
+        return list(self.session.execute(
+            select(ProviderCallRecord.tokens_in, ProviderCallRecord.tokens_out)
+            .where(ProviderCallRecord.run_id == run_id)
+        ))
 
     def list_provider_calls(self, run_id: str) -> list[ProviderCallRecord]:
         statement = (

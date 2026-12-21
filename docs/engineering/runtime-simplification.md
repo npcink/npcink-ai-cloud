@@ -1,5 +1,7 @@
 # Runtime 简化决策与维护入口
 
+[V27–30 普通请求、连接装配、用量与本地审批边界](../paused-capabilities/runtime-request-reduction-v27.md)
+
 ### 文章分块达到上限不等于正文截断
 
 `573d20f3` 的 `_build_chunks()` 用末块起点判断是否还有未覆盖正文，导致刚好用满配额也报告截断。末块已覆盖结尾时直接返回，否则保留原截断标记。仅影响新分块的证据，不改文本、重叠、配额、向量或历史行。`test_chunk_limit_reports_only_uncovered_text` 对比 1、2、64 块正常结束和多 1 字符的真实截断。回退只撤销本次判断，不回放或计费。

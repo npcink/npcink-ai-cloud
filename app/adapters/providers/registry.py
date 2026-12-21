@@ -22,6 +22,7 @@ from app.domain.provider_connections.model_identity import (
 )
 from app.domain.provider_connections.runtime_settings import (
     apply_provider_connection_runtime_settings,
+    load_runtime_connections,
 )
 
 EXECUTION_PROVIDER_SOURCE_ROLES = frozenset({"execution_source", "dual_source"})
@@ -72,16 +73,15 @@ def resolve_execution_provider_adapters(
     *,
     base_providers: dict[str, ProviderAdapter] | None = None,
 ) -> dict[str, ProviderAdapter]:
-    apply_provider_connection_runtime_settings(settings)
-    providers = build_provider_adapters(settings, include_enabled_connections=False)
-    if base_providers:
-        providers.update(base_providers)
-    providers.update(
-        build_enabled_connection_provider_adapters(
-            settings,
-            connection_source_roles=EXECUTION_PROVIDER_SOURCE_ROLES,
-        )
-    )
+    connections = load_runtime_connections(settings)
+    apply_provider_connection_runtime_settings(settings, connections=connections)
+    providers = resolve_live_provider_adapters(settings, base_providers=base_providers)
+    for connection in connections:
+        if not connection.enabled or connection.source_role not in EXECUTION_PROVIDER_SOURCE_ROLES:
+            continue
+        adapter = build_provider_adapter_from_connection(settings, connection)
+        if adapter is not None:
+            providers[adapter.provider_id] = adapter
     return providers
 
 
