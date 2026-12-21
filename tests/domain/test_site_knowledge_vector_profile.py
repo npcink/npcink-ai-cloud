@@ -74,6 +74,7 @@ def test_zilliz_collection_validation_rejects_wrong_metric() -> None:
     backend.collection = "test_collection"
     backend.dimension = 4096
     backend.metric_type = "COSINE"
+    backend.required_index = None
 
     with pytest.raises(SiteKnowledgeBackendError) as caught:
         backend._validate_collection_schema()
