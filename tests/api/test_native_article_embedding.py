@@ -45,10 +45,14 @@ def pilot(tmp_path, monkeypatch):
             count = len(data["documents"])
             assert 2 <= count == data["top_n"] <= 3
             assert all("https://" not in t and "@" not in t for t in data["documents"])
+            if data["query"] == "AI生成封面":
+                assert "生成封面" in data["documents"][-1]
+                assert "前言" not in data["documents"][-1]
+                assert len(data["documents"][-1]) <= 500
             sent.append(count)
             if data["query"] == "deep":
                 return httpx.Response(200, content=b"[" * 10000 + b"]" * 10000)
-            if data["query"] == "timeout":
+            if data["query"] in ("timeout", "雨天里的街道"):
                 raise httpx.ReadTimeout("test")
             return httpx.Response(
                 200,
@@ -434,7 +438,20 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "mode", ["success", "timeout", "broken", "deep", "badcap", "exact", "unpriced", "off"]
+    "mode",
+    [
+        "success",
+        "timeout",
+        "broken",
+        "deep",
+        "badcap",
+        "exact",
+        "unpriced",
+        "off",
+        "title",
+        "title_timeout",
+        "title_body",
+    ],
 )
 def test_managed_article_top_three(pilot, mode):
     from app.adapters.providers.registry import resolve_execution_provider_adapters
@@ -443,7 +460,7 @@ def test_managed_article_top_three(pilot, mode):
     from app.domain.site_knowledge.vector_profile_contract import RERANK_MODEL
 
     url, settings, queue, client, grant, sent = pilot
-    ids = list(range(123, 128))
+    ids = list(range(123, 129 if mode.startswith("title") else 128))
     seed = safe(_sync_payload())
     data = seed["input"]
     data["post_ids"] = ids
@@ -458,6 +475,12 @@ def test_managed_article_top_three(pilot, mode):
         )
         for i in ids
     ]
+    if mode == "title":
+        data["documents"][-1]["title"] = "网页上添加一个卡通小人装饰"
+    if mode == "title_timeout":
+        data["documents"][-1]["title"] = "雨天里空无一人的街道"
+    if mode == "title_body":
+        data["documents"][-1]["content_excerpt"] = "前言" + "示例" * 240 + "AI图像工具可生成封面"
     grant = replace(grant, refresh_ids=frozenset(ids))
     client.app.state.services.article_embedding_grant = grant
     seeded = _execute(client, seed, idempotency_key="seed")
@@ -507,6 +530,12 @@ def test_managed_article_top_three(pilot, mode):
     client.app.state.services.article_embedding_grant = None
     payload = safe(_native_articles())
     q = mode if mode in ("timeout", "broken", "deep") else "needle"
+    if mode == "title":
+        q = "网页上的小人"
+    if mode == "title_body":
+        q = "AI生成封面"
+    if mode == "title_timeout":
+        q = "雨天里的街道"
     payload["input"]["query"] = q
     response = _execute(client, payload)
     if mode in ("unpriced", "badcap"):
@@ -514,20 +543,25 @@ def test_managed_article_top_three(pilot, mode):
         return
     result = response["json"]["data"]["result"]
     rank = result["rerank"]
-    assert rank["candidate_count"] == 5
+    assert rank["candidate_count"] == len(ids)
     assert [r["post_id"] for r in result["results"]] == (
-        {"success": [125, 124, 123, 126, 127], "exact": [123, 125, 124, 126, 127]}.get(mode, ids)
+        {
+            "success": [125, 124, 123, 126, 127],
+            "exact": [123, 125, 124, 126, 127],
+            "title": [128, 124, 123, 125, 126],
+            "title_body": [128, 124, 123, 125, 126],
+        }.get(mode, ids[:5])
     )
     assert rank["status"] == (
         "disabled"
         if mode == "off"
         else "failed"
-        if mode in ("timeout", "broken", "deep")
+        if mode in ("timeout", "broken", "deep", "title_timeout")
         else "applied"
     )
-    if mode in ("timeout", "broken", "deep"):
+    if mode in ("timeout", "broken", "deep", "title_timeout"):
         assert rank["fallback"] == "vector_order" and rank["reason"] == (
-            "timeout" if mode == "timeout" else "invalid_response"
+            "timeout" if mode.endswith("timeout") else "invalid_response"
         )
     assert _execute(client, payload, nonce="repeat")["json"]["data"]["idempotent_replay"]
     assert sent == ([q] if mode == "off" else [q, 2 if mode == "exact" else 3])
@@ -713,3 +747,34 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
         assert len(calls) == len(runs) == 4 and all(r.site_id == "site_alpha" for r in runs)
         claims = session.query(ProviderBudgetClaim).all()
         assert len(claims) == 8 and all(c.status == "reconciled" for c in claims)
+
+
+def test_title_candidate_is_bounded_and_ordered():
+    from app.domain.site_knowledge.service import _article_candidates
+
+    titles = ["时钟", "小人网页", "网页时钟", "网页上的工具", "网页添加小人", "网页显示小人"]
+    rows = [{"post_id": n, "title": title} for n, title in enumerate(titles)]
+    assert _article_candidates("网页上的小人", rows, rows, 3) == rows
+    for query in ("网页小人", "网页的小人"):
+        result = _article_candidates(query, rows, rows, 3)
+        assert result == [rows[0], rows[1], rows[4], rows[2], rows[3], rows[5]]
+        assert _article_candidates(query, result, result, 3) == result
+    for query in ("网页", "网页上的头像", "网页无小人", "小人 网页", "长" * 17):
+        assert _article_candidates(query, rows, rows, 3) == rows
+
+
+def test_article_passage_uses_nearby_terms_in_another_chunk_without_exposing_contacts():
+    from app.domain.site_knowledge.service import _article_candidates
+
+    rows = [{"post_id": n, "chunk": "前言"} for n in range(6)]
+    rows[0].update(exact_query_match=True)
+    rows[1]["chunk"] = "AI" + "无关" * 100 + "生成封面"
+    rows[2]["chunk"] = "email生成封面"
+    other = {"post_id": 5, "chunk": "AI" + "无关" * 250 + "ai工具 生成封面 a@b.test 12345678"}
+    for query in ("AI 生成封面", "ai生成封面"):
+        result = _article_candidates(query, [*rows, other], rows, 3)
+        assert [row["post_id"] for row in result] == [0, 1, 5, 2, 3, 4]
+        context = result[2]["match_context"]
+        assert "生成封面" in context and "@" not in context and "12345678" not in context
+        assert "match_context" not in rows[5]
+    assert _article_candidates("ai生成封面", rows, rows, 3) == rows

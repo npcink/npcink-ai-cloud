@@ -118,6 +118,7 @@ from app.domain.site_knowledge.rerankers import (
     SiliconFlowSiteKnowledgeReranker,
     SiteKnowledgeRerankError,
     build_site_knowledge_reranker,
+    mask_article_text,
 )
 
 MAX_CHUNK_CHARS = 900
@@ -1800,11 +1801,14 @@ class SiteKnowledgeService:
                     "site_knowledge.invalid_article", "invalid article identity"
                 )
         documents, _ = _collapse_search_results_by_document(ranked)
-        # For a managed reader, preserve exact hits and membership of the first three.
+        # Reserve at most one semantic slot; never enlarge the quoted batch.
         policy = (self.budget_run.policy_json or {}) if self.budget_run else {}
         bounded = ARTICLE_SPACE in policy and "rerank_price_cny" in policy
         start = sum(bool(r.get("exact_query_match")) for r in documents[:3]) if bounded else 0
         stop = 3 if bounded else len(documents)
+        original = documents
+        if bounded and stop - start >= 2:
+            documents = _article_candidates(query, ranked, documents, stop)
         window = documents[start:stop]
         ordered: list[dict[str, object]]
         rank: dict[str, object]
@@ -1813,6 +1817,8 @@ class SiteKnowledgeService:
         else:
             ordered, rank = self._maybe_rerank_results(query=query, results=window, articles=True)
         ordered = documents[:start] + ordered + documents[stop:]
+        if bounded and rank.get("status") != "applied":
+            ordered = original
         return {
             "status": "ready",
             "search_surface": NATIVE_ARTICLES_SURFACE,
@@ -2825,6 +2831,80 @@ def _collapse_search_results_by_document(
             document["matched_chunk_count"] = len(matched_chunks)
 
     return documents, max(0, len(results) - len(documents))
+
+
+def _article_terms(query: str) -> list[tuple[str, str]]:
+    phrase = query.strip()
+    han = r"[\u4e00-\u9fff]"
+    latin = r"[a-zA-Z0-9]"
+    if not 4 <= len(phrase) <= 32:
+        return []
+    # Split on script boundaries, never inside a product name.
+    for first, last in ((latin, han), (han, latin)):
+        match = re.fullmatch(rf"({first}{{2,}})\s*({last}{{2,}})", phrase)
+        if match:
+            return [(match[1].lower(), match[2].lower())]
+    if not re.fullmatch(han + r"{4,16}", phrase):
+        return []
+    return [
+        (phrase[:i], phrase[i + gap :])
+        for gap in (0, 1)
+        for i in range(2, len(phrase) - gap - 1)
+        if not gap or phrase[i] == "的"
+    ]
+
+
+def _article_candidates(
+    query: str, ranked: list[dict[str, object]], documents: list[dict[str, object]], stop: int
+) -> list[dict[str, object]]:
+    """Use eligible chunks, including those hidden by document collapse, for one slot."""
+    pairs = _article_terms(query)
+    if not pairs:
+        return documents
+    # Word boundaries for Latin tokens without excluding adjacent Han characters.
+    def term(value: str) -> str:
+        return rf"(?<![a-z0-9]){value}(?![a-z0-9])" if value.isascii() else value
+
+    patterns = [
+        re.compile(term(left) + r".{0,96}?" + term(right), re.I | re.S | re.ASCII)
+        for left, right in pairs
+    ]
+    # Prefer titles, then the closest ordered pair. Vector order breaks ties.
+    hits: dict[object, tuple[int, str]] = {}
+    for row in ranked:
+        post_id = row["post_id"]
+        title = str(row.get("title") or "")
+        if any(pattern.search(title) for pattern in patterns):
+            hits[post_id] = (-1, "")
+            continue
+        chunk = str(row.get("chunk") or "")
+        lower = chunk.lower()
+        if not any(left in lower and right in lower for left, right in pairs):
+            continue
+        # Mask before taking a window so its edges cannot bisect a URL or email.
+        clean = mask_article_text(chunk)
+        for pattern in patterns:
+            for match in pattern.finditer(clean):
+                width = match.end() - match.start()
+                if post_id not in hits or width < hits[post_id][0]:
+                    hits[post_id] = (width, _match_context(clean, match.start(), width))
+    if not hits:
+        return documents
+    result = documents.copy()
+    best = min(hits, key=lambda key: hits[key][0])
+    for index, row in enumerate(documents):
+        post_id = row["post_id"]
+        if index >= stop and post_id != best:
+            continue
+        if row.get("exact_query_match") or post_id not in hits:
+            continue
+        context = hits[post_id][1]
+        if context:
+            result[index] = dict(row, match_context=context)
+        if post_id == best and index >= stop:
+            result.insert(stop - 1, result.pop(index))
+            break
+    return result
 
 
 def _query_match_info(query: str, chunk_text: str) -> dict[str, object]:
