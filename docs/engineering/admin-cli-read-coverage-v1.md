@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | `.` | overview | 已接 | overview；含既有订阅关注、预算和商业决策摘要，不等于允许读取完整业务明细；快照不证明实时健康 |
 | `troubleshooting` | runtime-telemetry, runs | 部分 | diagnostics runtime / runs；events:provider-calls、health；Worker 心跳元数据用 audit events --event-kind worker.heartbeat；overview 的 runtime_diagnostics.queue 提供排队及运行数量、最老等待时间和压力状态，不是逐项队列 |
-| `usage-statistics` | runtime-telemetry | 部分 | diagnostics runtime；events:meters 可续查技术计量，不含账单 |
+| `usage-statistics` | runtime-telemetry, editor-assist-quality | 部分 | diagnostics runtime；events:meters 可续查技术计量，不含账单；diagnostics adoption（editor-adoption）仅查历史采纳计数，共用会话定义，不含 Web 归因。无样本不代表拒绝 |
 | `agent-feedback` | agent-feedback, editor-assist-quality | 部分 | diagnostics feedback / adoption；没有逐条反馈与模型归因 |
 | `audit` | audit-events, summary | 已接 | audit events / summary；禁止 payload |
 | `plugin-observability` | plugin-observability, history | 部分 | events:plugins；不含网址、关注状态、原始内容 |
@@ -78,7 +78,7 @@ admin can_manage_catalog ^plans/[^/]+$
 admin can_manage_catalog ^plans/[^/]+/parameter-operations/[^/]+$
 admin can_manage_catalog ^provider-connections/[^/]+$
 admin can_manage_catalog ^runtime-profiles/capability-probes/summary$
-admin can_review_diagnostics ^(?:overview|plugin-observability(?:/history)?|media-observability|vector-observability|agent-feedback|editor-assist-quality|runtime-telemetry(?:/runs)?|agent-workflow-metadata)$
+admin can_review_diagnostics ^(?:overview|plugin-observability(?:/history)?|media-observability|vector-observability|agent-feedback|editor-assist-quality|runtime-telemetry(?:/runs)?)$
 admin platform_admin ^(?:service-settings|site-compliance)$
 admin platform_admin ^cli-tokens$
 service can_review_diagnostics ^audit-events(?:/summary)?$
