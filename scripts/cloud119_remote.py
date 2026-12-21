@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import io
 import json
 import os
@@ -364,6 +365,124 @@ def apply(config, target, original):
     print("healthy", target)
 
 
+DEPLOYED_REVISION = "e95270cb11b35f63aed96fd33767050f3b80af86"
+PRE_CUTOVER = {"api": DEPLOYED_REVISION, "frontend": BASE}
+OLD_PROXY = "91a917d7bdb292b958b9311d3552cd4923446e170c60ed8731aac12608b17b1e"
+NEW_PROXY = "8113481c7349b772326131c6ef3367dd03bd6c3b6cea53b3c1c1e8ce7c7f405f"
+MOUNT = "/etc/nginx/conf.d/default.conf"
+
+
+def proxy_pair(original, delta):
+    old, new = delta
+    check(hashlib.sha256(original).hexdigest() == OLD_PROXY, "现场代理配置漂移")
+    check(original.count(old) == 1 and new not in original, "代理规则不唯一")
+    candidate = original.replace(old, new)
+    check(
+        hashlib.sha256(candidate).hexdigest() == NEW_PROXY
+        and candidate.replace(new, old) == original,
+        "代理变更或回退不匹配",
+    )
+    return candidate
+
+
+def mounted_proxy(container):
+    path = DIR / "cloud.conf"
+    fmt = (
+        '{{range .Mounts}}{{if eq .Destination "' + MOUNT + '"}}'
+        "{{.Type}} {{.Source}} {{.RW}}{{end}}{{end}}"
+    )
+    check(
+        path.is_file()
+        and not path.is_symlink()
+        and path.stat().st_mode & 0o777 == 0o600
+        and docker("inspect", "-f", fmt, container) == f"bind {path} false",
+        "代理挂载或权限变化",
+    )
+    raw = path.read_bytes()
+    check(
+        docker("exec", container, "sha256sum", MOUNT).split()[0] == hashlib.sha256(raw).hexdigest(),
+        "挂载内容与磁盘不一致",
+    )
+    return raw
+
+
+def prepare_proxy(req, config, raw, before):
+    # No compose, live config write, or switch in this lane. Only a final receipt is usable.
+    rev = req["target"]
+    check(valid(rev) and before["current"] == PRE_CUTOVER, "版本变化")
+    check(set(req["archives"]) == set(req["recipes"]) == set(GROUPS), "需要两端构建")
+    budget()
+    idle()
+    ids = before["ids"]
+    original = mounted_proxy(ids["proxy"])
+    candidate = proxy_pair(original, req["delta"])
+    images = {
+        k: docker("inspect", "-f", "{{.Image}}", ids[k]) for k in ("api", "frontend", "proxy")
+    }
+    recovery = Path(tempfile.mkdtemp(prefix="proxy-prep-", dir=DIR))
+    for name, data in (("original.conf", original), ("candidate.conf", candidate)):
+        path = recovery / name
+        path.write_bytes(data)
+        check(path.read_bytes() == data, "配置副本校验失败")
+    write(
+        recovery / "before.json",
+        dict(
+            state=before,
+            images=images,
+            config_sha256=hashlib.sha256(raw).hexdigest(),
+            mount=MOUNT,
+            source="cloud.conf",
+            original=OLD_PROXY,
+            candidate=NEW_PROXY,
+            target=rev,
+        ),
+    )
+    print("recovery", recovery.name)
+    docker(
+        "run",
+        "--rm",
+        "--pull=never",
+        "--network=none",
+        "--cpus=0.5",
+        "--memory=128m",
+        "--mount",
+        f"type=bind,src={recovery / 'candidate.conf'},dst={MOUNT},readonly",
+        "--entrypoint",
+        "nginx",
+        images["proxy"],
+        "-t",
+    )
+    built = {}
+    for k in GROUPS:
+        build(k, rev, base64.b64decode(req["archives"][k], validate=True), req["recipes"][k])
+        tag = TAGS[k] + rev
+        check(
+            docker(
+                "image",
+                "inspect",
+                "-f",
+                '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+                tag,
+            )
+            == rev,
+            "候选镜像版本不符",
+        )
+        built[k] = docker("image", "inspect", "-f", "{{.Id}}", tag)
+    check(
+        raw == CONF.read_bytes()
+        and before == state(config)
+        and original == mounted_proxy(ids["proxy"]),
+        "准备期间现场变化",
+    )
+    check(
+        (recovery / "original.conf").read_bytes() == original
+        and (recovery / "candidate.conf").read_bytes() == candidate,
+        "副本发生变化",
+    )
+    write(recovery / "ready.json", dict(target=rev, images=built))
+    print("prepared; running services unchanged", rev)
+
+
 def run(req):
     check(
         os.getuid() == 1001
@@ -383,6 +502,8 @@ def run(req):
         print(json.dumps(before))
         return
     check(before == req["expected"], "现场已变化，请重新规划")
+    if req["action"] == "prepare-proxy":
+        return prepare_proxy(req, config, raw, before)
     if req["action"] == "rollback":
         target = before["previous"]
         check(target and set(target) == set(GROUPS), "无可回退版本")

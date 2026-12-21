@@ -160,3 +160,70 @@ def test_proxy_route_change_requires_separate_cutover(monkeypatch):
         with pytest.raises(ValueError, match="需单独处理"):
             cli.main(["sync", *args])
     assert calls == ["status"] * 3
+
+
+def test_prepare_has_no_apply_and_rejects_other_fixed_changes(monkeypatch):
+    with pytest.raises(SystemExit) as exc:
+        cli.main(["prepare-proxy", "--apply"])
+    assert exc.value.code == 2
+    monkeypatch.setattr(cli, "git", lambda cmd, *_: b"Dockerfile\n" if cmd == "diff" else b"")
+    with pytest.raises(ValueError, match="只允许"):
+        cli.check_source(HEAD, op.PRE_CUTOVER, preparing=True)
+    with pytest.raises(ValueError, match="运行版本变化"):
+        cli.proxy_delta(HEAD, CURRENT)
+
+
+@pytest.mark.parametrize("failure", ["nginx", "frontend", "drift", None])
+def test_prepare_never_switches_and_requires_complete_receipt(tmp_path, monkeypatch, failure):
+    import hashlib
+
+    old, new = b"prefix\nold\nsuffix", b"prefix\nnew\nsuffix"
+    monkeypatch.setattr(op, "OLD_PROXY", hashlib.sha256(old).hexdigest())
+    monkeypatch.setattr(op, "NEW_PROXY", hashlib.sha256(new).hexdigest())
+    with pytest.raises(op.Stop):
+        op.proxy_pair(old, (b"old", b"other"))
+    with pytest.raises(op.Stop):
+        op.proxy_pair(old + b"!", (b"old", b"new"))
+    monkeypatch.setattr(op, "DIR", tmp_path)
+    monkeypatch.setattr(op, "CONF", tmp_path / "cloud.json")
+    op.CONF.write_bytes(b"original")
+    live = tmp_path / "cloud.conf"
+    live.write_bytes(old)
+    before = dict(current=op.PRE_CUTOVER, ids=dict(api="a", frontend="f", proxy="p"))
+    monkeypatch.setattr(op, "state", lambda _: {} if failure == "drift" else before)
+    monkeypatch.setattr(op, "mounted_proxy", lambda _: live.read_bytes())
+    monkeypatch.setattr(op, "budget", lambda: None)
+    monkeypatch.setattr(op, "idle", lambda: None)
+    monkeypatch.setattr(op, "apply", lambda *_: pytest.fail("unexpected apply"))
+
+    def docker(*args):
+        assert args[0] in ("run", "inspect", "image")
+        if args[0] == "run":
+            assert args[-1] == "-t" and "--network=none" in args
+            if failure == "nginx":
+                raise op.Stop("nginx")
+        return HEAD
+
+    def build(kind, *_):
+        if failure == kind:
+            raise op.Stop(kind)
+
+    monkeypatch.setattr(op, "docker", docker)
+    monkeypatch.setattr(op, "build", build)
+    req = dict(
+        target=HEAD,
+        delta=(b"old", b"new"),
+        archives=dict.fromkeys(op.GROUPS, ""),
+        recipes=dict.fromkeys(op.GROUPS, ""),
+    )
+    if failure:
+        with pytest.raises(op.Stop):
+            op.prepare_proxy(req, {}, b"original", before)
+    else:
+        op.prepare_proxy(req, {}, b"original", before)
+    [saved] = tmp_path.glob("proxy-prep-*")
+    assert (saved / "ready.json").exists() == (failure is None)
+    assert op.CONF.read_bytes() == b"original" and live.read_bytes() == old
+    assert (saved / "candidate.conf").read_bytes() == new
+    assert (saved / "original.conf").read_bytes() == old
+    assert json.loads((saved / "before.json").read_bytes())["state"] == before
