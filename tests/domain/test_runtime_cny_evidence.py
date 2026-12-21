@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from json import dumps
 from pathlib import Path
 
@@ -79,6 +79,13 @@ def test_runtime_readers_use_the_same_owned_cost_once(
         event.remove(engine, "before_cursor_execute", collect)
     assert result_queries == evidence_queries == 2
     assert len(statements) - result_queries - evidence_queries == 6
+    bounds = {"since": now - timedelta(hours=1), "until": now + timedelta(seconds=1)}
+    full = runtime.get_runtime_telemetry_diagnostics(site_id=site, **bounds)
+    compact = runtime.get_runtime_telemetry_diagnostics(site_id=site, overview_only=True, **bounds)
+    assert set(compact) == {"filters", "generated_at", "totals", "boundary", "alert_summary"}
+    assert compact["totals"]["provider_calls"] > 0
+    for key in ("filters", "totals", "boundary", "alert_summary"):
+        assert compact[key] == full[key]
     assert [row["provider_cost_cny"]["amount"] for row in runs] == [
         0.00182, 0, None, 0.001966, 4e-8, None,
     ]

@@ -1026,6 +1026,7 @@ class RuntimeService:
         until: datetime | None = None,
         limit: int = 20,
         cli_evidence: bool = False,
+        overview_only: bool = False,
     ) -> dict[str, object]:
         generated_at = datetime.now(UTC)
         current_time = until.astimezone(UTC) if until else generated_at
@@ -1066,7 +1067,7 @@ class RuntimeService:
                         Site.site_id.in_(display_site_ids)
                     )
                 )
-            } if display_site_ids and not cli_evidence else {}
+            } if display_site_ids and not (cli_evidence or overview_only) else {}
 
             call_statement, cost_ticks = with_provider_cost_cny(
                 select(ProviderCallRecord, RunRecord)
@@ -1145,8 +1146,11 @@ class RuntimeService:
             return bucket[key]
 
         def run_dimensions(run: RunRecord) -> tuple[dict[str, object], ...]:
+            family = group_for("ability_family", str(run.ability_family or "").strip() or "unknown")
+            if overview_only:
+                return (family,)
             return (
-                group_for("ability_family", str(run.ability_family or "").strip() or "unknown"),
+                family,
                 group_for("profile_id", str(run.profile_id or "").strip() or "unknown"),
                 group_for("execution_kind", str(run.execution_kind or "").strip() or "unknown"),
             )
@@ -1156,17 +1160,22 @@ class RuntimeService:
                 self._update_hosted_governance_run_group(group, run)
 
         for call, run, amount_ticks in provider_call_rows:
-            provider_model_key = f"{call.provider_id or 'unknown'}::{call.model_id or 'unknown'}"
-            for group in (*run_dimensions(run), group_for("provider_model", provider_model_key)):
+            dimensions = run_dimensions(run)
+            if not overview_only:
+                model = f"{call.provider_id or 'unknown'}::{call.model_id or 'unknown'}"
+                dimensions = (*dimensions, group_for("provider_model", model))
+            for group in dimensions:
                 self._update_hosted_governance_provider_call_group(group, call, amount_ticks)
 
         for event in meter_events:
             owner = cohort_runs.get(str(event.run_id or ""))
             family = str(owner.ability_family if owner else event.ability_family or "unknown")
+            self._update_hosted_governance_meter_group(group_for("ability_family", family), event)
+            if overview_only:
+                continue
             execution_kind = str(
                 owner.execution_kind if owner else event.execution_kind or "unknown"
             )
-            self._update_hosted_governance_meter_group(group_for("ability_family", family), event)
             self._update_hosted_governance_meter_group(
                 group_for("execution_kind", execution_kind), event,
             )
@@ -1204,10 +1213,6 @@ class RuntimeService:
                 "limit": max_items,
             },
             "generated_at": generated_at.isoformat(),
-            "window": {
-                "since": self.run_projector.serialize_timestamp(recent_since),
-                "until": self.run_projector.serialize_timestamp(current_time),
-            },
             "totals": {
                 "runs": len(runs),
                 "ai_evidence_required_runs": len(ai_evidence_required_run_ids),
@@ -1225,6 +1230,27 @@ class RuntimeService:
                     len(meter_run_ids & ai_evidence_required_run_ids),
                     len(ai_evidence_required_run_ids),
                 ),
+            },
+            "boundary": {
+                "surface": "internal_operator_diagnostics",
+                "cloud_role": "hosted_runtime_detail",
+                "local_control_plane": "wordpress_plugin",
+                "direct_wordpress_write": False,
+                "contains_prompt_or_result_payloads": False,
+            },
+        }
+        result["alert_summary"] = self._build_hosted_governance_alert_summary({
+            "totals": result["totals"],
+            "capability_groups": capability_items,
+            "governance_gaps": governance_gaps,
+            "issue_daily_counts": issue_daily_counts,
+        })
+        if overview_only:
+            return result
+        result.update({
+            "window": {
+                "since": self.run_projector.serialize_timestamp(recent_since),
+                "until": self.run_projector.serialize_timestamp(current_time),
             },
             "provider_failures": provider_failure_evidence(provider_call_pairs, limit=max_items),
             "evidence_limits": {
@@ -1244,14 +1270,7 @@ class RuntimeService:
             "governance_gaps": governance_gaps,
             "issue_daily_counts": issue_daily_counts,
             "issue_last_seen_at": last_seen,
-            "boundary": {
-                "surface": "internal_operator_diagnostics",
-                "cloud_role": "hosted_runtime_detail",
-                "local_control_plane": "wordpress_plugin",
-                "direct_wordpress_write": False,
-                "contains_prompt_or_result_payloads": False,
-            },
-        }
+        })
         if cli_evidence:
             result["admission"] = admission
             result["count_scope"] = {
@@ -1264,9 +1283,6 @@ class RuntimeService:
                 "usage_meter_events": "meter.created_at",
                 "run_provider_call_count": "all_retained_calls_for_matched_run",
             }
-        result["alert_summary"] = self._build_hosted_governance_alert_summary(
-            {**result, "capability_groups": capability_items}
-        )
         return result
 
     def get_runtime_run_evidence(

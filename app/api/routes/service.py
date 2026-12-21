@@ -3071,18 +3071,11 @@ async def get_admin_overview(
     operational_runtime = _dict_value(operational_summary.get("runtime"))
     runtime_service = RuntimeService(services.settings.database_url)
     result["runtime_diagnostics"] = _dict_value(operational_runtime.get("summary"))
-    runtime_telemetry = runtime_service.get_runtime_telemetry_diagnostics(
+    result["runtime_telemetry"] = runtime_service.get_runtime_telemetry_diagnostics(
         recent_minutes=hosted_model_recent_minutes,
         limit=10,
+        overview_only=True,
     )
-    runtime_telemetry_projection = {
-        "filters": runtime_telemetry.get("filters", {}),
-        "generated_at": runtime_telemetry.get("generated_at", ""),
-        "totals": runtime_telemetry.get("totals", {}),
-        "alert_summary": runtime_telemetry.get("alert_summary", {}),
-        "boundary": runtime_telemetry.get("boundary", {}),
-    }
-    result["runtime_telemetry"] = runtime_telemetry_projection
     attention_subscriptions = _dict_list(result.get("attention_subscriptions"))
     first_attention = attention_subscriptions[0] if attention_subscriptions else {}
     first_attention_account_id = ""

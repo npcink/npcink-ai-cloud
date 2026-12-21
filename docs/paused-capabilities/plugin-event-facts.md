@@ -51,3 +51,7 @@ Cloud `plugin_events.py` 接收元数据并去重。`plugin_event_history.py` �
 - V21：`SiteMonitoringOverviewService` 调用 `media_derivatives/metrics.py` 与 `site_knowledge/metrics.py` 的完整 `get_summary`，只消费 totals 和 health。媒体仍额外查交付三种分组、格式、站点、错误、最近失败、队列及批次；向量仍查意图、站点、错误并构建时间线。改为内部概览在共用 totals 计算后返回，不为门户生成这些明细。保留分位数用的样本、快照和计量。独立页提供交付确认与批次、索引快照和失败分组，未确认 CLI 完整替代，不取消入口。
 - V22：`app/api/routes/service.py` 管理首页取完整 `RuntimeService.get_runtime_telemetry_diagnostics` 后只保留 filters、generated_at、totals、alert_summary、boundary。首页不需站点名称、使用统计、失败列表和额外显示分组，跳过这些工作。保留完整能力集合、按天异常、计量覆盖及费用证据；独立用量页、诊断和 CLI 继续共用完整服务。`history_days` 使用每日汇总，不能删后台维护。
 - 验证同窗口精简与完整结果等价、概览查询减少、完整路径与跨站隔离不退化。若概览新增明确消费者，先核对所需字段；异常时分阶段撤销对应调用参数即可回退，无数据迁移。
+
+### V21–22 本地验证
+
+归档 `53e0572e` 后，V21 媒体、向量、站点概览 19 项通过，带样本对照验证 totals 与 health 相同且 SQL 次数下降。V22 运行、诊断、计量与授权相关 74 项通过，比较相同窗口的汇总与告警；未跑 PostgreSQL。没有取消独立页面或调整浏览器接口，未做真实环境验收。
