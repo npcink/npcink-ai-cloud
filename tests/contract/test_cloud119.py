@@ -288,6 +288,7 @@ def test_shared_budget_rejects_drift():
     rows = shared_rows()
     for invalid in [
         rows[:9],
+        rows + ["  true 0 0"],
         rows + [rows[0]],
         rows[:-1] + [rows[0]],
         rows[:-1] + [rows[-1].replace("milvus ", "other ")],
