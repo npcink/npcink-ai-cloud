@@ -196,11 +196,14 @@ class SiliconFlowSiteKnowledgeReranker:
         )
 
 
+def mask_article_text(text: str) -> str:
+    return re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\d{7,}", "[removed]", text, flags=re.I)
+
+
 def article_excerpt(row: dict[str, object]) -> str:
     title = str(row.get("title") or "")
     text = str(row.get("match_context") or row.get("chunk") or "")
-    return re.sub(r"https?://\S+|[\w.+-]+@[\w.-]+\.[a-z]{2,}|\d{7,}", "[removed]",
-                  (title + "\n" + text[:320])[:500], flags=re.I)
+    return mask_article_text((title + "\n" + text[:320])[:500])
 
 
 def _document_text(result: dict[str, object]) -> str:

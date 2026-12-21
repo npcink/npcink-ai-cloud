@@ -45,6 +45,10 @@ def pilot(tmp_path, monkeypatch):
             count = len(data["documents"])
             assert 2 <= count == data["top_n"] <= 3
             assert all("https://" not in t and "@" not in t for t in data["documents"])
+            if data["query"] == "AI生成封面":
+                assert "生成封面" in data["documents"][-1]
+                assert "前言" not in data["documents"][-1]
+                assert len(data["documents"][-1]) <= 500
             sent.append(count)
             if data["query"] == "deep":
                 return httpx.Response(200, content=b"[" * 10000 + b"]" * 10000)
@@ -446,6 +450,7 @@ def test_read_only_native_index(pilot, fault, monkeypatch):
         "off",
         "title",
         "title_timeout",
+        "title_body",
     ],
 )
 def test_managed_article_top_three(pilot, mode):
@@ -474,6 +479,8 @@ def test_managed_article_top_three(pilot, mode):
         data["documents"][-1]["title"] = "网页上添加一个卡通小人装饰"
     if mode == "title_timeout":
         data["documents"][-1]["title"] = "雨天里空无一人的街道"
+    if mode == "title_body":
+        data["documents"][-1]["content_excerpt"] = "前言" + "示例" * 240 + "AI图像工具可生成封面"
     grant = replace(grant, refresh_ids=frozenset(ids))
     client.app.state.services.article_embedding_grant = grant
     seeded = _execute(client, seed, idempotency_key="seed")
@@ -525,6 +532,8 @@ def test_managed_article_top_three(pilot, mode):
     q = mode if mode in ("timeout", "broken", "deep") else "needle"
     if mode == "title":
         q = "网页上的小人"
+    if mode == "title_body":
+        q = "AI生成封面"
     if mode == "title_timeout":
         q = "雨天里的街道"
     payload["input"]["query"] = q
@@ -540,6 +549,7 @@ def test_managed_article_top_three(pilot, mode):
             "success": [125, 124, 123, 126, 127],
             "exact": [123, 125, 124, 126, 127],
             "title": [128, 124, 123, 125, 126],
+            "title_body": [128, 124, 123, 125, 126],
         }.get(mode, ids[:5])
     )
     assert rank["status"] == (
@@ -740,23 +750,31 @@ def test_automatic_article_lifecycle(pilot, monkeypatch):
 
 
 def test_title_candidate_is_bounded_and_ordered():
-    from app.domain.site_knowledge.service import _include_title_candidate
+    from app.domain.site_knowledge.service import _article_candidates
 
-    rows = [
-        {"title": title}
-        for title in (
-            "时钟",
-            "小人网页",
-            "网页时钟",
-            "网页上的工具",
-            "网页添加小人",
-            "网页显示小人",
-        )
-    ]
-    assert _include_title_candidate("网页上的小人", rows, 3) is rows  # two missing characters
+    titles = ["时钟", "小人网页", "网页时钟", "网页上的工具", "网页添加小人", "网页显示小人"]
+    rows = [{"post_id": n, "title": title} for n, title in enumerate(titles)]
+    assert _article_candidates("网页上的小人", rows, rows, 3) == rows
     for query in ("网页小人", "网页的小人"):
-        result = _include_title_candidate(query, rows, 3)
+        result = _article_candidates(query, rows, rows, 3)
         assert result == [rows[0], rows[1], rows[4], rows[2], rows[3], rows[5]]
-        assert _include_title_candidate(query, result, 3) is result
+        assert _article_candidates(query, result, result, 3) == result
     for query in ("网页", "网页上的头像", "网页无小人", "小人 网页", "长" * 17):
-        assert _include_title_candidate(query, rows, 3) is rows
+        assert _article_candidates(query, rows, rows, 3) == rows
+
+
+def test_article_passage_uses_nearby_terms_in_another_chunk_without_exposing_contacts():
+    from app.domain.site_knowledge.service import _article_candidates
+
+    rows = [{"post_id": n, "chunk": "前言"} for n in range(6)]
+    rows[0].update(exact_query_match=True)
+    rows[1]["chunk"] = "AI" + "无关" * 100 + "生成封面"
+    rows[2]["chunk"] = "email生成封面"
+    other = {"post_id": 5, "chunk": "AI" + "无关" * 250 + "ai工具 生成封面 a@b.test 12345678"}
+    for query in ("AI 生成封面", "ai生成封面"):
+        result = _article_candidates(query, [*rows, other], rows, 3)
+        assert [row["post_id"] for row in result] == [0, 1, 5, 2, 3, 4]
+        context = result[2]["match_context"]
+        assert "生成封面" in context and "@" not in context and "12345678" not in context
+        assert "match_context" not in rows[5]
+    assert _article_candidates("ai生成封面", rows, rows, 3) == rows
