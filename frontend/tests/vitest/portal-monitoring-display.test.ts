@@ -12,7 +12,6 @@ import {
   getPortalMonitoringIssueCategory,
   getPortalServiceOperationStatus,
   hasPortalQuotaPressure,
-  PORTAL_BASELINE_PLUGIN_SLUGS,
 } from '@/lib/portal-monitoring-display';
 
 const translate = (

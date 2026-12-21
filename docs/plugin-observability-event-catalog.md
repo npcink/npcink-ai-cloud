@@ -1,6 +1,8 @@
 # Plugin Observability Event Catalog
 
-Status: active reference
+> 历史说明：告警代码、评分和全量转发不再适用。当前见[采集边界](paused-capabilities/plugin-event-facts.md)和[门户决策](paused-capabilities/observation-reduction-v23.md)。
+
+Status: historical reference
 
 Date: 2026-06-02
 

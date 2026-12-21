@@ -44,7 +44,7 @@ export default function UsageStatisticsPage() {
     if (pluginMode) { setRuntime(null); setErrors([]); return; }
     const controller = new AbortController();
     setLoading(true); setRuntime(null); setErrors([]);
-    void client.request<Runtime>(`/api/admin/runtime-telemetry?recent_minutes=${hours * 60}&limit=100${siteFilter ? `&site_id=${encodeURIComponent(siteFilter)}` : ''}${functionFilter ? `&capability=${encodeURIComponent(functionFilter)}` : ''}${since ? `&since=${encodeURIComponent(since)}` : ''}`, { signal: controller.signal }).then(response => {
+    void client.request<Runtime>(`/api/admin/runtime-telemetry?recent_minutes=${hours * 60}&view=usage${siteFilter ? `&site_id=${encodeURIComponent(siteFilter)}` : ''}${functionFilter ? `&capability=${encodeURIComponent(functionFilter)}` : ''}${since ? `&since=${encodeURIComponent(since)}` : ''}`, { signal: controller.signal }).then(response => {
       if (!controller.signal.aborted) setRuntime(response.data);
     }).catch(() => { if (!controller.signal.aborted) setErrors(['runtime']); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });

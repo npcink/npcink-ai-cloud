@@ -85,6 +85,11 @@ def test_long_runtime_window_preserves_function_scope_in_summary_and_run_evidenc
         assert response.status_code == 200
         data = response.json()['data']
         assert data['usage_statistics']['runs'] == (1 if minutes == 43200 else 0)
+        path = f'/internal/admin/v1/runtime-telemetry?{query}&view=usage'
+        assert client.get(path).status_code == 401
+        usage = client.get(path, headers=headers).json()['data']
+        assert 'provider_failures' not in usage
+        assert usage['usage_statistics'] == data['usage_statistics']
         runs = client.get(
             f'/internal/admin/v1/runtime-telemetry/runs?{query}', headers=headers,
         )

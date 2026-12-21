@@ -81,7 +81,24 @@ def test_runtime_readers_use_the_same_owned_cost_once(
     assert len(statements) - result_queries - evidence_queries == 6
     bounds = {"since": now - timedelta(hours=1), "until": now + timedelta(seconds=1)}
     full = runtime.get_runtime_telemetry_diagnostics(site_id=site, **bounds)
-    compact = runtime.get_runtime_telemetry_diagnostics(site_id=site, overview_only=True, **bounds)
+    compact = runtime.get_runtime_telemetry_diagnostics(
+        site_id=site, projection="overview", **bounds,
+    )
+    statements.clear()
+    event.listen(engine, "before_cursor_execute", collect)
+    try:
+        usage = runtime.get_runtime_telemetry_diagnostics(
+            site_id=site, projection="usage", **bounds,
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", collect)
+    assert len(statements) == 2
+    assert not any(
+        "provider_call_records" in sql or "usage_meter_events" in sql for sql in statements
+    )
+    assert set(usage) == {"generated_at", "window", "site_display", "usage_statistics"}
+    for key in ("window", "site_display", "usage_statistics"):
+        assert usage[key] == full[key]
     assert set(compact) == {"filters", "generated_at", "totals", "boundary", "alert_summary"}
     assert compact["totals"]["provider_calls"] > 0
     for key in ("filters", "totals", "boundary", "alert_summary"):

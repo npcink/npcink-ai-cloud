@@ -1,4 +1,6 @@
 # Plugin Observability Implementation Summary
+
+> 历史说明：告警代码、评分和全量转发不再适用。当前见[采集边界](paused-capabilities/plugin-event-facts.md)和[门户决策](paused-capabilities/observation-reduction-v23.md)。
 > 当前决策见 [V18 插件观测退役](paused-capabilities/plugin-observation-retirement.md)。下文独立看板与人工提醒处置仅供历史回溯。
 
 

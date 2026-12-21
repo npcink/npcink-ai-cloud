@@ -135,10 +135,9 @@ This document supplements [Cloud Portal Customer Workspace UI Standard](cloud-po
 
 ## 5. Action Rules
 
-缺插件上报（`plugin_observability.plugin_missing`）时：
+插件接收量不参与连接健康推断。见[退役记录](paused-capabilities/observation-reduction-v23.md)。
 
-- **Portal 客户面**只把 `npcink-cloud-addon`（Cloud 连接基线）视为缺上报；`npcink-governance-core`、`npcink-ai-client-adapter`、`npcink-abilities-toolkit` 等可选插件不得触发 Portal 黄条。Admin 观测可继续使用完整 `EXPECTED_PLUGIN_SLUGS`。
-- 顶部注意力必须写出插件名，主 CTA 为联系支持（或修复 WordPress 插件），「重新检查」仅为次要；「服务运行」行不得再挂第二枚「需要关注」黄徽，改用中性「见上方说明」。
+- 仅凭据、运行等实际问题给出对应操作。无插件报告不提示重连，已显示的注意力不再重复展示。
 - 「明确错误事件」行仅在 `plugin_errors_total > 0` 时渲染；为 0 时安静默认，不写「当前没有…」。
 
 服务运行状态与顶部注意力只消费**可操作的** `action_required`（及额度压力）；仅有组件软分（例如 runtime 延迟偏高但未生成 action）时不得黄条或「需要确认」。

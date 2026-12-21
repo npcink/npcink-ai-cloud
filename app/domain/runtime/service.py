@@ -6,10 +6,11 @@ from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Protocol, cast
+from typing import Any, Literal, Protocol, cast
 from uuid import uuid4
 
-from sqlalchemy import and_, exists, func, or_, select
+from sqlalchemy import and_, exists, false, func, or_, select
+from sqlalchemy.orm import load_only
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.adapters.callbacks.base import RuntimeCallbackDispatcher
@@ -1026,8 +1027,10 @@ class RuntimeService:
         until: datetime | None = None,
         limit: int = 20,
         cli_evidence: bool = False,
-        overview_only: bool = False,
+        projection: Literal["full", "overview", "usage"] = "full",
     ) -> dict[str, object]:
+        overview_only = projection == "overview"
+        usage_only = projection == "usage"
         generated_at = datetime.now(UTC)
         current_time = until.astimezone(UTC) if until else generated_at
         recent_since = (
@@ -1043,9 +1046,14 @@ class RuntimeService:
                 session, since=recent_since, until=current_time, site_id=site_id,
                 capability=capability,
             ) if cli_evidence else None
-            run_statement = select(RunRecord, provider_evidence_exempt_condition()).where(
-                run_scope
-            )
+            exemption = false() if usage_only else provider_evidence_exempt_condition()
+            run_statement = select(RunRecord, exemption).where(run_scope)
+            if usage_only:
+                run_statement = run_statement.options(load_only(
+                    RunRecord.site_id, RunRecord.started_at, RunRecord.finished_at,
+                    RunRecord.status, RunRecord.fallback_used, RunRecord.profile_id,
+                    RunRecord.ability_name, RunRecord.error_code, raiseload=True,
+                ))
             run_rows = session.execute(
                 run_statement.order_by(
                     RunRecord.started_at.desc(),
@@ -1053,7 +1061,6 @@ class RuntimeService:
                 ).limit(5000)
             ).all()
             runs = [run for run, _ in run_rows]
-            exempt_run_ids = {run.run_id for run, is_exempt in run_rows if is_exempt}
 
             # Optional display-only projection over this bounded cohort plus the
             # explicit site filter. Names do not establish historical ownership.
@@ -1069,6 +1076,22 @@ class RuntimeService:
                 )
             } if display_site_ids and not (cli_evidence or overview_only) else {}
 
+            def usage_fields() -> dict[str, object]:
+                return {
+                    "window": {
+                        "since": self.run_projector.serialize_timestamp(recent_since),
+                        "until": self.run_projector.serialize_timestamp(current_time),
+                    },
+                    **({"site_display": site_display} if site_display else {}),
+                    "usage_statistics": build_usage_statistics(
+                        runs, since=recent_since, until=current_time
+                    ),
+                }
+
+            if usage_only:
+                return {"generated_at": generated_at.isoformat(), **usage_fields()}
+
+            exempt_run_ids = {run.run_id for run, is_exempt in run_rows if is_exempt}
             call_statement, cost_ticks = with_provider_cost_cny(
                 select(ProviderCallRecord, RunRecord)
                 .join(RunRecord, ProviderCallRecord.run_id == RunRecord.run_id)
@@ -1248,10 +1271,7 @@ class RuntimeService:
         if overview_only:
             return result
         result.update({
-            "window": {
-                "since": self.run_projector.serialize_timestamp(recent_since),
-                "until": self.run_projector.serialize_timestamp(current_time),
-            },
+            **usage_fields(),
             "provider_failures": provider_failure_evidence(provider_call_pairs, limit=max_items),
             "evidence_limits": {
                 "runs_truncated": len(runs) >= 5000,
@@ -1259,10 +1279,6 @@ class RuntimeService:
                 "meter_events_truncated": len(meter_events) >= 10000,
                 "capability_groups_truncated": len(capability_items) > max_items,
             },
-            **({"site_display": site_display} if site_display else {}),
-            "usage_statistics": build_usage_statistics(
-                runs, since=recent_since, until=current_time
-            ),
             "capability_groups": capability_items[:max_items],
             "profile_groups": finalize("profile_id"),
             "execution_kind_groups": finalize("execution_kind"),
