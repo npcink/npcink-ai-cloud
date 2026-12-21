@@ -134,3 +134,29 @@ def test_old_sync_blocked_on_migrated_mac(tmp_path):
         check=False,
     )
     assert result.returncode and "dev119:sync" in result.stderr
+
+
+def test_proxy_route_change_requires_separate_cutover(monkeypatch):
+    """Ordinary sync must not deploy only the application half of a CLI migration."""
+    calls = []
+
+    def git(*args):
+        if args[0] == "rev-parse":
+            return HEAD.encode()
+        if args[0] == "show":
+            return b"{}"
+        if args[:5] == ("diff", "--name-only", op.BASE, HEAD, "--"):
+            if "deploy/nginx.m4-preview.conf" in args[5:]:
+                return b"deploy/nginx.m4-preview.conf\n"
+        return b""
+
+    def remote(req, read):
+        calls.append(req["action"])
+        return json.dumps({"current": CURRENT})
+
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "remote", remote)
+    for args in ([], ["--build-only"], ["--apply"]):
+        with pytest.raises(ValueError, match="需单独处理"):
+            cli.main(["sync", *args])
+    assert calls == ["status"] * 3
