@@ -11,7 +11,6 @@ import type { PortalMonitoringOverviewSummary } from '@/lib/portal-client';
 import {
   getPortalServiceOperationStatus,
   hasPortalQuotaPressure,
-  hasPortalRuntimeSuccessWithoutPluginReports,
 } from '@/lib/portal-monitoring-display';
 import { formatDate, formatNumber } from '@/lib/utils';
 import { PortalLoadingState } from '@/components/portal/PortalPageState';
@@ -79,7 +78,6 @@ export function PortalSiteServiceStatus({
   );
   // One status surface: the attention already owns this conclusion and its next step.
   const showServiceOperationRow = !attention && serviceOperationStatus !== 'active';
-  const monitoringOnlyGap = Boolean(overview && hasPortalRuntimeSuccessWithoutPluginReports(overview));
   const showEvidenceRows = showServiceOperationRow || errorCount > 0 || showQuotaRow;
 
   const recheckLabel = isRefreshing
@@ -101,7 +99,6 @@ export function PortalSiteServiceStatus({
   // nothing actionable (no attention, no evidence, no load/error/recheck notice).
   const hasContent = Boolean(
     attention
-    || monitoringOnlyGap
     || error
     || refreshNotice
     || (isLoading && !overview)
@@ -158,12 +155,6 @@ export function PortalSiteServiceStatus({
           </button>
         ) : null}
       </div>
-
-      {monitoringOnlyGap && overview ? (
-        <p className="text-sm leading-6 text-slate-600 dark:text-slate-300" data-portal-site="monitoring-gap-note">
-          {t('portal.monitoring.reporting_gap_runtime_ok', { count: formatNumber(overview.activity.runtime_runs_total) }, 'All {{count}} AI requests in the last 24 hours succeeded. Site connection reports are missing; this is not evidence of a disconnected site. Continue using the service; no reconnect is needed solely for this notice. If an operation actually fails, contact support with the operation and time.')}
-        </p>
-      ) : null}
 
       {attention ? (
         <div

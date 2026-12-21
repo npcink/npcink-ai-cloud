@@ -1183,7 +1183,7 @@ async function installPortalMocks(
         site: {
           site_id: 'site_attention',
           name: 'Attention Site',
-          site_url: options.connectionGuidanceCode ? 'https://attention.example.test' : '',
+          site_url: options.connectionGuidanceCode || options.successfulRuntimeWithoutReports ? 'https://attention.example.test' : '',
           platform_kind: 'wordpress',
           status: 'active',
         },
@@ -1223,14 +1223,14 @@ async function installPortalMocks(
           summary: '1 monitoring area should be reviewed.',
           components_count: 3,
         },
-        action_required: [
+        action_required: options.successfulRuntimeWithoutReports ? [] : [
           {
-            code: options.connectionGuidanceCode || 'plugin_observability.plugin_error',
+            code: options.connectionGuidanceCode || 'site_monitoring.runtime_success_rate',
             severity: options.connectionGuidanceCode === 'site_monitoring.connection_credential_missing' ? 'error' : 'warning',
-            source: 'plugins',
-            title: 'Plugin error detected',
-            detail: 'Adapter reported wordpress.fatal_error.',
-            suggested_action: 'Open plugin monitoring.',
+            source: options.connectionGuidanceCode ? 'connection' : 'runtime',
+            title: 'Service warning',
+            detail: 'Technical evidence',
+            suggested_action: 'Check service.',
             sort_weight: 30,
           },
         ],
@@ -1246,7 +1246,7 @@ async function installPortalMocks(
         activity: {
           last_seen_at: '2026-04-07T09:00:00Z',
           plugin_events_total: options.successfulRuntimeWithoutReports ? 0 : 24,
-          plugin_errors_total: options.connectionGuidanceCode ? 0 : 2,
+          plugin_errors_total: options.connectionGuidanceCode || options.successfulRuntimeWithoutReports ? 0 : 2,
           media_jobs_total: 4,
           media_failed_total: 0,
           vector_searches_total: 8,
@@ -1256,12 +1256,6 @@ async function installPortalMocks(
           runtime_p95_latency_ms: 520,
         },
         components: [
-          {
-            component: 'plugins',
-            status: 'warning',
-            score: 70,
-            summary: 'Plugin telemetry reports recent errors.',
-          },
           {
             component: 'media',
             status: 'ok',
@@ -3305,8 +3299,7 @@ test.describe('site usage bounded day records', () => {
 });
 
 for (const scenario of [
-  { code: 'plugin_observability.reporting_stale', title: '站点连接上报已过时', next: '确认 Cloud Addon 已启用且已连接', wordpress: true, locale: 'zh-CN' },
-  { code: 'plugin_observability.latency_high', title: 'Recent connection responses were slow', next: 'Historical slow records may remain', wordpress: false, locale: 'en-US' },
+  { code: 'site_monitoring.api_key_expiring', title: '站点连接凭据即将到期', next: '刷新此页不会延长凭据有效期', wordpress: true, locale: 'zh-CN' },
   { code: 'site_monitoring.connection_credential_missing', title: 'No active site connection credential', next: 'reconnect there', wordpress: true, locale: 'en-US' },
   { code: 'future.unknown_connection_issue', title: 'Site connection needs attention', next: 'exact cause is not identified', wordpress: false, locale: 'en-US' },
 ]) {
@@ -3354,15 +3347,12 @@ test('knowledge warning shows the reason, scope and next step', async ({ page },
 
 test('successful AI requests keep a reporting gap neutral without a duplicate status row', async ({ page }, testInfo) => {
   await page.addInitScript(() => window.localStorage.setItem('locale', 'zh-CN'));
-  await installPortalMocks(page, { connectionGuidanceCode: 'plugin_observability.inactive', successfulRuntimeWithoutReports: true });
+  await installPortalMocks(page, { successfulRuntimeWithoutReports: true });
   await page.goto('/portal/sites/site_attention');
   const service = page.locator('[data-portal-site="service-status"]');
+  await expect(page.locator('[data-portal-site="knowledge-help"]')).toBeVisible();
   await expect(service.locator('[data-portal-site="attention-focus"]')).toHaveCount(0);
-  await expect(service.locator('[data-portal-site="service-status-evidence"]')).toHaveCount(0);
-  await expect(service.locator('[data-portal-site="monitoring-gap-note"]')).toContainText('15 次 AI 请求均成功');
-  await expect(service).toContainText('无需仅为此重连');
-  await expect(service).toContainText('暂未收到站点连接报告');
-  await expect(service).not.toContainText('见上方说明');
+  await expect(service.locator('[data-portal-site="monitoring-gap-note"]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('reporting-gap.png'), fullPage: true });
 });
 

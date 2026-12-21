@@ -83,8 +83,8 @@ assert.match(
 assert.match(siteRecord, /updateSiteName/);
 assert.match(siteRecord, /attention=\{[\s\S]*attentionAction/, 'Page passes attention props into service status');
 
-assert.match(siteRecord, /isPortalPluginMissingAction|getPortalCustomerIssueDetail/, 'Site detail maps plugin_missing to customer detail copy');
-assert.match(siteRecord, /secondaryAction:\s*attentionSecondaryAction/, 'plugin_missing keeps Recheck as secondary action');
+assert.match(siteRecord, /getPortalCustomerIssueDetail/, 'Site detail maps actionable issues to customer detail copy');
+assert.match(siteRecord, /secondaryAction:\s*attentionSecondaryAction/, 'credential guidance keeps Recheck as secondary action');
 assert.match(siteServiceStatus, /data-portal-site="attention-detail"/, 'Attention detail is visible, not tooltip-only');
 assert.match(siteServiceStatus, /showServiceOperationRow = !attention/, 'Attention owns its status; do not render a duplicate service row');
 assert.doesNotMatch(siteServiceStatus, /portal\.monitoring\.service_explained_above/, 'Do not replace the duplicate row with See note above');

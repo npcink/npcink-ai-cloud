@@ -31,9 +31,7 @@ import {
   getPortalCustomerIssueTitle,
   getPortalMonitoringIssueCategory,
   hasPortalQuotaPressure,
-  isPortalCustomerPluginMissingAction,
   isPortalActionableServiceIssue,
-  isPortalRecheckHelpfulForAction,
   isPortalWordPressConnectionAction,
 } from '@/lib/portal-monitoring-display';
 import { formatDate } from '@/lib/utils';
@@ -223,7 +221,7 @@ function PortalSiteRecordContent() {
     siteMonitoring.overview
     && (
       hasPortalQuotaPressure(siteMonitoring.overview)
-      || siteMonitoring.overview.action_required.some((item) => isPortalActionableServiceIssue(item, siteMonitoring.overview!))
+      || siteMonitoring.overview.action_required.some(isPortalActionableServiceIssue)
     )
   );
   const siteNeedsAttention = portalSiteNeedsAttention(site) || monitoringNeedsAttention;
@@ -237,14 +235,12 @@ function PortalSiteRecordContent() {
           ? t('portal.site_status_suspended', {}, 'Suspended')
           : t('portal.site_status_unknown', {}, 'Unknown');
   const primaryMonitoringAction = siteMonitoring.overview?.action_required.find(
-    (item) => isPortalActionableServiceIssue(item, siteMonitoring.overview!)
+    isPortalActionableServiceIssue
   ) || null;
   const primaryIssueCategory = primaryMonitoringAction
     ? getPortalMonitoringIssueCategory(primaryMonitoringAction)
     : null;
   const latestActivityAt = siteMonitoring.overview?.activity.last_seen_at || '';
-  const pluginMissingPrimary = isPortalCustomerPluginMissingAction(primaryMonitoringAction);
-  const recheckHelpful = isPortalRecheckHelpfulForAction(primaryMonitoringAction);
   const attentionTitle = primaryMonitoringAction
       ? getPortalCustomerIssueTitle(primaryMonitoringAction, t)
       : !siteUrl
@@ -383,9 +379,7 @@ function PortalSiteRecordContent() {
         ? t('portal.sites.open_wordpress_admin', {}, 'Open WordPress admin')
       : primaryIssueCategory === 'quota'
         ? t('portal.nav_billing', {}, 'View package')
-        : pluginMissingPrimary || !recheckHelpful
-          ? t('portal.site_attention_contact_support', {}, 'Contact support')
-          : recheckActionLabel;
+        : recheckActionLabel;
 
   const attentionAction = !siteUrl
       ? {
@@ -401,12 +395,6 @@ function PortalSiteRecordContent() {
             href: '/portal/billing?action=upgrade',
             testId: 'attention-cta',
           }
-        : pluginMissingPrimary || !recheckHelpful
-          ? {
-              label: attentionActionLabel,
-              href: supportHref,
-              testId: 'attention-cta',
-            }
           : {
               label: attentionActionLabel,
               onClick: siteMonitoring.refresh,
@@ -419,7 +407,7 @@ function PortalSiteRecordContent() {
     && !error
     && siteUrl
     && primaryIssueCategory !== 'quota'
-    && (openWordPressForAttention || pluginMissingPrimary || !recheckHelpful)
+    && openWordPressForAttention
   )
     ? {
         label: recheckActionLabel,

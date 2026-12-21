@@ -14,8 +14,7 @@ assert.match(display, /getPortalCustomerIssueTitle[\s\S]*customer_issue_general/
 assert.match(display, /getPortalCustomerIssueDetail[\s\S]*customer_issue_detail/);
 assert.doesNotMatch(display, /return item\.(?:title|detail|suggested_action)\b/);
 assert.doesNotMatch(status, /\{item\.(?:title|detail|suggested_action)\}/);
-assert.match(status, /hasPortalRuntimeSuccessWithoutPluginReports[\s\S]*reporting_gap_runtime_ok/);
-for (const key of ['customer_issue_general', 'customer_issue_detail', 'reporting_gap_runtime_ok']) {
+for (const key of ['customer_issue_general', 'customer_issue_detail']) {
   const [en, zh] = i18n.split("'zh-CN': {");
   for (const locale of [en, zh]) assert.ok(locale.includes(`'portal.monitoring.${key}':`), key);
 }
