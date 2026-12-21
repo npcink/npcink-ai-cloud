@@ -2169,6 +2169,33 @@ def test_portal_addon_connection_accepts_loopback_alias_and_rejects_other_host(
     )
     assert accepted.status_code == 200, accepted.text
 
+    assert accepted.json()["data"]["site_url"] == payload["site_url"]
+    assert accepted.json()["data"]["site_id"] == "site_localhost_p8080"
+
+    for port, expected_id in ((18020, "site_localhost_p18020"), (80, "site_localhost")):
+        other = client.post(
+            "/portal/v1/addon-connections",
+            json={
+                **payload,
+                "site_url": f"http://localhost:{port}/",
+                "return_url": payload["return_url"].replace(":8080", f":{port}"),
+            },
+            headers={"Idempotency-Key": f"portal-addon-port-{port}"},
+        )
+        assert other.status_code == 200, other.text
+        assert other.json()["data"]["site_id"] == expected_id
+        assert other.json()["data"]["site_url"] == (
+            "http://localhost" if port == 80 else f"http://localhost:{port}"
+        )
+
+    for port in ("18021", "bad", "65536"):
+        mismatch = client.post(
+            "/portal/v1/addon-connections",
+            json={**payload, "return_url": payload["return_url"].replace(":8080", f":{port}")},
+            headers={"Idempotency-Key": f"portal-addon-rejected-{port}"},
+        )
+        assert mismatch.status_code == 400
+
     rejected = client.post(
         "/portal/v1/addon-connections",
         json={
@@ -2180,6 +2207,21 @@ def test_portal_addon_connection_accepts_loopback_alias_and_rejects_other_host(
     )
     assert rejected.status_code == 400
     assert rejected.json()["error_code"] == "service.wordpress_addon_return_host_mismatch"
+
+    candidate = "http://127.0.0.1:18020"
+    _, exchanged = _connect_wordpress_addon(
+        client,
+        account_id=account_id,
+        site_url=candidate,
+        site_name="Loopback candidate",
+        state="candidate-port",
+        idempotency_key="portal-addon-candidate-port",
+    )
+    assert exchanged["site_id"] == "site_127-0-0-1_p18020"
+    with get_session(database_url) as session:
+        site = session.get(Site, exchanged["site_id"])
+        assert site is not None and site.site_url == candidate
+        assert session.get(Site, "site_127-0-0-1") is None
 
     dispose_engine(database_url)
 

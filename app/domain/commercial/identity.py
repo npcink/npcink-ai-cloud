@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 from uuid import uuid4
 
 from app.core.models import (
@@ -123,6 +123,13 @@ def _slugify_portal_site_segment(value: str) -> str:
     return normalized
 
 
+def _non_default_port(parsed: SplitResult) -> int | None:
+    port = parsed.port  # Raises ValueError for non-numeric or out-of-range ports.
+    if port == 0 or parsed.netloc.endswith(":"):
+        raise ValueError("invalid port")
+    return None if port == {"http": 80, "https": 443}.get(parsed.scheme) else port
+
+
 def _normalize_portal_site_url(value: str) -> tuple[str, str]:
     raw = str(value or "").strip()
     if not raw:
@@ -131,7 +138,13 @@ def _normalize_portal_site_url(value: str) -> tuple[str, str]:
             "wordpress site url is required",
         )
     candidate = raw if "://" in raw else f"https://{raw}"
-    parsed = urlsplit(candidate)
+    try:
+        parsed = urlsplit(candidate)
+        port = _non_default_port(parsed)
+    except ValueError as exc:
+        raise CommercialPermissionError(
+            "service.portal_site_url_invalid", "wordpress site url is invalid"
+        ) from exc
     hostname = str(parsed.hostname or "").strip().lower()
     if not hostname:
         raise CommercialPermissionError(
@@ -140,7 +153,10 @@ def _normalize_portal_site_url(value: str) -> tuple[str, str]:
         )
     path = re.sub(r"/+", "/", str(parsed.path or "/").strip())
     path = "/" if not path or path == "." else path
-    canonical = f"{parsed.scheme.lower() or 'https'}://{hostname}"
+    host = f"[{hostname}]" if ":" in hostname else hostname
+    canonical = f"{parsed.scheme}://{host}"
+    if port is not None:
+        canonical += f":{port}"
     if path not in {"", "/"}:
         canonical = f"{canonical}{path.rstrip('/')}"
     return canonical, hostname + (
