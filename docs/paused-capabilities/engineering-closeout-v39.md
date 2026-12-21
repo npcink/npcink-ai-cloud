@@ -23,3 +23,9 @@
 ### 残留复查补充（基线同上，文档更正前）
 
 `docs/plugin-observability-e2e-acceptance.md` 还复制了 LocalWP 直刷 PHP、旧演示种子及已退役接口验证；`plugin-observability-v1.md` 仍把健康分、人工告警与简报写成现行读模型。历史调用链见 [六月实现快照](../plugin-observability-implementation-summary.md)，原验收步骤与字段用基线查阅。拟将旧清单、示例与交接提示标为历史，去掉直接执行指引，按 `observability.py`、`plugin_events.py` 和签名汇总用例更正现行读模型。保留 v1 事件输入、v2 摘要、权限、留存与事件历史，不改变契约；旧工作流仅在 V18–23 重开条件满足后另议。
+
+## 本地结果
+
+归档 `4fea5402`、`14877415` → 实施 `bbe34174`。旧脚本、手动直刷副本及演示命令已去除；脚本名、旧类及专用刷新变量只在本记录用于追溯。9 个退役探测合为一个父包与源码检查，临时模拟 `dev.py`、`dev/__init__.py`、无初始化文件的 `dev/seed_plugin_observability_demo.py` 均被拒绝。保留所有包入口、CI 任务及五处独立批准校验。
+
+本地 83 项定向测试通过；反馈门禁 18 项通过（部分重叠），Ruff、命令清单 165 项与文档可达性 725/725 通过。未运行旧脚本、远程命令、真实 WordPress 或供应商调用。无产品页面与运行时变更。CI 以 PR 为准。按[停止标准](../engineering/system-simplification.md#simplification-stop)结束全仓定期排查，不新开下一波清单。
