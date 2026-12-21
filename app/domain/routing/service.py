@@ -68,13 +68,12 @@ def frozen_text_routes_match(
     routes = provider_route_identities(unique)
     allowlist = provider_model_allowlist_from_connections(unique)
     # Freeze the quote, not the right to dispatch after evidence expires or is revoked.
-    instances = repository.list_instances_by_ids(candidate_order)
+    instances, models = repository.routing_catalog(candidate_order)
     verified = verified_route_instance_ids(
         repository, instances=instances, capability="text", route_identities=routes,
     )
     if verified != set(candidate_order):
         return False
-    models = repository.models_by_id({instance.model_id for instance in instances})
     for instance in instances:
         model = models.get(instance.model_id)
         if model is None or hosted_candidate_catalog_block(instance, model, allowlist):
@@ -140,8 +139,7 @@ class RoutingService:
             if binding is None:
                 raise RoutingNoCandidatesError(profile_id)
 
-            instances = repository.list_instances_by_ids(binding.candidate_instance_ids)
-            models_by_id = repository.models_by_id({row.model_id for row in instances})
+            instances, models_by_id = repository.routing_catalog(binding.candidate_instance_ids)
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
             uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
             needs_evidence = uses_text_pricing or execution_kind in {
