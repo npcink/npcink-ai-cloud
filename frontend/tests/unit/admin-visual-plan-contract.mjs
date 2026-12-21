@@ -6,7 +6,6 @@ const manifest = JSON.parse(readFileSync(fromFrontendRoot('admin-ui-manifest.jso
 const specs = adminVisualSpecs(manifest);
 for (const pilot of Object.values(manifest.visualGovernance.pilotRoutes)) assert.ok(specs.includes(pilot.browserSpec));
 assert.ok(specs.includes('tests/e2e/admin-usage-statistics.spec.ts'));
-assert.ok(specs.includes('tests/e2e/admin-plugin-observability-v2.spec.ts'));
 const missing = structuredClone(manifest);
 missing.visualGovernance.pilotRoutes['/admin/new-pilot'] = { requiredStates: ['ready'] };
 assert.throws(() => adminVisualSpecs(missing), /needs a browserSpec/);
@@ -15,14 +14,13 @@ extra.visualGovernance.pilotRoutes['/admin/new-pilot'] = { browserSpec: 'tests/e
 assert.ok(adminVisualSpecs(extra).includes('tests/e2e/admin-new-pilot.spec.ts'));
 assert.equal(specs.length, new Set(specs).size);
 
-assert.deepEqual(changedAdminVisualSpecs(manifest, ['frontend/src/app/admin/plugin-observability/page.tsx']), ['tests/e2e/admin-plugin-observability-v2.spec.ts']);
 assert.deepEqual(changedAdminVisualSpecs(manifest, ['docs/example.md']), []);
 for (const route of ['accounts', 'accounts/[accountId]', 'plans']) {
   assert.deepEqual(changedAdminVisualSpecs(manifest, [`frontend/src/app/admin/${route}/page.tsx`]), specs);
 }
 assert.deepEqual(changedAdminVisualSpecs(manifest, ['frontend/src/app/admin/new-route/page.tsx']), specs);
 assert.deepEqual(changedAdminVisualSpecs(manifest, [
-  'frontend/src/app/admin/plugin-observability/page.tsx',
+  'frontend/src/app/admin/usage-statistics/page.tsx',
   'frontend/src/app/admin/accounts/page.tsx',
 ]), specs);
 assert.deepEqual(changedAdminVisualSpecs(manifest, ['frontend/admin-ui-manifest.json']), specs);

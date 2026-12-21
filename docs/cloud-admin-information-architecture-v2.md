@@ -292,7 +292,6 @@ consolidation.
 | `/admin/troubleshooting` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Canonical diagnostic index |
 | `/admin/usage-statistics` | Runtime & Observability | `diagnostic` | Observability overview | Windowed runtime trends, site/function groups, separate plugin reports and editorial outcomes |
 | `/admin/audit` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Persistent exact service-operation evidence; no raw payload or mutation authority |
-| `/admin/plugin-observability` | Runtime & Observability | `diagnostic` | Observability overview | Shared observation navigation; plugin investigation |
 | `/admin/media-observability` | Runtime & Observability | `diagnostic` | Observability overview | Shared observation navigation |
 | `/admin/vector-observability` | Runtime & Observability | `diagnostic` | Observability overview | Shared observation navigation |
 | `/admin/agent-feedback` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Read-only quality view |
@@ -540,8 +539,8 @@ The admin refactor is complete only when:
 
 ### Usage statistics scope
 
-`/admin/usage-statistics` reads runtime telemetry for 24, 72 or 168 hours
-(default 168). Its additive `usage_statistics` projection uses the same bounded
+`/admin/usage-statistics` reads runtime telemetry for 336, 720 or 2160 hours
+(default 336). Its additive `usage_statistics` projection uses the same bounded
 run sample (5,000 rows), with explicit cap warning, UTC daily buckets, distinct
 site counts, profile groups, run success rate and measured duration sample count.
 Pending runs remain in the success-rate denominator. Missing rates/durations
@@ -551,12 +550,13 @@ retain the selected window and site; function links explicitly open period-wide
 diagnostics. No new event collection, payload disclosure or write control is added.
 
 The plugin activity view requests `record_scope=operational` from the existing
-admin plugin-observability endpoint. This excludes only events explicitly marked
+admin `plugin-observability/history` endpoint. This excludes only events explicitly marked
 `validation.technical_monitoring_only`; unknown plugin names remain included.
 The optional `records=test` page filter requests `record_scope=test` and labels
-the results as test records. Totals, distinct sites, plugin rows and timeline
-share the same server-side scope. Existing API callers retain `record_scope=all`
-by default. This classification does not claim to detect every possible test
+the results as test records. Use `records=all` for all retained reports, including technical validation.
+The [retired dashboard](paused-capabilities/plugin-observation-retirement.md) redirects to this view.
+Its 24/72/168-hour scopes remain available alongside the 14/30/90-day windows.
+The history view does not request runtime telemetry. This classification does not claim to detect every possible test
 event, and reporting capability is not proof that a site has enabled reporting.
 
 Important cross-page window adjustments show a compact target period beside

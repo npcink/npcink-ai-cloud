@@ -99,4 +99,4 @@ fi
 
 echo "== Smoke URLs =="
 echo "Portal: http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal%2Fmonitoring"
-echo "Admin:  http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fplugin-observability"
+echo "Admin:  http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fusage-statistics%3Fgroup%3Dplugins%26records%3Dall"

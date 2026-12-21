@@ -66,7 +66,7 @@ test('admin session bootstrap preserves context on transport failure and redirec
     });
   });
   await page.goto('/admin/plugin-observability?window=72');
-  await expect(page).toHaveURL(/\/admin\/login\?redirect=%2Fadmin%2Fplugin-observability%3Fwindow%3D72$/);
+  await expect(page).toHaveURL(/\/admin\/login\?redirect=%2Fadmin%2Fusage-statistics%3Fgroup%3Dplugins%26records%3Dall%26window%3D72$/);
 });
 
 async function setScopedInputValue(scope: Locator, index: number, value: string) {

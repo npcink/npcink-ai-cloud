@@ -11,7 +11,6 @@ const subscriptionDetailSource = readFileSync(
   fromFrontendRoot('src/app/admin/subscriptions/[subscriptionId]/page.tsx'),
   'utf8'
 );
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const specSource = readFileSync(`${repositoryRoot}/docs/admin-ui-spec.md`, 'utf8');
 const standardSource = readFileSync(`${repositoryRoot}/docs/cloud-admin-ui-standard-v1.md`, 'utf8');
 
@@ -154,11 +153,6 @@ assert.match(
   'English empty body keeps a short delivery pointer'
 );
 
-assert.match(
-  pluginSource,
-  /data-ui="plugin-obs-header-filters"[\s\S]*inline-flex items-center gap-2 text-sm/,
-  'plugin batch 11 inline filter labels stay in place'
-);
 assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
 assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');
 assert.match(

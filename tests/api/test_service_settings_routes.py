@@ -1217,37 +1217,3 @@ def test_credential_blank_replacement_is_atomic_and_preserve_clear_are_distinct(
         assert preserved.json()["data"]["secrets"].get(secret_key, {}).get(
             "configured", False
         ) is (index < 2)
-
-
-def test_plugin_attention_errors_do_not_expose_exception_details(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def invalid_action(*_args: object, **_kwargs: object) -> None:
-        raise ValueError(MALICIOUS_EXCEPTION_DETAIL)
-
-    database_url, client = _build_client(tmp_path)
-    monkeypatch.setattr(
-        service_routes.PluginObservabilityService, "update_attention_state", invalid_action
-    )
-    attention_response = client.post(
-        "/internal/admin/v1/plugin-observability/attention-state",
-        headers=build_internal_headers(
-            idempotency_key="plugin-attention-redaction-001",
-            trace_id="tracepluginredaction001000000000",
-        ),
-        json={
-            "attention_key": "plugin-attention-key-redaction-001",
-            "attention_code": "plugin_observability.plugin_error",
-            "action": "acknowledge",
-        },
-    )
-    assert attention_response.status_code == 422
-    attention_payload = attention_response.json()
-    assert attention_payload["error_code"] == ("plugin_observability.attention_action_invalid")
-    assert attention_payload["message"] == ("invalid plugin observability attention action")
-    assert attention_payload["meta"]["revision"] == "m6"
-    assert "super-secret-token" not in attention_response.text
-    assert "Traceback" not in attention_response.text
-    assert "/srv/private/advisor.py" not in attention_response.text
-
-    dispose_engine(database_url)

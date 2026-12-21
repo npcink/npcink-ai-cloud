@@ -9,7 +9,6 @@ export type AdminNavigationItem = {
 
 export const observationNavigation: readonly AdminNavigationItem[] = [
   { href: '/admin/usage-statistics', labelKey: 'admin.nav_usage_statistics', fallback: 'Usage statistics' },
-  { href: '/admin/plugin-observability', labelKey: 'admin.nav_plugin_observability', fallback: 'Plugin observability' },
   { href: '/admin/media-observability', labelKey: 'admin.nav_media_observability', fallback: 'Media observability' },
   { href: '/admin/vector-observability', labelKey: 'admin.nav_vector_observability', fallback: 'Vector observability' },
 ];
@@ -116,8 +115,12 @@ export function adminScopedNavigationHref(href: string, params: ScopeParams): st
     const site = params.get('site') || params.get('site_id');
     if (site) next.set('site', site);
   }
-  if (route === '/admin/plugin-observability' && params.get('plugin')) next.set('plugin', params.get('plugin')!);
-  if ((route === '/admin/troubleshooting' || route === '/admin/usage-statistics') && params.get('function')) next.set('function', params.get('function')!);
+  if (route === '/admin/usage-statistics' && next.get('group') === 'plugins') {
+    const records = params.get('records');
+    const plugin = params.get('plugin');
+    if (records === 'all' || records === 'test') next.set('records', records);
+    if (plugin) next.set('plugin', plugin);
+  } else if ((route === '/admin/troubleshooting' || route === '/admin/usage-statistics') && params.get('function')) next.set('function', params.get('function')!);
   if (route === '/admin/audit') {
     const site = params.get('site') || params.get('site_id');
     if (site) next.set('site_id', site);

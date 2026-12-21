@@ -1,5 +1,7 @@
 # Npcink AI Cloud Documentation Index
 
+- [插件观测独立看板退役：原实现、移除原因、替代入口及恢复条件](paused-capabilities/plugin-observation-retirement.md)
+
 - [SEO Specialist Runtime Pause](seo-specialist-pause-v1.md) — temporary runtime availability and v3 inspection scores; history retained. Cross-repo对照: [Reversible Feature Pauses](reversible-feature-pauses-v1.md#cross-repo对照-parallel-lists).
 
 Status: active repository index.

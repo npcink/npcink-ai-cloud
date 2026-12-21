@@ -1,4 +1,6 @@
 # Plugin Observability Implementation Summary
+> 当前决策见 [V18 插件观测退役](paused-capabilities/plugin-observation-retirement.md)。下文独立看板与人工提醒处置仅供历史回溯。
+
 
 Status: implemented
 

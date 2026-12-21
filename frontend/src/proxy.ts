@@ -207,6 +207,18 @@ async function routeProxy(request: NextRequest) {
     return withAdminIndexingDisabled(withSecurityHeaders(buildAdminLoginRedirect(request)));
   }
 
+  // Old dashboard bookmarks must neither broaden site scope nor forward arbitrary URLs.
+  if (pathname === '/admin/plugin-observability') {
+    const target = new URL('/admin/usage-statistics?group=plugins&records=all', request.url);
+    const params = request.nextUrl.searchParams;
+    target.searchParams.set('window', params.get('window') || '24');
+    for (const key of ['site', 'plugin']) {
+      const value = params.get(key);
+      if (value) target.searchParams.set(key, value);
+    }
+    return withAdminIndexingDisabled(withSecurityHeaders(NextResponse.redirect(target)));
+  }
+
   if (isAdminRoute || isAdminApiRoute) {
     return withAdminIndexingDisabled(response);
   }

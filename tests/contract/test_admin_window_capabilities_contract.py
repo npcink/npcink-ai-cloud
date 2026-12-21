@@ -26,7 +26,7 @@ def test_windows_match_actual_api_and_runtime_limits() -> None:
     CHECK.validate(capabilities)
 
 
-@pytest.mark.parametrize("key", ["plugin", "media", "vector", "feedback"])
+@pytest.mark.parametrize("key", ["media", "vector", "feedback"])
 def test_rejects_ui_windows_that_runtime_silently_narrows(key: str) -> None:
     capabilities = registry()
     capabilities[key]["hours"].append(2160)

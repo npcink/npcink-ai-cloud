@@ -6,7 +6,6 @@ import { fromFrontendRoot, frontendRoot } from './_paths.mjs';
 const repoRoot = resolve(frontendRoot, '..');
 const runtime = readFileSync(fromFrontendRoot('src/app/admin/runtime-profiles/page.tsx'), 'utf8');
 const aiResources = readFileSync(fromFrontendRoot('src/app/admin/ai-resources/page.tsx'), 'utf8');
-const pluginObs = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const toastSource = readFileSync(fromFrontendRoot('src/components/ui/Toast.tsx'), 'utf8');
 const packageSource = readFileSync(resolve(repoRoot, 'package.json'), 'utf8');
 const specSource = readFileSync(resolve(repoRoot, 'docs/admin-ui-spec.md'), 'utf8');
@@ -133,22 +132,5 @@ assert.match(
   'delete success toast after confirm closes must remain'
 );
 
-const attentionCatch = pluginObs.match(
-  /catch \(err\) \{\s*const message = resolveUiErrorMessage\(err, t\('error\.failed_load'\)\);\s*setError\(message\);(?:\s*toast\.error\([^;]+;\s*)?\s*\} finally \{\s*setAttentionActionKey\(''\)/
-);
-assert.ok(
-  attentionCatch,
-  'plugin-obs attention failure catch must remain identifiable'
-);
-assert.doesNotMatch(
-  attentionCatch[0],
-  /toast\.error/,
-  'plugin-obs attention failure must not duplicate toast.error beside setError'
-);
-assert.match(
-  pluginObs,
-  /toast\.success\(\s*t\('admin\.plugin_obs_attention_state_updated'/,
-  'plugin-obs attention success toast after reload must remain'
-);
 
 console.log('admin-toast-stacking-batch42-contract: ok');

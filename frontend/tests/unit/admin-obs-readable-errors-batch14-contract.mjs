@@ -3,10 +3,8 @@ import { readFileSync } from 'node:fs';
 import { fromFrontendRoot } from './_paths.mjs';
 
 const repositoryRoot = fromFrontendRoot('..');
-const pluginSource = readFileSync(fromFrontendRoot('src/app/admin/plugin-observability/page.tsx'), 'utf8');
 const mediaSource = readFileSync(fromFrontendRoot('src/app/admin/media-observability/page.tsx'), 'utf8');
 const vectorSource = readFileSync(fromFrontendRoot('src/app/admin/vector-observability/page.tsx'), 'utf8');
-const pluginErrorSource = readFileSync(fromFrontendRoot('src/features/admin/observability/pluginErrorLabels.ts'), 'utf8');
 const mediaLabelSource = readFileSync(fromFrontendRoot('src/features/admin/observability/mediaObservabilityLabels.ts'), 'utf8');
 const vectorLabelSource = readFileSync(fromFrontendRoot('src/features/admin/observability/vectorErrorLabels.ts'), 'utf8');
 const loginSource = readFileSync(fromFrontendRoot('src/app/admin/login/page.tsx'), 'utf8');
@@ -160,43 +158,6 @@ assert.doesNotMatch(vectorSource, /const failureLabel = /, 'vector page must not
 assert.match(vectorSource, /data-ui="vector-error-inspector-title"/, 'vector inspector uses a human title');
 assert.match(vectorSource, /data-ui="vector-error-item"/, 'vector rows keep the existing item hook for e2e');
 
-assert.match(
-  pluginErrorSource,
-  /runtimecanceled: \{ zh: '运行被取消', en: 'Run cancelled' \}/,
-  'plugin error helper keeps 运行被取消'
-);
-assert.match(
-  pluginErrorSource,
-  /'abilities\.callback_timeout': \{ zh: '能力回调超时', en: 'Ability callback timed out' \}/,
-  'plugin error helper labels abilities.callback_timeout'
-);
-assert.match(
-  pluginErrorSource,
-  /PLUGIN_ERROR_FALLBACK: PluginErrorLabel = \{\s*zh: '其他运行错误',\s*en: 'Other runtime error',/,
-  'unknown plugin errors use the short 其他运行错误 fallback'
-);
-
-assert.match(pluginSource, /import \{[^}]*\bpluginErrorLabel\b[^}]*\} from/, 'plugin page imports the shared error label');
-assert.match(
-  pluginSource,
-  /function errorLabel\(locale: string, code: string\) \{\s*return pluginErrorLabel\(code, locale\);/,
-  'plugin errorLabel delegates to the shared helper'
-);
-assert.doesNotMatch(
-  pluginSource,
-  /known\[code\.toLowerCase\(\)\] \? t\(known\[code\.toLowerCase\(\)\]\) : code/,
-  'plugin errorLabel must not fall back to the raw errorCode as the title'
-);
-assert.match(pluginSource, /data-ui="plugin-problem-error-title"/, 'problems table uses a human error title hook');
-const issueRows = pluginSource.match(/data-ui="plugin-error-group"[\s\S]*?<\/tr>/)?.[0] ?? '';
-assert.ok(issueRows, 'the problems table has identifiable issue rows');
-assert.doesNotMatch(issueRows, /<code|item\.(?:errorCode|eventKind)/, 'problems table never exposes raw error or event identifiers');
-assert.match(pluginSource, /<code>\{selectedIssue\.errorCode\}<\/code>[\s\S]*?<code>\{selectedIssue\.eventKind\}<\/code>/, 'the inspector retains both exact identifiers');
-assert.match(
-  pluginSource,
-  /title=\{selectedSummary \? summaryTitle\(selectedSummary\) : siteName\(inspectedSite\)\}/,
-  'inspector uses the same readable issue title as the table'
-);
 
 assert.match(loginSource, /text-\[length:var\(--admin-font-title\)\]/, 'login page title uses the default admin title token (unparked in batch 18)');
 assert.doesNotMatch(loginSource, /text-3xl/, 'login page title no longer uses text-3xl');

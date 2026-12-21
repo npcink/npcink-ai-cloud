@@ -56,7 +56,7 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
   // Operator and diagnostic reads.
   {
     methods: ['GET'],
-    pattern: /^(?:overview|plugin-observability(?:\/history)?|media-observability|vector-observability|agent-feedback|runtime-telemetry(?:\/runs)?)$/,
+    pattern: /^(?:overview|plugin-observability\/history|media-observability|vector-observability|agent-feedback|runtime-telemetry(?:\/runs)?)$/,
     namespace: 'admin',
     requiredCapability: 'can_review_diagnostics',
   },
@@ -300,12 +300,6 @@ const ADMIN_ROUTE_RULES: readonly AdminRouteRule[] = [
   },
 
   // Cloud runtime configuration and bounded diagnostic writes.
-  {
-    methods: ['POST'],
-    pattern: /^plugin-observability\/attention-state$/,
-    namespace: 'admin',
-    requiredCapability: 'can_review_diagnostics',
-  },
   {
     methods: ['POST'],
     pattern: /^(?:provider-connections|provider-connections\/preview-catalog|model-references\/sync)$/,

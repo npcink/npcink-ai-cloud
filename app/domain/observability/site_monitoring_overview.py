@@ -356,10 +356,6 @@ class SiteMonitoringOverviewService:
         )
         for item in self._dict_items(summary.get("attention"))[:2]:
             item = self._dict(item)
-            state = self._dict(item.get("state"))
-            workflow_status = str(state.get("workflow_status") or "active")
-            if workflow_status in {"resolved", "muted"}:
-                continue
             actions.append(
                 self._action(
                     code=str(item.get("code") or "site_monitoring.plugin_attention"),
@@ -370,8 +366,6 @@ class SiteMonitoringOverviewService:
                     suggested_action=str(item.get("suggested_action") or "Open plugin monitoring."),
                     sort_weight=30,
                     attention_key=str(item.get("attention_key") or ""),
-                    workflow_status=workflow_status,
-                    state=state,
                 )
             )
 
