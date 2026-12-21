@@ -508,6 +508,8 @@ class ProviderBudgetService:
             raise self._native_budget_error("article embedding authorization changed")
         if (shared and self.article_grant and self.article_grant.managed
                 and run.ability_name == SITE_KNOWLEDGE_SYNC_ABILITY):
+            # Match revision admission: account before the index site fence.
+            self._lock_credit_account(session, run)
             change = article_policy.get("article_revision")
             if (not isinstance(change, list) or len(change) != 2
                     # Serialize with withdrawal admission until the budget commit, never HTTP.
