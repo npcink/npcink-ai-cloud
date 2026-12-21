@@ -52,7 +52,9 @@ def test_plan_targets_only_changed_group(monkeypatch, kind):
 
     def remote(req, read):
         calls.append(req["action"])
-        return json.dumps({"current": CURRENT, "budget": "ok"})
+        return json.dumps(
+            {"current": CURRENT, "budget": {"summary": "ok", "fits": list(op.GROUPS), "reuse": []}}
+        )
 
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
@@ -155,7 +157,9 @@ def test_proxy_route_change_requires_separate_cutover(monkeypatch):
 
     def remote(req, read):
         calls.append(req["action"])
-        return json.dumps({"current": CURRENT, "budget": "ok"})
+        return json.dumps(
+            {"current": CURRENT, "budget": {"summary": "ok", "fits": list(op.GROUPS), "reuse": []}}
+        )
 
     monkeypatch.setattr(cli, "git", git)
     monkeypatch.setattr(cli, "remote", remote)
@@ -277,7 +281,7 @@ def shared_rows():
 def test_shared_budget_boundary():
     rows = shared_rows()
     rows[-1] = f"npcink-article-milvus-dev milvus true 1500000000 {5 * 1024**3}"
-    assert "7.5 核 / 17 GiB" in op.check_limits(rows)
+    assert "7.5 核 / 17 GiB" in op.check_limits(rows)["summary"]
     for cpu, memory in [(1500000001, 5 * 1024**3), (1500000000, 5 * 1024**3 + 1)]:
         rows[-1] = f"npcink-article-milvus-dev milvus true {cpu} {memory}"
         with pytest.raises(op.Stop, match="构建余量不足"):
@@ -302,7 +306,7 @@ def test_shared_budget_rejects_drift():
 @pytest.mark.parametrize("args", [[], ["--apply"], ["--build-only"]])
 def test_blocked_before_packaging(monkeypatch, args):
     def remote(req, read):
-        assert read and req == {"action": "status"}
+        assert read and req == {"action": "status", "target": HEAD}
         return json.dumps({"current": CURRENT, "blocked": "容量不足"})
 
     monkeypatch.setattr(cli, "remote", remote)
@@ -311,3 +315,89 @@ def test_blocked_before_packaging(monkeypatch, args):
     monkeypatch.setattr(cli, "archive", lambda *_: pytest.fail("unexpected archive"))
     with pytest.raises(ValueError, match="未打包"):
         cli.main(["sync", *args])
+
+
+def test_bounded_qa_only_reserves_actual_serial_step():
+    rows = shared_rows() + [f"ndi119qa-rev {n} true 1000000000 {1024**3}" for n in ("wp", "db")]
+    rows[-3] = f"npcink-article-milvus-dev milvus true 1500000000 {4 * 1024**3}"
+    cap = op.check_limits(rows)
+    assert cap["fits"] == ["api"]
+    op.require_capacity(cap, ["api", "frontend"], ["frontend"])
+    with pytest.raises(op.Stop, match="frontend"):
+        op.require_capacity(cap, ["api", "frontend"], ["api"])
+    rows[-1] = rows[-1].replace("1000000000", "1000000001")
+    cap = op.check_limits(rows)
+    assert not cap["fits"]
+    op.require_capacity(cap, ["api", "frontend"], ["api", "frontend"])
+
+
+def test_qa_memory_boundary_and_rejection():
+    rows = shared_rows()
+
+    def qa(m):
+        return f"ndi119qa-rev wp true 500000000 {m}"
+
+    limit = 10 * 1024**3 - 2880 * 1024**2
+    assert op.check_limits(rows + [qa(limit)])["fits"] == ["api"]
+    assert not op.check_limits(rows + [qa(limit + 1)])["fits"]
+    for extra in [
+        [qa(0)],
+        [qa(1), qa(1)],
+        [qa(10 * 1024**3 + 1)],
+        [qa(1).replace(" wp ", " other ")],
+        [qa(1).replace("ndi119qa-rev", "unknown")],
+    ]:
+        with pytest.raises(op.Stop):
+            op.check_limits(rows + extra)
+
+
+def test_build_rechecks_cache_and_headroom(monkeypatch):
+    monkeypatch.setattr(op, "budget", lambda: {"fits": [], "summary": "busy"})
+    monkeypatch.setattr(op, "validate_archive", lambda *_: None)
+
+    def docker(*args):
+        if args[:2] == ("buildx", "inspect"):
+            return "Driver: docker"
+        if args[:2] == ("image", "ls"):
+            return present
+        assert args[:2] == ("image", "inspect")
+        return revision if args[-1].endswith(HEAD) else "sha256:" + op.PARENTS["api"][1]
+
+    monkeypatch.setattr(op, "docker", docker)
+    present, revision = "image", HEAD
+    op.build("api", HEAD, b"", "")
+    revision = "bad"
+    with pytest.raises(op.Stop, match="同名镜像"):
+        op.build("api", HEAD, b"", "")
+    present = ""
+    with pytest.raises(op.Stop, match="构建余量不足"):
+        op.build("api", HEAD, b"", "")
+
+
+@pytest.mark.parametrize("changed", [[], ["api"], ["frontend"], ["api", "frontend"]])
+def test_build_only_skips_unchanged_sources(monkeypatch, changed):
+    sent = []
+
+    def remote(req, read=False):
+        if read:
+            return json.dumps(
+                {"current": CURRENT, "budget": {"summary": "ok", "fits": changed, "reuse": []}}
+            )
+        assert req["action"] == "build" and req["expected"] == {"current": CURRENT}
+        sent.append(list(req["archives"]))
+
+    def git(*args):
+        if args[0] == "rev-parse":
+            return HEAD.encode()
+        assert args[0] == "show"
+        path = args[1].split(":", 1)[1]
+        if path.startswith("scripts/"):
+            return (cli.Path(cli.__file__).parents[1] / path).read_bytes()
+        return b"recipe"
+
+    monkeypatch.setattr(cli, "git", git)
+    monkeypatch.setattr(cli, "check_source", lambda *a, **kw: changed)
+    monkeypatch.setattr(cli, "archive", lambda *_: "test")
+    monkeypatch.setattr(cli, "remote", remote)
+    cli.main(["sync", "--build-only"])
+    assert sent == ([changed] if changed else [])

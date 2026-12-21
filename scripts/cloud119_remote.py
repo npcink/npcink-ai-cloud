@@ -162,6 +162,10 @@ def state(config):
     return dict(current=current, previous=prev, ids=ids)
 
 
+# CPU cores and MiB; serial builds reserve only the step that actually runs.
+BUILD_LIMITS = {"api": (2, 2880), "frontend": (4, 6144)}
+
+
 def budget():
     group = Path("/sys/fs/cgroup/user.slice/user-1001.slice/user@1001.service/npcink.slice")
     check(
@@ -199,28 +203,72 @@ def check_limits(rows):
     remaining = {
         (project, service) for project, services in expected.items() for service in services
     }
-    cpu = memory = cloud_memory = 0
+    qa = {("ndi119qa-rev", name) for name in ("wp", "db")}
+    cpu = memory = cloud_memory = qa_cpu = qa_memory = 0
     for row in rows:
         fields = row.split()
         check(len(fields) == 5, "容器缺少项目或服务标签")
         project, service, running, cores, size = fields
-        check(running == "true" and (project, service) in remaining, "未知、重复或已停止的服务")
-        remaining.remove((project, service))
-        check(int(cores) > 0 and int(size) > 0, "容器未设置 CPU 或内存上限")
-        cpu += int(cores)
-        memory += int(size)
-        if project == PROJECT:
-            cloud_memory += int(size)
+        key = (project, service)
+        check(running == "true" and (key in remaining or key in qa), "未知、重复或已停止的服务")
+        cores, size = int(cores), int(size)
+        check(cores > 0 and size > 0, "容器未设置 CPU 或内存上限")
+        if key in qa:
+            qa.remove(key)
+            qa_cpu += cores
+            qa_memory += size
+        else:
+            remaining.remove(key)
+            cpu += cores
+            memory += size
+            if project == PROJECT:
+                cloud_memory += size
     check(not remaining, "共享开发服务缺失")
-    # Serial builds: reserve the larger frontend build (4 CPU / 6 GiB) plus 0.5 CPU / 1 GiB.
-    summary = f"常驻上限 {cpu / 10**9:g} 核 / {memory / 1024**3:g} GiB，预算 7.5 核 / 17 GiB"
+    summary = f"常驻上限 {cpu / 10**9:g} 核 / {memory / 1024**3:g} GiB"
     check(cpu <= 7_500_000_000 and memory <= 17 * 1024**3, "构建余量不足：" + summary)
     check(cloud_memory <= 13 * 1024**3, "Cloud 内存上限超过 13 GiB")
-    return summary
+    # Leave 0.5 CPU and 1 GiB for overhead even when both images are cached.
+    free_cpu = 11_500_000_000 - cpu - qa_cpu
+    free_memory = 23 * 1024**3 - memory - qa_memory
+    check(min(free_cpu, free_memory) >= 0, "临时验收占用超过可用额度")
+    fits = [
+        kind
+        for kind, (cores, mib) in BUILD_LIMITS.items()
+        if free_cpu >= cores * 10**9 and free_memory >= mib * 1024**2
+    ]
+    summary += f"，可用 {free_cpu / 10**9:g} 核 / {free_memory / 1024**3:g} GiB"
+    return {"summary": summary, "fits": fits}
+
+
+def cached(kind, rev):
+    check(valid(rev), "版本格式不符")
+    tag = TAGS[kind] + rev
+    if not docker("image", "ls", "-q", tag):
+        return False
+    check(
+        docker(
+            "image",
+            "inspect",
+            "-f",
+            '{{index .Config.Labels "org.opencontainers.image.revision"}}',
+            tag,
+        )
+        == rev,
+        "同名镜像版本异常",
+    )
+    return True
+
+
+def require_capacity(capacity, kinds, reuse):
+    for kind in kinds:
+        check(
+            kind in reuse or kind in capacity["fits"],
+            f"{kind} 构建余量不足：" + capacity["summary"],
+        )
 
 
 def build(kind, rev, blob, recipe):
-    budget()
+    capacity = budget()
     validate_archive(blob, kind)
     tag = TAGS[kind] + rev
     parent, digest = PARENTS[kind]
@@ -232,20 +280,11 @@ def build(kind, rev, blob, recipe):
         re.search(r"(?m)^Driver:\s+docker\s*$", docker("buildx", "inspect", "rootless")),
         "构建器不符",
     )
-    if docker("image", "ls", "-q", tag):
-        check(
-            docker(
-                "image",
-                "inspect",
-                "-f",
-                '{{index .Config.Labels "org.opencontainers.image.revision"}}',
-                tag,
-            )
-            == rev,
-            "同名镜像版本异常",
-        )
+    if cached(kind, rev):
         print("reuse", kind, rev)
         return
+    require_capacity(capacity, [kind], [])
+    cores, mib = BUILD_LIMITS[kind]
     start = time.monotonic()
     print("build", kind, rev)
     with tempfile.TemporaryDirectory(dir=DIR) as tmp:
@@ -273,9 +312,9 @@ def build(kind, rev, blob, recipe):
             "linux/amd64",
             "--provenance=false",
             "--resource",
-            "memory=6144m" if kind == "frontend" else "memory=2880m",
+            f"memory={mib}m",
             "--resource",
-            "cpu-quota=400000" if kind == "frontend" else "cpu-quota=200000",
+            f"cpu-quota={cores * 100000}",
             "--resource",
             "cpu-period=100000",
             "--build-arg",
@@ -535,7 +574,10 @@ def run(req):
     before = state(config)
     if req["action"] == "status":
         try:
-            before["budget"] = budget()
+            capacity = budget()
+            if "target" in req:
+                capacity["reuse"] = [k for k in GROUPS if cached(k, req["target"])]
+            before["budget"] = capacity
         except Stop as exc:
             before["blocked"] = str(exc)
         except (OSError, ValueError, IndexError, subprocess.SubprocessError):
