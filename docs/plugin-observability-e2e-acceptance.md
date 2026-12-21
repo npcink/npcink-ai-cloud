@@ -2,13 +2,14 @@
 > 当前决策见 [V18 插件观测退役](paused-capabilities/plugin-observation-retirement.md)。下文独立看板与人工提醒处置仅供历史回溯。
 
 
-Status: acceptance checklist
+Status: historical checklist (2026-06-02), not current acceptance instructions.
 
-Date: 2026-06-02
-
-Use this checklist before claiming that plugin observability is ready for
-internal alpha. It verifies the real chain from WordPress emitters, through
-`npcink-cloud-addon`, into Cloud Admin and Portal read surfaces.
+The original LocalWP flush, seed and dashboard checks are archived at
+`bdc4a3bd:docs/plugin-observability-e2e-acceptance.md`. They are not authorized
+for shared environments. See [current contract](plugin-observability-v1.md),
+[offline checks](paused-capabilities/engineering-closeout-v39.md) and
+[119 access](119-development-migration-v1.md). The trigger lists below describe
+former coverage, not a requirement to upload all local events.
 
 ## Boundary
 
@@ -48,31 +49,6 @@ http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fplugin-observability
 http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal
 ```
 
-## Cloud Setup Check
-
-Run from `/Users/muze/gitee/npcink-ai-cloud`:
-
-```bash
-docker compose -f docker-compose.dev.yml ps
-docker compose -f docker-compose.dev.yml exec -T api alembic upgrade head
-docker compose -f docker-compose.dev.yml exec -T api python -c "from PIL import Image; import app.api.main; print('ok')"
-```
-
-Expected:
-
-- `api`, `frontend`, `proxy`, `postgres`, `redis`, and workers are running.
-- Migration reaches `head`.
-- Import check prints `ok`.
-
-If the local UI needs demo data before WordPress is wired, seed metadata-only
-fixtures:
-
-```bash
-docker compose -f docker-compose.dev.yml exec -T api python -m app.dev.seed_plugin_observability_demo
-```
-
-Do not use demo data as proof of real plugin emitter coverage.
-
 ## WordPress Addon Gate
 
 Verify these states first:
@@ -87,69 +63,6 @@ Expected when the addon is absent, unverified, or monitoring is disabled:
 - No plugin events are uploaded.
 - Portal may show an empty monitoring state.
 - Admin may show no events for that site.
-
-## LocalWP Direct Flush
-
-When WP-CLI is unavailable in the shell, do not use Homebrew PHP directly
-against a LocalWP site. It may fail to connect to the LocalWP MySQL instance
-because `wp-config.php` uses `DB_HOST=localhost`.
-
-For the local `npcink.local` smoke site, use the LocalWP PHP binary and
-LocalWP MySQL socket:
-
-```bash
-'/Users/muze/Library/Application Support/Local/lightning-services/php-8.5.3+1/bin/darwin-arm64/bin/php' \
-  -d mysqli.default_socket='/Users/muze/Library/Application Support/Local/run/NPb24Zg9g/mysql/mysqld.sock' \
-  -d pdo_mysql.default_socket='/Users/muze/Library/Application Support/Local/run/NPb24Zg9g/mysql/mysqld.sock' \
-  -d display_errors=0 <<'PHP'
-<?php
-chdir('/Users/muze/Local Sites/npcink/app/public');
-require 'wp-load.php';
-
-for ($i = 1; $i <= 5; $i++) {
-    $result = Magick_AI_Cloud_Observability_Collector::flush_buffer();
-    echo 'flush_' . $i . '=' . wp_json_encode(
-        array(
-            'ok'             => $result['last_upload_ok'] ?? null,
-            'uploaded_at'    => $result['last_uploaded_at'] ?? null,
-            'error'          => $result['last_upload_error'] ?? null,
-            'total_uploaded' => $result['total_uploaded'] ?? null,
-            'buffer_count'   => $result['buffer_count'] ?? null,
-        ),
-        JSON_UNESCAPED_SLASHES
-    ) . "\n";
-
-    if (0 === (int) ($result['buffer_count'] ?? 0)) {
-        break;
-    }
-}
-
-$summary = Magick_AI_Cloud_Observability_Collector::refresh_summary();
-echo 'summary=' . wp_json_encode(
-    array(
-        'ok'           => $summary['last_refresh_ok'] ?? null,
-        'refreshed_at' => $summary['last_refreshed_at'] ?? null,
-        'error'        => $summary['last_refresh_error'] ?? null,
-        'events_total' => $summary['summary']['totals']['events_total'] ?? null,
-        'error_total'  => $summary['summary']['totals']['error_total'] ?? null,
-    ),
-    JSON_UNESCAPED_SLASHES
-) . "\n";
-PHP
-```
-
-Expected:
-
-- Each flush reports `ok=true`.
-- `buffer_count` decreases by up to 50 per flush.
-- Final `buffer_count` reaches `0`.
-- Summary refresh reports current `events_total` and `error_total`.
-
-If Addon status reports `X-Npcink-Timestamp header is outside the accepted time
-window`, first compare the local PHP clock and Cloud API clock. If clocks match,
-trigger a fresh direct flush with the LocalWP PHP command above before assuming
-the Cloud verifier is broken. A stale timestamp error can be historical status
-from an earlier delayed upload attempt.
 
 ## Emitter Trigger Checklist
 
@@ -255,65 +168,6 @@ Expected Cloud evidence:
 - Upload success/failure is metadata-only.
 - Addon does not become a second plugin registry or local control plane.
 
-## Cloud Read-Surface Acceptance
-
-Admin:
-
-- Open `/admin/plugin-observability`.
-- Confirm cross-site totals appear.
-- Confirm Digest appears.
-- Confirm Attention items appear when errors, stale reporting, missing plugins,
-  or latency pressure exist.
-- Confirm charts render for hourly event/error trend and plugin error pressure.
-- Confirm plugin table, site table, error code ranking, and recent errors are
-  visible.
-- Confirm filters work for `window_hours`, plugin, site id, severity, status,
-  and error code.
-- Confirm Ack, Mute 24h, Resolve, and Clear only update Cloud operator workflow
-  state.
-
-Portal:
-
-- Open the authorized site record. Verify customer-facing service status;
-  [standalone plugin details were retired](paused-capabilities/observability-and-operations-review.md).
-- Confirm no other site's data or Admin workflow controls are exposed.
-
-## API Acceptance
-
-Admin summary:
-
-```bash
-curl -sS "http://127.0.0.1:8010/api/admin/plugin-observability?window_hours=24"
-```
-
-Portal summary:
-
-```bash
-curl -sS "http://127.0.0.1:8010/api/portal/sites/site_npcink_local/monitoring-overview?window_hours=24"
-```
-
-Portal: verify `site_id`, `activity.plugin_events_total`, `activity.plugin_errors_total` and `health`.
-
-Expected Admin response shape:
-
-- `totals`
-- `plugins`
-- `timeline`
-- `health`
-- `attention`
-- `attention_workflow`
-- `digest`
-- `errors`
-- `recent_errors`
-
-Admin may also include `sites`.
-
-Rejected response shape:
-
-- No `payload_json`.
-- No raw request or response body.
-- No prompt, generated content, secret, token, cookie, nonce, or auth header.
-
 ## Deduplication and Rate-Limit Acceptance
 
 Run this after the WordPress emitters are wired:
@@ -337,81 +191,3 @@ Expected:
 
 - A sparse `abilities.catalog.changed` event appears.
 - Health does not degrade from registration noise alone.
-
-## Visual Evidence
-
-Use Playwright or the in-app browser after real events have arrived.
-
-Recommended local screenshots:
-
-```bash
-pnpm --dir frontend exec playwright screenshot \
-  "http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fplugin-observability" \
-  /tmp/magick-admin-plugin-observability.png
-```
-
-If the Next dev server restarts during parallel screenshots, run screenshots
-sequentially and wait for stable page text such as `DIGEST`, `ATTENTION`, and
-`Recent errors`.
-
-## Focused Verification Commands
-
-Cloud backend:
-
-```bash
-uv run --extra dev ruff check app/core/models.py app/domain/observability/plugin_events.py app/api/routes/service.py app/dev/seed_plugin_observability_demo.py tests/api/test_plugin_observability_admin.py tests/api/test_plugin_observability_portal.py migrations/versions/20260602_0035_plugin_observability_attention_states.py
-uv run --extra dev pytest tests/api/test_plugin_observability_admin.py tests/api/test_plugin_observability_portal.py
-```
-
-Cloud frontend:
-
-```bash
-pnpm --dir frontend run type-check
-pnpm --dir frontend run lint
-git diff --check
-```
-
-## Troubleshooting
-
-No data in Portal:
-
-- Confirm the selected Portal site id matches the Cloud Addon site id.
-- Confirm the addon is verified and monitoring is enabled.
-- Confirm events reached `POST /v1/observability/plugin-events`.
-- Confirm the Portal user has access to that site.
-
-Admin has data but Portal is empty:
-
-- Check the `site_id` filter.
-- Confirm the Portal session selected the same site.
-- Confirm the admin data is not demo data for a different site.
-
-Registration events flood the dashboard:
-
-- Check the emitter only sends registration-class events on activation, manual
-  refresh, plugin version change, or catalog hash change.
-- Check the addon de-duplicates same catalog hash emissions.
-
-Cloud receives events but UI is empty:
-
-- Check the API summary response includes `totals.events_total > 0`.
-- Check frontend logs for runtime errors.
-- Re-run type-check and lint.
-
-API import fails with `ModuleNotFoundError: No module named 'PIL'`:
-
-- Rebuild the API and worker images.
-- Verify the runtime image includes `Pillow`.
-
-```bash
-docker compose -f docker-compose.dev.yml build api worker callback-worker ops-worker
-docker compose -f docker-compose.dev.yml up -d api worker callback-worker ops-worker proxy frontend
-docker compose -f docker-compose.dev.yml exec -T api python -c "from PIL import Image; import app.api.main; print('ok')"
-```
-
-OTel exporter reports local collector errors:
-
-- Treat this as local telemetry noise unless tests fail or the API cannot serve
-  requests.
-- Do not confuse OTel export retries with plugin observability ingestion
-  failure.

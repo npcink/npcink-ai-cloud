@@ -1,8 +1,8 @@
 # Plugin Observability v1
 
-Status: active contract
+Status: active event input v1 and site summary v2. See [retired analysis](paused-capabilities/plugin-event-facts.md).
 
-Date: 2026-06-03
+Original: 2026-06-03 · Read model reviewed: 2026-12-21
 
 Scope: `npcink-abilities-toolkit`, `npcink-governance-core`, `npcink-ai-client-adapter`,
 `npcink-cloud-addon`, and the Cloud plugin observability read surfaces.
@@ -24,7 +24,7 @@ approval plane, second router truth, or second WordPress write owner.
 - `npcink-cloud-addon` is the only WordPress-side uploader.
 - If the addon is absent, unverified, or monitoring is disabled, events stay
   local and are not uploaded.
-- Cloud receives batches at `POST /v1/observability/plugin-events`.
+- Cloud receives signed `magick-plugin-observability-v1` batches at `POST /v1/observability/plugin-events` with `stats:read` and idempotency.
 - Portal reads only the current site administrator's authorized site.
 - Admin reads may aggregate across sites through internal service auth.
 
@@ -71,7 +71,7 @@ Use lowercase dotted names:
 
 `<domain>.<object>.<action>[.<outcome>]`
 
-Examples:
+Naming examples only; local event names do not authorize forwarding. See [sampling boundaries](paused-capabilities/plugin-event-facts.md).
 
 - `abilities.catalog.changed`
 - `abilities.callback.completed`
@@ -108,22 +108,19 @@ per 24 hours unless a version-change rule requires a fresh event.
 
 ## Read Model
 
-Cloud summaries may expose:
+Signed `GET /v1/observability/plugin-summary` requires `stats:read`. The authenticated
+site is fixed; optional `plugin_slug` narrows it. `window_hours` accepts 1–168
+(default 24), based on receipt time. The response data contains:
 
-- totals: event, ok, error, success rate, average latency, last seen
-- plugin summaries and event-kind summaries
-- hourly timeline buckets
-- site health state and attention items
-- attention workflow state for operator acknowledgement, mute, resolve, and
-  clear-state actions
-- daily or weekly digest text generated from metadata-only summaries
-- error-code ranking and recent metadata-only errors
+- `contract_version`: `magick-plugin-observability-summary-v2`;
+- `generated_at` and `window` (`hours`, `start_at`, `end_at`);
+- `totals`: `events_total`, `error_total` (error or failed), `last_seen_at`.
 
-Cloud summaries must not expose:
-
-- raw payloads
-- control actions that mutate local plugin state
-- plugin registry edits or ability publication controls
+These are reports, not a denominator for task success. No score, attention
+workflow, ranking, digest or raw payload is returned. Authorized operators
+can inspect [scoped event history](paused-capabilities/plugin-observation-retirement.md)
+without editing plugin state. The [old implementation](plugin-observability-implementation-summary.md)
+is not a client contract.
 
 ## Retention
 
@@ -134,62 +131,3 @@ metadata-only events; they do not require indefinite raw event storage.
 
 Retention cleanup must not call back into WordPress, mutate local plugin
 settings, or change local approval/router/write state.
-
-## Health State
-
-Summary health state is advisory and read-only:
-
-- `ok`: recent data is present and no error pressure is detected.
-- `warning`: errors, stale reporting, missing expected plugins, or elevated
-  latency need review.
-- `error`: high error rate or severe freshness failure requires operator
-  attention.
-- `inactive`: no events are available in the selected window.
-
-Health state must not be used as proof that local WordPress execution is safe.
-It is an operations signal, not a local governance decision.
-
-## Attention Items
-
-Attention items are short, bounded diagnostics for operators and users. Each
-item should include:
-
-- `attention_key`: stable hash for this watch item
-- `severity`: `warning` or `error`
-- `code`: stable dotted reason code
-- `title`: short display label
-- `detail`: one sentence explanation
-- `workflow_status`: `active`, `acknowledged`, `muted`, or `resolved`
-- optional `site_id`, `plugin_slug`, `event_kind`, `error_code`
-- optional `suggested_action`
-- optional `state` with `muted_until`, `operator_note`, and `updated_at`
-
-Portal may show site-scoped attention items. Admin may show cross-site attention
-items. Neither surface should expose raw payloads.
-
-## Attention Workflow
-
-The attention workflow is an operator display workflow only. It may store:
-
-- `attention_key`
-- `attention_code`
-- optional site, plugin, event-kind, and error-code dimensions
-- `workflow_status`
-- optional mute expiry and operator note
-
-It must not mutate local plugin settings, local approval state, ability
-definitions, OpenClaw routing, WordPress content, or any local execution truth.
-
-## Digest
-
-Summary responses may include a `digest` object for Portal and Admin:
-
-- `period_label`: `daily` or `weekly`
-- `window_hours`
-- `headline`
-- `bullets`
-- optional top plugin and top error identifiers
-
-Digest text is generated only from bounded metadata summaries. It must not
-include prompts, generated content, raw payloads, secrets, or PII beyond stable
-site/plugin/error identifiers already allowed by this contract.

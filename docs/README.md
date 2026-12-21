@@ -1,12 +1,13 @@
 # Npcink AI Cloud Documentation Index
 
-[插件事件简化及禁止重复评分依据](paused-capabilities/plugin-event-facts.md)
-
-- [插件观测独立看板退役：原实现、移除原因、替代入口及恢复条件](paused-capabilities/plugin-observation-retirement.md)
-
-- [SEO Specialist Runtime Pause](seo-specialist-pause-v1.md) — temporary runtime availability and v3 inspection scores; history retained. Cross-repo对照: [Reversible Feature Pauses](reversible-feature-pauses-v1.md#cross-repo对照-parallel-lists).
-
 Status: active repository index.
+
+## 当前规范、退役决策与历史证据
+
+- **现在怎么做**：[产品范围](engineering/phase-1-scope.md) · [119 开发环境](119-development-migration-v1.md) · [按风险验证](engineering/verification-commands.md) · [命令清单规则](engineering-command-inventory-standard-v1.md)。
+- **为什么不再做**：[简化收尾与重开条件](engineering/system-simplification.md#simplification-stop) · [批次归档](paused-capabilities/README.md) · [插件看板退役](paused-capabilities/plugin-observation-retirement.md) · [事件采集和评分取舍](paused-capabilities/plugin-event-facts.md)。
+- **仍须遵守的暂停边界**：[SEO 暂停](seo-specialist-pause-v1.md) · [暂停清单](reversible-feature-pauses-v1.md)。已移除的部分以批次归档为准，不通过配置恢复。
+- **回查当时的实现**：[插件观测历史快照](plugin-observability-implementation-summary.md)。旧快照不是当前命令、验收结论或恢复授权。
 
 ## 首次接入与积分
 

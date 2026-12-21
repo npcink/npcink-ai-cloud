@@ -1,13 +1,10 @@
 # Plugin Observability Emitter Examples
 
-Status: reference
+Status: historical examples, not current implementation instructions.
+Do not replay these prompts or broaden event collection. Check the
+[current contract](plugin-observability-v1.md) and [sampling decision](paused-capabilities/plugin-event-facts.md).
 
 Date: 2026-06-02
-
-Use these examples when implementing emitters in `npcink-abilities-toolkit`,
-`npcink-governance-core`, `npcink-ai-client-adapter`, or the Cloud Addon collector. Emitters
-must follow `docs/plugin-observability-v1.md` and
-`docs/plugin-observability-event-catalog.md`.
 
 ## Shared Shape
 
