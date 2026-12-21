@@ -23,6 +23,7 @@ DIR = Path.home() / "npcink/dev119"
 CONF = DIR / "cloud.json"
 HISTORY = DIR / "last-code.json"
 GROUPS = {"api": ["api", "worker", "callback-worker", "ops-worker"], "frontend": ["frontend"]}
+CLOUD_SERVICES = {"model", "postgres", "redis", "proxy", *GROUPS["api"], "frontend"}
 TAGS = {"api": "npcink-cloud-119-runtime:", "frontend": "npcink-cloud-119-frontend:"}
 KEYS = {
     "api": "NPCINK_CLOUD_DEPLOYMENT_SOURCE_REVISION",
@@ -117,7 +118,7 @@ def snapshot(config):
     vs = version(config)
     names = set(config["services"]) | {"model"}
     check(
-        names == {"model", "postgres", "redis", "proxy", *GROUPS["api"], "frontend"},
+        names == CLOUD_SERVICES,
         "项目服务集合不符",
     )
     fmt = (
@@ -175,21 +176,47 @@ def budget():
         >= 32 * 1024**2,
         "共享机繁忙或空间不足",
     )
-    limits = docker(
-        "inspect",
-        "-f",
-        "{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}",
-        *docker("ps", "-q").splitlines(),
-    ).splitlines()
-    cpu, mem = zip(*(map(int, line.split()) for line in limits), strict=True)
-    check(
-        len(cpu) == 9
-        and min(cpu) > 0
-        and min(mem) > 0
-        and sum(cpu) <= 7500000000
-        and sum(mem) <= 13 * 1024**3,
-        "构建余量不足",
+    ids = docker("ps", "-q").splitlines()
+    check(ids, "未找到运行中的容器")
+    return check_limits(
+        docker(
+            "inspect",
+            "-f",
+            '{{index .Config.Labels "com.docker.compose.project"}} '
+            '{{index .Config.Labels "com.docker.compose.service"}} '
+            "{{.State.Running}} {{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}",
+            *ids,
+        ).splitlines()
     )
+
+
+def check_limits(rows):
+    expected = {
+        PROJECT: CLOUD_SERVICES,
+        "npcink-wp119-rehearsal": {"wp", "db", "edge"},
+        "npcink-article-milvus-dev": {"milvus"},
+    }
+    remaining = {
+        (project, service) for project, services in expected.items() for service in services
+    }
+    cpu = memory = cloud_memory = 0
+    for row in rows:
+        fields = row.split()
+        check(len(fields) == 5, "容器缺少项目或服务标签")
+        project, service, running, cores, size = fields
+        check(running == "true" and (project, service) in remaining, "未知、重复或已停止的服务")
+        remaining.remove((project, service))
+        check(int(cores) > 0 and int(size) > 0, "容器未设置 CPU 或内存上限")
+        cpu += int(cores)
+        memory += int(size)
+        if project == PROJECT:
+            cloud_memory += int(size)
+    check(not remaining, "共享开发服务缺失")
+    # Serial builds: reserve the larger frontend build (4 CPU / 6 GiB) plus 0.5 CPU / 1 GiB.
+    summary = f"常驻上限 {cpu / 10**9:g} 核 / {memory / 1024**3:g} GiB，预算 7.5 核 / 17 GiB"
+    check(cpu <= 7_500_000_000 and memory <= 17 * 1024**3, "构建余量不足：" + summary)
+    check(cloud_memory <= 13 * 1024**3, "Cloud 内存上限超过 13 GiB")
+    return summary
 
 
 def build(kind, rev, blob, recipe):
@@ -507,6 +534,12 @@ def run(req):
     check(config["name"] == PROJECT, "非正式开发项目")
     before = state(config)
     if req["action"] == "status":
+        try:
+            before["budget"] = budget()
+        except Stop as exc:
+            before["blocked"] = str(exc)
+        except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+            before["blocked"] = "无法完整核实资源上限"
         print(json.dumps(before))
         return
     check(before == req["expected"], "现场已变化，请重新规划")
@@ -524,6 +557,8 @@ def run(req):
             build(k, target[k], base64.b64decode(b64, validate=True), req["recipes"][k])
     check(raw == CONF.read_bytes() and before == state(config), "构建期间现场变化，未切换")
     if req["action"] != "build":
+        if req["action"] == "sync":
+            budget()
         check_live_proxy(before)
         apply(config, target, before["ids"])
 

@@ -141,6 +141,11 @@ def main(argv=None):
     status = json.loads(remote({"action": "status"}, True))
     current = status["current"]
     print("119", current, flush=True)
+    blocked = status.pop("blocked", None)
+    if blocked:
+        print("构建受阻：", blocked, flush=True)
+    else:
+        print(status.pop("budget"), flush=True)
     if args.action == "status":
         print("previous", status["previous"])
         return
@@ -166,6 +171,8 @@ def main(argv=None):
             print("运行源码一致，未构建、未重启")
             return
         print("→", head, ", ".join(change), flush=True)
+        if blocked:
+            raise ValueError("请先处理构建限制，未打包或切换")
         req.update(
             target=head,
             archives={k: archive(head, k) for k in change},
