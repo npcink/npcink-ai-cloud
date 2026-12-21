@@ -200,6 +200,8 @@ def test_prepare_never_switches_and_requires_complete_receipt(tmp_path, monkeypa
         assert args[0] in ("run", "inspect", "image")
         if args[0] == "run":
             assert args[-1] == "-t" and "--network=none" in args
+            assert args[args.index("--tmpfs") + 1].startswith("/entry:")
+            assert args.count("--mount") == 1
             if failure == "nginx":
                 raise op.Stop("nginx")
         return HEAD

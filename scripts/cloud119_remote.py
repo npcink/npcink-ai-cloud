@@ -445,6 +445,9 @@ def prepare_proxy(req, config, raw, before):
         "--network=none",
         "--cpus=0.5",
         "--memory=128m",
+        # The Unix listener needs a directory, never the active proxy socket.
+        "--tmpfs",
+        "/entry:rw,noexec,nosuid,size=1m",
         "--mount",
         f"type=bind,src={recovery / 'candidate.conf'},dst={MOUNT},readonly",
         "--entrypoint",
