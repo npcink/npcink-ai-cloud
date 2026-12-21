@@ -690,57 +690,6 @@ export async function installAdminMocks(
       return;
     }
 
-    if (pathname === '/api/admin/editor-assist-quality') {
-      await fulfillJson(route, {
-        contract_version: 'editor_assist_quality.v2',
-        generated_at: '2026-04-08T10:00:00Z',
-        filters: {
-          task_key: searchParams.get('task_key') || '',
-          window_hours: Number(searchParams.get('window_hours') || 24),
-        },
-        totals: {
-          session_total: 65,
-          resolved_session_total: 60,
-          pending_session_total: 5,
-          repeated_session_total: 18,
-          exact_saved_session_total: 27,
-          unmatched_saved_session_total: 21,
-          expired_without_save_session_total: 12,
-          repeat_session_rate: 0.2769,
-          exact_saved_rate: 0.45,
-          unmatched_saved_rate: 0.35,
-          expired_without_save_rate: 0.2,
-          sample_stage: 'observation',
-        },
-        trend: [
-          [2, 8, 8, 2, 4], [3, 9, 9, 2, 4], [4, 10, 10, 3, 4],
-          [5, 7, 7, 2, 3], [6, 11, 11, 3, 5], [7, 10, 10, 3, 5], [8, 10, 5, 3, 2],
-        ].map(([day, total, resolved, repeated, exact]) => ({
-          label: `2026-04-${String(day).padStart(2, '0')}`,
-          start_at: `2026-04-${String(day).padStart(2, '0')}T00:00:00Z`,
-          end_at: `2026-04-${String(day + 1).padStart(2, '0')}T00:00:00Z`,
-          session_total: total, resolved_session_total: resolved,
-          pending_session_total: total - resolved,
-          repeated_session_total: repeated, exact_saved_session_total: exact,
-          repeat_session_rate: repeated / total, exact_saved_rate: exact / resolved,
-        })),
-        issue_candidates: [
-          {
-            code: 'editor_assist.repeat_pressure',
-            task_key: 'content_summary',
-            sample_size: 65,
-            observed_rate: 0.2769,
-            confidence: 'medium',
-            persistence: 'sustained',
-            actionable: false,
-            next_action: 'review_quality_trend',
-          },
-        ],
-        read_only: true,
-      });
-      return;
-    }
-
     if (pathname === '/api/admin/runtime-telemetry/runs') {
       await fulfillJson(route, { items: [], sampled: false, truncated: false });
       return;

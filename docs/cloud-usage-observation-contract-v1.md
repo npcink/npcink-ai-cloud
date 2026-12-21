@@ -20,8 +20,7 @@ Cloud uses existing records as the primary evidence chain:
 3. `customer_journey_events` — historical records under expiry only; no new uploads.
 4. `plugin_observability_events` — metadata-only adapter/plugin health events,
    uploaded only by the verified Addon under the existing consent boundary.
-5. `editor_assist_quality.v2` and `cloud_agent_feedback.v1` — bounded adoption
-   evidence, never subjective satisfaction or writing-quality proof.
+5. `cloud_agent_feedback.v1` — independent feedback, not satisfaction or writing-quality proof.
 6. `usage_rollups` — read-only aggregated snapshots for bounded trend reporting.
 
 The stable correlation key is the authenticated site's Cloud `run_id` where a
@@ -37,7 +36,7 @@ attempts must remain distinguishable from the parent run.
 | Execution admission | `authorize_runtime_request` records `execute` denials separately, even if a provisional run ID never becomes a Run | Do not count `resolve`, `status`, allowed decisions or rejections as Run failures. Capability filters cannot be applied reliably. |
 | Public authentication | `record_runtime_guard_rejection` writes multiple scopes. CLI global counts use only `public_post_site` for POST `/v1/runtime/execute` | Claimed sites are not verified; no site attribution, no keys, traces, IPs or guard payload. Missing scope and failure to persist are gaps. |
 | WordPress connector output | Only known failed-output reasons in `wordpress_ai_connector_quality.v1` | Null does not imply usable output. There is no universal raw finish-reason record. |
-| Addon delivery and editor actions | Verified opt-in collector, editor quality and bounded feedback | A local transport error may occur before or after dispatch. No universal transport receipt was found in the Addon request path. Missing server evidence is inconclusive. |
+| Addon delivery and editor actions | Verified opt-in collector and bounded feedback | A local transport error may occur before or after dispatch. No universal transport receipt was found in the Addon request path. Missing server evidence is inconclusive. |
 
 Schema validation, site mismatch, routing or pricing errors before admission are not
 universally represented by these sources. No new request-body logging, new UI,
@@ -93,8 +92,7 @@ The initial retention contract is:
 Daily snapshot cleanup must report the cutoff, deleted count and whether a bounded batch
 was full. Historical evidence states must remain explicit after cleanup; absence
 of a retained row is not evidence that an operation never happened. Retention
-does not by itself expand every read surface: the current Customer Journey API
-and editor-quality read models have shorter bounded query windows. A six-month
+does not by itself expand any read surface. Journey and editor analysis APIs are retired. A six-month
 read view requires a separate scale and evidence review; it is not implied by
 retaining the raw rows.
 
@@ -114,10 +112,7 @@ joining editor adoption to costs. Current bounded detail reads remain at most
 90 days per exact window. [CLI examples](../cli/README.md) distinguish those
 reads from the global day series. Site-specific detail cannot be recovered from it.
 
-The read-only `diagnostics adoption` projection reuses the editor quality session
-cohort, without loading model attribution, billing or individual session IDs into
-the response. The full Web quality endpoint stays outside the CLI allowlist.
-A cohort over the event limit returns unknown totals, never a partial rate.
+The legacy editor analysis, its CLI adoption counts and its Web attribution are retired. No current consumer should infer adoption from generated text.
 
 ## CLI-first read boundary
 

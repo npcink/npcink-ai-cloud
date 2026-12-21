@@ -1,11 +1,10 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { BackofficePageHeader, BackofficePageStack } from '@/components/backoffice/BackofficeScaffold';
 import { AdminDataTableFrame } from '@/components/admin/AdminDataTableFrame';
-import { EditorAssistQualityPanel } from '@/components/admin/EditorAssistQualityPanel';
 import { PluginHistory } from '@/features/admin/observability/PluginHistory';
 import { createApiClient } from '@/lib/api-client';
 import { formatDateTime } from '@/lib/utils';
@@ -25,9 +24,7 @@ export default function UsageStatisticsPage() {
   const { locale, t } = useLocale();
   const c = (zh: string, en: string) => locale === 'zh-CN' ? zh : en;
   const params = useSearchParams();
-  const router = useRouter();
   const hours = normalizeObservationWindow(params.get('window'), 336, observationCapability(`/admin/usage-statistics?${params}`) ?? 'runtime');
-  const qualityView = params.get('view') === 'quality';
   const dimension = ['sites', 'functions', 'plugins'].includes(params.get('group') || '') ? params.get('group')! : 'sites';
   const scopedPluginHistory = dimension === 'plugins' && params.get('from') === 'plugin-observability';
   const pluginFilter = scopedPluginHistory ? params.get('plugin') || '' : '';
@@ -41,11 +38,9 @@ export default function UsageStatisticsPage() {
   const [runtime, setRuntime] = useState<Runtime | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
-  const onQualityState = useCallback((state: { loading: boolean }) => setLoading(state.loading), []);
   const [referenceOpen, setReferenceOpen] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    if (qualityView) return;
     const controller = new AbortController();
     setLoading(true); setRuntime(null); setErrors([]);
     void client.request<Runtime>(`/api/admin/runtime-telemetry?recent_minutes=${hours * 60}&limit=100${siteFilter ? `&site_id=${encodeURIComponent(siteFilter)}` : ''}${functionFilter ? `&capability=${encodeURIComponent(functionFilter)}` : ''}${since ? `&since=${encodeURIComponent(since)}` : ''}`, { signal: controller.signal }).then(response => {
@@ -53,7 +48,7 @@ export default function UsageStatisticsPage() {
     }).catch(() => { if (!controller.signal.aborted) setErrors(['runtime']); })
       .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [hours, refresh, siteFilter, functionFilter, qualityView, since]);
+  }, [hours, refresh, siteFilter, functionFilter, since]);
   const filterHref = (key: string, value: string) => { const next = new URLSearchParams(params.toString()); if (value) next.set(key, value); else next.delete(key); if (key === 'group' && value === 'plugins') { next.delete('function'); next.delete('since'); } if (key !== 'page') next.delete('page'); return `/admin/usage-statistics?${next}`; };
   const stats = runtime?.usage_statistics;
   const number = (value: number | null | undefined, suffix = '') => value == null ? '—' : `${Number(value.toFixed(1)).toLocaleString()}${suffix}`;
@@ -126,10 +121,10 @@ export default function UsageStatisticsPage() {
     <BackofficePageHeader
       density="compact"
       descriptionDisplay="hint"
-      title={qualityView ? c('编辑质量证据', 'Editorial quality evidence') : c('运行观测', 'Runtime observation')}
+      title={c('运行观测', 'Runtime observation')}
       toolbarControls={<AdminObservationWindow />}
       secondaryAction={<AdminRefreshButton label={c('刷新', 'Refresh')} disabled={loading} onClick={() => setRefresh(v => v + 1)} />}
-      scope={qualityView ? undefined : <div data-ui="usage-summary" className="space-y-1">
+      scope={<div data-ui="usage-summary" className="space-y-1">
         <p className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-sm text-slate-700 dark:text-slate-200">
           {pluginMode ? <span>{c('插件上报事件，不是 Cloud 运行次数', 'Plugin report events, not Cloud runs')}</span> : loading ? (
             <span role="status">{c('正在加载所选时段…', 'Loading selected period…')}</span>
@@ -153,11 +148,10 @@ export default function UsageStatisticsPage() {
           </p>
         ) : null}
       </div>}
-      freshness={qualityView ? undefined : !pluginMode && runtime && !runtimeUnavailable ? (
+      freshness={!pluginMode && runtime && !runtimeUnavailable ? (
         `${c('数据更新于', 'Updated')} ${localTime(runtime.generated_at)} · ${timeZone}`
       ) : undefined}
     />
-    {qualityView ? <EditorAssistQualityPanel taskKey={params.get('task') || ''} onTaskKeyChange={value => router.push(filterHref('task', value))} onClearSite={() => router.push(filterHref('site', ''))} onRequestStateChange={onQualityState} siteId={siteFilter} windowHours={hours} refreshSignal={refresh} /> : (
       <section data-ui="usage-statistics-workspace" className="space-y-2">
         <nav data-ui="usage-statistics-toolbar" aria-label={c('统计维度', 'Statistics dimension')}
           className="flex flex-wrap items-center gap-x-5 border-b border-slate-200 dark:border-slate-800">
@@ -279,6 +273,5 @@ export default function UsageStatisticsPage() {
           </>}
         </section>
       </section>
-    )}
   </BackofficePageStack>;
 }

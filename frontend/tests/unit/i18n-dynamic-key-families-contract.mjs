@@ -101,18 +101,6 @@ export const FAMILY_SOURCES = {
     'src/app/admin/coverage/page.tsx translateReasonShortLabel; backend coverage reason codes',
   'workflow_metadata.':
     'CloudWorkflowMetadataPanel.tsx translateWorkflowField/translateMetadataValue; metadataKey(workflowId) and backend metadata group/value pairs',
-  'admin.editor_quality.issue_':
-    'EditorAssistQualityPanel.tsx; candidate.code from backend editor assist quality findings',
-  'admin.editor_quality.sample_':
-    'EditorAssistQualityPanel.tsx; sampleStage from backend editor assist quality sampling stage',
-  'admin.editor_quality.confidence_':
-    'EditorAssistQualityPanel.tsx; candidate.confidence from backend editor assist quality findings',
-  'admin.editor_quality.persistence_':
-    'EditorAssistQualityPanel.tsx; candidate.persistence from backend editor assist quality findings',
-  'admin.editor_quality.task_':
-    'EditorAssistQualityPanel.tsx; candidate.taskKey from backend editor assist quality findings',
-  'admin.editor_quality.action_':
-    'EditorAssistQualityPanel.tsx; candidate.nextAction from backend editor assist quality findings',
 };
 
 export const FAMILY_PREFIXES = Object.keys(FAMILY_SOURCES).sort();

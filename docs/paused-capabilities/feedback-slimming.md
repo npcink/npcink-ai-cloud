@@ -45,3 +45,13 @@ Addon `992c9cc` 的 `class-cloud-wordpress-ai-text-model.php` 只发送 `text_ge
 - Web 用量页读质量详情，Admin CLI `editor-adoption` 读采纳计数，两者不能互替。保留只读 `python -m app.ops.editor_assist_quality_status --window-hours 168`，移除 cadence 的重复手动任务和 `manual_tasks`；九项定时任务不变。旧参数必须在启动前报错。趋势、排行和导出本次不变。
 - 供应商页整合后，独立 `GET /internal/admin/v1/agent-workflow-metadata` 仅查到测试主动读取。删除总表、管理代理白名单及模拟总表；保留单项查询与媒体详情，不赋予写入权限。OpenAPI 259 → 256，统计单位为方法与路径。
 - 恢复参考：Cloud `343856fb` 的 `app/api/routes/customer_journey.py`、`app/domain/customer_journey/`、`app/workers/ops_cadence.py`、`app/domain/agent_workflow_metadata.py` 和 Addon `342f04c` 的两个旧类与传输测试。该 Addon 版本已无原生文本写入，不能只恢复传输就宣称采集生效。若发现外部读者或待处理数据，先停止切换，核对授权、任务语义、去重与保存证据，再按需恢复两端及拒绝测试；不自动补发。
+
+## V16 · 编辑质量分析退役（2026-12-21）
+
+本节取代 V15 关于暂留质量读取的决定。Cloud `037bea3f`，Addon `43cc68b2` 及包含它的 `a8f1296`。旧 Addon 工作树或运行站点可能仍有旧代码，不能由开发主线推断已部署。
+
+- **证据**：旧服务同时要求 `editor_assist_quality.v2`、`quality_session_id` 与 `title_generation`、`content_summary`、`content_rewrite` 之一。Addon #421 已删除专用生产者，普通文本和批注不匹配。复核 Cloud、Addon、Toolbox、Adapter、Toolkit、Governance 和 Eval Lab：通用采集器只过滤字段；`_media_quality_session_id` 是媒体搜索；离线评审任务与固定样本均非在线上报。不宣称云端无旧数据或站外无调用者。
+- **原算法**：按站点、会话、任务关联展示、重复、替换和结果事件。未决、到期、保存不匹配、精确匹配是不同状态；缺报不是拒绝，精确匹配不等于满意。Web 另做趋势、归因和候选排序，CLI 使用受限队列统计，不做模型和费用关联。原设计与样本见[归档](../editor-assist-quality-flywheel-v1.md)及 `tests/fixtures/editor_assist_quality/quality_events.json`。固定样本只供离线回归。
+- **移除**：`/admin/usage-statistics?view=quality` 子视图、筛选、趋势、排行、JSON 导出，`GET /internal/admin/v1/editor-assist-quality`、`GET /internal/admin/v1/editor-adoption`，以及浏览器/CLI 许可、`diagnostics adoption`、`app.ops.editor_assist_quality_status` 和专属门禁。反馈状态本地报告 `cloud_feedback_operational_status.v3` 不再查询或输出旧会话、覆盖率及样本阶段。OpenAPI 256 → 254。没有另建分析器。
+- **保留**：旧书签显示运行观测，不换算采纳率。Agent 反馈走 `diagnostics feedback`；运行诊断走 `diagnostics runtime`。保留插件监测授权与隐私校验、旧事件的延迟排除、审计标签、到期清理、真实费用和权限。未触碰数据库、共享配置和其他仓工作树。真实采纳由 WordPress 人工复核。
+- **恢复条件**：先证明有具体决策需要、有效且经同意的生产者和正确分母。若发现外部读者，暂停切换，核对调用和权限。按需查 Cloud 上述基线的 `app/domain/observability/editor_assist_quality.py`、`frontend/src/components/admin/EditorAssistQualityPanel.tsx`、`app/ops/editor_assist_quality_status.py` 与 CLI 代理测试。必要时整批回退并复验；不能自动恢复上报或重放。重测旧路由 404、原始内容拒绝、Agent 反馈、失败未知和旧书签。

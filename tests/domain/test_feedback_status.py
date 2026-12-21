@@ -10,16 +10,10 @@ from app.domain.agent_feedback.contracts import AGENT_FEEDBACK_EVENT_KIND
 from app.domain.feedback_status.service import (
     FeedbackOperationalStatusService,
 )
-from app.domain.observability.editor_assist_quality import (
-    ADDON_PLUGIN_SLUG,
-    GENERATION_EVENT,
-)
-from app.domain.observability.editor_assist_quality import (
-    CONTRACT_VERSION as EDITOR_ASSIST_QUALITY_CONTRACT_VERSION,
-)
 from app.domain.observability.plugin_events import (
     MONITORING_STATE_CONTRACT_VERSION,
     MONITORING_STATE_EVENT_KIND,
+    MONITORING_STATE_PLUGIN_SLUG,
 )
 from tests.conftest import seed_site_auth
 
@@ -77,7 +71,7 @@ def _monitoring_state_event(
         dedupe_key=dedupe_key,
         site_id=site_id,
         schema_version="1",
-        plugin_slug=ADDON_PLUGIN_SLUG,
+        plugin_slug=MONITORING_STATE_PLUGIN_SLUG,
         plugin_version="0.1.3",
         source="local",
         event_kind=MONITORING_STATE_EVENT_KIND,
@@ -121,31 +115,12 @@ def test_feedback_status_reports_coverage_and_separate_sample_units(tmp_path: Pa
                 created_at=now - timedelta(minutes=30),
             )
         )
-        for index in range(5):
-            session.add(
-                PluginObservabilityEvent(
-                    dedupe_key=f"quality-{index}",
-                    site_id="site-active",
-                    schema_version="1",
-                    plugin_slug=ADDON_PLUGIN_SLUG,
-                    plugin_version="1.0.0",
-                    source="local",
-                    event_kind=GENERATION_EVENT,
-                    event_id=f"event-{index}",
-                    status="ok",
-                    payload_json={
-                        "quality_contract": EDITOR_ASSIST_QUALITY_CONTRACT_VERSION,
-                        "quality_session_id": f"session-{index}",
-                    },
-                    received_at=now - timedelta(minutes=20 - index),
-                )
-            )
         session.add(
             PluginObservabilityEvent(
                 dedupe_key="generic-observability",
                 site_id="site-active",
                 schema_version="1",
-                plugin_slug=ADDON_PLUGIN_SLUG,
+                plugin_slug=MONITORING_STATE_PLUGIN_SLUG,
                 source="local",
                 event_kind="addon.runtime.ready",
                 payload_json={},
@@ -185,13 +160,10 @@ def test_feedback_status_reports_coverage_and_separate_sample_units(tmp_path: Pa
         "plugin_observability_window": 1,
         "plugin_observability_on_enabled_window": 1,
         "agent_feedback_window": 1,
-        "editor_assist_quality_window": 1,
     }
     assert report["events"]["monitoring_state_projection_total"] == 2
-    assert report["events"]["plugin_observability_total"] == 6
+    assert report["events"]["plugin_observability_total"] == 1
     assert report["events"]["agent_feedback_total"] == 1
-    assert report["events"]["editor_assist_quality_total"] == 5
-    assert report["events"]["editor_assist_quality_session_total"] == 5
     assert report["coverage"]["active_over_connected"] == 0.5
     assert report["coverage"]["monitoring_enabled_over_connected"] == 0.5
     assert report["coverage"]["plugin_observability_over_monitoring_enabled"] == 1.0
@@ -200,11 +172,8 @@ def test_feedback_status_reports_coverage_and_separate_sample_units(tmp_path: Pa
         "count": 1,
         "stage": "insufficient",
     }
-    assert report["sample_readiness"]["editor_assist_quality"] == {
-        "unit": "quality_session",
-        "count": 5,
-        "stage": "validation",
-    }
+    assert report["contract_version"] == "cloud_feedback_operational_status.v3"
+    assert "editor_assist_quality" not in report["sample_readiness"]
     assert report["read_only"] is True
     assert report["boundary"]["production_mutation"] is False
     assert report["known_gaps"] == []
@@ -228,7 +197,6 @@ def test_feedback_status_does_not_guess_coverage_without_denominators(tmp_path: 
         "plugin_observability_over_monitoring_enabled": None,
         "plugin_observability_over_active": None,
         "agent_feedback_over_active": None,
-        "editor_assist_quality_over_active": None,
     }
     assert report["known_gaps"] == []
 

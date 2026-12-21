@@ -1,6 +1,5 @@
 import { buildRuntimeTelemetryFixture, buildRuntimeRunsFixture } from './helpers/runtime-telemetry-fixture';
 import { expect, test } from '@playwright/test';
-import { readFileSync } from 'node:fs';
 import {
   buildAdminApiEnvelope,
   buildAdminApiErrorEnvelope,
@@ -10,100 +9,6 @@ import {
   observeAdminBrowserEvidence,
   writeAdminVisualReceipt,
 } from './helpers/admin-visual-receipt';
-
-test('editorial quality detail remains available on the dedicated statistics view', async ({ page }) => {
-  await installAdminMocks(page);
-  await page.goto('/admin/troubleshooting?site=site-alpha');
-  await expect(page.locator('[data-ui="editor-assist-quality-panel"]')).toHaveCount(0);
-  await page.getByRole('main').getByRole('link', { name: /^(Runtime observation|运行观测)$/ }).click();
-  const qualityRequest = page.waitForRequest((request) => request.url().includes('/api/admin/editor-assist-quality') && request.url().includes('site_id=site-alpha'));
-  await page.locator('[data-ui="admin-observability-tabs"] a[href*="view=quality"]').click();
-  await qualityRequest;
-  await expect(page).toHaveURL(/view=quality/);
-  await expect(page).toHaveURL(/site=site-alpha/);
-  const qualityPanel = page.locator('[data-ui="editor-assist-quality-panel"]');
-  await expect(qualityPanel).toBeVisible();
-  await expect(qualityPanel).toContainText(/Exact adoption|精确采纳率/i);
-  await expect(qualityPanel.locator('[data-ui="editor-assist-quality-candidate-table"]')).toBeVisible();
-  const qualityTrend = qualityPanel.locator('[data-ui="editor-quality-trend-samples"]');
-  await expect(qualityTrend).not.toHaveAttribute('open', '');
-  await expect(qualityPanel.locator('[data-ui="editor-assist-quality-candidate-table"] tbody tr').first()).toBeInViewport();
-  await qualityTrend.locator('summary').press('Enter');
-  const intervals = qualityTrend.locator('tbody tr');
-  await expect(intervals).toHaveCount(7);
-  await expect(intervals.first().locator('td')).toHaveText(['8 / 8', '50% (4 / 8)', '25% (2 / 8)']);
-  await expect(intervals.last().locator('td')).toHaveText(['5 / 10', '40% (2 / 5)', '30% (3 / 10)']);
-  let releaseTask!: () => void;
-  const taskPending = new Promise<void>(resolve => { releaseTask = resolve; });
-  await page.route('**/api/admin/editor-assist-quality?*', async route => {
-    if (new URL(route.request().url()).searchParams.get('task_key') === 'content_summary') await taskPending;
-    await route.fallback();
-  });
-  await qualityPanel.getByLabel(/Task|任务/i).selectOption('content_summary');
-  await expect(qualityPanel.locator('[data-ui="editor-assist-quality-export"]')).toBeDisabled();
-  await expect(page).toHaveURL(/task=content_summary/);
-  releaseTask();
-  await expect(qualityPanel.locator('[data-ui="editor-assist-quality-export"]')).toBeEnabled();
-  const qualityReference = qualityPanel.locator('[data-ui="editor-quality-reference"]');
-  await expect(qualityReference).not.toHaveAttribute('open', '');
-  await qualityReference.locator('summary').press('Enter');
-  const downloadEvent = page.waitForEvent('download');
-  await qualityPanel.getByRole('button', { name: /Export JSON|导出 JSON/i }).click();
-  const download = await downloadEvent;
-  expect(download.suggestedFilename()).toBe('npcink-editor-assist-quality-content_summary-336h-2026-04-08.json');
-  const exported = JSON.parse(readFileSync((await download.path())!, 'utf8'));
-  expect(exported.contract_version).toBe('editor_assist_quality.v2');
-  expect(exported.filters).toEqual({ task_key: 'content_summary', window_hours: 336 });
-  expect(exported.read_only).toBe(true);
-});
-
-test('editor quality keeps sample sufficiency separate from candidate status', async ({ page }, testInfo) => {
-  await installAdminMocks(page);
-  await page.route('**/api/admin/editor-assist-quality*', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(buildAdminApiEnvelope({
-        generated_at: '2026-04-08T10:00:00Z',
-        totals: {
-          session_total: 5,
-          resolved_session_total: 3,
-          repeat_session_rate: 0,
-          exact_saved_rate: 0,
-          unmatched_saved_rate: 0,
-          expired_without_save_rate: 0,
-          sample_stage: 'insufficient',
-        },
-        trend: [],
-        issue_candidates: [],
-      })),
-    });
-  });
-
-  await page.goto('/admin/usage-statistics?view=quality&window=336');
-  const qualityPanel = page.locator('[data-ui="editor-assist-quality-panel"]');
-  await expect(qualityPanel).toContainText(/Too few samples to assess quality|样本不足，暂不能判断效果/i);
-  await expect(qualityPanel).toContainText(/insufficient|样本不足/i);
-  await expect(qualityPanel).not.toContainText(/No review candidate|无复核候选/i);
-  await expect(qualityPanel.getByText(/No interval trend evidence returned|当前样本未返回区间趋势证据/)).toBeVisible();
-  await expect(qualityPanel.getByText(/No editor-assist sessions in this window|当前时间窗没有编辑辅助会话/)).toHaveCount(0);
-  const sampleLimit = qualityPanel.locator('[data-ui="editor-quality-sample-limit"]');
-  await expect(sampleLimit).toBeVisible();
-  const rates = qualityPanel.locator('[data-ui="editor-quality-rate"]');
-  await expect(rates.first()).toBeVisible();
-  expect((await sampleLimit.boundingBox())!.y).toBeLessThan((await rates.first().boundingBox())!.y);
-  for (const width of [1440, 900]) {
-    await page.setViewportSize({ width, height: 1050 });
-    for (const theme of ['light', 'dark']) {
-      await page.evaluate(value => document.documentElement.classList.toggle('dark', value === 'dark'), theme);
-      await expect(sampleLimit).toBeVisible();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`quality-sample-${theme}-${width}.png`), fullPage: true, animations: 'disabled' });
-    }
-  }
-
-});
-
 
 const anomalyCode = 'hosted_model.provider_call_gap';
 const since = '2026-10-27T09:00:00Z';

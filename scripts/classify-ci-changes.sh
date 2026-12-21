@@ -73,7 +73,7 @@ for changed_file in "$@"; do
 	fi
 
 	case "${changed_file}" in
-		app/domain/commercial/mixins/_account_mixin.py|app/domain/commercial/mixins/_admin_mixin.py|app/api/routes/service.py|app/domain/runtime/service.py|app/domain/observability/plugin_event_history.py|app/domain/observability/plugin_events.py|app/domain/media_derivatives/metrics.py|app/domain/site_knowledge/metrics.py|app/domain/observability/editor_assist_quality.py|app/domain/agent_feedback/service.py|scripts/check-admin-window-capabilities.py)
+		app/domain/commercial/mixins/_account_mixin.py|app/domain/commercial/mixins/_admin_mixin.py|app/api/routes/service.py|app/domain/runtime/service.py|app/domain/observability/plugin_event_history.py|app/domain/observability/plugin_events.py|app/domain/media_derivatives/metrics.py|app/domain/site_knowledge/metrics.py|app/domain/agent_feedback/service.py|scripts/check-admin-window-capabilities.py)
 			frontend_backend_contracts_required=true
 			;;
 	esac

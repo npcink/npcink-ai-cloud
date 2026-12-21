@@ -16,7 +16,7 @@ describe('Admin navigation scope contracts', () => {
 
   it('respects plugin and feedback runtime limits and explains the changed scope', () => {
     const source = new URLSearchParams('window=2160&site=site-a');
-    for (const route of ['/admin/media-observability', '/admin/vector-observability', '/admin/usage-statistics?view=quality']) {
+    for (const route of ['/admin/media-observability', '/admin/vector-observability']) {
       expect(new URL(adminScopedNavigationHref(route, source), 'https://example.com').searchParams.get('window')).toBe('720');
       expect(adminNavigationWindowHint(route, source, 'zh-CN')).toContain('近 30 天');
     }
@@ -25,11 +25,6 @@ describe('Admin navigation scope contracts', () => {
     expect(adminScopedNavigationHref('/admin/agent-feedback', source)).toBe('/admin/agent-feedback?window=168&site=site-a');
     expect(adminNavigationWindowHint('/admin/agent-feedback', source, 'en')).toContain('last 7 days');
     expect(adminScopedNavigationHref('/admin/agent-feedback', new URLSearchParams())).toBe('/admin/agent-feedback?window=24');
-  });
-
-  it('keeps quality as a view of usage statistics', () => {
-    expect(adminScopedNavigationHref('/admin/usage-statistics?view=quality', new URLSearchParams('window=720&site=site-a')))
-      .toBe('/admin/usage-statistics?view=quality&window=720&site=site-a');
   });
 
   it('maps audit site scope without inventing an unsupported hour filter', () => {
@@ -83,13 +78,13 @@ describe('Admin navigation scope contracts', () => {
 });
 
 describe('Observation capability choices', () => {
-  it.each(['media', 'vector', 'quality'] as const)('%s never requests a silently truncated 90-day window', capability => {
+  it.each(['media', 'vector'] as const)('%s never requests a silently truncated 90-day window', capability => {
     expect(observationWindows(capability)).toEqual([336, 720]);
     expect(normalizeObservationWindow('2160', 336, capability)).toBe(720);
     expect(normalizeObservationWindow('bad', 336, capability)).toBe(336);
   });
-  it('distinguishes quality summaries and plugin history within the same route', () => {
-    expect(observationCapability('/admin/usage-statistics?view=quality&group=plugins')).toBe('quality');
+  it('distinguishes runtime and plugin history within the same route', () => {
+    expect(observationCapability('/admin/usage-statistics?view=quality&group=plugins')).toBe('pluginHistory');
     expect(observationCapability('/admin/usage-statistics?group=plugins')).toBe('pluginHistory');
     expect(observationCapability('/admin/usage-statistics')).toBe('runtime');
     expect(normalizeObservationWindow('2160')).toBe(2160);

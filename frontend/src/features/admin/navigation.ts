@@ -12,7 +12,6 @@ export const observationNavigation: readonly AdminNavigationItem[] = [
   { href: '/admin/plugin-observability', labelKey: 'admin.nav_plugin_observability', fallback: 'Plugin observability' },
   { href: '/admin/media-observability', labelKey: 'admin.nav_media_observability', fallback: 'Media observability' },
   { href: '/admin/vector-observability', labelKey: 'admin.nav_vector_observability', fallback: 'Vector observability' },
-  { href: '/admin/usage-statistics?view=quality', labelKey: 'admin.troubleshooting.quality_link', fallback: 'Editorial quality evidence' },
 ];
 
 export const diagnosticNavigation: readonly AdminNavigationItem[] = [
@@ -118,7 +117,7 @@ export function adminScopedNavigationHref(href: string, params: ScopeParams): st
     if (site) next.set('site', site);
   }
   if (route === '/admin/plugin-observability' && params.get('plugin')) next.set('plugin', params.get('plugin')!);
-  if ((route === '/admin/troubleshooting' || (route === '/admin/usage-statistics' && next.get('view') !== 'quality')) && params.get('function')) next.set('function', params.get('function')!);
+  if ((route === '/admin/troubleshooting' || route === '/admin/usage-statistics') && params.get('function')) next.set('function', params.get('function')!);
   if (route === '/admin/audit') {
     const site = params.get('site') || params.get('site_id');
     if (site) next.set('site_id', site);

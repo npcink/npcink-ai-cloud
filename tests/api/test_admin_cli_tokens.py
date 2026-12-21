@@ -202,7 +202,6 @@ def test_readonly_token_allowlist_is_operational_metadata_only(tmp_path: Path) -
             "/internal/admin/v1/accounts/acc_1/payment-orders",
             "/internal/admin/v1/support-requests/req_1/attachments/attachment_1",
             "/internal/admin/v1/provider-connections",
-            "/internal/admin/v1/editor-assist-quality",
         ):
             response = client.get(path, headers=headers)
             assert response.status_code == 403, (path, response.text)
@@ -482,45 +481,15 @@ def test_issuance_requires_platform_admin_cookie_session(tmp_path: Path) -> None
         dispose_engine(database_url)
 
 
-def test_cli_adoption_is_bounded_and_aggregate_only(tmp_path: Path, monkeypatch) -> None:
-    from app.domain.observability.plugin_events import PluginObservabilityService
-    from tests.api.test_editor_assist_quality_routes import _fixture_events
-
+def test_retired_editor_analysis_routes_are_not_available(tmp_path: Path) -> None:
     url, client = _build_admin_client(tmp_path)
-    path = "/internal/admin/v1/editor-adoption"
     try:
         headers = _cli_headers(str(_issue_token(client)["token"]))
         client.cookies.clear()
-        assert client.get(path).status_code == 401
-        with get_session(url) as session:
-            session.add(Site(site_id="site_alpha", name="site_alpha"))
-            session.commit()
-        PluginObservabilityService(url).ingest_events(
-            site_id="site_alpha",
-            key_id="key_default",
-            events=_fixture_events(),
-            received_at=datetime.now(UTC),
-        )
-        for query in (
-            "window_hours=721",
-            "include_payload=1",
-            "site_id=%20",
-            "site_id=a&site_id=b",
-        ):
-            assert client.get(f"{path}?{query}", headers=headers).status_code == 422
-        other = client.get(path + "?site_id=other", headers=headers).json()["data"]
-        assert other["session_total"] == 0 and other["tasks"] == []
-        result = client.get(path + "?site_id=site_alpha", headers=headers)
-        data = result.json()["data"]
-        assert data["session_total"] == 5 and not data["limited"]
-        assert sum(t["exact_saved_session_total"] for t in data["tasks"]) == 1
-        for key in ("quality_session_id", "run_id", "payload_json", "cost", "model_id"):
-            assert key not in result.text
-        monkeypatch.setattr(
-            "app.domain.observability.editor_assist_quality.ADOPTION_EVENT_LIMIT", 1
-        )
-        limited = client.get(path, headers=headers).json()["data"]
-        assert limited["limited"] and limited["tasks"] is None and limited["session_total"] is None
+        for name in ("editor-adoption", "editor-assist-quality"):
+            path = f"/internal/admin/v1/{name}"
+            assert path not in client.app.openapi()["paths"]
+            assert client.get(path, headers=headers).status_code == 404
     finally:
         dispose_engine(url)
 

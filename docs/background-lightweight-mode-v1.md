@@ -11,7 +11,6 @@ Scope: existing ops cadence, with no new scheduler, service, API or database.
 | Router diagnostics summary | 3600 seconds | Existing bounded read-only diagnostic batches |
 | Latency probe summary | 3600 seconds | Existing bounded latency evidence |
 | Provider degradation summary | 3600 seconds | Existing rule/metadata projection; effective hourly lookback at least 60 minutes |
-| Editor-assist quality analysis | Manual only | Existing seven-day metadata-only analysis and natural-sample gate |
 | Provider health scan | Unchanged, 900 seconds | Health freshness and routing support |
 | Usage rollup | Unchanged, 3600 seconds | Usage projections; live accounting/entitlement enforcement unaffected |
 | Retention/artifact cleanup and reconciliation | Unchanged | Data lifecycle, recovery and storage guarantees |
@@ -34,20 +33,11 @@ rollout must inspect these non-secret effective values and set the three
 intervals to 3600 explicitly when needed. This task does not alter any `.env.deploy` or live
 configuration. Do not set intervals to zero as a disabling mechanism.
 
-## Manual quality analysis
+## Retired quality analysis
 
-For a bounded historical read in an authorized runtime, use:
-
-```bash
-python -m app.ops.editor_assist_quality_status --window-hours 168
-```
-
-This does not start a worker or generate samples. Admin quality detail and
-CLI adoption counts have different scopes. Missing observations do not mean
-zero adoption. The cadence worker now accepts scheduled operation only;
-retired manual arguments fail before startup. Its summary covers the nine
-scheduled tasks only. Historical quality audit events are not freshness signals.
-
+V16 removes the manual read CLI and Web analysis. The cadence worker rejects
+retired manual arguments before startup. Historical quality audit events are
+not scheduled tasks or freshness signals.
 
 ## Verification and measurement
 

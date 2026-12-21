@@ -27,8 +27,7 @@ gap code `monitoring_state_projection_incomplete`.
 - Keep monitoring state unknown instead of treating an active key, a Cloud run,
   or an ordinary observability event as permission. WordPress remains the
   owner of that state.
-- Keep feedback event counts and editor-assist quality session counts as
-  separate sample units. Adding them together would overstate evidence.
+- `cloud_feedback_operational_status.v3` omits obsolete editor session metrics; missing reports are not rejections.
 
 ## Run
 
@@ -64,14 +63,11 @@ python -m app.ops.feedback_status --window-hours 168
 - `plugin_observability_on_enabled_window`: monitoring-enabled sites that also
   sent at least one ordinary plugin observability event.
 - `agent_feedback_window`: distinct sites that sent governed agent feedback.
-- `editor_assist_quality_window`: distinct sites that sent metadata-only
-  editor-assist quality events under `editor_assist_quality.v2`.
 - `coverage.plugin_observability_over_monitoring_enabled` uses the explicit
   monitoring-enabled population as its denominator. Active-runtime ratios
   remain available for comparison; `null` means the denominator is zero.
 - `sample_readiness`: `insufficient` below 5 samples, `validation` from 5,
-  `observation` from 50, and `decision` from 200. Agent feedback events and
-  editor-assist quality sessions remain separate sample units.
+  `observation` from 50, and `decision` from 200. This sample unit is Agent feedback events only.
 
 These stages indicate sample volume only. They are not statistical
 significance, release acceptance, or permission to mutate prompts, models,

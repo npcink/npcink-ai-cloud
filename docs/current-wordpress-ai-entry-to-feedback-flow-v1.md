@@ -1,5 +1,7 @@
 # WordPress AI 入口到反馈闭环：当前实现核对
 
+> V16 supersedes the historical editor-assist analysis instructions below. Do not run retired commands, require the removed APIs, or infer adoption from a successful call. See [retirement notes](paused-capabilities/feedback-slimming.md).
+
 Status: current implementation boundary check; verify runtime and connector
 evidence before treating it as acceptance proof.
 

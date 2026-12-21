@@ -16,20 +16,13 @@ from app.core.models import (
     UsageMeterEvent,
 )
 from app.domain.agent_feedback.contracts import AGENT_FEEDBACK_EVENT_KIND
-from app.domain.observability.editor_assist_quality import (
-    ADDON_PLUGIN_SLUG,
-    QUALITY_EVENT_KINDS,
-)
-from app.domain.observability.editor_assist_quality import (
-    CONTRACT_VERSION as EDITOR_ASSIST_QUALITY_CONTRACT_VERSION,
-)
 from app.domain.observability.plugin_events import (
     MONITORING_STATE_CONTRACT_VERSION,
     MONITORING_STATE_EVENT_KIND,
     MONITORING_STATE_PLUGIN_SLUG,
 )
 
-STATUS_CONTRACT_VERSION = "cloud_feedback_operational_status.v2"
+STATUS_CONTRACT_VERSION = "cloud_feedback_operational_status.v3"
 MINIMUM_VALIDATION_SAMPLE = 5
 MINIMUM_OBSERVATION_SAMPLE = 50
 MINIMUM_DECISION_SAMPLE = 200
@@ -123,35 +116,6 @@ class FeedbackOperationalStatusService:
                 end_at=current_time,
                 conditions=(UsageMeterEvent.event_kind == AGENT_FEEDBACK_EVENT_KIND,),
             )
-            quality_conditions = (
-                PluginObservabilityEvent.plugin_slug == ADDON_PLUGIN_SLUG,
-                PluginObservabilityEvent.event_kind.in_(QUALITY_EVENT_KINDS),
-                PluginObservabilityEvent.payload_json["quality_contract"].as_string()
-                == EDITOR_ASSIST_QUALITY_CONTRACT_VERSION,
-            )
-            quality_events, quality_sites, quality_last_at = self._event_summary(
-                session,
-                PluginObservabilityEvent,
-                PluginObservabilityEvent.received_at,
-                start_at=start_at,
-                end_at=current_time,
-                conditions=quality_conditions,
-            )
-            quality_sessions = self._count(
-                session,
-                select(
-                    func.count(
-                        func.distinct(
-                            PluginObservabilityEvent.payload_json["quality_session_id"].as_string()
-                        )
-                    )
-                ).where(
-                    *quality_conditions,
-                    PluginObservabilityEvent.received_at >= start_at,
-                    PluginObservabilityEvent.received_at <= current_time,
-                ),
-            )
-
         return {
             "artifact_type": "cloud_feedback_operational_status",
             "contract_version": STATUS_CONTRACT_VERSION,
@@ -171,7 +135,6 @@ class FeedbackOperationalStatusService:
                 "plugin_observability_window": plugin_sites,
                 "plugin_observability_on_enabled_window": (plugin_observability_on_enabled_sites),
                 "agent_feedback_window": feedback_sites,
-                "editor_assist_quality_window": quality_sites,
             },
             "events": {
                 "monitoring_state_projection_total": monitoring_projection_events,
@@ -182,9 +145,6 @@ class FeedbackOperationalStatusService:
                 "plugin_observability_last_at": self._format_datetime(plugin_last_at),
                 "agent_feedback_total": feedback_events,
                 "agent_feedback_last_at": self._format_datetime(feedback_last_at),
-                "editor_assist_quality_total": quality_events,
-                "editor_assist_quality_session_total": quality_sessions,
-                "editor_assist_quality_last_at": self._format_datetime(quality_last_at),
             },
             "coverage": {
                 "active_over_connected": self._ratio(active_runtime_sites, connected_sites),
@@ -204,21 +164,12 @@ class FeedbackOperationalStatusService:
                     feedback_sites,
                     active_runtime_sites,
                 ),
-                "editor_assist_quality_over_active": self._ratio(
-                    quality_sites,
-                    active_runtime_sites,
-                ),
             },
             "sample_readiness": {
                 "agent_feedback": {
                     "unit": "event",
                     "count": feedback_events,
                     "stage": self._sample_stage(feedback_events),
-                },
-                "editor_assist_quality": {
-                    "unit": "quality_session",
-                    "count": quality_sessions,
-                    "stage": self._sample_stage(quality_sessions),
                 },
             },
             "known_gaps": (
