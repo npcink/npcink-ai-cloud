@@ -101,7 +101,7 @@ This lifecycle is separate from the existing generic site-knowledge sync buffer.
 
 For the same signed search, set `input.search_surface=wordpress_native_articles_v1`,
 `intent=site_search`, `result_granularity=document`, `filters={"post_types":["post"],"source_types":["post"],"status":["publish"]}`
-and `max_results` 1–5 (default 5). Unknown or conflicting surfaces fail before admission;
+and `max_results` 1–50 (default 5). Only the ID projection expands, not the managed three-pair rerank window. Unknown or conflicting surfaces fail before admission;
 omitting the marker preserves ordinary search. Keep `write_posture=suggestion_only` and
 `direct_wordpress_write=false`. Example successful `data` excerpt (synthetic):
 
