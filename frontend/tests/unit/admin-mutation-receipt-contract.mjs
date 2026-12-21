@@ -33,12 +33,24 @@ assert.match(
   'backend mutation receipts must declare their audit persistence state'
 );
 
-assert.ok(
-  Array.from(
-    backendRouteSource.matchAll(/audit_state="persisted" if audit_event else "unavailable"/g)
-  ).length >= 10,
-  'best-effort Admin audit writers must report unavailable evidence instead of claiming persistence'
-);
+// Check each live writer independently: duplicate receipts in one route must not
+// compensate for missing audit evidence in a different route.
+const handlers = backendRouteSource.split(/^async def /m);
+for (const name of [
+  'update_admin_site_knowledge_vector_store',
+  'create_admin_provider_connection',
+  'update_admin_provider_connection',
+  'delete_admin_provider_connection',
+  'test_admin_provider_connection',
+  'approve_admin_provider_connection_image_host',
+  'create_admin_provider_connection_image_delivery_probe',
+  'update_admin_hosted_runtime_profiles',
+]) {
+  const handler = handlers.find(source => source.startsWith(`${name}(`));
+  assert.ok(handler, `missing audit writer: ${name}`);
+  assert.match(handler, /audit_state="persisted" if audit_event else "unavailable"/,
+    `${name} must not claim persistence without audit evidence`);
+}
 
 assert.match(
   receiptSource,
