@@ -286,7 +286,7 @@ assert.match(
 );
 assert.match(
   vectorSettingsPageSource,
-  /<BackofficeConfigurationHeader[\s\S]*secondaryAction=\{[\s\S]*href="\/admin\/vector-observability"[\s\S]*summaryItems=\{\[/,
+  /<BackofficeConfigurationHeader[\s\S]*secondaryAction=\{[\s\S]*href="\/admin\/vector-observability"[\s\S]*summaryItems=\{articleDraft \? \[\] : \[[\s\S]*admin\.vector_settings\.retrieval_check/,
   'vector settings must keep diagnostics secondary to configuration work'
 );
 assert.match(
