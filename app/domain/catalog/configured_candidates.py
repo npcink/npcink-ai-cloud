@@ -55,6 +55,8 @@ def merge_configured_catalog_candidates(
             continue
         seen_model_ids.add(catalog_model_id)
         preview_model = preview_models.get(catalog_model_id, {})
+        if str(preview_model.get("feature") or "").strip().lower() in {"audio", "audio_generation"}:
+            continue  # Retired candidates must not fall through to text.
         if isinstance(adapter, OpenAIProviderAdapter):
             candidate = adapter.build_configured_catalog_candidate(
                 selected_model_id, preview=preview_model,
@@ -120,7 +122,7 @@ def merge_configured_catalog_candidates(
 
 def _configured_candidate_feature(model_id: str, preview_model: dict[str, Any]) -> str:
     preview_feature = str(preview_model.get("feature") or "").strip().lower()
-    if preview_feature in {"text", "vision", "embedding", "image_generation", "audio_generation"}:
+    if preview_feature in {"text", "vision", "embedding", "image_generation"}:
         return preview_feature
     model_key = model_id.lower()
     if any(keyword in model_key for keyword in LEGACY_IMAGE_MODEL_HINTS):
@@ -133,8 +135,6 @@ def _configured_candidate_endpoint(feature: str) -> str:
         return "image_generations"
     if feature == "embedding":
         return "embeddings"
-    if feature == "audio_generation":
-        return "audio_speech"
     return "responses"
 
 

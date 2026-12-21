@@ -35,7 +35,7 @@ def context(action="message", key="support-intent", target="sr_reply", actor="ad
         trace_id="synthetic",
         idempotency_key=key,
         method="PATCH" if action == "status" else "POST",
-        path=f"/internal/service/admin/support-requests/{target}{suffix}",
+        path=f"/internal/admin/v1/support-requests/{target}{suffix}",
         actor_kind="platform_admin",
         actor_ref=actor,
     )
@@ -94,7 +94,7 @@ def test_actor_action_path_and_target_are_bound(support_db):
     with pytest.raises(CommercialConflictError):
         send(
             service,
-            replace(context(), path="/internal/service/admin/support-requests/other/messages"),
+            replace(context(), path="/internal/admin/v1/support-requests/other/messages"),
         )
     second = send(service, context(actor="other"))
     assert first["message"]["message_id"] != second["message"]["message_id"]

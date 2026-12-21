@@ -105,19 +105,6 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
             ),
         ),
         (
-            "validate_cloud_batch_runtime_contract",
-            _request(
-                ability_name="npcink-cloud/analyze-nightly-content-batch",
-                contract_version="cloud_batch_runtime_request.v1",
-                execution_pattern="whole_run_offload",
-                input_payload={
-                    "contract_version": "cloud_batch_runtime_request.v1",
-                    "items": [{}],
-                    "direct_wordpress_write": False,
-                },
-            ),
-        ),
-        (
             "validate_image_source_contract",
             _request(
                 ability_name="npcink-cloud/search-image-source",
@@ -131,18 +118,6 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
             ),
         ),
         (
-            "validate_audio_generation_contract",
-            _request(
-                ability_name="npcink-cloud/generate-audio",
-                contract_version="audio_generation_request.v1",
-                execution_kind="audio_generation",
-                input_payload={
-                    "contract_version": "audio_generation_request.v1",
-                    "text": "A short narration.",
-                },
-            ),
-        ),
-        (
             "validate_image_generation_contract",
             _request(
                 ability_name="npcink-cloud/generate-image",
@@ -152,32 +127,6 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
                     "contract_version": "image_generation_request.v1",
                     "prompt": "An editorial illustration of a writing desk.",
                     "resolution": "medium",
-                },
-            ),
-        ),
-        (
-            "validate_media_batch_plan_contract",
-            _request(
-                ability_name="npcink-cloud/plan-media-derivative-batch",
-                contract_version="media_derivative_batch_plan_request.v1",
-                input_payload={
-                    "contract_version": "media_derivative_batch_plan_request.v1",
-                    "user_request": "Plan reviewable image derivatives.",
-                    "direct_wordpress_write": False,
-                },
-            ),
-        ),
-        (
-            "validate_site_ops_analysis_contract",
-            _request(
-                ability_name="npcink-cloud/analyze-site-ops",
-                contract_version="site_ops_cloud_analysis_request.v1",
-                input_payload={
-                    "contract_version": "site_ops_cloud_analysis_request.v1",
-                    "write_posture": "suggestion_only",
-                    "direct_wordpress_write": False,
-                    "core_proposal_created": False,
-                    "input": {"sample_summaries": {}, "local_findings": []},
                 },
             ),
         ),
@@ -214,8 +163,7 @@ def _family_requests() -> list[tuple[str, RuntimeRequest]]:
 
 
 @pytest.mark.parametrize("family", [
-    "cloud_batch_runtime", "image_source", "audio_generation", "image_generation",
-    "media_batch_plan", "media_governance_audit", "site_ops_analysis",
+    "image_source", "image_generation",
     "image_context_evidence", "web_search",
 ])
 def test_family_rejects_unknown_ability_before_payload_pattern_and_limits(family: str) -> None:

@@ -26,7 +26,7 @@ def test_operator_profile_preserves_newer_suspension_and_metadata(tmp_path: Path
     assert created.status_code == 200
     stale = created.json()["data"]
     suspended = client.post(
-        f"/internal/service/admin/accounts/{account_id}/suspend",
+        f"/internal/admin/v1/accounts/{account_id}/suspend",
         json={"reason": "concurrent billing hold"},
         headers=build_internal_headers(idempotency_key="profile-concurrent-suspend"),
     )
@@ -40,7 +40,7 @@ def test_operator_profile_preserves_newer_suspension_and_metadata(tmp_path: Path
         session.commit()
     assert stale["status"] == "active"
     updated = client.patch(
-        f"/internal/service/admin/accounts/{account_id}/operator-profile",
+        f"/internal/admin/v1/accounts/{account_id}/operator-profile",
         json={"operator_display_name": "  Operator alias  ", "operator_note": "  new note  "},
         headers=build_internal_headers(idempotency_key="profile-save-after-suspend"),
     )
@@ -57,7 +57,7 @@ def test_operator_profile_preserves_newer_suspension_and_metadata(tmp_path: Path
     # Partial fields preserve an existing alias; explicit blank clears just that field.
     for index, fields in enumerate(({"operator_note": "next note"}, {"operator_note": " "})):
         response = client.patch(
-            f"/internal/service/admin/accounts/{account_id}/operator-profile",
+            f"/internal/admin/v1/accounts/{account_id}/operator-profile",
             json=fields,
             headers=build_internal_headers(idempotency_key=f"profile-partial-{index}"),
         )
@@ -81,14 +81,14 @@ def test_suspend_then_restore_preserve_previously_saved_operator_fields(tmp_path
         headers=build_internal_headers(idempotency_key="reverse-create"),
     )
     profile = client.patch(
-        "/internal/service/admin/accounts/acct_order/operator-profile",
+        "/internal/admin/v1/accounts/acct_order/operator-profile",
         json={"operator_note": "saved first", "operator_display_name": "Alias"},
         headers=build_internal_headers(idempotency_key="reverse-profile"),
     )
     assert profile.status_code == 200
     for action in ("suspend", "restore"):
         result = client.post(
-            f"/internal/service/admin/accounts/acct_order/{action}",
+            f"/internal/admin/v1/accounts/acct_order/{action}",
             json={"reason": "hold"},
             headers=build_internal_headers(idempotency_key=f"reverse-{action}"),
         )
@@ -103,7 +103,7 @@ def test_operator_profile_rejects_full_object_and_missing_or_unauthorized_accoun
     tmp_path: Path,
 ) -> None:
     database_url, client = _build_client(tmp_path, providers={})
-    endpoint = "/internal/service/admin/accounts/absent/operator-profile"
+    endpoint = "/internal/admin/v1/accounts/absent/operator-profile"
     assert client.patch(endpoint, json={"operator_note": "x"}).status_code == 401
     assert (
         client.patch(
@@ -135,7 +135,7 @@ def test_credit_adjustment_confirmation_is_exact_read_only_and_replay_safe(
         database_url, site_id="credit_safety", budgets={"max_ai_credits_per_period": 500}
     )
     account_id = "acct_credit_safety"
-    endpoint = f"/internal/service/admin/accounts/{account_id}/credit-ledger/adjustments"
+    endpoint = f"/internal/admin/v1/accounts/{account_id}/credit-ledger/adjustments"
     operation_id = "credit-safety-operation"
     confirmation = f"{endpoint}/{operation_id}"
     assert client.get(confirmation).status_code == 401
@@ -201,7 +201,7 @@ def test_credit_adjustment_confirmation_is_exact_read_only_and_replay_safe(
         headers=build_internal_headers(idempotency_key="credit-other-create"),
     )
     other = client.get(
-        f"/internal/service/admin/accounts/acct_other/credit-ledger/adjustments/{operation_id}",
+        f"/internal/admin/v1/accounts/acct_other/credit-ledger/adjustments/{operation_id}",
         headers=build_internal_headers(),
     )
     assert other.json()["data"]["state"] == "unconfirmed"
@@ -230,7 +230,7 @@ def test_credit_adjustment_confirmation_is_exact_read_only_and_replay_safe(
 def test_credit_business_rejection_has_no_successful_confirmation(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path, providers={})
     seed_site_auth(database_url, site_id="credit_rejected")
-    endpoint = "/internal/service/admin/accounts/acct_credit_rejected/credit-ledger/adjustments"
+    endpoint = "/internal/admin/v1/accounts/acct_credit_rejected/credit-ledger/adjustments"
     result = client.post(
         endpoint,
         json={"event_type": "grant", "ai_credit_delta": -1, "reason": "invalid grant"},

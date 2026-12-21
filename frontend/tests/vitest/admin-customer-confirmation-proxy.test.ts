@@ -14,7 +14,7 @@ it('creation confirmation requires account capability and forwards only to the e
     const response = await GET(new NextRequest('https://cloud.test/api/admin/accounts/creation-operations/op_123?primary_email=owner%40example.com', { headers: { cookie: 'npcink_admin_session_token=test' } }), { params: Promise.resolve({ path }) });
     expect(response.status).toBe(allowed ? 200 : 403);
     expect(fetchMock).toHaveBeenCalledTimes(allowed ? 2 : 1);
-    if (allowed) expect(fetchMock).toHaveBeenLastCalledWith('http://api:8000/internal/service/admin/accounts/creation-operations/op_123?primary_email=owner%40example.com', expect.objectContaining({ method: 'GET' }));
+    if (allowed) expect(fetchMock).toHaveBeenLastCalledWith('http://api:8000/internal/admin/v1/accounts/creation-operations/op_123?primary_email=owner%40example.com', expect.objectContaining({ method: 'GET' }));
     const write = await POST(new NextRequest('https://cloud.test/api/admin/accounts/creation-operations/op_123', { method: 'POST', headers: { cookie: 'npcink_admin_session_token=test' }, body: '{}' }), { params: Promise.resolve({ path }) });
     expect(write.status).toBe(404);
   }

@@ -66,7 +66,7 @@ def test_cli_talks_only_get_to_a_local_fake_server(
         assert exit_code == 0
         assert json.loads(output.getvalue())["source"] == "fake-server"
         assert _Handler.seen["method"] == "GET"
-        assert _Handler.seen["path"] == "/internal/service/admin/overview"
+        assert _Handler.seen["path"] == "/internal/admin/v1/overview"
         assert _Handler.seen["authorization"] == f"Bearer {TOKEN}"
     finally:
         server.shutdown()
@@ -81,7 +81,7 @@ def test_cli_requires_the_final_api_url(capsys: pytest.CaptureFixture[str]) -> N
         base_url = f"http://127.0.0.1:{server.server_address[1]}/redirect"
         assert run(["overview", "--base-url", base_url], environ={"NPCINK_CLOUD_TOKEN": TOKEN}) == 5
         assert json.loads(capsys.readouterr().err)["error_code"] == "cli.redirect_refused"
-        assert _Handler.seen["path"] == "/redirect/internal/service/admin/overview"
+        assert _Handler.seen["path"] == "/redirect/internal/admin/v1/overview"
     finally:
         server.shutdown()
         server.server_close()

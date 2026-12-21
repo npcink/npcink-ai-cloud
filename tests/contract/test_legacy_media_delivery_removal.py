@@ -29,12 +29,15 @@ def test_b4b2_removes_legacy_audio_asset_and_download_surfaces() -> None:
     assert '@router.post("/media/artifacts/{artifact_id}/delivery-ack")' in route_source
 
 
-def test_b4b2_keeps_audio_generation_and_runtime_evidence() -> None:
-    audio_contract_source = (APP / "domain/audio_generation/contracts.py").read_text(
+def test_b4b2_keeps_audio_result_and_runtime_evidence_only() -> None:
+    assert not (APP / "domain/audio_generation/contracts.py").exists()
+    assert not (APP / "domain/audio_generation/artifacts.py").exists()
+    audio_contract_source = (APP / "domain/media_artifacts/projection.py").read_text(
         encoding="utf-8"
     )
     models_source = (APP / "core/models.py").read_text(encoding="utf-8")
 
-    assert "audio_generation_request.v1" in audio_contract_source
+    assert "audio_generation_request.v1" not in audio_contract_source
+    assert "audio_generation_result.v1" in audio_contract_source
     assert "MediaArtifactDelivery" in models_source
     assert "UsageMeterEvent" in models_source

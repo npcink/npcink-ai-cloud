@@ -31,7 +31,7 @@ CONTEXT = ServiceAuditContext(
     trace_id="notice-test",
     idempotency_key="notice-test",
     method="POST",
-    path="/internal/service/admin/customer-notifications",
+    path="/internal/admin/v1/customer-notifications",
     actor_kind="platform_admin",
     actor_ref="operator-one",
 )

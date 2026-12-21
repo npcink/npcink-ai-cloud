@@ -2,32 +2,22 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-const root = process.cwd();
-const panelSource = readFileSync(
-  resolve(root, 'src/components/portal/PortalPluginMonitoringPanel.tsx'),
-  'utf8'
-);
-const i18nSource = readFileSync(resolve(root, 'src/lib/i18n.ts'), 'utf8');
+const source = path => readFileSync(resolve(process.cwd(), 'src', path), 'utf8');
+const display = source('lib/portal-monitoring-display.ts');
+const status = source('components/portal/PortalSiteServiceStatus.tsx');
+const client = source('lib/portal-client.ts');
+const i18n = source('lib/i18n.ts');
 
-assert.match(
-  panelSource,
-  /function customerAttentionCopy[\s\S]*plugin_observability\.inactive[\s\S]*plugin_observability\.top_error/,
-  'Portal plugin monitoring must map stable diagnostic codes to customer-readable copy'
-);
-assert.doesNotMatch(
-  panelSource,
-  />\{item\.title\}<|>\{item\.detail\}<|\{item\.suggested_action\}/,
-  'Portal plugin monitoring must not render raw backend English diagnostic prose'
-);
-assert.match(
-  panelSource,
-  /customerHealthSummary\(health\.status, t\)[\s\S]*digestHeadline[\s\S]*digestBullets/,
-  'Portal plugin monitoring health and digest must use localized customer copy'
-);
-assert.match(
-  i18nSource,
-  /'portal\.monitoring\.attention_inactive_title': 'No recent connection activity'[\s\S]*'portal\.monitoring\.attention_inactive_title': '近期没有连接活动'/,
-  'Portal monitoring customer copy must be localized in English and Chinese'
-);
+assert.match(client, /\/monitoring-overview/);
+assert.doesNotMatch(client, /\/(?:plugin|media)-observability|Portal(?:Plugin|Media)Observability/);
+assert.match(display, /getPortalCustomerIssueTitle[\s\S]*customer_issue_general/);
+assert.match(display, /getPortalCustomerIssueDetail[\s\S]*customer_issue_detail/);
+assert.doesNotMatch(display, /return item\.(?:title|detail|suggested_action)\b/);
+assert.doesNotMatch(status, /\{item\.(?:title|detail|suggested_action)\}/);
+assert.match(status, /hasPortalRuntimeSuccessWithoutPluginReports[\s\S]*reporting_gap_runtime_ok/);
+for (const key of ['customer_issue_general', 'customer_issue_detail', 'reporting_gap_runtime_ok']) {
+  const [en, zh] = i18n.split("'zh-CN': {");
+  for (const locale of [en, zh]) assert.ok(locale.includes(`'portal.monitoring.${key}':`), key);
+}
 
 console.log('portal_monitoring_customer_copy_contract: ok');

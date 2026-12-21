@@ -48,7 +48,7 @@ existing authenticated account flow. HTML QQ denial returns to
 `/portal/register?reason=registration_closed`; this query is presentation only
 and cannot authorize registration.
 
-The additive internal PATCH `/internal/service/admin/service-settings/portal-registration`
+The additive internal PATCH `/internal/admin/v1/service-settings/portal-registration`
 requires existing internal authorization and an idempotency key. The browser
 proxy exposes only that method/path under the existing service-settings Admin
 authority. Both fields are required; extra fields and invalid email entries are

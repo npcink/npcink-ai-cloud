@@ -49,7 +49,6 @@ for (const route of [
   '/admin/media-observability',
   '/admin/vector-observability',
   '/admin/agent-feedback',
-  '/admin/ai-advisor',
 ]) {
   assert.match(layout, new RegExp(`href: '${route}'`), `${route} must be discoverable in the quick switcher`);
 }

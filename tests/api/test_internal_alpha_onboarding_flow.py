@@ -178,7 +178,7 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
     )
     _post_internal(
         client,
-        "/internal/service/admin/accounts/acct_alpha_flow/subscription",
+        "/internal/admin/v1/accounts/acct_alpha_flow/subscription",
         json_payload={
             "subscription_id": "sub_alpha_flow",
             "account_id": "acct_alpha_flow",
@@ -319,7 +319,7 @@ def test_internal_alpha_onboarding_flow_closes_admin_addon_usage_audit(
     run_id = execute_data["run_id"]
 
     admin_account_response = client.get(
-        "/internal/service/admin/accounts/acct_alpha_flow",
+        "/internal/admin/v1/accounts/acct_alpha_flow",
         headers=_internal_headers(),
     )
     assert admin_account_response.status_code == 200, admin_account_response.text

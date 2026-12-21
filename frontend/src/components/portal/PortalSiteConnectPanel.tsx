@@ -9,7 +9,6 @@ import { ApiError } from '@/lib/errors';
 import { formatDate } from '@/lib/utils';
 import { portalClient, type PortalAddonConnectionAccount, type AddonActivationPreview } from '@/lib/portal-client';
 import { resolveDefaultAddonAccountId } from '@/lib/portal-addon-account-default';
-import { recordPortalJourneyBestEffort } from '@/lib/portal-customer-journey';
 import {
   formatPortalErrorMessage,
   formatPortalErrorReference,
@@ -216,12 +215,6 @@ export function PortalSiteConnectPanel({
         activate: true,
         replace_site_ids: replacementIds,
       });
-      await recordPortalJourneyBestEffort(
-        response.data.site_id,
-        'site_connect',
-        'succeeded',
-        { deadlineMs: 300 }
-      );
       window.location.assign(response.data.redirect_url);
     } catch (error) {
       setPreviewVersion(version => version + 1);

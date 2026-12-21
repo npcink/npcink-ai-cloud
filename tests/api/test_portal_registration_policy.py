@@ -20,7 +20,7 @@ from tests.api.test_portal_routes import (
 )
 from tests.conftest import build_internal_headers
 
-POLICY_PATH = "/internal/service/admin/service-settings/portal-registration"
+POLICY_PATH = "/internal/admin/v1/service-settings/portal-registration"
 
 
 def save_policy(client: Any, *, public: bool = False, emails: list[str] | None = None) -> Any:
@@ -36,7 +36,7 @@ def save_policy(client: Any, *, public: bool = False, emails: list[str] | None =
 def test_policy_defaults_validation_and_private_admin_read(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
     initial = client.get(
-        "/internal/service/admin/service-settings", headers=build_internal_headers()
+        "/internal/admin/v1/service-settings", headers=build_internal_headers()
     ).json()["data"]["settings"]["portal_registration"]
     assert initial["config"] == {"public_registration_enabled": True, "email_allowlist": []}
     valid = {"public_registration_enabled": False, "email_allowlist": []}
@@ -59,7 +59,7 @@ def test_policy_defaults_validation_and_private_admin_read(tmp_path: Path) -> No
             POLICY_PATH, headers=build_internal_headers(idempotency_key=uuid4().hex), json=invalid
         ).status_code in {400, 422}
     readback = client.get(
-        "/internal/service/admin/service-settings", headers=build_internal_headers()
+        "/internal/admin/v1/service-settings", headers=build_internal_headers()
     ).json()["data"]["settings"]["portal_registration"]
     assert readback["config"] == saved["config"]
 
@@ -134,7 +134,7 @@ def test_outstanding_code_cannot_bypass_current_policy(tmp_path: Path, change: s
             row.config_json = {"public_registration_enabled": "false", "email_allowlist": []}
             session.commit()
         projected = client.get(
-            "/internal/service/admin/service-settings", headers=build_internal_headers()
+            "/internal/admin/v1/service-settings", headers=build_internal_headers()
         ).json()["data"]["settings"]["portal_registration"]
         assert projected["status"] == "error"
         assert projected["config"]["public_registration_enabled"] is False

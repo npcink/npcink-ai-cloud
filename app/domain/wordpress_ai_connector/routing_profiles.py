@@ -27,7 +27,6 @@ HOSTED_PROFILE_CONTRACT = MappingProxyType({
 })
 
 WP_AI_CONNECTOR_IMAGE_EDITING_PROFILE_ID = "wp-ai.image-editing"
-WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID = "wp-ai.audio-generation"
 
 TEXT_MODEL_PROFILE_IDS = TEXT_MODEL_CONSUMER_PROFILE_IDS | {WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID}
 
@@ -162,26 +161,6 @@ WP_AI_CONNECTOR_PROFILE_SPECS: tuple[WordPressAIConnectorProfileSpec, ...] = (
         description=(
             "Cloud-managed single-reference image editing for the WordPress AI "
             "media library feature."
-        ),
-    ),
-    WordPressAIConnectorProfileSpec(
-        profile_id=WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-        group_id="audio_generation",
-        routing_intent="audio.generation",
-        label="Audio generation",
-        execution_kind="audio_generation",
-        tasks=(
-            "article_narration",
-            "article_audio_summary",
-        ),
-        ordered_tiers=("default", "balanced", "narration", "quality"),
-        timeout_ms=90_000,
-        max_timeout_ms=120_000,
-        allow_fallback=True,
-        max_retries=0,
-        description=(
-            "Audio model used to generate WordPress article narration and audio "
-            "summary playback."
         ),
     ),
 )

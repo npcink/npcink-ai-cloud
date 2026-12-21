@@ -16,7 +16,7 @@ from app.domain.site_compliance import (
     SiteComplianceAdminService,
 )
 
-router = APIRouter(prefix="/admin/site-compliance")
+router = APIRouter(prefix="/site-compliance")
 
 
 class SiteComplianceDraftPayload(BaseModel):

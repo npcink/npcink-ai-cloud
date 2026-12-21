@@ -16,6 +16,7 @@ from app.core.models import (
 )
 from app.core.services import CloudServices
 from app.domain.commercial.service import CommercialService
+from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
 from tests.conftest import (
     TEST_ADMIN_SESSION_SECRET,
     TEST_INTERNAL_AUTH_TOKEN,
@@ -256,12 +257,12 @@ def _seed_media_metrics(database_url: str) -> None:
         session.commit()
 
 
-def test_portal_media_observability_returns_current_site_summary(tmp_path: Path) -> None:
+def test_portal_overview_media_returns_current_site_summary(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_media_metrics(database_url)
 
     response = client.get(
-        "/portal/v1/sites/site-media-portal-001/media-observability?window_hours=24",
+        "/portal/v1/sites/site-media-portal-001/monitoring-overview?window_hours=24",
         headers=build_portal_headers(),
     )
 
@@ -269,9 +270,6 @@ def test_portal_media_observability_returns_current_site_summary(tmp_path: Path)
     envelope = response.json()
     assert envelope["status"] == "ok"
     data = envelope["data"]
-    assert data["contract_version"] == "magick-media-observability-summary-v2"
-    assert data["workflow_metadata"]["workflow_id"] == ("media_derivative_artifact_generation")
-    assert data["workflow_metadata"]["direct_wordpress_write"] is False
     assert data["site_id"] == "site-media-portal-001"
     assert {
         "account_id",
@@ -282,6 +280,10 @@ def test_portal_media_observability_returns_current_site_summary(tmp_path: Path)
         "site_admin_ref",
         "member_ref",
     }.isdisjoint(data)
+    assert data["activity"]["media_jobs_total"] == 1
+    assert "sites" not in data
+    data = MediaDerivativeObservabilityService(database_url).get_summary(site_id=data["site_id"])
+    assert data["contract_version"] == "magick-media-observability-summary-v2"
     assert data["totals"]["jobs_total"] == 1
     assert data["totals"]["succeeded_total"] == 1
     assert data["totals"]["failed_total"] == 0
@@ -298,16 +300,15 @@ def test_portal_media_observability_returns_current_site_summary(tmp_path: Path)
     assert data["totals"]["active_artifact_count"] == 1
     assert data["formats"][0]["target_format"] == "webp"
     assert data["errors"] == []
-    assert "sites" not in data
     assert "storage_key" not in str(data)
 
 
-def test_portal_media_observability_rejects_other_site(tmp_path: Path) -> None:
+def test_portal_overview_media_rejects_other_site(tmp_path: Path) -> None:
     database_url, client = _build_client(tmp_path)
     _seed_media_metrics(database_url)
 
     response = client.get(
-        "/portal/v1/sites/site-media-portal-002/media-observability?window_hours=24",
+        "/portal/v1/sites/site-media-portal-002/monitoring-overview?window_hours=24",
         headers=build_portal_headers(),
     )
 

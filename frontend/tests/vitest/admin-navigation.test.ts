@@ -41,10 +41,6 @@ describe('Admin navigation scope contracts', () => {
     expect(adminScopedNavigationHref('/admin/troubleshooting', target.searchParams)).toBe('/admin/troubleshooting?window=336&site=site-a');
   });
 
-  it('transfers advisor site and supported scope without inventing a time filter', () => {
-    expect(adminScopedNavigationHref('/admin/ai-advisor', new URLSearchParams('window=720&site=site-a&scope=provider'))).toBe('/admin/ai-advisor?site=site-a');
-  });
-
   it('keeps supported legacy windows and identifies an adjusted destination', () => {
     const source = new URLSearchParams('window=24');
     expect(adminScopedNavigationHref('/admin/plugin-observability', source)).toBe('/admin/plugin-observability?window=24');
@@ -74,7 +70,7 @@ describe('Admin navigation scope contracts', () => {
 
   it('assigns evidence pages to the correct parent without claiming unrelated routes', () => {
     expect(adminSecondaryParentHref('/admin/plugin-observability')).toBe('/admin/usage-statistics');
-    for (const route of ['/admin/audit', '/admin/agent-feedback', '/admin/ai-advisor']) {
+    for (const route of ['/admin/audit', '/admin/agent-feedback']) {
       expect(adminSecondaryParentHref(route)).toBe('/admin/troubleshooting');
     }
     expect(adminSecondaryParentHref('/admin/accounts')).toBe('/admin/accounts');
@@ -85,7 +81,6 @@ describe('Admin navigation scope contracts', () => {
     expect(adminSecondaryParentHref('/admin/plugin-observability-unknown')).toBeNull();
   });
 });
-
 
 describe('Observation capability choices', () => {
   it.each(['media', 'vector', 'quality'] as const)('%s never requests a silently truncated 90-day window', capability => {

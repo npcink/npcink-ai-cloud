@@ -58,6 +58,8 @@ npcink audit events --event-kind runtime.called --limit 10
 npcink audit summary --window-minutes 60
 ```
 
+### 0.1.6：管理 API 切换到 `/internal/admin/v1`，审计事件仍走 `/internal/service/audit-events`。请与对应 Cloud 候选一起更新。
+
 ### 0.1.5：按固定窗口续查运行事件
 
 ```bash

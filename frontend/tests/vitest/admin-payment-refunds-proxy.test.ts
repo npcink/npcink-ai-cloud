@@ -39,7 +39,7 @@ it.each([false, true])('forwards only the exact account order contract (write=%s
   const path = ['accounts', 'acct_test', 'payment-orders', ...(write ? ['order_test', 'refunds'] : [])];
   expect((await call(path, write)).status).toBe(200);
   expect(fetchMock).toHaveBeenLastCalledWith(
-    `http://api:8000/internal/service/admin/${path.join('/')}`,
+    `http://api:8000/internal/admin/v1/${path.join('/')}`,
     expect.objectContaining({ method: write ? 'POST' : 'GET' }),
   );
 });

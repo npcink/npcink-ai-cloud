@@ -124,7 +124,7 @@ def setup_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, .
 
 def post(client: Any, key: str = "test-model", **overrides: Any) -> Any:
     return client.post(
-        "/internal/service/admin/provider-connections/local/model-tests",
+        "/internal/admin/v1/provider-connections/local/model-tests",
         headers=build_internal_headers(idempotency_key=key),
         json={"model_id": "model", "prompt": "private-input", **overrides},
     )
@@ -408,7 +408,7 @@ def test_unsaved_or_disabled_models_never_dispatch(
 def test_auth_validation_budget_and_safe_failure(tmp_path: Path, monkeypatch: Any) -> None:
     database_url, client, requests = setup_model(tmp_path, monkeypatch)
     configure_trial(database_url)
-    url = "/internal/service/admin/provider-connections/local/model-tests"
+    url = "/internal/admin/v1/provider-connections/local/model-tests"
     assert client.post(url, json={"model_id": "model", "prompt": "hello"}).status_code == 401
     assert post(client, prompt="  ").status_code == 422
     assert post(client, capability="embedding").status_code == 422
@@ -479,7 +479,7 @@ def test_secretless_saved_connection_survives_redacted_preview_and_edit(
     }
     payload.update(provider_type="openai_compatible", credential="")
     response = client.post(
-        "/internal/service/admin/provider-connections/preview-catalog",
+        "/internal/admin/v1/provider-connections/preview-catalog",
         headers=build_internal_headers(idempotency_key="secretless-preview"),
         json=payload,
     )

@@ -8,9 +8,6 @@ from typing import Any, cast
 import pytest
 
 from app.core.models import ProviderCallRecord, RunRecord
-from app.domain.cloud_batch_runtime.contracts import (
-    CLOUD_BATCH_RUNTIME_CLOUD_ABILITY,
-)
 from app.domain.runtime.models import RuntimeRequest
 from app.domain.runtime.run_projection import RuntimeRunProjector
 
@@ -224,11 +221,11 @@ def test_lifecycle_projects_callback_cancel_retention_and_task_backend() -> None
     }
 
 
-def test_failure_projection_marks_retry_exhaustion_and_cloud_batch_retry_source() -> None:
+def test_failure_projection_marks_retry_exhaustion_without_reopening_retired_inspection() -> None:
     projector = RuntimeRunProjector()
     run = _run(
         "failed",
-        ability_name=CLOUD_BATCH_RUNTIME_CLOUD_ABILITY,
+        ability_name="npcink-cloud/analyze-nightly-content-batch",
         error_code="provider.timeout",
         result_json={
             "execution_state": {
@@ -246,17 +243,17 @@ def test_failure_projection_marks_retry_exhaustion_and_cloud_batch_retry_source(
     run_state = projector.build_run_state_payload(run, provider_calls)
 
     assert failure.error_stage == "provider"
-    assert failure.retryable is True
+    assert failure.retryable is False
     assert failure.retry_exhausted is True
     assert run_state["partial_success"] is True
     assert run_state["retry"] == {
-        "retryable": True,
-        "retry_owner": "cloud_runtime",
+        "retryable": False,
+        "retry_owner": "operator_review",
         "retry_exhausted": True,
         "failed_action_ids": ["action_1"],
-        "operator_next_action": "retry_failed_cloud_analysis",
-        "resubmit_requires_new_idempotency_key": True,
-        "retry_source": "resubmit_runtime_execute_payload",
+        "operator_next_action": "inspect_runtime_failure_detail",
+        "resubmit_requires_new_idempotency_key": False,
+        "retry_source": "not_available",
     }
     assert cast(dict[str, object], run_state["error"])["provider_error_code"] == (
         "provider.timeout"

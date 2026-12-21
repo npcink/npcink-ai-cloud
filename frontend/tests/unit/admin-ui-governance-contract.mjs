@@ -39,7 +39,6 @@ const unifiedOperationalHeaderSources = [
   ['accounts', 'src/app/admin/accounts/page.tsx'],
   ['account detail', 'src/app/admin/accounts/[accountId]/page.tsx'],
   ['AI resources', 'src/app/admin/ai-resources/page.tsx'],
-  ['AI advisor', 'src/app/admin/ai-advisor/page.tsx'],
   ['coverage', 'src/app/admin/coverage/page.tsx'],
   ['plans', 'src/app/admin/plans/page.tsx'],
   ['site detail', 'src/app/admin/sites/[siteId]/page.tsx'],

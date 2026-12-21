@@ -59,7 +59,7 @@ def test_gap_counts_records_and_review_share_the_same_cohort(
 
     def read(path: str = "", **extra: str | int) -> dict:
         response = client.get(
-            f"/internal/service/admin/runtime-telemetry{path}",
+            f"/internal/admin/v1/runtime-telemetry{path}",
             params={"site_id": "closure", "recent_minutes": 60, **extra},
             headers=build_internal_headers(),
         )
@@ -111,12 +111,12 @@ def test_gap_counts_records_and_review_share_the_same_cohort(
     assert empty["provider_failures"] == []
     assert empty["alert_summary"]["alerts"] == []
     assert read("/runs", since=now.isoformat(), issue_code=issue)["items"] == []
-    assert client.get("/internal/service/admin/runtime-telemetry/runs").status_code == 401
+    assert client.get("/internal/admin/v1/runtime-telemetry/runs").status_code == 401
     assert client.get(
-        "/internal/service/admin/runtime-telemetry/runs?evidence_scope=invalid",
+        "/internal/admin/v1/runtime-telemetry/runs?evidence_scope=invalid",
         headers=build_internal_headers(),
     ).status_code == 422
     assert client.get(
-        "/internal/service/admin/runtime-telemetry?since=invalid",
+        "/internal/admin/v1/runtime-telemetry?since=invalid",
         headers=build_internal_headers(),
     ).status_code == 422

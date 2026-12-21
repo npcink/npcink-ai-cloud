@@ -27,7 +27,7 @@ from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 
 REFRESH = "/internal/catalog/refresh"
-TEST = "/internal/service/admin/provider-connections/fixture_beta/test"
+TEST = "/internal/admin/v1/provider-connections/fixture_beta/test"
 QUOTE = {
     "unit": CNY_TEXT_PRICE_UNIT,
     "source": "fixture",

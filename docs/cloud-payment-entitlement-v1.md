@@ -143,12 +143,12 @@ The operator-authorized Admin entry lives at customer detail → Commercial →
 Payment orders and refunds (`/admin/accounts/{account_id}#payment-orders`).
 It covers existing Alipay CNY orders; no Portal self-refund surface is added.
 
-- `GET /internal/service/admin/accounts/{account_id}/payment-orders` is a
+- `GET /internal/admin/v1/accounts/{account_id}/payment-orders` is a
   read-only, bounded list (`limit` 1–20, default 5; non-negative `offset`). It
   includes payment/refund status, amount, deadline, blocking reason and safe
   order/refund references. Historical orders are retained; gateway payloads,
   payment settings, checkout URLs and arbitrary metadata are not returned.
-- `POST /internal/service/admin/accounts/{account_id}/payment-orders/{order_id}/refunds`
+- `POST /internal/admin/v1/accounts/{account_id}/payment-orders/{order_id}/refunds`
   accepts exactly a trimmed, non-empty `reason` of at most 500 characters.
   It requires internal authentication and an HTTP idempotency key. The browser
   proxy additionally requires a platform-admin session with `can_manage_billing`

@@ -966,10 +966,9 @@ def test_navigation_and_route_matrix_are_executed_without_title_filters_in_ci() 
         assert _classify(f"frontend/tests/e2e/{spec}")["frontend_e2e_required"] == "true"
 
 
-def test_manifest_visual_selection_and_advisor_paths_are_executed() -> None:
+def test_manifest_visual_selection_paths_are_executed() -> None:
     section = CI_WORKFLOW.read_text().split("Critical frontend paths", 1)[1]
     assert "node scripts/run-admin-visual-checks.mjs --ci-changed" in section
-    assert "tests/e2e/admin-ai-advisor-pc-v2.spec.ts" in section
     for path in ("scripts/admin-visual-plan.mjs", "scripts/run-admin-visual-checks.mjs"):
         assert _classify(path)["frontend_e2e_required"] == "true"
 

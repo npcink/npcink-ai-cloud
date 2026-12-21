@@ -83,18 +83,6 @@ seed-dev:
 rollup:
 	docker compose -f docker-compose.dev.yml run --rm api python -m app.workers.usage_rollup
 
-router-performance:
-	docker compose -f docker-compose.dev.yml run --rm api python -m app.workers.router_performance_snapshot
-
-router-diagnostics:
-	docker compose -f docker-compose.dev.yml run --rm api python -m app.workers.router_diagnostics_summary
-
-latency-probe:
-	docker compose -f docker-compose.dev.yml run --rm api python -m app.workers.latency_probe_summary
-
-alert-provider-degradation:
-	docker compose -f docker-compose.dev.yml run --rm api python -m app.workers.alert_provider_degradation
-
 bundle:
 	bash deploy/bundle-images.sh
 

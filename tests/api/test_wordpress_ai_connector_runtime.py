@@ -63,7 +63,6 @@ from app.domain.media_artifacts.input_loading import VISION_IMAGE_MAX_BYTES
 from app.domain.media_artifacts.store import LocalVolumeArtifactStore
 from app.domain.model_capabilities.probes import (
     CapabilityProbeResult,
-    audio_generation_probe_fingerprint,
     image_generation_probe_fingerprint,
     vision_probe_fingerprint,
 )
@@ -80,7 +79,6 @@ from app.domain.wordpress_ai_connector.contracts import (
 )
 from app.domain.wordpress_ai_connector.routing_profiles import (
     TEXT_MODEL_PROFILE_IDS,
-    WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
     WP_AI_CONNECTOR_CLASSIFICATION_PROFILE_ID,
     WP_AI_CONNECTOR_EDITORIAL_PROFILE_ID,
     WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
@@ -283,31 +281,6 @@ class WordPressAIConnectorTextProvider:
                         )
                     ],
                 ),
-                CatalogModelSeed(
-                    model_id="speech-wp-ai-connector-test",
-                    family="speech-test",
-                    feature="audio_generation",
-                    status="available",
-                    context_window=0,
-                    price_input=0.0,
-                    price_output=0.0,
-                    raw_json={"surface": "wordpress_ai_connector_audio_test"},
-                    instances=[
-                        CatalogInstanceSeed(
-                            instance_id="openai-wp-ai-audio-test",
-                            endpoint_variant="audio_generation",
-                            region="global",
-                            capability_tags=[
-                                "audio_generation",
-                                "default",
-                                "balanced",
-                                "narration",
-                            ],
-                            is_default=True,
-                            weight=100,
-                        )
-                    ],
-                ),
             ],
         )
 
@@ -485,20 +458,17 @@ def _build_client(
                         "text_generation",
                         "vision",
                         "image_generation",
-                        "audio_generation",
                     ],
                     "runtime_profile_ids": [
                         WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID,
                         VISION_AI_PROFILE_ID,
                         WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
-                        WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
                     ],
                     "model_ids": [
                         "gpt-wp-ai-connector-test",
                         "gpt-wp-ai-connector-fallback-test",
                         "gpt-wp-ai-vision-test",
                         "grok-imagine-wp-ai-test",
-                        "speech-wp-ai-connector-test",
                     ],
                 },
                 secret_ciphertext="configured-in-test",
@@ -534,19 +504,6 @@ def _build_client(
                         provider_connection_id=provider.connection_route.image_identity,
                         model_id="grok-imagine-wp-ai-test",
                         endpoint_variant="image_generations",
-                    ),
-                    source="test_probe",
-                    revision="test-2026-08-26",
-                    checked_at=datetime.now(UTC),
-                ),
-                CatalogCapabilityEvidence(
-                    instance_id="openai-wp-ai-audio-test",
-                    capability="audio_generation",
-                    state="verified",
-                    route_fingerprint=audio_generation_probe_fingerprint(
-                        provider_connection_id="openai",
-                        model_id="speech-wp-ai-connector-test",
-                        endpoint_variant="audio_generation",
                     ),
                     source="test_probe",
                     revision="test-2026-08-26",
@@ -655,7 +612,7 @@ def _price_image(
             ).updated_at.isoformat(),
         }
     response = client.put(
-        "/internal/service/admin/provider-connections/openai/image-price", json=payload,
+        "/internal/admin/v1/provider-connections/openai/image-price", json=payload,
         headers=build_internal_headers(idempotency_key=f"price-{instance_id}-{price}"),
     )
     assert response.status_code == expected_status, response.text
@@ -2747,15 +2704,15 @@ def test_wordpress_ai_connector_runtime_projects_generic_ability_json_schema(
     assert result["slugs"] == ["wordpress-ai-cloud", "cloud-provider"]
 
 
-@pytest.mark.parametrize("paused_task", ["meta_description", "seo_headline"])
+@pytest.mark.parametrize("retired_task", ["meta_description", "seo_headline"])
 @pytest.mark.parametrize("with_contract", [False, True])
-def test_wordpress_ai_connector_rejects_paused_meta_before_provider(
-    tmp_path: Path, paused_task: str, with_contract: bool,
+def test_wordpress_ai_connector_rejects_retired_meta_before_provider(
+    tmp_path: Path, retired_task: str, with_contract: bool,
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     payload = _payload(
         {
-            "task": paused_task,
+            "task": retired_task,
             "request": {
                 "source_text": (
                     "为这篇文章生成 SEO 描述：Npcink Cloud Addon 让 WordPress AI 插件"
@@ -2769,7 +2726,7 @@ def test_wordpress_ai_connector_rejects_paused_meta_before_provider(
         payload["input"]["operation_contract"]["request"]["task_contract"] = {
             "contract_version": "ai_task_contract.v1",
             "ability_name": "example/seo-headline",
-            "task": paused_task,
+            "task": retired_task,
             "task_family": "generation",
             "context_requirements": ["current_content"],
             "constraints": ["single_value", "source_grounded"],
@@ -2780,7 +2737,7 @@ def test_wordpress_ai_connector_rejects_paused_meta_before_provider(
     response = _execute(client, payload, idempotency_key="wp-ai-connector-meta")
 
     assert response.status_code == 400
-    assert response.json()["error_code"] == "wordpress_operation.feature_paused"
+    assert response.json()["error_code"] == "wordpress_operation.task_not_allowed"
     assert not provider.requests
     with get_session(database_url) as session:
         assert list(session.scalars(select(ProviderCallRecord))) == []
@@ -2788,7 +2745,7 @@ def test_wordpress_ai_connector_rejects_paused_meta_before_provider(
         assert list(session.scalars(select(RunRecord))) == []
 
 
-def test_wordpress_ai_connector_paused_meta_has_no_fallback(
+def test_wordpress_ai_connector_retired_meta_has_no_fallback(
     tmp_path: Path,
 ) -> None:
     _, client, _ = _build_client(tmp_path)
@@ -2808,7 +2765,7 @@ def test_wordpress_ai_connector_paused_meta_has_no_fallback(
     response = _execute(client, payload, idempotency_key="wp-ai-connector-meta-boilerplate")
 
     assert response.status_code == 400
-    assert response.json()["error_code"] == "wordpress_operation.feature_paused"
+    assert response.json()["error_code"] == "wordpress_operation.task_not_allowed"
 
 
 def test_wordpress_ai_connector_image_generation_uses_managed_image_profile(
@@ -3020,7 +2977,7 @@ def _patch_runtime_profiles(
     client: TestClient, key: str, profiles: list[dict[str, Any]],
 ) -> httpx.Response:
     return client.patch(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
         json={
             "contract_version": "cloud-hosted-runtime-profiles.v1",
@@ -3073,7 +3030,7 @@ def test_smart_ask_projection_uses_live_text_readiness_without_writes(
         )
         session.commit()
     response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert response.status_code == 200
@@ -3101,7 +3058,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     database_url, client, provider = _build_client(tmp_path)
 
     get_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
 
@@ -3128,7 +3085,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         "final_write_truth",
     ]
     assert data["boundary"]["direct_wordpress_write"] is False
-    assert len(data["profiles"]) == 7
+    assert len(data["profiles"]) == 6
     # Bootstrap and the public Admin projection must describe the same contract.
     with get_session(database_url) as session:
         for item in data["profiles"]:
@@ -3139,11 +3096,8 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
                 assert policy[key] == data[key]
             for key in ("timeout_ms", "max_retries", "allow_fallback", "tasks"):
                 assert policy[key] == item[key]
+    assert all(p["execution_kind"] != "audio_generation" for p in data["profiles"])
     assert {profile["availability_state"] for profile in data["profiles"]} <= {"active", "paused"}
-    audio_profile = next(
-        profile for profile in data["profiles"] if profile["execution_kind"] == "audio_generation"
-    )
-    assert audio_profile["availability_state"] == "paused"
     with get_session(database_url) as session:
         binding = session.get(RoutingBinding, WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID)
         expected_candidates = list(binding.candidate_instance_ids) if binding else []
@@ -3162,7 +3116,6 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         "text",
         "vision",
         "image_generation",
-        "audio_generation",
     }
     assert data["available_instances"]["text"][0]["instance_id"] == ("openai-wp-ai-connector-test")
     assert data["available_instances"]["vision"][0]["instance_id"] == ("openai-wp-ai-vision-test")
@@ -3171,9 +3124,6 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert data["available_instances"]["text"][0]["vision_evidence"]["state"] == "verified"
     assert data["available_instances"]["image_generation"][0]["instance_id"] == (
         "openai-wp-ai-image-test"
-    )
-    assert data["available_instances"]["audio_generation"][0]["instance_id"] == (
-        "openai-wp-ai-audio-test"
     )
     assert "embedding" not in data["available_instances"]
     short_text = next(
@@ -3215,18 +3165,6 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert image_editing["routing_intent"] == "media.image_editing"
     assert image_editing["tasks"] == ["image_editing"]
     assert image_editing["candidate_instance_ids"] == []
-    audio_generation = next(
-        profile
-        for profile in data["profiles"]
-        if profile["profile_id"] == WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID
-    )
-    assert audio_generation["execution_kind"] == "audio_generation"
-    assert audio_generation["routing_intent"] == "audio.generation"
-    assert audio_generation["tasks"] == [
-        "article_narration",
-        "article_audio_summary",
-    ]
-    assert audio_generation["candidate_instance_ids"] == ["openai-wp-ai-audio-test"]
 
     replacement_profiles = _runtime_profile_replacement_from_projection(data["profiles"])
     assert len(replacement_profiles) == len(WP_AI_CONNECTOR_PROFILE_SPECS_BY_ID)
@@ -3255,7 +3193,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
             )
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="wp-ai-routing-admin-save-001")
         ),
@@ -3298,7 +3236,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
     assert updated["revision"].startswith("runtime-profiles-admin-")
 
     round_trip_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert round_trip_response.status_code == 200
@@ -3317,7 +3255,7 @@ def test_admin_runtime_profiles_updates_hosted_candidates(
         seed_text_pricing(session, WP_TEXT_FIXTURE_INSTANCES)
         session.commit()
     refreshed_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert refreshed_response.status_code == 200
@@ -3431,7 +3369,7 @@ def test_text_chain_shares_connection_reads_and_requires_exact_evidence(
             assert route.configured_candidate_ids == (primary, backup)
         else:
             response = client.get(
-                "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+                "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
             )
             assert response.status_code == 200
             data = response.json()["data"]
@@ -3465,7 +3403,7 @@ def test_admin_runtime_profiles_hides_evidence_for_a_changed_route(tmp_path: Pat
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
 
@@ -3491,7 +3429,7 @@ def test_admin_runtime_profiles_rejects_expired_capability_evidence(
         session.commit()
 
     projection_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert projection_response.status_code == 200
@@ -3500,7 +3438,7 @@ def test_admin_runtime_profiles_rejects_expired_capability_evidence(
     assert "image_generation" not in image_instance["capability_evidence"]
 
     response = getattr(client, method)(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="runtime-profiles-expired-evidence")
         ),
@@ -3532,7 +3470,7 @@ def test_admin_runtime_profiles_keeps_fresh_failed_evidence_visible(tmp_path: Pa
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
 
@@ -3547,10 +3485,21 @@ def test_admin_runtime_profiles_keeps_fresh_failed_evidence_visible(tmp_path: Pa
     }
 
 
+def test_audio_probe_rejected_before_provider_dispatch(tmp_path: Path) -> None:
+    _, client, provider = _build_client(tmp_path)
+    response = client.post(
+        "/internal/admin/v1/runtime-profiles/capability-probe",
+        headers=merge_json_headers(build_internal_headers(idempotency_key="retired-audio-probe")),
+        json={"capability": "audio_generation", "instance_id": "openai-wp-ai-connector-test"},
+    )
+    assert response.status_code == 422, response.text
+    assert provider.requests == []
+
+
 def test_capability_probe_records_metadata_only_audit_event(tmp_path: Path) -> None:
     database_url, client, provider = _build_client(tmp_path)
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="capability-probe-audit-001")
         ),
@@ -3598,7 +3547,7 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
 
     for index in range(2):
         response = client.post(
-            "/internal/service/admin/runtime-profiles/capability-probe",
+            "/internal/admin/v1/runtime-profiles/capability-probe",
             headers=merge_json_headers(build_internal_headers(idempotency_key=f"text-model-{index}")),
             json={"capability": "text", "instance_id": "openai-wp-ai-vision-test"},
         )
@@ -3622,11 +3571,11 @@ def test_text_model_probe_records_text_evidence_without_changing_bindings(
 
 def _price_first_probe(database_url, client, provider, daily_limit=1, *, feature="text"):
     row = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     ).json()["data"]["available_instances"][feature][0]
     assert row["connection_id"] == "openai" and row["text_price_cny"]["status"] == "missing"
     price = client.put(
-        "/internal/service/admin/provider-connections/openai/text-price",
+        "/internal/admin/v1/provider-connections/openai/text-price",
         headers=build_internal_headers(idempotency_key="first-price"),
         json={
             **{key: row[key] for key in (
@@ -3658,13 +3607,13 @@ def test_rebind_same_price_after_endpoint_change_requires_explicit_input(
         session.get_one(ProviderConnection, "openai").base_url = "https://changed.test/v1"
         session.commit()
     row = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     ).json()["data"]["available_instances"][feature][0]
     view = row["text_price_cny"]
     assert view["status"] == "invalid" and view["is_free"] is None
     assert set(view["rates"].values()) == {None}
     response = client.put(
-        "/internal/service/admin/provider-connections/openai/text-price",
+        "/internal/admin/v1/provider-connections/openai/text-price",
         headers=build_internal_headers(idempotency_key="rebind-price"),
         json={
             **{key: row[key] for key in (
@@ -3709,7 +3658,7 @@ def test_probe_does_not_release_unknown_cost_or_accept_wrong_results(
 
     monkeypatch.setattr(provider, "execute", execute)
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="probe-fault"),
         json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
     )
@@ -3762,7 +3711,7 @@ def test_text_model_probe_budgets_each_dispatched_request(
 
     def probe(key: str):
         return client.post(
-            "/internal/service/admin/runtime-profiles/capability-probe",
+            "/internal/admin/v1/runtime-profiles/capability-probe",
             headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
             json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
         )
@@ -3794,7 +3743,7 @@ def test_text_model_chain_serves_all_text_and_vision_uses_without_per_use_model_
 ) -> None:
     database_url, client, provider = _build_client(tmp_path, qualify_text=False)
     routing = RoutingService(database_url)
-    path = "/internal/service/admin/runtime-profiles"
+    path = "/internal/admin/v1/runtime-profiles"
     primary = "openai-wp-ai-vision-test"
     fallback = "openai-wp-ai-connector-test"
 
@@ -3952,7 +3901,7 @@ def test_failed_capability_probe_returns_valid_error_envelope(
 
     monkeypatch.setattr("app.api.routes.service.probe_image_generation", failed_probe)
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=merge_json_headers(build_internal_headers(idempotency_key="failed-probe-envelope")),
         json={"capability": "image_generation", "instance_id": "openai-wp-ai-image-test"},
     )
@@ -3981,7 +3930,7 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
     instance_id = "openai-wp-ai-image-test"
     host = "images.provider.example"
     source_url = f"https://{host}/image.png?signature=private-fixture"
-    probe_path = "/internal/service/admin/runtime-profiles/capability-probe"
+    probe_path = "/internal/admin/v1/runtime-profiles/capability-probe"
     with get_session(database_url) as session:
         connection = session.get(ProviderConnection, "openai")
         assert connection is not None
@@ -4042,7 +3991,7 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
 
     def projected_repair():
         response = client.get(
-            "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+            "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
         )
         instances = response.json()["data"]["available_instances"]["image_generation"]
         selected = next(item for item in instances if item["instance_id"] == instance_id)
@@ -4050,14 +3999,14 @@ def test_runtime_image_probe_requires_exact_host_approval_before_fetch_and_retry
 
     assert projected_repair() == repair
     rejected = client.post(
-        "/internal/service/admin/provider-connections/openai/approve-image-host",
+        "/internal/admin/v1/provider-connections/openai/approve-image-host",
         headers=build_internal_headers(idempotency_key="image-probe-stale-approval"),
         json={"evidence_probe_id": "old-probe-id"},
     )
     assert rejected.status_code == 409, rejected.text
     assert projected_repair() == repair
     approved = client.post(
-        "/internal/service/admin/provider-connections/openai/approve-image-host",
+        "/internal/admin/v1/provider-connections/openai/approve-image-host",
         headers=build_internal_headers(idempotency_key="image-probe-approve"),
         json={"evidence_probe_id": repair["probe_id"]},
     )
@@ -4122,7 +4071,7 @@ def test_image_profile_projection_and_save_require_compatible_endpoint(
         session.commit()
 
     projection = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     ).json()["data"]
     profile = next(item for item in projection["profiles"] if item["profile_id"] == profile_id)
     assert profile["candidate_instance_ids"] == ([instance_id] if compatible else [])
@@ -4149,7 +4098,7 @@ def test_capability_probe_refreshes_expired_evidence(tmp_path: Path) -> None:
         session.commit()
 
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="capability-probe-refresh-001")
         ),
@@ -4182,7 +4131,7 @@ def test_probe_requires_exact_adapter_before_dispatch(tmp_path: Path, capability
     else:
         setattr(provider, fault, "other")
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="adapter-mismatch"),
         json={"capability": capability, "instance_id": "openai-wp-ai-connector-test"},
     )
@@ -4222,7 +4171,7 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
 
     def probe(key: str) -> dict[str, Any]:
         response = client.post(
-            "/internal/service/admin/runtime-profiles/capability-probe",
+            "/internal/admin/v1/runtime-profiles/capability-probe",
             headers=merge_json_headers(build_internal_headers(idempotency_key=key)),
             json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
         )
@@ -4259,7 +4208,7 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
     assert len(calls) == 1
 
     projection = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
         item for item in projection["available_instances"]["text"]
@@ -4282,7 +4231,7 @@ def test_aliased_connection_probe_and_runtime_share_route_identity(
     with pytest.raises(RoutingNoCandidatesError):
         routing.resolve(profile_id=VISION_AI_PROFILE_ID, execution_kind="vision")
     changed = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
         item for item in changed["available_instances"]["text"]
@@ -4316,7 +4265,7 @@ def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) 
         "zz-openai-wp-ai-connector-fallback-test",
     ]
     projection = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     instance = next(
         item for item in projection["available_instances"]["text"]
@@ -4324,7 +4273,7 @@ def test_text_protocol_change_blocks_stale_catalog_before_probe(tmp_path: Path) 
     )
     assert instance["capability_evidence"].get("text") is None
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=merge_json_headers(build_internal_headers(idempotency_key="pending-protocol")),
         json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
     )
@@ -4351,7 +4300,7 @@ def test_text_protocol_change_during_probe_discards_result(
 
     monkeypatch.setattr("app.api.routes.service.probe_text_model", switch_protocol)
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="protocol-changed-during-probe"),
         json={"capability": "text", "instance_id": "openai-wp-ai-connector-test"},
     )
@@ -4404,7 +4353,7 @@ def test_capability_probe_summary_aggregates_metadata_only_events(tmp_path: Path
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/runtime-profiles/capability-probes/summary?window_minutes=60",
+        "/internal/admin/v1/runtime-profiles/capability-probes/summary?window_minutes=60",
         headers=build_internal_headers(),
     )
 
@@ -4427,7 +4376,7 @@ def test_admin_runtime_profiles_rejects_unknown_profile(tmp_path: Path) -> None:
     _, client, _ = _build_client(tmp_path)
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="wp-ai-routing-admin-save-unknown")
         ),
@@ -4455,7 +4404,7 @@ def test_admin_runtime_profiles_rejects_unknown_profile(tmp_path: Path) -> None:
 def test_admin_runtime_profiles_rejects_incomplete_replacement(tmp_path: Path) -> None:
     _, client, _ = _build_client(tmp_path)
     get_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert get_response.status_code == 200
@@ -4465,7 +4414,7 @@ def test_admin_runtime_profiles_rejects_incomplete_replacement(tmp_path: Path) -
     omitted = replacement_profiles.pop()
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="runtime-profiles-incomplete-replacement")
         ),
@@ -4490,7 +4439,7 @@ def test_admin_runtime_profiles_rejects_more_than_primary_and_fallback(
 ) -> None:
     _, client, _ = _build_client(tmp_path)
     get_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert get_response.status_code == 200
@@ -4509,7 +4458,7 @@ def test_admin_runtime_profiles_rejects_more_than_primary_and_fallback(
     ]
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="runtime-profiles-three-candidates")
         ),
@@ -4553,7 +4502,7 @@ def test_admin_runtime_profiles_requires_frozen_platform_contract(
     payload.update(payload_overrides)
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(
                 idempotency_key=(
@@ -4586,7 +4535,7 @@ def test_admin_runtime_profiles_requires_explicit_contract_versions(
     payload.pop(missing_field)
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(
                 idempotency_key=f"runtime-profiles-missing-version-{missing_field}"
@@ -4604,7 +4553,7 @@ def test_admin_runtime_profiles_rejects_execution_kind_mismatch(
     _, client, _ = _build_client(tmp_path)
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="wp-ai-routing-admin-save-kind-mismatch")
         ),
@@ -4636,44 +4585,12 @@ def test_admin_runtime_profiles_enforces_per_profile_timeout_limits(
 ) -> None:
     _, client, _ = _build_client(tmp_path)
     get_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert get_response.status_code == 200
     replacement_profiles = _runtime_profile_replacement_from_projection(
         get_response.json()["data"]["profiles"]
-    )
-    audio_profile = next(
-        profile
-        for profile in replacement_profiles
-        if profile["profile_id"] == WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID
-    )
-    audio_profile["timeout_ms"] = 120000
-
-    audio_response = client.put(
-        "/internal/service/admin/runtime-profiles",
-        headers=merge_json_headers(
-            build_internal_headers(idempotency_key="runtime-profiles-audio-timeout-max")
-        ),
-        json={
-            "contract_version": "cloud-hosted-runtime-profiles.v1",
-            "platform_kind": "wordpress",
-            "connector_id": "wordpress_ai_connector",
-            "operation_contract_version": "wordpress_operation.v1",
-            "profiles": replacement_profiles,
-        },
-    )
-
-    assert audio_response.status_code == 200
-    saved_audio_profile = next(
-        profile
-        for profile in audio_response.json()["data"]["profiles"]
-        if profile["profile_id"] == WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID
-    )
-    assert saved_audio_profile["timeout_ms"] == 120000
-
-    replacement_profiles = _runtime_profile_replacement_from_projection(
-        audio_response.json()["data"]["profiles"]
     )
     short_text_profile = next(
         profile
@@ -4683,7 +4600,7 @@ def test_admin_runtime_profiles_enforces_per_profile_timeout_limits(
     short_text_profile["timeout_ms"] = 60001
 
     short_text_response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="runtime-profiles-short-text-timeout-over-max")
         ),
@@ -4715,10 +4632,6 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
             CatalogModel,
             "gpt-wp-ai-connector-fallback-test",
         )
-        unavailable_model = session.get(
-            CatalogModel,
-            "speech-wp-ai-connector-test",
-        )
         degraded_instance = session.get(
             CatalogInstance,
             "openai-wp-ai-vision-test",
@@ -4729,18 +4642,16 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
         )
         assert unhealthy_instance is not None
         assert deprecated_model is not None
-        assert unavailable_model is not None
         assert degraded_instance is not None
         assert unknown_instance is not None
         unhealthy_instance.health_status = "unhealthy"
         deprecated_model.is_deprecated = True
-        unavailable_model.status = "disabled"
         degraded_instance.health_status = "degraded"
         unknown_instance.health_status = "unknown"
         session.commit()
 
     get_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
 
@@ -4752,15 +4663,11 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
     }
     assert "openai-wp-ai-connector-test" not in available_instance_ids["text"]
     assert "zz-openai-wp-ai-connector-fallback-test" not in available_instance_ids["text"]
-    assert "openai-wp-ai-audio-test" not in available_instance_ids["audio_generation"]
     assert "openai-wp-ai-vision-test" in available_instance_ids["vision"]
     assert "openai-wp-ai-image-test" in available_instance_ids["image_generation"]
 
     profiles_by_id = {profile["profile_id"]: profile for profile in data["profiles"]}
     assert profiles_by_id[WP_AI_CONNECTOR_SHORT_TEXT_PROFILE_ID]["candidate_instance_ids"] == []
-    assert (
-        profiles_by_id[WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID]["candidate_instance_ids"] == []
-    )
     assert profiles_by_id[VISION_AI_PROFILE_ID]["candidate_instance_ids"] == []
     assert profiles_by_id[WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID][
         "candidate_instance_ids"
@@ -4768,7 +4675,7 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
 
     eligible_replacement = _runtime_profile_replacement_from_projection(data["profiles"])
     eligible_response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="runtime-profiles-readiness-eligible")
         ),
@@ -4793,11 +4700,6 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
             "zz-openai-wp-ai-connector-fallback-test",
             "deprecated",
         ),
-        (
-            WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-            "openai-wp-ai-audio-test",
-            "unavailable",
-        ),
     )
     for profile_id, instance_id, case in invalid_candidates:
         replacement = _runtime_profile_replacement_from_projection(
@@ -4808,7 +4710,7 @@ def test_admin_runtime_profiles_matches_routing_readiness_for_projection_and_put
         )
         target_profile["candidate_instance_ids"] = [instance_id]
         response = client.put(
-            "/internal/service/admin/runtime-profiles",
+            "/internal/admin/v1/runtime-profiles",
             headers=merge_json_headers(
                 build_internal_headers(idempotency_key=f"runtime-profiles-readiness-{case}")
             ),
@@ -4860,7 +4762,7 @@ def test_admin_runtime_profiles_displays_but_rejects_resaving_blocked_text_slot(
             model.feature = "audio_generation"
         session.commit()
 
-    url = "/internal/service/admin/runtime-profiles"
+    url = "/internal/admin/v1/runtime-profiles"
 
     def read_profile(data):
         return next(item for item in data["profiles"] if item["profile_id"] == profile_id)
@@ -4915,7 +4817,7 @@ def test_admin_runtime_profiles_distinguishes_health_from_recovery_evidence(tmp_
 
     def read_instance():
         projection = client.get(
-            "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+            "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
         ).json()["data"]
         return next(
             row for row in projection["available_instances"]["text"]
@@ -4940,32 +4842,31 @@ def test_admin_runtime_profiles_requires_enabled_provider_model(
         config = dict(row.config_json or {})
         config["model_ids"] = [
             "gpt-wp-ai-connector-test",
-            "grok-imagine-wp-ai-test",
         ]
         row.config_json = config
         session.commit()
 
     get_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
 
     assert get_response.status_code == 200
     data = get_response.json()["data"]
-    assert data["available_instances"]["audio_generation"] == []
-    audio_generation = next(
+    assert data["available_instances"]["image_generation"] == []
+    image_generation = next(
         profile
         for profile in data["profiles"]
-        if profile["profile_id"] == WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID
+        if profile["profile_id"] == WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
     )
-    assert audio_generation["candidate_instance_ids"] == []
-    assert audio_generation["status"] == "needs_candidates"
+    assert image_generation["candidate_instance_ids"] == []
+    assert image_generation["status"] == "needs_candidates"
 
     replacement_profiles = _runtime_profile_replacement_from_projection(data["profiles"])
     empty_chain_response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
-            build_internal_headers(idempotency_key="runtime-profiles-empty-audio-chain")
+            build_internal_headers(idempotency_key="runtime-profiles-empty-image-chain")
         ),
         json={
             "contract_version": "cloud-hosted-runtime-profiles.v1",
@@ -4977,23 +4878,23 @@ def test_admin_runtime_profiles_requires_enabled_provider_model(
     )
 
     assert empty_chain_response.status_code == 200
-    empty_chain_audio = next(
+    empty_chain_image = next(
         profile
         for profile in empty_chain_response.json()["data"]["profiles"]
-        if profile["profile_id"] == WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID
+        if profile["profile_id"] == WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID
     )
-    assert empty_chain_audio["candidate_instance_ids"] == []
-    assert empty_chain_audio["status"] == "needs_candidates"
+    assert empty_chain_image["candidate_instance_ids"] == []
+    assert empty_chain_image["status"] == "needs_candidates"
     with get_session(database_url) as session:
-        audio_binding = session.get(
+        image_binding = session.get(
             RoutingBinding,
-            WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
+            WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
         )
-        assert audio_binding is not None
-        assert audio_binding.candidate_instance_ids == []
+        assert image_binding is not None
+        assert image_binding.candidate_instance_ids == []
 
     response = client.put(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=merge_json_headers(
             build_internal_headers(idempotency_key="wp-ai-routing-admin-save-model-allowlist")
         ),
@@ -5004,8 +4905,8 @@ def test_admin_runtime_profiles_requires_enabled_provider_model(
             "operation_contract_version": "wordpress_operation.v1",
             "profiles": [
                 {
-                    "profile_id": WP_AI_CONNECTOR_AUDIO_GENERATION_PROFILE_ID,
-                    "candidate_instance_ids": ["openai-wp-ai-audio-test"],
+                    "profile_id": WP_AI_CONNECTOR_IMAGE_GENERATION_PROFILE_ID,
+                    "candidate_instance_ids": ["openai-wp-ai-image-test"],
                     "timeout_ms": 90000,
                     "allow_fallback": True,
                     "max_retries": 0,
@@ -5079,7 +4980,7 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
         binding.revision = "preserved-image-failure"
         session.commit()
     before = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     profiles = _runtime_profile_replacement_from_projection(before["profiles"])
     selected = next(
@@ -5091,7 +4992,7 @@ def test_admin_runtime_profile_patch_preserves_unrelated_failed_media(tmp_path: 
     assert response.status_code == 200, response.text
     after = response.json()["data"]["profiles"]
     reloaded = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]["profiles"]
     assert (
         next(item for item in reloaded if item["profile_id"] == selected["profile_id"])[
@@ -5116,7 +5017,7 @@ def test_text_only_evidence_allows_text_but_blocks_vision(
 ) -> None:
     database_url, client, provider = _build_client(tmp_path)
     before = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers()
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers()
     ).json()["data"]
     profiles = _runtime_profile_replacement_from_projection(before["profiles"])
     short_text = next(
@@ -5468,7 +5369,7 @@ def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
     for response in (
         _execute(client, payload, idempotency_key="wp-ai-reference-edit-paused"),
         client.post(
-            "/internal/service/admin/runtime-profiles/capability-probe",
+            "/internal/admin/v1/runtime-profiles/capability-probe",
             headers=build_internal_headers(idempotency_key="paused-edit-probe"),
             json={"capability": "image_generation", "instance_id": "openai-wp-ai-image-test"},
         ),
@@ -5477,7 +5378,7 @@ def test_reference_image_edit_rejects_new_runs_without_removing_saved_binding(
         assert response.json()["error_code"] == "runtime.feature_paused"
     assert not provider.requests
     response = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     )
     profiles = {item["profile_id"]: item for item in response.json()["data"]["profiles"]}
     editing = profiles["wp-ai.image-editing"]
@@ -5613,7 +5514,7 @@ def test_admin_supplier_save_confirms_before_interrupting_active_usage(
 
     def save(body: dict[str, Any], key: str):
         return client.patch(
-            "/internal/service/admin/provider-connections/openai",
+            "/internal/admin/v1/provider-connections/openai",
             headers=build_internal_headers(idempotency_key=key), json=body,
         )
 
@@ -5683,7 +5584,7 @@ def test_admin_usage_run_evidence_is_limited_to_current_exact_binding(
         ))
         session.commit()
     response = client.get(
-        "/internal/service/admin/runtime-profiles", headers=build_internal_headers(),
+        "/internal/admin/v1/runtime-profiles", headers=build_internal_headers(),
     )
     assert response.status_code == 200, response.text
     profiles = {item["profile_id"]: item for item in response.json()["data"]["profiles"]}
@@ -5832,7 +5733,7 @@ def test_image_quote_uses_current_capability_probe_not_provider_name(tmp_path: P
     assert refused.json()["error_code"] == "routing.no_candidates"
     assert not provider.requests
     probe = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="probe-for-price"),
         json={"capability": "image_generation", "instance_id": instance_id},
     )
@@ -6260,7 +6161,7 @@ def test_text_price_on_vision_model_does_not_authorize_image_input(tmp_path: Pat
     _price_first_probe(url, client, provider, feature="vision")
     provider._http_enabled = True
     response = client.post(
-        "/internal/service/admin/runtime-profiles/capability-probe",
+        "/internal/admin/v1/runtime-profiles/capability-probe",
         headers=build_internal_headers(idempotency_key="vision-text-only"),
         json={"capability": "vision", "instance_id": "openai-wp-ai-vision-test"},
     )

@@ -11,7 +11,6 @@ MODEL_CAPABILITIES = (
     "vision",
     "embedding",
     "image_generation",
-    "audio_generation",
     "video_generation",
 )
 Capability = Literal[
@@ -19,7 +18,6 @@ Capability = Literal[
     "vision",
     "embedding",
     "image_generation",
-    "audio_generation",
     "video_generation",
 ]
 

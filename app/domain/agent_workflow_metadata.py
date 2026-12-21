@@ -91,42 +91,12 @@ class WorkflowMetadata:
         }
 
 
-INTERNAL_OPS_ADVISOR_AGENT_ID = "internal_ops_advisor_agent"
 SITE_KNOWLEDGE_SUGGESTION_AGENT_ID = "site_knowledge_suggestion_agent"
 WEB_SEARCH_EVIDENCE_WORKFLOW_ID = "external_web_evidence_preflight"
 MEDIA_DERIVATIVE_WORKFLOW_ID = "media_derivative_artifact_generation"
 
 
 _AGENTS: dict[str, AgentHandoffMetadata] = {
-    INTERNAL_OPS_ADVISOR_AGENT_ID: AgentHandoffMetadata(
-        agent_id=INTERNAL_OPS_ADVISOR_AGENT_ID,
-        agent_version="internal_ops_advisor_agent.v1",
-        agent_role="runtime_operations",
-        handoff_type="operator_recommendation",
-        handoff_owner="cloud_internal_operator",
-        requires_operator_review=True,
-        direct_wordpress_write=False,
-        execution_pattern="inline",
-        storage_mode="result_only",
-        allowed_actions=(
-            "read_cloud_service_evidence",
-            "rank_operator_attention_items",
-            "return_evidence_backed_recommendation",
-        ),
-        stop_conditions=(
-            "insufficient_evidence",
-            "operator_action_required",
-            "forbidden_mutation_detected",
-        ),
-        forbidden_actions=(
-            "direct_wordpress_write",
-            "automatic_routing_profile_adoption",
-            "automatic_commercial_state_mutation",
-            "cloud_prompt_or_preset_truth",
-            "cloud_workflow_truth",
-        ),
-        fail_closed_behavior="return_deterministic_advisory_summary",
-    ),
     SITE_KNOWLEDGE_SUGGESTION_AGENT_ID: AgentHandoffMetadata(
         agent_id=SITE_KNOWLEDGE_SUGGESTION_AGENT_ID,
         agent_version="site_knowledge_agent.v1",

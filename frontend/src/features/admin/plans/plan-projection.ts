@@ -264,7 +264,7 @@ export function readPlanConfirmation(value: unknown, intent: PlanIntent): PlanCo
   const receipt = value.receipt, current = value.current;
   if (value.state !== 'confirmed' || !record(receipt) || !record(current) || !validRevision(current.revision) || !text(current.plan_version_id)
     || current.plan_version_id !== intent.plan_version_id || receipt.plan_version_id !== intent.plan_version_id
-    || receipt.method !== 'PATCH' || receipt.path !== `/internal/service/admin/plans/${intent.plan_id}` || receipt.event_kind !== 'plan_version.publish'
+    || receipt.method !== 'PATCH' || receipt.path !== `/internal/admin/v1/plans/${intent.plan_id}` || receipt.event_kind !== 'plan_version.publish'
     || !text(receipt.actor_kind) || !text(receipt.actor_ref)
     || !Number.isSafeInteger(receipt.audit_event_id) || Number(receipt.audit_event_id) <= 0
     || receipt.operation_id !== intent.operation_id || receipt.plan_id !== intent.plan_id || receipt.action !== 'parameters.update'

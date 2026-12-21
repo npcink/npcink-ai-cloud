@@ -23,7 +23,6 @@ from app.adapters.providers.openai import (
     MAX_MODEL_METADATA_OVERRIDES,
     normalize_model_metadata_overrides,
     normalize_provider_image_output_hosts,
-    normalize_provider_output_hosts,
 )
 from app.adapters.providers.registry import (
     _RUNTIME_CONFIG_CONNECTION_KINDS,
@@ -1053,6 +1052,14 @@ class ProviderConnectionAdminService:
                 raise _unsupported_connection()
             if not same_provider and row.secret_ciphertext and draft["credential"] is None:
                 raise _unsupported_connection()
+        if draft["enabled"] and (
+            "audio_generation" in draft["config_json"]["capability_ids"]
+            or any(
+                key.startswith("audio.") or key == "wp-ai.audio-generation"
+                for key in draft["config_json"]["runtime_profile_ids"]
+            )
+        ):
+            raise _unsupported_connection()
         if not valid_rerank_config(
             draft["provider_type"], draft["source_role"], draft["config_json"]
         ):
@@ -2215,31 +2222,8 @@ def _normalize_image_delivery_config(config: dict[str, Any]) -> dict[str, Any]:
     else:
         normalized.pop("image_output_hosts", None)
 
-    raw_audio_hosts = normalized.get("audio_output_hosts")
-    if raw_audio_hosts is None:
-        audio_hosts_input: list[str] = []
-    elif isinstance(raw_audio_hosts, str):
-        audio_hosts_input = [item.strip() for item in raw_audio_hosts.split(",") if item.strip()]
-    elif isinstance(raw_audio_hosts, list) and all(
-        isinstance(item, str) for item in raw_audio_hosts
-    ):
-        audio_hosts_input = list(raw_audio_hosts)
-    else:
-        raise ProviderConnectionAdminError(
-            "provider_connection.audio_output_hosts_invalid",
-            "audio_output_hosts must be a list of exact host names",
-        )
-    try:
-        audio_output_hosts = list(normalize_provider_output_hosts(audio_hosts_input))
-    except ValueError as error:
-        raise ProviderConnectionAdminError(
-            "provider_connection.audio_output_hosts_invalid",
-            "audio_output_hosts must contain exact host names without schemes, paths, or wildcards",
-        ) from error
-    if audio_output_hosts:
-        normalized["audio_output_hosts"] = audio_output_hosts
-    else:
-        normalized.pop("audio_output_hosts", None)
+    normalized.pop("audio_output_hosts", None)
+    normalized.pop("default_voice_id", None)
     return normalized
 
 

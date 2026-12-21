@@ -114,7 +114,7 @@ async function runLane(lane) {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);
       const body = JSON.parse(Buffer.concat(chunks).toString());
-      if (body.admin_key !== baseEnv.NPCINK_CLOUD_DEV_ADMIN_KEY || body.redirect !== '/admin/ai-advisor') reply = null;
+      if (body.admin_key !== baseEnv.NPCINK_CLOUD_DEV_ADMIN_KEY || body.redirect !== '/admin/ai-resources') reply = null;
     }
     const status = reply ? 200 : 405;
     fs.appendFileSync(mockLog, `${JSON.stringify({ method: request.method, pathname, status, synthetic: true })}\n`);
@@ -170,8 +170,8 @@ async function runLane(lane) {
   const mockPosts = upstream.filter((row) => row.method === 'POST');
   if (lane === 'metadata') {
     if (mockPosts.length !== 1 || mockPosts[0].pathname !== '/admin/auth/login') violations.push('missing-exact-mock-login');
-    for (const pathname of ['/admin/session', '/internal/service/admin/ai-resources',
-      '/internal/service/admin/agent-workflow-metadata', '/internal/service/admin/media-observability']) {
+    for (const pathname of ['/admin/session', '/internal/admin/v1/ai-resources',
+      '/internal/admin/v1/agent-workflow-metadata', '/internal/admin/v1/media-observability']) {
       if (!upstream.some((row) => row.method === 'GET' && row.pathname === pathname)) violations.push(`missing-read:${pathname}`);
     }
   } else if (upstream.length) violations.push('upstream-must-be-unused');

@@ -86,7 +86,7 @@ def test_pillow_exempts_only_confirmed_local_calls_not_metering(tmp_path: Path) 
 
     def read(path: str = "", **params: str) -> dict:
         response = client.get(
-            f"/internal/service/admin/runtime-telemetry{path}",
+            f"/internal/admin/v1/runtime-telemetry{path}",
             params={"site_id": site, **params},
             headers=build_internal_headers(),
         )

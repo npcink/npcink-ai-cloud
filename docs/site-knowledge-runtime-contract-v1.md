@@ -575,14 +575,14 @@ fields, 1024 dimensions, and COSINE metric. An incompatible collection fails
 closed and is not modified. A failed connection or schema probe does not
 replace the currently verified vector-store connection.
 
-`GET /internal/service/admin/site-knowledge-vector-profile` returns the fixed
+`GET /internal/admin/v1/site-knowledge-vector-profile` returns the fixed
 profile, masked provider readiness, active backend, and Admin-owned vector-store
-readiness. `PUT /internal/service/admin/site-knowledge-vector-profile`
+readiness. `PUT /internal/admin/v1/site-knowledge-vector-profile`
 accepts only an optional `credential` field and performs save-and-verify. It
 does not accept caller-supplied provider, model, dimensions, metric, backend,
 collection, reranker, or embedding-space fields.
 
-`PUT /internal/service/admin/site-knowledge-vector-profile/vector-store`
+`PUT /internal/admin/v1/site-knowledge-vector-profile/vector-store`
 accepts only optional `endpoint` and `token` fields so an already saved token
 can be reverified. It does not accept collection, database, dimensions, metric,
 backend, or migration fields. Both secrets remain encrypted and are represented
@@ -604,7 +604,7 @@ becomes `reindex_required`. Other states are `awaiting_site_sync`, `empty`,
 `rebuilding`, `ready`, and `failed`. Search evidence remains `pending`, `passed`, `no_hit`, or
 `failed`.
 
-`POST /internal/service/admin/site-knowledge-vector-profile/index-rebuilds`
+`POST /internal/admin/v1/site-knowledge-vector-profile/index-rebuilds`
 accepts only the fixed confirmation literal
 `rebuild_site_knowledge_index`. Provider, model, dimensions, metric,
 collection, backend, site identifiers, and metering class are server-owned and

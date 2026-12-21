@@ -43,7 +43,7 @@ Local Cloud smoke URLs:
 
 ```text
 http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fplugin-observability
-http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal%2Fmonitoring
+http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal
 ```
 
 ## Cloud Setup Check
@@ -170,7 +170,7 @@ Expected event families:
 Expected Cloud evidence:
 
 - Admin plugin breakdown includes `npcink-abilities-toolkit`.
-- Portal site view includes `npcink-abilities-toolkit`.
+- Admin site-filtered view includes `npcink-abilities-toolkit`.
 - Success callbacks increase event totals and success rate inputs.
 - Failed callbacks create a stable error code and a recent metadata-only error.
 
@@ -204,7 +204,7 @@ Expected event families:
 Expected Cloud evidence:
 
 - Admin plugin breakdown includes `npcink-governance-core`.
-- Portal site view includes `npcink-governance-core`.
+- Admin site-filtered view includes `npcink-governance-core`.
 - Blocked or failed states appear as warning/error metadata, not as local
   approval controls.
 - Cloud does not expose raw proposal payloads or mutate local approval state.
@@ -227,7 +227,7 @@ Expected event families:
 Expected Cloud evidence:
 
 - Admin plugin breakdown includes `npcink-ai-client-adapter`.
-- Portal site view includes `npcink-ai-client-adapter`.
+- Admin site-filtered view includes `npcink-ai-client-adapter`.
 - Adapter failures influence health, attention, error ranking, and recent
   errors.
 - Cloud does not expose raw OpenClaw requests, raw responses, or WordPress write
@@ -272,13 +272,9 @@ Admin:
 
 Portal:
 
-- Open `/portal/monitoring`.
-- Confirm only the selected authorized site appears.
-- Confirm site totals, health, Digest, trend chart, plugin comparison, plugin
-  cards, and recent errors are visible.
-- Confirm cross-site admin data is not visible.
-- Confirm no attention workflow mutation controls are exposed to the portal
-  user.
+- Open the authorized site record. Verify customer-facing service status;
+  [standalone plugin details were retired](paused-capabilities/observability-and-operations-review.md).
+- Confirm no other site's data or Admin workflow controls are exposed.
 
 ## API Acceptance
 
@@ -291,10 +287,12 @@ curl -sS "http://127.0.0.1:8010/api/admin/plugin-observability?window_hours=24"
 Portal summary:
 
 ```bash
-curl -sS "http://127.0.0.1:8010/api/portal/sites/site_npcink_local/plugin-observability?window_hours=24"
+curl -sS "http://127.0.0.1:8010/api/portal/sites/site_npcink_local/monitoring-overview?window_hours=24"
 ```
 
-Expected response shape:
+Portal: verify `site_id`, `activity.plugin_events_total`, `activity.plugin_errors_total` and `health`.
+
+Expected Admin response shape:
 
 - `totals`
 - `plugins`
@@ -321,7 +319,7 @@ Run this after the WordPress emitters are wired:
 1. Record current admin event totals for the site and plugin.
 2. Refresh the WordPress admin page five times without changing the ability
    catalog.
-3. Refresh the Cloud Portal monitoring page.
+3. Refresh the selected site record in Portal.
 4. Record event totals again.
 
 Expected:
@@ -348,10 +346,6 @@ Recommended local screenshots:
 pnpm --dir frontend exec playwright screenshot \
   "http://127.0.0.1:8010/admin/dev-entry?redirect=%2Fadmin%2Fplugin-observability" \
   /tmp/magick-admin-plugin-observability.png
-
-pnpm --dir frontend exec playwright screenshot \
-  "http://127.0.0.1:8010/portal/dev-entry?redirect=%2Fportal%2Fmonitoring" \
-  /tmp/magick-portal-monitoring.png
 ```
 
 If the Next dev server restarts during parallel screenshots, run screenshots

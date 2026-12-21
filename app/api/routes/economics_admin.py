@@ -32,7 +32,7 @@ from app.core.models import (
 from app.domain.commercial.currency import ACCOUNTING_CURRENCY
 from app.domain.commercial.provider_cost import provider_cost_cny
 
-router = APIRouter(prefix="/admin/economics", tags=["service"])
+router = APIRouter(prefix="/economics", tags=["service"])
 
 _MONTH_PATTERN = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 

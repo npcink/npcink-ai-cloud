@@ -51,18 +51,6 @@
       ]
     },
     {
-      "routePattern": "/admin/ai-advisor",
-      "smokePath": "/admin/ai-advisor",
-      "pageModel": "diagnostic",
-      "evidenceTier": "focused_behavior",
-      "allowedEmptyAdminRequests": [
-        "GET /api/admin/advisor/ops-summary-preview?scope=operations"
-      ],
-      "focusedSpecs": [
-        "tests/e2e/admin-ai-advisor-pc-v2.spec.ts"
-      ]
-    },
-    {
       "routePattern": "/admin/ai-resources",
       "smokePath": "/admin/ai-resources",
       "pageModel": "queue",

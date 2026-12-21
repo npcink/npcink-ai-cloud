@@ -13,18 +13,12 @@ from app.adapters.providers.base import (
     CatalogModelSeed,
     ProviderCatalogSnapshot,
 )
-from app.adapters.providers.minimax import (
-    MINIMAX_OFFICIAL_SCHEMA_SOURCES,
-    MiniMaxProviderAdapter,
-)
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.repositories.catalog_repository import CatalogRepository
 from app.core.db import dispose_engine, get_engine, get_session, init_schema
 from app.core.models import CatalogModel, CatalogRevision, ProviderConnection, RoutingBinding
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
-    AUDIO_NARRATION_MODEL_ID,
-    AUDIO_NARRATION_PROFILE_ID,
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
@@ -557,60 +551,6 @@ def test_hosted_image_prefers_exact_model_before_endpoint_filter(tmp_path: Path)
     ))
     check_bindings(["exact-gen"])
     dispose_engine(db)
-
-
-def test_audio_narration_profile_filters_to_minimax_audio_model(tmp_path: Path) -> None:
-    database_url = _sqlite_url(tmp_path)
-    init_schema(database_url)
-
-    source_urls = {source.url for source in MINIMAX_OFFICIAL_SCHEMA_SOURCES}
-
-    def minimax_handler(request: httpx.Request) -> httpx.Response:
-        if str(request.url) in source_urls:
-            return httpx.Response(
-                200,
-                json={
-                    "openapi": "3.1.0",
-                    "components": {
-                        "schemas": {
-                            "Request": {"properties": {"model": {"type": "string", "enum": []}}}
-                        }
-                    },
-                },
-            )
-        assert request.url.path.endswith("/v1/models")
-        return httpx.Response(
-            200,
-            json={
-                "data": [
-                    {"id": AUDIO_NARRATION_MODEL_ID},
-                    {"id": "MiniMax-M3"},
-                ]
-            },
-        )
-
-    service = CatalogService(
-        database_url,
-        providers={
-            "minimax": MiniMaxProviderAdapter(
-                api_key="test-api-key",
-                group_id="test-group",
-                transport=httpx.MockTransport(minimax_handler),
-            )
-        },
-    )
-    service.refresh_catalog()
-
-    models = service.list_models(recommended_for=AUDIO_NARRATION_PROFILE_ID)
-
-    recommended_set = models["recommended_sets"][AUDIO_NARRATION_PROFILE_ID]
-    assert recommended_set["model_ids"] == [AUDIO_NARRATION_MODEL_ID]
-    assert recommended_set["instance_ids"] == ["minimax-global-speech-28-turbo"]
-    assert models["total"] == 1
-    assert models["items"][0]["model_id"] == AUDIO_NARRATION_MODEL_ID
-    assert AUDIO_NARRATION_PROFILE_ID in models["items"][0]["recommended_profiles"]
-
-    dispose_engine(database_url)
 
 
 def test_vision_ai_recommendations_follow_text_model(tmp_path: Path) -> None:

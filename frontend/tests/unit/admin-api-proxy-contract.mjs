@@ -63,7 +63,7 @@ assert.match(
 
 assert.match(
   source,
-  /rule\.namespace === 'admin' \? '\/internal\/service\/admin' : '\/internal\/service'/,
+  /rule\.namespace === 'admin' \? '\/internal\/admin\/v1' : '\/internal\/service'/,
   'admin route resolution must preserve the declared backend namespace'
 );
 
@@ -105,7 +105,7 @@ assert.doesNotMatch(
 
 assert.doesNotMatch(
   source,
-  /normalized === 'ai-resources\/profile-preferences'[\s\S]*?return '\/internal\/service\/admin\/ai-resources\/profile-preferences';/,
+  /normalized === 'ai-resources\/profile-preferences'[\s\S]*?return '\/internal\/admin\/v1\/ai-resources\/profile-preferences';/,
   'admin proxy must not expose the retired AI resource profile-preferences route'
 );
 

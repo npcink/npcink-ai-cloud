@@ -64,7 +64,7 @@ event ID、时间和适用的 message/attachment ID。原有业务数据字段�
 
 `/api/admin/support-requests/{id}/operations/{operation_id}?action=message|attachment|status&digest=<64 hex>`
 
-由 BFF 精确 allowlist 路由到同名 `/internal/service/admin/...`，沿用
+由 BFF 精确 allowlist 路由到同名 `/internal/admin/v1/...`，沿用
 `can_manage_accounts`；仅 GET 放行该路径，无新权限。内部鉴权保持。
 
 返回 `request_id/operation_id/action/digest/state/result`。`state=confirmed` 的

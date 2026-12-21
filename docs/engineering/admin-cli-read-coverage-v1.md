@@ -44,7 +44,6 @@
 | `site-compliance` | site-compliance | 隔离 | 草稿及发布控制保留人工入口 |
 | `cli-tokens` | cli-tokens | 排除 | 不能用令牌管理令牌 |
 | `login` | session | 排除 | 登录、凭据和会话不属于分析事实 |
-| `ai-advisor` | 暂停或重定向入口 | 排除 | 不派发模型，不恢复已暂停能力 |
 
 ## 取数验收
 

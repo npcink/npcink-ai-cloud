@@ -137,7 +137,7 @@ async function installSupportRequestClosureHarness(page: Page) {
         operation_receipt: { operation_id: route.request().headers()['idempotency-key'], request_id: requestId, action: 'message',
           digest: createHash('sha256').update(JSON.stringify({ action: 'message', values: { body: payload.body, visibility: payload.visibility } })).digest('hex'),
           actor_kind: 'platform_admin', actor_ref: 'platform:operator-e2e', method: 'POST',
-          path: `/internal/service/admin/support-requests/${requestId}/messages`, event_kind: 'support_request.message_created', event_id: 1, message_id: message.message_id, created_at: message.created_at },
+          path: `/internal/admin/v1/support-requests/${requestId}/messages`, event_kind: 'support_request.message_created', event_id: 1, message_id: message.message_id, created_at: message.created_at },
         notification: { delivered: true },
       })),
     });

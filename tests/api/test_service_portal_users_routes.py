@@ -98,7 +98,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
         principal_id = principal.principal_id
 
     list_response = client.get(
-        "/internal/service/admin/portal-users?q=admin-portal-user",
+        "/internal/admin/v1/portal-users?q=admin-portal-user",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200, list_response.text
@@ -120,7 +120,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     assert items[0]["site_id"] == ""
 
     principal_lookup_response = client.get(
-        f"/internal/service/admin/portal-users?q={principal_id}",
+        f"/internal/admin/v1/portal-users?q={principal_id}",
         headers=build_internal_headers(),
     )
     assert principal_lookup_response.status_code == 200, principal_lookup_response.text
@@ -129,7 +129,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     assert principal_lookup_items[0]["principal_id"] == principal_id
 
     empty_page_response = client.get(
-        "/internal/service/admin/portal-users?q=admin-portal-user&offset=1&limit=1",
+        "/internal/admin/v1/portal-users?q=admin-portal-user&offset=1&limit=1",
         headers=build_internal_headers(),
     )
     assert empty_page_response.status_code == 200, empty_page_response.text
@@ -143,7 +143,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     }
 
     oversized_reason_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "x" * 501},
         headers=build_internal_headers(
             idempotency_key="admin-portal-user-disable-oversized-reason"
@@ -152,7 +152,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     assert oversized_reason_response.status_code == 422
 
     blank_reason_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "   "},
         headers=build_internal_headers(
             idempotency_key="admin-portal-user-disable-blank-reason"
@@ -165,7 +165,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     )
 
     disable_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "operator test disable"},
         headers=build_internal_headers(idempotency_key="admin-portal-user-disable-001"),
     )
@@ -177,7 +177,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     disabled_session_version = disable_data["session_version"]
 
     repeated_disable_response = client.post(
-        f"/internal/service/admin/portal-users/{principal_id}/disable",
+        f"/internal/admin/v1/portal-users/{principal_id}/disable",
         json={"reason": "confirm access remains disabled"},
         headers=build_internal_headers(
             idempotency_key="admin-portal-user-disable-002"
@@ -195,7 +195,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     assert revoked_session_response.json()["error_code"] == "auth.portal_session_revoked"
 
     audit_response = client.get(
-        f"/internal/service/admin/portal-users/{principal_id}/audit",
+        f"/internal/admin/v1/portal-users/{principal_id}/audit",
         headers=build_internal_headers(),
     )
     assert audit_response.status_code == 200, audit_response.text
@@ -215,7 +215,7 @@ def test_admin_portal_users_lists_self_registered_users_and_disables_access(
     assert "portal_user.disable" in event_kinds
 
     disabled_list_response = client.get(
-        "/internal/service/admin/portal-users?status=disabled&q=admin-portal-user",
+        "/internal/admin/v1/portal-users?status=disabled&q=admin-portal-user",
         headers=build_internal_headers(),
     )
     assert disabled_list_response.status_code == 200, disabled_list_response.text
@@ -332,7 +332,7 @@ def test_admin_portal_users_filters_counts_and_paginates_in_repository(
     )
 
     first_page_response = client.get(
-        "/internal/service/admin/portal-users?source=all&limit=1",
+        "/internal/admin/v1/portal-users?source=all&limit=1",
         headers=build_internal_headers(),
     )
     assert first_page_response.status_code == 200, first_page_response.text
@@ -348,7 +348,7 @@ def test_admin_portal_users_filters_counts_and_paginates_in_repository(
     assert hydrated_principal_ids == [[seeded[2][0]]]
 
     second_page_response = client.get(
-        "/internal/service/admin/portal-users?source=all&limit=1&offset=1",
+        "/internal/admin/v1/portal-users?source=all&limit=1&offset=1",
         headers=build_internal_headers(),
     )
     assert second_page_response.status_code == 200, second_page_response.text
@@ -357,21 +357,21 @@ def test_admin_portal_users_filters_counts_and_paginates_in_repository(
     ]
 
     site_search = client.get(
-        "/internal/service/admin/portal-users?q=alpha-sql.example.com",
+        "/internal/admin/v1/portal-users?q=alpha-sql.example.com",
         headers=build_internal_headers(),
     ).json()["data"]
     assert site_search["total"] == 1
     assert site_search["items"][0]["principal_id"] == alpha_principal_id
 
     package_search = client.get(
-        "/internal/service/admin/portal-users?package_alias=pro",
+        "/internal/admin/v1/portal-users?package_alias=pro",
         headers=build_internal_headers(),
     ).json()["data"]
     assert package_search["total"] == 1
     assert package_search["items"][0]["package_alias"] == "Pro"
 
     qq_search = client.get(
-        "/internal/service/admin/portal-users?qq_bound=true",
+        "/internal/admin/v1/portal-users?qq_bound=true",
         headers=build_internal_headers(),
     ).json()["data"]
     assert qq_search["total"] == 1
@@ -379,7 +379,7 @@ def test_admin_portal_users_filters_counts_and_paginates_in_repository(
     assert qq_search["summary"]["qq_bound"] == 1
 
     literal_wildcard_search = client.get(
-        "/internal/service/admin/portal-users?q=%25",
+        "/internal/admin/v1/portal-users?q=%25",
         headers=build_internal_headers(),
     ).json()["data"]
     assert literal_wildcard_search["total"] == 0
@@ -418,7 +418,7 @@ def test_admin_portal_users_batch_disable_processes_each_principal(
 
     missing_principal_id = "prn_missing_batch_disable"
     blank_reason_response = client.post(
-        "/internal/service/admin/portal-users/batch-disable",
+        "/internal/admin/v1/portal-users/batch-disable",
         json={"principal_ids": [principal_ids[0]], "reason": ""},
         headers=build_internal_headers(idempotency_key="admin-portal-batch-disable-blank"),
     )
@@ -429,7 +429,7 @@ def test_admin_portal_users_batch_disable_processes_each_principal(
     )
 
     batch_response = client.post(
-        "/internal/service/admin/portal-users/batch-disable",
+        "/internal/admin/v1/portal-users/batch-disable",
         json={
             "principal_ids": [*principal_ids, missing_principal_id],
             "reason": "abuse risk review",
@@ -462,7 +462,7 @@ def test_admin_portal_users_batch_disable_processes_each_principal(
         }
 
     audit_response = client.get(
-        f"/internal/service/admin/portal-users/{principal_ids[0]}/audit",
+        f"/internal/admin/v1/portal-users/{principal_ids[0]}/audit",
         headers=build_internal_headers(),
     )
     assert audit_response.status_code == 200, audit_response.text

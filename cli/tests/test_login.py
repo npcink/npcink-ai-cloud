@@ -39,7 +39,7 @@ def test_login_verifies_before_store_and_next_command_needs_no_options(
 ) -> None:
     t = Transport()
     saved: dict[str, str] = {}
-    target = f"{DEFAULT_BASE_URL}/internal/service/admin/overview"
+    target = f"{DEFAULT_BASE_URL}/internal/admin/v1/overview"
 
     def save(base: str, value: str) -> None:
         assert t.urls == [target]

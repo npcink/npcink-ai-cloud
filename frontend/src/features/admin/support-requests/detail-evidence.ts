@@ -99,7 +99,7 @@ function readReceipt(value: unknown, intent: SupportIntent) {
   const kind = { message: 'support_request.message_created', status: 'support_request.updated', attachment: 'support_request.attachment_created' }[intent.action];
   if (r.operation_id !== intent.operation_id || r.request_id !== intent.request_id || r.action !== intent.action || r.digest !== intent.digest
     || r.actor_kind !== intent.actor_kind || r.actor_ref !== intent.actor_ref || r.method !== intent.method
-    || r.path !== `/internal/service/admin/support-requests/${intent.request_id}${suffix}` || r.event_kind !== kind
+    || r.path !== `/internal/admin/v1/support-requests/${intent.request_id}${suffix}` || r.event_kind !== kind
     || typeof r.event_id !== 'number' || !Number.isSafeInteger(r.event_id) || r.event_id < 1) throw new Error('Invalid support receipt');
   time.parse(r.created_at);
   return r;

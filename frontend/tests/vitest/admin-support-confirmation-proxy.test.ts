@@ -15,7 +15,7 @@ it('requires existing support management capability, preserves the exact GET and
     const response = await GET(new NextRequest(url, { headers: { cookie: 'npcink_admin_session_token=test' } }), { params: Promise.resolve({ path }) });
     expect(response.status).toBe(allowed ? 200 : 403);
     expect(fetchMock).toHaveBeenCalledTimes(allowed ? 2 : 1);
-    if (allowed) expect(fetchMock).toHaveBeenLastCalledWith('http://api:8000/internal/service/admin/support-requests/sr_a/operations/op_a?action=message&digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', expect.objectContaining({ method: 'GET' }));
+    if (allowed) expect(fetchMock).toHaveBeenLastCalledWith('http://api:8000/internal/admin/v1/support-requests/sr_a/operations/op_a?action=message&digest=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa', expect.objectContaining({ method: 'GET' }));
     for (const handler of [POST, PATCH]) {
       const write = await handler(new NextRequest(url, { method: handler === POST ? 'POST' : 'PATCH', headers: { cookie: 'npcink_admin_session_token=test' }, body: '{}' }), { params: Promise.resolve({ path }) });
       expect(write.status).toBe(404);

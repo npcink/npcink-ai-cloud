@@ -437,7 +437,7 @@ function resolveAdminRoute(
     return null;
   }
   const prefix =
-    rule.namespace === 'admin' ? '/internal/service/admin' : '/internal/service';
+    rule.namespace === 'admin' ? '/internal/admin/v1' : '/internal/service';
   return {
     backendPath: `${prefix}/${normalized}`,
     requiredCapability: rule.requiredCapability,
@@ -517,7 +517,7 @@ async function proxyAdminRequest(
   }
 
   const isCapabilityProbe = method === 'POST'
-    && routeResolution.backendPath === '/internal/service/admin/runtime-profiles/capability-probe';
+    && routeResolution.backendPath === '/internal/admin/v1/runtime-profiles/capability-probe';
   let timeoutMs = 12_000;
   if (isCapabilityProbe) {
     try {

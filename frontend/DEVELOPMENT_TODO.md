@@ -72,7 +72,7 @@
 - [x] 工单：`/admin/support-requests`、`/admin/support-requests/[requestId]`
 - [x] 审计与排障：`/admin/audit`、`/admin/troubleshooting`
 - [x] 运营与合规：`/admin/coverage`、`/admin/site-compliance`、`/admin/usage-statistics`
-- [x] AI 面：`/admin/ai-advisor`、`/admin/ai-resources`、`/admin/agent-feedback`
+- [x] AI 面：`/admin/ai-resources`、`/admin/agent-feedback`
 - [x] 外部服务与观测：`/admin/external-services`、`/admin/service-settings`、`/admin/runtime-profiles`、`/admin/media-observability`、`/admin/plugin-observability`、`/admin/vector-observability`、`/admin/vector-settings`
 - [x] 登录：`/admin/login`
 
@@ -175,7 +175,7 @@ frontend/src/
 │   ├── admin/           # login/ accounts/[accountId]/ sites/[siteId]/
 │   │                    # subscriptions/[subscriptionId]/ plans/
 │   │                    # support-requests/[requestId]/ audit/ coverage/
-│   │                    # usage-statistics/ ai-advisor/ ai-resources/
+│   │                    # usage-statistics/ ai-resources/
 │   │                    # agent-feedback/ external-services/ media-observability/
 │   │                    # plugin-observability/ vector-observability/
 │   │                    # vector-settings/ runtime-profiles/ service-settings/
@@ -183,7 +183,6 @@ frontend/src/
 │   └── api/
 │       ├── portal/[...path]/route.ts      # Portal BFF catch-all
 │       ├── admin/[...path]/route.ts       # Admin BFF catch-all
-│       ├── admin/advisor/                 # ops-summary value/preview/review/history
 │       ├── setup/[...path]/route.ts       # Setup BFF catch-all
 │       └── health/route.ts
 ├── components/

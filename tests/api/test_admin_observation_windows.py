@@ -63,7 +63,7 @@ def test_observation_windows_include_older_evidence_without_silent_seven_day_cla
     headers = build_internal_headers(trace_id='traceobservationwindow00000000000')
     for hours in (168, 336, 720):
         response = client.get(
-            f'/internal/service/admin/{route}?window_hours={hours}', headers=headers,
+            f'/internal/admin/v1/{route}?window_hours={hours}', headers=headers,
         )
         assert response.status_code == 200
         data = response.json()['data']
@@ -71,9 +71,9 @@ def test_observation_windows_include_older_evidence_without_silent_seven_day_cla
         assert (data['totals'][count] > 0) == (hours > age_days * 24)
     for hours in (0, 2161):
         assert client.get(
-            f'/internal/service/admin/{route}?window_hours={hours}', headers=headers,
+            f'/internal/admin/v1/{route}?window_hours={hours}', headers=headers,
         ).status_code == 422
-    assert client.get(f'/internal/service/admin/{route}?window_hours=720').status_code == 401
+    assert client.get(f'/internal/admin/v1/{route}?window_hours=720').status_code == 401
 
 
 def test_long_runtime_window_preserves_function_scope_in_summary_and_run_evidence(
@@ -92,19 +92,19 @@ def test_long_runtime_window_preserves_function_scope_in_summary_and_run_evidenc
     headers = build_internal_headers(trace_id='traceruntimewindow000000000000000')
     for minutes in (10080, 20160, 43200):
         query = f'recent_minutes={minutes}&capability=vision'
-        response = client.get(f'/internal/service/admin/runtime-telemetry?{query}', headers=headers)
+        response = client.get(f'/internal/admin/v1/runtime-telemetry?{query}', headers=headers)
         assert response.status_code == 200
         data = response.json()['data']
         assert data['usage_statistics']['runs'] == (1 if minutes == 43200 else 0)
         runs = client.get(
-            f'/internal/service/admin/runtime-telemetry/runs?{query}', headers=headers,
+            f'/internal/admin/v1/runtime-telemetry/runs?{query}', headers=headers,
         )
         assert runs.status_code == 200
         assert len(runs.json()['data']['items']) == (1 if minutes == 43200 else 0)
         assert 'input_json' not in runs.text
     for route in ('runtime-telemetry', 'runtime-telemetry/runs'):
         assert client.get(
-            f'/internal/service/admin/{route}?recent_minutes=129601', headers=headers,
+            f'/internal/admin/v1/{route}?recent_minutes=129601', headers=headers,
         ).status_code == 422
 
 
@@ -121,7 +121,7 @@ def test_exact_run_lookup_keeps_site_window_and_auth_boundaries(tmp_path: Path) 
                               now=now - timedelta(days=20)),
         ])
         session.commit()
-    path = "/internal/service/admin/runtime-telemetry/runs"
+    path = "/internal/admin/v1/runtime-telemetry/runs"
     query = {"site_id": "site-media-001", "run_id": "exact-target", "recent_minutes": 60}
     headers = build_internal_headers()
     assert client.get(path, params=query).status_code == 401

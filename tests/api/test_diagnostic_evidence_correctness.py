@@ -7,7 +7,7 @@ from tests.api import test_agent_feedback_routes as feedback
 from tests.api import test_media_observability_admin as media
 from tests.conftest import build_internal_headers
 
-BASE = "/internal/service/admin/runtime-telemetry"
+BASE = "/internal/admin/v1/runtime-telemetry"
 
 
 def test_status_reads_do_not_create_call_or_meter_gaps(tmp_path: Path) -> None:

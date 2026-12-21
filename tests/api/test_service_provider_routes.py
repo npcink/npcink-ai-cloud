@@ -39,7 +39,6 @@ from app.core.secrets import (
 from app.domain.catalog.pricing import TEXT_PRICE_CNY
 from app.domain.catalog.service import CatalogService
 from app.domain.hosted_model_defaults import (
-    AUDIO_NARRATION_PROFILE_ID,
     TEXT_AI_PROFILE_ID,
     VISION_AI_PROFILE_ID,
 )
@@ -73,11 +72,11 @@ def test_admin_web_search_provider_env_settings_route_is_retired(
     _, client = _build_client(tmp_path)
 
     get_response = client.get(
-        "/internal/service/admin/web-search-providers",
+        "/internal/admin/v1/web-search-providers",
         headers=build_internal_headers(),
     )
     post_response = client.post(
-        "/internal/service/admin/web-search-providers",
+        "/internal/admin/v1/web-search-providers",
         headers=build_internal_headers(idempotency_key="web-search-provider-save"),
         json={
             "provider_mode": "auto",
@@ -100,11 +99,11 @@ def test_admin_image_source_provider_env_settings_route_is_retired(
     )
 
     get_response = client.get(
-        "/internal/service/admin/image-source-providers",
+        "/internal/admin/v1/image-source-providers",
         headers=build_internal_headers(),
     )
     post_response = client.post(
-        "/internal/service/admin/image-source-providers",
+        "/internal/admin/v1/image-source-providers",
         headers=build_internal_headers(idempotency_key="image-source-provider-save"),
         json={
             "provider_mode": "auto",
@@ -183,7 +182,7 @@ def test_admin_provider_image_host_approval_uses_persisted_run_evidence_and_audi
         session.commit()
 
     response = client.post(
-        "/internal/service/admin/provider-connections/siliconflow_primary/approve-image-host",
+        "/internal/admin/v1/provider-connections/siliconflow_primary/approve-image-host",
         headers=build_internal_headers(idempotency_key="approve-siliconflow-image-host"),
         json={"evidence_run_id": "run_admin_image_host_approval"},
     )
@@ -249,7 +248,7 @@ def test_admin_provider_image_delivery_probe_is_audited_without_exposing_media(
     monkeypatch.setattr(ProviderConnectionAdminService, "test_image_delivery", fake_probe)
 
     response = client.post(
-        "/internal/service/admin/provider-connections/siliconflow_primary/image-delivery-probes",
+        "/internal/admin/v1/provider-connections/siliconflow_primary/image-delivery-probes",
         headers=build_internal_headers(idempotency_key="probe-siliconflow-image-delivery"),
     )
 
@@ -287,16 +286,16 @@ def test_admin_audio_provider_env_settings_routes_are_retired(
     _, client = _build_client(tmp_path)
 
     get_response = client.get(
-        "/internal/service/admin/audio-providers",
+        "/internal/admin/v1/audio-providers",
         headers=build_internal_headers(),
     )
     post_response = client.post(
-        "/internal/service/admin/audio-providers",
+        "/internal/admin/v1/audio-providers",
         headers=build_internal_headers(idempotency_key="audio-provider-save-retired"),
         json={"provider_mode": "minimax"},
     )
     test_response = client.post(
-        "/internal/service/admin/audio-providers/minimax/test",
+        "/internal/admin/v1/audio-providers/minimax/test",
         headers=build_internal_headers(idempotency_key="audio-provider-test-retired"),
         json={},
     )
@@ -313,13 +312,11 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
         tmp_path,
         settings_overrides={
             "openai_api_key": "openai-test-secret",
-            "minimax_api_key": "minimax-test-secret",
-            "minimax_group_id": "group-test-secret",
         },
     )
 
     response = client.get(
-        "/internal/service/admin/ai-resources",
+        "/internal/admin/v1/ai-resources",
         headers=build_internal_headers(),
     )
 
@@ -333,18 +330,20 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
     assert "web_search_tavily" not in connection_ids
     assert "image_source_unsplash" not in connection_ids
     assert "embedding_deterministic" not in connection_ids
-    assert {"text_generation", "audio_generation", "image_generation", "embedding"}.issubset(
+    assert {"text_generation", "image_generation", "embedding"}.issubset(
         capability_ids
     )
-    assert {"text_generation", "audio_generation", "image_generation", "embedding"}.issubset(
+    assert {"text_generation", "image_generation", "embedding"}.issubset(
         matrix_ids
     )
     feature_ids = {item["feature_id"] for item in data["feature_model_usage"]}
+    assert {"audio_summary_script", "article_narration", "article_audio_summary"}.isdisjoint(
+        feature_ids
+    )
+    assert "audio_generation" not in capability_ids | matrix_ids
+    assert not any(key.startswith("audio.") for key in profile_ids)
     assert {
         "content_support",
-        "audio_summary_script",
-        "article_narration",
-        "article_audio_summary",
         "generated_image_candidates",
         "site_knowledge_embedding",
     }.issubset(feature_ids)
@@ -353,8 +352,6 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
     assert data["provider_model_health"]["boundary"]["not_a_control_plane"] is True
     assert {
         TEXT_AI_PROFILE_ID,
-        "audio.narration.default",
-        "audio.summary.default",
         "grok-imagine-image-quality",
         "embed.default",
     }.issubset(profile_ids)
@@ -367,19 +364,17 @@ def test_admin_ai_resources_projects_connections_capabilities_and_profiles(
     assert data["boundary"]["not_a_control_plane"] is True
     serialized = json.dumps(data)
     assert "openai-test-secret" not in serialized
-    assert "minimax-test-secret" not in serialized
-    assert "group-test-secret" not in serialized
 
 
 def test_admin_runtime_profiles_requires_auth_and_idempotency_and_retires_old_routes(
     tmp_path: Path,
 ) -> None:
     _, client = _build_client(tmp_path)
-    new_path = "/internal/service/admin/runtime-profiles"
+    new_path = "/internal/admin/v1/runtime-profiles"
     old_paths = (
-        "/internal/service/admin/ability-models/runtime-projection",
-        "/internal/service/admin/ability-models/runtime-binding",
-        "/internal/service/admin/ability-models/plugin-routing",
+        "/internal/admin/v1/ability-models/runtime-projection",
+        "/internal/admin/v1/ability-models/runtime-binding",
+        "/internal/admin/v1/ability-models/plugin-routing",
     )
 
     unauthorized = client.get(new_path)
@@ -420,7 +415,7 @@ def test_admin_provider_connections_store_encrypted_credentials_and_project_to_a
     _mock_account_catalog(monkeypatch, ["gpt-5.5", "gpt-4o-mini"])
 
     response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-save"),
         json={
             "connection_id": "openai_primary",
@@ -465,7 +460,7 @@ def test_admin_provider_connections_store_encrypted_credentials_and_project_to_a
     assert "provider-connection-test-secret" not in serialized
 
     retired_fields_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-retired-fields"),
         json={
             "connection_id": "legacy_provider_fields",
@@ -506,7 +501,7 @@ def test_admin_provider_connections_store_encrypted_credentials_and_project_to_a
         assert "provider-connection-test-secret" not in json.dumps(audit_payload)
 
     projection_response = client.get(
-        "/internal/service/admin/ai-resources",
+        "/internal/admin/v1/ai-resources",
         headers=build_internal_headers(),
     )
     assert projection_response.status_code == 200, projection_response.text
@@ -531,7 +526,7 @@ def test_admin_provider_connection_save_returns_json_when_secret_storage_is_unav
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(
             idempotency_key="provider-connection-secret-storage-unavailable"
         ),
@@ -600,7 +595,7 @@ def test_admin_provider_connection_catalog_preview_fetches_models_without_persis
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections/preview-catalog",
+        "/internal/admin/v1/provider-connections/preview-catalog",
         headers=build_internal_headers(idempotency_key="provider-connection-preview-catalog"),
         json={
             "connection_id": "mqzj_preview",
@@ -681,7 +676,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     )
 
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-deepseek-save"),
         json={
             "connection_id": "deepseek",
@@ -701,7 +696,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
 
     def handoff() -> dict[str, Any]:
         response = client.get(
-            "/internal/service/admin/ai-resources", headers=build_internal_headers(),
+            "/internal/admin/v1/ai-resources", headers=build_internal_headers(),
         )
         assert response.status_code == 200, response.text
         return next(item["catalog_handoff"] for item in response.json()["data"]["connections"]
@@ -710,7 +705,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
     assert handoff() == {"state": "pending", "configurable_model_count": 0}
 
     test_response = client.post(
-        "/internal/service/admin/provider-connections/deepseek/test",
+        "/internal/admin/v1/provider-connections/deepseek/test",
         headers=build_internal_headers(idempotency_key="provider-connection-deepseek-test"),
     )
 
@@ -744,7 +739,7 @@ def test_admin_provider_connection_test_syncs_catalog_for_openai_compatible_supp
         session.commit()
 
     routing_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
 
@@ -803,7 +798,7 @@ def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections/preview-catalog",
+        "/internal/admin/v1/provider-connections/preview-catalog",
         headers=build_internal_headers(idempotency_key="provider-connection-preview-full-catalog"),
         json={
             "connection_id": "minimax_preview",
@@ -816,7 +811,6 @@ def test_admin_provider_connection_catalog_preview_returns_all_upstream_models(
             "capability_ids": [
                 "text_generation",
                 "image_generation",
-                "audio_generation",
                 "video_generation",
             ],
             "runtime_profile_ids": [],
@@ -871,7 +865,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         fake_fetch_catalog,
     )
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="partial-catalog-create"),
         json={
             "connection_id": "partial_gateway",
@@ -925,7 +919,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
         session.commit()
 
     test_response = client.post(
-        "/internal/service/admin/provider-connections/partial_gateway/test",
+        "/internal/admin/v1/provider-connections/partial_gateway/test",
         headers=build_internal_headers(idempotency_key="partial-catalog-test"),
     )
     assert test_response.status_code == 200, test_response.text
@@ -934,7 +928,7 @@ def test_provider_catalog_sync_keeps_enabled_models_missing_from_partial_upstrea
     assert catalog["model_count"] == 3
 
     runtime_response = client.get(
-        "/internal/service/admin/runtime-profiles",
+        "/internal/admin/v1/runtime-profiles",
         headers=build_internal_headers(),
     )
     assert runtime_response.status_code == 200, runtime_response.text
@@ -967,7 +961,7 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
 ) -> None:
     database_url, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-preview-saved-create"),
         json={
             "connection_id": "mqzj_saved",
@@ -1006,7 +1000,7 @@ def test_admin_provider_connection_catalog_preview_uses_saved_secret_without_exp
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections/preview-catalog",
+        "/internal/admin/v1/provider-connections/preview-catalog",
         headers=build_internal_headers(idempotency_key="provider-connection-preview-saved"),
         json={
             "connection_id": "mqzj_saved",
@@ -1034,7 +1028,7 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
 ) -> None:
     database_url, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(
             idempotency_key="provider-connection-preview-unreadable-create"
         ),
@@ -1046,8 +1040,8 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
             "display_name": "MiniMax",
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
-            "capability_ids": ["audio_generation"],
-            "runtime_profile_ids": [AUDIO_NARRATION_PROFILE_ID],
+            "capability_ids": ["text_generation"],
+            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
             "credential": "saved-preview-secret",
         },
     )
@@ -1059,7 +1053,7 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
         session.commit()
 
     response = client.post(
-        "/internal/service/admin/provider-connections/preview-catalog",
+        "/internal/admin/v1/provider-connections/preview-catalog",
         headers=build_internal_headers(idempotency_key="provider-connection-preview-unreadable"),
         json={
             "connection_id": "minimax_unreadable",
@@ -1069,8 +1063,8 @@ def test_admin_provider_connection_catalog_preview_reports_unreadable_saved_secr
             "display_name": "MiniMax",
             "enabled": True,
             "base_url": "https://api.deepseek.com/v1",
-            "capability_ids": ["audio_generation"],
-            "runtime_profile_ids": [AUDIO_NARRATION_PROFILE_ID],
+            "capability_ids": ["text_generation"],
+            "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
         },
     )
 
@@ -1098,7 +1092,7 @@ def test_admin_provider_connection_catalog_preview_error_hides_upstream_detail(
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections/preview-catalog",
+        "/internal/admin/v1/provider-connections/preview-catalog",
         headers=build_internal_headers(idempotency_key="provider-connection-preview-error"),
         json={
             "connection_id": "mqzj_preview_error",
@@ -1129,7 +1123,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     response = client.post(
-        "/internal/service/admin/model-references/sync",
+        "/internal/admin/v1/model-references/sync",
         headers=build_internal_headers(idempotency_key="model-references-sync"),
         json={
             "payload": {
@@ -1236,7 +1230,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
         assert source.status == "active"
 
     list_response = client.get(
-        "/internal/service/admin/model-references?provider_id=openai",
+        "/internal/admin/v1/model-references?provider_id=openai",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200, list_response.text
@@ -1253,7 +1247,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
     assert "OpenAI" in json.dumps(data)
 
     image_response = client.get(
-        "/internal/service/admin/model-references?provider_id=openai&feature=image",
+        "/internal/admin/v1/model-references?provider_id=openai&feature=image",
         headers=build_internal_headers(),
     )
     assert image_response.status_code == 200, image_response.text
@@ -1264,7 +1258,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
     assert image_data["items"][0]["is_deprecated"] is True
 
     deepseek_response = client.get(
-        "/internal/service/admin/model-references?provider_id=deepseek",
+        "/internal/admin/v1/model-references?provider_id=deepseek",
         headers=build_internal_headers(),
     )
     assert deepseek_response.status_code == 200, deepseek_response.text
@@ -1277,7 +1271,7 @@ def test_admin_model_references_syncs_models_dev_payload_as_reference_only(
     assert deepseek_data["items"][1]["model_id"] == "deepseek-v4-pro"
 
     active_response = client.get(
-        "/internal/service/admin/model-references?provider_id=openai&include_deprecated=false&search=image",
+        "/internal/admin/v1/model-references?provider_id=openai&include_deprecated=false&search=image",
         headers=build_internal_headers(),
     )
     assert active_response.status_code == 200, active_response.text
@@ -1304,7 +1298,7 @@ def test_admin_model_references_ignore_old_prices_and_clear_refreshed_snapshots(
     tmp_path: Path,
 ) -> None:
     database_url, client = _build_client(tmp_path)
-    path = "/internal/service/admin/model-references"
+    path = "/internal/admin/v1/model-references"
     with get_session(database_url) as session:
         session.add(ModelReferenceSource(
             source_id="models.dev", display_name="models.dev",
@@ -1373,7 +1367,7 @@ def test_admin_model_references_sync_rejects_caller_controlled_source_url_before
     monkeypatch.setattr("app.domain.model_references.httpx.Client", UnexpectedHttpClient)
 
     response = client.post(
-        "/internal/service/admin/model-references/sync",
+        "/internal/admin/v1/model-references/sync",
         headers=build_internal_headers(idempotency_key="model-references-reject-source-url"),
         json={"source_url": "http://127.0.0.1:8000/internal/service/observability/summary"},
     )
@@ -1426,7 +1420,7 @@ def test_admin_model_references_sync_fetches_only_fixed_models_dev_url(
     monkeypatch.setattr("app.domain.model_references.httpx.Client", FixedSourceHttpClient)
 
     response = client.post(
-        "/internal/service/admin/model-references/sync",
+        "/internal/admin/v1/model-references/sync",
         headers=build_internal_headers(idempotency_key="model-references-fixed-source"),
         json={},
     )
@@ -1443,7 +1437,7 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
     _, client = _build_client(tmp_path)
 
     initial_response = client.get(
-        "/internal/service/admin/ai-resources",
+        "/internal/admin/v1/ai-resources",
         headers=build_internal_headers(),
     )
     assert initial_response.status_code == 200, initial_response.text
@@ -1455,7 +1449,7 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
 
     seed_deepseek(client.app.state.services.settings, "deepseek_search-provider-secret")
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-deepseek_search-save"),
         json={
             "connection_id": "search_deepseek_search",
@@ -1472,7 +1466,7 @@ def test_admin_ai_resources_lists_only_added_capability_provider_connections(
     assert create_response.status_code == 200, create_response.text
 
     projection_response = client.get(
-        "/internal/service/admin/ai-resources",
+        "/internal/admin/v1/ai-resources",
         headers=build_internal_headers(),
     )
     assert projection_response.status_code == 200, projection_response.text
@@ -1509,7 +1503,7 @@ def _assert_admin_provider_test_failure_is_redacted(
     redacted_values: tuple[str, ...],
 ) -> None:
     response = client.post(
-        f"/internal/service/admin/provider-connections/{connection_id}/test",
+        f"/internal/admin/v1/provider-connections/{connection_id}/test",
         headers=build_internal_headers(idempotency_key=idempotency_key),
     )
 
@@ -1550,7 +1544,7 @@ def _assert_admin_provider_test_failure_is_redacted(
             assert value not in serialized_audit
 
     list_response = client.get(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200, list_response.text
@@ -1572,7 +1566,7 @@ def test_admin_provider_connection_test_redacts_catalog_fetch_exception(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-catalog-failure-create"),
         json={
             "connection_id": "catalog_failure",
@@ -1627,7 +1621,7 @@ def test_admin_provider_connection_test_redacts_catalog_sync_exception(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-sync-failure-create"),
         json={
             "connection_id": "catalog_sync_failure",
@@ -1700,7 +1694,7 @@ def test_admin_provider_connection_test_redacts_web_search_exception(
     database_url, client = _build_client(tmp_path)
     seed_deepseek(client.app.state.services.settings, "search-probe-secret-value")
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-search-failure-create"),
         json={
             "connection_id": "search_failure",
@@ -1751,7 +1745,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
 ) -> None:
     database_url, client = _build_client(tmp_path)
     client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-test-create"),
         json={
             "connection_id": "openai_testable",
@@ -1795,7 +1789,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections/openai_testable/test",
+        "/internal/admin/v1/provider-connections/openai_testable/test",
         headers=build_internal_headers(idempotency_key="provider-connection-test-run"),
     )
 
@@ -1813,7 +1807,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
         assert row.last_error_code in {None, ""}
 
     list_response = client.get(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(),
     )
     listed = next(
@@ -1825,7 +1819,7 @@ def test_admin_provider_connection_test_updates_masked_diagnostics(
     assert listed["attention_required"] is False
 
     update_response = client.patch(
-        "/internal/service/admin/provider-connections/openai_testable",
+        "/internal/admin/v1/provider-connections/openai_testable",
         headers=build_internal_headers(idempotency_key="provider-connection-test-update"),
         json={
             "connection_id": "openai_testable",
@@ -1855,7 +1849,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
     database_url, client = _build_client(tmp_path)
     seed_deepseek(client.app.state.services.settings, "deepseek_search-provider-secret")
     client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-create"),
         json={
             "connection_id": "search_deepseek_search_probe",
@@ -1922,7 +1916,7 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         session.commit()
 
     response = client.post(
-        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
+        "/internal/admin/v1/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test"),
     )
 
@@ -1949,13 +1943,13 @@ def test_admin_provider_connection_test_runs_web_search_probe_without_result_pay
         assert row.last_tested_at is not None
         assert row.last_error_code in {None, ""}
     second = client.post(
-        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
+        "/internal/admin/v1/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-2"),
     )
     assert second.status_code == 200, second.text
     assert second.json()["data"]["ok"] is True
     third = client.post(
-        "/internal/service/admin/provider-connections/search_deepseek_search_probe/test",
+        "/internal/admin/v1/provider-connections/search_deepseek_search_probe/test",
         headers=build_internal_headers(idempotency_key="provider-connection-web-search-test-3"),
     )
     assert third.status_code == 200, third.text
@@ -1983,7 +1977,7 @@ def test_admin_provider_connection_test_reports_missing_secret_without_leaking(
 ) -> None:
     _, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-test-missing-create"),
         json={
             "connection_id": "missing_secret_provider",
@@ -2000,7 +1994,7 @@ def test_admin_provider_connection_test_reports_missing_secret_without_leaking(
     assert create_response.status_code == 200, create_response.text
 
     response = client.post(
-        "/internal/service/admin/provider-connections/missing_secret_provider/test",
+        "/internal/admin/v1/provider-connections/missing_secret_provider/test",
         headers=build_internal_headers(idempotency_key="provider-connection-test-missing"),
     )
 
@@ -2039,7 +2033,7 @@ def test_admin_provider_connection_success_reports_unavailable_audit_evidence(
     _, client = _build_client(tmp_path)
 
     response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-audit-unavailable"),
         json={
             "connection_id": "audit_unavailable_provider",
@@ -2069,13 +2063,11 @@ def test_admin_provider_connections_env_import_route_is_retired(
         tmp_path,
         settings_overrides={
             "openai_api_key": "openai-env-secret",
-            "minimax_api_key": "minimax-env-secret",
-            "minimax_group_id": "minimax-env-group",
         },
     )
 
     response = client.post(
-        "/internal/service/admin/provider-connections/import-env",
+        "/internal/admin/v1/provider-connections/import-env",
         headers=build_internal_headers(idempotency_key="provider-connection-import-env"),
     )
 
@@ -2089,14 +2081,13 @@ def test_admin_provider_connections_env_import_route_is_retired(
         assert audit_event is None
 
     projection_response = client.get(
-        "/internal/service/admin/ai-resources",
+        "/internal/admin/v1/ai-resources",
         headers=build_internal_headers(),
     )
     assert projection_response.status_code == 200, projection_response.text
     projection = projection_response.json()["data"]
     assert "env_migration" not in projection
     assert "openai-env-secret" not in json.dumps(projection)
-    assert "minimax-env-secret" not in json.dumps(projection)
 
 
 def test_admin_provider_connections_can_be_deleted(
@@ -2104,7 +2095,7 @@ def test_admin_provider_connections_can_be_deleted(
 ) -> None:
     _, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-connection-create-delete"),
         json={
             "connection_id": "delete_me_provider",
@@ -2120,7 +2111,7 @@ def test_admin_provider_connections_can_be_deleted(
     assert create_response.status_code == 200, create_response.text
 
     preflight_response = client.get(
-        "/internal/service/admin/provider-connections/delete_me_provider/delete-preflight",
+        "/internal/admin/v1/provider-connections/delete_me_provider/delete-preflight",
         headers=build_internal_headers(),
     )
     assert preflight_response.status_code == 200, preflight_response.text
@@ -2138,14 +2129,14 @@ def test_admin_provider_connections_can_be_deleted(
 
     missing_version_response = client.request(
         "DELETE",
-        "/internal/service/admin/provider-connections/delete_me_provider",
+        "/internal/admin/v1/provider-connections/delete_me_provider",
         headers=build_internal_headers(idempotency_key="provider-connection-delete-missing"),
     )
     assert missing_version_response.status_code == 422, missing_version_response.text
 
     delete_response = client.request(
         "DELETE",
-        "/internal/service/admin/provider-connections/delete_me_provider",
+        "/internal/admin/v1/provider-connections/delete_me_provider",
         headers=build_internal_headers(idempotency_key="provider-connection-delete"),
         json={"expected_updated_at": preflight["expected_updated_at"]},
     )
@@ -2168,7 +2159,7 @@ def test_admin_provider_connections_can_be_deleted(
         assert "delete-me-secret" not in json.dumps(audit_event.payload_json or {})
 
     list_response = client.get(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200, list_response.text
@@ -2180,7 +2171,7 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
 ) -> None:
     _, client = _build_client(tmp_path)
     create_response = client.post(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(idempotency_key="provider-delete-conflict-create"),
         json={
             "connection_id": "delete_conflict_provider",
@@ -2196,14 +2187,14 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
     )
     assert create_response.status_code == 200, create_response.text
     preflight_response = client.get(
-        "/internal/service/admin/provider-connections/delete_conflict_provider/delete-preflight",
+        "/internal/admin/v1/provider-connections/delete_conflict_provider/delete-preflight",
         headers=build_internal_headers(),
     )
     assert preflight_response.status_code == 200, preflight_response.text
     expected_updated_at = preflight_response.json()["data"]["expected_updated_at"]
 
     update_response = client.patch(
-        "/internal/service/admin/provider-connections/delete_conflict_provider",
+        "/internal/admin/v1/provider-connections/delete_conflict_provider",
         headers=build_internal_headers(idempotency_key="provider-delete-conflict-update"),
         json={
             "connection_id": "delete_conflict_provider",
@@ -2221,7 +2212,7 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
 
     stale_delete_response = client.request(
         "DELETE",
-        "/internal/service/admin/provider-connections/delete_conflict_provider",
+        "/internal/admin/v1/provider-connections/delete_conflict_provider",
         headers=build_internal_headers(idempotency_key="provider-delete-conflict-stale"),
         json={"expected_updated_at": expected_updated_at},
     )
@@ -2231,7 +2222,7 @@ def test_admin_provider_connection_delete_rejects_stale_preflight(
     )
 
     list_response = client.get(
-        "/internal/service/admin/provider-connections",
+        "/internal/admin/v1/provider-connections",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200, list_response.text
@@ -2256,7 +2247,7 @@ def test_provider_create_conflict_and_edit_preserve_saved_credentials(
         "runtime_profile_ids": [TEXT_AI_PROFILE_ID],
         "config": {"model_ids": ["gpt-5.5"]}, "credential": "fixture-original-credential",
     }
-    path = "/internal/service/admin/provider-connections"
+    path = "/internal/admin/v1/provider-connections"
     def headers(key):
         return build_internal_headers(idempotency_key=key)
 
@@ -2352,7 +2343,7 @@ def test_admin_model_additions_require_live_account_directory(
 
     def create(key: str) -> Any:
         return client.post(
-            "/internal/service/admin/provider-connections",
+            "/internal/admin/v1/provider-connections",
             headers=build_internal_headers(idempotency_key=key), json=payload,
         )
 
@@ -2370,7 +2361,7 @@ def test_admin_model_additions_require_live_account_directory(
     directory_unavailable = True
     payload["config"]["model_ids"] = ["account-model", "vendorA/foo", "new-model"]
     unavailable = client.patch(
-        "/internal/service/admin/provider-connections/account_guard",
+        "/internal/admin/v1/provider-connections/account_guard",
         headers=build_internal_headers(idempotency_key="directory-unavailable"), json=payload,
     )
     assert unavailable.status_code == 502, unavailable.text
@@ -2389,7 +2380,7 @@ def test_admin_model_additions_require_live_account_directory(
     payload.pop("credential")
     payload["config"]["model_ids"] = ["legacy-missing"]
     response = client.patch(
-        "/internal/service/admin/provider-connections/account_guard",
+        "/internal/admin/v1/provider-connections/account_guard",
         headers=build_internal_headers(idempotency_key="legacy-retain"), json=payload,
     )
     assert response.status_code == 200, response.text
@@ -2399,13 +2390,13 @@ def test_admin_model_additions_require_live_account_directory(
     payload["config"]["model_ids"] = []
     payload["metadata"] = {"model_ids": ["legacy-missing"]}
     response = client.patch(
-        "/internal/service/admin/provider-connections/account_guard",
+        "/internal/admin/v1/provider-connections/account_guard",
         headers=build_internal_headers(idempotency_key="clear-models"), json=payload,
     )
     assert response.status_code == 200, response.text
     assert response.json()["data"]["model_ids"] == []
     listing = client.get(
-        "/internal/service/admin/provider-connections", headers=build_internal_headers(),
+        "/internal/admin/v1/provider-connections", headers=build_internal_headers(),
     )
     saved = next(
         row
@@ -2420,13 +2411,13 @@ def test_admin_model_additions_require_live_account_directory(
     for model_id in ["legacy-missing", "vendorB/foo"]:
         payload["config"]["model_ids"] = [model_id]
         response = client.patch(
-            "/internal/service/admin/provider-connections/account_guard",
+            "/internal/admin/v1/provider-connections/account_guard",
             headers=build_internal_headers(idempotency_key=f"reject-{model_id}"), json=payload,
         )
         assert response.status_code == 400, response.text
     payload["config"]["model_ids"] = ["account-model"]
     response = client.patch(
-        "/internal/service/admin/provider-connections/account_guard",
+        "/internal/admin/v1/provider-connections/account_guard",
         headers=build_internal_headers(idempotency_key="add-account-model"), json=payload,
     )
     assert response.status_code == 200, response.text
@@ -2436,7 +2427,7 @@ def test_admin_model_additions_require_live_account_directory(
     returned.clear()
     payload["base_url"] = "https://other-account.example.test/v1"
     response = client.patch(
-        "/internal/service/admin/provider-connections/account_guard",
+        "/internal/admin/v1/provider-connections/account_guard",
         headers=build_internal_headers(idempotency_key="changed-address"), json=payload,
     )
     assert response.status_code == 400, response.text
@@ -2486,7 +2477,7 @@ def test_image_capability_config_survives_refresh_and_removes_disabled_routes(
         'capability_ids': ['image_generation'],
         'config': {'model_ids': [model_id]}, 'credential': 'test-only-key',
     }
-    created = client.post('/internal/service/admin/provider-connections', json=payload,
+    created = client.post('/internal/admin/v1/provider-connections', json=payload,
                           headers=build_internal_headers(idempotency_key='image-create'))
     assert created.status_code == 200, created.text
     overrides = {model_id: {
@@ -2495,14 +2486,14 @@ def test_image_capability_config_survives_refresh_and_removes_disabled_routes(
     }}
     payload['config'] = {'model_ids': [model_id], 'model_metadata_overrides': overrides}
     payload.pop('credential')
-    saved = client.patch('/internal/service/admin/provider-connections/image_gateway', json=payload,
+    saved = client.patch('/internal/admin/v1/provider-connections/image_gateway', json=payload,
                          headers=build_internal_headers(idempotency_key='image-update'))
     assert saved.status_code == 200, saved.text
     assert saved.json()['data']['config']['model_metadata_overrides'] == overrides
     # A partial upstream list must use the same declarations as the normal list.
     for index, missing in enumerate((False, True, False)):
         partial = missing
-        refreshed = client.post('/internal/service/admin/provider-connections/image_gateway/test',
+        refreshed = client.post('/internal/admin/v1/provider-connections/image_gateway/test',
                                 headers=build_internal_headers(idempotency_key=f'image-sync-{index}'))
         assert refreshed.status_code == 200, refreshed.text
         with get_session(database_url) as session:
@@ -2532,7 +2523,7 @@ def test_image_capability_api_rejects_invalid_declaration_before_catalog_fetch(
 
     monkeypatch.setattr('app.adapters.providers.openai.OpenAIProviderAdapter.fetch_catalog',
                         forbidden_fetch)
-    response = client.post('/internal/service/admin/provider-connections',
+    response = client.post('/internal/admin/v1/provider-connections',
                            headers=build_internal_headers(idempotency_key='invalid-image-choice'),
                            json={
                                'connection_id': 'image_gateway', 'provider_id': 'deepseek',

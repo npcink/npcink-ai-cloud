@@ -54,10 +54,6 @@ ALLOWED_PRODUCTION_IMPORTERS = {
     "app/domain/commercial/mixins/_subscription_commerce_mixin.py",
     "app/domain/commercial/mixins/_support_mixin.py",
     "app/domain/site_knowledge/metrics.py",
-    "app/workers/alert_provider_degradation.py",
-    "app/workers/latency_probe_summary.py",
-    "app/workers/router_diagnostics_summary.py",
-    "app/workers/router_performance_snapshot.py",
 }
 
 MAX_PRODUCTION_CONSTRUCTIONS = 126

@@ -2,6 +2,10 @@
 
 Status: active implementation ledger, updated 2026-12-20.
 
+## 内部精简候选：供应商与运行配置
+
+`/admin/ai-resources` 常显连接状态、可用型号与筛选，`/admin/runtime-profiles` 常显当前候选与适用任务，配置按需打开。移除音频筛选、路由和验证，不迁往其他页面；历史费用证据仍在用量与计费，不代表可发起语音任务。PC Chromium 模拟 API：`admin-provider-directory-v2.spec.ts` 的供应商工作区和 `admin-runtime-profiles-workspace.spec.ts` 的默认模型组、文本与视觉来源、适用任务等共 7 例通过。非 M4 或人工验收。
+
 ## 2026-12-20 `/admin/economics`：按量购买英文名称
 
 收入总额、范围与成本限制常显不变；收入分解仍按需展开，英文积分收款改为 `Credit purchase receipts`，去掉固定商品含义。未移动技术证据、未新增重复入口。现有 `credit_purchase_revenue_cny` 口径不变。[PC 定向测试](../frontend/tests/e2e/admin-economics.spec.ts) 本地 1440 宽英文展开核对：订阅 ¥160、积分收款 ¥60、退款 ¥20；为模拟数据，不是实收或人工验收。
@@ -3639,3 +3643,18 @@ CNY-05c3a 后端补漏不新增元素或入口：合法运行别名的数据仍�
 - PC 证据：`portal-workspace-path.spec.ts` 自购 137 分、暂停恢复和支付窗口；`admin-plans-directory-v2.spec.ts` 标准套餐编辑；`admin-account-evidence-review.spec.ts` 1056px 失去额度证据时禁写。均为本地模拟，非人工、M4 或线上交易验收。
 - 人工视觉验收（2026-12-20，#1586）：已确认客户详情「AI 积分」页的「打开积分加量」入口及本周期自填数量弹窗，取代固定加量包。仅此两态更新 PC 基线。Darwin 本地和 Linux CI（运行 50629780031）分别留存 actual/diff，未跨平台复制，未改变比较阈值。不代表真实交易或生产验收。
 - 补充人工确认（#1586）：额度详情 → 高级额度信息的建议将「加量包」替换为「积分加量」，布局及操作不变。Darwin 客户详情 PC 7 项通过，Linux 来源为运行 50633237433 的独立截图，差异仅限建议文字；按平台分别更新此弹窗基线。
+
+## 运营顾问移除（内部开发候选，取代旧的暂停书签决定）
+
+删除 `/admin/ai-advisor` 页面、快捷命令、摘要查看与复核代理，不设置重定向。
+常显：运行诊断、审计和反馈入口。按需：在原有证据页查看详情。技术证据：
+授权只读元数据、运行记录与 CLI。删除重复：不再生成第二份诊断建议或保留暂停页。
+本地 PC 1440 × 1050 模拟数据验证：`admin-navigation.spec.ts` 的 diagnostic pages share
+及 audit navigation 两项通过；没有 M4 或人工验收结论。
+
+### 内部开发精简 · 运行配置任务与资源投影
+
+- 常显：模型、连接和状态。运行配置默认仍只展示文本与生图；文本用途显示「生成文本」「AI 工作区（只读）」。
+- 按需：配置对话框和独立供应商验证。技术证据仍从运行记录和费用台账查阅，历史结果不是新任务入口。
+- 删除重复：移除 15 个已退役任务的配置标签、音频摘要组合投影与朗读用途，不迁移到其他后台菜单。编辑器任务由 WordPress 提供，旧任务不再分派；未知任务保持显式提示。
+- 本地模拟接口 Chromium：`admin-navigation.spec.ts` 两项，`admin-runtime-profiles-workspace.spec.ts` 五项，涵盖中英文用途、默认分组、配置密度和 PC 窄窗口（含 1056px）。未做 M4、人工或生产验收。

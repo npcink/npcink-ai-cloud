@@ -81,7 +81,7 @@ represented only by a keyed local fingerprint and is never uploaded.
 
 ## Read Model
 
-`GET /internal/service/admin/editor-assist-quality`
+`GET /internal/admin/v1/editor-assist-quality`
 
 Filters:
 
@@ -93,7 +93,7 @@ The response includes session counts, repeat rate, exact saved rate, unmatched
 saved rate, expired-without-save rate, exact publish count, generation latency
 P50/P95, task breakdowns, a bounded trend, the immediately preceding comparison
 window, run and model attribution, linked-run technical health, Addon-version
-distribution, router-version/profile-revision buckets, and issue candidates.
+distribution and issue candidates. The [router buckets were retired](paused-capabilities/feedback-slimming.md).
 
 ### Run, model, and runtime-profile attribution
 
@@ -118,9 +118,6 @@ database migration.
   `by_model`.
 - `coverage`: attributed and unattributed session counts. An unattributed
   session has no matching run evidence in Cloud, so its model cannot be stated.
-- `by_router`: read-only buckets keyed by `router_version` and routing/profile
-  revision. This explains a routing change without allowing the quality report
-  to change routing.
 - `method`: the attribution rule as one sentence.
 
 At most twelve buckets are returned per dimension, ordered by session count.
@@ -211,7 +208,7 @@ failed, or empty.
 
 The export:
 
-- reuses the existing `GET /internal/service/admin/editor-assist-quality`
+- reuses the existing `GET /internal/admin/v1/editor-assist-quality`
   response and creates no second API, database projection, report system, or
   scheduled job;
 - performs no Provider call, Eval run, Cloud mutation, or WordPress write;

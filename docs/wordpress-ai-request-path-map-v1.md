@@ -145,7 +145,6 @@ Cloud 返回 → Addon → 官方插件处理建议。标题可进入审阅，�
 | `/v1/observability/plugin-summary`、`/v1/observability/plugin-events` | 插件观测 |
 | `/v1/customer-journey/summary`、`/v1/customer-journey/events` | 用户旅程 |
 | `/v1/agent-feedback/summary`、`/v1/agent-feedback/events` | 采用与质量反馈 |
-| `/v1/runs/nightly-inspection/recent` | 夜间巡检历史，非执行入口 |
 
 ## 边界：谁说了算
 

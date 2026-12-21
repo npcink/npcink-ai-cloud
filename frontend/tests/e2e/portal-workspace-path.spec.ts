@@ -198,10 +198,7 @@ async function installPortalMocks(
   await page.route(/\/(?:api\/portal|portal\/v1)\/.*/, async (route) => {
     const url = new URL(route.request().url());
     const pathname = url.pathname.replace(/^\/api\/portal/, '').replace(/^\/portal\/v1/, '');
-    if (
-      route.request().method() !== 'GET'
-      && !pathname.endsWith('/customer-journey/events')
-    ) {
+    if (route.request().method() !== 'GET') {
       portalStateMutationRequestCount += 1;
     }
 
@@ -1278,55 +1275,6 @@ async function installPortalMocks(
             summary: 'Site knowledge search is healthy.',
           },
         ],
-      });
-      return;
-    }
-
-    if (pathname === '/sites/site_attention/plugin-observability') {
-      await fulfillJson(route, {
-        contract_version: 'magick-plugin-observability-v1',
-        site_id: 'site_attention',
-        generated_at: '2026-04-07T10:00:00Z',
-        window: {
-          hours: 24,
-          start_at: '2026-04-06T10:00:00Z',
-          end_at: '2026-04-07T10:00:00Z',
-        },
-        totals: {
-          events_total: 24,
-          ok_total: 22,
-          error_total: 2,
-          success_rate: 0.92,
-          avg_latency_ms: 410,
-          last_seen_at: '2026-04-07T09:00:00Z',
-        },
-        health: {
-          status: 'warning',
-          score: 70,
-          summary: 'Plugin telemetry reports recent errors.',
-          reasons: ['wordpress.fatal_error'],
-        },
-        attention: [],
-        attention_workflow: {
-          active: 0,
-          acknowledged: 0,
-          muted: 0,
-          resolved: 0,
-          total: 0,
-          needs_attention: 0,
-        },
-        digest: {
-          period_label: 'Last 24h',
-          window_hours: 24,
-          headline: 'Plugin errors need review',
-          bullets: ['Adapter reported wordpress.fatal_error.'],
-          top_plugin_slug: 'magick-ai-adapter',
-          top_error_code: 'wordpress.fatal_error',
-        },
-        plugins: [],
-        timeline: [],
-        errors: [],
-        recent_errors: [],
       });
       return;
     }

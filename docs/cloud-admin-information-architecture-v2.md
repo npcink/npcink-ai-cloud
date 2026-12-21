@@ -125,8 +125,7 @@ evidence. Plugin observation is a separate investigation surface from the
 plugin activity mode inside usage statistics.
 
 Runtime diagnostics (`/admin/troubleshooting`) owns the shared navigation for
-anomaly inspection, audit evidence, Agent feedback quality, and Operations
-Advisor. These evidence pages are not independent top-level products. Keep
+anomaly inspection, audit evidence and Agent feedback quality. These evidence pages are not independent top-level products. Keep
 diagnostic shortcuts into observation pages where an investigation needs them.
 
 Every non-authentication route must resolve to exactly one active primary
@@ -297,7 +296,6 @@ consolidation.
 | `/admin/media-observability` | Runtime & Observability | `diagnostic` | Observability overview | Shared observation navigation |
 | `/admin/vector-observability` | Runtime & Observability | `diagnostic` | Observability overview | Shared observation navigation |
 | `/admin/agent-feedback` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Read-only quality view |
-| `/admin/ai-advisor` | Runtime & Observability | `diagnostic` | Runtime diagnostics | Current conclusion first; AI evaluation advanced |
 | `/admin/service-settings` | Configuration | `configuration` | Service settings (Service settings tab) | Keep; one active configuration group at a time |
 | `/admin/site-compliance` | Configuration | `configuration` | Service settings (Site compliance tab) | One versioned Cloud disclosure document with fact-derived defaults, save/validate, and explicit publication; never expose drafts or credentials |
 | `/admin/cli-tokens` | Configuration | `configuration` | Configuration sidebar | Issue, list, and revoke read-only remote CLI tokens; plaintext appears once and only hashes are stored |
@@ -311,8 +309,7 @@ The CLI token scope allows only these exact operational `GET` paths under
 not returned.
 Audit listing returns metadata only; CLI callers must omit `include_payload`.
 Customer, billing, support attachments, and configuration reads are not part
-of this scope. Do not expose a route just because it uses `GET`: advisor summary
-and preview can invoke a model when enabled. New CLI commands need a separate
+of this scope. Do not expose a route just because it uses `GET`: it must be explicitly allowlisted. New CLI commands need a separate
 scope review; the existing browser admin session and internal token are unchanged.
 
 ## 7. State Model
@@ -561,17 +558,6 @@ the results as test records. Totals, distinct sites, plugin rows and timeline
 share the same server-side scope. Existing API callers retain `record_scope=all`
 by default. This classification does not claim to detect every possible test
 event, and reporting capability is not proof that a site has enabled reporting.
-
-### Diagnostic advisor scope and destinations
-
-`/admin/ai-advisor` persists its applied `scope` and `site` in the URL; input
-changes remain drafts until applied. Render metrics from the returned scope.
-Missing/redacted values are unknown, not zero. Commercial summaries remain
-platform-wide and must say that the site filter does not apply. Actions use
-the backend action catalog, transfer only supported destination filters, and
-state when an evidence destination uses a different time window or platform
-scope. Unknown action codes retain technical identifiers in advanced detail
-and use a localized generic recommendation.
 
 Important cross-page window adjustments show a compact target period beside
 the link. Their reason must be reachable with keyboard focus or touch, rather

@@ -23,7 +23,6 @@ from app.adapters.repositories.commercial_notification_repository import (
 from app.api.auth import (
     AUTHORIZATION_HEADER,
     PortalBearerTokenError,
-    enforce_portal_ai_insight_request_rate_limit,
     enforce_portal_email_change_request_rate_limit,
     enforce_portal_login_code_request_rate_limit,
     enforce_portal_oauth_state_request_rate_limit,
@@ -57,13 +56,6 @@ from app.api.portal_session import (
 from app.api.routes.portal_totp import restricted_response
 from app.core.db import get_session
 from app.core.models import PLATFORM_KIND_WORDPRESS, SITE_STATUS_ARCHIVED
-from app.domain.advisor.availability import OPERATIONS_ADVISOR_PAUSED
-from app.domain.advisor.service import InternalAIAdvisorService
-from app.domain.agent_workflow_metadata import (
-    MEDIA_DERIVATIVE_WORKFLOW_ID,
-    get_agent_handoff_metadata,
-    get_workflow_metadata,
-)
 from app.domain.commercial.audit_context import ServiceAuditContext
 from app.domain.commercial.credits import MAX_CREDIT_QUANTITY
 from app.domain.commercial.errors import (
@@ -75,16 +67,10 @@ from app.domain.commercial.identity import (
     USER_ALLOWED_ACTION_MANAGE_BILLING,
     USER_ALLOWED_ACTION_PROVISION_SITES,
     USER_ALLOWED_ACTION_REMOVE_SITES,
-    USER_ALLOWED_ACTION_RUN_AI_INSIGHTS,
     USER_ALLOWED_ACTION_VIEW_AUDIT,
     USER_ALLOWED_ACTION_VIEW_BILLING,
     USER_ALLOWED_ACTION_VIEW_USAGE,
 )
-from app.domain.customer_journey.api_contracts import CustomerJourneyBatchPayload
-from app.domain.customer_journey.contracts import CustomerJourneyContractViolation
-from app.domain.customer_journey.service import CustomerJourneyService
-from app.domain.media_derivatives.metrics import MediaDerivativeObservabilityService
-from app.domain.observability.plugin_events import PluginObservabilityService
 from app.domain.observability.site_monitoring_overview import SiteMonitoringOverviewService
 from app.domain.portal_idempotency import (
     PortalIdempotencyClaim,
@@ -280,10 +266,6 @@ class PortalQQBindPayload(BaseModel):
 
 class PortalQQUnbindPayload(BaseModel):
     provider: str = "qq"
-
-
-class PortalAIInsightAnalyzePayload(BaseModel):
-    force_refresh: bool = False
 
 
 class PortalCreditPurchaseOrderPayload(BaseModel):
@@ -745,7 +727,6 @@ def _portal_payment_order_list_data(
     if site_id:
         data["site_id"] = site_id
     return data
-
 
 
 def _portal_credit_ledger_event_types(value: str) -> list[str] | None:
@@ -1758,17 +1739,6 @@ def _allow_development_login_code(request: Request) -> bool:
     )
 
 
-def _get_portal_advisor_service(request: Request) -> InternalAIAdvisorService:
-    services = get_cloud_services(request)
-    return InternalAIAdvisorService(
-        services.settings.database_url,
-        providers=services.providers,
-        allowed_summarizer_provider_ids=_csv_set(
-            services.settings.internal_ops_summarizer_provider_allowlist
-        ),
-    )
-
-
 @router.get("/auth/qq/start")
 async def start_portal_qq_login(
     request: Request,
@@ -2162,147 +2132,6 @@ async def unbind_portal_qq_login(
             "revoked": int(str(result.get("revoked") or 0)),
         },
     )
-
-
-def _portal_ai_disclosure(disclosure: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "version": str(disclosure.get("version") or ""),
-        "content_origin": str(disclosure.get("content_origin") or ""),
-        "generated_by_ai": bool(disclosure.get("generated_by_ai")),
-        "ai_assisted": bool(disclosure.get("ai_assisted")),
-        "visible_label_required": bool(disclosure.get("visible_label_required")),
-        "visible_label": str(disclosure.get("visible_label") or ""),
-        "brand_label": str(disclosure.get("brand_label") or "Npcink AI"),
-        "visible_notice": str(disclosure.get("visible_notice") or ""),
-        "review_status": str(disclosure.get("review_status") or ""),
-        "reviewed_at": str(disclosure.get("reviewed_at") or ""),
-        "source_generation_mode": str(disclosure.get("source_generation_mode") or ""),
-    }
-
-
-def _portal_ai_generation(generation: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "mode": str(generation.get("mode") or ""),
-        "error_code": str(generation.get("error_code") or ""),
-        "cache_status": str(generation.get("cache_status") or ""),
-        "cache_hit": bool(generation.get("cache_hit")),
-        "cache_generated_at": str(generation.get("cache_generated_at") or ""),
-        "cache_expires_at": str(generation.get("cache_expires_at") or ""),
-    }
-
-
-def _portal_ai_summary(summary: dict[str, Any]) -> dict[str, Any]:
-    generation = summary.get("generation") if isinstance(summary.get("generation"), dict) else {}
-    disclosure = (
-        summary.get("ai_disclosure") if isinstance(summary.get("ai_disclosure"), dict) else {}
-    )
-    return {
-        "summary_version": str(summary.get("summarizer_version") or "internal-ops-summarizer-v1"),
-        "scope": str(summary.get("scope") or ""),
-        "status": str(summary.get("status") or ""),
-        "severity": str(summary.get("severity") or ""),
-        "headline": str(summary.get("headline") or ""),
-        "operator_summary": str(summary.get("operator_summary") or ""),
-        "operator_next_step": str(summary.get("operator_next_step") or ""),
-        "safety_note": str(summary.get("safety_note") or ""),
-        "generated_at": str(
-            summary.get("generated_at")
-            or (disclosure or {}).get("generated_at")
-            or (generation or {}).get("cache_generated_at")
-            or ""
-        ),
-        "generation": _portal_ai_generation(generation or {}),
-        "ai_disclosure": _portal_ai_disclosure(disclosure or {}),
-        "agent_handoff": _portal_ai_agent_handoff(summary.get("agent_handoff")),
-        **_portal_ai_agent_metadata_projection_fields(summary.get("agent_handoff")),
-    }
-
-
-def _portal_ai_history_item(item: dict[str, Any]) -> dict[str, Any]:
-    generation = item.get("generation") if isinstance(item.get("generation"), dict) else {}
-    disclosure = item.get("ai_disclosure") if isinstance(item.get("ai_disclosure"), dict) else {}
-    return {
-        "site_id": str(item.get("site_id") or ""),
-        "scope": str(item.get("scope") or ""),
-        "status": str(item.get("status") or ""),
-        "severity": str(item.get("severity") or ""),
-        "headline": str(item.get("headline") or ""),
-        "operator_summary": str(item.get("operator_summary") or ""),
-        "operator_next_step": str(item.get("operator_next_step") or ""),
-        "generated_at": str(item.get("generated_at") or ""),
-        "fresh_until": str(item.get("fresh_until") or ""),
-        "is_stale": bool(item.get("is_stale")),
-        "generation": _portal_ai_generation(generation or {}),
-        "ai_disclosure": _portal_ai_disclosure(disclosure or {}),
-        "agent_handoff": _portal_ai_agent_handoff(item.get("agent_handoff")),
-        **_portal_ai_agent_metadata_projection_fields(item.get("agent_handoff")),
-    }
-
-
-def _portal_ai_agent_metadata_projection_fields(value: Any) -> dict[str, Any]:
-    projection = _portal_ai_agent_metadata_projection(value)
-    return {
-        "agent_metadata_projection": projection,
-    }
-
-
-def _portal_ai_agent_metadata_projection(value: Any) -> dict[str, Any]:
-    handoff = _portal_ai_agent_handoff(value)
-    agent_id = handoff.get("agent_id", "")
-    if not agent_id:
-        return {}
-    return _portal_ai_agent_handoff(
-        get_agent_handoff_metadata(
-            agent_id,
-            agent_role=handoff.get("agent_role") or None,
-        )
-    )
-
-
-def _portal_ai_agent_handoff(value: Any) -> dict[str, Any]:
-    handoff = value if isinstance(value, dict) else {}
-    return {
-        "agent_id": str(handoff.get("agent_id") or ""),
-        "agent_version": str(handoff.get("agent_version") or ""),
-        "agent_role": str(handoff.get("agent_role") or ""),
-        "handoff_type": str(handoff.get("handoff_type") or ""),
-        "handoff_owner": str(handoff.get("handoff_owner") or ""),
-        "requires_operator_review": bool(handoff.get("requires_operator_review")),
-        "direct_wordpress_write": bool(handoff.get("direct_wordpress_write")),
-        "execution_pattern": str(handoff.get("execution_pattern") or ""),
-        "storage_mode": str(handoff.get("storage_mode") or ""),
-        "allowed_actions": [
-            str(item)
-            for item in _object_list(handoff.get("allowed_actions"))[:6]
-            if str(item).strip()
-        ],
-        "stop_conditions": [
-            str(item)
-            for item in _object_list(handoff.get("stop_conditions"))[:6]
-            if str(item).strip()
-        ],
-        "forbidden_actions": [
-            str(item)
-            for item in _object_list(handoff.get("forbidden_actions"))[:8]
-            if str(item).strip()
-        ],
-        "fail_closed_behavior": str(handoff.get("fail_closed_behavior") or ""),
-    }
-
-
-def _portal_ai_safety_contract() -> dict[str, bool]:
-    return {
-        "manual_trigger_required": True,
-        "prompt_saved": False,
-        "raw_payload_saved": False,
-        "wordpress_write_allowed": False,
-        "provider_visible": False,
-        "model_visible": False,
-        "token_usage_visible": False,
-        "cost_visible": False,
-        "cache_key_visible": False,
-        "customer_article_generation_allowed": False,
-    }
 
 
 def _resolve_selected_portal_account_access(
@@ -5274,69 +5103,6 @@ async def get_portal_site_summary(request: Request, site_id: str) -> Any:
     )
 
 
-@router.post("/sites/{site_id}/customer-journey/events")
-async def ingest_portal_customer_journey_events(
-    request: Request,
-    site_id: str,
-    payload: CustomerJourneyBatchPayload,
-) -> Any:
-    same_origin = _portal_same_origin_guard(request)
-    if same_origin is not None:
-        return same_origin
-    write_guard = _portal_write_guard(request)
-    if write_guard is not None:
-        return write_guard
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=True,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    access = _authorize_portal_site_access(
-        request,
-        site_id=site_id,
-        principal_id=auth.principal_id,
-    )
-    if isinstance(access, JSONResponse):
-        return access
-    replay = portal_idempotency_replay_response(request)
-    if replay is not None:
-        return replay
-    if any(event.surface != "portal" for event in payload.events):
-        return portal_json_error(
-            request,
-            status_code=400,
-            error_code="customer_journey.portal_surface_required",
-            message="Portal customer journey events require surface=portal",
-        )
-    if any(event.journey not in {"login", "site_connect", "support"} for event in payload.events):
-        return portal_json_error(
-            request,
-            status_code=400,
-            error_code="customer_journey.portal_journey_required",
-            message="Portal customer journey events require a Portal-owned journey",
-        )
-    try:
-        result = await run_in_threadpool(
-            CustomerJourneyService(get_cloud_services(request).settings.database_url).ingest_events,
-            site_id=site_id,
-            key_id="portal",
-            events=[event.model_dump(mode="json", exclude_none=True) for event in payload.events],
-        )
-    except CustomerJourneyContractViolation as exc:
-        return portal_json_error(
-            request,
-            status_code=400,
-            error_code=exc.error_code,
-            message=exc.message,
-        )
-    return _portal_route_envelope(
-        message="portal customer journey metadata ingested",
-        data=result,
-    )
-
-
 @router.get("/sites/{site_id}/usage-summary")
 async def get_portal_site_usage_summary(request: Request, site_id: str) -> Any:
     auth = await resolve_portal_request_context(
@@ -5433,82 +5199,6 @@ async def get_portal_site_diagnostics(
     )
 
 
-@router.get("/sites/{site_id}/plugin-observability")
-async def get_portal_site_plugin_observability(
-    request: Request,
-    site_id: str,
-    window_hours: int = Query(default=24, ge=1, le=168),
-    plugin_slug: str = Query(default="", max_length=64),
-) -> Any:
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=False,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    access = _authorize_portal_site_access(
-        request,
-        site_id=site_id,
-        principal_id=auth.principal_id,
-    )
-    if isinstance(access, JSONResponse):
-        return access
-    result = await run_in_threadpool(
-        PluginObservabilityService(_get_commercial_service(request).database_url).get_summary,
-        site_id=site_id,
-        window_hours=window_hours,
-        plugin_slug=plugin_slug.strip(),
-    )
-    result["site_id"] = site_id
-    return _portal_route_envelope(
-        message="portal plugin observability loaded",
-        data=_portal_site_response_data(result),
-    )
-
-
-@router.get("/sites/{site_id}/media-observability")
-async def get_portal_site_media_observability(
-    request: Request,
-    site_id: str,
-    window_hours: int = Query(default=24, ge=1, le=168),
-    target_format: str = Query(default="", max_length=16),
-) -> Any:
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=False,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    access = _authorize_portal_site_access(
-        request,
-        site_id=site_id,
-        principal_id=auth.principal_id,
-    )
-    if isinstance(access, JSONResponse):
-        return access
-    services = get_cloud_services(request)
-    result = await run_in_threadpool(
-        MediaDerivativeObservabilityService(
-        services.settings.database_url,
-        site_queued_limit=services.settings.media_derivative_site_queued_limit,
-        site_running_limit=services.settings.media_derivative_site_running_limit,
-        default_chunk_size=services.settings.media_derivative_batch_default_chunk_size,
-    ).get_summary,
-        site_id=site_id,
-        window_hours=window_hours,
-        target_format=target_format.strip(),
-    )
-    result.pop("sites", None)
-    result["workflow_metadata"] = get_workflow_metadata(MEDIA_DERIVATIVE_WORKFLOW_ID)
-    result["site_id"] = site_id
-    return _portal_route_envelope(
-        message="portal media observability loaded",
-        data=_portal_site_response_data(result),
-    )
-
-
 @router.get("/sites/{site_id}/vector-observability")
 async def get_portal_site_vector_observability(
     request: Request,
@@ -5541,137 +5231,6 @@ async def get_portal_site_vector_observability(
     return _portal_route_envelope(
         message="portal vector observability loaded",
         data=_portal_site_response_data(result),
-    )
-
-
-@router.get("/sites/{site_id}/ai-insights/history")
-async def list_portal_site_ai_insight_history(
-    request: Request,
-    site_id: str,
-    limit: int = Query(default=10, ge=1, le=50),
-) -> Any:
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=False,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    access = _authorize_portal_site_access(
-        request,
-        site_id=site_id,
-        principal_id=auth.principal_id,
-    )
-    if isinstance(access, JSONResponse):
-        return access
-    history = await run_in_threadpool(
-        _get_portal_advisor_service(request).list_ops_summary_history,
-        site_id=site_id,
-        scope="operations_analysis",
-        limit=limit,
-    )
-    return _portal_route_envelope(
-        message="portal ai insight history loaded",
-        data=_portal_site_response_data(
-            {
-                "portal_ai_insight_version": "portal-ai-insight-v1",
-                "site_id": site_id,
-                "items": [
-                    _portal_ai_history_item(item)
-                    for item in _object_list(history.get("items"))
-                    if isinstance(item, dict)
-                ],
-                "safety": _portal_ai_safety_contract(),
-            }
-        ),
-    )
-
-
-@router.post("/sites/{site_id}/ai-insights/analyze")
-async def analyze_portal_site_ai_insight(
-    request: Request,
-    site_id: str,
-    payload: PortalAIInsightAnalyzePayload,
-) -> Any:
-    same_origin = _portal_same_origin_guard(request)
-    if same_origin is not None:
-        return same_origin
-    # Keep authorization, but do not claim or replay a mutation while paused.
-    auth = await resolve_portal_request_context(
-        request,
-        require_idempotency=not OPERATIONS_ADVISOR_PAUSED,
-        allow_session_cookies=True,
-    )
-    if isinstance(auth, JSONResponse):
-        return auth
-    access = _authorize_portal_site_access(
-        request,
-        site_id=site_id,
-        principal_id=auth.principal_id,
-        required_action=USER_ALLOWED_ACTION_RUN_AI_INSIGHTS,
-    )
-    if isinstance(access, JSONResponse):
-        return access
-    if OPERATIONS_ADVISOR_PAUSED:
-        return portal_json_error(
-            request,
-            status_code=409,
-            error_code="advisor.feature_paused",
-            message="Operations Advisor is temporarily paused",
-            data={"feature": "operations_advisor", "retryable": False},
-        )
-    replay = portal_idempotency_replay_response(request)
-    if replay is not None:
-        return replay
-    try:
-        enforce_portal_ai_insight_request_rate_limit(
-            request,
-            principal_id=auth.principal_id,
-            site_id=site_id,
-            force_refresh=payload.force_refresh,
-        )
-    except PortalBearerTokenError as error:
-        retry_after_seconds = max(1, int(error.retry_after_seconds or 1))
-        return portal_json_error(
-            request,
-            status_code=error.status_code,
-            error_code=error.error_code,
-            message=error.message,
-            data={"retry_after_seconds": retry_after_seconds},
-            headers={"Retry-After": str(retry_after_seconds)},
-        )
-    try:
-        summary = await run_in_threadpool(
-            _get_portal_advisor_service(request).get_ops_summary,
-            scope="operations",
-            site_id=site_id,
-            draft_kind="operator_analysis",
-            recent_minutes=120,
-            usage_window_days=7,
-            audit_window_minutes=1440,
-            range_filter="24h",
-            limit=25,
-            # Portal has no explicit provider/model selection; use the rule-based summary.
-            force_refresh=payload.force_refresh,
-            cache_ttl_seconds=1800,
-        )
-    except ValueError as error:
-        return portal_json_error(
-            request,
-            status_code=400,
-            error_code="portal.ai_insight_invalid",
-            message=str(error),
-        )
-    return _portal_route_envelope(
-        message="portal ai insight analyzed",
-        data=_portal_site_response_data(
-            {
-                "portal_ai_insight_version": "portal-ai-insight-v1",
-                "site_id": site_id,
-                "analysis": _portal_ai_summary(summary),
-                "safety": _portal_ai_safety_contract(),
-            }
-        ),
     )
 
 

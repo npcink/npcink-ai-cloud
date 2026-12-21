@@ -320,7 +320,7 @@ def test_admin_account_creation_provisions_one_owner_identity(tmp_path: Path) ->
     assert payload["membership"]["status"] == "active"
 
     directory_response = client.get(
-        "/internal/service/admin/accounts?q=owner%40example.com",
+        "/internal/admin/v1/accounts?q=owner%40example.com",
         headers=build_internal_headers(),
     )
     assert directory_response.status_code == 200, directory_response.text
@@ -523,7 +523,7 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
         headers=build_internal_headers(idempotency_key="svc-plan-version-101"),
     )
     subscription_response = client.post(
-        "/internal/service/admin/accounts/acct_billing/subscription",
+        "/internal/admin/v1/accounts/acct_billing/subscription",
         json={
             "subscription_id": "sub_pro_topup",
             "account_id": "acct_billing",
@@ -587,7 +587,7 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     assert topup_payload["topup_summary"]["current_period_count"] == 1
     assert topup_payload["topup"]["increments"]["ai_credits"] == 10000.0
     ledger_response = client.get(
-        "/internal/service/admin/accounts/acct_billing/credit-ledger",
+        "/internal/admin/v1/accounts/acct_billing/credit-ledger",
         headers=build_internal_headers(),
         params={"source_type": "subscription_topup"},
     )
@@ -613,7 +613,7 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     assert topup_payload["billing_snapshot_status"]["next_action"] is None
 
     admin_subscription_response = client.get(
-        "/internal/service/admin/subscriptions/sub_pro_topup",
+        "/internal/admin/v1/subscriptions/sub_pro_topup",
         headers=build_internal_headers(),
     )
     assert admin_subscription_response.status_code == 200
@@ -638,7 +638,7 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
     assert admin_subscription["billing_snapshot_status"]["next_action"] is None
 
     rebuild_subscription_response = client.post(
-        "/internal/service/admin/subscriptions/sub_pro_topup/billing-snapshots/rebuild",
+        "/internal/admin/v1/subscriptions/sub_pro_topup/billing-snapshots/rebuild",
         headers=build_internal_headers(idempotency_key="svc-subscription-rebuild-101"),
     )
     assert rebuild_subscription_response.status_code == 200
@@ -715,11 +715,11 @@ def test_service_routes_bind_subscription_and_rebuild_billing_snapshot(
         headers=build_internal_headers(),
     )
     suspend_subscription_response = client.post(
-        "/internal/service/admin/accounts/acct_billing/subscription/suspend",
+        "/internal/admin/v1/accounts/acct_billing/subscription/suspend",
         headers=build_internal_headers(idempotency_key="svc-subscription-suspend-101"),
     )
     cancel_subscription_response = client.post(
-        "/internal/service/admin/accounts/acct_billing/subscription/cancel",
+        "/internal/admin/v1/accounts/acct_billing/subscription/cancel",
         headers=build_internal_headers(idempotency_key="svc-subscription-cancel-101"),
     )
     denied_resolve_response = client.post(
@@ -895,7 +895,7 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
         headers=build_internal_headers(idempotency_key="svc-admin-version-001"),
     )
     client.post(
-        "/internal/service/admin/accounts/acct_admin/subscription",
+        "/internal/admin/v1/accounts/acct_admin/subscription",
         json={
             "subscription_id": "sub_admin",
             "account_id": "acct_admin",
@@ -962,15 +962,15 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
             _fail_unbounded_overview_read,
         )
         overview_response = client.get(
-            "/internal/service/admin/overview",
+            "/internal/admin/v1/overview",
             headers=build_internal_headers(),
         )
     coverage_work_queue_response = client.get(
-        "/internal/service/admin/coverage-work-queue",
+        "/internal/admin/v1/coverage-work-queue",
         headers=build_internal_headers(),
     )
     filtered_coverage_work_queue_response = client.get(
-        "/internal/service/admin/coverage-work-queue",
+        "/internal/admin/v1/coverage-work-queue",
         params={
             "q": "admin@example.com",
             "status": "warning",
@@ -982,55 +982,55 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
         headers=build_internal_headers(),
     )
     accounts_response = client.get(
-        "/internal/service/admin/accounts",
+        "/internal/admin/v1/accounts",
         headers=build_internal_headers(),
     )
     account_detail_response = client.get(
-        "/internal/service/admin/accounts/acct_admin",
+        "/internal/admin/v1/accounts/acct_admin",
         headers=build_internal_headers(),
     )
     sites_response = client.get(
-        "/internal/service/admin/sites",
+        "/internal/admin/v1/sites",
         headers=build_internal_headers(),
     )
     site_detail_response = client.get(
-        "/internal/service/admin/sites/site_primary",
+        "/internal/admin/v1/sites/site_primary",
         headers=build_internal_headers(),
     )
     subscriptions_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         headers=build_internal_headers(),
     )
     plans_response = client.get(
-        "/internal/service/admin/plans",
+        "/internal/admin/v1/plans",
         headers=build_internal_headers(),
     )
     plan_detail_response = client.get(
-        "/internal/service/admin/plans/plan_admin",
+        "/internal/admin/v1/plans/plan_admin",
         headers=build_internal_headers(),
     )
     subscription_detail_response = client.get(
-        "/internal/service/admin/subscriptions/sub_admin",
+        "/internal/admin/v1/subscriptions/sub_admin",
         headers=build_internal_headers(),
     )
     package_filtered_accounts_response = client.get(
-        "/internal/service/admin/accounts?coverage_state=covered&package_kind=tier_package&top_plan_id=plan_admin",
+        "/internal/admin/v1/accounts?coverage_state=covered&package_kind=tier_package&top_plan_id=plan_admin",
         headers=build_internal_headers(),
     )
     filtered_sites_response = client.get(
-        "/internal/service/admin/sites?account_id=acct_admin&subscription_status=active",
+        "/internal/admin/v1/sites?account_id=acct_admin&subscription_status=active",
         headers=build_internal_headers(),
     )
     filtered_subscriptions_response = client.get(
-        "/internal/service/admin/subscriptions?plan_id=plan_admin",
+        "/internal/admin/v1/subscriptions?plan_id=plan_admin",
         headers=build_internal_headers(),
     )
     expiring_accounts_response = client.get(
-        "/internal/service/admin/accounts",
+        "/internal/admin/v1/accounts",
         params={"expires_before": (datetime.now(UTC) + timedelta(days=30)).isoformat()},
         headers=build_internal_headers(),
     )
-    unauthorized_response = client.get("/internal/service/admin/overview")
+    unauthorized_response = client.get("/internal/admin/v1/overview")
 
     assert overview_response.status_code == 200
     assert overview_response.json()["meta"]["revision"] == "m7"
@@ -1154,7 +1154,7 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
     assert len(account_detail["subscriptions"]) >= 1
 
     suspend_account_response = client.post(
-        "/internal/service/admin/accounts/acct_admin/suspend",
+        "/internal/admin/v1/accounts/acct_admin/suspend",
         json={"reason": "billing review"},
         headers=build_internal_headers(idempotency_key="svc-admin-account-suspend-001"),
     )
@@ -1167,7 +1167,7 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
     assert suspend_account_response.json()["data"]["receipt"]["event_kind"] == "account.suspend"
 
     suspended_account_detail_response = client.get(
-        "/internal/service/admin/accounts/acct_admin",
+        "/internal/admin/v1/accounts/acct_admin",
         headers=build_internal_headers(),
     )
     assert suspended_account_detail_response.status_code == 200
@@ -1180,7 +1180,7 @@ def test_service_routes_admin_read_facade(tmp_path: Path, monkeypatch: pytest.Mo
     )
 
     restore_account_response = client.post(
-        "/internal/service/admin/accounts/acct_admin/restore",
+        "/internal/admin/v1/accounts/acct_admin/restore",
         headers=build_internal_headers(idempotency_key="svc-admin-account-restore-001"),
     )
     assert restore_account_response.status_code == 200
@@ -1442,23 +1442,23 @@ def test_service_routes_plan_tier_fallback_and_package_fit_cues(tmp_path: Path) 
     assert all(response.status_code == 200 for response in create_version_responses)
 
     plans_response = client.get(
-        "/internal/service/admin/plans",
+        "/internal/admin/v1/plans",
         headers=build_internal_headers(),
     )
     free_detail_response = client.get(
-        "/internal/service/admin/plans/free_ops",
+        "/internal/admin/v1/plans/free_ops",
         headers=build_internal_headers(),
     )
     version_tier_detail_response = client.get(
-        "/internal/service/admin/plans/plan_version_tier",
+        "/internal/admin/v1/plans/plan_version_tier",
         headers=build_internal_headers(),
     )
     name_tier_detail_response = client.get(
-        "/internal/service/admin/plans/agency_ops",
+        "/internal/admin/v1/plans/agency_ops",
         headers=build_internal_headers(),
     )
     default_tier_detail_response = client.get(
-        "/internal/service/admin/plans/general_ops",
+        "/internal/admin/v1/plans/general_ops",
         headers=build_internal_headers(),
     )
 
@@ -1632,7 +1632,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
         session.commit()
 
     priority_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"sort": "priority", "limit": 1},
         headers=build_internal_headers(),
     )
@@ -1659,7 +1659,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     }
 
     customer_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"sort": "customer", "limit": 4},
         headers=build_internal_headers(),
     )
@@ -1672,7 +1672,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     ]
 
     expiry_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"sort": "expiry", "limit": 4},
         headers=build_internal_headers(),
     )
@@ -1687,7 +1687,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     ]
 
     active_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"status": "active", "sort": "priority"},
         headers=build_internal_headers(),
     )
@@ -1700,7 +1700,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     }
 
     customer_name_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"customer": "alpha warning"},
         headers=build_internal_headers(),
     )
@@ -1711,7 +1711,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     assert customer_name_data["items"][0]["subscription"]["account_id"] == "acct_queue_alpha"
 
     customer_email_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"customer": "ALPHA.OWNER@EXAMPLE.TEST"},
         headers=build_internal_headers(),
     )
@@ -1719,7 +1719,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     assert customer_email_response.json()["data"]["total"] == 1
 
     customer_account_id_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"customer": "acct_queue_alpha"},
         headers=build_internal_headers(),
     )
@@ -1727,7 +1727,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     assert customer_account_id_response.json()["data"]["total"] == 1
 
     needs_action_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"risk": "needs_action", "sort": "priority"},
         headers=build_internal_headers(),
     )
@@ -1748,7 +1748,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     ]
 
     stable_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"risk": "stable"},
         headers=build_internal_headers(),
     )
@@ -1757,7 +1757,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
     assert stable_response.json()["data"]["items"][0]["operator_risk"]["level"] == "stable"
 
     invalid_sort_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"sort": "newest"},
         headers=build_internal_headers(),
     )
@@ -1769,7 +1769,7 @@ def test_admin_subscriptions_queue_sorts_and_summarizes_globally_before_paginati
         CommercialService(database_url).list_admin_subscriptions(sort="newest")
 
     invalid_risk_response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"risk": "unknown"},
         headers=build_internal_headers(),
     )
@@ -1974,11 +1974,11 @@ def test_admin_account_quota_summary_reports_ai_credits_and_resource_limits(
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/accounts/acct_site_quota/quota-summary",
+        "/internal/admin/v1/accounts/acct_site_quota/quota-summary",
         headers=build_internal_headers(),
     )
     unauthenticated = client.get(
-        "/internal/service/admin/accounts/acct_site_quota/quota-summary",
+        "/internal/admin/v1/accounts/acct_site_quota/quota-summary",
     )
 
     assert unauthenticated.status_code == 401
@@ -2072,7 +2072,7 @@ def test_account_quota_summary_shares_ai_credits_across_sites(tmp_path: Path) ->
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/accounts/acct_site_shared_primary/quota-summary",
+        "/internal/admin/v1/accounts/acct_site_shared_primary/quota-summary",
         headers=build_internal_headers(),
     )
 
@@ -2143,10 +2143,10 @@ def test_admin_account_credit_ledger_lists_current_period_entries(
         session.commit()
 
     unauthenticated = client.get(
-        "/internal/service/admin/accounts/acct_site_credit_ledger/credit-ledger"
+        "/internal/admin/v1/accounts/acct_site_credit_ledger/credit-ledger"
     )
     response = client.get(
-        "/internal/service/admin/accounts/acct_site_credit_ledger/credit-ledger?limit=1",
+        "/internal/admin/v1/accounts/acct_site_credit_ledger/credit-ledger?limit=1",
         headers=build_internal_headers(),
     )
 
@@ -2215,7 +2215,7 @@ def test_admin_account_credit_adjustment_updates_ledger_and_quota_summary(
         session.commit()
 
     response = client.post(
-        "/internal/service/admin/accounts/acct_site_credit_adjustment/credit-ledger/adjustments",
+        "/internal/admin/v1/accounts/acct_site_credit_adjustment/credit-ledger/adjustments",
         headers=build_internal_headers(idempotency_key="svc-credit-adjustment-001"),
         json={
             "event_type": "grant",
@@ -2225,16 +2225,16 @@ def test_admin_account_credit_adjustment_updates_ledger_and_quota_summary(
         },
     )
     missing_reason = client.post(
-        "/internal/service/admin/accounts/acct_site_credit_adjustment/credit-ledger/adjustments",
+        "/internal/admin/v1/accounts/acct_site_credit_adjustment/credit-ledger/adjustments",
         headers=build_internal_headers(idempotency_key="svc-credit-adjustment-002"),
         json={"event_type": "grant", "ai_credit_delta": 1, "reason": ""},
     )
     quota_response = client.get(
-        "/internal/service/admin/accounts/acct_site_credit_adjustment/quota-summary",
+        "/internal/admin/v1/accounts/acct_site_credit_adjustment/quota-summary",
         headers=build_internal_headers(),
     )
     ledger_response = client.get(
-        "/internal/service/admin/accounts/acct_site_credit_adjustment/credit-ledger",
+        "/internal/admin/v1/accounts/acct_site_credit_adjustment/credit-ledger",
         headers=build_internal_headers(),
     )
 
@@ -2282,7 +2282,7 @@ def test_admin_account_credit_grant_expands_current_period_available_balance(
     )
 
     response = client.post(
-        "/internal/service/admin/accounts/acct_site_credit_grant_headroom/credit-ledger/adjustments",
+        "/internal/admin/v1/accounts/acct_site_credit_grant_headroom/credit-ledger/adjustments",
         headers=build_internal_headers(idempotency_key="svc-credit-grant-headroom-001"),
         json={
             "event_type": "grant",
@@ -2292,7 +2292,7 @@ def test_admin_account_credit_grant_expands_current_period_available_balance(
         },
     )
     quota_response = client.get(
-        "/internal/service/admin/accounts/acct_site_credit_grant_headroom/quota-summary",
+        "/internal/admin/v1/accounts/acct_site_credit_grant_headroom/quota-summary",
         headers=build_internal_headers(),
     )
 
@@ -2364,7 +2364,7 @@ def test_account_quota_summary_keeps_grants_and_adjustments_out_of_used_credits(
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/accounts/"
+        "/internal/admin/v1/accounts/"
         "acct_site_credit_summary_semantics/quota-summary",
         headers=build_internal_headers(),
     )
@@ -2541,7 +2541,7 @@ def test_service_routes_inspect_commercial_policy_and_reconciliation(
         headers=build_internal_headers(idempotency_key="svc-policy-plan-version-001"),
     )
     bind_response = client.post(
-        "/internal/service/admin/accounts/acct_policy/subscription",
+        "/internal/admin/v1/accounts/acct_policy/subscription",
         json={
             "subscription_id": "sub_policy",
             "account_id": "acct_policy",

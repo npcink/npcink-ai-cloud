@@ -18,10 +18,6 @@ from app.core.db import get_session
 from app.core.models import ProviderCallRecord, RunRecord
 from app.domain.commercial.provider_cost import cny_cost_from_calls
 from app.domain.hosted_model_defaults import (
-    AUDIO_NARRATION_MODEL_ID,
-    AUDIO_NARRATION_PROFILE_ID,
-    AUDIO_NARRATION_QUALITY_MODEL_ID,
-    AUDIO_NARRATION_QUALITY_PROFILE_ID,
     CATALOG_IMAGE_GENERATION_MODEL_ID,
     LEGACY_IMAGE_GENERATION_PROFILE_ID,
     RETIRED_TEXT_PROFILES,
@@ -39,16 +35,11 @@ def build_admin_ai_resource_projection(
     database_url: str | None = None,
 ) -> dict[str, Any]:
     provider_adapters = providers or {}
-    default_audio_profile_id = AUDIO_NARRATION_PROFILE_ID
-    default_summary_script_profile_id = TEXT_AI_PROFILE_ID
-    default_summary_playback_profile_id = AUDIO_NARRATION_PROFILE_ID
     resolved_database_url = str(database_url or getattr(settings, "database_url", "") or "")
     recent_runs = _recent_runtime_evidence(
         resolved_database_url,
         profile_ids=[
             TEXT_AI_PROFILE_ID,
-            AUDIO_NARRATION_PROFILE_ID,
-            AUDIO_NARRATION_QUALITY_PROFILE_ID,
             LEGACY_IMAGE_GENERATION_PROFILE_ID,
             "embed.default",
         ],
@@ -60,17 +51,6 @@ def build_admin_ai_resource_projection(
         resolved_database_url
     )
     text_configured = bool(text_provider_id and text_provider_id in provider_adapters)
-    audio_connection_id = _first_connection_id_for_capability(
-        managed_connections,
-        "audio_generation",
-        fallback="minimax" if "minimax" in provider_adapters else "",
-    )
-    audio_provider_id = _provider_id_for_connection(
-        managed_connections,
-        audio_connection_id,
-        fallback="minimax" if "minimax" in provider_adapters else "",
-    )
-    audio_status = "ready" if audio_connection_id else "missing_secret"
     image_generation_connection_id = _first_connection_id_for_capability(
         [row for row in managed_connections if row.get("status") == "ready"],
         "image_generation",
@@ -96,27 +76,13 @@ def build_admin_ai_resource_projection(
             "capability_id": "text_generation",
             "label": "Text generation",
             "status": "ready" if text_configured else "missing_provider",
-            "default_profile_id": default_summary_script_profile_id,
+            "default_profile_id": TEXT_AI_PROFILE_ID,
             "connection_ids": _merge_ids(
                 [text_connection_id] if text_connection_id else [],
                 managed_connection_ids_by_capability.get("text_generation", []),
             ),
-            "used_by": ["Content Support", "Audio summary script"],
+            "used_by": ["Content Support"],
             "write_posture": "suggestion_only",
-        },
-        {
-            "capability_id": "audio_generation",
-            "label": "Audio generation",
-            "status": "ready"
-            if audio_status == "ready" or managed_ready_by_capability.get("audio_generation")
-            else "missing_provider",
-            "default_profile_id": default_audio_profile_id,
-            "connection_ids": _merge_ids(
-                [audio_connection_id] if audio_connection_id else [],
-                managed_connection_ids_by_capability.get("audio_generation", []),
-            ),
-            "used_by": ["Article narration", "Audio summary playback"],
-            "write_posture": "candidate_artifact_only",
         },
         {
             "capability_id": "web_search",
@@ -165,11 +131,6 @@ def build_admin_ai_resource_projection(
         },
     ]
 
-    audio_summary_connection_label = (
-        f"{text_connection_id or default_summary_script_profile_id} + "
-        f"{audio_connection_id or default_summary_playback_profile_id}"
-    )
-    audio_summary_provider_label = f"{text_provider_id or 'text'} + {audio_provider_id or 'audio'}"
     runtime_profiles: list[dict[str, Any]] = [
         {
             "profile_id": TEXT_AI_PROFILE_ID,
@@ -180,64 +141,9 @@ def build_admin_ai_resource_projection(
             "selected_model_id": text_model_id,
             "status": "ready" if text_configured else "missing_provider",
             "selection_owner": "cloud_runtime_metadata",
-            "used_by": ["Hosted Content Support", "Audio summary script"],
+            "used_by": ["Hosted Content Support"],
             "last_run": recent_runs.get(TEXT_AI_PROFILE_ID, {}),
-            "selected_for": ["audio_summary_script"],
-        },
-        {
-            "profile_id": AUDIO_NARRATION_PROFILE_ID,
-            "kind": "runtime_profile",
-            "capability_id": "audio_generation",
-            "selected_connection_id": audio_connection_id,
-            "selected_provider_id": audio_provider_id,
-            "selected_model_id": AUDIO_NARRATION_MODEL_ID,
-            "status": "ready" if audio_status == "ready" else "missing_provider",
-            "selection_owner": "cloud_runtime_metadata",
-            "used_by": ["Article narration", "Audio summary playback"],
-            "last_run": recent_runs.get(AUDIO_NARRATION_PROFILE_ID, {}),
-            "selected_for": _audio_selected_for(
-                AUDIO_NARRATION_PROFILE_ID,
-                default_audio_profile_id=default_audio_profile_id,
-                default_summary_playback_profile_id=default_summary_playback_profile_id,
-            ),
-        },
-        {
-            "profile_id": AUDIO_NARRATION_QUALITY_PROFILE_ID,
-            "kind": "runtime_profile",
-            "capability_id": "audio_generation",
-            "selected_connection_id": audio_connection_id,
-            "selected_provider_id": audio_provider_id,
-            "selected_model_id": AUDIO_NARRATION_QUALITY_MODEL_ID,
-            "status": "ready" if audio_status == "ready" else "missing_provider",
-            "selection_owner": "cloud_runtime_metadata",
-            "used_by": ["Article narration", "Audio summary playback"],
-            "last_run": recent_runs.get(AUDIO_NARRATION_QUALITY_PROFILE_ID, {}),
-            "selected_for": _audio_selected_for(
-                AUDIO_NARRATION_QUALITY_PROFILE_ID,
-                default_audio_profile_id=default_audio_profile_id,
-                default_summary_playback_profile_id=default_summary_playback_profile_id,
-            ),
-        },
-        {
-            "profile_id": "audio.summary.default",
-            "kind": "pipeline_profile",
-            "capability_id": "audio_generation",
-            "selected_connection_id": audio_summary_connection_label,
-            "selected_provider_id": audio_summary_provider_label,
-            "selected_model_id": (
-                f"{text_model_id} + {AUDIO_NARRATION_MODEL_ID}" if text_model_id else ""
-            ),
-            "status": "ready"
-            if text_configured and audio_status == "ready"
-            else "missing_provider",
-            "selection_owner": "cloud_runtime_metadata",
-            "used_by": ["Long-form audio summary"],
-            "last_run": _pipeline_last_run(
-                recent_runs,
-                text_profile_id=default_summary_script_profile_id,
-                audio_profile_id=default_summary_playback_profile_id,
-            ),
-            "selected_for": ["article_audio_summary"],
+            "selected_for": [],
         },
         {
             "profile_id": LEGACY_IMAGE_GENERATION_PROFILE_ID,
@@ -283,8 +189,6 @@ def build_admin_ai_resource_projection(
         runtime_profiles,
         connections,
         provider_call_evidence,
-        default_summary_script_profile_id=default_summary_script_profile_id,
-        default_audio_profile_id=default_audio_profile_id,
     )
     provider_model_health = _build_provider_model_health(resolved_database_url)
 
@@ -352,20 +256,6 @@ def _string_list(value: object) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(item) for item in value if str(item)]
-
-
-def _audio_selected_for(
-    profile_id: str,
-    *,
-    default_audio_profile_id: str,
-    default_summary_playback_profile_id: str,
-) -> list[str]:
-    selected: list[str] = []
-    if profile_id == default_audio_profile_id:
-        selected.append("article_narration")
-    if profile_id == default_summary_playback_profile_id:
-        selected.append("article_audio_summary")
-    return selected
 
 
 def _dict(value: object) -> dict[str, Any]:
@@ -439,9 +329,6 @@ def _build_feature_model_usage(
     runtime_profiles: list[dict[str, Any]],
     connections: list[dict[str, Any]],
     provider_call_evidence: dict[str, dict[str, Any]],
-    *,
-    default_summary_script_profile_id: str,
-    default_audio_profile_id: str,
 ) -> list[dict[str, Any]]:
     capabilities_by_id = {str(item.get("capability_id") or ""): item for item in capabilities}
     profiles_by_id = {str(item.get("profile_id") or ""): item for item in runtime_profiles}
@@ -453,27 +340,6 @@ def _build_feature_model_usage(
             "capability_id": "text_generation",
             "profile_id": TEXT_AI_PROFILE_ID,
             "surface": "Hosted Content Support",
-        },
-        {
-            "feature_id": "audio_summary_script",
-            "label": "Audio summary script",
-            "capability_id": "text_generation",
-            "profile_id": default_summary_script_profile_id,
-            "surface": "Audio summary",
-        },
-        {
-            "feature_id": "article_narration",
-            "label": "Article narration",
-            "capability_id": "audio_generation",
-            "profile_id": default_audio_profile_id,
-            "surface": "Audio workbench",
-        },
-        {
-            "feature_id": "article_audio_summary",
-            "label": "Long-form audio summary",
-            "capability_id": "audio_generation",
-            "profile_id": "audio.summary.default",
-            "surface": "Audio workbench",
         },
         {
             "feature_id": "generated_image_candidates",
@@ -577,29 +443,15 @@ def _feature_last_run(profile: dict[str, Any]) -> dict[str, Any]:
     last_run = profile.get("last_run")
     if isinstance(last_run, dict) and str(last_run.get("run_id") or ""):
         return last_run
-    if isinstance(last_run, dict):
-        audio = _dict(last_run.get("audio"))
-        text = _dict(last_run.get("text"))
-        if str(audio.get("run_id") or ""):
-            return audio
-        if str(text.get("run_id") or ""):
-            return text
     return {}
 
 
 def _runtime_profile_run_ids(runtime_profiles: list[dict[str, Any]]) -> list[str]:
     run_ids: list[str] = []
     for profile in runtime_profiles:
-        last_run = profile.get("last_run")
-        if isinstance(last_run, dict):
-            for candidate in (
-                last_run,
-                _dict(last_run.get("text")),
-                _dict(last_run.get("audio")),
-            ):
-                run_id = str(candidate.get("run_id") or "")
-                if run_id and run_id not in run_ids:
-                    run_ids.append(run_id)
+        run_id = str(_feature_last_run(profile).get("run_id") or "")
+        if run_id and run_id not in run_ids:
+            run_ids.append(run_id)
     return run_ids
 
 
@@ -1111,21 +963,6 @@ def _recent_runtime_evidence(
                 "finished_at": run.finished_at.isoformat() if run.finished_at else "",
             }
     return evidence
-
-
-def _pipeline_last_run(
-    recent_runs: dict[str, dict[str, Any]],
-    *,
-    text_profile_id: str,
-    audio_profile_id: str,
-) -> dict[str, Any]:
-    text_run = recent_runs.get(text_profile_id, {})
-    audio_run = recent_runs.get(audio_profile_id, {})
-    return {
-        "text": text_run,
-        "audio": audio_run,
-        "status": "ready" if text_run and audio_run else "not_observed",
-    }
 
 
 def _iso(value: Any) -> str:

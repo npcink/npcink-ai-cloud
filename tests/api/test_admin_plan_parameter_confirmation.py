@@ -13,7 +13,7 @@ from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 from tests.domain.test_admin_plan_concurrency import PARAMETERS, seed_plan
 
-BASE = "/internal/service/admin/plans/pro"
+BASE = "/internal/admin/v1/plans/pro"
 
 
 def setup_operation(tmp_path, cookie=False):
@@ -40,7 +40,7 @@ def setup_operation(tmp_path, cookie=False):
 
 
 def read(client, revision, operation="plan-confirm-original", plan="pro"):
-    response = client.get(f"/internal/service/admin/plans/{plan}/parameter-operations/{operation}",
+    response = client.get(f"/internal/admin/v1/plans/{plan}/parameter-operations/{operation}",
                           params={"source_revision": revision}, headers=build_internal_headers())
     assert response.status_code == 200, response.text
     return response.json()["data"]

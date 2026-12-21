@@ -32,7 +32,7 @@ it('forwards only the declared POST and attaches the internal credential', async
   const mock = backend(true);
   expect((await POST(request(), context)).status).toBe(200);
   expect(mock).toHaveBeenLastCalledWith(
-    'http://api:8000/internal/service/admin/provider-connections/local/model-tests',
+    'http://api:8000/internal/admin/v1/provider-connections/local/model-tests',
     expect.objectContaining({ method: 'POST', headers: expect.objectContaining({ 'X-Npcink-Internal-Token': 'test-internal-token' }) }),
   );
   expect((await PATCH(request('PATCH'), context)).status).toBe(404);
@@ -52,7 +52,7 @@ it('only forwards a versioned text-price PUT for catalog managers with the origi
   expect(denied).toHaveBeenCalledOnce();
   const mock = backend(true);
   expect((await PUT(quote('PUT'), target)).status).toBe(200);
-  expect(mock).toHaveBeenLastCalledWith('http://api:8000/internal/service/admin/provider-connections/local/text-price',
+  expect(mock).toHaveBeenLastCalledWith('http://api:8000/internal/admin/v1/provider-connections/local/text-price',
     expect.objectContaining({ method: 'PUT', body, headers: expect.objectContaining({ 'Idempotency-Key': requestId }) }));
   expect((await POST(quote('POST'), target)).status).toBe(404);
   expect((await PATCH(quote('PATCH'), target)).status).toBe(404);

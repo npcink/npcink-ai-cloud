@@ -39,7 +39,7 @@ export async function installRouteAcceptanceMocks(page: Page, routePattern: stri
       projection_kind: 'hosted_runtime_profile_configuration',
       owner: 'cloud_runtime', platform_kind: 'wordpress', connector_id: 'wordpress_ai_connector',
       operation_contract_version: 'wordpress_operation.v1',
-      available_instances: { text: [], vision: [], image_generation: [], audio_generation: [] },
+      available_instances: { text: [], vision: [], image_generation: [] },
       profiles: [],
       boundary: { public_runtime_accepts_raw_model_instance: false, results_write_posture: 'suggestion_only', admin_surface: 'platform_admin_only', direct_wordpress_write: false },
     }) }));

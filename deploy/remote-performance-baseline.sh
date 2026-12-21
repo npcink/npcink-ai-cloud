@@ -11,7 +11,6 @@ BASELINE_ARGS=(
 	--format json
 	--require-indexes
 	--base-url "${NPCINK_CLOUD_BASE_URL:-http://127.0.0.1:${NPCINK_CLOUD_PORT:-8010}}"
-	--site-id "${NPCINK_CLOUD_SITE_ID:-site_smoke}"
 )
 
 if [ "${NPCINK_CLOUD_PRODUCTION_PERF_ANALYZE:-0}" = "1" ]; then

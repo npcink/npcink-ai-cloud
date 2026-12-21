@@ -6,7 +6,7 @@ from app.core.models import PluginObservabilityEvent
 from tests.api.test_plugin_observability_admin import _build_client
 from tests.conftest import build_internal_headers
 
-PATH = "/internal/service/admin/plugin-observability/history"
+PATH = "/internal/admin/v1/plugin-observability/history"
 HEADERS = build_internal_headers(trace_id="tracepluginhistory00000000000000")
 
 
@@ -204,7 +204,7 @@ def test_exact_problem_filter_keeps_older_records_and_missing_codes(tmp_path: Pa
     assert missing["total"] == 2
     assert {item["event_id"] for item in missing["items"]} == {"event-3", "event-6"}
     summary = client.get(
-        "/internal/service/admin/plugin-observability", params={"window_hours": 720},
+        "/internal/admin/v1/plugin-observability", params={"window_hours": 720},
         headers=HEADERS,
     ).json()["data"]
     missing_groups = [item for item in summary["errors"] if not item["error_code"]]
@@ -229,7 +229,7 @@ def test_event_category_filters_before_limits_and_preserves_totals(tmp_path: Pat
                 status="ok", received_at=now,
             ))
         session.commit()
-    path = "/internal/service/admin/plugin-observability"
+    path = "/internal/admin/v1/plugin-observability"
     all_data = client.get(path, params={"window_hours": 720}, headers=HEADERS).json()["data"]
     activity = client.get(path, params={"window_hours": 720, "activity_category": "activity"},
                           headers=HEADERS).json()["data"]

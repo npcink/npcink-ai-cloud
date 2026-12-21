@@ -25,7 +25,7 @@ from tests.domain.test_native_provider_budget import (
     seed_native_budget,
 )
 
-SETTINGS_PATH = "/internal/service/admin/service-settings"
+SETTINGS_PATH = "/internal/admin/v1/service-settings"
 BUDGET_PATH = SETTINGS_PATH + "/provider-account-spend-budget"
 OLD_PAYLOAD = {
     "enabled": True,

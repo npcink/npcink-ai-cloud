@@ -2,6 +2,24 @@
 
 Status: active product-focus pointer for agents.
 
+## Internal runtime slimming direction (2026-12-21)
+
+Status: approved planning direction; see the [batch record](../paused-capabilities/README.md) for implementation status.
+
+This repository is still in internal development and has no external user
+compatibility commitment. Paused specialist, Operations Advisor, nightly/site
+operations, article audio, media batch and media governance implementations may
+be removed after controlled cross-repository caller verification. Preserve only
+shared primitives needed by active runtime paths and document the removed
+designs for future AI reference.
+
+The cleanup does not expand Phase 1. It narrows Cloud to generic hosted model
+execution, Provider/model access, usage/entitlement evidence and bounded
+operator/customer projections. WordPress AI / Ability remains responsible for
+editor task semantics, review and final WordPress writes. See the [Cloud Runtime
+Ownership](cloud-runtime-ownership-v1.md), [API Namespace](cloud-api-namespace-v1.md)
+and [slimming inventory](cloud-runtime-slimming-inventory-2026-12-21.md).
+
 ## Value-first development decision (2026-10-27)
 
 Status: operator-approved development priority and expansion freeze, confirmed
@@ -141,7 +159,7 @@ in this stage. Reopening them needs a new explicit scope decision.
 | Audience | Phase 1 meaning |
 | --- | --- |
 | Ordinary blog | One-click / low-friction generate → review → save |
-| SEO-oriented | More control within general tasks; specialist SEO/AEO/GEO remains paused |
+| SEO-oriented | More control within general tasks; dedicated specialist paths retired |
 
 ## Paused (do not expand)
 
@@ -150,9 +168,9 @@ Link, do not re-list every ability marker here:
 - [reversible-feature-pauses-v1.md](../reversible-feature-pauses-v1.md)
 - [seo-specialist-pause-v1.md](../seo-specialist-pause-v1.md)
 
-Includes Operations Advisor, nightly inspection / site-ops analysis, article
-audio generation, advanced media batch / governance entrypoints, and SEO/AEO/GEO
-specialist tasks. Code is retained; restoration needs a reviewed source change.
+Nightly/site operations, audio and advanced media remain paused. The Advisor
+and dedicated specialist paths are retired in the internal candidate. See the
+[archive](../paused-capabilities/README.md) before considering any restoration.
 
 ## Out of scope for Phase 1
 

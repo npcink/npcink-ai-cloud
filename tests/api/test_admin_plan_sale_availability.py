@@ -10,7 +10,7 @@ def test_admin_sales_route_withdraws_and_restores_without_changing_price(tmp_pat
     service = _service(database_url)
     _account(service, "acct_sales_api")
     service.list_account_plan_offers(account_id="acct_sales_api")
-    path = "/internal/service/admin/plans/plus/sales"
+    path = "/internal/admin/v1/plans/plus/sales"
     assert client.patch(path, json={"status": "retired"}).status_code == 401
     for status, availability in (("retired", "unavailable"), ("active", "available")):
         response = client.patch(
@@ -25,7 +25,7 @@ def test_admin_sales_route_withdraws_and_restores_without_changing_price(tmp_pat
         assert data["receipt"]["scope_id"] == "plus_monthly_v1"
         assert data["receipt"]["audit_filters"]["idempotency_key"] == f"sales-api-{status}"
         detail = client.get(
-            "/internal/service/admin/plans/plus", headers=build_internal_headers()
+            "/internal/admin/v1/plans/plus", headers=build_internal_headers()
         ).json()["data"]
         assert detail["sales_offer"]["status"] == status
 
@@ -39,7 +39,7 @@ def test_admin_sales_route_withdraws_and_restores_without_changing_price(tmp_pat
 
 def test_admin_sales_route_rejects_unknown_states_extra_fields_and_missing_offers(tmp_path: Path):
     _, client = _build_client(tmp_path)
-    path = "/internal/service/admin/plans/plus/sales"
+    path = "/internal/admin/v1/plans/plus/sales"
     for index, payload in enumerate((
         {"status": "active", "amount": 1}, {"status": "deleted"}, {},
     )):

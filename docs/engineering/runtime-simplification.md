@@ -14,6 +14,8 @@
 
 ## 后续 AI 先查这里
 
+**2026-12-21｜撤下媒体批处理后的停机边界。** 与 `fc870922` 整合时，保留普通队列每次轮询前、Redis 唤醒后、按 ID 读取后及 SQL 兜底领取前的 `stop_requested()`。收到停机请求时允许当前任务完成，未领取的行交给下一进程，不能为了沿用旧停机测试而恢复批次执行器。单图站点并发限制不变。`tests/workers/test_worker_shutdown.py` 已改为模拟普通任务，另跑 `test_runtime_run_lifecycle.py`。候选工作树已对齐 `ff2159aa`，保留上游文章检索改动，未合并到远端或部署。
+
 WordPress 签名托管文本计价从 `provider_execution.requires_native_text_pricing` 查起：同一受控执行类型和候选绑定归属决定接纳、worker 和派发，缺价不改走 USD。按 `run_id` 找冻结候选、日月预占及 `cost_cny`；查看[供应商 §48](provider-simplification.md#48-cny-06去掉旧写方再接入现有人民币账链)的 P2g–h 与未切换范围。
 
 本轮[集成收尾](system-simplification.md#集成收尾2026-12-15)只调整 Python 换行，不改变运行规则；切换和回退不要只看代码版本。

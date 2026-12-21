@@ -12,7 +12,7 @@ it.each(['usage-by-family', 'revenue'])('permits only authorized economics read:
   const fetch = backend(true);
   const response = await GET(new NextRequest(`https://cloud.test/api/admin/economics/${endpoint}?month=2026-10`), { params: Promise.resolve({ path: ['economics', endpoint] }) });
   expect(response.status).toBe(200);
-  expect(fetch).toHaveBeenLastCalledWith(`http://api:8000/internal/service/admin/economics/${endpoint}?month=2026-10`, expect.objectContaining({ method: 'GET', cache: 'no-store' }));
+  expect(fetch).toHaveBeenLastCalledWith(`http://api:8000/internal/admin/v1/economics/${endpoint}?month=2026-10`, expect.objectContaining({ method: 'GET', cache: 'no-store' }));
 });
 it('denies missing billing capability before querying economics', async () => {
   const fetch = backend(false);

@@ -100,13 +100,13 @@ def _now_shanghai_text(*, offset_minutes: float = 0.0) -> str:
 
 def _configure_alipay(client: TestClient, private_pem: str, public_pem: str) -> None:
     public_response = client.patch(
-        "/internal/service/admin/service-settings/portal-public",
+        "/internal/admin/v1/service-settings/portal-public",
         json={"public_base_url": "http://testserver"},
         headers=build_internal_headers(idempotency_key="notify-matrix-portal-public-001"),
     )
     assert public_response.status_code == 200, public_response.text
     alipay_response = client.patch(
-        "/internal/service/admin/service-settings/alipay-payment",
+        "/internal/admin/v1/service-settings/alipay-payment",
         json={
             "enabled": True,
             "app_id": ALIPAY_APP_ID,

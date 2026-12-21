@@ -8,7 +8,6 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.models import MediaArtifact
-from app.domain.audio_generation.contracts import AUDIO_GENERATION_RESULT_CONTRACT
 from app.domain.image_generation.contracts import IMAGE_GENERATION_RESULT_CONTRACT
 from app.domain.media_derivatives.contracts import (
     MEDIA_DERIVATIVE_ARTIFACT_TYPE,
@@ -18,6 +17,7 @@ from app.domain.media_derivatives.contracts import (
 )
 
 MEDIA_ARTIFACT_PROJECTION_MAX_IDS = 100
+AUDIO_GENERATION_RESULT_CONTRACT = "audio_generation_result.v1"
 _AUDIO_GENERATION_ARTIFACT_TYPE = "audio_generation_candidates"
 _IMAGE_GENERATION_ARTIFACT_TYPE = "image_generation_artifacts"
 

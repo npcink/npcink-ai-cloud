@@ -356,7 +356,7 @@ def test_admin_media_observability_returns_cross_site_summary(tmp_path: Path) ->
             assert anomalous_delivery.received_checksum == anomalous_delivery.expected_checksum
             assert anomalous_delivery.acked_at < anomalous_delivery.completed_at
         response = client.get(
-            "/internal/service/admin/media-observability?window_hours=24",
+            "/internal/admin/v1/media-observability?window_hours=24",
             headers=build_internal_headers(trace_id="tracemedia0010000000000000000000"),
         )
         assert response.status_code == 200
@@ -418,7 +418,7 @@ def test_admin_media_observability_filters_by_site_and_format(tmp_path: Path) ->
     try:
         _seed_media_metrics(database_url)
         response = client.get(
-            "/internal/service/admin/media-observability"
+            "/internal/admin/v1/media-observability"
             "?window_hours=24&site_id=site-media-001&target_format=webp",
             headers=build_internal_headers(trace_id="tracemedia0020000000000000000000"),
         )
@@ -445,7 +445,7 @@ def test_admin_media_observability_filters_by_site_and_format(tmp_path: Path) ->
 
 def test_admin_media_observability_rejects_without_internal_token(tmp_path: Path) -> None:
     _, client = _build_client(tmp_path)
-    response = client.get("/internal/service/admin/media-observability?window_hours=24")
+    response = client.get("/internal/admin/v1/media-observability?window_hours=24")
     assert response.status_code in (401, 403)
     assert response.json()["status"] == "error"
 
@@ -454,7 +454,7 @@ def test_admin_media_observability_empty_data_returns_zero_counts(tmp_path: Path
     database_url, client = _build_client(tmp_path)
     try:
         response = client.get(
-            "/internal/service/admin/media-observability?window_hours=24",
+            "/internal/admin/v1/media-observability?window_hours=24",
             headers=build_internal_headers(trace_id="tracemedia0030000000000000000000"),
         )
         assert response.status_code == 200

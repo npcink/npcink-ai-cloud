@@ -41,10 +41,6 @@ export const FAMILY_SOURCES = {
     'src/app/admin/customer-notifications/page.tsx; bounded recipient eligibility and change reasons',
   'portal.notifications.event_':
     'src/app/portal/notifications/page.tsx; bounded support_request_replied or unknown notification event label',
-  'admin.ai_advisor.metric_':
-    'src/app/admin/ai-advisor/page.tsx; bounded metric keys from src/features/admin/ai-advisor/advisor-presentation.ts',
-  'admin.ai_advisor.action_':
-    'src/app/admin/ai-advisor/page.tsx; bounded ADVISOR_ACTIONS copy tokens from src/features/admin/ai-advisor/advisor-presentation.ts, with explicit unknown fallback',
   'status.':
     'src/lib/status-display.ts translateStatusLabel and direct pages; normalizeStatusToken over backend status/health/severity/workflow tokens plus "unknown"',
   'portal.usage.credit_ledger_feature_':

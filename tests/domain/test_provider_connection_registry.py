@@ -20,7 +20,6 @@ from app.adapters.providers.base import (
     ProviderExecutionResult,
     ProviderMediaCandidate,
 )
-from app.adapters.providers.minimax import MiniMaxProviderAdapter
 from app.adapters.providers.openai import OpenAIProviderAdapter
 from app.adapters.providers.registry import (
     build_provider_adapter_from_connection,
@@ -573,7 +572,7 @@ def test_provider_connection_image_delivery_config_round_trips_and_stays_fail_cl
     dispose_engine(database_url)
 
 
-def test_retired_minimax_and_wildcard_audio_hosts_are_rejected(
+def test_retired_minimax_is_rejected(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     database_url = _sqlite_url(tmp_path)
@@ -608,25 +607,16 @@ def test_retired_minimax_and_wildcard_audio_hosts_are_rejected(
     with pytest.raises(ProviderConnectionAdminError, match="supported direct"):
         service.save_connection(payload)
     assert "minimax" not in build_provider_adapters(settings, include_enabled_connections=True)
-
-    with pytest.raises(ProviderConnectionAdminError) as wildcard_host:
-        service.save_connection(
-            {
-                **payload,
-                "config": {"audio_output_hosts": ["*.minimax.test"]},
-            },
-            connection_id="minimax_audio",
-        )
-    assert wildcard_host.value.error_code == (
-        "provider_connection.audio_output_hosts_invalid"
-    )
+    for key in ("runtime_profile_ids", "capability_ids"):
+        with pytest.raises(ProviderConnectionAdminError, match="supported direct"):
+            service.save_connection({
+                "connection_id": "openai", "provider_id": "openai",
+                "provider_type": "openai_compatible", "kind": "openai_compatible",
+                "display_name": "OpenAI", "base_url": "https://api.openai.com/v1",
+                "credential": "fixture", key: payload[key],
+            })
 
     dispose_engine(database_url)
-
-
-def test_legacy_minimax_connection_derives_audio_output_host_from_base_url() -> None:
-    adapter = MiniMaxProviderAdapter(base_url="https://Api.Minimax.Test./v1")
-    assert adapter.audio_output_hosts == ("api.minimax.test",)
 
 
 def _mock_image_dispatch(monkeypatch, database_url, execute):

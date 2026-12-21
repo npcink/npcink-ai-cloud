@@ -47,12 +47,6 @@ MAX_IMAGE_DIMENSION = 8_192
 ARTIFACT_DEFAULT_TTL_MINUTES = 30
 ARTIFACT_MIN_TTL_MINUTES = 15
 ARTIFACT_MAX_TTL_MINUTES = 60
-BATCH_CONTEXT_MAX_ITEMS = 1000
-BATCH_CONTEXT_MAX_CHUNK_SIZE = 20
-MEDIA_GOVERNANCE_CANARY_MAX_ITEMS = 10
-MEDIA_GOVERNANCE_CANARY_REQUEST_CONTRACT = "media_governance_canary.v1"
-MEDIA_GOVERNANCE_CANARY_RESULT_CONTRACT = "media_governance_canary_result.v1"
-MEDIA_GOVERNANCE_MINIMUM_SAVINGS_BASIS_POINTS = 1500
 
 MEDIA_UPLOAD_ARTIFACT_TYPE = "media_upload_artifact"
 MEDIA_UPLOAD_RESULT_CONTRACT = "media_upload_result.v1"
@@ -143,30 +137,6 @@ ImageTransformPayload = Annotated[
 ]
 
 
-class BatchContextPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    batch_id: str
-    item_index: int = 1
-    item_count: int = 1
-    chunk_size: int = 10
-    explicit_avif: bool = False
-
-
-class MediaGovernanceCanaryPayload(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    contract_version: Literal["media_governance_canary.v1"]
-    candidate_id: str = Field(pattern=r"^mgc_[0-9a-f]{24}$")
-    snapshot_id: str = Field(min_length=1, max_length=160)
-    source_sha256: str = Field(pattern=r"^(?:sha256:)?[0-9a-fA-F]{64}$")
-    evidence_revision: str = Field(min_length=1, max_length=160)
-    minimum_savings_basis_points: int = MEDIA_GOVERNANCE_MINIMUM_SAVINGS_BASIS_POINTS
-    require_dimensions_unchanged: Literal[True] = True
-    skip_if_not_beneficial: Literal[True] = True
-    retain_originals: Literal[True] = True
-
-
 class MediaUploadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -192,8 +162,6 @@ class MediaJobRequest(BaseModel):
     source_artifact_id: str = Field(min_length=1, max_length=191)
     watermark_artifact_id: str | None = Field(default=None, min_length=1, max_length=191)
     params: ImageTransformPayload
-    batch_context: BatchContextPayload | None = None
-    governance: MediaGovernanceCanaryPayload | None = None
     processing_purpose: Literal["save_as_new.v1"] | None = None
     result_ttl_minutes: int = ARTIFACT_DEFAULT_TTL_MINUTES
 
@@ -204,8 +172,6 @@ class MediaJobRequest(BaseModel):
             not isinstance(payload, ManualImageTransformPayload)
             or payload.resize_mode != "preserve"
             or payload.crop is not None
-            or self.batch_context is not None
-            or self.governance is not None
             or self.result_ttl_minutes != ARTIFACT_DEFAULT_TTL_MINUTES
         ):
             raise ValueError("save_as_new.v1 requires one manual preserve-dimensions preview")
@@ -230,55 +196,6 @@ class MediaJobRequest(BaseModel):
             ratio_height = int(ratio_parts[1])
             if not (1 <= ratio_width <= 100 and 1 <= ratio_height <= 100):
                 raise ValueError("crop.aspect_ratio values must be between 1 and 100")
-        if self.batch_context is not None:
-            batch = self.batch_context
-            if not batch.batch_id.strip():
-                raise ValueError("batch_context.batch_id is required")
-            if len(batch.batch_id) > 128:
-                raise ValueError("batch_context.batch_id must be 128 characters or fewer")
-            if not (1 <= batch.item_count <= BATCH_CONTEXT_MAX_ITEMS):
-                raise ValueError(
-                    f"batch_context.item_count must be between 1 and {BATCH_CONTEXT_MAX_ITEMS}"
-                )
-            if not (1 <= batch.item_index <= batch.item_count):
-                raise ValueError("batch_context.item_index must be within item_count")
-            if not (1 <= batch.chunk_size <= BATCH_CONTEXT_MAX_CHUNK_SIZE):
-                raise ValueError(
-                    f"batch_context.chunk_size must be between 1 and {BATCH_CONTEXT_MAX_CHUNK_SIZE}"
-                )
-            if payload.target_format == "avif" and batch.item_count > 1 and not batch.explicit_avif:
-                raise ValueError(
-                    "target_format 'avif' requires batch_context.explicit_avif=true "
-                    "for batch requests"
-                )
-        if self.governance is not None:
-            governance = self.governance
-            if payload.target_format != "webp":
-                raise ValueError("governance canaries require target_format 'webp'")
-            if payload.resize_mode != "preserve":
-                raise ValueError("governance canaries require resize_mode 'preserve'")
-            if isinstance(payload, ManualImageTransformPayload) and payload.crop is not None:
-                raise ValueError("governance canaries do not allow crop")
-            if (
-                isinstance(payload, ManualImageTransformPayload)
-                and payload.watermark is not None
-            ) or self.watermark_artifact_id:
-                raise ValueError("governance canaries do not allow watermark")
-            if (
-                governance.minimum_savings_basis_points
-                != MEDIA_GOVERNANCE_MINIMUM_SAVINGS_BASIS_POINTS
-            ):
-                raise ValueError(
-                    "governance canaries require minimum_savings_basis_points=1500"
-                )
-            if (
-                self.batch_context is not None
-                and self.batch_context.item_count > MEDIA_GOVERNANCE_CANARY_MAX_ITEMS
-            ):
-                raise ValueError(
-                    "governance canaries may contain at most "
-                    f"{MEDIA_GOVERNANCE_CANARY_MAX_ITEMS} items"
-                )
         if isinstance(payload, ManualImageTransformPayload) and payload.watermark is not None:
             watermark = payload.watermark
             if watermark.type not in ALLOWED_WATERMARK_TYPES:

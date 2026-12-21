@@ -62,14 +62,14 @@ def test_admin_site_knowledge_vector_profile_verifies_before_saving(
     )
 
     initial = client.get(
-        "/internal/service/admin/site-knowledge-vector-profile",
+        "/internal/admin/v1/site-knowledge-vector-profile",
         headers=build_internal_headers(),
     )
     assert initial.status_code == 200, initial.text
     assert initial.json()["data"]["status"] == "not_configured"
 
     forged = client.put(
-        "/internal/service/admin/site-knowledge-vector-profile",
+        "/internal/admin/v1/site-knowledge-vector-profile",
         headers=build_internal_headers(idempotency_key="site-knowledge-vector-profile-forged"),
         json={
             "credential": "siliconflow-secret",
@@ -82,7 +82,7 @@ def test_admin_site_knowledge_vector_profile_verifies_before_saving(
         assert session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_CONNECTION_ID) is None
 
     response = client.put(
-        "/internal/service/admin/site-knowledge-vector-profile",
+        "/internal/admin/v1/site-knowledge-vector-profile",
         headers=build_internal_headers(idempotency_key="site-knowledge-vector-profile-save"),
         json={"credential": "siliconflow-secret"},
     )
@@ -122,7 +122,7 @@ def test_admin_site_knowledge_vector_store_verifies_before_saving(
     )
 
     forged = client.put(
-        "/internal/service/admin/site-knowledge-vector-profile/vector-store",
+        "/internal/admin/v1/site-knowledge-vector-profile/vector-store",
         headers=build_internal_headers(idempotency_key="site-knowledge-vector-store-forged"),
         json={
             "endpoint": "https://cluster.example.zillizcloud.com",
@@ -135,7 +135,7 @@ def test_admin_site_knowledge_vector_store_verifies_before_saving(
         assert session.get(ProviderConnection, SITE_KNOWLEDGE_VECTOR_STORE_CONNECTION_ID) is None
 
     response = client.put(
-        "/internal/service/admin/site-knowledge-vector-profile/vector-store",
+        "/internal/admin/v1/site-knowledge-vector-profile/vector-store",
         headers=build_internal_headers(idempotency_key="site-knowledge-vector-store-save"),
         json={
             "endpoint": "https://cluster.example.zillizcloud.com/",
@@ -180,7 +180,7 @@ _VECTOR_SLOT_CASES = [
         id="vector-store",
     ),
 ]
-_VECTOR_PROFILE_ROUTE = "/internal/service/admin/site-knowledge-vector-profile"
+_VECTOR_PROFILE_ROUTE = "/internal/admin/v1/site-knowledge-vector-profile"
 
 
 def _seed_vector_slot(database_url, connection_id, *, config=None, metadata=None):
@@ -365,7 +365,7 @@ def test_admin_site_knowledge_vector_rebuild_uses_fixed_server_contract(
     )
 
     forged = client.post(
-        "/internal/service/admin/site-knowledge-vector-profile/index-rebuilds",
+        "/internal/admin/v1/site-knowledge-vector-profile/index-rebuilds",
         headers=build_internal_headers(idempotency_key="site-knowledge-index-forged"),
         json={
             "confirmation": "rebuild_site_knowledge_index",
@@ -376,7 +376,7 @@ def test_admin_site_knowledge_vector_rebuild_uses_fixed_server_contract(
     assert forged.status_code == 422, forged.text
 
     response = client.post(
-        "/internal/service/admin/site-knowledge-vector-profile/index-rebuilds",
+        "/internal/admin/v1/site-knowledge-vector-profile/index-rebuilds",
         headers=build_internal_headers(idempotency_key="site-knowledge-index-rebuild"),
         json={"confirmation": "rebuild_site_knowledge_index"},
     )

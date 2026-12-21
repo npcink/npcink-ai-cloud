@@ -262,7 +262,6 @@
     "/admin/media-observability": "diagnostic",
     "/admin/vector-observability": "diagnostic",
     "/admin/agent-feedback": "diagnostic",
-    "/admin/ai-advisor": "diagnostic",
     "/admin/service-settings": "configuration",
     "/admin/site-compliance": "configuration",
     "/admin/usage-statistics": "diagnostic",

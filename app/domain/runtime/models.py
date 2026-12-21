@@ -125,7 +125,6 @@ def normalize_runtime_request_policy(policy: dict[str, Any] | None) -> dict[str,
 
 
 SITE_KNOWLEDGE_POLL_SECONDS = 5
-CLOUD_BATCH_POLL_SECONDS = 10
 
 
 def uses_run_queue(execution_pattern: str, policy: dict[str, object]) -> bool:

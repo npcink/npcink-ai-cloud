@@ -145,7 +145,7 @@ class RoutingService:
             uses_text_model = profile_id in TEXT_MODEL_PROFILE_IDS
             uses_text_pricing = profile_uses_text_pricing(profile_id, execution_kind)
             needs_evidence = uses_text_pricing or execution_kind in {
-                "vision", "image_generation", "audio_generation",
+                "vision", "image_generation",
             }
             connections = repository.list_enabled_provider_connections()
             allowlist = proposed_allowlist or provider_model_allowlist_from_connections(

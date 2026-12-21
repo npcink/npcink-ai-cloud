@@ -65,7 +65,7 @@ def test_admin_plan_management_is_structured_and_preserves_hidden_policy(
     ).status_code == 200
 
     detail_response = client.get(
-        f"/internal/service/admin/plans/{plan_id}",
+        f"/internal/admin/v1/plans/{plan_id}",
         headers=build_internal_headers(),
     )
     assert detail_response.status_code == 200
@@ -75,7 +75,7 @@ def test_admin_plan_management_is_structured_and_preserves_hidden_policy(
     assert detail["latest_version"]["budgets"]["max_tokens_per_period"] == 12000
 
     list_response = client.get(
-        "/internal/service/admin/plans",
+        "/internal/admin/v1/plans",
         headers=build_internal_headers(),
     )
     assert list_response.status_code == 200
@@ -88,7 +88,7 @@ def test_admin_plan_management_is_structured_and_preserves_hidden_policy(
     assert item["published_version_count"] == 1
 
     update_response = client.patch(
-        f"/internal/service/admin/plans/{plan_id}",
+        f"/internal/admin/v1/plans/{plan_id}",
         json={
             "revision": detail["revision"],
             "monthly_included_points": 900,
@@ -148,7 +148,7 @@ def test_admin_plan_management_is_structured_and_preserves_hidden_policy(
         assert version.metadata_json["max_batch_items"] == 40
 
     rejected_raw_override = client.patch(
-        f"/internal/service/admin/plans/{plan_id}",
+        f"/internal/admin/v1/plans/{plan_id}",
         json={
             "monthly_included_points": 900,
             "site_limit": 4,
@@ -171,7 +171,7 @@ def test_revision_is_required_bound_to_target_and_checked_after_existing_auth(tm
 
     database_url, client = _build_client(tmp_path)
     service = seed_plan(database_url)
-    path = "/internal/service/admin/plans/pro"
+    path = "/internal/admin/v1/plans/pro"
     detail = client.get(path, headers=build_internal_headers()).json()["data"]
     body = {**PARAMETERS, "revision": detail["revision"], "monthly_included_points": 20000}
     assert client.patch(path, json=body).status_code == 401
@@ -206,7 +206,7 @@ def test_revision_is_required_bound_to_target_and_checked_after_existing_auth(tm
     service.upsert_plan(plan_id="plus", name="Plus", metadata_json={"tier_id": "plus"})
     service.publish_plan_version(plan_id="plus", plan_version_id="plus_v1", version_label="v1")
     wrong_target = client.patch(
-        "/internal/service/admin/plans/plus",
+        "/internal/admin/v1/plans/plus",
         json=changed_body,
         headers=build_internal_headers(idempotency_key="wrong-target"),
     )

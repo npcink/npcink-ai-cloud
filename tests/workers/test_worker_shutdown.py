@@ -16,17 +16,19 @@ def stop_mid_work() -> dict[str, object]:
     return {"run_id": "finished"}
 
 
-def test_stop_returns_current_run_but_never_claims_another() -> None:
+def test_stop_returns_current_run_but_never_claims_another(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     previous = signal.getsignal(signal.SIGTERM)
-    executor = Mock(side_effect=stop_mid_work)
+    executor = Mock(side_effect=lambda **_: stop_mid_work())
     service = RuntimeRunLifecycleService(
         database_url="unused",
         runtime_queue=Mock(),
         run_projector=Mock(),
         claimed_run_executor=Mock(),
         media_derivative_site_running_limit=1,
-        batch_item_executor=executor,
     )
+    monkeypatch.setattr(service, "_process_single_queued_run", executor)
     with worker_signals():
         assert service.process_queued_runs(max_runs=8) == [{"run_id": "finished"}]
         idle_wait(10)
@@ -34,8 +36,8 @@ def test_stop_returns_current_run_but_never_claims_another() -> None:
     assert signal.getsignal(signal.SIGTERM) == previous and not stop_requested()
 
 
-def test_stop_during_redis_wait_skips_db_claim_and_media_fallback() -> None:
-    queue, batch = Mock(), Mock(return_value=None)
+def test_stop_during_redis_wait_skips_db_claim() -> None:
+    queue = Mock()
 
     def consume(_: int) -> str:
         stop_mid_work()
@@ -48,11 +50,9 @@ def test_stop_during_redis_wait_skips_db_claim_and_media_fallback() -> None:
         run_projector=Mock(),
         claimed_run_executor=Mock(),
         media_derivative_site_running_limit=1,
-        batch_item_executor=batch,
     )
     with worker_signals():
         assert service.process_queued_runs(max_runs=8) == []
-    batch.assert_called_once()
     queue.consume.assert_called_once()
 
 

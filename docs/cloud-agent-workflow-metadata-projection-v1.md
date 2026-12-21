@@ -33,7 +33,7 @@ The projection may describe:
 
 The projection is exposed to internal Admin through:
 
-- `GET /internal/service/admin/agent-workflow-metadata`
+- `GET /internal/admin/v1/agent-workflow-metadata`
 
 Runtime and projection responses may also expose selected metadata projection
 fields:
@@ -65,7 +65,6 @@ remain in their owning runtime or service modules. The metadata projection only 
 
 Agents:
 
-- `internal_ops_advisor_agent`
 - `site_knowledge_suggestion_agent`
 
 Workflows:
@@ -90,16 +89,14 @@ duplicating independent copies of the metadata shape.
 
 Use these checks for metadata projection drift:
 
-- `.venv/bin/python -m pytest tests/api/test_service_advisor_routes.py::test_admin_agent_workflow_metadata_projection_is_read_only`
-- `.venv/bin/python -m pytest tests/api/test_service_advisor_routes.py::test_internal_ai_advisor_routes_are_internal_and_evidence_backed`
+- `.venv/bin/python -m pytest tests/api/test_agent_workflow_metadata.py::test_admin_agent_workflow_metadata_projection_is_read_only`
 - `pnpm run test:anti-drift`
 - `pnpm run check:agent-workflow-metadata`
 
 
 ## Availability and validation
 
-The temporary Operations Advisor pause withdraws its page's metadata disclosure
-and execution entrypoints. The authenticated read-only projection API remains
+The removed Operations Advisor is absent from the agent list. The authenticated read-only projection API remains
 available; catalog entries do not grant feature availability or local authority.
 
 The changed-source/CI router runs the existing authenticated read-only metadata

@@ -162,7 +162,6 @@ def _load_database_runtime_summary(engine: Engine, now: datetime) -> dict[str, o
 def _load_hot_path_report(
     engine: Engine,
     *,
-    site_id: str,
     limit: int,
     analyze: bool,
 ) -> dict[str, object]:
@@ -176,7 +175,6 @@ def _load_hot_path_report(
         )
         for query in runtime_hot_path_explain._build_queries(
             now=now,
-            site_id=site_id,
             limit=max(1, limit),
         ):
             checks.append(
@@ -193,7 +191,6 @@ def _load_hot_path_report(
         "generated_at": now.isoformat().replace("+00:00", "Z"),
         "database_dialect": engine.dialect.name,
         "analyze": analyze,
-        "site_id": site_id,
         "checks": checks,
         "boundary": {
             "cloud_role": "runtime_performance_detail",
@@ -334,7 +331,6 @@ def _parse_args() -> argparse.Namespace:
         description="Collect a read-only production performance baseline for Cloud runtime.",
     )
     parser.add_argument("--base-url", default=_env_default_base_url())
-    parser.add_argument("--site-id", default=os.getenv("NPCINK_CLOUD_SITE_ID", "site_smoke"))
     parser.add_argument("--limit", type=int, default=50)
     parser.add_argument("--format", choices=("json",), default="json")
     parser.add_argument("--explain-analyze", action="store_true")
@@ -365,7 +361,6 @@ def main() -> int:
         "database_runtime_summary": _load_database_runtime_summary(engine, generated_at),
         "hot_path_explain": _load_hot_path_report(
             engine,
-            site_id=str(args.site_id),
             limit=max(1, int(args.limit)),
             analyze=bool(args.explain_analyze),
         ),

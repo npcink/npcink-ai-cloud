@@ -57,7 +57,7 @@ def test_provider_resource_and_economics_routes_expose_cny_without_relabeling_us
     now = datetime.now(UTC)
     seed_read_costs(url, now)
     headers = build_internal_headers()
-    health_response = client.get("/internal/service/admin/ai-resources", headers=headers)
+    health_response = client.get("/internal/admin/v1/ai-resources", headers=headers)
     assert health_response.status_code == 200
     data = health_response.json()["data"]
     row, = data["provider_model_health"]["rows"]
@@ -71,7 +71,7 @@ def test_provider_resource_and_economics_routes_expose_cny_without_relabeling_us
     assert recent["provider_cost_cny"]["amount"] == 0.00182
     assert recent["provider_cost_cny"]["status"] == "complete"
     assert not {"cost", "cost_currency"} & recent.keys()
-    economics_path = "/internal/service/admin/economics/usage-by-family"
+    economics_path = "/internal/admin/v1/economics/usage-by-family"
     response = client.get(economics_path, params={"month": now.strftime("%Y-%m")}, headers=headers)
     assert response.status_code == 200
     economics = response.json()["data"]
@@ -103,8 +103,10 @@ def test_runtime_cost_stays_in_existing_run_and_internal_read_scopes(tmp_path):
     assert "cost" not in out.json()["data"]["provider_calls"][0]
     assert client.get(path, headers=other).status_code == 404
     assert client.get(path).status_code == 401
-    for path in ("runtime/provider-evidence/summary", "admin/runtime-telemetry"):
-        url_path = f"/internal/service/{path}"
+    for url_path in (
+        "/internal/service/runtime/provider-evidence/summary",
+        "/internal/admin/v1/runtime-telemetry",
+    ):
         assert client.get(url_path, headers=owner).status_code == 401
         out = client.get(
             url_path, headers=build_internal_headers(), params={"site_id": "site_alpha"},

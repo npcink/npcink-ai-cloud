@@ -12,8 +12,7 @@ The gate covers:
 - Cloud Agent feedback event acceptance and summary rollups.
 - Content Support regression samples for
   `content_support / editor_content_support_sidebar`.
-- Nightly Inspection operator feedback from
-  `nightly_site_inspection / toolbox_nightly_inspection_morning_brief`.
+- Generic feedback counts for historical sources without a dedicated Nightly rollup.
 - Media search completion/adoption correlation and saved contextual block ALT
   outcomes through the same metadata-only event contract.
 - The read-only Cloud admin quality dashboard boundary.
@@ -77,25 +76,11 @@ WordPress approval/preflight/final-write boundary. Its quality interpretation
 is report-only: it performs no Provider call and does not authorize prompt,
 model, router, approval, or production mutation.
 
-## Nightly Inspection Feedback
+## Historical Nightly Inspection feedback
 
-Real-site Morning Brief feedback should reuse the same feedback event contract.
-The recommended fields are:
-
-- `source_runtime`: `nightly_site_inspection`;
-- `local_surface`: `toolbox_nightly_inspection_morning_brief`;
-- `source_run_id`: Cloud run id;
-- `source_action_id`: Morning Brief action id;
-- `source_object_type` and `source_object_id`: referenced WordPress object;
-- `source_reason_codes`: bounded reason codes from the inspection result;
-- `source_score` and `source_severity`: source action quality evidence;
-- `feedback_labels`: labels such as `wrong_priority`, `already_handled`,
-  `evidence_weak`, `wrong_next_step`, or `operator_confidence_low`.
-
-The summary response exposes a `nightly_inspection` read-only rollup with
-outcomes, labels, source reason-code counts, rejected reason-code counts,
-rejected labels, severity counts, average source score, and quality rates. This
-rollup is for scoring and Morning Brief tuning only.
+The [dedicated summary was retired](paused-capabilities/feedback-slimming.md).
+Historical feedback still contributes to generic counts. No dedicated rates,
+ranking review, or WordPress write path is implied.
 
 ## Media Recommendation Feedback
 
@@ -167,25 +152,6 @@ Funnel data does not replace a human gold set. Open, copy, Apply, or save may
 reflect UI placement or operator workflow rather than relevance. Ranking,
 prompt, or router changes require a repeated signal with sufficient sessions
 and a separately reviewed sample.
-
-After the `npcink.local` sample-expansion trial, the first watchlist for
-Nightly Intelligence quality review is:
-
-- `already_handled`: review whether the Morning Brief is repeating work the
-  operator already resolved.
-- `wrong_next_step`: review whether the recommended local action should be
-  rewritten or split.
-- `not_relevant_to_site`: review whether scoring is overfitting generic content
-  advice to a site where that item is not useful.
-- `duplicate_suggestion`: review grouping and dedupe before changing score
-  weights.
-- `wrong_priority`: review ranking only after there are enough cross-site
-  samples.
-
-The `nightly_inspection.rates` object should expose the corresponding rates so
-operators can decide whether to tune scoring, grouping, or Morning Brief copy
-after multiple trials. One local site is not enough evidence to change scoring
-weights.
 
 ## Boundary
 

@@ -23,13 +23,13 @@ function responseFor(lane, method, pathname) {
     auth_mode: 'jwt', transport: 'cookie', revocable: true,
     capabilities: { can_review_diagnostics: true, can_manage_catalog: true },
   } };
-  if (pathname === '/internal/service/admin/ai-resources') return { data: { connections: [] } };
-  if (pathname === '/internal/service/admin/agent-workflow-metadata') return { data: {
+  if (pathname === '/internal/admin/v1/ai-resources') return { data: { connections: [] } };
+  if (pathname === '/internal/admin/v1/agent-workflow-metadata') return { data: {
     projection_version: 'cloud-agent-workflow-metadata.v1', projection_kind: 'read_only_runtime_metadata',
     agents: [], workflows: [workflowMetadata],
   } };
-  if (pathname === '/internal/service/admin/model-references') return { data: { items: [], total: 0 } };
-  if (pathname === '/internal/service/admin/media-observability') return { data: {
+  if (pathname === '/internal/admin/v1/model-references') return { data: { items: [], total: 0 } };
+  if (pathname === '/internal/admin/v1/media-observability') return { data: {
     contract_version: 'magick-media-observability-summary-v2',
     generated_at: '2026-10-25T00:00:00Z', workflow_metadata: workflowMetadata,
     window: { hours: 24, start_at: '2026-10-24T00:00:00Z', end_at: '2026-10-25T00:00:00Z' },

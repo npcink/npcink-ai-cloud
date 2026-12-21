@@ -254,7 +254,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
     unauthenticated = client.get("/internal/service/runtime/diagnostics/runtime-telemetry")
     assert unauthenticated.status_code == 401
     unauthenticated_runs = client.get(
-        "/internal/service/admin/runtime-telemetry/runs"
+        "/internal/admin/v1/runtime-telemetry/runs"
     )
     assert unauthenticated_runs.status_code == 401
 
@@ -264,17 +264,17 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
         headers=build_internal_headers(),
     )
     admin_alias_response = client.get(
-        "/internal/service/admin/runtime-telemetry"
+        "/internal/admin/v1/runtime-telemetry"
         f"?site_id={site_id}&recent_minutes=10080&limit=10",
         headers=build_internal_headers(),
     )
     run_evidence_response = client.get(
-        "/internal/service/admin/runtime-telemetry/runs"
+        "/internal/admin/v1/runtime-telemetry/runs"
         f"?site_id={site_id}&issue_code=hosted_model.failed_runs&recent_minutes=60&limit=2",
         headers=build_internal_headers(),
     )
     provider_run_evidence_response = client.get(
-        "/internal/service/admin/runtime-telemetry/runs"
+        "/internal/admin/v1/runtime-telemetry/runs"
         f"?site_id={site_id}&issue_code=hosted_model.provider_errors&recent_minutes=60&limit=10",
         headers=build_internal_headers(),
     )
@@ -288,7 +288,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
         headers=build_internal_headers(),
     )
     legacy_admin_alias_response = client.get(
-        "/internal/service/admin/hosted-model-governance"
+        "/internal/admin/v1/hosted-model-governance"
         f"?site_id={site_id}&recent_minutes=10080&limit=10",
         headers=build_internal_headers(),
     )
@@ -339,7 +339,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
     ]
     assert data["governance_gaps"]["unmetered_run_count"] == 1
     missing = client.get(
-        f"/internal/service/admin/runtime-telemetry/runs?site_id={site_id}"
+        f"/internal/admin/v1/runtime-telemetry/runs?site_id={site_id}"
         "&issue_code=hosted_model.unmetered_runs&recent_minutes=60&limit=25",
         headers=build_internal_headers(),
     ).json()["data"]["items"]
@@ -392,7 +392,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
         run.error_message = "private prompt: additionalProperties is required to be false"
         session.commit()
     failure_response = client.get(
-        f"/internal/service/admin/runtime-telemetry?site_id={site_id}&recent_minutes=60&limit=1",
+        f"/internal/admin/v1/runtime-telemetry?site_id={site_id}&recent_minutes=60&limit=1",
         headers=build_internal_headers(),
     )
     failures = failure_response.json()["data"]["provider_failures"]
@@ -401,7 +401,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
     assert failures[0]["reason"] == "output_schema_invalid"
     assert "private prompt" not in json.dumps(failures)
     provider_error_response = client.get(
-        f"/internal/service/admin/runtime-telemetry?site_id={site_id}&recent_minutes=60&limit=10",
+        f"/internal/admin/v1/runtime-telemetry?site_id={site_id}&recent_minutes=60&limit=10",
         headers=build_internal_headers(),
     )
     provider_error_alert = next(
@@ -412,7 +412,7 @@ def test_runtime_telemetry_diagnostics_summarizes_runtime_families(
     assert provider_error_alert["count"] == 1
     assert sum(point["count"] for point in provider_error_alert["daily_counts"]) == 1
     other_site = client.get(
-        "/internal/service/admin/runtime-telemetry?site_id=unrelated-site&recent_minutes=60",
+        "/internal/admin/v1/runtime-telemetry?site_id=unrelated-site&recent_minutes=60",
         headers=build_internal_headers(),
     )
     assert other_site.json()["data"]["provider_failures"] == []
@@ -1179,7 +1179,7 @@ def test_runtime_daily_history_is_exclusive_and_distinguishes_missing_days(tmp_p
     from app.domain.usage.rollup import UsageRollupService
 
     url, client = _build_client(tmp_path)
-    path = "/internal/service/admin/runtime-telemetry?history_days=270"
+    path = "/internal/admin/v1/runtime-telemetry?history_days=270"
     assert client.get(path).status_code in (401, 403)
     headers = build_internal_headers()
     for suffix in ("&site_id=a", "&limit=1", "&history_days=2", "&since=2026-01-01T00:00:00Z"):

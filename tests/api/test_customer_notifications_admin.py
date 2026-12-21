@@ -12,7 +12,7 @@ from tests.api.test_portal_notifications_routes import (
 from tests.conftest import build_internal_headers
 from tests.domain.test_customer_notifications import NOTICE, seed
 
-BASE = "/internal/service/admin/customer-notifications"
+BASE = "/internal/admin/v1/customer-notifications"
 
 
 def test_admin_notice_auth_validation_delivery_and_history(tmp_path):

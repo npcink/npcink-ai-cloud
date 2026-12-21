@@ -46,7 +46,7 @@ def test_admin_attachment_boundary_preserves_customer_recovery_and_operator_lega
     assert created.status_code == 200, created.text
     request_id = created.json()["data"]["request"]["request_id"]
     portal = f"/portal/v1/support-requests/{request_id}"
-    admin = f"/internal/service/admin/support-requests/{request_id}"
+    admin = f"/internal/admin/v1/support-requests/{request_id}"
     payload = {"filename": "draft.txt", "content_type": "text/plain", "content_base64": "ZHJhZnQ="}
     uploaded = client.post(
         f"{portal}/attachments", json=payload,

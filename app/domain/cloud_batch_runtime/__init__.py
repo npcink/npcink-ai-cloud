@@ -1,1 +1,0 @@
-"""Cloud batch runtime domain."""

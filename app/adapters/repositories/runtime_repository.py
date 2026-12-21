@@ -27,7 +27,6 @@ from app.core.models import (
 )
 from app.domain.catalog.pricing import NATIVE_BUDGET_DAY_CLAIM_ID, NATIVE_TEXT_COST
 from app.domain.commercial.provider_cost import ProviderCostCny, cny_cost_from_calls
-from app.domain.media_derivatives.batch_contract import BATCH_KIND
 from app.domain.runtime.models import (
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_AFTER_SECONDS,
     RUNTIME_CALLBACK_DISPATCH_LEASE_RECOVERY_ERROR_CODE,
@@ -169,7 +168,7 @@ class RuntimeRepository:
     def _claimable_run_filter() -> SQLAFilter:
         return (
             (RunRecord.status == "queued")
-            & (RunRecord.execution_kind != BATCH_KIND)
+            & (RunRecord.execution_kind != "media_derivative_batch")
             & (
                 RunRecord.worker_eligible_at.is_(None)
                 | (RunRecord.worker_eligible_at <= datetime.now(UTC))
@@ -185,7 +184,6 @@ class RuntimeRepository:
         self,
         *,
         media_derivative_site_running_limit: int | None = None,
-        excluded_media_sites: tuple[str, ...] = (),
     ) -> RunRecord | None:
         runnable_filter = self._claimable_run_filter()
         if media_derivative_site_running_limit and media_derivative_site_running_limit > 0:
@@ -202,12 +200,6 @@ class RuntimeRepository:
             runnable_filter = runnable_filter & (
                 (RunRecord.execution_kind != "media_derivative")
                 | RunRecord.site_id.not_in(saturated_sites)
-            )
-
-        if excluded_media_sites:
-            runnable_filter = runnable_filter & (
-                (RunRecord.execution_kind != "media_derivative")
-                | RunRecord.site_id.not_in(excluded_media_sites)
             )
 
         oldest_queued_run_id = (

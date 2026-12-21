@@ -69,7 +69,6 @@ or production acceptance.
 - `/admin/coverage`
 - `/admin/economics`
 - `/admin/usage-statistics`
-- `/admin/ai-advisor`
 - `/admin/ai-resources`
 - `/admin/agent-feedback`
 - `/admin/external-services`
@@ -86,8 +85,6 @@ or production acceptance.
 
 - `src/app/api/portal/[...path]/route.ts` (portal catch-all BFF)
 - `src/app/api/admin/[...path]/route.ts` (admin catch-all BFF)
-- `src/app/api/admin/advisor/*` (advisor ops-summary value, preview, review,
-  history handlers)
 - `src/app/api/setup/[...path]/route.ts`
 - `src/app/api/health/route.ts`
 - `src/app/admin/auth/login/route.ts`

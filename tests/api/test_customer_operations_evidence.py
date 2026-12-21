@@ -64,7 +64,7 @@ def test_removed_sites_remain_history_without_current_snapshot_or_key_alerts(
         session.commit()
 
     response = client.get(
-        "/internal/service/admin/subscriptions",
+        "/internal/admin/v1/subscriptions",
         params={"customer": "Customer Display Label"},
         headers=build_internal_headers(),
     )
@@ -77,7 +77,7 @@ def test_removed_sites_remain_history_without_current_snapshot_or_key_alerts(
     assert subscription["billing_snapshot_status"]["next_action"] is None
     subscription_id = subscription["subscription"]["subscription_id"]
     rebuild = client.post(
-        f"/internal/service/admin/subscriptions/{subscription_id}/billing-snapshots/rebuild",
+        f"/internal/admin/v1/subscriptions/{subscription_id}/billing-snapshots/rebuild",
         json={},
         headers=build_internal_headers(idempotency_key="rebuild-current-evidence"),
     )

@@ -8,7 +8,7 @@ commercial write authority and does not enable paused capabilities.
 
 The Admin BFF permits only GET `economics/usage-by-family` and
 `economics/revenue`, requiring `can_manage_billing`. The backend paths are
-`/internal/service/admin/economics/{usage-by-family|revenue}` and require existing
+`/internal/admin/v1/economics/{usage-by-family|revenue}` and require existing
 internal authentication. No bill-writing endpoint exists. Invalid or missing
 `month` is rejected; months use UTC half-open `[start, next-month)` bounds.
 Supported years are 0001–9998. Browser month input is restricted to 1000–9998.

@@ -187,13 +187,13 @@ runtime facts; they are not CMS apply/write evidence.
 
 Admin route:
 
-- `/internal/service/admin/media-observability`
+- `/internal/admin/v1/media-observability`
 
-Portal route:
+Portal: `/portal/v1/sites/{site_id}/monitoring-overview` exposes site-scoped
+`activity.media_jobs_total` and `activity.media_failed_total`. The [standalone
+Portal detail was retired](paused-capabilities/observability-and-operations-review.md).
 
-- `/portal/v1/sites/{site_id}/media-observability`
-
-Primary fields:
+Primary Admin fields:
 
 - `jobs_total`
 - `succeeded_total`
@@ -230,8 +230,7 @@ Operator interpretation:
 
 The summary contract is `magick-media-observability-summary-v2`. Delivery
 evidence is grouped by artifact `operation`, site, and UTC delivery-start cohort
-date. Portal responses are site-scoped and omit cross-site job summaries; their
-delivery breakdown is constrained to the authorized site.
+date. Delivery breakdowns are not part of the Portal overview.
 
 ## Error Catalog
 

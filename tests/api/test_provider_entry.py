@@ -13,7 +13,7 @@ from app.domain.provider_connections.service import (
 from tests.api.service_routes_test_support import _build_client
 from tests.conftest import build_internal_headers
 
-BASE = "/internal/service/admin/provider-connections"
+BASE = "/internal/admin/v1/provider-connections"
 DS = "https://api.deepseek.com/v1"
 QW = "https://dashscope.aliyuncs.com/compatible-mode/v1"
 SF = "https://api.siliconflow.cn/v1"
@@ -111,7 +111,7 @@ def test_presets_drive_real_registry(tmp_path: Path):
 
     def presets():
         return client.get(
-            "/internal/service/admin/ai-resources", headers=build_internal_headers()
+            "/internal/admin/v1/ai-resources", headers=build_internal_headers()
         ).json()["data"]["model_presets"]
 
     rows = presets()

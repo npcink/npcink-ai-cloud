@@ -29,7 +29,6 @@ _SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 _PRODUCTION_FORBIDDEN_PROVIDER_CREDENTIAL_FIELDS = (
     "openai_api_key",
     "anthropic_api_key",
-    "minimax_api_key",
     "litellm_api_key",
     "vllm_api_key",
     "tei_api_key",
@@ -122,21 +121,14 @@ class Settings(BaseSettings):
     customer_journey_retention_days: int = Field(default=180, ge=1, le=180)
     usage_rollup_interval_seconds: int = Field(default=3600)
     usage_rollup_retention_days: int = Field(default=270, ge=1, le=270)
-    router_diagnostics_interval_seconds: int = Field(default=3600)
-    latency_probe_interval_seconds: int = Field(default=3600)
-    alert_provider_degradation_interval_seconds: int = Field(default=3600)
     provider_health_scan_interval_seconds: int = Field(default=900)
     media_upload_max_body_bytes: int = Field(
         default=51 * 1024 * 1024,
         ge=1,
         le=51 * 1024 * 1024,
     )
-    media_derivative_batch_default_chunk_size: int = Field(default=10)
-    media_derivative_batch_max_chunk_size: int = Field(default=20)
     media_derivative_site_queued_limit: int = Field(default=100)
     media_derivative_site_running_limit: int = Field(default=2)
-    media_derivative_batch_pilot_enabled: bool = Field(default=False)
-    media_derivative_batch_pilot_max_items: int = Field(default=2, ge=2, le=1000)
     artifact_cleanup_interval_seconds: int = Field(default=3600)
     artifact_reconciliation_interval_seconds: int = Field(default=3600, ge=60)
     artifact_reconciliation_safety_window_seconds: int = Field(default=86400, ge=3600)
@@ -147,18 +139,6 @@ class Settings(BaseSettings):
     artifact_orphan_claim_lease_seconds: int = Field(default=300, ge=30, le=3600)
     artifact_orphan_retry_base_seconds: int = Field(default=30, ge=1, le=3600)
     artifact_orphan_retry_max_seconds: int = Field(default=3600, ge=1, le=86400)
-    router_performance_worker_window_hours: int = Field(default=1)
-    router_performance_worker_site_limit: int = Field(default=100)
-    router_diagnostics_worker_recent_minutes: int = Field(default=60)
-    router_diagnostics_worker_site_limit: int = Field(default=100)
-    latency_probe_worker_recent_minutes: int = Field(default=360)
-    latency_probe_worker_site_limit: int = Field(default=100)
-    latency_probe_worker_instance_limit: int = Field(default=20)
-    alert_worker_window_minutes: int = Field(default=30)
-    alert_worker_site_limit: int = Field(default=100)
-    alert_worker_min_requests: int = Field(default=20)
-    alert_worker_error_rate_threshold: float = Field(default=0.25)
-    alert_worker_latency_ms_threshold: int = Field(default=20000)
     auth_timestamp_tolerance_seconds: int = Field(default=300)
     public_post_rate_limit_window_seconds: int = Field(default=60)
     public_post_max_requests_per_window: int = Field(default=120)
@@ -231,18 +211,9 @@ class Settings(BaseSettings):
     openai_timeout_seconds: float = Field(default=60.0)
     # Rejection only: a stale production setting must still fail validation.
     openai_sample_catalog_profile: str = Field(default="")
-    minimax_base_url: str = Field(default="https://api.minimaxi.com")
-    minimax_api_key: str | None = Field(default=None)
-    minimax_group_id: str | None = Field(default=None)
-    minimax_timeout_seconds: float = Field(default=30.0)
-    minimax_default_voice_id: str = Field(default="male-qn-qingse")
-    audio_generation_artifact_ttl_minutes: int = Field(default=60)
-    audio_generation_artifact_max_bytes: int = Field(default=24 * 1024 * 1024)
-    audio_generation_artifact_download_timeout_seconds: float = Field(default=20.0)
     litellm_api_key: str | None = Field(default=None)
     vllm_api_key: str | None = Field(default=None)
     tei_api_key: str | None = Field(default=None)
-    internal_ops_summarizer_provider_allowlist: str = Field(default="")
     site_knowledge_vector_backend: str = Field(default="postgres_json")
     site_knowledge_embedding_provider: str = Field(default=DEFAULT_EMBEDDING_PROVIDER)
     site_knowledge_embedding_model: str = Field(default=DEFAULT_EMBEDDING_MODEL)
@@ -535,56 +506,14 @@ class Settings(BaseSettings):
                 "artifact_orphan_retry_max_seconds must not be less than "
                 "artifact_orphan_retry_base_seconds"
             )
-        if self.media_derivative_batch_default_chunk_size < 1:
-            raise ValueError("media_derivative_batch_default_chunk_size must be at least 1")
-        if not 1 <= self.media_derivative_batch_max_chunk_size <= 100:
-            raise ValueError("media_derivative_batch_max_chunk_size must be between 1 and 100")
-        if (
-            self.media_derivative_batch_default_chunk_size
-            > self.media_derivative_batch_max_chunk_size
-        ):
-            raise ValueError(
-                "media_derivative_batch_default_chunk_size must not exceed "
-                "media_derivative_batch_max_chunk_size"
-            )
         if self.media_derivative_site_queued_limit < 1:
             raise ValueError("media_derivative_site_queued_limit must be at least 1")
         if self.media_derivative_site_running_limit < 1:
             raise ValueError("media_derivative_site_running_limit must be at least 1")
         if self.usage_rollup_interval_seconds < 60:
             raise ValueError("usage_rollup_interval_seconds must be at least 60")
-        if self.router_diagnostics_interval_seconds < 60:
-            raise ValueError("router_diagnostics_interval_seconds must be at least 60")
-        if self.latency_probe_interval_seconds < 60:
-            raise ValueError("latency_probe_interval_seconds must be at least 60")
-        if self.alert_provider_degradation_interval_seconds < 60:
-            raise ValueError("alert_provider_degradation_interval_seconds must be at least 60")
         if self.provider_health_scan_interval_seconds < 60:
             raise ValueError("provider_health_scan_interval_seconds must be at least 60")
-        if self.router_performance_worker_window_hours < 1:
-            raise ValueError("router_performance_worker_window_hours must be at least 1")
-        if self.router_performance_worker_site_limit < 1:
-            raise ValueError("router_performance_worker_site_limit must be at least 1")
-        if not 1 <= self.router_diagnostics_worker_recent_minutes <= 1440:
-            raise ValueError("router_diagnostics_worker_recent_minutes must be between 1 and 1440")
-        if self.router_diagnostics_worker_site_limit < 1:
-            raise ValueError("router_diagnostics_worker_site_limit must be at least 1")
-        if not 1 <= self.latency_probe_worker_recent_minutes <= 1440:
-            raise ValueError("latency_probe_worker_recent_minutes must be between 1 and 1440")
-        if self.latency_probe_worker_site_limit < 1:
-            raise ValueError("latency_probe_worker_site_limit must be at least 1")
-        if self.latency_probe_worker_instance_limit < 1:
-            raise ValueError("latency_probe_worker_instance_limit must be at least 1")
-        if not 5 <= self.alert_worker_window_minutes <= 1440:
-            raise ValueError("alert_worker_window_minutes must be between 5 and 1440")
-        if self.alert_worker_site_limit < 1:
-            raise ValueError("alert_worker_site_limit must be at least 1")
-        if self.alert_worker_min_requests < 1:
-            raise ValueError("alert_worker_min_requests must be at least 1")
-        if not 0.01 <= self.alert_worker_error_rate_threshold <= 1.0:
-            raise ValueError("alert_worker_error_rate_threshold must be between 0.01 and 1.0")
-        if self.alert_worker_latency_ms_threshold < 1:
-            raise ValueError("alert_worker_latency_ms_threshold must be at least 1")
         if self.site_knowledge_embedding_dimensions <= 0:
             raise ValueError("site_knowledge_embedding_dimensions must be greater than 0")
         if self.site_knowledge_max_sync_documents_per_run <= 0:

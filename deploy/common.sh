@@ -1735,3 +1735,11 @@ print(f"[fail] Internal readiness probe did not pass: {last_error}", file=sys.st
 raise SystemExit(1)
 PY
 }
+
+# Portal session projections expose email, not internal principal IDs. Never log either value.
+npcink_ai_cloud_portal_session_matches() {
+	local actual
+	actual="$(json_read_path "$1" 'data.email')" || return 1
+	[ -n "$2" ] && [ "${actual}" != 'null' ] && \
+		[ "$(printf '%s' "${actual}" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')" ]
+}

@@ -18,9 +18,6 @@ STRICT_CADENCE_TASK_IDS = (
     "retention_cleanup",
     "plugin_observability_cleanup",
     "usage_rollup",
-    "router_diagnostics_summary",
-    "latency_probe_summary",
-    "alert_provider_degradation",
     "provider_health_scan",
 )
 

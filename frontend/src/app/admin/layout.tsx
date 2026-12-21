@@ -1,7 +1,5 @@
 'use client';
 
-import { OPERATIONS_ADVISOR_PAUSED } from '@/features/admin/ai-advisor/availability';
-
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
@@ -352,8 +350,7 @@ export default function AdminLayout({ children }: AdminLayoutProps) {
           { href: '/admin/media-observability', labelKey: 'admin.media_obs.title', fallback: 'Media Processing Observability', collapsedLabel: 'MO' },
           { href: '/admin/vector-observability', labelKey: 'admin.vector_obs.title', fallback: 'Vector Observability', collapsedLabel: 'VO' },
           { href: '/admin/agent-feedback', labelKey: 'admin.agent_feedback.title', fallback: 'Agent Feedback Quality', collapsedLabel: 'AF' },
-          { href: '/admin/ai-advisor', labelKey: 'admin.ai_advisor.title', fallback: 'Operations Advisor', collapsedLabel: 'OA' },
-        ].filter(item => !OPERATIONS_ADVISOR_PAUSED || item.href !== '/admin/ai-advisor')),
+        ]),
         ...withGroup('admin.nav_group_configuration', 'Configuration', [
           { href: '/admin/external-services', labelKey: 'admin.workspace_tab_external_services', fallback: 'Search & images', collapsedLabel: 'SI' },
           { href: '/admin/vector-settings', labelKey: 'admin.workspace_tab_vector', fallback: 'Site vector service', collapsedLabel: 'VS' },

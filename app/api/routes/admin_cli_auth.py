@@ -22,7 +22,7 @@ from app.api.auth import authorize_internal_request, get_cloud_services
 from app.api.envelope import build_envelope
 from app.core.security import extract_trace_id
 
-router = APIRouter(prefix="/internal/service/admin/cli-tokens", include_in_schema=False)
+router = APIRouter(prefix="/internal/admin/v1/cli-tokens", include_in_schema=False)
 
 
 def _error_response(

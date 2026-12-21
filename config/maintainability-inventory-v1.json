@@ -5,7 +5,6 @@
   "service_router_route_families": [
     "accounts",
     "admin",
-    "advisor",
     "audit-events",
     "commercial-decisions",
     "observability",

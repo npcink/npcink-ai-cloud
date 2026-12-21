@@ -325,7 +325,7 @@ bash deploy/remote-feedback-status.sh --window-hours 168
 Inspect editor-assist detail through the existing read-only internal endpoint:
 
 ```text
-GET /internal/service/admin/editor-assist-quality?window_hours=168
+GET /internal/admin/v1/editor-assist-quality?window_hours=168
 ```
 
 For a local operator status check that includes the seven-day window and the

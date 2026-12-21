@@ -30,7 +30,6 @@ def _get_catalog_service(request: Request) -> CatalogService:
     )
 
 
-@router.get("/platform-models/revision", name="get_platform_models_revision")
 @router.get("/revision")
 async def get_catalog_revision(request: Request) -> Any:
     auth = await authorize_public_request(
@@ -52,7 +51,6 @@ async def get_catalog_revision(request: Request) -> Any:
     )
 
 
-@router.get("/platform-models", name="list_platform_models")
 @router.get("/models")
 async def list_catalog_models(
     request: Request,
@@ -95,7 +93,6 @@ async def list_catalog_models(
     )
 
 
-@router.get("/platform-models/{model_id:path}", name="get_platform_model")
 @router.get("/models/{model_id:path}")
 async def get_catalog_model(request: Request, model_id: str) -> Response:
     # The path converter also matches an empty ID. Preserve the list redirect.

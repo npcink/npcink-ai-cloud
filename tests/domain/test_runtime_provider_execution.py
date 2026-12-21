@@ -1065,7 +1065,8 @@ def test_provider_execution_module_and_service_keep_the_extraction_boundary() ->
 
     assert direct_repository_calls == 0
     assert direct_commercial_calls == 0
-    assert extracted_calls == 6
+    # Search, knowledge embedding, and both outcomes of image context evidence.
+    assert extracted_calls == 4
     # Translation and keyword planning delegate both outcome branches to one metered call.
     assert sum(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
                and n.func.attr == "execute_image_prompt" for n in ast.walk(service_tree)) == 2

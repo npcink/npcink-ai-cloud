@@ -7,10 +7,6 @@ vi.mock('@/lib/server-env', () => ({ getInternalAuthToken: () => 'test-only' }))
 import { GET as session } from '@/app/admin/session/route';
 import { GET as logout } from '@/app/admin/logout/route';
 import { GET as directory } from '@/app/api/admin/[...path]/route';
-import { GET as history } from '@/app/api/admin/advisor/ops-summary-history/route';
-import { GET as value } from '@/app/api/admin/advisor/ops-summary-value/route';
-import { GET as preview } from '@/app/api/admin/advisor/ops-summary-preview/route';
-import { POST as review } from '@/app/api/admin/advisor/ops-summary-review/route';
 import { requireAdminSessionData } from '@/app/api/admin/_shared';
 import { proxySetupPath } from '@/app/api/setup/_shared';
 
@@ -27,10 +23,6 @@ it.each([
   ['session authorization', () => requireAdminSessionData(request('/api/admin/overview')), false],
   ['logout confirmation', () => logout(request('/admin/logout')), false],
   ['Admin directory', () => directory(request('/api/admin/runtime-telemetry'), { params: Promise.resolve({ path: ['runtime-telemetry'] }) }), true],
-  ['advisor history', () => history(request('/api/admin/advisor/ops-summary-history')), true],
-  ['advisor value', () => value(request('/api/admin/advisor/ops-summary-value')), true],
-  ['advisor preview', () => preview(request('/api/admin/advisor/ops-summary-preview')), true],
-  ['advisor review', () => review(request('/api/admin/advisor/ops-summary-review', 'POST')), true],
 ] as const)('%s ends a stalled backend wait without issuing a success cookie', async (_name, call, authorizeFirst) => {
   const deadline = new AbortController();
   vi.spyOn(AbortSignal, 'timeout').mockReturnValue(deadline.signal);

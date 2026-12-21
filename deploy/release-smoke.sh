@@ -524,7 +524,7 @@ PORTAL_SESSION_REUSED="0"
 if [ -n "${PERSISTED_PORTAL_COOKIE_JAR}" ] && [ -s "${PORTAL_COOKIE_JAR}" ]; then
 	http_request "GET" "${BASE_URL%/}/portal/v1/session" "${PORTAL_COOKIE_JAR}"
 	if [ "${HTTP_STATUS}" = "200" ] \
-		&& json_read_path "${HTTP_BODY}" "data.principal_id" >/dev/null 2>&1; then
+		&& npcink_ai_cloud_portal_session_matches "${HTTP_BODY}" "${MEMBER_EMAIL}"; then
 		PORTAL_SESSION_REUSED="1"
 		ok "Reusing persisted Portal session without requesting an email code"
 	fi
@@ -573,12 +573,12 @@ PY
 		"${VERIFY_BODY}" \
 		"Origin: ${BASE_URL%/}"
 	assert_status "${HTTP_STATUS}" "200" "portal login code verify should succeed"
-	assert_json_non_empty "${HTTP_BODY}" "data.principal_id" "portal session should include principal_id"
+	npcink_ai_cloud_portal_session_matches "${HTTP_BODY}" "${MEMBER_EMAIL}" || fail "portal session identity mismatch"
 fi
 
 http_request "GET" "${BASE_URL%/}/portal/v1/session" "${PORTAL_COOKIE_JAR}"
 assert_status "${HTTP_STATUS}" "200" "portal session should load"
-assert_json_non_empty "${HTTP_BODY}" "data.principal_id" "portal session response should include principal_id"
+npcink_ai_cloud_portal_session_matches "${HTTP_BODY}" "${MEMBER_EMAIL}" || fail "portal session identity mismatch"
 
 http_request "GET" "${BASE_URL%/}/admin/login" "${ADMIN_COOKIE_JAR}"
 assert_status "${HTTP_STATUS}" "200" "admin login page should load"

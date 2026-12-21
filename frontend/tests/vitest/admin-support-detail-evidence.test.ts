@@ -7,7 +7,7 @@ const actor = 'platform:operator-e2e';
 const intent = async (): Promise<SupportIntent> => ({ request_id: 'sr_synthetic', account_id: 'acct_synthetic', actor_kind: 'platform_admin', actor_ref: actor,
   operation_id: 'admin_support_test', action: 'message', values: { body: 'Intended reply', visibility: 'public' }, body: { body: 'Intended reply', visibility: 'public' },
   method: 'POST', path: '/api/admin/support-requests/sr_synthetic/messages', digest: await supportDigest('message', { body: 'Intended reply', visibility: 'public' }), created_at: '2026-11-01T01:00:00Z', revision: 1 });
-const result = (i: SupportIntent) => ({ request: supportTicket(), message: supportMessage(), operation_receipt: { request_id: i.request_id, operation_id: i.operation_id, action: i.action, digest: i.digest, actor_ref: actor, actor_kind: 'platform_admin', method: 'POST', path: '/internal/service/admin/support-requests/sr_synthetic/messages', event_kind: 'support_request.message_created', event_id: 1, message_id: 'message_synthetic', created_at: i.created_at } });
+const result = (i: SupportIntent) => ({ request: supportTicket(), message: supportMessage(), operation_receipt: { request_id: i.request_id, operation_id: i.operation_id, action: i.action, digest: i.digest, actor_ref: actor, actor_kind: 'platform_admin', method: 'POST', path: '/internal/admin/v1/support-requests/sr_synthetic/messages', event_kind: 'support_request.message_created', event_id: 1, message_id: 'message_synthetic', created_at: i.created_at } });
 describe('support detail consumer boundary', () => {
   it.each(['critical', 'urgent'])('accepts existing %s queue priority without disabling detail', priority => {
     const detail = supportDetail(); detail.request.priority = priority;
@@ -64,7 +64,7 @@ it('validates attachment receipts and rejects nonminimal or damaged stored attac
   const i: SupportIntent = { ...original, action: 'attachment', path: '/api/admin/support-requests/sr_synthetic/attachments', body, values, byte_size: 5, digest: await supportDigest('attachment', values) };
   expect(readSupportIntent(i, i.request_id, actor)).toEqual(i);
   const good = { request: supportTicket(), attachment: supportAttachment(), operation_receipt: { ...result(original).operation_receipt, action: 'attachment', digest: i.digest,
-    path: '/internal/service/admin/support-requests/sr_synthetic/attachments', event_kind: 'support_request.attachment_created', attachment_id: 'attachment_synthetic' } };
+    path: '/internal/admin/v1/support-requests/sr_synthetic/attachments', event_kind: 'support_request.attachment_created', attachment_id: 'attachment_synthetic' } };
   expect(readSupportWrite(good, i).attachment?.byte_size).toBe(5);
   for (const changed of [{ ...good.attachment, message_id: 'foreign' }, { ...good.attachment, byte_size: 6 }, { ...good.attachment, content_type: 'application/json' }, { ...good.attachment, visibility: 'public' }]) {
     expect(() => readSupportWrite({ ...good, attachment: changed }, i)).toThrow();
@@ -76,7 +76,7 @@ it('requires direct status result but accepts historical proof with a later curr
   const original = await intent(), values = { status: 'resolved', admin_note: '' };
   const i: SupportIntent = { ...original, action: 'status', path: '/api/admin/support-requests/sr_synthetic', method: 'PATCH', values, body: values, digest: await supportDigest('status', values) };
   const good = { request: { ...supportTicket(), status: 'resolved' }, operation_receipt: { ...result(original).operation_receipt, action: 'status', digest: i.digest,
-    method: 'PATCH', path: '/internal/service/admin/support-requests/sr_synthetic', event_kind: 'support_request.updated' } };
+    method: 'PATCH', path: '/internal/admin/v1/support-requests/sr_synthetic', event_kind: 'support_request.updated' } };
   expect(readSupportWrite(good, i).request.status).toBe('resolved');
   const later = { ...good, request: supportTicket() };
   expect(() => readSupportWrite(later, i)).toThrow();

@@ -1,4 +1,3 @@
-import { OPERATIONS_ADVISOR_PAUSED } from '@/features/admin/ai-advisor/availability';
 import { normalizeObservationWindow, observationCapability, observationWindows } from '@/features/admin/observability/window';
 import { translate } from '@/lib/i18n';
 
@@ -20,8 +19,7 @@ export const diagnosticNavigation: readonly AdminNavigationItem[] = [
   { href: '/admin/troubleshooting', labelKey: 'admin.nav_runtime_diagnostics', fallback: 'Runtime diagnostics' },
   { href: '/admin/audit', labelKey: 'admin.audit_workspace.title', fallback: 'Audit evidence' },
   { href: '/admin/agent-feedback', labelKey: 'admin.nav_agent_feedback', fallback: 'Agent feedback quality' },
-  { href: '/admin/ai-advisor', labelKey: 'admin.ai_advisor.title', fallback: 'Operations Advisor' },
-].filter(item => !OPERATIONS_ADVISOR_PAUSED || item.href !== '/admin/ai-advisor');
+];
 
 export const customerWorkspaceTabs: readonly AdminNavigationItem[] = [
   { href: '/admin/accounts', labelKey: 'admin.workspace_tab_customers', fallback: 'Customers' },
@@ -66,7 +64,6 @@ const groupParent = (tabs: readonly AdminNavigationItem[], parent: string, pathn
   tabs.some(item => matchesRoute(item.href, pathname)) ? parent : null;
 
 export function adminSecondaryParentHref(pathname: string): string | null {
-  if (pathname === '/admin/ai-advisor') return '/admin/troubleshooting';
   if (observationNavigation.some(item => pathOf(item.href) === pathname)) return '/admin/usage-statistics';
   if (diagnosticNavigation.some(item => pathOf(item.href) === pathname)) return '/admin/troubleshooting';
   return groupParent(customerWorkspaceTabs, '/admin/accounts', pathname)
@@ -122,12 +119,6 @@ export function adminScopedNavigationHref(href: string, params: ScopeParams): st
   }
   if (route === '/admin/plugin-observability' && params.get('plugin')) next.set('plugin', params.get('plugin')!);
   if ((route === '/admin/troubleshooting' || (route === '/admin/usage-statistics' && next.get('view') !== 'quality')) && params.get('function')) next.set('function', params.get('function')!);
-  if (route === '/admin/ai-advisor') {
-    const site = params.get('site') || params.get('site_id');
-    if (site) next.set('site', site);
-    const scope = params.get('scope');
-    if (scope && ['operations', 'runtime', 'commercial', 'routing'].includes(scope)) next.set('scope', scope);
-  }
   if (route === '/admin/audit') {
     const site = params.get('site') || params.get('site_id');
     if (site) next.set('site_id', site);

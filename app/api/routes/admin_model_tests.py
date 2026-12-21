@@ -13,7 +13,7 @@ from app.domain.commercial.service import CommercialService, ServiceAuditContext
 from app.domain.provider_connections.model_tests import ModelTestInput, execute_model_test
 from app.domain.provider_connections.service import ProviderConnectionAdminError
 
-router = APIRouter(prefix="/admin/provider-connections")
+router = APIRouter(prefix="/provider-connections")
 
 
 @router.post("/{connection_id}/model-tests")

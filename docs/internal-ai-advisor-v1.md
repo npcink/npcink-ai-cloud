@@ -1,6 +1,8 @@
 # Internal AI Advisor v1
 
-Status: active
+> 内部开发更新：下文关于运营顾问和专项 SEO 的暂停、历史读取与恢复方式已失效。以[移除记录](paused-capabilities/README.md)为准。其他暂停项不变。
+
+Status: archived
 Date: 2026-06-04
 
 ## Scope

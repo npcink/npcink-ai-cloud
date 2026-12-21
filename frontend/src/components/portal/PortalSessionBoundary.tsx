@@ -6,7 +6,6 @@ import { LoadingFallback } from '@/components/ui/LoadingFallback';
 import { useSession } from '@/hooks/useSession';
 import { formatPortalErrorReference } from '@/lib/portal-error';
 import { useLocale } from '@/contexts/LocaleContext';
-import { recordPortalJourneyBestEffort } from '@/lib/portal-customer-journey';
 
 const PUBLIC_PORTAL_PATHS = new Set([
   '/portal/login',
@@ -19,24 +18,16 @@ const PUBLIC_PORTAL_PATHS = new Set([
 export function PortalSessionBoundary({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { t } = useLocale();
-  const { session, isAuthenticated, isLoading, sessionInvalid, secondFactor, error, logout, refresh } = useSession();
+  const { isAuthenticated, isLoading, sessionInvalid, secondFactor, error, logout, refresh } = useSession();
   const router = useRouter();
   const redirectStartedRef = useRef(false);
   const isPublicPath = PUBLIC_PORTAL_PATHS.has(pathname);
-  const selectedSiteId = session?.selected_context?.site.site_id || '';
 
   useEffect(() => {
     if (isPublicPath || isLoading || isAuthenticated || !secondFactor || pathname === '/portal/second-factor') return;
     const returnTo = `${pathname}${window.location.search}`;
     router.replace(`/portal/second-factor?redirect=${encodeURIComponent(returnTo)}`);
   }, [isAuthenticated, isLoading, isPublicPath, pathname, router, secondFactor]);
-
-  useEffect(() => {
-    if (!isAuthenticated || !selectedSiteId) return;
-    void recordPortalJourneyBestEffort(selectedSiteId, 'login', 'succeeded', {
-      oncePerSession: true,
-    });
-  }, [isAuthenticated, selectedSiteId]);
 
   useEffect(() => {
     if (isPublicPath) {
