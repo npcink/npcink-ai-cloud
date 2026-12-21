@@ -260,6 +260,10 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             session.commit()
             raise error
 
+        # Sites share account credits. Hold the lock through run acceptance,
+        # before reading either subscription allowance or purchased balance.
+        if request_kind == "execute" and site.account_id:
+            repository.lock_runtime_credit_account(site.account_id)
         subscription = repository.get_runtime_subscription(site.account_id or "")
         if subscription is None:
             error = RuntimeSubscriptionInactiveError(site_id, "missing")
@@ -779,6 +783,10 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
         native_settlement: NativeTextBudgetSettlement | None = None,
     ) -> None:
         """Record meters for a new call; native evidence comes from its live settlement."""
+        # Provider settlement can run in a separate transaction after admission.
+        repository = CommercialRepository(session)
+        if run.account_id:
+            repository.lock_runtime_credit_account(run.account_id)
         native_estimate = None
         native_amount = None
         if native_settlement is not None:
@@ -789,7 +797,6 @@ class CommercialServiceRuntimeMixin(CommercialServiceAuditMixin):
             native_estimate = native_settlement.consume(session, provider_call)
             if native_estimate.amount_cny is not None:
                 native_amount = float(cny_amount(native_estimate.amount_cny))
-        repository = CommercialRepository(session)
         base_payload = self._runtime_usage_meter_context(
             run,
             {

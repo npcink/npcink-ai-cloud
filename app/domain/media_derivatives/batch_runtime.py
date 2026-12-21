@@ -499,4 +499,9 @@ class MediaDerivativeBatchRuntime:
             result = self._convert(claim)
         except (MediaDerivativeErrorBase, RuntimeErrorBase) as error:
             return self.finish(claim, result=None, error_code=error.error_code)
-        return self.finish(claim, result=result)
+        try:
+            return self.finish(claim, result=result)
+        except ArtifactStoreError:
+            # The publication transaction has closed (including cleanup or
+            # quarantine). Recheck ownership and lease in a new transaction.
+            return self.finish(claim, result=None, error_code="media_batch.output_unavailable")

@@ -454,3 +454,108 @@ def test_historical_batch_is_never_claimed_or_recovered(postgres_database, tmp_p
     assert _post(client, body).status_code == 404
     with get_session(postgres_database) as session:
         assert session.get(RunRecord, run_id).status == "queued"
+
+
+def test_shared_account_admits_only_one_batch(postgres_database, tmp_path, monkeypatch):
+    from app.core.models import Site
+    from app.domain.commercial.service import CommercialService
+
+    settings = _settings(postgres_database, tmp_path, 2, admission=4, credits=2)
+    with get_session(postgres_database) as session:
+        session.get(Site, "site_beta").account_id = session.get(Site, "site_alpha").account_id
+        session.commit()
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    alpha = _sources(client)
+    beta = []
+    for color in ("red", "blue"):
+        uploaded = _upload(
+            client,
+            _png(640, 480, color),
+            key=color,
+            nonce=uuid4().hex,
+            site_id="site_beta",
+            key_id="key_beta",
+        )
+        artifact = uploaded.json()["data"]["result"]["artifact"]
+        beta.append({"artifact_id": artifact["artifact_id"], "sha256": artifact["checksum"]})
+    body = json.dumps({"sources": beta}).encode()
+    headers = build_auth_headers(
+        "POST",
+        PATH,
+        site_id="site_beta",
+        key_id="key_beta",
+        body=body,
+        idempotency_key="batch-beta",
+        nonce=uuid4().hex,
+    )
+    first, second = Event(), Event()
+    original = CommercialService.record_run_acceptance
+
+    def hold_before_debit(self, *, session, run, quantity):
+        if run.site_id == "site_alpha":
+            first.set()
+            second.wait(1)
+        else:
+            second.set()
+        return original(self, session=session, run=run, quantity=quantity)
+
+    monkeypatch.setattr(CommercialService, "record_run_acceptance", hold_before_debit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending = pool.submit(_post, client, {"sources": alpha})
+        assert first.wait(5)
+        denied = client.post(PATH, content=body, headers=headers)
+        assert pending.result().status_code == 200
+    assert denied.status_code == 429, denied.json()
+    assert denied.json()["error_code"] == "commercial.quota_exceeded"
+    with get_session(postgres_database) as session:
+        assert session.scalars(select(CreditLedgerEntry.ai_credit_delta)).all() == [-2]
+        assert session.scalar(select(func.count()).select_from(MediaDerivativeBatchItem)) == 2
+
+
+@pytest.mark.parametrize("published", [False, True])
+def test_failed_publication_keeps_worker_available(
+    postgres_database, tmp_path, monkeypatch, published
+):
+    from app.domain.media_artifacts.store import (
+        ArtifactStoreError,
+        ArtifactStorePublicationUncertainError,
+        _LocalVolumePublicationSession,
+    )
+
+    settings = _settings(postgres_database, tmp_path, 1, admission=3)
+    client = TestClient(create_app(CloudServices(settings=settings)))
+    sources = _sources(client)
+    run_id = _post(client, {"sources": sources}).json()["data"]["run_id"]
+    worker = RuntimeService(postgres_database, settings=settings)
+
+    put = _LocalVolumePublicationSession.put
+    written = []
+
+    def fail(*args, **kwargs):
+        if published:
+            stored = put(*args, **kwargs)
+            written.append(stored.storage_key)
+            raise ArtifactStorePublicationUncertainError(stored)
+        raise ArtifactStoreError("private storage details")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_LocalVolumePublicationSession, "put", fail)
+        assert worker.process_queued_runs(max_runs=1, timeout_seconds=0)[0]["run_id"] == run_id
+    if published:
+        assert not worker.artifact_store.contains(written[0])
+    payload = _job_payload(sources[0]["artifact_id"])
+    payload["params"]["resize_mode"] = "preserve"
+    payload["processing_purpose"] = "save_as_new.v1"
+    single = _post_job(client, payload, key="single", nonce=uuid4().hex)
+    single_id = single.json()["data"]["run_id"]
+    completed = worker.process_queued_runs(max_runs=3, timeout_seconds=0)
+    assert {row["run_id"] for row in completed} == {run_id, single_id}
+    receipt = _get(client, f"{PATH}/{run_id}").json()["data"]
+    assert receipt["outcome"] == "partial_success"
+    assert receipt["items"][0]["error_code"] == "media_batch.output_unavailable"
+    with get_session(postgres_database) as session:
+        assert session.get(RunRecord, single_id).status == "succeeded"
+        assert session.scalars(select(MediaArtifact).where(MediaArtifact.run_id == run_id)).one()
+        assert session.scalars(
+            select(CreditLedgerEntry.ai_credit_delta).where(CreditLedgerEntry.run_id == run_id)
+        ).all() == [-2]
