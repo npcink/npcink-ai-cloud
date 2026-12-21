@@ -63,7 +63,9 @@ grep -Fq '"automatic_router_mutation": False' \
 	app/domain/observability/editor_assist_quality.py
 grep -Fq '"raw_content_retention": False' \
 	app/domain/observability/editor_assist_quality.py
-grep -Fq '"automatic_evaluation_trigger": False' \
-	app/workers/ops_cadence.py
+if grep -Eq 'editor_assist_quality|EditorAssistQuality|quality_detection|automatic_evaluation_trigger' app/workers/ops_cadence.py; then
+    echo "Quality analysis and evaluation must stay out of scheduled work" >&2
+    exit 1
+fi
 
 echo "[editor-assist-quality] Gate passed"

@@ -22,73 +22,6 @@ def _sqlite_url(tmp_path: Path) -> str:
     return f"sqlite+pysqlite:///{tmp_path / 'ops-cadence-worker.sqlite3'}"
 
 
-def test_editor_assist_quality_detection_records_bounded_read_only_evidence(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class FakeEditorAssistQualityService:
-        def __init__(self, database_url: str) -> None:
-            assert database_url == "sqlite+pysqlite:///:memory:"
-
-        def get_summary(self, *, window_hours: int) -> dict[str, object]:
-            assert window_hours == 168
-            return {
-                "contract_version": "editor_assist_quality.v2",
-                "totals": {
-                    "session_total": 65,
-                    "resolved_session_total": 60,
-                    "sample_stage": "observation",
-                },
-                "issue_candidates": [
-                    {
-                        "code": "editor_assist.repeat_pressure",
-                        "task_key": "content_summary",
-                        "confidence": "medium",
-                        "persistence": "sustained",
-                        "sample_size": 65,
-                        "actionable": False,
-                    }
-                ],
-            }
-
-    monkeypatch.setattr(
-        ops_cadence_module,
-        "EditorAssistQualityService",
-        FakeEditorAssistQualityService,
-    )
-    settings = Settings(
-        project_name="Npcink AI Cloud Test",
-        environment="test",
-        database_url="sqlite+pysqlite:///:memory:",
-        redis_url="redis://localhost:6379/0",
-    )
-
-    payload = ops_cadence_module._run_editor_assist_quality_detection(settings)
-
-    assert payload == {
-        "contract_version": "editor_assist_quality.v2",
-        "window_hours": 168,
-        "session_total": 65,
-        "resolved_session_total": 60,
-        "sample_stage": "observation",
-        "issue_candidate_total": 1,
-        "sustained_issue_candidate_total": 1,
-        "actionable_issue_candidate_total": 0,
-        "candidate_refs": [
-            {
-                "code": "editor_assist.repeat_pressure",
-                "task_key": "content_summary",
-                "confidence": "medium",
-                "persistence": "sustained",
-                "sample_size": 65,
-            }
-        ],
-        "read_only": True,
-        "production_mutation": False,
-        "automatic_evaluation_trigger": False,
-        "content_storage": "omitted_metadata_only",
-    }
-
-
 def test_ops_cadence_worker_records_managed_task_audit_and_respects_intervals(
     tmp_path: Path,
 ) -> None:
@@ -592,7 +525,7 @@ def test_due_tasks_obey_hourly_schedule_and_never_auto_run_quality(
         }.issubset(called)
 
 
-def test_manual_quality_is_reported_separately_without_stale_health_failure(
+def test_retired_quality_is_absent_from_cadence_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     now = datetime(2026, 10, 17, 12, tzinfo=UTC)
@@ -609,52 +542,18 @@ def test_manual_quality_is_reported_separately_without_stale_health_failure(
     report = build_cadence_summary(settings, now=now)
     assert report["totals"]["tasks_total"] == 9
     assert report["totals"]["non_fresh_total"] == 0
-    assert report["manual_tasks"] == [
-        {
-            "task_id": "editor_assist_quality_detection",
-            "execution_mode": "manual",
-        }
-    ]
+    assert "manual_tasks" not in report
     assert all(row["task_id"] != "editor_assist_quality_detection" for row in report["items"])
 
 
-def test_manual_quality_command_executes_once_without_worker_heartbeat(
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    import json
-    import sys
-
-    settings = Settings(_env_file=None, environment="test")
-    calls = []
-    monkeypatch.setattr(
-        sys, "argv", ["ops-cadence", "--manual-task", "editor_assist_quality_detection"]
-    )
-    monkeypatch.setattr(ops_cadence_module, "get_settings", lambda: settings)
-    monkeypatch.setattr(ops_cadence_module, "require_database_connection", lambda _url: None)
-    monkeypatch.setattr(ops_cadence_module, "configure_logging", lambda _level: None)
-    monkeypatch.setattr(
-        ops_cadence_module,
-        "_run_editor_assist_quality_detection",
-        lambda _settings: calls.append("quality") or {"read_only": True},
-    )
-
-    def no_daemon(*_args, **_kwargs):
-        raise AssertionError("manual analysis must not start or impersonate the cadence worker")
-
-    monkeypatch.setattr(ops_cadence_module, "WorkerHeartbeat", no_daemon)
-    monkeypatch.setattr(ops_cadence_module, "idle_wait", no_daemon)
-    ops_cadence_module.main()
-    assert calls == ["quality"]
-    assert json.loads(capsys.readouterr().out) == {"read_only": True}
-
-
-def test_manual_command_rejects_scheduled_tasks_before_loading_runtime(
+@pytest.mark.parametrize("task", ["editor_assist_quality_detection", "retention_cleanup"])
+def test_retired_manual_command_fails_before_loading_runtime(
+    task: str,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import sys
 
-    monkeypatch.setattr(sys, "argv", ["ops-cadence", "--manual-task", "retention_cleanup"])
+    monkeypatch.setattr(sys, "argv", ["ops-cadence", "--manual-task", task])
 
     def no_runtime():
         raise AssertionError("invalid manual task must fail before runtime initialization")

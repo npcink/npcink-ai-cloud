@@ -410,9 +410,7 @@ priority. Neither document is reclassified or moved by this cleanup batch.
 - [WordPress AI Runtime Validation Rollout Plan](wordpress-ai-runtime-validation-rollout-plan-v1.md)
 - [WordPress AI Runtime Continuous Observation — 2026-09-21](wordpress-ai-runtime-observation-2026-09-21.md) — active observation record for the post-implementation natural-traffic, semantic-review, gateway, compatibility-gate, and production-pause boundaries
 - [Default Branch Dependency High-Alert Closeout — 2026-09-21](history/dependency-high-alerts-closeout-2026-09-21.md) — merged `js-yaml` and `sharp` security fix, local/native verification, M4 acceptance, alert refresh, and reusable dependency-update rules
-- [Customer Journey Metadata](customer-journey-metadata-v1.md) — active
-  metadata-only WordPress and Portal event, consent, retention, summary, and
-  release-evidence contract
+- [Customer Journey Metadata](customer-journey-metadata-v1.md) — archived format; historical retention only
 - [Real Editor Cohort Operations](real-editor-cohort-operations-v1.md)
 - [Pre-user Customer Journey Observability Closeout and Development Retrospective — 2026-08-17](history/engineering/2026/pre-user-customer-journey-observability-closeout-and-development-retrospective-2026-08-17.md)
   — dated Cloud/Add-on/Portal/M4/local evidence, privacy decision, lean

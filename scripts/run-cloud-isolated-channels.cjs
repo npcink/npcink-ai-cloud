@@ -171,7 +171,7 @@ async function runLane(lane) {
   if (lane === 'metadata') {
     if (mockPosts.length !== 1 || mockPosts[0].pathname !== '/admin/auth/login') violations.push('missing-exact-mock-login');
     for (const pathname of ['/admin/session', '/internal/admin/v1/ai-resources',
-      '/internal/admin/v1/agent-workflow-metadata', '/internal/admin/v1/media-observability']) {
+      '/internal/admin/v1/media-observability']) {
       if (!upstream.some((row) => row.method === 'GET' && row.pathname === pathname)) violations.push(`missing-read:${pathname}`);
     }
   } else if (upstream.length) violations.push('upstream-must-be-unused');

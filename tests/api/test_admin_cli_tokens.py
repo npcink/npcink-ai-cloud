@@ -202,7 +202,6 @@ def test_readonly_token_allowlist_is_operational_metadata_only(tmp_path: Path) -
             "/internal/admin/v1/accounts/acc_1/payment-orders",
             "/internal/admin/v1/support-requests/req_1/attachments/attachment_1",
             "/internal/admin/v1/provider-connections",
-            "/internal/admin/v1/agent-workflow-metadata",
             "/internal/admin/v1/editor-assist-quality",
         ):
             response = client.get(path, headers=headers)

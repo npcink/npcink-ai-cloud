@@ -1,5 +1,7 @@
 # Real Editor Cohort Operations v1
 
+> V15 supersedes the journey and implicit-save steps below. Do not run legacy collection or require its summary. Use reviewed WordPress outcomes and authorized runtime receipts; missing evidence is unknown.
+
 Status: active preparation and observation runbook.
 
 Purpose: prepare and run bounded editor-assist observation across independent

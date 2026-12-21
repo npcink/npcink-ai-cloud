@@ -31,9 +31,7 @@ The projection may describe:
 - workflow identity, contract, owner, UI badges, steps, stop conditions, storage
   mode, and write posture
 
-The projection is exposed to internal Admin through:
-
-- `GET /internal/admin/v1/agent-workflow-metadata`
+The former `GET /internal/admin/v1/agent-workflow-metadata` catalog and its proxy allowlist entry are retired. No product page required the complete list.
 
 Runtime and projection responses may also expose selected metadata projection
 fields:
@@ -89,19 +87,12 @@ duplicating independent copies of the metadata shape.
 
 Use these checks for metadata projection drift:
 
-- `.venv/bin/python -m pytest tests/api/test_agent_workflow_metadata.py::test_admin_agent_workflow_metadata_projection_is_read_only`
+- `.venv/bin/python -m pytest tests/api/test_agent_workflow_metadata.py`
 - `pnpm run test:anti-drift`
 - `pnpm run check:agent-workflow-metadata`
 
 
 ## Availability and validation
 
-The removed Operations Advisor is absent from the agent list. The authenticated read-only projection API remains
-available; catalog entries do not grant feature availability or local authority.
-
-The changed-source/CI router runs the existing authenticated read-only metadata
-API contract, including unauthorized refusal and no-registry/no-write evidence.
-The separate `pnpm run check:agent-workflow-metadata` browser smoke requires an
-explicit running M4 frontend URL and installed Chromium. Run it in the M4
-consumer lane; do not assume localhost Cloud services on a GitHub source runner
-or add M4 credentials/deployment operations to CI merely to satisfy that smoke.
+Operations Advisor is absent. Tests verify the catalog is unavailable and that individual runtime projections grant no WordPress write authority.
+Run `node scripts/run-cloud-isolated-channels.cjs metadata` for isolated supplier and media checks. Live `pnpm run check:agent-workflow-metadata` requires an explicitly selected development URL and Chromium. Do not assume live services in source CI.

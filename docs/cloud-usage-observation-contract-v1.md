@@ -17,8 +17,7 @@ Cloud uses existing records as the primary evidence chain:
    status, bounded error code, timing and selected execution metadata.
 2. `provider_call_records` — a recorded Provider execution (not a wire-attempt counter), including Provider,
    model, latency, token counts, cost, retries, fallback and bounded error code.
-3. `customer_journey_events` — optional WordPress editor journey transitions,
-   uploaded only under the existing verified monitoring consent boundary.
+3. `customer_journey_events` — historical records under expiry only; no new uploads.
 4. `plugin_observability_events` — metadata-only adapter/plugin health events,
    uploaded only by the verified Addon under the existing consent boundary.
 5. `editor_assist_quality.v2` and `cloud_agent_feedback.v1` — bounded adoption

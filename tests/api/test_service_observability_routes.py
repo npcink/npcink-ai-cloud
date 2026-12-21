@@ -242,9 +242,7 @@ def test_service_routes_expose_ops_cadence_summary(tmp_path: Path) -> None:
     assert response.status_code == 200
     payload = response.json()["data"]
     assert payload["totals"]["tasks_total"] == 9
-    assert payload["manual_tasks"] == [{
-        "task_id": "editor_assist_quality_detection", "execution_mode": "manual",
-    }]
+    assert "manual_tasks" not in payload
     assert any(item["task_id"] == "retention_cleanup" for item in payload["items"])
     assert any(item["task_id"] == "artifact_inventory_reconciliation" for item in payload["items"])
     assert any(item["task_id"] == "payment_order_expiration" for item in payload["items"])

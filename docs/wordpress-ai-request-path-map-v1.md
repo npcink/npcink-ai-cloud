@@ -128,10 +128,7 @@ Cloud 返回 → Addon → 官方插件处理建议。标题可进入审阅，�
 
 ### ⑬ 采用与质量事件回流
 
-先核[标准文本断点、Addon 修复版本和证据边界](current-wordpress-ai-entry-to-feedback-flow-v1.md#标准文本反馈复核2026-12-15)。下面是满足跟踪条件时的路径，不是每次生成都会发生：
-
-- Addon `6406492`：`class-cloud-editor-assist-quality.php::observation_task` 只选本地类别。`remember_editor_run` 暂存当前调用的元数据，`end_wordpress_ai_ability_context` → `record_ability_result` → `record_generation` 留下待匹配指纹；`wp_after_insert_post` 按文章、作者、质量会话和任务核对。`saved_after_generation_unmatched` 只表示保存但未精确匹配，不等于修改后采用。
-- `class-cloud-observability-collector.php` 的 `capture_event` 走插件观测；精确匹配 `saved_exact_output` 才进入 `capture_editor_adoption`，有运行和生成标识时缓冲采用反馈。`class-cloud-customer-journey.php` 另记旅程。三者都不能用 Cloud 生成成功代替，也不能用本地入缓冲证明送达。
+V15：移除旧编辑旅程及保存指纹匹配。插件健康观测和独立 Agent 反馈仍在；模型生成、用户采用和最终保存是不同事实。不要从普通文本推断编辑操作。
 
 ## Addon 调用的 Cloud 端点
 
@@ -143,7 +140,6 @@ Cloud 返回 → Addon → 官方插件处理建议。标题可进入审阅，�
 | `GET /v1/entitlements/current` | 当前权益 |
 | `/v1/runtime/media/uploads`、`/v1/runtime/media/artifacts/*`、`/v1/runtime/media/jobs` | 媒体上传与任务 |
 | `/v1/observability/plugin-summary`、`/v1/observability/plugin-events` | 插件观测 |
-| `/v1/customer-journey/summary`、`/v1/customer-journey/events` | 用户旅程 |
 | `/v1/agent-feedback/summary`、`/v1/agent-feedback/events` | 采用与质量反馈 |
 
 ## 边界：谁说了算
