@@ -394,3 +394,7 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 ### 单站容量（2026-12-22）
 
 按[独立决策归档及回填](site-index-limits-and-thumbnails.md)移除 `_index_settings` 的标准套餐额外文档截断，保留部署文档和实际向量双重保护。沿用原授权与加锁净增检查。回退只恢复准入，不删除超限存量。预算恢复另见[逐图证明](media-budget-recovery.md)。
+
+## Smart Ask WebP 双图验证（2026-12-21，开发候选）
+
+依据[跨仓核查](../paused-capabilities/media-batch-audio-governance.md#smart-ask-media)和 Toolbox `5950f6d6` 的 `docs/smart-ask-media-dialog-proof-2026-12-14.md`，复用已在历史隔离测试中验证过的签名、逐项租约和回执机制，只面向已授权的双图同尺寸 WebP 预览。旧运行与新任务分隔，禁止通用入口绕行、历史重领、自动替换或逐张付费回退。限制开发环境、显式启用、PostgreSQL；不恢复业务规划、治理审计和大批量试点。验证签名、幂等、权限、队列与计量，未实测不开放；回退关闭开发入口并保留历史数据。

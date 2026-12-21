@@ -2,6 +2,8 @@
 
 > M4 专用命令与自动晋升流程已退役，下文相关内容仅供追溯。开发环境以[119 操作说明](../119-development-migration-v1.md)为准；[移除记录](../paused-capabilities/engineering-closeout-v39.md)。
 
+**2026-12-21｜[Toolbox 对话批量处理图片](../paused-capabilities/media-batch-audio-governance.md#smart-ask-media) 是产品目标。** 退役的是旧实现，不是用户任务。Cloud 可提供受限的批量计算和交付，不接管媒体治理、业务规划或 WordPress 写入。此决定不开放执行。
+
 V19–20：[插件上报只表示收到的事实](../paused-capabilities/plugin-event-facts.md)，不从采样推断连接健康。
 
 > 2026-12-21 · V18：插件观测不再独立建看板或人工告警流程。记录入口在运行观测，技术取证走只读 CLI。后续移除前先记录原实现、移除依据、替代入口、保留边界及复验与重开条件，再改实现。见[退役说明](../paused-capabilities/plugin-observation-retirement.md)。

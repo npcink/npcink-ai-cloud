@@ -1,5 +1,7 @@
 # 文章音频、媒体批处理与治理：退役交接
 
+**2026-12-21｜[Toolbox 对话批量处理图片](#smart-ask-media) 是产品目标。** 退役的是旧实现，不是用户任务。Cloud 可提供受限的批量计算和交付，不接管媒体治理、业务规划或 WordPress 写入。此决定不开放执行。
+
 状态：以下 Cloud 与 Addon 执行链已从本地候选移除。检索原实现使用 Cloud `3a8a5449`、Addon `23e9e43`；不要按旧文档开启试点。未修改迁移历史或删除数据库记录。
 
 ## 文章音频
@@ -19,3 +21,31 @@
 回归：`tests/api/test_media_runtime_resources.py`、`tests/domain/test_runtime_feature_pauses.py`、`tests/api/test_cloud_batch_runtime.py`、`tests/api/test_wordpress_ai_connector_runtime.py` 和 Addon `tests/behavior-media-derivative.php`。恢复任何执行能力前先取得具体用户工作流、失败样本和授权；旧实现不作为恢复清单。
 
 资源投影不再提供音频组合配置、模型候选或验证入口。`wp-ai.audio-generation`、`audio.narration.*` 旧请求不能转入文本模型；音频探测在请求校验时拒绝，不产生供应商调用。
+
+<a id="smart-ask-media"></a>
+## Smart Ask 批量图片处理：定位与资产盘点（2026-12-21）
+
+**重开依据**：用户明确希望在 Toolbox 对话框完成批量图片处理。简化维护方式，不缩减用户能完成的工作。原退役记录仍解释旧代码为什么删除；不整包还原，不恢复独立工作台、库存审计、固定节省阈值或 Cloud 自然语言规划器。本文仅记录阶段 0–1，不代表批处理可用。
+
+首个验收任务：「把这篇文章中超过 500 KB 的图片转为 WebP，保持尺寸，预览后替换原图。」只要求列图时止于查询。先核对 WordPress 原生流程的缺口；由 Smart Ask 组合工具，确定性转换不逐图调用模型。文章、对话、权限和替换范围留在 WordPress；Cloud 只接收获准的源文件引用和参数，负责计算、限额、计量及交付。不要为另一种问法再建流程。
+
+### 本地 Git 快照核对（非运行环境）
+
+以下为本地保存的 `origin/master` 版本，不采用 Addon 有未提交修改的工作目录；版本并非线上部署证明。路径相对各自仓库。
+
+| 仓库及版本 | 可以复用的实际入口 | 限制和缺口 |
+|---|---|---|
+| Toolkit `801bae7` | `includes/Packages/Core_Read_Package.php` 注册 `list-post-image-references`；`Read_Traits/Media_Replacement_Plan_Read_Methods.php` 构造替换计划；`Write_Traits/Cloud_Media_Adoption_Write_Methods.php` 和 `Media_Backup_Write_Methods.php` 提供采用、备份恢复基础（后三者在 `includes/Packages/` 下）。 | 单篇文章引用不等于全站影响范围；共享图须明确影响，范围不全不覆盖。 |
+| Toolbox `5950f6d6` | `includes/Smart_Ask_Read_Preview.php` 支持严格大小下限和 MIME；`Smart_Ask_Media_Preview.php` 校验回执与文章范围，提交替换提案；`Smart_Ask_Media_Batch_Preview.php` 绑定对话及源文件指纹。 | `bind_review` 仅接受恰好两张不同附件。`Rest_Controller.php` 在 requested 时调用它，缺传输类则 enabled 为假，返回 null。`replacement_manifest` 要求整批成功且产物可用，不支持直接采用部分成功项。 |
+| Addon `1c8bb43` | `includes/bootstrap.php` 有单图回执查询，`includes/class-cloud-runtime-client.php` 保留受限单图提交。 | 缺 `Npcink_Cloud_Media_Batch_Transport`。历史 `23e9e43:includes/class-cloud-media-batch-transport.php` 可参考上传、提交、按键找回与校验，不直接恢复旧白名单。 |
+| Cloud `5de97784` | `app/api/routes/media_derivatives.py` 有上传、单图任务、下载、确认；`app/domain/media_derivatives/contracts.py` 与 `app/domain/runtime/availability.py` 限制单图另存预览。 | 旧批次标记被拒绝。查 `3a8a5449:app/domain/media_derivatives/batch_runtime.py` 的 `submit`、`claim`、`finish` 和 `_view`，按需复用幂等、站点槽位、租约及逐项回执设计；不认领历史任务。 |
+| Core `8599113` | `includes/Governance/Plan_Contract_Validator.php` 已单独分派给 `Media_Replacement_Plan_Contract.php`，接受 1–5 项 WebP 纯替换，校验唯一附件和产物、指纹、引用、`media.write` 及七天临时备份约定。 | 不再用旧优化计划缺元数据的报错推断纯替换不可行。提案必须审批，不等于写入成功；不能夹带元数据来绕过验证。 |
+
+另核对 Adapter `4204370` 的 `includes/Rest/Controller.php`：`/proposals/from-plan` 转交 Core。沿用该入口，不另造审批页或让 Cloud 获得写权限。
+
+### 下一步最小验证（尚未执行）
+
+1. 用隔离样本查一篇文章：两张符合条件、一张恰好在阈值、一张共享图及无权访问对象。先确认原生流程和只读查询的实际缺口；不可访问对象不外发。超过可处理范围明确提示，不静默截断。
+2. 先用两张获准图片验证批次提交和查询，复用现有转换与交付。提交前绑定站点、操作者、对话、操作和源指纹，明确外发范围与费用；同键同清单只受理一次，换清单拒绝。关页或响应丢失只查回执，不自动重发，不把单图例外循环当作批量授权。
+3. 验证部分失败时不提交整批替换；仅显式重试失败项，成功项不重复处理或扣费。跨站、权限丢失、源图或引用变化、产物过期均阻止采用。核对尺寸、前后大小和预览，再由 WordPress 按确认范围执行、回读并验证恢复。仅下载或生成提案不算完成。
+4. 通过后再评估扩大数量及复用到压缩、缩放、水印等任务。未另行批准不变更共享配置、不写站点、不产生付费调用。若授权、幂等、隔离或恢复无法证明，停止接入，维持当前拒绝边界及历史数据；本轮仅文档，回退只需撤销文档差异。
