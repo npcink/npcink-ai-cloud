@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from app.domain.media_derivatives.batch_contract import BATCH_CONTRACT, BATCH_KIND, BATCH_PROFILE
 from app.domain.media_derivatives.contracts import MediaJobRequest
 from app.domain.runtime.errors import RuntimeErrorBase
 from app.domain.wordpress_ai_connector.routing_profiles import (
@@ -91,6 +92,8 @@ _FEATURE_MARKERS = {
     "advanced_media": frozenset(
         {
             "media_derivative",
+            # Only the dedicated signed preview endpoint accepts these.
+            BATCH_KIND, BATCH_CONTRACT, BATCH_PROFILE,
         }
     ),
 }

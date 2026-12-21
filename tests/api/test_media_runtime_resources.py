@@ -3050,3 +3050,25 @@ def test_job_results_exclude_wordpress_write_fields_and_provider_calls(tmp_path:
             assert session.scalar(select(ProviderCallRecord)) is None
     finally:
         dispose_engine(database_url)
+
+
+def test_preview_batch_requires_signature_and_postgres(tmp_path: Path) -> None:
+    database_url, _, queue, client = _client(
+        tmp_path, settings_overrides={"media_preview_batch_enabled": True}
+    )
+    path = "/v1/runtime/media/preview-batches"
+    body = b'{}'
+    try:
+        assert client.post(path, content=body).status_code == 401
+        headers = build_auth_headers(
+            "POST", path, site_id="site_alpha", body=body,
+            idempotency_key="preview-on-sqlite", nonce="preview-post",
+        )
+        blocked = client.post(path, content=body, headers=headers)
+        assert blocked.status_code == 409
+        assert blocked.json()["error_code"] == "runtime.feature_paused"
+        assert queue.consume(timeout_seconds=0) is None
+        with get_session(database_url) as session:
+            assert session.scalar(select(RunRecord.run_id)) is None
+    finally:
+        dispose_engine(database_url)
