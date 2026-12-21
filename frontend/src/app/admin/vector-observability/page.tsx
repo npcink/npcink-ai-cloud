@@ -33,7 +33,6 @@ type VectorObservabilityData = {
   totals: {
     indexJobsTotal: number | null;
     indexFailedTotal: number | null;
-    indexedChunksTotal: number;
     searchQueriesTotal: number | null;
     searchFailedTotal: number | null;
     noHitTotal: number | null;
@@ -63,12 +62,10 @@ type VectorObservabilityData = {
     queriesTotal: number;
     noHitTotal: number;
     noHitRate: number;
-    avgTop1Score: number;
     avgLatencyMs: number;
     lastSearchFinishedAt: string;
     documentCount: number;
     chunkCount: number;
-    lastIndexedAt: string;
     capturedAt: string;
     indexJobsTotal: number;
     indexFailedTotal: number;
@@ -78,8 +75,6 @@ type VectorObservabilityData = {
     siteId: string;
     documentCount: number;
     chunkCount: number;
-    postTypeCounts: Record<string, number>;
-    sourceTypeCounts: Record<string, number>;
     lastIndexedAt: string;
     embeddingProvider: string;
     embeddingDimensions: number;
@@ -102,7 +97,6 @@ function normalizeVectorObservability(raw: any): VectorObservabilityData {
     totals: {
       indexJobsTotal: vectorCount(totals.index_jobs_total),
       indexFailedTotal: vectorCount(totals.index_failed_total),
-      indexedChunksTotal: Number(totals.indexed_chunks_total ?? 0),
       searchQueriesTotal: vectorCount(totals.search_queries_total),
       searchFailedTotal: vectorCount(totals.search_failed_total),
       noHitTotal: vectorCount(totals.no_hit_total),
@@ -140,7 +134,6 @@ function normalizeVectorObservability(raw: any): VectorObservabilityData {
           queriesTotal: Number(item.queries_total ?? 0),
           noHitTotal: Number(item.no_hit_total ?? 0),
           noHitRate: Number(item.no_hit_rate ?? 0),
-          avgTop1Score: Number(item.avg_top1_score ?? 0),
           avgLatencyMs: Number(item.avg_latency_ms ?? 0),
           lastSearchFinishedAt: String(item.last_search_finished_at ?? ''),
           capturedAt: String(item.captured_at ?? ''),
@@ -149,7 +142,6 @@ function normalizeVectorObservability(raw: any): VectorObservabilityData {
           searchFailedTotal: Number(item.search_failed_total ?? 0),
           documentCount: Number(item.document_count ?? 0),
           chunkCount: Number(item.chunk_count ?? 0),
-          lastIndexedAt: String(item.last_indexed_at ?? ''),
         }))
       : [],
     indexSnapshots: Array.isArray(raw?.index_snapshots)
@@ -157,8 +149,6 @@ function normalizeVectorObservability(raw: any): VectorObservabilityData {
           siteId: String(item.site_id ?? ''),
           documentCount: Number(item.document_count ?? 0),
           chunkCount: Number(item.chunk_count ?? 0),
-          postTypeCounts: item.post_type_counts ?? {},
-          sourceTypeCounts: item.source_type_counts ?? {},
           lastIndexedAt: String(item.last_indexed_at ?? ''),
           embeddingProvider: String(item.embedding_provider ?? ''),
           embeddingDimensions: Number(item.embedding_dimensions ?? 0),

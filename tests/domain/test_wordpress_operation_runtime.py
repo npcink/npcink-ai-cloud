@@ -186,13 +186,17 @@ def test_standard_text_json_mime_rejects_malformed_and_nonobject_output() -> Non
     assert decision.accepted and decision.output["output_text"] == output
 
 
-def test_editorial_notes_provider_input_requires_suggestion_for_objective_issue() -> None:
+def test_editorial_notes_preserve_native_prompt_without_extra_review_rules() -> None:
     runtime = _runtime()
     provider_input = runtime.build_provider_input(
         _operation_payload(
             task="editorial_notes",
             request={
-                "prompt": "These sentence are hard to reads.",
+                "prompt": (
+                    "<block-content>中文样例</block-content><review-types>grammar</review-types>"
+                ),
+                "system_instruction": "Native editorial instruction.",
+                "review_types": ["grammar"],
                 "task_contract": {
                     "task_family": "analysis",
                     "constraints": ["json_object"],
@@ -205,7 +209,31 @@ def test_editorial_notes_provider_input_requires_suggestion_for_objective_issue(
         )
     )
 
-    assert "an empty suggestions array is invalid" in provider_input["input"]
+    assert provider_input["input"].count("Native editorial instruction.") == 1
+    assert provider_input["input"].count("中文样例") == 1
+    assert provider_input["input"].count("grammar") == 1
+    assert "an empty suggestions array is invalid" not in provider_input["input"]
+    assert "Use Simplified Chinese" not in provider_input["input"]
+    assert provider_input["response_format"]["type"] == "json_schema"
+
+
+@pytest.mark.parametrize("reply", ['{"suggestions":[', '{"suggestions":{}}', '{"other":[]}'])
+def test_editorial_notes_reject_incomplete_or_wrong_structure(reply: str) -> None:
+    runtime = _runtime()
+    metadata = {
+        "task": "editorial_notes",
+        "task_constraints": ["json_object"],
+        "ability_output_schema": {
+            "type": "object",
+            "properties": {"suggestions": {"type": "array"}},
+        },
+    }
+    assert (
+        runtime.normalize_provider_output(
+            {"output_text": reply}, input_payload={"metadata": metadata}
+        )
+        == {}
+    )
 
 
 def test_alt_text_provider_input_builds_transient_vision_shapes_from_artifact() -> None:

@@ -48,7 +48,6 @@ type MediaObservabilityData = {
     deliveryStartedCount: number;
     deliveryStreamCompletedCount: number;
     deliveryAcknowledgedCount: number;
-    lastFinishedAt: string;
     activeArtifactCount: number;
     activeArtifactBytes: number;
   };
@@ -58,15 +57,12 @@ type MediaObservabilityData = {
     bucketEndAt: string;
     jobsTotal: number;
     failedTotal: number;
-    bytesSavedTotal: number;
   }>;
   formats: Array<{
     targetFormat: string;
     jobsTotal: number;
     failedTotal: number;
-    successRate: number;
     bytesSavedTotal: number;
-    avgProcessingDurationMs: number;
   }>;
   sites: Array<{
     siteId: string;
@@ -122,7 +118,6 @@ function normalizeMediaObservability(raw: any): MediaObservabilityData {
       deliveryStartedCount: Number(totals.delivery_started_count ?? 0),
       deliveryStreamCompletedCount: Number(totals.delivery_stream_completed_count ?? 0),
       deliveryAcknowledgedCount: Number(totals.delivery_acknowledged_count ?? 0),
-      lastFinishedAt: String(totals.last_finished_at ?? ''),
       activeArtifactCount: Number(totals.active_artifact_count ?? 0),
       activeArtifactBytes: Number(totals.active_artifact_bytes ?? 0),
     },
@@ -135,7 +130,6 @@ function normalizeMediaObservability(raw: any): MediaObservabilityData {
           bucketEndAt: String(item.bucket_end_at ?? raw.timeline[index + 1]?.bucket_start_at ?? window.end_at ?? ''),
           jobsTotal: Number(item.jobs_total ?? 0),
           failedTotal: Number(item.failed_total ?? 0),
-          bytesSavedTotal: Number(item.bytes_saved_total ?? 0),
         }))
       : [],
     formats: Array.isArray(raw?.formats)
@@ -143,9 +137,7 @@ function normalizeMediaObservability(raw: any): MediaObservabilityData {
           targetFormat: String(item.target_format ?? ''),
           jobsTotal: Number(item.jobs_total ?? 0),
           failedTotal: Number(item.failed_total ?? 0),
-          successRate: Number(item.success_rate ?? 0),
           bytesSavedTotal: Number(item.bytes_saved_total ?? 0),
-          avgProcessingDurationMs: Number(item.avg_processing_duration_ms ?? 0),
         }))
       : [],
     sites: Array.isArray(raw?.sites)
@@ -458,10 +450,8 @@ function AdminMediaObservabilityContent() {
         </BackofficeDisclosure>
         {!isEmpty ? <BackofficeDisclosure summary={c('衍生历史统计', 'Derivative history statistics')} summaryClassName="py-2" contentClassName="space-y-3 py-3">
           <p className="text-xs text-slate-500">{c('衍生处理历史；体积变化正值为节省、负值为增大。小样本 P95 仅供参考。', 'Derivative history; positive size change means savings, negative means growth. Small-sample P95 is indicative only.')} N={data.totals.jobsTotal} · {t('admin.media_obs.queue_wait')}: {formatNumber(data.totals.avgQueueWaitMs)}ms <AdminHelpTip label={c('P95 计算方法', 'P95 calculation')}>{c('按处理耗时排序，取 floor((N−1)×0.95) 对应的值。', 'Sort processing durations and take the value at floor((N−1)×0.95).')}</AdminHelpTip></p>
-          <div data-ui="media-observability-metrics" className="grid grid-cols-3 gap-2 md:grid-cols-6">
+          <div data-ui="media-observability-metrics" className="grid grid-cols-2 gap-2 md:grid-cols-4">
             {[
-              { label: t('admin.media_obs.jobs', {}, 'Jobs'), value: formatNumber(data.totals.jobsTotal) },
-              { label: t('admin.media_obs.failures', {}, 'Failures'), value: formatNumber(data.totals.failedTotal), warn: data.totals.failedTotal > 0 },
               { label: t('admin.media_obs.success_rate', {}, 'Success rate'), value: formatPercent(data.totals.successRate) },
               { label: t('admin.media_obs.avg_processing', {}, 'Avg processing'), value: `${formatNumber(data.totals.avgProcessingDurationMs)}ms` },
               { label: t('admin.media_obs.p95_processing', {}, 'P95 processing'), value: `${formatNumber(data.totals.p95ProcessingDurationMs)}ms` },

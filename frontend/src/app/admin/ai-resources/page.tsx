@@ -1453,7 +1453,7 @@ function AiResourcesContent() {
   ).includes('image_generation');
   const modelUsages = savedProviderConnection?.model_usage_references || [];
   const usageLabelKeys: Record<string, string> = {
-      'wp-ai.short-text': 'profile_short_text', 'wp-ai.editorial': 'profile_editorial',
+      'wp-ai.short-text': 'profile_default_text', 'wp-ai.editorial': 'profile_editorial',
       'wp-ai.classification': 'profile_classification', 'vision.ai': 'profile_vision_understanding',
       'wp-ai.image-generation': 'profile_image_generation', 'wp-ai.image-editing': 'profile_image_editing',
       'text.ai': 'automatic_title',
