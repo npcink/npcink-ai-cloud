@@ -3676,3 +3676,5 @@ PC 夹具：`admin-runtime-profiles-workspace` 默认组（1440、1056）、用�
 同窗验证：本地临时 SQLite，固定一小时，A 站两端点及中点各一条、窗外各一条，B 站一条，另测空站。对三个数据集逐页读取 `event_page`（limit=1），与两个 Web 服务 `get_summary` 比较：各组总数/失败数分别 3/1、1/0、0/0，成功搜索无命中计数一致。A 站筛 PNG 仅 1 条，事件仍为 3 条，且事件缺少格式、搜索意图和索引快照，故保留相关明细。仅在可取回同等范围和异常信息后重审。不是现场流量证明。
 
 本地 PC 夹具 `admin-media-observability-v2`、`admin-vector-observability-v2` 和 `admin-observation-correctness` 共 17 项通过，覆盖 1440、1056、空值、失败、截断和历史明细。`check:admin-ui` 通过。回退参考 `9fe6cb6e`。
+
+补充模型用途 PC 证据：`admin-provider-directory-v2` 的供应商模型影响（1056）及最后候选中断确认（1440）两项通过；模拟数据，无供应商写入。

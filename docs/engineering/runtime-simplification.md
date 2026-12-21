@@ -323,3 +323,5 @@ FastAPI TestClient 有既有的 Starlette 弃用提示。没有付费调用、�
 本机 WordPress AI 1.6.0 的 `create_prompt` 已放入规范化正文和审查类型，`get_prompt_builder` 设置系统指令及 JSON 结构。Addon 不再向过滤后的提示追加原文，Cloud 不再自行规定必须有建议或强制中文。保留通用 JSON、依据约束、明确的 review_types 输入与结果过滤、priority 结构补齐和费用边界。专用配置默认 25 秒，通用文本默认 45 秒；公开 Ability 输出缺 priority，模型结构含此字段。不可因共享模型就改路由。ALT 另需源工件授权、视觉输入及响应保护，不能改走纯文本。
 
 验证：`test_wordpress_operation_runtime`、`test_retired_specialist_tasks`、`test_wordpress_ai_connector_runtime`、`test_text_runtime_route_binding` 与 Addon 标准文本行为测试。对照 `ea2e6978` 和 Addon `8b9541c2`。仅在可复现的上游合同变化或效果失败后重审，模拟测试不是生成质量证明。
+
+本机 WordPress 7.2 / AI 1.6.0 使用合成内容，拦截 `wpai_*_prompt` 并在派发前中断：标题、摘要、编辑建议各含一次样例正文；编辑建议模型结构含 priority，对外结构不含。另测缺失列表、截断和错类型不产生可采用建议。没有真实推理、计费或保存。

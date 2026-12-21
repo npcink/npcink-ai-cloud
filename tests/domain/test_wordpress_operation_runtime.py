@@ -192,7 +192,9 @@ def test_editorial_notes_preserve_native_prompt_without_extra_review_rules() -> 
         _operation_payload(
             task="editorial_notes",
             request={
-                "prompt": "<block-content>中文样例</block-content><review-types>grammar</review-types>",
+                "prompt": (
+                    "<block-content>中文样例</block-content><review-types>grammar</review-types>"
+                ),
                 "system_instruction": "Native editorial instruction.",
                 "review_types": ["grammar"],
                 "task_contract": {
@@ -213,6 +215,25 @@ def test_editorial_notes_preserve_native_prompt_without_extra_review_rules() -> 
     assert "an empty suggestions array is invalid" not in provider_input["input"]
     assert "Use Simplified Chinese" not in provider_input["input"]
     assert provider_input["response_format"]["type"] == "json_schema"
+
+
+@pytest.mark.parametrize("reply", ['{"suggestions":[', '{"suggestions":{}}', '{"other":[]}'])
+def test_editorial_notes_reject_incomplete_or_wrong_structure(reply: str) -> None:
+    runtime = _runtime()
+    metadata = {
+        "task": "editorial_notes",
+        "task_constraints": ["json_object"],
+        "ability_output_schema": {
+            "type": "object",
+            "properties": {"suggestions": {"type": "array"}},
+        },
+    }
+    assert (
+        runtime.normalize_provider_output(
+            {"output_text": reply}, input_payload={"metadata": metadata}
+        )
+        == {}
+    )
 
 
 def test_alt_text_provider_input_builds_transient_vision_shapes_from_artifact() -> None:
