@@ -74,6 +74,7 @@ from app.domain.commercial.identity import (
     USER_ALLOWED_ACTION_PROVISION_SITES,
     USER_ROLE_OWNER,
     _extract_site_url,
+    _non_default_port,
     _normalize_portal_site_url,
     _slugify_portal_site_segment,
     normalize_user_role,
@@ -176,11 +177,17 @@ def _normalize_addon_return_url(value: str) -> str:
     return normalized
 
 
-def _addon_host_key(value: str) -> str:
-    hostname = str(urlsplit(value).hostname or "").strip().lower()
+def _addon_host_key(value: str) -> tuple[str, int | None]:
+    parsed = urlsplit(value)
+    hostname = str(parsed.hostname or "").strip().lower()
     if hostname == "localhost" or hostname.startswith("127."):
-        return "loopback"
-    return hostname
+        hostname = "loopback"
+    try:
+        return hostname, _non_default_port(parsed)
+    except ValueError as exc:
+        raise CommercialValidationError(
+            "service.wordpress_addon_return_url_invalid", "invalid WordPress return port"
+        ) from exc
 
 
 def _append_addon_return_query(return_url: str, *, code: str, state: str) -> str:
@@ -1679,7 +1686,8 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
                 "wordpress addon state is required",
             )
         canonical_site_url, site_source = _normalize_portal_site_url(site_url)
-        if _addon_host_key(safe_return_url) != _addon_host_key(canonical_site_url):
+        site_key = _addon_host_key(canonical_site_url)
+        if _addon_host_key(safe_return_url) != site_key:
             raise CommercialValidationError(
                 "service.wordpress_addon_return_host_mismatch",
                 "wordpress addon return_url must use the WordPress site host",
@@ -1702,6 +1710,9 @@ class CommercialServiceSiteMixin(CommercialServiceAuditMixin):
             )
 
         normalized_site_id = f"site_{site_slug}"
+        # The slug uses only letters, digits and hyphens; paths cannot mimic this suffix.
+        if site_key[1] is not None:
+            normalized_site_id += f"_p{site_key[1]}"
         resolved_site_name = (
             str(site_name or "").strip()
             or urlsplit(canonical_site_url).hostname
